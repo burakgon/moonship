@@ -7,7 +7,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -56,6 +59,26 @@ internal class FrameFaultsTest : Tour() {
         node("issue-title").assertTextContains(words)
     }
 
+    @Test fun theCrossOfANewIssueAsksBeforeItsWordsGo() {
+        begin()
+        tap(HomeTab.Issues.tag)
+        ui.waitUntil(20_000) { exists("issues-new") }
+        tap("issues-new")
+        val words = "Retry uploads after the phone wakes"
+        write("issue-title")
+        node("issue-title").performTextInput(words)
+        hide()
+        ui.waitForIdle()
+        val cross = context.getString(R.string.back)
+        ui.onNodeWithContentDescription(cross).performClick()
+        ui.waitForIdle()
+        node("issue-title").assertTextContains(words)
+        ui.onNodeWithText(context.getString(R.string.issue_leave)).assertIsDisplayed()
+        ui.onNodeWithContentDescription(cross).performClick()
+        ui.waitForIdle()
+        assertFalse(exists("issue-title"))
+    }
+
     /** The rows of the list that are seen, by their tags, and where each begins. */
     private fun rows(): Map<String, Rect> {
         val list = ui.onNodeWithTag("workspace-list").fetchSemanticsNode().boundsInRoot
@@ -77,7 +100,10 @@ internal class FrameFaultsTest : Tour() {
         back()
         ui.waitForIdle()
         Thread.sleep(300)
-        assertEquals(before, rows())
+        val after = rows()
+        assertTrue(after.isNotEmpty())
+        // A row that has just gone over the edge of the list may still have been told of before.
+        assertEquals(before.filterKeys { it in after }, after)
     }
 
     @Test fun aTabThatClosesCanBeTakenBackOverAChatAndWhateverElseHappensMeanwhile() {

@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.InsidePage
 import com.bgnresearch.moonship.terminal.TerminalCursor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ internal fun SettingsScreen(fleet: Fleet) {
     val state = rememberSaveableStateHolder()
     if (notes) {
         BackHandler { notes = false }
-        ReleaseNotes { notes = false }
+        InsidePage { ReleaseNotes { notes = false } }
     } else state.SaveableStateProvider("settings") {
         SettingsList(fleet) { notes = true }
     }
@@ -119,8 +120,10 @@ internal fun Terms(fleet: Fleet) {
             }
         }
         BackHandler { selected = null }
-        Page(notices.first { it.second == name }.first, { selected = null }) {
-            SelectionContainer { Text(text, fontSize = 13.sp, lineHeight = 18.sp) }
+        InsidePage {
+            Page(notices.first { it.second == name }.first, { selected = null }) {
+                SelectionContainer { Text(text, fontSize = 13.sp, lineHeight = 18.sp) }
+            }
         }
     } else Page(t(R.string.licenses), fleet::back) {
         Group {

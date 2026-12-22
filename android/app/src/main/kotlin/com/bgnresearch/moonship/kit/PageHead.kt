@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,8 +34,14 @@ import com.bgnresearch.moonship.largeText
 import com.bgnresearch.moonship.t
 
 /** Whether the page stands beside the list it was opened from and nothing lies under it. There is nowhere to go back to, so its head has
- * no arrow; the system's Back still closes it. */
+ * no arrow; the system's Back still closes it. What a page shows over its own first level is [InsidePage]. */
 internal val LocalAtRoot = compositionLocalOf { false }
+
+/** A second level inside a page, such as What's New in Settings or the form over a list: its head has the way back to the first one also
+ * where the page itself has none. */
+@Composable
+internal fun InsidePage(inside: Boolean = true, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalAtRoot provides (LocalAtRoot.current && !inside), content = content)
 
 /** The head of a page: the way back where there is one, the page's name at the start with what it is about under it, and at the end
  * [tools], at most two icons and then the page's "…". Where [menu] is there the name opens it: the computer the list shows, for

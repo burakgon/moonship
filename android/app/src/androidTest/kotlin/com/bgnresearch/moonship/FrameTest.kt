@@ -14,14 +14,18 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -233,6 +237,45 @@ internal class FrameTest : Tour() {
         issue(41)
         comment()
         node("issue-comment").assertTextContains(words)
+    }
+
+    /** Beside a list the head of a page has no arrow, since nothing lies under it. What a page shows over its own first level has its way
+     * back there too, and the one out of a form asks before the words go. */
+    @Test fun aSecondLevelInsideAPageHasItsWayBackBesideAListToo() {
+        begin()
+        unfold(951, 669)
+        val back = context.getString(R.string.back)
+        tap(HomeTab.More.tag)
+        scroll("more-settings")
+        tap("more-settings")
+        wait("theme-oled")
+        ui.onAllNodesWithContentDescription(back).assertCountEquals(0)
+        scroll("settings-release")
+        tap("settings-release")
+        wait("release-version")
+        shot("frame-second-level")
+        ui.onNodeWithContentDescription(back).performClick()
+        wait("theme-oled")
+        // The issues of a project, from its row's menu, with nothing else open.
+        main {
+            fleet.home()
+            fleet.open(IssuesPage(fleet, host, atlas().root))
+        }
+        wait("issues-new")
+        ui.onAllNodesWithContentDescription(back).assertCountEquals(0)
+        tap("issues-new")
+        val words = "The list jumps"
+        write("issue-title")
+        node("issue-title").performTextInput(words)
+        hide()
+        ui.waitForIdle()
+        ui.onNodeWithContentDescription(back).performClick()
+        ui.waitForIdle()
+        node("issue-title").assertTextContains(words)
+        ui.onNodeWithContentDescription(back).performClick()
+        ui.waitForIdle()
+        assertFalse(exists("issue-title"))
+        folded()
     }
 
     @Test fun whereThePersonWasAndWhatWasTypedOutliveTheProcess() {

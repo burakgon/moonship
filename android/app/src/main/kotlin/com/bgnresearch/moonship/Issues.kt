@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.kit.InsidePage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -314,19 +315,23 @@ internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
     val place = LocalAsTab.current
     LaunchedEffect(page, project?.key) { if (project != null && page.listing == null) page.read() }
     val form = page.form
-    BackHandler(form != null) {
-        if (form == null) return@BackHandler
-        if (!form.empty && !form.leaving) form.leaving = true else page.form = null
+    // The cross asks before the words go, as Back does.
+    fun leave() {
+        val open = page.form ?: return
+        if (!open.empty && !open.leaving) open.leaving = true else page.form = null
     }
+    BackHandler(form != null) { leave() }
     Column(Modifier.fillMaxSize().testTag("issues-page")) {
         val listing = page.listing
         val repo = listing?.text("repo", 200).orEmpty()
-        Top(if (form != null) t(R.string.issue_new_in, visibleText(repo.ifEmpty { project?.name.orEmpty() })) else t(R.string.issues_title),
-            project?.let { visibleText(listOf(it.name, it.host.profile.name).joinToString(" · ")) },
-            if (form == null && place) null else ({ Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) page.form = null else fleet.back() } })) {
-            if (form == null && project != null) {
-                Tool(G.RefreshCw, t(R.string.issues_refresh), Modifier.testTag("issues-refresh")) { page.read() }
-                Tool(G.SquarePen, t(R.string.issues_new), Modifier.testTag("issues-new")) { page.notice = null; page.form = IssueForm() }
+        InsidePage(form != null) {
+            Top(if (form != null) t(R.string.issue_new_in, visibleText(repo.ifEmpty { project?.name.orEmpty() })) else t(R.string.issues_title),
+                project?.let { visibleText(listOf(it.name, it.host.profile.name).joinToString(" · ")) },
+                if (form == null && place) null else ({ Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) leave() else fleet.back() } })) {
+                if (form == null && project != null) {
+                    Tool(G.RefreshCw, t(R.string.issues_refresh), Modifier.testTag("issues-refresh")) { page.read() }
+                    Tool(G.SquarePen, t(R.string.issues_new), Modifier.testTag("issues-new")) { page.notice = null; page.form = IssueForm() }
+                }
             }
         }
         if (page.reading || form?.sending == true) LinearProgressIndicator(Modifier.fillMaxWidth())
