@@ -48,7 +48,10 @@
         /// - `advanced`: how a new one is reached; `lab`: the lab's own, its
         ///   address written and nothing else done;
         /// - `signin`, `signin-refused`, `signin-silent`, `signin-stopped`,
-        ///   `trust`: one that was added by its address.
+        ///   `trust`: one that was added by its address; `asks` after it: that
+        ///   one shows its key now, as it does once Connect was pressed;
+        /// - `welcome`, `welcome-expired`: the same, its sheet closed again:
+        ///   the first page, with that computer on it.
         ///
         /// `-MoonshipTestExample NAME,USER,ADDRESS`: the computer of them all;
         /// else sam's Studio.
@@ -84,7 +87,7 @@
                 guard let code = try? Adding.sample(ssh: step == "review-ssh") else { return "no code" }
                 adding.read(code, from: .text)
                 if name != "review" { adding.agree(in: self) }
-            case "signin", "signin-refused", "signin-silent", "signin-stopped", "trust":
+            case "signin", "signin-refused", "signin-silent", "signin-stopped", "trust", "welcome", "welcome-expired":
                 addComputer(by: .address)
                 let (name, user, address) = Adding.example
                 adding.profile = Profile(name: name, endpoint: Endpoint(host: address ?? "studio.local", user: user))
@@ -96,14 +99,27 @@
                     host.detail = BridgeFailure.timeout.localizedDescription
                     host.state = .suspended
                 case "signin-stopped": host.state = .stopped(BridgeFailure.incompatible.localizedDescription)
-                case "trust":
-                    host.offeredKind = "ssh-ed25519"
-                    host.state = .verify("SHA256:Q7b2mVn0c1kX9uY4s8RtL3pA6dE5fGhJ2wZxCvBnM0")
+                case "trust": shows(host)
+                case "welcome": panel = nil
+                case "welcome-expired":
+                    do { host.profile.direct = try DirectAccess.sample("expired", for: host) } catch {
+                        return error.localizedDescription
+                    }
+                    panel = nil
                 default: break
                 }
+            case "asks":
+                guard let host = computers.first(where: { $0.id == adding.added }) else { return "none was added" }
+                shows(host)
             default: return "no sheet \(step)"
             }
             return nil
+        }
+
+        /// It was reached for the first time, and shows its key.
+        private func shows(_ host: Computer) {
+            host.offeredKind = "ssh-ed25519"
+            host.state = .verify("SHA256:Q7b2mVn0c1kX9uY4s8RtL3pA6dE5fGhJ2wZxCvBnM0")
         }
 
         /// The steps of a route on a phone that has no computer yet. What
