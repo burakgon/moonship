@@ -381,7 +381,7 @@ struct ChatAboutPage: View {
             }
         }
         if let usage = feed.state?.usage {
-            FactRow(name: Text(String(localized: "about.used", defaultValue: "Used")), value: ChatCount.used(usage))
+            FactRow(value: ChatCount.used(usage)) { Text(String(localized: "about.used", defaultValue: "Used")) }
             if let cost = usage.cost { fact("Cost", ChatCount.cost(cost)) }
         }
     }
@@ -442,7 +442,7 @@ struct ChatAboutPage: View {
     }
 
     private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
-        FactRow(name: Text(name), value: value)
+        FactRow(value: value) { Text(name) }
     }
 }
 

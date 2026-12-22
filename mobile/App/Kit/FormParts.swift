@@ -87,12 +87,13 @@ struct ValueRow: LabeledContentStyle {
     }
 }
 
-/// A name and what it is, to be read: one line, the second cut in its middle
-/// where it is long. At the largest sizes it stands under the name, with the
-/// row's width and more than one line.
-struct FactRow: View {
-    let name: Text
+/// A name and what it is, to be read: one line, or `lines`, the second cut in
+/// its middle where it is longer. At the largest sizes it stands under the
+/// name, with the row's width and more than one line.
+struct FactRow<Name: View>: View {
     let value: String
+    var lines = 1
+    @ViewBuilder let name: Name
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -104,8 +105,11 @@ struct FactRow: View {
         layout {
             name
             if !under { Spacer(minLength: 0) }
-            Text(verbatim: value).foregroundStyle(Ink.secondary).lineLimit(under ? 3 : 1).truncationMode(.middle)
-                .textSelection(.enabled)
+            if !value.isEmpty {
+                Text(verbatim: value).foregroundStyle(Ink.secondary).lineLimit(under ? 3 : lines)
+                    .truncationMode(.middle).multilineTextAlignment(under ? .leading : .trailing)
+                    .textSelection(.enabled)
+            }
         }
         .accessibilityElement(children: .combine)
     }

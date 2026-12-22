@@ -49,6 +49,7 @@ struct ChatPanelLook: View {
     @State private var told: ChatValue?
     @State private var problem: String?
     @State private var busy: Set<String> = []
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         List {
@@ -100,10 +101,8 @@ struct ChatPanelLook: View {
                 row(String(localized: "Account"), account)
             }
             if let place = told["place"]?.string ?? told["folder"]?.string {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: place).font(.callout.monospaced()).lineLimit(2)
-                    Spacer(minLength: 8)
-                    if let branch = told["branch"]?.string { Text("on \(branch)").foregroundStyle(Ink.secondary) }
+                FactRow(value: told["branch"]?.string.map { String(localized: "on \($0)") } ?? "", lines: 2) {
+                    Text(verbatim: place).font(.callout.monospaced()).lineLimit(3)
                 }
             }
             if let session = told["session"]?.string, !session.isEmpty {
@@ -170,33 +169,29 @@ struct ChatPanelLook: View {
                     let later = kind["later"]?.bool == true
                     HStack(spacing: 10) {
                         Circle().fill(later ? Ink.tertiary : ChatMeter.ink(n)).frame(width: 9, height: 9)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: kind["name"]?.string ?? "")
-                            if later { Text("Loaded when it is used").font(.footnote).foregroundStyle(Ink.secondary) }
+                        FactRow(value: "\(ChatCount.tokens(tokens)) · \(Int((tokens / of * 100).rounded()))%") {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: kind["name"]?.string ?? "")
+                                if later {
+                                    Text("Loaded when it is used").font(.footnote).foregroundStyle(Ink.secondary)
+                                }
+                            }
                         }
-                        Spacer(minLength: 8)
-                        Text(verbatim: "\(ChatCount.tokens(tokens)) · \(Int((tokens / of * 100).rounded()))%")
-                            .monospacedDigit().foregroundStyle(Ink.secondary)
+                        .monospacedDigit()
                     }
-                    .accessibilityElement(children: .combine)
                 }
                 let free = max(0, of - used)
-                HStack {
-                    Text("Free")
-                    Spacer()
-                    Text(verbatim: "\(ChatCount.tokens(free)) · \(Int((free / of * 100).rounded()))%").monospacedDigit()
-                        .foregroundStyle(Ink.secondary)
-                }
+                FactRow(value: "\(ChatCount.tokens(free)) · \(Int((free / of * 100).rounded()))%") { Text("Free") }
+                    .monospacedDigit()
             }
             let files = (told["files"]?.array ?? []).prefix(60)
             if !files.isEmpty {
                 Section {
                     ForEach(Array(files.enumerated()), id: \.offset) { _, file in
-                        HStack {
-                            Text(verbatim: file["shown"]?.string ?? file["path"]?.string ?? "").font(.callout.monospaced())
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Text(verbatim: ChatCount.tokens(file["tokens"]?.number ?? 0)).foregroundStyle(Ink.secondary)
+                        let name = file["shown"]?.string ?? file["path"]?.string ?? ""
+                        FactRow(value: ChatCount.tokens(file["tokens"]?.number ?? 0)) {
+                            Text(verbatim: name).font(.callout.monospaced())
+                                .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                         }
                     }
                 } header: {
@@ -323,12 +318,7 @@ struct ChatPanelLook: View {
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(verbatim: title)
-            Spacer(minLength: 12)
-            Text(verbatim: value).foregroundStyle(Ink.secondary).multilineTextAlignment(.trailing)
-        }
-        .accessibilityElement(children: .combine)
+        FactRow(value: value, lines: 3) { Text(verbatim: title) }
     }
 }
 
