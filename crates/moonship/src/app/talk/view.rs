@@ -652,9 +652,39 @@ impl Talk {
                 self.top = row.y + offset;
             }
             self.reading.marks = super::reading::marks(&self.conv, &built);
-            self.built = Some((key, built));
+            if let Some((_, before)) = self.built.replace((key, built)) {
+                self.carry_chosen(before.rows);
+            }
         }
         &self.built.as_ref().unwrap().1
+    }
+
+    /// What is chosen in the text stays on its words as rows come and go
+    /// around them and the column gets another width. It goes with a row
+    /// that is not shown now.
+    fn carry_chosen(&mut self, mut before: Vec<Row>) {
+        if self.selection.is_none() && self.selecting.is_none() {
+            return;
+        }
+        let Some((_, built)) = &mut self.built else { return };
+        let mut carried = |point: Point| {
+            let was = before.get_mut(point.row)?;
+            let (row, now) = built.rows.iter_mut().enumerate().find(|(_, now)| now.id == was.id && now.part == was.part)?;
+            let same = match (feed::laid_slot(&mut was.body), feed::laid_slot(&mut now.body)) {
+                (Some(was), Some(now)) => std::rc::Rc::ptr_eq(was, now),
+                _ => true,
+            };
+            if same {
+                return Some(Point { row, ..point });
+            }
+            Self::ready_row(was, true, &self.conv, &mut self.cache);
+            Self::ready_row(now, true, &self.conv, &mut self.cache);
+            let (line, char) = place_after(laid_of(now)?, chars_before(laid_of(was)?, point.line, point.char));
+            Some(Point { row, line, char })
+        };
+        let mut both = |(from, to): (Point, Point)| Some((carried(from)?, carried(to)?));
+        self.selection = self.selection.take().and_then(&mut both);
+        self.selecting = self.selecting.take().and_then(|(grain, taken)| Some((grain, both(taken)?)));
     }
 
     /// Where the feed's content starts, in pixels: at the foot of the feed
@@ -1068,6 +1098,7 @@ impl Talk {
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
+        self.settle(frame);
         let Some((grain, (from, to))) = self.selecting.clone() else { return false };
         let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
         if let Some(point) = self.text_at(frame, x, y, from.row) {
@@ -1586,6 +1617,36 @@ fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
         char += count;
     }
     Point { row, line, char }
+}
+
+/// How many characters of laid out text are before the `char`th of a line,
+/// with a line's end and the blanks left out where the column broke one: as
+/// many whatever the column's width.
+fn chars_before(laid: &text::Laid, line: usize, char: usize) -> usize {
+    let long = |line: &text::Line| line.runs.iter().map(|run| run.text.chars().count()).sum::<usize>();
+    let whole: usize = laid.lines.iter().take(line).map(long).sum();
+    let between: usize = laid.lines.iter().take(line + 1).skip(1).map(|line| line.goes_on.unwrap_or(1)).sum();
+    whole + between + laid.lines.get(line).map_or(0, |line| char.min(long(line)))
+}
+
+/// The line and the character of it that so many characters are before,
+/// counted as `chars_before` counts them.
+fn place_after(laid: &text::Laid, mut chars: usize) -> (usize, usize) {
+    let mut last = (0, 0);
+    for (n, line) in laid.lines.iter().enumerate() {
+        let between = if n > 0 { line.goes_on.unwrap_or(1) } else { 0 };
+        if chars < between {
+            break;
+        }
+        chars -= between;
+        let long: usize = line.runs.iter().map(|run| run.text.chars().count()).sum();
+        if chars <= long {
+            return (n, chars);
+        }
+        chars -= long;
+        last = (n, long);
+    }
+    last
 }
 
 /// Where in `source` what is chosen from a place of laid out text on
@@ -2341,21 +2402,24 @@ mod tests {
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
     }
 
+    /// Answers with letters of more than one byte, marks, tabs and lines that
+    /// go on.
+    const TEXTS: [&str; 7] = [
+        "Boştaki kareler artık hiçbir şeye mal olmuyor — her bölme “kendi” değişikliğini tutuyor. **Değişmeyen bölme** `önceki.rs` çizimini geri veriyor 👩‍💻 ve [şu notlara](https://example.com/ş) bakılıyor.",
+        "> ilk satır — uzun\n> ikinci satır\n>> üçüncü\n\nson",
+        "1. birinci öğe\n   devamı şöyle\n2. ikinci\n\t- çocuk öğe\n\t  onun devamı\n- [x] öğle\n\n\tşu da onun",
+        "Bir \\*yıldız\\* ve \\_çizgi\\_ böyle,\r\nyeni satırda ğ",
+        "```go\nfunc çiz() {\n\tfmt.Println(\"ığüşöç\")\t// ş\n\n\t\tdönüş := 1\n}\n```\n\nson ş",
+        "- şu:\n\t```\n\tığ\tüş\n\t\töç\n\t```",
+        "| Ağaç | Yük |\n|---|---|\n| ş\\|ğ | `ö ü` |\n| ı | **ç** ş |",
+    ];
+
     /// Every letter of an answer is copied from where it was written, in a
     /// column of any width: after letters of more than one byte, on a line of
     /// a quote or a list that goes on, beside marks and after a tab.
     #[test]
     fn every_letter_of_an_answer_knows_where_it_was_written() {
-        let texts = [
-            "Boştaki kareler artık hiçbir şeye mal olmuyor — her bölme “kendi” değişikliğini tutuyor. **Değişmeyen bölme** `önceki.rs` çizimini geri veriyor 👩‍💻 ve [şu notlara](https://example.com/ş) bakılıyor.",
-            "> ilk satır — uzun\n> ikinci satır\n>> üçüncü\n\nson",
-            "1. birinci öğe\n   devamı şöyle\n2. ikinci\n\t- çocuk öğe\n\t  onun devamı\n- [x] öğle\n\n\tşu da onun",
-            "Bir \\*yıldız\\* ve \\_çizgi\\_ böyle,\r\nyeni satırda ğ",
-            "```go\nfunc çiz() {\n\tfmt.Println(\"ığüşöç\")\t// ş\n\n\t\tdönüş := 1\n}\n```\n\nson ş",
-            "- şu:\n\t```\n\tığ\tüş\n\t\töç\n\t```",
-            "| Ağaç | Yük |\n|---|---|\n| ş\\|ğ | `ö ü` |\n| ı | **ç** ş |",
-        ];
-        for source in texts {
+        for source in TEXTS {
             for width in [90., 260., 720.] {
                 let laid = text::markdown(source, false, width, text::Ink::Label);
                 for (n, line) in laid.lines.iter().enumerate() {
@@ -2367,6 +2431,28 @@ mod tests {
                         // A tab stands for four blanks, taken with the first.
                         left = if copied == "\t" { 3 } else { usize::saturating_sub(left, 1) };
                         assert!(copied == letter.to_string() || *letter == ' ' && (copied == "\t" || copied.is_empty() && left < 3), "{letter:?} of {letters:?} at {n} {k} is {copied:?}, {width} wide");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A place in an answer is at the same letter once the column is as wide
+    /// as another.
+    #[test]
+    fn a_place_in_an_answer_stays_at_its_letter_as_the_column_changes() {
+        for source in TEXTS {
+            for (before, after) in [(90., 720.), (720., 90.), (260., 120.)] {
+                let [was, now] = [before, after].map(|width| text::markdown(source, false, width, text::Ink::Label));
+                let letters = |laid: &text::Laid| laid.lines.iter().map(|line| feed::line_text(line).chars().collect::<Vec<char>>()).collect::<Vec<_>>();
+                let shown = letters(&now);
+                for (n, line) in letters(&was).iter().enumerate() {
+                    for (k, letter) in line.iter().enumerate().filter(|(_, letter)| **letter != ' ') {
+                        let (line, char) = place_after(&now, chars_before(&was, n, k));
+                        // Where a word is broken, its next letter is on the
+                        // next line.
+                        let at = shown[line].get(char).or_else(|| shown.get(line + 1)?.first());
+                        assert_eq!(at, Some(letter), "{n} {k} is at {line} {char}: {before} {after} {source}");
                     }
                 }
             }

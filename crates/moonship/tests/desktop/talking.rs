@@ -412,6 +412,48 @@ fn a_double_click_selects_a_word_of_an_answer_and_a_triple_click_its_line() {
     assert_eq!(app.ask("copy").trim(), "ok Idle");
 }
 
+/// What is chosen in an answer stays on its words as rows come and go over
+/// them and the column gets another width, also while the pointer is held.
+#[test]
+fn what_is_chosen_in_an_answer_stays_on_its_words_as_what_is_around_them_changes() {
+    const TEXT: &str = "The first thing every frame does is to ask each pane whether anything of it changed since the last one, and where nothing did it hands back what it drew before. So a window at rest costs nothing, and one in which a pane scrolls costs only that pane.";
+    let host = Client::new();
+    play(&host, &DONE.replace("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.", TEXT));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let [x, y, ..] = rect_of(&app.scene(), "talk-text i5 ");
+    let twice = |x: i32, y: i32| ["down 1", "up 1", "down 2", "up 2"].map(|press| press.split_once(' ').unwrap()).map(|(kind, n)| format!("mouse {kind} 0 {x} {y} {n}"));
+    app.at_once(&twice(x + 200, y + 56));
+    let word = app.ask("copy").trim().trim_start_matches("ok ").to_owned();
+    assert!(word.len() > 2 && TEXT.split([' ', ',', '.']).any(|other| other == word), "{word}");
+    let stays = |app: &mut App, after: &str| {
+        app.still();
+        assert_eq!(app.ask("copy").trim(), format!("ok {word}"), "{after}");
+    };
+    app.click("talk-fold i2");
+    see(&mut app, "\ntalk-step i3 ");
+    stays(&mut app, "its turn's steps opened");
+    app.ask("command 79");
+    stays(&mut app, "the panel went or came");
+    app.ask("resize 900 800");
+    stays(&mut app, "a narrower window");
+    app.ask("resize 1280 800");
+    app.ask("command 79");
+    app.click("talk-fold-open i2");
+    until(|| !app.scene().contains("\ntalk-step i3 "));
+    stays(&mut app, "all as before");
+    // Held as the panel comes, it goes on from the word it took.
+    let held = twice(x + 200, y + 56);
+    app.at_once(&held[..3]);
+    app.ask("command 79");
+    app.still();
+    let [x, y, ..] = rect_of(&app.scene(), "talk-text i5 ");
+    app.at_once(&[format!("mouse drag 0 {} {}", x + 2, y + 12), format!("mouse up 0 {} {}", x + 2, y + 12)]);
+    let copied = app.ask("copy").trim().trim_start_matches("ok ").to_owned();
+    assert!(TEXT.starts_with(&copied) && copied.ends_with(&word), "{copied} | {word}");
+}
+
 /// Every word of an answer is copied as it is written, on every line the
 /// column breaks and whatever letters stand before it: the window cut a
 /// letter of two bytes in half there and was gone.
