@@ -48,13 +48,13 @@ Start from one of the project’s GitHub issues, and its words and pictures come
   <img src="docs/images/start-light.png" alt="The page for new work. What’s next in orbit, over a field with the task typed. In the field Claude Code, the profile it starts with, and what its plan has left. Under it the branch the work begins on.">
 </picture>
 
-The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that under the field. A folder without Git works too.
+The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that beside the agent. A folder without Git works too.
 
 ## As a chat or in a terminal
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like where you start, and change it whenever you want: the conversation goes on.
 
-An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
+An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` in a shell, shows as a chat too. Press **Chat** at the right end of the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -63,9 +63,9 @@ An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` i
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
 - **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
-- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand over the field, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand at the end of the conversation, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it.
-- **The agent’s own commands.** Status, Context, MCP, Instructions, Allowed commands and Review stand by name above the chat’s field, as far as the agent has them, and so do /status, /mcp, /memory, /permissions and /agents.
+- **The agent’s own panels.** Status, Context, MCP Servers, Instructions, Allowed Commands and Review… are under **Agent** in the chat’s **…** menu, as far as the agent has them, and /status, /mcp, /memory, /permissions and /agents open them too.
 - **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
@@ -73,7 +73,7 @@ Claude Code, Codex, Pi and Antigravity can be used both ways, and OpenCode and t
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, or the one its page names, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
+Press **+** beside the tabs. One card has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project starts new work with, and → opens its models and efforts under it. The same card opens where you start new work, and from the model of a chat that runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
@@ -83,7 +83,7 @@ Press **+** beside the tabs. One list has a terminal, your conversations to resu
 - **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
 - **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship signs in nowhere, and changes accounts only where you named a fallback.
 - **When a plan runs out.** Name the profile that starts in its place, and the window says so when it does. A chat stopped by its limit can go on by itself when the plan starts anew.
-- **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the computer in front, all the time, and a press on it every limit of every plan, with the pace you use it at.
+- **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the account in front, and a press on it every limit of every plan, with the pace you use it at.
 - **Current, on every computer.** The Agents page shows each agent’s version and the newest one. **Update** brings it in a tab you can watch, on the computer that runs the agent, and never under an agent at work without asking. `moonship agents update --all` does the same from a shell.
 - **From the first minute.** The Welcome page finds your agents and whether they are signed in, installs a missing one with its makers’ own line in a terminal you watch, takes your Ghostty or iTerm2 look, and offers a first project from where your agents worked lately.
 - **Kept where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
@@ -107,7 +107,7 @@ Mark a row Done when you have finished with it, snooze it until later or archive
   <img src="docs/images/changes-light.png" alt="A diff in the middle with a note on one line, and the changed files at the right.">
 </picture>
 
-Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
+Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, **Delete Workspace…** removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
 
 The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, or at its prompt, for you to read and send.
 
@@ -127,12 +127,12 @@ A scheduled task tells an agent the same words once, every few hours, on weekday
 
 ## Find anything
 
-**⌘P** searches workspaces, tabs, files, commands, settings, development servers and what was said in your conversations, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Project** finds words in every file of the project, and every key can be yours.
+**⌘P** finds a workspace, a tab or something said in a conversation on any connected computer, a file or a development server of the one in front, and every command and setting, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Files** finds words in every file of the project, and every key can be yours.
 
 ## Work from anywhere
 
 - **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on and their last screen stays in view. [How to connect computers](docs/bridges.md).
-- **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
+- **On your phone.** Scan the code of **Connect a Phone…** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
 
 ## Nothing dies
 
