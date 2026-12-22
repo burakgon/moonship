@@ -76,6 +76,9 @@ pub struct Live {
     /// The number the screen's first row had when the Core sent it: the
     /// history counts rows from there.
     first: u64,
+    /// The number of the first row kept since a program cleared the history,
+    /// as `clear` does; 0 where none has.
+    kept: u64,
     /// Rows of the history the Core sent, not yet shown.
     viewport: Option<Viewport>,
     /// What the Core answered a find, by the number it was asked by: where
@@ -392,7 +395,13 @@ pub struct Selection {
     unit: Unit,
     /// The rows its numbers are of.
     of: Rows,
+    /// The button that draws it is still down.
+    held: bool,
 }
+
+/// How long what is selected shows nothing before it is let go: a program
+/// may clear its screen only to draw it anew.
+const LET_GO: Duration = Duration::from_millis(250);
 
 /// A selection held past its Pane's top or bottom: where the pointer is,
 /// when the history last went on under it, and what of a row it has gone
@@ -443,6 +452,24 @@ impl Selection {
         let (first, last) = self.ends().filter(|_| self.of == of)?;
         in_sight(first, last, top, size)
     }
+
+    /// Whether nothing is left of its text: its rows were cleared, as by
+    /// `clear`, or left the alternate screen, or that screen is no more. Not
+    /// while it is drawn, nor where the Core still keeps rows of it.
+    fn gone(&self, live: &Live) -> bool {
+        let Some((first, last)) = self.ends().filter(|_| !self.held && self.unit != Unit::All) else { return false };
+        let alternate = live.screen.modes().alt_screen;
+        let (top, kept) = match self.of {
+            Rows::Alternate(of) if alternate && of == live.screens => (live.screen.scrolled(), live.screen.scrolled()),
+            Rows::Main(of) if of == live.reflowed && alternate => return false,
+            Rows::Main(of) if of == live.reflowed => (live.top(), live.kept),
+            _ => return true,
+        };
+        if last.0 < kept {
+            return true;
+        }
+        first.0.max(kept) >= top && in_sight(first, last, top, live.screen.size()).is_some_and(|(a, b)| live.screen.blank_between(a, b))
+    }
 }
 
 /// The first and last cells of a screen of `size` between two others, by the
@@ -487,6 +514,8 @@ pub struct Pane {
     /// Scrolling not yet a whole line, down and across.
     scrolled: (f64, f64),
     selection: Option<Selection>,
+    /// Since when nothing is left of what is selected.
+    gone: Option<Instant>,
     /// The history shown in place of the screen, if it is scrolled back,
     /// and the row asked for last.
     back: Option<Back>,
@@ -583,6 +612,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         detached: false,
         stream: stream.try_clone().ok(),
         first: 0,
+        kept: 0,
         viewport: None,
         found: None,
         reflowed: 0,
@@ -678,7 +708,11 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
         };
         let len = frame.len();
         if let Some(bytes) = Reply::output(frame) {
+            let epoch = live.screen.history_epoch();
             live.screen.feed(bytes);
+            if live.screen.history_epoch() != epoch {
+                live.kept = live.top();
+            }
             // Answers to the program's queries come from the Core,
             // never from here; the clipboard it sets, from here.
             for event in live.screen.take_events() {
@@ -696,7 +730,10 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 Some(Reply::Attached { cols, rows, len }) => {
                     let seen = live.keeps();
                     live.screens += 1;
-                    live.reflowed += u64::from(live.screen.size().0 != cols);
+                    if live.screen.size().0 != cols {
+                        live.reflowed += 1;
+                        live.kept = 0;
+                    }
                     let before = std::mem::replace(&mut live.screen, screen(cols, rows));
                     if seen && live.last.is_none() {
                         live.last = Some((live.screen_connection, before));
@@ -765,6 +802,7 @@ impl Pane {
             reported: None,
             scrolled: (0.0, 0.0),
             selection: None,
+            gone: None,
             back: None,
             link: None,
             wanted: None,
@@ -822,6 +860,9 @@ impl Pane {
             if let Some(rest) = self.recount(version, Instant::now()) {
                 view.waker().wake_after(rest);
             }
+        }
+        if self.let_go(Instant::now()) {
+            view.request_frame();
         }
         // Rejoining a Bridge offers our size, without taking it from
         // someone who has been working on the other computer.
@@ -896,6 +937,35 @@ impl Pane {
                 to => self.want_at(to, version),
             }
         }
+    }
+
+    /// Notes, as a frame was drawn, whether anything is left of what is
+    /// selected; how long to wait where that is new, to let it go then.
+    pub fn watch_selection(&mut self, live: &Live, now: Instant) -> Option<Duration> {
+        if !self.selection.is_some_and(|selection| selection.gone(live)) {
+            self.gone = None;
+            return None;
+        }
+        (self.gone.is_none()).then(|| {
+            self.gone = Some(now);
+            LET_GO + Duration::from_millis(2)
+        })
+    }
+
+    /// Lets go of a selection that nothing has been left of for a while, so
+    /// that its ground does not stay behind over blank rows; whether it did.
+    fn let_go(&mut self, now: Instant) -> bool {
+        if self.gone.is_none_or(|since| now < since + LET_GO) {
+            return false;
+        }
+        self.gone = None;
+        let live = lock(&self.live);
+        let gone = live.owed == 0 && self.selection.is_some_and(|selection| selection.gone(&live));
+        drop(live);
+        if gone {
+            self.selection = None;
+        }
+        gone
     }
 
     /// History shown with the screen's rows below it shows them as they
@@ -1352,7 +1422,7 @@ impl Pane {
     /// Selects the whole Terminal, its history too, which the Core keeps.
     pub fn select_all(&mut self, view: View) {
         self.leave_copy(view);
-        self.selection = Some(Selection { anchor: (0, 0, 0), head: (0, 0, 0), unit: Unit::All, of: Rows::Main(0) });
+        self.selection = Some(Selection { anchor: (0, 0, 0), head: (0, 0, 0), unit: Unit::All, of: Rows::Main(0), held: false });
         view.request_frame();
     }
 
@@ -1642,11 +1712,16 @@ impl Pane {
         let touched = (top + row as u64, first, last);
         drop(live);
         match mouse.kind {
-            MouseKind::Down if !extends => self.selection = Some(Selection { anchor: touched, head: touched, unit, of }),
+            MouseKind::Down if !extends => self.selection = Some(Selection { anchor: touched, head: touched, unit, of, held: true }),
             MouseKind::Down | MouseKind::Dragged => self.drag_to(touched, of),
-            MouseKind::Up | MouseKind::Moved => return,
+            MouseKind::Up | MouseKind::Moved => {}
         }
-        request_frame();
+        if let Some(selection) = &mut self.selection {
+            selection.held = matches!(mouse.kind, MouseKind::Down | MouseKind::Dragged);
+        }
+        if mouse.kind != MouseKind::Moved {
+            request_frame();
+        }
     }
 
     /// Moves the end of the selection the pointer has, where the rows are
@@ -2063,6 +2138,7 @@ mod tests {
             detached: false,
             stream: None,
             first: 0,
+            kept: 0,
             viewport: None,
             found: None,
             reflowed: 0,
@@ -2598,6 +2674,65 @@ mod tests {
         assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("two"), None));
         lock(&live).screen.feed(b"\x1b[?1049l");
         assert!(!pane.selects());
+    }
+
+    /// Text selected and then cleared is let go a moment later, that no
+    /// ground stays over blank rows; what is drawn anew in its place is not,
+    /// nor what the Core still keeps, nor a selection still being drawn.
+    #[test]
+    fn a_selection_is_let_go_once_its_text_was_cleared() {
+        let up = |pane: &mut Pane| point(pane, MouseKind::Up, (0, 0), 1);
+        let began = Instant::now();
+        let (later, after) = (began + LET_GO / 2, began + LET_GO);
+        let draw = |pane: &mut Pane, live: &Shared, text: &str, now| {
+            let mut inbox = Queue::default();
+            inbox.push(&Reply::Output { bytes: text.as_bytes().to_vec() }.encode());
+            take(&mut inbox, live, || {});
+            pane.watch_selection(&lock(live), now).is_some()
+        };
+        let rows = "\x1b[Hone\r\ntwo\r\nthree";
+        let clear = "\x1b[H\x1b[2J\x1b[3J";
+        let selected = |rows: &str| {
+            let (mut pane, live) = in_use();
+            lock(&live).first = 100;
+            draw(&mut pane, &live, rows, began);
+            press(&mut pane, (1, 0), 3);
+            (pane, live)
+        };
+
+        let (mut pane, live) = selected(rows);
+        assert!(!draw(&mut pane, &live, clear, began) && !pane.let_go(after), "it is still drawn");
+        up(&mut pane);
+        assert!(draw(&mut pane, &live, "\x1b[H$ ", began) && !draw(&mut pane, &live, "l", later), "noted once");
+        assert!(!pane.let_go(later) && pane.selection.is_some());
+        assert!(pane.let_go(after) && pane.selection.is_none());
+
+        // Drawn anew at once, it stays.
+        let (mut pane, live) = selected(rows);
+        up(&mut pane);
+        assert!(draw(&mut pane, &live, "\x1b[2J", began) && !draw(&mut pane, &live, rows, later));
+        assert!(!pane.let_go(after) && pane.selected().as_deref() == Some("two"));
+
+        // Its first row has gone to the history, which the Core keeps: only
+        // clearing that too lets it go.
+        let (mut pane, live) = selected(rows);
+        drag(&mut pane, (2, 0));
+        up(&mut pane);
+        assert!(!draw(&mut pane, &live, "\x1b[5;1H\r\n\r\n\x1b[2J", began));
+        assert_eq!(pane.selects_beyond(), whole((101, 0), (102, 19)));
+        assert!(draw(&mut pane, &live, "\x1b[3J", began) && pane.let_go(after));
+
+        // What a program wrote on the alternate screen goes with it; the
+        // main screen's comes back.
+        let (mut pane, live) = selected(rows);
+        up(&mut pane);
+        assert!(!draw(&mut pane, &live, "\x1b[?1049h\x1b[Hof an editor", began));
+        assert!(!draw(&mut pane, &live, "\x1b[?1049l", began) && pane.selected().as_deref() == Some("two"));
+        draw(&mut pane, &live, "\x1b[?1049h\x1b[Hof an editor", began);
+        press(&mut pane, (0, 3), 2);
+        up(&mut pane);
+        assert_eq!(pane.selected().as_deref(), Some("an"));
+        assert!(draw(&mut pane, &live, "\x1b[?1049l", began) && pane.let_go(after));
     }
 
     #[test]

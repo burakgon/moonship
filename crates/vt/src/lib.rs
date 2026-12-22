@@ -590,6 +590,12 @@ impl Screen {
         self.grid.history_total - self.grid.history.len() as u64
     }
 
+    /// Changes as rows of the history are forgotten all at once, as a
+    /// program asks for with `clear`, or are numbered anew.
+    pub fn history_epoch(&self) -> u64 {
+        self.grid.history_epoch
+    }
+
     /// Numbers the history's rows from `start` on, as the screen a snapshot
     /// was taken from numbered them (see [`Screen::history_start`]): for a
     /// new screen just fed that snapshot. A snapshot is terminal output,
@@ -640,6 +646,17 @@ impl Screen {
         }
         write_pen(&mut out, &g.links, &mut style, Style::DEFAULT);
         out
+    }
+
+    /// Whether the visible cells from `from` to `to`, both included, as
+    /// (row, column), have no text.
+    pub fn blank_between(&self, from: (usize, usize), to: (usize, usize)) -> bool {
+        let g = &self.grid;
+        (from.0..=to.0.min(g.cells.len() - 1)).all(|row| {
+            let first = if row == from.0 { from.1 } else { 0 };
+            let last = if row == to.0 { to.1 + 1 } else { g.cols() };
+            g.cells[row].iter().take(last).skip(first).all(|cell| g.text(cell).trim().is_empty())
+        })
     }
 
     /// The text of the visible cells from `from` to `to`, both included, as

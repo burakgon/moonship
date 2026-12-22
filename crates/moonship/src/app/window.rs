@@ -4100,6 +4100,9 @@ impl Viewer {
             if waiting { continue; }
             live.changed = false;
             pane.drawn(&live);
+            if let Some(rest) = pane.watch_selection(&live, Instant::now()) {
+                view.waker().wake_after(rest);
+            }
             // What a program shown set the clipboard to.
             if let Some(text) = live.clipboard.take()
                 && let Err(reason) = view.set_pasteboard_text(&text)
