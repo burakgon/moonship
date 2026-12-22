@@ -2005,12 +2005,12 @@ struct EngineTests {
             DisplayDivision(
                 frame: CGRect(x: 208, y: -72, width: 2, height: 669),
                 margins: .init(top: 0, leading: 7, bottom: 0, trailing: 9), in: size, minimum: minimum))
-        #expect(book.horizontal && book.dock(leading: false) == .right)
+        #expect(book.horizontal)
         #expect(book.length(first: true) == 201 && book.start(first: false) == 219)
         #expect(book.length(first: false) == 461)
         let tabletop = try #require(
             DisplayDivision(frame: CGRect(x: -4, y: 339, width: 696, height: 0), in: size, minimum: minimum))
-        #expect(!tabletop.horizontal && tabletop.dock(leading: true) == .top)
+        #expect(!tabletop.horizontal)
         #expect(tabletop.length(first: true) == 335 && tabletop.length(first: false) == 162)
         for frame in [
             CGRect.null, .infinite, .zero, CGRect(x: 32, y: 0, width: 5, height: 500),
@@ -2720,7 +2720,7 @@ struct EngineTests {
         let browser = Browser()
         browser.visit("localhost:8080/demo?a=x#two")
         #expect(browser.pages.isEmpty)
-        let site = try #require(browser.pending)
+        let site = try #require(browser.pending?.site)
         #expect(site.loopback && site.port == 8080)
         #expect(try site.via(60701).absoluteString == "http://127.0.0.1:60701/demo?a=x#two")
         #expect(try Site("5173").loopback)
@@ -2733,23 +2733,6 @@ struct EngineTests {
         #expect(try !Site("example.org").loopback)
         for url in ["file:///etc/hosts", "ssh://a", "http://u:p@localhost:8080/", "https://localhost:99999"] {
             #expect(throws: BridgeFailure.self) { try Site(url) }
-        }
-    }
-
-    @Test func previewProtectsTheTerminalOnCompactDisplays() {
-        #expect(!DockSize.fits(.right, in: .init(width: 390, height: 620)))
-        #expect(DockSize.placement(.right, in: .init(width: 390, height: 620)) == .bottom)
-        #expect(DockSize.placement(.top, in: .init(width: 780, height: 390)) == .right)
-        #expect(DockSize.placement(.top, in: .init(width: 390, height: 620)) == .top)
-        #expect(DockSize.fits(.bottom, in: .init(width: 390, height: 620)))
-        #expect(!DockSize.fits(.bottom, in: .init(width: 390, height: 240)))
-        #expect(DockSize.fits(.right, in: .init(width: 850, height: 480)))
-        for width in [635.0, 720, 951, 1194] {
-            for movement in [-3000.0, -200, 0, 250, 4000] {
-                let split = DockSize(length: width, share: 0.48, movement: movement, leading: false, horizontal: true)
-                #expect(split.preview >= 292)
-                #expect(width - split.preview - 9 >= 292)
-            }
         }
     }
 

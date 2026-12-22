@@ -1595,24 +1595,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("file-add").isEnabled)
     }
 
-    func testPreviewFromTerminal() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives terminal-preview-4321.")
-        try start()
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
-        app.typeText("echo http://localhost:4321/path\n")
-        button("keyboard").tap()
-        sessionMenu().tap()
-        menuButton("Browser").tap()
-        let origin = button("terminal-preview-4321")
-        XCTAssertEqual(origin.label, "http://localhost:4321")
-        capture("Local projects")
-        origin.tap()
-        XCTAssertTrue(button("Open tunnel").exists)
-        button("Cancel").tap()
-        XCTAssertTrue(button("terminal-preview-4321").exists)
-    }
-
     private func tapWrappedAddress(direct: Bool) throws {
         if direct { try useDirectOnly() } else { try start() }
         let grid = try newTestTerminal()
@@ -1673,11 +1655,11 @@ final class Flows: XCTestCase {
         button("keyboard").tap()
         XCTAssertEqual(try tap(34), original)
         questionButton("link-here", "Open on This Phone").tap()
-        button("Open tunnel").tap()
+        answerTunnel()
         XCTAssertTrue(
             app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
             app.debugDescription)
-        button("Close").tap()
+        button("browser-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         endTestTerminal(grid)
     }
@@ -1742,113 +1724,185 @@ final class Flows: XCTestCase {
         XCTAssertTrue(image.waitForNonExistence(timeout: 4))
     }
 
-    func testBrowserOverSSH() throws {
-        try start()
+    /// The computer's browser, from the session's "…".
+    private func openBrowser() {
         sessionMenu().tap()
         menuButton("Browser").tap()
-        // A new tab offers the computer's development servers; one opens through a tunnel.
+    }
+
+    /// The menu of the page in front: the system's "…" in a Duo's column,
+    /// beside the address on an iPhone.
+    private func pageMenu() -> XCUIElement {
+        let own = app.buttons["browser-menu"].firstMatch
+        if own.waitForExistence(timeout: 1) { return own }
+        let system = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
+        return system.allElementsBoundByIndex.first { $0.isHittable } ?? system.firstMatch
+    }
+
+    /// The answer to the question before a tunnel opens.
+    private func answerTunnel(_ answer: String = "Open Tunnel") {
+        let question = app.alerts["Open tunnel?"].firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.staticTexts.allElementsBoundByIndex.contains { $0.label.hasSuffix(" is on Studio.") })
+        question.buttons[answer].tap()
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// The fixture's website, from the list of running servers.
+    private func openServerPage() -> XCUIElement {
         let server = app.buttons["running-server"].firstMatch
         XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
         server.tap()
-        let tunnel = app.buttons["Open tunnel"].firstMatch
-        if tunnel.waitForExistence(timeout: 3) { tunnel.tap() }
+        answerTunnel()
         let first = app.webViews.staticTexts["A day near the shore"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        return first
+    }
+
+    /// A server of the computer opens through a tunnel that is asked about.
+    /// The page has the whole screen, its history goes back and forth, and
+    /// closing the browser leaves the session as it was.
+    func testBrowserOverSSH() throws {
+        try start()
+        let keyboard = app.keyboards.firstMatch.exists
+        openBrowser()
+        // Not wanted: nothing opens, and nothing written is lost.
+        let server = app.buttons["running-server"].firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 10), app.debugDescription)
+        server.tap()
+        answerTunnel("Cancel")
+        XCTAssertTrue(server.isHittable)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        let first = openServerPage()
         capture("Preview via SSH", fold: false)
         let page = app.webViews.firstMatch
         let window = app.windows.firstMatch
-        // The page uses the whole display, under the bar.
         XCTAssertGreaterThanOrEqual(page.frame.maxY, window.frame.maxY - 1, app.debugDescription)
-        let address = app.descendants(matching: .any)["browser-address"].firstMatch
-        address.tap()
+        let (back, forward) = (button("browser-back"), button("browser-forward"))
+        XCTAssertFalse(back.isEnabled || forward.isEnabled)
+        // The same address again reads the page anew, with no band where the keyboard was.
+        button("browser-address").tap()
+        let field = app.textFields["browser-address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         capture("Address with the keyboard", fold: false)
         app.typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
-        // No band where the keyboard was.
         XCTAssertGreaterThanOrEqual(page.frame.maxY, window.frame.maxY - 1, app.debugDescription)
         capture("After the keyboard", fold: false)
         let link = app.webViews.links["Next story →"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 5))
-        if !link.isHittable { page.swipeUp() }
+        // The page passes under the address: what lies there is scrolled clear of it first.
+        let foot = button("browser-address").frame.minY
+        for _ in 0..<4 where link.frame.maxY > foot { page.swipeUp(velocity: .slow) }
         link.tap()
-        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 6))
+        let second = app.webViews.staticTexts["After the last ferry"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        back.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(forward.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        forward.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
         button("browser-close").tap()
-        XCTAssertTrue(app.descendants(matching: .any)["workspace-tabs"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5))
+        XCTAssertEqual(app.keyboards.firstMatch.exists, keyboard)
+        // Opened again, it stands where it was.
+        openBrowser()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
     }
 
-    func testReviewMarkupDelivery() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives browser-bookmark, markup-cover, markup-pin.")
+    /// Another server's address opens beside the page in front, never over it; further on its own
+    /// server the page goes itself, with the way back. While an address is written the open pages
+    /// stand in the list, to go to or to close.
+    func testTypedAddress() throws {
         try start()
-        sessionMenu().tap()
-        menuButton("Browser").tap()
-        button("browser-bookmark").tap()
-        button("Open tunnel").tap()
-        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
-        button("page-options").tap()
-        button("page-capture").tap()
-        button("Capture and mark up").tap()
-        let image = app.images["markup-picture"].firstMatch
-        XCTAssertTrue(image.waitForExistence(timeout: 6))
-        button("markup-pin").tap()
-        image.tap()
-        capture("Markup pin", fold: false)
-        button("markup-cover").tap()
-        image.tap()
-        let from = image.coordinate(withNormalizedOffset: .init(dx: 0.82, dy: 0.31))
-        let to = image.coordinate(withNormalizedOffset: .init(dx: 0.15, dy: 0.22))
-        from.press(forDuration: 0.12, thenDragTo: to)
-        capture("Markup cover", fold: false)
-        button("Undo").tap()
-        XCTAssertTrue(button("Redo").isEnabled)
-        button("Redo").tap()
-        let undo = button("Undo")
-        XCTAssertTrue(undo.isEnabled)
-        let upload = button("markup-upload")
-        upload.tap()
-        let review = app.alerts["Upload to private folder?"].firstMatch
-        XCTAssertTrue(review.waitForExistence(timeout: 5), app.debugDescription)
-        let destination = review.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ")
-        for part in ["Studio", "@127.0.0.1:", "~/.moonship-uploads", "Preview.png"] {
-            XCTAssertTrue(destination.contains(part))
-        }
-        review.buttons["Cancel"].tap()
-        XCTAssertTrue(review.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(undo.isEnabled)
-        upload.tap()
-        review.buttons["Upload"].tap()
-        let saved = app.alerts["Preview uploaded"].firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 8), app.debugDescription)
-        let path = try XCTUnwrap(
-            saved.staticTexts.allElementsBoundByIndex.map(\.label).first { $0.hasSuffix("-Preview.png") })
-        XCTAssertTrue(path.contains("/.moonship-check.") && path.contains("/.moonship-uploads/"))
-        saved.buttons["Done"].tap()
-        XCTAssertTrue(saved.waitForNonExistence(timeout: 5))
-        button("markup-share").tap()
-        let share = app.otherElements["ActivityListView"].firstMatch
-        XCTAssertTrue(share.waitForExistence(timeout: 6), app.debugDescription)
-        // A transient accessibility entry can precede the actual system sheet.
-        // Wait until its content is visible before interacting with it.
-        let copy = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'com.apple.UIKit.activity.CopyToPasteboard' OR label == 'Copy'")
-        ).firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 6), app.debugDescription)
-        let outside = app.otherElements["PopoverDismissRegion"].firstMatch
-        if outside.exists {
-            // iOS can anchor the activity list on either side of the button.
-            let background = outside.frame
-            let list = share.frame
-            let edge: CGFloat = list.midY < background.midY ? 0.88 : 0.12
-            outside.coordinate(withNormalizedOffset: .init(dx: 0.22, dy: edge)).tap()
-        } else {
-            share.swipeDown()
-        }
-        XCTAssertTrue(share.waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(undo.isEnabled)
-        button("markup-close").tap()
-        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        openBrowser()
+        let first = openServerPage()
+        let second = app.webViews.staticTexts["After the last ferry"].firstMatch
+        let pages = app.buttons.matching(identifier: "open-page")
+        let field = app.textFields["browser-address"].firstMatch
+        button("browser-address").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        let place = try XCTUnwrap(field.value as? String)
+        XCTAssertTrue(place.hasPrefix("localhost:"), place)
+        XCTAssertEqual(pages.count, 1)
+        // The address stands chosen: another takes its place at once.
+        app.typeText(place + "/second")
+        app.typeText("\n")
+        XCTAssertTrue(second.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        button("browser-back").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 6), app.debugDescription)
+        // A port where nothing listens. Not wanted at first: what was written stays, and so does the keyboard.
+        button("browser-address").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        app.typeText("localhost:9")
+        app.typeText("\n")
+        answerTunnel("Cancel")
+        XCTAssertEqual(field.value as? String, "localhost:9")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        app.typeText("\n")
+        answerTunnel()
+        let again = button("browser-again")
+        XCTAssertTrue(again.waitForExistence(timeout: 12), app.debugDescription)
+        capture("Page that did not load", fold: false)
+        button("browser-address").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(pages.count, 2, app.debugDescription)
+        XCTAssertTrue(pages.element(boundBy: 1).isSelected)
+        capture("Open pages", fold: false)
+        pages.element(boundBy: 0).tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        // Another word, and nothing after all: the page is where it was.
+        button("browser-address").tap()
+        app.typeText("elsewhere")
+        button("browser-cancel").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        // A closed page leaves its neighbour in front; the last one leaves the list.
+        pageMenu().tap()
+        menuButton("Close Page").tap()
+        XCTAssertTrue(again.waitForExistence(timeout: 5), app.debugDescription)
+        pageMenu().tap()
+        menuButton("Close Page").tap()
+        XCTAssertTrue(app.buttons["running-server"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(pages.count, 0)
+        button("browser-close").tap()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 5))
+    }
+
+    /// The page's menu: found words are counted, and a picture of the page
+    /// is marked up for the agent; both leave the page as it was.
+    func testPageMenu() throws {
+        try start()
+        openBrowser()
+        let first = openServerPage()
+        pageMenu().tap()
+        capture("Page menu", fold: false)
+        menuButton("Find in Page").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeText("shore")
+        capture("Find in page", fold: false)
+        app.buttons.matching(NSPredicate(format: "label == 'Done' OR identifier == 'find.doneButton'")).firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        // Find's bar had the place of the address.
+        XCTAssertTrue(button("browser-address").wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        pageMenu().tap()
+        menuButton("Share…").tap()
+        let sharing = app.descendants(matching: .any)["ActivityListView"].firstMatch
+        XCTAssertTrue(sharing.waitForExistence(timeout: 10), app.debugDescription)
+        capture("Share a page", fold: false)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap()
+        XCTAssertTrue(sharing.waitForNonExistence(timeout: 5), app.debugDescription)
+        pageMenu().tap()
+        menuButton("Mark Up and Send to Agent").tap()
+        try markPicture("Page")
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("browser-address").isHittable)
     }
 
     private func openProjectFile(_ path: String, query: String) throws -> XCUIElement {
@@ -2642,7 +2696,7 @@ final class Flows: XCTestCase {
         let server = app.buttons["running-server"].firstMatch
         XCTAssertTrue(server.waitForExistence(timeout: 9), app.debugDescription)
         server.tap()
-        button("Open tunnel").tap()
+        button("Open Tunnel").tap()
         let first = app.webViews.staticTexts["A day near the shore"].firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
         capture("Paired preview")
@@ -2685,21 +2739,10 @@ final class Flows: XCTestCase {
     }
 
     func testDirectOnlyDevelopmentServer() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives browser-find-servers, connection-live, preview-port-tab.")
+        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live.")
         try useDirectOnly()
-        sessionMenu().tap()
-        menuButton("Browser").tap()
-        let search = app.buttons["browser-find-servers"].firstMatch
-        if !search.isHittable { presentedContent().swipeUp() }
-        search.tap()
-        let server = app.buttons["running-server"].firstMatch
-        XCTAssertTrue(server.waitForExistence(timeout: 6), app.debugDescription)
-        capture("Development servers")
-        server.tap()
-        button("Open tunnel").tap()
-        let first = app.webViews.staticTexts["A day near the shore"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
+        openBrowser()
+        _ = openServerPage()
         capture("Preview over Direct")
         let link = app.webViews.links["Next story →"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 6))
@@ -2707,15 +2750,6 @@ final class Flows: XCTestCase {
         link.tap()
         XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
         button("browser-close").tap()
-        sessionMenu().tap()
-        button("Commands").tap()
-        let field = app.textFields["command-search"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.tap()
-        field.typeText("forwarded ports\n")
-        button("preview-port-tab").tap()
-        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 6))
-        XCTAssertFalse(app.buttons["Open tunnel"].exists)
     }
 
     // MARK: Screens
@@ -3916,111 +3950,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button.exists && button.isHittable)
         XCTAssertLessThan(button.frame.midX, content.frame.midX)
         XCTAssertGreaterThan(button.frame.minY, initial.maxY)
-    }
-
-    func testSingleAddressAndFullScreen() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives browser-address-clear, browser-bookmark, browser-fullscreen."
-        )
-        try start()
-        sessionMenu().tap()
-        menuButton("Browser").tap()
-        button("browser-bookmark").tap()
-        button("Open tunnel").tap()
-        let page = app.webViews.firstMatch
-        let story = page.staticTexts["A day near the shore"]
-        XCTAssertTrue(story.waitForExistence(timeout: 10))
-        let location = button("browser-location")
-        let field = app.textFields["browser-address"].firstMatch
-        for _ in 0..<2 {
-            location.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 4))
-            XCTAssertTrue(try XCTUnwrap(field.value as? String).contains("localhost"))
-            XCTAssertFalse(location.exists)
-            XCTAssertEqual(app.textFields.matching(identifier: "browser-address").count, 1)
-            XCTAssertTrue(button("browser-go").isHittable)
-            XCTAssertGreaterThanOrEqual(field.frame.minY + 2, page.frame.maxY)
-            capture("Single address bar")
-            button("browser-address-clear").tap()
-            XCTAssertFalse(button("browser-go").isEnabled)
-            button("Cancel").tap()
-            XCTAssertTrue(location.waitForExistence(timeout: 4))
-            XCTAssertFalse(field.exists)
-        }
-        let initial = page.frame
-        let window = app.windows.firstMatch.frame
-        // A loaded page needs one control bar. The title and another
-        // row of browser controls took most of the space in landscape.
-        let header = app.navigationBars["Browser"].firstMatch
-        XCTAssertFalse(header.exists && header.isHittable)
-        XCTAssertLessThanOrEqual(initial.minY, window.minY + 72)
-        XCTAssertTrue(button("page-options").isHittable)
-        XCTAssertTrue(button("browser-close").isHittable)
-        capture("Browser controls", fold: false)
-        button("browser-fullscreen").tap()
-        XCTAssertTrue(location.waitForNonExistence(timeout: 4))
-        let restore = button("Show controls")
-        XCTAssertTrue(restore.isHittable)
-        XCTAssertTrue(story.exists)
-        if page.frame.width > initial.width + 30 {
-            // On the cover we recover the side strip but leave the
-            // camera clear. Check the rendered page as well as its frame.
-            XCTAssertGreaterThan(page.frame.width * page.frame.height, initial.width * initial.height * 1.15)
-            let right = page.staticTexts["Journal"].firstMatch
-            XCTAssertTrue(right.waitForExistence(timeout: 3))
-            XCTAssertGreaterThan(right.frame.maxX, initial.maxX)
-            XCTAssertFalse(right.frame.intersects(restore.frame))
-        } else {
-            XCTAssertGreaterThan(page.frame.height, initial.height + 30)
-        }
-        // On the Duo the application's accessibility frame can retain
-        // the other display's portrait height after a switch.
-        let bounds = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(page.frame.width, bounds.width * 0.80, app.debugDescription)
-        XCTAssertGreaterThan(page.frame.height, bounds.height * 0.80, app.debugDescription)
-        capture("Browser full screen")
-        try moveControls(restore, over: page)
-        capture("Browser moved controls", fold: false)
-        restore.tap()
-        XCTAssertTrue(location.waitForExistence(timeout: 4))
-        XCTAssertTrue(story.exists)
-        button("browser-new-tab").tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        XCTAssertEqual(app.textFields.matching(identifier: "browser-address").count, 1)
-        XCTAssertFalse(location.exists)
-        button("Cancel").tap()
-        XCTAssertTrue(story.exists)
-        button("browser-close").tap()
-        XCTAssertTrue(button("terminal-overview").isHittable)
-    }
-
-    func testBrowserKeyboard() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives browser-bookmark, terminal-overview.")
-        try start()
-        connectSimulatedKeyboard()
-        app.typeKey("b", modifierFlags: [.option, .command])
-        button("browser-bookmark").tap()
-        button("Open tunnel").tap()
-        let heading = app.webViews.staticTexts["A day near the shore"].firstMatch
-        XCTAssertTrue(heading.waitForExistence(timeout: 10))
-        let location = app.textFields["browser-address"]
-        app.typeKey("l", modifierFlags: .command)
-        XCTAssertTrue(location.waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertTrue(try XCTUnwrap(location.value as? String).contains("localhost"))
-        app.typeKey("t", modifierFlags: .command)
-        XCTAssertFalse(try XCTUnwrap(location.value as? String).contains("localhost"))
-        button("Cancel").tap()
-        app.typeKey("m", modifierFlags: [.command, .shift])
-        XCTAssertTrue(button("Undo").exists)
-        button("Close").tap()
-        app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(button("Reopen last tab").exists, app.debugDescription)
-        app.typeKey("t", modifierFlags: [.command, .shift])
-        XCTAssertTrue(button("Open tunnel").exists)
-        button("Open tunnel").tap()
-        XCTAssertTrue(heading.waitForExistence(timeout: 8))
-        app.typeKey("b", modifierFlags: [.option, .command])
-        XCTAssertTrue(button("terminal-overview").exists)
     }
 
     func testCloseTargetsAndCancel() throws {

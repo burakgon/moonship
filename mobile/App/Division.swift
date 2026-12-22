@@ -39,7 +39,4 @@ struct DisplayDivision: Equatable {
 
     func length(first: Bool) -> CGFloat { first ? firstEnd : total - secondStart }
     func start(first: Bool) -> CGFloat { first ? 0 : secondStart }
-    func dock(leading: Bool) -> Browser.Dock {
-        horizontal ? (leading ? .left : .right) : (leading ? .top : .bottom)
-    }
 }

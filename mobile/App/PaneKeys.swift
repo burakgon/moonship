@@ -59,10 +59,7 @@ extension Computer {
     func adjustDivider(_ side: Side) {
         guard !fixedDivision, let selected else { return }
         let amount = side == .right || side == .down ? 1 : -1
-        if let dock = browser.visibleDock, dock.horizontal == (side == .right || side == .left) {
-            let delta = Double(amount) * (dock.leading ? 0.05 : -0.05)
-            browser.share = min(0.8, max(0.2, browser.share + delta))
-        } else if let node = group,
+        if let node = group,
             let position = node.divider(for: selected, toward: side)
                 ?? node.divider(for: selected, toward: side.opposite)
         {
@@ -72,7 +69,6 @@ extension Computer {
 
     func balance() {
         guard !fixedDivision, let selected else { return }
-        if browser.visibleDock != nil { browser.share = 0.5 }
         if let node = group, node.ids.count > 1 { perform(.balance(selected)) }
     }
 }

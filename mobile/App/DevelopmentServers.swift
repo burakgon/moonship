@@ -46,7 +46,11 @@ enum AppInventory {
             #if DEBUG && targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") {
                     query =
-                        #"test "$MOONSHIP_RUNTIME_DIR" = "$HOME/run" && printf 'p1\ncPython\ntIPv4\nn127.0.0.1:%s\n' "$(cat "$HOME/preview-port")""#
+                        #"""
+                        test "$MOONSHIP_RUNTIME_DIR" = "$HOME/run" || exit 1
+                        test -e "$HOME/listeners" && exec cat "$HOME/listeners"
+                        printf 'p1\ncPython\ntIPv4\nn127.0.0.1:%s\n' "$(cat "$HOME/preview-port")"
+                        """#
                 }
             #endif
             let report = try await ssh.run(query, limit: 256 << 10, seconds: 6)

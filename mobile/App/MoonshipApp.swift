@@ -364,6 +364,14 @@ private struct WorkspaceSheet: View {
     @Environment(\.scenePhase) private var phase
     @State private var darkened = false
 
+    /// The bars over a web page are as light as the page.
+    private var light: Bool {
+        if case .browser(let id) = fleet.panel, let page = fleet.computers.first(where: { $0.id == id })?.browser.light {
+            return page
+        }
+        return !theme.isDark
+    }
+
     var body: some View {
         Group {
             if let panel = fleet.panel, panel.presentation == style {
@@ -385,7 +393,7 @@ private struct WorkspaceSheet: View {
                 sheet: fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
         )
         .tint(Color.primary)
-        .preferredColorScheme(theme.isDark || darkened ? .dark : .light)
+        .preferredColorScheme(light && !darkened ? .light : .dark)
         .onPreferenceChange(DarkCover.self) { [$darkened] in $darkened.wrappedValue = $0 }
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()

@@ -125,15 +125,27 @@ notları ajana verir.
 
 ## Tarayıcı ve Ekranlar
 
-Tarayıcı bütün ekranı kullanır ve tek bir çubuğu vardır: geri, ileri,
-adres, sekmeler ve menüsünde Yeniden yükle, Sayfada bul, Masaüstü sitesi,
-Paylaş, İşaretle ve ajana gönder.
+Tarayıcıda sayfa bütün ekranı kullanır, adres altta durur. iPhone’da her
+şey o tek satırdadır: kapat, geri ve ileri, adres ve **…**. Duo’da Kapat,
+**…**, geri ve ileri yan sütunda durur.
+
+Başka bir adres ya da bilgisayardaki bir portu yazmak için adrese dokunun.
+Yazarken liste açık sayfaları ve bilgisayarda çalışan sunucuları gösterir.
+Aynı sunucudaki başka bir yol öndeki sayfada açılır; başka her adres, açık
+olanların yanında kendi sayfasında açılır. Bir sayfayı kapatmak için
+satırını kaydırın. Moonship bir sunucuya tünel açmadan önce sorar.
+
+**…** menüsünde Yenile, Sayfada Bul ve Masaüstü Sitesi, sonra Paylaş… ve
+**İşaretle ve Ajana Gönder**, en sonda Sayfayı Kapat vardır. Bir sayfa
+yüklenemediğinde ya da tüneli sona erdiğinde adresin üstündeki tek satır
+bunu ve geri dönüş yolunu söyler.
 
 ### Bilgisayarları ve sunucuları bul
 
 **Yakındakini bul** bu ağdaki ve Tailscale’deki bilgisayarları listeler.
-Boş bir tarayıcı sekmesi bilgisayarda çalışan geliştirme sunucularını
-gösterir; birini açmak onu telefona yönlendirir, **Durdur** kapatır.
+Tarayıcı, bilgisayarda çalışan geliştirme sunucularını gösterir; birini
+açmak onu bir tünelle telefona getirir. Satırını kaydırınca çıkan
+**Tüneli Kapat** bunu bitirir ve sayfalarını kapatır.
 
 **Ekranlar** (**…** içinde) bilgisayarın ekranlarını, pencerelerini,
 tarayıcı sayfalarını ve simülatörlerini listeler; her biri Direct

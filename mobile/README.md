@@ -129,13 +129,26 @@ diff to write a note on it; **Send 2 Notes to the Agent** hands them over.
 
 ## Browser and Screens
 
-The browser uses the whole display with one bar: back, forward, address,
-tabs, and Reload, Find on page, Desktop site, Share, and Mark up and send
-to agent in its menu.
+The browser gives the page the whole screen, with the address at its
+foot. On an iPhone everything stands in that one row: close, back and
+forward, the address and **…**. On a Duo, Close, **…**, back and forward
+stand in the side column.
 
-<a id="find-computers-and-servers"></a>A new tab lists the development
-servers running on the computer; opening one forwards it to the phone, and
-**Stop** ends it.
+Press the address to write another, or a port of the computer. Meanwhile
+the list shows the pages that are open and the servers that run on the
+computer. Another path on the same server goes on in the page in front;
+any other address opens in a page of its own, beside those already open.
+Swipe a page to close it. Before a tunnel opens to a server, Moonship
+asks.
+
+**…** holds Reload, Find in Page and Desktop Site, then Share… and
+**Mark Up and Send to Agent**, then Close Page. When a page did not load
+or its tunnel ended, one line over the address says so, with the way back.
+
+<a id="find-computers-and-servers"></a>The browser lists the development
+servers running on the computer; opening one brings it to the phone
+through a tunnel, and **Close Tunnel**, under a swipe of its row, ends
+that and closes its pages.
 
 <a id="remote-desktop-and-live-windows"></a>**Screens**, in the **…** of a
 Terminal, lists the computer's screens, windows, browser pages and

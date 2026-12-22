@@ -117,7 +117,6 @@ final class Computer: Identifiable {
     var zoomed = false
     var roomForPanes = true
     var fullScreen = false
-    var limitedByPreview = false
     var fixedDivision = false
     var expanded = false
     var providers = [String]()
@@ -236,7 +235,7 @@ final class Computer: Identifiable {
     var immersive: Bool { fullScreen && selectedTerminal != nil }
     // The window, not the last way the user entered a pane, determines
     // how many terminals can be presented. Keep the desktop tree intact.
-    var canShowPanes: Bool { expanded && roomForPanes && !limitedByPreview }
+    var canShowPanes: Bool { expanded && roomForPanes }
     var group: Pane? {
         guard let selected else { return nil }
         if canShowPanes && !fullScreen && !zoomed, let node = layout.mobileGroup(containing: selected) {

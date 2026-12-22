@@ -88,7 +88,6 @@
 "Clear search" = "Aramayı Temizle";
 "Click" = "Tıkla";
 "Close" = "Kapat";
-"Close a browser tab to make room." = "Yer açmak için tarayıcı sekmelerinden birini kapatın.";
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapatın.";
 "Close find" = "Aramayı kapat";
 "Close now" = "Şimdi Kapat";
@@ -186,7 +185,6 @@
 "Find computers" = "Bilgisayar bul";
 "Find in history" = "Geçmişte ara";
 "Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required." = "Bonjour üzerinden kendini duyuran yakındaki Mac’leri ve SSH sunucularını bulun. VPN gerekmez.";
-"Find on page" = "Sayfada bul";
 "Find online computers" = "Çevrimiçi bilgisayarları bul";
 "First connection" = "İlk bağlantı";
 "Focus pane above" = "Üstteki bölmeye geç";
@@ -322,16 +320,13 @@
 "Open link" = "Bağlantıyı aç";
 "Open on computer" = "Bilgisayarda aç";
 "Open on this device" = "Bu cihazda aç";
-"Open preview" = "Önizlemeyi aç";
 "Open table" = "Tabloyu Aç";
-"Open tunnel" = "Tüneli aç";
 "Opened on computer" = "Bilgisayarda açıldı";
 "Opening was not confirmed. Check the computer before trying again." = "Bağlantının açıldığı doğrulanamadı. Tekrar denemeden önce bilgisayarı kontrol edin.";
 "Option" = "Option";
 "Original line %lld" = "Eski satır %lld";
 "Page Down" = "Sayfa aşağı";
 "Page Up" = "Sayfa yukarı";
-"Page options" = "Sayfa seçenekleri";
 "Pair once with a verified Mac. QUIC carries the terminal and live video over the network you choose." = "Kimliğini doğruladığınız Mac ile bir kez eşleyin. QUIC, terminali ve canlı görüntüyü seçtiğiniz ağ üzerinden taşır.";
 "Pair this iPhone or iPad" = "Bu iPhone veya iPad’i eşle";
 "Pane options" = "Bölme seçenekleri";
@@ -346,7 +341,6 @@
 "Pinned host key" = "Sabitlenmiş sunucu anahtarı";
 "Port" = "Port";
 "Preparing" = "Hazırlanıyor";
-"Preview ended. Open a new tunnel to continue." = "Önizleme sona erdi. Devam etmek için yeni bir tünel açın.";
 "Preview report" = "Raporu önizle";
 "Preview uploaded" = "Önizleme yüklendi";
 "Previous" = "Önceki";
@@ -366,7 +360,7 @@
 "Ready" = "Hazır";
 "Redo" = "Yinele";
 "Refresh" = "Yenile";
-"Reload" = "Yeniden yükle";
+"Reload" = "Yenile";
 "Remote terminals stay open. Remove any authorized public key on the computer separately." = "Uzak terminaller açık kalır. Yetkilendirdiğiniz açık anahtarları bilgisayardan ayrıca kaldırmanız gerekir.";
 "Remove" = "Kaldır";
 "Remove computer" = "Bilgisayarı kaldır";
@@ -380,7 +374,6 @@
 "Reset both sides to the original keys?" = "İki taraftaki tuşlar da ilk düzenine dönsün mü?";
 "Reset key layout" = "Tuş düzenini sıfırla";
 "Reset keys" = "Tuşları sıfırla";
-"Resize preview" = "Önizlemeyi boyutlandır";
 "Resize split" = "Bölme boyutunu değiştir";
 "Restore saved layout" = "Kayıtlı Yerleşimi Geri Yükle";
 "Return" = "Return";
@@ -467,7 +460,6 @@
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
-"The page was closed to free memory. Reload it to continue." = "Bellekte yer açmak için sayfa kapatıldı. Devam etmek için yeniden yükleyin.";
 "The program exited with code %lld." = "Program %lld koduyla sonlandı.";
 "The proxy refused the connection. Check the proxy and login." = "Proxy bağlantıyı reddetti. Proxy ayarlarını ve giriş bilgilerini kontrol edin.";
 "The remote file has changed. Your draft is intact. Save a copy or reload the original." = "Bilgisayardaki dosya değişti. Taslağınız duruyor. Bir kopya kaydedin veya özgün dosyayı yeniden yükleyin.";
@@ -690,7 +682,6 @@
 "Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni terminal’i seçin. Sekme açılırken bastığınız tuşlar önceki terminale gitmez. Ajana yazdığınız yanıt taslak olarak kalır.";
 "Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminalde yukarı kaydırıp birkaç sekme değiştirin. Geri döndüğünüzde okuduğunuz satır yerinde kalır.";
 "#%lld is open already." = "#%lld zaten açık.";
-"%@ is on %@. It opens through a private tunnel." = "%@, %@ üzerinde. Özel bir tünelle açılır.";
 "%@ is still working there." = "%@ orada hâlâ çalışıyor.";
 "%lld agents are still working there." = "Orada %lld ajan hâlâ çalışıyor.";
 "%lld files" = "%lld dosya";
@@ -704,7 +695,7 @@
 "Add" = "Ekle";
 "Add the computer your agents run on." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin.";
 "Add the computer your agents run on. Moonship on a Mac shows a code to scan." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin. Mac’teki Moonship taranacak bir kod gösterir.";
-"Address or port" = "Adres veya port";
+"Address or port" = "Adres ya da port";
 "Alerts and lock" = "Bildirimler ve kilit";
 "An address, an account and a key" = "Bir adres, bir hesap ve bir anahtar";
 "Answer" = "Yanıtla";
@@ -717,8 +708,6 @@
 "Commit" = "Commit";
 "Computer settings…" = "Bilgisayar Ayarları…";
 "Dark" = "Koyu";
-"Desktop site" = "Masaüstü sitesi";
-"Development servers on %@" = "%@ üzerindeki geliştirme sunucuları";
 "Edit computer…" = "Bilgisayarı düzenle…";
 "Ended" = "Sona erdi";
 "Enter a code" = "Kod gir";
@@ -738,7 +727,6 @@
 "Light" = "Açık";
 "Lost for good, as Git ignores them: %@ and %lld more." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@ ve %lld tane daha.";
 "Lost for good, as Git ignores them: %@." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@.";
-"Mark up and send to agent" = "İşaretle ve ajana gönder";
 "Moonship couldn’t read the servers on this computer." = "Moonship bu bilgisayardaki sunucuları okuyamadı.";
 "Moonship on a Mac shows one in Computers" = "Mac’teki Moonship, Bilgisayarlar’da bir kod gösterir";
 "More than %lld commits since %@" = "%lld commit’ten fazla, %@ dalından beri";
@@ -2030,3 +2018,19 @@
 "The window changed size. Take control again." = "Pencerenin boyutu değişti. Denetimi yeniden al.";
 "The Mac did not give control. Try again." = "Mac denetimi vermedi. Tekrar dene.";
 "Another device took control." = "Denetimi başka bir aygıt aldı.";
+
+/* The browser: the address, where one can go, the page's menu, and a page that did not open. */
+"Open Pages" = "Açık Sayfalar";
+"Servers Running on %@" = "%@ Üzerinde Çalışan Sunucular";
+"Find in Page" = "Sayfada Bul";
+"Desktop Site" = "Masaüstü Sitesi";
+"Mark Up and Send to Agent" = "İşaretle ve Ajana Gönder";
+"Close Page" = "Sayfayı Kapat";
+"Open Tunnel" = "Tünel Aç";
+"Close Tunnel" = "Tüneli Kapat";
+"%@ is on %@." = "%@, %@ üzerinde.";
+"Preview ended" = "Önizleme sona erdi";
+"The page was closed to free memory" = "Sayfa bellekte yer açmak için kapatıldı";
+"Close a page to make room." = "Yer açmak için bir sayfayı kapatın.";
+"This file can’t be shown here." = "Bu dosya burada gösterilemiyor.";
+"The page redirects too many times." = "Sayfa çok fazla yönlendirme yapıyor.";

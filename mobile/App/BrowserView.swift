@@ -1,294 +1,729 @@
+import LinkPresentation
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 import WebKit
 
-struct PageView: UIViewRepresentable {
-    let page: Page
-    let fullScreen: Bool
-    var bottom: CGFloat = 0
-    func makeUIView(context: Context) -> WKWebView { page.web }
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        // The full-screen frame already excludes the camera. Applying
-        // the side bar inset again leaves a blank column in the webpage.
-        let mode: UIScrollView.ContentInsetAdjustmentBehavior = fullScreen ? .never : .automatic
-        if uiView.scrollView.contentInsetAdjustmentBehavior != mode {
-            uiView.scrollView.contentInsetAdjustmentBehavior = mode
-        }
-        // The page goes on under the floating bar and can scroll out of it.
-        if uiView.scrollView.contentInset.bottom != bottom {
-            uiView.scrollView.contentInset.bottom = bottom
-            uiView.scrollView.verticalScrollIndicatorInsets.bottom = bottom
-        }
-        uiView.isFindInteractionEnabled = true
-    }
-}
-
-/// The browser uses the whole display: the page, and one floating bar with
-/// back, forward, the address, the tabs and "…".
+/// The computer's browser, over the whole screen. The address stands at the
+/// foot; writing in it lists where one can go: the pages already open and the
+/// servers that run on the computer. Where the system's bar stands in a
+/// column, as on a Duo, the column holds Close, the page's menu and the two
+/// ways through its history, and the page keeps clear of it. On a screen
+/// without one the page has it all, and every control stands in the address's
+/// row, so nothing lies along the top.
 struct BrowserView: View {
     let host: Computer
     @Bindable var browser: Browser
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
-    @State private var address = ""
-    @State private var selection: TextSelection?
-    @State private var editing = false
-    @State private var tabs = false
-    @State private var capture: Capture?
-    @FocusState private var focused: Bool
-    let embedded: Bool
+    @Environment(\.toolbarVerticalEdge) private var barEdge
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var width
+    /// What the system keeps free below the browser: its own room, or the keyboard.
+    @State private var below: CGFloat = 0
+    /// A tunnel takes long enough to say so.
+    @State private var slow = false
 
-    init(host: Computer, embedded: Bool = false) {
-        self.embedded = embedded
+    init(host: Computer) {
         self.host = host
         browser = host.browser
     }
 
+    /// The bar's items stand in a column at the side of the screen.
+    private var column: Bool { barEdge != nil }
+    private var typing: Bool { browser.typed != nil }
+    /// The page in sight: none while an address is written.
+    private var page: Page? { typing ? nil : browser.current }
+    private var finding: Bool { page?.finding == true }
+    /// A page brings its own colours: a Duo's column beside it has them too.
+    private var ground: Color {
+        if let page, page.seen { Color(uiColor: page.ground) } else { Color(rgb: theme.background) }
+    }
+
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if let page = browser.current, !editing {
-                PageView(page: page, fullScreen: true, bottom: 76).id(page.id).ignoresSafeArea()
+        Group {
+            if let page {
+                PageSight(page: page, dark: theme.isDark).id(page.id)
             } else {
-                BrowserStart(host: host, browser: browser) { url in
-                    editing = false
-                    browser.visit(url, replacing: nil)
-                }
+                BrowserStart(host: host, browser: browser)
             }
-            bar
         }
-        .background(Color(rgb: theme.background).ignoresSafeArea())
+        .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { below = $0 }
+        // A page's own keyboard, and Find's, come over the foot: the page has the room.
+        .ignoresSafeArea(page == nil ? [] : .keyboard, edges: .bottom)
+        .background(ground.ignoresSafeArea())
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarVisibility(column ? .automatic : .hidden, for: .navigationBar)
+        .toolbar { bar }
         .tint(.primary)
-        .statusBarHidden(browser.current != nil && !editing)
-        .sheet(isPresented: $tabs) { NavigationStack { BrowserTabs(browser: browser) } }
-        .fullScreenCover(item: $capture) { capture in
-            MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
-        }
         .alert(
             "Open tunnel?",
             isPresented: Binding(get: { browser.pending != nil }, set: { if !$0 { browser.pending = nil } }),
             presenting: browser.pending
-        ) { site in
-            Button("Open tunnel") { browser.preview(site, on: host.ssh, direct: host.directDestination) }
+        ) { asked in
+            Button("Open Tunnel") { open(asked) }.keyboardShortcut(.defaultAction)
             Button("Cancel", role: .cancel) {}
-        } message: { site in
-            Text("\(site.url.absoluteString) is on \(fleet.computerName(host)). It opens through a private tunnel.")
+        } message: { asked in
+            Text("\(Site.place(asked.site.url)) is on \(fleet.computerName(host)).")
         }
-        .onChange(of: browser.current?.address, initial: true) { address = browser.current?.address ?? "" }
-        .onChange(of: browser.current?.id) { _, page in if page != nil { editing = false } }
-        .onAppear { if browser.current == nil { editing = true } }
+        .fullScreenCover(item: $browser.capture) { capture in
+            MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
+                .preferredColorScheme(theme.isDark ? .dark : .light)
+        }
+        .task(id: browser.opening) {
+            slow = false
+            guard browser.opening != nil else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { slow = true }
+        }
     }
 
-    private var bar: some View {
-        VStack(spacing: 6) {
-            if let failure = browser.failure ?? browser.current?.failure {
-                Text(verbatim: failure).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 14)
-                    .padding(.vertical, 8).glassEffect(in: .rect(cornerRadius: 14))
+    // MARK: The column
+
+    @ToolbarContentBuilder private var bar: some ToolbarContent {
+        if column {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close", systemImage: "xmark", action: close).accessibilityIdentifier("browser-close")
             }
-            HStack(spacing: 6) {
-                Button("Close", systemImage: "xmark") {
-                    if embedded { browser.dockedTo = nil } else { fleet.panel = nil }
+            if let page {
+                PageMenu { PageActions(page: page, browser: browser, host: host).equatable() }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Back", systemImage: "chevron.backward") { page.web.goBack() }
+                        .disabled(!page.back).accessibilityIdentifier("browser-back")
+                    Button("Forward", systemImage: "chevron.forward") { page.web.goForward() }
+                        .disabled(!page.next).accessibilityIdentifier("browser-forward")
                 }
-                .accessibilityIdentifier("browser-close")
-                if let page = browser.current, !editing {
-                    Button("Back", systemImage: "chevron.backward") { page.web.goBack() }.disabled(!page.back)
-                    Button("Forward", systemImage: "chevron.forward") { page.web.goForward() }.disabled(!page.next)
+            }
+        }
+    }
+
+    // MARK: The foot
+
+    private var foot: some View {
+        VStack(spacing: Measure.gap) {
+            line
+                // Its plane is the app's own, over whatever page.
+                .environment(\.colorScheme, theme.isDark ? .dark : .light)
+                .frame(maxWidth: column ? AddressButton.width : .infinity)
+            row
+        }
+        .padding(.horizontal, Measure.margin).padding(.top, 6)
+        .padding(.bottom, Measure.foot(below: below, column: column))
+        .frame(maxWidth: .infinity)
+        .background {
+            if page == nil {
+                FootGround()
+            } else if width != .regular {
+                PageFade(ground: ground)
+            }
+        }
+        // Find's own bar stands in its place, without a keyboard as with one.
+        .opacity(finding ? 0 : 1).allowsHitTesting(!finding).accessibilityHidden(finding)
+        // A bar does not follow by itself when a page brings another appearance.
+        .environment(\.colorScheme, scheme)
+    }
+
+    /// The address, and where no column holds them every other control.
+    private var row: some View {
+        HStack(spacing: Measure.gap) {
+            if !column && !typing {
+                GlassCircle("Close", systemImage: "xmark", action: close).accessibilityIdentifier("browser-close")
+                    .background(under, in: .circle)
+            }
+            if !column, let page { PageHistory(page: page).background(under, in: .capsule) }
+            if typing {
+                AddressField(browser: browser)
+                GlassCircle("Cancel", systemImage: "xmark") { browser.stopWriting() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("browser-cancel")
+            } else {
+                AddressButton(page: page) { browser.startWriting() }.background(under, in: .capsule)
+            }
+            if !column, let page {
+                GlassCircleMenu("More", systemImage: "ellipsis") {
+                    PageActions(page: page, browser: browser, host: host).equatable()
                 }
-                field
-                if !editing {
-                    Button {
-                        tabs = true
-                    } label: {
-                        Text(browser.pages.count, format: .number).font(.footnote.weight(.semibold)).monospacedDigit()
-                            .frame(minWidth: 20, minHeight: 20)
-                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.primary, lineWidth: 1.4) }
-                            .frame(width: 44, height: 44)
+                .accessibilityIdentifier("browser-menu")
+                .background(under, in: .circle)
+            }
+        }
+    }
+
+    /// Behind each glass over a page: its lines are not read through the
+    /// controls, and stay in sight around them.
+    private var under: Color { page == nil ? .clear : ground.opacity(0.9) }
+
+    /// What stands between the person and the page, one thing at a time, and
+    /// the one way on.
+    @ViewBuilder private var line: some View {
+        if !host.online && (page == nil || page?.forward != nil) {
+            reaching
+        } else if let asked = browser.opening, browser.awaits(asked) {
+            if slow { NetLine(.dialing, text: Text("Connecting to \(Site.place(asked.site.url))")) }
+        } else if let refusal = browser.refusal {
+            if let again = refusal.again {
+                NetLine(
+                    .failed, text: Text(verbatim: refusal.words), actionTitle: Text("Try Again"),
+                    actionID: "browser-again"
+                ) { open(again) }
+            } else if typing {
+                NetLine(.failed, text: Text(verbatim: refusal.words))
+            } else {
+                passing(Text(verbatim: refusal.words))
+            }
+        } else if let page, let trouble = page.trouble {
+            switch trouble {
+            case .ended:
+                NetLine(
+                    .failed, text: Text("Preview ended"), actionTitle: Text("Reopen"), actionID: "browser-reopen"
+                ) { browser.reopen(page, on: host.ssh, direct: host.directDestination) }
+            case .freed:
+                NetLine(
+                    .failed, text: Text("The page was closed to free memory"), actionTitle: Text("Reload"),
+                    actionID: "browser-again"
+                ) { page.reload() }
+            case .file:
+                passing(Text("This file can’t be shown here."))
+            case .failed(let words):
+                NetLine(
+                    .failed, text: Text(verbatim: words), actionTitle: Text("Try Again"), actionID: "browser-again"
+                ) { page.reload() }
+            }
+        }
+    }
+
+    /// What is said over a page with no way on goes by itself.
+    private func passing(_ words: Text) -> some View {
+        NetLine(.failed, text: words).task {
+            try? await Task.sleep(for: NoticeLine.shown)
+            if !Task.isCancelled { browser.forget() }
+        }
+    }
+
+    /// The computer can't be reached now: neither its servers nor their pages.
+    @ViewBuilder private var reaching: some View {
+        let name = fleet.computerName(host)
+        switch host.state {
+        case .dialing:
+            NetLine(.dialing, text: Text("Connecting to \(name)"))
+        case .login:
+            NetLine(
+                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: "browser-connect",
+                action: connect)
+        case .verify, .replaced:
+            NetLine(
+                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: "browser-connect",
+                action: connect)
+        default:
+            NetLine(
+                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"),
+                actionID: "browser-connect", action: connect)
+        }
+    }
+
+    /// Connects with the browser open; what needs a page of its own (a
+    /// sign-in, an identity to check) takes its place.
+    private func connect() {
+        switch host.state {
+        case .idle, .suspended, .stopped: host.connect()
+        default: fleet.connect(host)
+        }
+    }
+
+    private func open(_ asked: Browser.Opening) {
+        browser.openTunnel(asked, on: host.ssh, direct: host.directDestination)
+    }
+
+    private func close() {
+        browser.stopWriting()
+        fleet.panel = nil
+    }
+}
+
+// MARK: - The page
+
+/// The page at the width its content has: beside a column's bar, and under
+/// what lies above and below it, clear of both at its two ends.
+private struct PageSight: View {
+    let page: Page
+    let dark: Bool
+
+    var body: some View {
+        GeometryReader { box in
+            ZStack {
+                if !page.blank {
+                    WebPage(page: page, covered: box.safeAreaInsets, dark: dark)
+                        .opacity(!page.drawn ? 0 : page.alive ? 1 : 0.45)
+                }
+                if let picture = page.picture {
+                    Color.clear.overlay(alignment: .top) {
+                        Image(uiImage: picture).resizable().scaledToFill().accessibilityHidden(true)
                     }
-                    .accessibilityLabel("Tabs").accessibilityIdentifier("browser-tabs")
-                    if let page = browser.current { menu(page) }
+                    .clipped().opacity(0.45)
                 }
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 17, weight: .medium))
-            .padding(.horizontal, 6).frame(height: 54)
-            .glassEffect(in: .capsule)
+            .ignoresSafeArea(.container, edges: .vertical)
         }
-        .padding(.horizontal, 10).padding(.bottom, 6)
-        .environment(\.colorScheme, barScheme)
-    }
-
-    /// Over a page, the page's appearance; else the app's.
-    private var barScheme: ColorScheme {
-        if let page = browser.current, !editing { return page.light ? .light : .dark }
-        return theme.isDark ? .dark : .light
-    }
-
-    @ViewBuilder private var field: some View {
-        if editing {
-            TextField("Address or port", text: $address, selection: $selection)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).submitLabel(.go)
-                .focused($focused).font(.body)
-                .onSubmit {
-                    editing = false
-                    browser.visit(address, replacing: browser.current?.id)
-                }
-                .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 38)
-                .background(Ink.field.opacity(0.7), in: .capsule)
-                .onAppear {
-                    focused = true
-                    selection = TextSelection(range: address.startIndex..<address.endIndex)
-                }
-                .accessibilityIdentifier("browser-address")
-            if browser.current != nil {
-                Button("Cancel") { editing = false }.labelStyle(.titleOnly).font(.body).padding(.horizontal, 6)
+        // The system's bar for Find tells no one when it is put away.
+        .task(id: page.finding) {
+            while page.finding, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                page.foundOut()
             }
-        } else {
-            Button {
-                editing = true
-            } label: {
-                HStack(spacing: 6) {
-                    if browser.current?.loading == true { ProgressView().controlSize(.mini) }
-                    Text(verbatim: browser.current.map(Self.place) ?? String(localized: "Address or port"))
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 38)
-                .background(Ink.field.opacity(0.5), in: .capsule).contentShape(.capsule)
-            }
-            .accessibilityIdentifier("browser-address")
+        }
+        .onDisappear { page.stopFinding() }
+    }
+}
+
+/// The web view a page keeps for as long as it is open, whatever is built
+/// anew around it when the screen changes.
+private struct WebPage: UIViewRepresentable {
+    let page: Page
+    /// What the bars cover of it at each end.
+    let covered: EdgeInsets
+    let dark: Bool
+
+    final class Frame: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for view in subviews { view.frame = bounds }
         }
     }
 
-    /// The host and port, as a person reads where they are.
-    static func place(_ page: Page) -> String {
-        let url = page.displayURL ?? page.site.url
-        let host = url.host ?? url.absoluteString
-        return url.port.map { host + ":" + String($0) } ?? host
+    func makeUIView(context: Context) -> Frame { Frame() }
+
+    func updateUIView(_ frame: Frame, context: Context) {
+        let web = page.web
+        if web.superview !== frame { frame.addSubview(web) }
+        // The page is asked for in the app's own appearance. The bars follow
+        // what it answers with, and so does Find's while it stands there.
+        let style: UIUserInterfaceStyle = (page.finding ? !page.light : dark) ? .dark : .light
+        if web.overrideUserInterfaceStyle != style { web.overrideUserInterfaceStyle = style }
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        // Lines that pass under the time are not read through it. The foot
+        // has a fade of its own, which no picture of the page holds.
+        web.scrollView.topEdgeEffect.style = .hard
+        web.scrollView.bottomEdgeEffect.isHidden = true
+        clear(web)
     }
 
-    private func menu(_ page: Page) -> some View {
-        Menu {
-            Button("Reload", systemImage: "arrow.clockwise") { page.web.reload() }
-            Button("Find on page", systemImage: "magnifyingglass") {
-                page.web.findInteraction?.presentFindNavigator(showingReplace: false)
-            }
+    static func dismantleUIView(_ frame: Frame, coordinator: ()) {
+        for view in frame.subviews { view.removeFromSuperview() }
+    }
+
+    /// The page starts and ends clear of the bars and passes under them; what
+    /// it pins to its own edges stands beside them. By how much this changed,
+    /// for the web view adds a keyboard's height to the same insets, and from
+    /// what was asked for, for it rounds what it is given.
+    private func clear(_ web: WKWebView) {
+        let next = UIEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom, right: 0)
+        let was = page.covered
+        guard was != next else { return }
+        page.covered = next
+        let scroll = web.scrollView
+        let atTop = scroll.contentOffset.y <= 0.5 - was.top
+        web.obscuredContentInsets = next
+        scroll.contentInset.top += next.top - was.top
+        scroll.contentInset.bottom += next.bottom - was.bottom
+        scroll.verticalScrollIndicatorInsets.top += next.top - was.top
+        scroll.verticalScrollIndicatorInsets.bottom += next.bottom - was.bottom
+        if atTop { scroll.contentOffset.y = -next.top }
+    }
+}
+
+/// Under the controls at its foot a page fades into its own ground.
+private struct PageFade: View {
+    let ground: Color
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: ground.opacity(0), location: 0), .init(color: ground.opacity(0.85), location: 0.4),
+                .init(color: ground, location: 0.7),
+            ], startPoint: .top, endPoint: .bottom
+        )
+        .ignoresSafeArea(.all, edges: [.bottom, .trailing])
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// What can be done with the page in front. Kept apart from what changes
+/// around it: an open menu closes when it is built anew.
+private struct PageActions: View, Equatable {
+    let page: Page
+    let browser: Browser
+    let host: Computer
+
+    nonisolated static func == (one: Self, other: Self) -> Bool {
+        one.page === other.page && one.browser === other.browser && one.host === other.host
+    }
+
+    var body: some View {
+        Section {
+            Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
+            Button("Find in Page", systemImage: "magnifyingglass") { page.find() }
             Toggle(
-                isOn: Binding(
-                    get: { page.desktop },
-                    set: {
-                        page.desktop = $0
-                        page.web.reload()
-                    })
-            ) {
-                Label("Desktop site", systemImage: "desktopcomputer")
-            }
-            if let url = page.displayURL ?? Optional(page.site.url) { ShareLink(item: url) }
-            Button("Mark up and send to agent", systemImage: "pencil.tip.crop.circle") { snapshot(page) }
-                .disabled(host.selectedTerminal == nil)
-            Divider()
-            Button("New tab", systemImage: "plus") {
-                address = ""
-                editing = true
-            }
-            Button("Close tab", systemImage: "xmark", role: .destructive) { browser.close(page) }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect)
+                "Desktop Site", systemImage: "desktopcomputer",
+                isOn: Binding(get: { page.desktop }, set: { page.ask(desktop: $0) }))
         }
-        .menuIndicator(.hidden)
-        .accessibilityLabel("Page options").accessibilityIdentifier("browser-menu")
+        .disabled(page.stopped)
+        Section {
+            Button("Share…", systemImage: "square.and.arrow.up", action: share)
+            Button("Mark Up and Send to Agent", systemImage: "pencil.tip.crop.circle", action: markUp)
+                .disabled(host.selectedTerminal == nil)
+        }
+        .disabled(page.stopped)
+        Section {
+            Button("Close Page", systemImage: "xmark", role: .destructive) { browser.close(page) }
+        }
     }
 
-    private func snapshot(_ page: Page) {
-        page.web.takeSnapshot(with: nil) { image, _ in
-            guard let image else { return }
-            Task { @MainActor in capture = Capture(image: image) }
+    /// Opened by the page itself: the system's own link to its share sheet
+    /// does nothing in the menu of a Duo's column.
+    private func share() {
+        page.stopFinding()
+        let web = page.web
+        guard let stage = sequence(first: web as UIResponder, next: \.next).first(where: { $0 is UIViewController })
+        else { return }
+        let shared = SharedPage(page.address, title: page.title.isEmpty ? page.place : page.title)
+        let sheet = UIActivityViewController(activityItems: [shared], applicationActivities: nil)
+        sheet.overrideUserInterfaceStyle = page.light ? .light : .dark
+        // A wide screen asks where it belongs: at the column the menu is in.
+        sheet.popoverPresentationController?.sourceView = web
+        sheet.popoverPresentationController?.sourceRect = CGRect(
+            x: web.bounds.maxX, y: page.covered.top, width: 0, height: web.bounds.height / 2)
+        (stage as? UIViewController)?.present(sheet, animated: true)
+    }
+
+    /// What is seen of the page, without the strip at the top that holds the time.
+    private func markUp() {
+        let web = page.web
+        let shot = WKSnapshotConfiguration()
+        shot.rect = web.bounds.inset(by: UIEdgeInsets(top: page.covered.top, left: 0, bottom: 0, right: 0))
+        Task {
+            // Find's marks go from the page before its picture is taken.
+            if page.stopFinding() { try? await Task.sleep(for: .milliseconds(350)) }
+            guard let image = try? await web.takeSnapshot(configuration: shot) else { return }
+            browser.capture = Capture(image: image)
         }
     }
 }
 
-/// The empty page: an address, and the development servers the computer
-/// runs. Opening one forwards it; Stop closes a forwarded one.
+/// A page's address as it is handed on, under the title it has here: asked by
+/// the system, this phone would look for the computer's own address on itself.
+private final class SharedPage: NSObject, UIActivityItemSource {
+    let url: URL
+    let title: String
+
+    init(_ url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    func activityViewControllerPlaceholderItem(_ sheet: UIActivityViewController) -> Any { url }
+    func activityViewController(
+        _ sheet: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?
+    ) -> Any? { url }
+    func activityViewController(
+        _ sheet: UIActivityViewController, subjectForActivityType type: UIActivity.ActivityType?
+    ) -> String { title }
+    func activityViewControllerLinkMetadata(_ sheet: UIActivityViewController) -> LPLinkMetadata? {
+        let known = LPLinkMetadata()
+        known.originalURL = url
+        known.url = url
+        known.title = title
+        return known
+    }
+}
+
+/// Back and Forward side by side, where no column holds them.
+private struct PageHistory: View {
+    let page: Page
+
+    var body: some View {
+        HStack(spacing: 0) {
+            key("Back", "chevron.backward", "browser-back", page.back) { page.web.goBack() }
+            key("Forward", "chevron.forward", "browser-forward", page.next) { page.web.goForward() }
+        }
+        .buttonStyle(.plain).padding(.horizontal, 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    private func key(
+        _ name: LocalizedStringKey, _ symbol: String, _ id: String, _ ready: Bool, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.body).imageScale(.large)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 40, height: Measure.target).contentShape(.rect)
+        }
+        .disabled(!ready)
+        .accessibilityLabel(Text(name)).accessibilityIdentifier(id)
+    }
+}
+
+// MARK: - The address
+
+/// Where the person is, by host and port; a press opens the field. With no
+/// page it is the field itself, waiting to be written in.
+private struct AddressButton: View {
+    /// On a wide screen an address is no wider than it reads.
+    static let width: CGFloat = 440
+    let page: Page?
+    let write: () -> Void
+
+    var body: some View {
+        Button(action: write) {
+            Group {
+                if let page {
+                    // The end of a long host says whose it is.
+                    Text(verbatim: page.place).font(.callout).truncationMode(.head)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    HStack(spacing: Measure.gap) {
+                        Image(systemName: "magnifyingglass").frame(width: 20)
+                        Text("Address or port")
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.75)
+            // It holds as much as a bar does: larger text is shown when it is held.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, Measure.inset).frame(minHeight: Measure.target)
+            .overlay(alignment: .bottomLeading) { if let page { PageProgress(page: page) } }
+            .clipShape(.capsule).contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityShowsLargeContentViewer { page.map { Text(verbatim: $0.place) } ?? Text("Address or port") }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .frame(maxWidth: Self.width)
+        .accessibilityLabel(page == nil ? Text("Address or port") : Text("Address"))
+        .accessibilityValue(Text(verbatim: page?.place ?? ""))
+        .accessibilityIdentifier("browser-address")
+    }
+}
+
+/// How far a page has come, along the foot of its address.
+private struct PageProgress: View {
+    let page: Page
+
+    var body: some View {
+        GeometryReader { box in
+            Rectangle().fill(Brand.blue)
+                .frame(width: box.size.width * (page.loading ? max(0.08, page.progress) : 1), height: 2)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+        .opacity(page.loading ? 1 : 0)
+        .animation(.easeOut(duration: 0.25), value: page.progress)
+        .animation(.easeOut(duration: 0.3), value: page.loading)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// The address being written: whole and chosen at first, so that another
+/// takes its place at once. What the person wrote is never chosen: built anew
+/// as the screen folds, the field goes on at the end of it.
+private struct AddressField: View {
+    let browser: Browser
+    @Environment(\.theme) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var selection: TextSelection?
+    @FocusState private var focused: Bool
+
+    /// A question about the address, or its tunnel, is under way.
+    private var asked: Bool { browser.pending != nil || browser.opening != nil }
+
+    var body: some View {
+        HStack(spacing: Measure.gap) {
+            if !size.isAccessibilitySize {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 20)
+                    .accessibilityHidden(true)
+            }
+            TextField(
+                "Address or port", text: Binding(get: { browser.typed ?? "" }, set: { browser.write($0) }),
+                selection: $selection
+            )
+            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).submitLabel(.go)
+            // The largest that stands whole in the field, with a host and its port in sight.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .focused($focused)
+            .onSubmit(go)
+            .accessibilityIdentifier("browser-address")
+        }
+        .padding(.horizontal, Measure.inset).frame(minHeight: Measure.target)
+        .glassEffect(.regular, in: .capsule)
+        // The page's appearance goes with it a moment later; a keyboard called before that would keep it.
+        .onChange(of: scheme == (theme.isDark ? .dark : .light), initial: true) { _, own in
+            if own { focused = true }
+        }
+        .onChange(of: focused) { _, focused in
+            guard focused, let typed = browser.typed, browser.untouched else { return }
+            selection = TextSelection(range: typed.startIndex..<typed.endIndex)
+        }
+        // The question took the keyboard: answered no, or without a page, it comes back.
+        .onChange(of: asked) { _, asked in if !asked { focused = true } }
+    }
+
+    private func go() {
+        guard let typed = browser.typed, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            focused = true
+            return
+        }
+        browser.visit(typed)
+        if browser.typed != nil && !asked { focused = true }
+    }
+}
+
+// MARK: - Where one can go
+
+/// The pages already open, then the servers that run on the computer: shown
+/// while there is no page, and while an address is written.
 private struct BrowserStart: View {
     let host: Computer
     let browser: Browser
-    let open: (String) -> Void
-    @State private var report: AppInventory.Report?
-    @State private var failed = false
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var size
+    /// Asks again at once, not in its own time.
+    @State private var attempt = 0
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Development servers on \(host.profile.name)").font(.footnote.weight(.semibold))
-                    .foregroundStyle(Ink.secondary).padding(.horizontal, 20).padding(.top, 70).padding(.bottom, 6)
-                if let report {
-                    if report.rows.isEmpty {
-                        Text("None running.").foregroundStyle(Ink.tertiary).padding(.horizontal, 20)
-                    }
-                    ForEach(report.rows) { server in
-                        let page = browser.pages.first { $0.forward?.remotePort == Int(server.port) && !$0.stopped }
-                        HStack(spacing: 12) {
-                            Image(systemName: "globe").foregroundStyle(Ink.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: server.runtime).font(.body.weight(.medium))
-                                Text(verbatim: server.endpoint).font(.footnote.monospaced())
-                                    .foregroundStyle(Ink.secondary)
-                            }
-                            Spacer()
-                            if let page {
-                                Button("Stop") { browser.close(page) }.buttonStyle(.bordered)
-                                    .accessibilityIdentifier("server-stop")
-                            }
-                        }
-                        .padding(.horizontal, 20).frame(minHeight: 56).contentShape(.rect)
-                        .onTapGesture {
-                            if let page {
-                                browser.selected = page.id
-                            } else if let site = try? Site("http://" + server.endpoint) {
-                                // Opening one is what forwards it: no second question.
-                                browser.preview(site, on: host.ssh, direct: host.directDestination)
-                            }
-                        }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("running-server")
-                    }
-                } else if failed {
-                    Text("Moonship couldn’t read the servers on this computer.").foregroundStyle(Ink.tertiary)
-                        .padding(.horizontal, 20)
-                } else {
-                    ProgressView().padding(.horizontal, 20)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .task(id: host.connectionID) {
-            do { report = try await AppInventory.servers(host) } catch { failed = true }
-        }
+    private struct Reading: Equatable {
+        let connection: UUID
+        let active: Bool
+        let attempt: Int
     }
-}
-
-/// The open pages, to switch to or close.
-private struct BrowserTabs: View {
-    let browser: Browser
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
-            ForEach(browser.pages) { page in
-                Button {
-                    browser.selected = page.id
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: page.title.isEmpty ? BrowserView.place(page) : page.title).lineLimit(1)
-                        Text(verbatim: BrowserView.place(page)).font(.caption).foregroundStyle(Ink.secondary)
-                    }
+            if !browser.pages.isEmpty {
+                Section {
+                    StartTitle(title: Text("Open Pages"), first: true)
+                    ForEach(browser.pages) { row($0) }
                 }
-                .foregroundStyle(.primary)
-                .swipeActions { Button("Close", role: .destructive) { browser.close(page) } }
+            }
+            // Out of reach with nothing read before, the line over the address says so alone.
+            if host.online || browser.servers != nil {
+                Section {
+                    StartTitle(
+                        title: Text("Servers Running on \(fleet.computerName(host))"), first: browser.pages.isEmpty)
+                    servers
+                }
             }
         }
-        .navigationTitle("Tabs").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        .scrollDismissesKeyboard(.never)
+        // A server begun meanwhile comes into the list by itself.
+        .task(id: Reading(connection: host.connectionID, active: phase == .active && host.canInteract, attempt: attempt))
+        {
+            guard phase == .active && host.canInteract else { return }
+            while !Task.isCancelled {
+                await browser.readServers(on: host)
+                try? await Task.sleep(for: .seconds(browser.serversUnread ? 20 : 4))
+            }
         }
-        .tint(.primary)
-        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ page: Page) -> some View {
+        Button {
+            browser.show(page)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                let address = Site.written(page.address)
+                Text(verbatim: page.title.isEmpty ? address : page.title)
+                    .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                if !page.title.isEmpty { self.address(address) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .modifier(StartRow())
+        .swipeActions {
+            Button("Close", systemImage: "xmark", role: .destructive) { browser.close(page) }.tint(.red)
+        }
+        .accessibilityAddTraits(page.id == browser.selected ? .isSelected : [])
+        .accessibilityIdentifier("open-page")
+    }
+
+    @ViewBuilder private var servers: some View {
+        if let servers = browser.servers {
+            if servers.isEmpty { Text("None running.").foregroundStyle(.secondary).modifier(StartRow()) }
+            ForEach(servers) { row($0) }
+        } else if browser.serversUnread {
+            Text("Moonship couldn’t read the servers on this computer.").foregroundStyle(.secondary)
+                .modifier(StartRow())
+            Button("Try Again") { attempt += 1 }.modifier(StartRow())
+        } else {
+            ProgressView().frame(maxWidth: .infinity, minHeight: Measure.target).modifier(StartRow())
+        }
+    }
+
+    private func row(_ server: DevelopmentServer) -> some View {
+        let page = browser.page(of: server)
+        return Button {
+            if let page { browser.show(page) } else { browser.visit("http://" + server.endpoint) }
+        } label: {
+            HStack(spacing: 12) {
+                if !size.isAccessibilitySize {
+                    Image(systemName: "globe").foregroundStyle(.secondary).frame(width: 24)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: server.runtime)
+                    address(server.endpoint)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .disabled(page == nil && !host.online)
+        .modifier(StartRow())
+        .swipeActions {
+            if page != nil {
+                Button("Close Tunnel", systemImage: "xmark", role: .destructive) { browser.close(server) }
+                    .tint(.red).accessibilityIdentifier("server-stop")
+            }
+        }
+        .accessibilityIdentifier("running-server")
+    }
+
+    private func address(_ text: String) -> some View {
+        // On one line, however large: broken anywhere, a port is not read as one.
+        Text(verbatim: text).font(.footnote.monospaced()).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(size.isAccessibilitySize ? 0.5 : 1).truncationMode(.middle)
+    }
+}
+
+/// The name over a group of rows, and a row itself: it goes up with them. A
+/// header of the list's own would stay as a band that cuts what passes it.
+private struct StartTitle: View {
+    let title: Text
+    /// Nothing stands over it.
+    let first: Bool
+    @Environment(\.toolbarVerticalEdge) private var barEdge
+
+    var body: some View {
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            // Under a Duo's camera there is room enough.
+            .listRowInsets(
+                EdgeInsets(
+                    top: first && barEdge != nil ? 12 : 34, leading: Measure.margin, bottom: 4,
+                    trailing: Measure.margin))
+            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+}
+
+/// How a row of the start stands: at the page's margin, on the page's ground.
+private struct StartRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(minHeight: Measure.target - 16)
+            .listRowInsets(EdgeInsets(top: 8, leading: Measure.margin, bottom: 8, trailing: Measure.margin))
+            .listRowSeparator(.hidden, edges: .top)
+            .listRowBackground(Color.clear)
     }
 }
