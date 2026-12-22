@@ -20,8 +20,8 @@ struct ChatView: View {
     /// The feed's list: where it is, and the way to its end.
     @State private var list = ChatListControl()
     @FocusState private var composing: Bool
-    /// The field had the keyboard when a sheet or a cover came over the session.
-    @State private var lent = false
+    /// This view of the chat, among those a fold makes of it.
+    @State private var own = UUID()
     /// What became of a link sent to the computer, over the field a moment.
     @State private var notice: LinkNotice?
     /// Someone is writing: a card that comes now waits before it takes a press.
@@ -122,18 +122,50 @@ struct ChatView: View {
         .onChange(of: terminal.chatID == nil && feed.over && feed.unsent.isEmpty, initial: true) {
             if $1 { host.endTalk(terminal.id) }
         }
-        .onChange(of: composing) { terminal.chatKeyboard = $1 }
-        .onDisappear { terminal.chatKeyboard = false }
+        // The keyboard is the chat's as long as the chat is in front, lent to
+        // a sheet or a cover meanwhile or not. This view of it may go before
+        // that: a Duo that folds or opens builds another, which writes on.
+        .onAppear { if terminal.chatKeyboard != nil && inFront && !fleet.covered { composing = true } }
+        .onChange(of: composing) {
+            if $1 { terminal.chatKeyboard = own } else if !fleet.covered { keyboardLeft() }
+        }
+        .onDisappear { if !inFront { terminal.chatKeyboard = nil } }
         .onChange(of: fleet.covered) { _, covered in
-            if covered { lent = composing } else if lent && fleet.currentTerminal === terminal { composing = true }
+            guard !covered, terminal.chatKeyboard != nil else { return }
+            if inFront { composing = true } else { terminal.chatKeyboard = nil }
+        }
+        // A page puts it down, as it does a Terminal's. The system would
+        // bring it up again as the page is left, and over the field.
+        .onChange(of: page) {
+            guard $1 else { return }
+            composing = false
+            terminal.chatKeyboard = nil
         }
         // A card that comes while nothing is written opens whole: the
         // keyboard goes down. Words being written keep it up, the card folded.
         .onChange(of: feed.state?.asks.first) {
             if feed.state?.asks.first != nil && feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 composing = false
+                terminal.chatKeyboard = nil
             }
         }
+    }
+
+    /// A person put the keyboard away, or the field lost it as its window was
+    /// made anew: then another view of the chat has it a moment later.
+    private func keyboardLeft() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if !composing && terminal.chatKeyboard == own { terminal.chatKeyboard = nil }
+        }
+    }
+
+    /// A page stands over the session: one of its own, or the chat's About.
+    private var page: Bool { !fleet.openPages.isEmpty || feed.sheet?.page == true }
+
+    /// This chat is what the window shows of its sessions.
+    private var inFront: Bool {
+        fleet.currentTerminal === terminal && terminal.showsChatView && fleet.showsDetail && !page
     }
 
     /// The field and the one plane over it; a line for a moment over both

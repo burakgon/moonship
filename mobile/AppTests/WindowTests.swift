@@ -217,6 +217,116 @@ final class WindowTests: XCTestCase {
         XCTAssertFalse(terminal.keyboard || input.isFirstResponder)
     }
 
+    /// The keyboard is the chat's, not its view's: a fold builds the chat
+    /// anew, also under a cover the keyboard is lent to, and it writes on.
+    /// A page over the session puts it down, and nothing brings it up again.
+    func testAChatsKeyboardOutlivesItsViewButNoPage() async throws {
+        let scene = try await windowScene()
+        let window = UIWindow(windowScene: scene)
+        let previous = scene.keyWindow
+        let fleet = Fleet(windows: ProfileWindows())
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        host.terminals[1] = terminal
+        var layout = Sidebar()
+        layout.rows = [.terminal(1)]
+        layout.chats = [1: "0123456789abcdef0123456789abcdef"]
+        host.layout = layout
+        host.selected = 1
+        fleet.computers = [host]
+        fleet.focused = host.id
+        fleet.compactColumn = .detail
+        XCTAssertTrue(terminal.showsChatView && fleet.showsDetail)
+        func chat() -> AnyView {
+            AnyView(
+                ChatView(host: host, terminal: terminal, feed: terminal.chatFeed(), alone: true).id(UUID())
+                    .environment(fleet).environment(Preferences.shared).environment(\.theme, .dark))
+        }
+        let root = UIHostingController(rootView: chat())
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            fleet.shutdown()
+        }
+        let cover = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        func field(in view: UIView) -> UIView? {
+            if view !== cover, view is UITextView || view is UITextField { return view }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        func wait(for met: () -> Bool) async throws {
+            for _ in 0..<80 where !met() { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        func write() async throws -> UIView {
+            try await wait { field(in: root.view) != nil }
+            let there = try XCTUnwrap(field(in: root.view))
+            if !there.isFirstResponder { XCTAssertTrue(there.becomeFirstResponder()) }
+            try await wait { terminal.chatKeyboard != nil }
+            XCTAssertNotNil(terminal.chatKeyboard)
+            return there
+        }
+        func buildAnew(after old: UIView) async throws {
+            root.rootView = chat()
+            try await wait { old.window == nil && field(in: root.view) != nil }
+            XCTAssertNil(old.window)
+        }
+
+        let first = try await write()
+        try await buildAnew(after: first)
+        try await wait { field(in: root.view)?.isFirstResponder == true }
+        let second = try XCTUnwrap(field(in: root.view))
+        XCTAssertTrue(second.isFirstResponder && terminal.chatKeyboard != nil)
+
+        fleet.panel = .browser(host.id)
+        root.view.addSubview(cover)
+        XCTAssertTrue(cover.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(200))
+        try await buildAnew(after: second)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(cover.isFirstResponder && terminal.chatKeyboard != nil)
+        cover.removeFromSuperview()
+        fleet.panel = nil
+        try await wait { field(in: root.view)?.isFirstResponder == true }
+        XCTAssertEqual(field(in: root.view)?.isFirstResponder, true)
+
+        let pages: [() -> Void] = [
+            { fleet.pages = [WorkRoute(.changes, terminal, on: host)] },
+            { terminal.chatFeed().sheet = .about },
+        ]
+        for open in pages {
+            let there = try await write()
+            open()
+            try await wait { !there.isFirstResponder && terminal.chatKeyboard == nil }
+            XCTAssertFalse(there.isFirstResponder)
+            XCTAssertNil(terminal.chatKeyboard)
+            fleet.pages = []
+            terminal.chatFeed().sheet = nil
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertNil(terminal.chatKeyboard)
+            XCTAssertFalse(field(in: root.view)?.isFirstResponder == true)
+        }
+
+        // Put away by a person, it stays away.
+        let last = try await write()
+        XCTAssertTrue(last.resignFirstResponder())
+        try await wait { terminal.chatKeyboard == nil }
+        XCTAssertNil(terminal.chatKeyboard)
+        try await buildAnew(after: last)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(field(in: root.view)?.isFirstResponder == true)
+
+        // Another session in front: what was written here is over.
+        _ = try await write()
+        host.terminals[2] = Terminal(id: 2, host: host)
+        host.selected = 2
+        root.rootView = AnyView(EmptyView())
+        try await wait { terminal.chatKeyboard == nil }
+        XCTAssertNil(terminal.chatKeyboard)
+    }
+
     func testKeyboardHandoffWhenTwoCanvasesOverlap() async throws {
         let scene = try await windowScene()
         let window = UIWindow(windowScene: scene)

@@ -195,7 +195,7 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         let active = rootView.fleet.currentTerminal
-        if active?.keyboard != true && active?.chatKeyboard != true { becomeFirstResponder() }
+        if active?.keyboard != true && active?.chatKeyboard == nil { becomeFirstResponder() }
     }
 
     // Dismissing a sheet with an active text field can leave the system
@@ -216,7 +216,7 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
                 guard viewIfLoaded?.window?.isKeyWindow == true, presentedViewController == nil else { continue }
                 if let active = fleet.currentTerminal,
                     fleet.current?.activeDocument != nil || active.showingChat || active.isFinding
-                        || active.chatKeyboard || (active.keyboard && active.keepsControls)
+                        || active.chatKeyboard != nil || (active.keyboard && active.keepsControls)
                 {
                     UIMenuSystem.main.setNeedsRebuild()
                     return
