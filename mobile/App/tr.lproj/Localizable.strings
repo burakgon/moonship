@@ -1838,8 +1838,8 @@
 
 /* adding a computer, from the first page to the first connection */
 "Enter an Address" = "Adres Gir";
-"In Moonship on your computer: Settings › Computers and Phones" = "Bilgisayarınızda, Moonship’te: Settings › Computers and Phones";
-"In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…" = "Bilgisayarınızda, Moonship’te: Settings › Computers and Phones › Connect a Phone…";
+"In Moonship on your computer: Settings › Computers and Phones" = "Bilgisayarda, Moonship’te: Settings › Computers and Phones";
+"In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…" = "Bilgisayarda, Moonship’te: Settings › Computers and Phones › Connect a Phone…";
 "The code you copied on the computer" = "Bilgisayarda kopyaladığınız kod";
 "Copy its code there, and paste it here." = "Kodunu orada kopyalayıp buraya yapıştırın.";
 "Over SSH, with a password or key" = "SSH ile, parola ya da anahtarla";
@@ -1849,7 +1849,7 @@
 "Check the backup address, or leave it empty." = "Yedek adresi denetleyin ya da boş bırakın.";
 "The code of %@ was read." = "%@ için kod okundu.";
 "Scan Again" = "Yeniden Tara";
-"Allow Moonship the camera in Settings to scan the code, or paste it here." = "Kodu taramak için Ayarlar’da Moonship’in kamerayı kullanmasına izin verin ya da kodu buraya yapıştırın.";
+"Allow Moonship the camera in Settings to scan the code, or paste it here." = "Kodu taramak için Ayarlar’da Moonship’e kamera izni verin ya da kodu buraya yapıştırın.";
 "The camera cannot be used now. Try again, or paste the code here." = "Kamera şu anda kullanılamıyor. Tekrar deneyin ya da kodu buraya yapıştırın.";
 "The file could not be read. Choose the one Moonship saved." = "Dosya okunamadı. Moonship’in kaydettiği dosyayı seçin.";
 "There is no code of Moonship’s in this file." = "Bu dosyada Moonship kodu yok.";
@@ -1860,7 +1860,7 @@
 "A code works only once. Take a new one on the computer." = "Bir kod yalnızca bir kez kullanılabilir. Bilgisayarda yeni bir kod alın.";
 "Use Another Code" = "Başka Kod Kullan";
 "Review Computer" = "Bilgisayarı İncele";
-"Connect only if this code is from your own computer: what you write goes there." = "Yalnızca bu kod kendi bilgisayarınızdansa bağlanın: yazdıklarınız oraya gider.";
+"Connect only if this code is from your own computer: what you write goes there." = "Yalnızca kendi bilgisayarınıza bağlanın: yazdıklarınız oraya gider.";
 "It was sent to this phone. Connect only if it is yours: what you write goes there." = "Bu telefona gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.";
 "“%@” was sent to this phone" = "“%@” bu telefona gönderildi";
 "Don’t Add" = "Bu Bilgisayarı Ekleme";
