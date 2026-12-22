@@ -53,7 +53,7 @@ fn two(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("page on");
     app.ask("resize 1600 900");
-    until(|| app.row("local.Orbit").is_some() && tabs(&mut app).0 == ["1", "2"]);
+    until(|| app.row("local.Orbit").is_some() && tabs(&mut app).0.starts_with(&["1".to_owned(), "2".to_owned()]));
     app
 }
 
@@ -117,6 +117,41 @@ fn a_link_opens_beside_its_terminal_and_an_agents_page_beside_its_own_without_th
     assert!(pages_now.iter().any(|(_, n, place)| *n == agent && place == "beside 2 |"), "{pages_now:?}");
     let key = |n: &str| pages_now.iter().find(|(_, number, _)| number == n).unwrap().0.clone();
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), "2".into(), key(&second)]);
+}
+
+/// The page of a server that an action starts comes in front once the
+/// server says its address, where its Terminal is in front still. It leaves
+/// alone who went on elsewhere: the page came over it, and had what was
+/// being typed there.
+#[test]
+fn a_servers_page_comes_in_front_only_where_its_terminal_is_in_front_still() {
+    for stays in [true, false] {
+        let host = Client::new();
+        terminal_in(&host, "Orbit", "Notes");
+        let folder = host.0.join("Orbit");
+        std::fs::write(folder.join("serve.sh"), "until [ -e go ]; do sleep 0.1; done\necho http://localhost:4321/\nsleep 600\n").unwrap();
+        host.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Serve", "sh serve.sh", "--opens"]);
+        let mut app = two(&host);
+        until(|| app.scene().lines().any(|line| line.starts_with("button actions.run ") && line.ends_with(" Serve idle")));
+        app.ask("command 210");
+        until(|| app.scene().lines().any(|line| line.starts_with("actions.address local.") && line.ends_with(" looked for")));
+        assert_eq!(tabs(&mut app).1, "4", "{}", app.scene());
+        if !stays {
+            host.ok(&["focus", "1"]);
+            until(|| tabs(&mut app).1 == "1");
+        }
+        std::fs::write(folder.join("go"), "").unwrap();
+        until(|| pages(&mut app).len() == 1);
+        let (_, number, place) = pages(&mut app).remove(0);
+        assert_eq!(place, "beside 4 |");
+        app.still();
+        assert_eq!(app.scene().contains(&format!("\nbrowser-focus {number}\n")), stays, "{}", app.scene());
+        if !stays {
+            assert_eq!(tabs(&mut app).1, "1");
+            app.ask("commit goes-on-here");
+            until(|| host.ok(&["read", "1"]).contains("goes-on-here"));
+        }
+    }
 }
 
 /// A page closed by mistake is a press away, and comes back where it was:

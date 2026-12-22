@@ -152,7 +152,7 @@ impl Viewer {
                 let here = of == self.connection.name();
                 self.desk.addresses.insert((of, terminal), url.clone());
                 if here {
-                    self.open_address(view, terminal, &url);
+                    self.address_said(view, terminal, &url);
                 }
             }
             Done::Page { of, answer, now, changes } => {
@@ -588,6 +588,22 @@ impl Viewer {
         for of in watched {
             let said = self.desk.addresses.get(of).map_or("looked for", String::as_str);
             rows.push_str(&format!("actions.address {}.{} 0 0 0 0 {said}\n", of.0, of.1));
+        }
+    }
+
+    /// A server said its address: its page comes in front where its Terminal
+    /// is in front still. Who went on to something else until then is left
+    /// alone, and what they type goes where it went: the page waits beside
+    /// its Terminal, and one of another computer in the action's menu.
+    fn address_said(&mut self, view: View, terminal: u32, url: &str) {
+        let there = self.bar.as_ref().is_some_and(|bar| bar.selection() == Some(terminal)) && !self.has_dialog() && !self.page_in_front();
+        if there || !self.connection.remote() && !self.has_browser() {
+            return self.open_address(view, terminal, url);
+        }
+        if self.has_browser()
+            && let Err(reason) = self.open_page(view, terminal, Some(url), sidebar::Opening::Agent { background: false })
+        {
+            eprintln!("moonship: {reason}");
         }
     }
 
