@@ -1421,7 +1421,7 @@ pub fn tip(work: &Work, action: Action) -> Option<String> {
             if file.from.is_empty() { visible(&file.path) } else { format!("{} → {}", visible(&file.from), visible(&file.path)) }
         }
         Action::Own => "Show what all of them change together".into(),
-        Action::Single(at) => visible(&state.commits.as_ref()?.list.get(at)?.subject),
+        Action::Single(at) => visible(&work.commits_shown().get(at)?.subject),
         Action::Next if state.next == Some(Step::Pull) => format!("from {}/{}", state.remote, state.target),
         Action::Take(at, how) => taking(state, state.paused.as_ref()?, &state.files.get(at)?.path, how),
         Action::Resolve(_) => "Choose which side’s file to keep".into(),

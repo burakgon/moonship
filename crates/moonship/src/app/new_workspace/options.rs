@@ -426,7 +426,8 @@ impl NewWorkspace {
     fn start_value(&self) -> (String, String) {
         match (&self.place, self.base()) {
             (Place::Commit(hash, said), _) => (hash.get(..7).unwrap_or(hash).to_owned(), said.get(hash.len().min(7)..).unwrap_or_default().trim().to_owned()),
-            (_, Some(base)) if base.detail == DEFAULT => (said(base).to_owned(), "default branch".into()),
+            // The repository's own branch, or the one the project starts from.
+            (_, Some(base)) if base.detail == DEFAULT => (said(base).to_owned(), "default".into()),
             (Place::Here, _) => (self.here().to_owned(), "what it has committed".into()),
             (_, Some(base)) if base.detail == "Remote branch" => (base.name.clone(), "remote branch".into()),
             (_, Some(base)) if base.detail == "Current branch" => (said(base).to_owned(), "checked out".into()),
