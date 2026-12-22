@@ -377,7 +377,8 @@ impl Popover {
         let agents_w = wide(Style::Entry, "Agents…") + px(22.);
         let agents = Rect { x: card.x + card.width - px(8.) - agents_w, y: foot.y + (foot.height - px(28.)) / 2, width: agents_w, height: px(28.) };
         let view = Rect { x: card.x, y: head.y + head.height + px(1.), width: card.width, height: (foot.y - px(1.) - head.y - head.height - px(1.)).max(0) };
-        let mut y = view.y - (self.top * scale).round() as i32;
+        // Fewer accounts, or shorter ones: it ends where they do.
+        let mut y = view.y - ((self.top * scale).round() as i32).min((blocks_full - view.height).max(0));
         let mut blocks = Vec::new();
         let mut rows = Vec::new();
         let sign_w = wide(Style::Entry, "Sign In…") + px(22.);
@@ -398,9 +399,11 @@ impl Popover {
         let menu = self.menu.then(|| {
             let menu_w = px(260.);
             let x = picker.x.min(card.x + card.width - px(8.) - menu_w);
-            let top = picker.y + picker.height + px(4.);
+            // Under the picker, or as far over it as the window asks.
+            let high = px(PLACE) * self.places.len() as i32 + px(10.);
+            let top = (picker.y + picker.height + px(4.)).min(size.1 as i32 - px(8.) - high).max(px(8.));
             let each: Vec<Rect> = (0..self.places.len()).map(|n| Rect { x: x + px(5.), y: top + px(5.) + px(PLACE) * n as i32, width: menu_w - px(10.), height: px(PLACE) }).collect();
-            (Rect { x, y: top, width: menu_w, height: px(PLACE) * self.places.len() as i32 + px(10.) }, each)
+            (Rect { x, y: top, width: menu_w, height: high }, each)
         });
         Layout { card, head, picker, shows, refresh, checked, view, blocks, out: rows, older, full: blocks_full, foot, agents, menu }
     }
@@ -463,7 +466,7 @@ impl Popover {
             Event::Scroll(scroll) if layout.card.contains(scroll.x, scroll.y) && !self.menu => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * LIMIT };
                 let room = f64::from((layout.full - layout.view.height).max(0)) / scale;
-                self.top = (self.top - by).clamp(0., room);
+                self.top = (self.top.min(room) - by).clamp(0., room);
                 self.scrolled = true;
                 view.request_frame();
             }
@@ -807,6 +810,31 @@ mod tests {
         popover.scrolled = true;
         popover.keep(size, scale);
         assert!(popover.top == 0. && !seen(&popover));
+        // Scrolled to its end as an account there tells nothing any more:
+        // what is left ends where the list does.
+        let layout = popover.lay_out(size, scale);
+        popover.top = f64::from(layout.full - layout.view.height);
+        connection.keep("claude@d", Some(Told::Problem(Problem::SignedOut)), None);
+        let layout = popover.lay_out(size, scale);
+        let (_, row, _) = layout.out.last().unwrap();
+        assert_eq!(row.y + row.height, layout.view.y + layout.view.height);
+    }
+
+    #[test]
+    fn the_menu_of_the_cards_computers_stays_in_the_window_however_many_there_are() {
+        let connection = Connection::default();
+        let place = |n: usize| Place { computer: format!("studio-{n}"), title: format!("Studio {n}"), connection: connection.clone(), profiles: Some(Vec::new()), online: true };
+        for (count, scale) in [(1, 1.), (2, 1.), (9, 1.), (9, 2.)] {
+            let size = ((1360. * scale) as usize, (620. * scale) as usize);
+            let bar = (590. * scale) as i32;
+            let mut popover = Popover::new((0..count).map(place).collect(), 0, None, false, Rect { x: 600, y: bar, width: 80, height: 26 }, bar);
+            popover.menu = true;
+            let layout = popover.lay_out(size, scale);
+            let (menu, each) = layout.menu.unwrap();
+            assert!(each.len() == count && menu.y >= 0 && menu.y + menu.height <= size.1 as i32, "{count} {menu:?}");
+            // It stands under its button wherever it has the room.
+            assert_eq!(menu.y > layout.picker.y + layout.picker.height, count < 9, "{count} {menu:?}");
+        }
     }
 
     #[test]
