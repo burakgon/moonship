@@ -224,10 +224,10 @@ way](adr/0021-a-new-workspace-runs-its-projects-setup-once-a-person-said-yes.md)
 ## Resume a conversation
 
 **Resume a Conversation…** in the **+** beside the tabs, in the File menu
-(**⌘Y**) or in **⌘P** lists the conversations Claude Code, Codex and
-Antigravity keep on the computer in front, newest first: those of the project
-in front, then those of other projects. Type to find one by its title, or find
-them in **⌘P** with the rest.
+(**⌘Y**) or in **⌘P** lists the conversations Claude Code, Codex, Pi,
+OpenCode and Antigravity keep on the computer in front, newest first: those
+of the project in front, then those of other projects. Type to find one by
+its title, or find them in **⌘P** with the rest.
 
 - **Return** resumes it in its own folder, in a new tab of the workspace there.
   A folder that is no project yet opens as **Open Folder…** opens one. It
