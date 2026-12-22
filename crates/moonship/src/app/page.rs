@@ -493,8 +493,9 @@ fn with_key(words: &str, key: &str) -> String {
 }
 
 /// The state's bits, laid from `x` in `room` pixels on `line`: the tail
-/// goes first, then what may be short is shortened, then the rest is cut
-/// at its end. The first bit always shows as much as it can.
+/// goes first, then what may be short is shortened as long as it still says
+/// something, then the last of what follows it goes; what is left is cut at
+/// its end. The first bit always shows as much as it can.
 fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) -> Vec<(usize, Rect, String)> {
     let px = |n: f64| (n * scale_).round() as i32;
     let sep = wide(style, " · ", scale_);
@@ -512,13 +513,23 @@ fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) 
             kept[i] = false;
         }
     }
-    // What may be short, down to 40 points.
-    for (i, b) in bits.iter().enumerate() {
-        let over = total(&widths, &kept) - room;
-        if over > 0 && kept[i] && b.short {
-            widths[i] = (widths[i] - over).max(px(40.).min(widths[i]));
+    let shortened = |mut widths: Vec<i32>, kept: &[bool], least: i32| {
+        for (i, b) in bits.iter().enumerate() {
+            let over = total(&widths, kept) - room;
+            if over > 0 && kept[i] && b.short {
+                widths[i] = (widths[i] - over).max(least.min(widths[i]));
+            }
         }
+        widths
+    };
+    // The bits after it, from the last and all but the first of them, before
+    // it is shortened to no more than its icon and a letter or two.
+    while bits.iter().zip(&kept).any(|(b, kept)| *kept && b.short) && total(&shortened(widths.clone(), &kept, px(120.)), &kept) > room {
+        let Some(last) = (2..bits.len()).rev().find(|i| kept[*i]) else { break };
+        kept[last] = false;
     }
+    widths = shortened(widths, &kept, px(120.));
+    widths = shortened(widths, &kept, px(40.));
     let mut x = line.x;
     let end = line.x + room;
     let mut laid = Vec::new();
@@ -1642,6 +1653,10 @@ mod tests {
             let shown: Vec<usize> = laid.spots.parts.iter().filter_map(|(part, _)| if let Part::Bit(i) = part { Some(*i) } else { None }).collect();
             if shown.contains(&3) {
                 assert!(shown.contains(&2) && laid.shown(Part::Bit(1)) == Some(STATE[1].words), "{width}: {shown:?}");
+            }
+            // Nor is the branch cut to nothing for the last of what follows it.
+            if shown.contains(&2) {
+                assert!(laid.spots.rect(Part::Bit(0)).unwrap().width >= px(120.) && laid.shown(Part::Bit(2)) == Some(STATE[2].words), "{width}: {:?}", laid.words);
             }
         }
         // Wide, it all shows; narrow, the tail is gone and the branch is short.

@@ -103,9 +103,20 @@ impl Heading {
     }
 
     /// Lays it out in `r`. Where the branch had to be shortened, it is cut
-    /// at its end and keeps what it goes into: "ms/skip-i… into main".
+    /// at its end and keeps what it goes into: "ms/skip-i… into main"; one
+    /// of which no name would be left goes, for how the pull request stands.
     fn lay(&mut self, r: Rect, scale: f64) -> HeadLaid {
-        let laid = self.with(|h| page::head_at(r, h, scale));
+        let mut laid = self.with(|h| page::head_at(r, h, scale));
+        // What is asked for without who is asked, where there is no room for
+        // both: "Fix the Checks". Its tip says the rest.
+        let room = laid.spots.rect(Part::Main).map_or(0, |main| main.width);
+        if let Some((_, words, ..)) = &mut self.main
+            && look::button_wide(words, false, scale) > room
+            && let Some(what) = words.strip_prefix("Ask ").and_then(|asked| asked.split_once(" to ")).map(|(_, what)| what.to_owned())
+        {
+            *words = what;
+            laid = self.with(|h| page::head_at(r, h, scale));
+        }
         let Some((branch, base)) = self.branch.clone() else { return laid };
         let (Some(at), Some(shown)) = (laid.spots.rect(Part::Bit(0)), laid.shown(Part::Bit(0))) else { return laid };
         if self.bits.first().is_none_or(|first| first.said.words == shown) {
@@ -114,8 +125,12 @@ impl Heading {
         let into = format!(" into {base}");
         let icon = (19. * scale).round() as i32;
         let room = f64::from((at.width - icon).max(0)) / scale - Style::Mono.wide(&into);
-        if let Some(first) = self.bits.first_mut() {
-            first.said.words = format!("{}{into}", cut_end(Style::Mono, &branch, room.max(0.)));
+        let short = cut_end(Style::Mono, &branch, room.max(0.));
+        if self.bits.len() > 1 && short.chars().count() < 5 {
+            self.bits.remove(0);
+            self.branch = None;
+        } else if let Some(first) = self.bits.first_mut() {
+            first.said.words = format!("{short}{into}");
             first.short = false;
         }
         self.with(|h| page::head_at(r, h, scale))
@@ -789,5 +804,10 @@ mod tests {
         assert!(branch.ends_with("… into main") && branch.starts_with("ms/skip"), "{branch}");
         // Its main action and "…" stay whole.
         assert!(laid.spots.rect(Part::Main).is_some() && laid.spots.rect(Part::More).is_some());
+        // In a narrow pane it says what is asked for and how it stands.
+        let mut heading = page.heading(&OLED, 0);
+        let laid = heading.lay(Rect { x: 0, y: 0, width: 960, height: 112 }, 2.);
+        assert_eq!(heading.main.as_ref().unwrap().1, "Fix the Checks");
+        assert_eq!(laid.shown(Part::Bit(0)), Some("1 of 3 checks failed"));
     }
 }
