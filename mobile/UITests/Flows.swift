@@ -1002,7 +1002,8 @@ final class Flows: XCTestCase {
             XCTAssertTrue(review.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertFalse(grid.exists || slider.exists)
             capture(streaming ? "Sibling while streaming" : "Sibling while reading")
-            tab.tap()
+            // Its beginning: the middle can lie behind the strip's end.
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
             XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(grid.waitForExistence(timeout: 5))
             let restored = NSPredicate { _, _ in slider.exists && numbers().first == first }
@@ -1572,6 +1573,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("terminal-canvas-2").waitForExistence(timeout: 4), app.debugDescription)
         leave()
         capture("Out of full screen, from another tab", fold: false)
+        // A wide screen has both of its panes in one tab: the flows after
+        // this one type into the first, and take the tab for it.
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(element("terminal-canvas-1").waitForExistence(timeout: 4), app.debugDescription)
     }
 
     func testSignInOnCover() throws {
