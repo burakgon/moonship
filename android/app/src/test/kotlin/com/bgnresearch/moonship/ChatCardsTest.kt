@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,6 +79,19 @@ class ChatCardsTest {
     }
 
     /** A tool's input may be one line of megabytes. */
+    /** What an agent offers to allow from now on is said whole in Turkish, and what it is for stays as the agent has it. */
+    @Test fun anAnswerThatHoldsFromNowOnIsSaidWholeInTurkish() {
+        val words = EngineWords(File("src/main/res/raw/engine_words.tsv").readText())
+        for ((english, turkish) in listOf(
+            "Allow Edits for This Chat" to "Bu Sohbette Düzenlemelere İzin Ver",
+            "Allow changes in ../notes in this chat" to "Bu sohbette ../notes içinde değişikliğe izin ver",
+            "Always allow cargo bench and changes in ../notes in this chat" to "Bu sohbette cargo bench için ve ../notes içinde değişikliğe hep izin ver",
+            "Always allow fetching from docs.rs in this chat" to "Bu sohbette docs.rs adresinden getirmeye hep izin ver",
+            "Always allow reading etc/hosts in this chat" to "Bu sohbette etc/hosts okumaya hep izin ver",
+            "Always allow git log and git diff in this chat" to "Bu sohbette git log and git diff için hep izin ver",
+        )) assertEquals(turkish, words.say(english))
+    }
+
     @Test fun aVeryLongLineComesInPiecesAndCountsAsOne() {
         val line = "x".repeat(1_999) + "🚀" + "y".repeat(3_000)
         val asked = Asked.of(card("diff" to "--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+$line"))
