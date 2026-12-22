@@ -3681,13 +3681,22 @@ final class Flows: XCTestCase {
 
         // The other agent asks again while something is being written here.
         field.typeText("Keep this draft")
+        // Over the keyboard a Duo's cover has no room for the tabs: a pull
+        // on what was said puts it away.
+        if !element("workspace-tabs").exists {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).press(
+                forDuration: 0.05,
+                thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.98)))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), app.debugDescription)
+        }
         let tab = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'orbit-check @'")
         ).firstMatch.identifier
         let number = tab.replacingOccurrences(of: "workspace-tab-", with: "")
         tapTab("workspace-tab-1")
         type("moonship ask --async @\(number) 'Review another option'")
-        tapTab(tab)
+        openTab("orbit-check @")
         XCTAssertTrue(
             said("Moonship • ask • Review another option").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(element("conversation-moved").waitForExistence(timeout: 4))
@@ -5154,6 +5163,8 @@ final class Flows: XCTestCase {
         XCTAssertFalse(answer.exists && answer.isHittable, app.debugDescription)
         button("chat-send").tap()
         asked("Where does it go out?", "3 of 3")
+        // What was given is with the agent, and not in the field for the next one.
+        XCTAssertFalse((field.value as? String ?? "").contains("lint"), app.debugDescription)
         // Longer words grow the field; a choice is the answer in their place.
         if !app.keyboards.firstMatch.exists { field.tap() }
         field.typeText("To those who asked for it first, and to all the others a week later")
@@ -5543,6 +5554,8 @@ final class Flows: XCTestCase {
         try startProjectFixture(list: true)
         startChat("Draw the ring")
         XCTAssertTrue(typeInChat("Half a thought"), app.debugDescription)
+        // Over the keyboard a Duo's cover has no room for "+".
+        keyboardDown()
         newTab("Terminal")
         let shell = app.buttons["keyboard"].firstMatch
         XCTAssertTrue(shell.waitForExistence(timeout: 15), app.debugDescription)
