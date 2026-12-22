@@ -28,6 +28,9 @@ const LEAST: f64 = 560.;
 const HEAD: f64 = 56.;
 const LIST: f64 = 292.;
 const LIST_LEAST: f64 = 200.;
+/// The list where the page is narrower than `LEAST`: its tiles alone, as
+/// Agents has it.
+const LIST_TILES: f64 = 62.;
 const ROW: f64 = 46.;
 const ROW_GAP: f64 = 0.;
 const TILE: f64 = 34.;
@@ -291,6 +294,8 @@ pub struct Layout {
     tabs: Vec<(usize, Rect)>,
     body: Rect,
     list: Rect,
+    /// Only tiles in the list.
+    tiles: bool,
     rows_view: Rect,
     rows: Vec<(Pick, Rect)>,
     rows_full: i32,
@@ -416,6 +421,50 @@ impl Form {
         self.w < self.px(470.)
     }
 
+    /// How many lines words of up to `most` take here: twice as many where
+    /// the form is narrow, so that none is cut there.
+    fn most(&self, most: usize) -> usize {
+        if self.stacked() { most * 2 + 1 } else { most }
+    }
+
+    /// The place of what is `width` wide and stands in the row of the
+    /// control at `r`: `gap` to its right, or on a line of its own under
+    /// the row where it has no room there.
+    fn beside(&mut self, r: Rect, gap: f64, width: i32) -> Rect {
+        let x = r.x + r.width + self.px(gap);
+        if x + width <= self.x + self.w {
+            return Rect { x, width, ..r };
+        }
+        let (x, w) = self.column();
+        let line = Rect { x, y: self.y - self.px(6.), width: width.min(w), height: self.px(CONTROL) };
+        self.y = line.y + line.height + self.px(8.);
+        line
+    }
+
+    /// Where Saved stands of what is kept in the control at `r`: at its
+    /// right, or where the form ends with it at the end of its label's line.
+    fn state(&self, r: Rect) -> Rect {
+        let width = card::saved_wide(self.scale);
+        let (x, end) = (r.x + r.width + self.px(10.), self.x + self.w);
+        if x + width <= end || !self.stacked() {
+            return Rect { x, width, ..r };
+        }
+        Rect { x: end - width, y: r.y - self.px(22.), width, height: self.px(18.) }
+    }
+
+    /// A button in a row of them that begins at `form.y`, at `x`, which is
+    /// then where the next one goes: on a further line where the row has no
+    /// room for it.
+    fn flow(&mut self, x: &mut i32, spot: Spot, words: &str, look: Look) -> Rect {
+        if *x > self.x && *x + wide(Style::Entry, words, self.scale) + self.px(24.) > self.x + self.w {
+            *x = self.x;
+            self.y += self.px(CONTROL + 6.);
+        }
+        let r = self.button(spot, words, look, *x, self.y);
+        *x = r.x + r.width + self.px(8.);
+        r
+    }
+
     fn push(&mut self, part: Part, r: Rect) {
         self.parts.push((part, r));
     }
@@ -433,7 +482,7 @@ impl Form {
     /// Words over the whole width, in up to `most` lines.
     fn words(&mut self, words: &str, ink: Ink, style: Style, most: usize) {
         let high = self.px(if matches!(style, Style::Note) { 16. } else { 19. });
-        for line in lines_of(words, style, self.w, most, self.scale) {
+        for line in lines_of(words, style, self.w, self.most(most), self.scale) {
             let r = Rect { x: self.x, y: self.y, width: self.w, height: high };
             self.push(Part::Words(line, ink, style), r);
             self.y += high;
@@ -457,7 +506,7 @@ impl Form {
         let control = Rect { x: cx, y: self.y, width: self.px(width).min(cw), height: self.px(high) };
         self.y += control.height + self.px(5.);
         if let Some((said, ink)) = said {
-            for line in lines_of(&said, Style::Note, cw, 3, self.scale) {
+            for line in lines_of(&said, Style::Note, cw, self.most(3), self.scale) {
                 let r = Rect { x: cx, y: self.y, width: cw, height: self.px(16.) };
                 self.push(Part::Words(line, ink, Style::Note), r);
                 self.y += self.px(16.);
@@ -584,6 +633,7 @@ impl ProjectsPage {
             tabs,
             body,
             list: Rect::default(),
+            tiles: body.width < px(LEAST),
             rows_view: Rect::default(),
             rows: Vec::new(),
             rows_full: 0,
@@ -603,7 +653,7 @@ impl ProjectsPage {
             return layout;
         }
         // The list: All Projects, each project, and what can go.
-        let list_w = if body.width >= px(LEAST) { px(LIST).min(body.width * 2 / 5).max(px(LIST_LEAST)) } else { px(LIST_LEAST).min(body.width / 2) };
+        let list_w = if layout.tiles { px(LIST_TILES) } else { (body.width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
         let list = Rect { x: body.x, y: body.y, width: list_w, height: body.height };
         let rows_view = Rect { x: list.x + px(8.), y: list.y + px(8.), width: list.width - px(16.), height: (list.height - px(16.)).max(0) };
         let mut picks = vec![Pick::All];
@@ -691,7 +741,7 @@ impl ProjectsPage {
         form.push(Part::Title(title.into()), Rect { x, y, width: room.max(0), height: form.px(24.) });
         // A folder is cut from its start; a sentence wraps under the title.
         let room = room.max(0);
-        let lines = if line.starts_with(['~', '/']) { vec![the::fit_path(line, Style::Message, room, form.scale)] } else { lines_of(line, Style::Message, room, 3, form.scale) };
+        let lines = if line.starts_with(['~', '/']) { vec![the::fit_path(line, Style::Message, room, form.scale)] } else { lines_of(line, Style::Message, room, form.most(3), form.scale) };
         let mut below = y + form.px(25.);
         for words in &lines {
             form.push(Part::Words(words.clone(), Ink::Secondary, Style::Message), Rect { x, y: below, width: room, height: form.px(18.) });
@@ -733,13 +783,7 @@ impl ProjectsPage {
             };
             form.push(Part::Select(Spot::Default(key), words), r);
             let Some((_, name)) = of else { continue };
-            let mark = if own { format!("Set for {}", visible(name)) } else { "From all projects".to_owned() };
-            let x = r.x + r.width + form.px(12.);
-            let w = wide(Style::Note, &mark, form.scale) + form.px(2.);
-            form.push(Part::Words(mark, if own { Ink::Label } else { Ink::Tertiary }, Style::Note), Rect { x, width: w, ..r });
-            if own {
-                form.button(Spot::ResetDefault(key), "Reset", Look::Quiet, x + w + form.px(8.), r.y);
-            }
+            Self::mark(form, r, own, name, Spot::ResetDefault(key));
         }
     }
 
@@ -811,16 +855,15 @@ impl ProjectsPage {
 
     fn follow_button(&self, form: &mut Form, key: &'static str, beside: Rect) {
         let words = "Follow All Projects";
-        let x = beside.x + beside.width + form.px(if self.state_of(key).is_some() { 84. } else { 14. });
-        let r = Rect { x, y: beside.y + (beside.height - form.px(24.)) / 2, width: wide(Style::Entry, words, form.scale) + form.px(16.), height: form.px(24.) };
+        let r = form.beside(beside, if self.state_of(key).is_some() { 84. } else { 14. }, wide(Style::Entry, words, form.scale) + form.px(16.));
+        let r = Rect { y: r.y + (r.height - form.px(24.)) / 2, height: form.px(24.), ..r };
         form.push(Part::Button(Spot::Follow(key), words.into(), Look::Quiet), r);
     }
 
     fn field(&self, form: &mut Form, control: Control, hint: &str, r: Rect) {
         form.push(Part::Field(control, hint.into()), r);
         if let Some(state) = self.state_of(&super::key_of(control)) {
-            let w = card::saved_wide(form.scale);
-            form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: w, height: r.height });
+            form.push(state, form.state(r));
         }
     }
 
@@ -932,16 +975,18 @@ impl ProjectsPage {
         let folder_name = seam_name(root).to_owned();
         let r = form.row("Name", FIELD, CONTROL, self.says(&super::key_of(Control::Name), format!("What the list and Search call it. Empty goes by its folder’s name, {folder_name}.")));
         self.field(form, Control::Name, &folder_name, r);
-        let r = form.row("Colour", 9. * 28., 22., self.says("color", "Its tile and its name in the list. Automatic gives each project its own.".into()));
+        // Nine of them, on a second line where they have no room on one.
+        let (side, each) = (form.px(22.), form.px(28.));
+        let a_line = ((form.column().1 + each - side) / each).clamp(1, 9);
+        let lines = (9 + a_line - 1) / a_line;
+        let r = form.row("Colour", f64::from(a_line) * 28. - 6., f64::from(lines) * 28. - 6., self.says("color", "Its tile and its name in the list. Automatic gives each project its own.".into()));
         let chosen = crate::projects::settings::COLORS.iter().position(|color| *color == told.color);
-        let mut x = r.x;
-        for hue in std::iter::once(None).chain((0..COLORS.len()).map(Some)) {
-            let side = form.px(22.);
-            form.push(Part::Swatch(hue, chosen == hue), Rect { x, y: r.y, width: side, height: side });
-            x += side + form.px(6.);
+        for (at, hue) in std::iter::once(None).chain((0..COLORS.len()).map(Some)).enumerate() {
+            let at = at as i32;
+            form.push(Part::Swatch(hue, chosen == hue), Rect { x: r.x + at % a_line * each, y: r.y + at / a_line * each, width: side, height: side });
         }
         if let Some(state) = self.state_of("color") {
-            form.push(state, Rect { x: x + form.px(4.), y: r.y, width: card::saved_wide(form.scale), height: r.height });
+            form.push(state, form.state(Rect { height: side, ..r }));
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
@@ -973,7 +1018,7 @@ impl ProjectsPage {
                 }
                 let r = form.row("Where it is now", FIELD, CONTROL, self.says("relocate", "Type the folder it moved to. Moonship joins its workspaces to it again where Git can.".into()));
                 form.push(Part::Field(Control::Moved, "~/Developer/name".into()), r);
-                let b = Rect { x: r.x + r.width + form.px(8.), y: r.y, width: wide(Style::Entry, "Use This Folder", form.scale) + form.px(24.), height: r.height };
+                let b = form.beside(r, 8., wide(Style::Entry, "Use This Folder", form.scale) + form.px(24.));
                 form.push(Part::Button(Spot::Act(Act::Relocate), "Use This Folder".into(), Look::Plain), b);
             }
         }
@@ -1011,21 +1056,30 @@ impl ProjectsPage {
             }
             let y = form.y;
             let (cx, cw) = form.column();
-            let label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(form.label) - form.px(12.) };
+            let mut label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(form.label) - form.px(12.) };
             let label_x = if form.stacked() { cx } else { form.x };
+            // Its choices go under a name that has no room beside them.
+            let under = form.stacked() && label_w < form.px(100.);
+            if under {
+                label_w = cw;
+            }
             form.push(Part::Words(the::fit_path(path, Style::Mono, label_w, form.scale), Ink::Label, Style::Mono), Rect { x: label_x, y, width: label_w, height: form.px(18.) });
             let said = sized.map_or_else(|| "Not here now".to_owned(), |(bytes, more)| size(bytes, more));
             form.push(Part::Words(said, Ink::Tertiary, Style::Note), Rect { x: label_x, y: y + form.px(18.), width: label_w, height: form.px(14.) });
-            let seg_x = if form.stacked() { cx + cw - form.px(3. * 60.) } else { cx };
-            let ground = Rect { x: seg_x, y: y + form.px(2.), width: form.px(3. * 60.), height: form.px(CONTROL) };
+            let seg_x = if form.stacked() && !under { cx + cw - form.px(3. * 60.) } else { cx };
+            let ground = Rect { x: seg_x, y: y + form.px(if under { 38. } else { 2. }), width: form.px(3. * 60.), height: form.px(CONTROL) };
             let choices = [("off", "Off"), ("copy", "Copy"), ("link", "Link")];
             let parts: Vec<(Spot, &str, bool)> = choices.iter().map(|(word, words)| (Spot::Share(path.clone(), word), *words, how == *word)).collect();
             self.choices(form, ground, &parts);
             let key = format!("share:{path}");
             if let Some(state) = self.state_of(&key) {
-                form.push(state, Rect { x: ground.x + ground.width + form.px(10.), y: ground.y, width: card::saved_wide(form.scale), height: ground.height });
+                // Where nothing has room after them, on the line of its size.
+                let w = card::saved_wide(form.scale);
+                let x = ground.x + ground.width + form.px(10.);
+                let r = if x + w <= form.x + form.w { Rect { x, width: w, ..ground } } else { Rect { x: label_x + label_w - w, y: y + form.px(16.), width: w, height: form.px(18.) } };
+                form.push(state, r);
             }
-            form.y = y + form.px(40.);
+            form.y = y + form.px(if under { 78. } else { 40. });
             if let Some((refused, why)) = &self.refused
                 && *refused == key
             {
@@ -1064,6 +1118,17 @@ impl ProjectsPage {
         })
     }
 
+    /// What a tile of a list of tiles is, for its tooltip.
+    fn tile_tip(&self, spot: &Spot, layout: &Layout) -> Option<String> {
+        match spot {
+            Spot::Row(Pick::Project(root)) => self.section()?.listed(root).map(|listed| if listed.missing { format!("{}: its folder is missing", listed.name) } else { listed.name.clone() }),
+            Spot::Row(Pick::Cleanup(_)) => Some("Clean up workspaces".into()),
+            Spot::Row(_) => Some("Defaults for all projects".into()),
+            Spot::Archived => layout.archived.map(|(count, _)| archived_words(count, self.show_archived)),
+            _ => None,
+        }
+    }
+
     /// A row of choices on one ground, each as wide as its share.
     fn choices(&self, form: &mut Form, r: Rect, choices: &[(Spot, &str, bool)]) {
         form.push(Part::Ground, r);
@@ -1080,16 +1145,29 @@ impl ProjectsPage {
         let (x, w) = (form.x, form.w);
         let hides = self.root().and_then(|root| self.section()?.told.get(root)).is_some_and(|told| told.hides);
         let tick_w = if hides { wide(Style::Quiet, "Hidden", form.scale) + form.px(34.) } else { 0 };
-        let name_w = (w * 2 / 5).min(form.px(220.));
-        let value_x = x + name_w + form.px(8.);
-        let value_w = w - name_w - form.px(8.) - form.px(32.) - tick_w;
-        form.push(Part::Column("Name".into()), Rect { x, y: form.y, width: name_w, height: form.px(14.) });
-        form.push(Part::Column("Value".into()), Rect { x: value_x, y: form.y, width: value_w, height: form.px(14.) });
-        form.y += form.px(20.);
+        let (mut name_w, cross_w) = ((w * 2 / 5).min(form.px(220.)), form.px(32.));
+        let mut value_x = x + name_w + form.px(8.);
+        let mut value_w = w - name_w - form.px(8.) - cross_w - tick_w;
+        // Where its value has no room beside it, a name stands over it.
+        let over = value_w < form.px(110.);
+        if over {
+            (name_w, value_x, value_w) = (w - cross_w, x, w - tick_w.max(cross_w));
+        } else {
+            form.push(Part::Column("Name".into()), Rect { x, y: form.y, width: name_w, height: form.px(14.) });
+            form.push(Part::Column("Value".into()), Rect { x: value_x, y: form.y, width: value_w, height: form.px(14.) });
+            form.y += form.px(20.);
+        }
         for (at, row) in self.env.iter().enumerate() {
             let field = super::field_at(at);
-            let y = form.y;
+            let mut y = form.y;
             form.push(Part::Field(Control::EnvName(field), "NAME".into()), Rect { x, y, width: name_w, height: form.px(CONTROL) });
+            if row.held.is_some() || !row.name.value.is_empty() || !row.value.value.is_empty() {
+                let x = if over { x + name_w } else { value_x + value_w + tick_w };
+                form.push(Part::Cross(at), Rect { x: x + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
+            }
+            if over {
+                y += form.px(CONTROL + 4.);
+            }
             form.push(Part::Field(Control::EnvValue(field), if row.held.is_some() && row.hidden && !row.shown { String::new() } else { "value".into() }), Rect { x: value_x, y, width: value_w, height: form.px(CONTROL) });
             if row.held.is_some() && row.hidden {
                 let eye = Rect { x: value_x + value_w - form.px(30.), y: y + form.px(2.), width: form.px(26.), height: form.px(24.) };
@@ -1098,15 +1176,12 @@ impl ProjectsPage {
             if hides && row.held.is_some() {
                 form.push(Part::Check(Spot::Hide(at), row.hidden, "Hidden".into()), Rect { x: value_x + value_w + form.px(10.), y, width: tick_w - form.px(10.), height: form.px(CONTROL) });
             }
-            if row.held.is_some() || !row.name.value.is_empty() || !row.value.value.is_empty() {
-                form.push(Part::Cross(at), Rect { x: value_x + value_w + tick_w + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
-            }
             let key = format!("var:{at}");
             if let Some(Part::Saved) = self.state_of(&key) {
                 let sw = card::saved_wide(form.scale);
                 form.push(Part::Saved, Rect { x: value_x + value_w - sw - form.px(if row.hidden { 36. } else { 8. }), y, width: sw, height: form.px(CONTROL) });
             }
-            form.y += form.px(CONTROL + 6.);
+            form.y = y + form.px(CONTROL + if over { 12. } else { 6. });
             if self.env_removing == Some(at) {
                 form.push(Part::Words("Remove this key? Press × again.".into(), Ink::Secondary, Style::Note), Rect { x: value_x, y: form.y, width: value_w, height: form.px(16.) });
                 form.y += form.px(18.);
@@ -1127,10 +1202,10 @@ impl ProjectsPage {
             form.words("Keeping what was pasted…", Ink::Tertiary, Style::Note, 1);
         }
         form.y += form.px(4.);
-        let y = form.y;
-        let add = form.button(Spot::Act(Act::AddVariable), "+ Add Variable", Look::Plain, form.x, y);
+        let mut next = form.x;
+        form.flow(&mut next, Spot::Act(Act::AddVariable), "+ Add Variable", Look::Plain);
         if self.section().is_some_and(|section| section.here && !section.connection.remote()) || cfg!(test) {
-            form.button(Spot::Act(Act::ImportEnv), "Import .env…", Look::Plain, add.x + add.width + form.px(8.), y);
+            form.flow(&mut next, Spot::Act(Act::ImportEnv), "Import .env…", Look::Plain);
         }
         form.y += form.px(CONTROL + 8.);
         let hidden = if hides { "Hidden ones show as dots until their eye, here and on every other screen; one that looks like a key is hidden until you untick it." } else { "A value that looks like a key is shown as dots until its eye." };
@@ -1195,8 +1270,12 @@ impl ProjectsPage {
                 }
                 Some(Err(_)) => {
                     let (cx, cw) = form.column();
-                    form.push(Part::Words("Sign in with gh auth login to find your GitHub repositories as you type.".into(), Ink::Tertiary, Style::Note), Rect { x: cx, y: form.y - form.px(6.), width: cw, height: form.px(16.) });
-                    form.y += form.px(16.);
+                    form.y -= form.px(6.);
+                    for line in lines_of("Sign in with gh auth login to find your GitHub repositories as you type.", Style::Note, cw, form.most(1), form.scale) {
+                        form.push(Part::Words(line, Ink::Tertiary, Style::Note), Rect { x: cx, y: form.y, width: cw, height: form.px(16.) });
+                        form.y += form.px(16.);
+                    }
+                    form.y += form.px(6.);
                 }
                 _ => {}
             }
@@ -1222,9 +1301,16 @@ impl ProjectsPage {
             let r = form.row("In", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
             form.push(Part::Field(Control::NewIn, place), r);
             let (_, cw) = form.column();
-            let r = form.row(".gitignore", (7.0_f64 * 70.).min(f64::from(cw) / form.scale), CONTROL, Some(("What Git leaves out of commits. General is what every project has, as .DS_Store and .env.".into(), Ink::Secondary)));
+            // Seven, on further lines where they have no room on one.
+            let fit = usize::try_from(cw / form.px(62.)).unwrap_or(1).clamp(1, IGNORES.len());
+            let lines = IGNORES.len().div_ceil(fit);
+            let a_line = IGNORES.len().div_ceil(lines);
+            let r = form.row(".gitignore", (a_line as f64 * 70.).min(f64::from(cw) / form.scale), lines as f64 * (CONTROL + 4.) - 4., Some(("What Git leaves out of commits. General is what every project has, as .DS_Store and .env.".into(), Ink::Secondary)));
             let ignores: Vec<(Spot, &str, bool)> = IGNORES.iter().map(|(word, words)| (Spot::Ignore(word), *words, self.adding.ignore == *word)).collect();
-            self.choices(form, r, &ignores);
+            for (at, some) in ignores.chunks(a_line).enumerate() {
+                let line = Rect { y: r.y + at as i32 * form.px(CONTROL + 4.), width: r.width * some.len() as i32 / a_line as i32, height: form.px(CONTROL), ..r };
+                self.choices(form, line, some);
+            }
             let gh = matches!(section.repositories, Some(Ok(_)));
             let line = if gh { "Makes its repository on GitHub with gh, and pushes the first commit." } else { "Sign in with gh auth login to make its repository on GitHub too." };
             let r = form.row("Make on GitHub", 34., 20., Some((line.into(), Ink::Secondary)));
@@ -1276,9 +1362,9 @@ impl ProjectsPage {
             }
             "done" => {
                 form.words(&format!("Cloned into {}.", clone.shown), Ink::Done, Style::Message, 2);
-                let y = form.y;
-                let show = form.button(Spot::Act(Act::Show(clone.folder.clone())), "Show Project", Look::Plain, form.x, y);
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, show.x + show.width + form.px(8.), y);
+                let mut next = form.x;
+                form.flow(&mut next, Spot::Act(Act::Show(clone.folder.clone())), "Show Project", Look::Plain);
+                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
                 form.y += form.px(CONTROL + 6.);
             }
             "failed" => {
@@ -1290,17 +1376,15 @@ impl ProjectsPage {
                 if let Some(kept) = &failure.kept {
                     form.words(kept, Ink::Secondary, Style::Note, 2);
                 }
-                let y = form.y;
-                let edit = form.button(Spot::Act(Act::EditAddress(clone.id.clone())), "Edit Address", Look::Plain, form.x, y);
-                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, edit.x + edit.width + form.px(8.), y);
-                let mut x = again.x + again.width + form.px(8.);
+                let mut next = form.x;
+                form.flow(&mut next, Spot::Act(Act::EditAddress(clone.id.clone())), "Edit Address", Look::Plain);
+                form.flow(&mut next, Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain);
                 let here = self.section().is_some_and(|section| section.here);
                 if failure.sign_in && here {
-                    let sign = form.button(Spot::Act(Act::SignIn), "Sign In to GitHub…", Look::Plain, x, y);
-                    x = sign.x + sign.width + form.px(8.);
+                    form.flow(&mut next, Spot::Act(Act::SignIn), "Sign In to GitHub…", Look::Plain);
                 }
-                let x = self.reveal_button(form, clone, x, y);
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
+                self.reveal_button(form, clone, &mut next);
+                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
                 form.y += form.px(CONTROL + 8.);
                 if failure.sign_in && !here {
                     let on = self.section().map_or(String::new(), |section| section.title.clone());
@@ -1324,9 +1408,9 @@ impl ProjectsPage {
             _ => {
                 let said = if clone.left && !clone.said.is_empty() { clone.said.as_str() } else { "Stopped. Nothing of it was kept." };
                 form.words(said, Ink::Tertiary, Style::Message, 3);
-                let y = form.y;
-                let x = self.reveal_button(form, clone, form.x, y);
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
+                let mut next = form.x;
+                self.reveal_button(form, clone, &mut next);
+                form.flow(&mut next, Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet);
                 form.y += form.px(CONTROL + 6.);
             }
         }
@@ -1334,15 +1418,13 @@ impl ProjectsPage {
     }
 
     /// Show in Finder, or in the file manager, for the folder a clone left
-    /// on this computer, at `x`: where the next button goes.
-    fn reveal_button(&self, form: &mut Form, clone: &super::Cloning, x: i32, y: i32) -> i32 {
+    /// on this computer, in the row of its buttons.
+    fn reveal_button(&self, form: &mut Form, clone: &super::Cloning, next: &mut i32) {
         let here = self.section().is_some_and(|section| !section.connection.remote());
-        if !clone.left || !here {
-            return x;
+        if clone.left && here {
+            let label = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+            form.flow(next, Spot::Act(Act::Reveal(clone.folder.clone())), label, Look::Plain);
         }
-        let label = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-        let reveal = form.button(Spot::Act(Act::Reveal(clone.folder.clone())), label, Look::Plain, x, y);
-        reveal.x + reveal.width + form.px(8.)
     }
 
     fn cleanup_parts(&self, section: &Section, of: Option<&str>, form: &mut Form) {
@@ -1447,7 +1529,7 @@ impl ProjectsPage {
         }
         let mut ly = y + form.px(22.);
         for (line, ink) in lines {
-            for part in lines_of(&line, Style::Note, room + size_w, 2, form.scale) {
+            for part in lines_of(&line, Style::Note, room + size_w, form.most(2), form.scale) {
                 form.push(Part::Words(part, ink, Style::Note), Rect { x: row_x, y: ly, width: room + size_w, height: form.px(16.) });
                 ly += form.px(16.);
             }
@@ -1959,7 +2041,7 @@ impl ProjectsPage {
                             _ => Pointer::Arrow,
                         });
                         if spot != self.hover {
-                            let tip = spot.as_ref().and_then(|spot| self.tip(spot));
+                            let tip = spot.as_ref().and_then(|spot| self.tip(spot).or_else(|| layout.tiles.then(|| self.tile_tip(spot, &layout)).flatten()));
                             view.tool_tip(tip.as_deref());
                         }
                         self.hover = spot;
@@ -2066,9 +2148,27 @@ impl ProjectsPage {
             if chosen || lit(&spot) {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
-            let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
+            let left = if layout.tiles { (r.width - p.px(TILE)) / 2 } else { p.px(9.) };
+            let tile = Rect { x: r.x + left, y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
             let x = tile.x + tile.width + p.px(11.);
             let text = Rect { x, width: (r.x + r.width - p.px(10.) - x).max(0), ..*r };
+            if layout.tiles {
+                match pick {
+                    Pick::Project(root) => {
+                        let Some(listed) = section.listed(root) else { continue };
+                        draw_tile(&mut p, tile, Some(listed.hue), &listed.letters, theme);
+                        if listed.missing {
+                            p.fill(Rect { x: tile.x + tile.width - p.px(4.), y: tile.y - p.px(2.), width: p.px(6.), height: p.px(6.) }, 3., tint(theme.status_label("blocked"), 0xff));
+                        }
+                    }
+                    Pick::Cleanup(_) => {
+                        draw_tile(&mut p, tile, None, "", theme);
+                        p.sized(tile, Icon::Trash, 14., c.secondary);
+                    }
+                    _ => draw_tile(&mut p, tile, None, "", theme),
+                }
+                continue;
+            }
             match pick {
                 Pick::Project(root) => {
                     let Some(listed) = section.listed(root) else { continue };
@@ -2118,7 +2218,12 @@ impl ProjectsPage {
             if lit {
                 p.fill(r, scale::HIGHLIGHT, theme.over());
             }
-            p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, &archived_words(count, self.show_archived), Style::Message, Align::Start, if lit { c.label } else { c.secondary });
+            let ink = if lit { c.label } else { c.secondary };
+            if layout.tiles {
+                p.sized(r, Icon::Archive, 15., if self.show_archived { c.label } else { ink });
+            } else {
+                p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, &archived_words(count, self.show_archived), Style::Message, Align::Start, ink);
+            }
         }
         p.marks.push(Mark::Clip(None));
         // A project's head, a line, and its tabs, which do not scroll.
@@ -2675,13 +2780,19 @@ mod tests {
         // A project's page, on each of its tabs.
         let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
         for (pick, showing) in picks.chain(tabs) {
-            for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((700, 850), 1.), ((560, 420), 1.)] {
+            for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((1000, 740), 1.), ((760, 700), 1.), ((700, 850), 1.), ((560, 420), 1.), ((480, 640), 1.), ((360, 600), 1.)] {
                 // Alone, and in Settings as it is laid out there.
                 for inside in [None, Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, size, scale))] {
                 let mut page = page(pick.clone());
                 page.showing = showing;
                 page.inside = inside;
                 let layout = page.lay_out(size, scale);
+                // Nothing of the detail runs out of it, and what is typed in
+                // has room for it.
+                for (part, r) in &layout.parts {
+                    assert!(r.x >= layout.detail.x && r.x + r.width <= layout.detail.x + layout.detail.width, "{pick:?} {showing} {size:?}: {part:?} {r:?} leaves {:?}", layout.detail);
+                    assert!(!matches!(part, Part::Field(..)) || r.width >= (76. * scale) as i32, "{pick:?} {showing} {size:?}: {part:?} {r:?}");
+                }
                 let spots: Vec<(Spot, Rect)> = layout.spots().into_iter().filter(|(spot, _)| !matches!(spot, Spot::Row(_))).collect();
                 for (at, (one, a)) in spots.iter().enumerate() {
                     assert!(a.x >= layout.sheet.x && a.x + a.width <= layout.sheet.x + layout.sheet.width, "{pick:?} {size:?}: {one:?} {a:?} leaves the sheet");

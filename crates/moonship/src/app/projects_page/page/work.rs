@@ -64,14 +64,15 @@ impl ProjectsPage {
     }
 
     /// "From all projects", or "Set for orbit" with Reset, at the right of
-    /// a control.
-    fn mark(form: &mut Form, r: Rect, own: bool, name: &str, reset: Spot) {
+    /// a control, or under it.
+    pub(super) fn mark(form: &mut Form, r: Rect, own: bool, name: &str, reset: Spot) {
         let mark = if own { format!("Set for {}", visible(name)) } else { "From all projects".to_owned() };
-        let x = r.x + r.width + form.px(12.);
         let w = wide(Style::Note, &mark, form.scale) + form.px(2.);
-        form.push(Part::Words(mark, if own { Ink::Label } else { Ink::Tertiary }, Style::Note), Rect { x, width: w, ..r });
+        let after = if own { wide(Style::Entry, "Reset", form.scale) + form.px(8. + 24.) } else { 0 };
+        let at = form.beside(r, 12., w + after);
+        form.push(Part::Words(mark, if own { Ink::Label } else { Ink::Tertiary }, Style::Note), Rect { width: at.width - after, ..at });
         if own {
-            form.button(reset, "Reset", Look::Quiet, x + w + form.px(8.), r.y);
+            form.button(reset, "Reset", Look::Quiet, at.x + at.width - after + form.px(8.), at.y);
         }
     }
 
@@ -100,7 +101,7 @@ impl ProjectsPage {
                     let r = form.tight("Starts from", f64::from(crate::app::look::select_wide(&start, form.scale)) / form.scale, self.refusal("start"));
                     form.push(Part::Select(Spot::Start, start), r);
                     let shift = if let Some(state) = self.state_of("start") {
-                        form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: crate::app::card::saved_wide(form.scale), height: r.height });
+                        form.push(state, form.state(r));
                         form.px(84.)
                     } else {
                         0
@@ -108,7 +109,7 @@ impl ProjectsPage {
                     Self::mark(form, Rect { width: r.width + shift, ..r }, !told.start.is_empty(), name, Spot::Act(Act::ResetStart));
                     let (x, w) = form.column();
                     form.y += form.px(2.);
-                    for line in super::lines_of(&super::branch_line(&pattern, user), Style::Note, w, 3, form.scale) {
+                    for line in super::lines_of(&super::branch_line(&pattern, user), Style::Note, w, form.most(3), form.scale) {
                         form.push(Part::Words(line, Ink::Secondary, Style::Note), Rect { x, y: form.y, width: w, height: form.px(17.) });
                         form.y += form.px(17.);
                     }
@@ -153,16 +154,17 @@ impl ProjectsPage {
             Some(Ok(Some(_))) if !from.is_empty() => format!("Runs once in each new workspace, in its folder. Proposed by {from}; it runs only once ticked."),
             Some(Ok(Some(_))) => "Runs once in each new workspace, in its folder. Unticked, it does not run.".to_owned(),
         };
-        // The field leaves room for the tick, and for Saved beside it.
+        // The field leaves room for the tick, and for Saved beside it;
+        // where that leaves it too little, the tick is under it.
         let words = "The agent waits for it";
         let w = wide(Style::Quiet, words, form.scale) + form.px(30.);
         let (_, column) = form.column();
         let room = f64::from(column - w - form.px(14. + 84.)) / form.scale;
-        let r = form.row("Setup command", (FIELD - 60.).min(room.max(160.)), CONTROL, self.says("setup", line));
+        let r = form.row("Setup command", if room < 160. { FIELD } else { (FIELD - 60.).min(room) }, CONTROL, self.says("setup", line));
         self.field(form, Control::Setup, "pnpm install", r);
         if matches!(setup, Some(Ok(Some(_)))) {
-            let x = r.x + r.width + form.px(if self.state_of("setup").is_some() { 84. } else { 14. });
-            form.push(Part::Check(Spot::SetupOn, on, words.into()), Rect { x, y: r.y, width: w, height: r.height });
+            let at = form.beside(r, if self.state_of("setup").is_some() { 84. } else { 14. }, w);
+            form.push(Part::Check(Spot::SetupOn, on, words.into()), at);
         }
     }
 
@@ -233,15 +235,18 @@ impl ProjectsPage {
             let end = form.x + form.w - if editable { edit_w + form.px(8.) } else { 0 };
             let command_x = form.x + name_w + form.px(8.);
             let command_w = (end - key_w - command_x - form.px(8.)).max(0);
+            // Where its command has no room beside it, it is under the name.
+            let under = command_w < form.px(90.);
+            let at = if under { Rect { x: form.x, y: y + form.px(CONTROL - 6.), width: form.w, height: form.px(18.) } } else { Rect { x: command_x, y, width: command_w, height: form.px(CONTROL) } };
             let command = action.command.lines().next().unwrap_or_default().to_owned();
-            form.push(Part::Words(fit_words(&command, Style::Mono, command_w, form.scale), Ink::Secondary, Style::Mono), Rect { x: command_x, y, width: command_w, height: form.px(CONTROL) });
+            form.push(Part::Words(fit_words(&command, Style::Mono, at.width, form.scale), Ink::Secondary, Style::Mono), at);
             if key_w > 0 {
                 form.push(Part::Words(key_words, Ink::Secondary, Style::Note), Rect { x: end - key_w, y, width: key_w, height: form.px(CONTROL) });
             }
             if editable {
                 form.button(Spot::Act(Act::EditAction(action.id.clone())), "Edit…", Look::Quiet, form.x + form.w - edit_w, y);
             }
-            form.y += form.px(CONTROL + 6.);
+            form.y += form.px(if under { CONTROL + 6. + 14. } else { CONTROL + 6. });
         }
         let found: Vec<_> = told.proposed.iter().filter(|proposal| !told.actions.list.iter().any(|action| action.command == proposal.command)).collect();
         if !found.is_empty() {
@@ -330,18 +335,10 @@ impl ProjectsPage {
             }
             Some(allowed) => {
                 form.words("This repository’s hooks and Git settings may run programs when Moonship commits or pushes. You allowed them.", Ink::Secondary, Style::Message, 3);
-                let y = form.y;
-                let stop = form.button(Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain, form.x, y);
-                // Beside it where it fits, else under it.
+                let mut next = form.x;
+                form.flow(&mut next, Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain);
                 let words = if self.what_runs { "Hide What Runs" } else { "What Runs…" };
-                let beside = stop.x + stop.width + form.px(8.);
-                let (x, y) = if beside + wide(Style::Entry, words, form.scale) + form.px(24. + 24.) <= form.x + form.w {
-                    (beside, y)
-                } else {
-                    form.y += form.px(CONTROL + 6.);
-                    (form.x, form.y)
-                };
-                let what = form.button(Spot::Act(Act::WhatRuns), words, Look::Quiet, x, y);
+                let what = form.flow(&mut next, Spot::Act(Act::WhatRuns), words, Look::Quiet);
                 if self.under_way("stop-allowing") {
                     form.push(Part::Spinner, Rect { x: what.x + what.width + form.px(8.), width: form.px(16.), ..what });
                 }
