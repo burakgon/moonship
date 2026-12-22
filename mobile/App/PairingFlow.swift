@@ -609,7 +609,11 @@ struct ConfirmStep: View {
             // page, after short ones, would begin above it.
             .frame(minHeight: room, alignment: Alignment(horizontal: .center, vertical: .inSight))
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            room = $0
+        }
         .scrollBounceBehavior(.basedOnSize)
         .pageFoot {
             if case .failed(_, let again, _) = stand {

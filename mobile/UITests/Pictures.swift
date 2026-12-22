@@ -92,7 +92,9 @@ final class Pictures: XCTestCase {
                 forDuration: 0.02, thenDragTo: origin.withOffset(.init(dx: at[2], dy: at[3])))
         case "type": app.typeText(value)
         case "turn":
-            let ways: [String: UIDeviceOrientation] = ["left": .landscapeLeft, "right": .landscapeRight, "up": .portrait]
+            let ways: [String: UIDeviceOrientation] = [
+                "left": .landscapeLeft, "right": .landscapeRight, "up": .portrait,
+            ]
             guard let way = ways[value] else { throw XCTSkip("No turn \(value)") }
             XCUIDevice.shared.orientation = way
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
