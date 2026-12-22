@@ -1105,6 +1105,50 @@ fn the_issues_shown_stay_in_sight_as_the_keys_go_down_and_as_the_list_gets_short
     assert!(scene.contains("\nissues row #41 ") && scene.contains("\nissues row #38 "), "{scene}");
 }
 
+/// The issues Show More put to the list stay as it is read anew, which it is
+/// after everything done to one and now and then by itself; a page that
+/// could not be read is said, and can be asked for again.
+#[test]
+fn issues_loaded_by_show_more_stay_as_the_list_is_read_anew() {
+    let host = Client::new();
+    orbit(&host);
+    many_issues(&host, 40);
+    let kept = host.0.join("gh-state");
+    std::fs::write(kept.join("page"), "10").unwrap();
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "issues listing ready 10 of 43 more\n");
+    see(&mut app, "\nissues title ");
+    let more = |app: &mut App| {
+        let row = app.scene().lines().find(|line| line.starts_with("issues row #")).unwrap().to_owned();
+        let r: Vec<i32> = row.split(' ').skip(3).take(2).map(|n| n.parse().unwrap()).collect();
+        app.ask(&format!("wheel {} {} -5000", r[0] + 20, r[1] + 20));
+        app.still();
+        let [x, y, w, h] = last_rect(&app.scene(), "issues more ");
+        app.ask(&format!("click {} {}", x + w - 20, y + h / 2));
+    };
+    more(&mut app);
+    see(&mut app, "issues listing ready 20 of 43 more\n");
+    more(&mut app);
+    see(&mut app, "issues listing ready 30 of 43 more\n");
+    // One is closed: the list is read anew, as far as it was shown.
+    app.menu_of("issues row #115");
+    app.choose("Close as Done");
+    see(&mut app, "issues listing ready 30 of 42 more\n");
+    assert!(!app.scene().contains("\nissues row #115 "), "{}", app.scene());
+    std::fs::write(kept.join("no-more"), "").unwrap();
+    more(&mut app);
+    see(&mut app, "try again later");
+    see(&mut app, " 30 of 42 shown · Show More\n");
+    std::fs::remove_file(kept.join("no-more")).unwrap();
+    more(&mut app);
+    see(&mut app, "issues listing ready 40 of 42 more\n");
+    // Another question begins with one page.
+    app.ask("commit Report");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "issues listing ready 10 of 42 more\n");
+}
+
 /// Pull Requests, Issues and Scheduled Tasks answer the keys alike: what is
 /// typed is a search at once, the arrows go through the list with the caret
 /// in it, and Esc empties it before it leaves the page.

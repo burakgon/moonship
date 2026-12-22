@@ -55,7 +55,12 @@ if ($in =~ /search\(type:ISSUE/) {
   @shown = grep { $issues{$_}[1] eq 'mira' } @shown if $q =~ /author:\@me/;
   @shown = grep { -f "$dir/assigned-$_" } @shown if $q =~ /assignee:\@me/;
   if ($q =~ /label:\\"([^\\]+)\\"/) { my $want = $1; @shown = grep { my $n = $_; grep { $_ eq $want } labels_of($n) } @shown; }
-  printf('{"data":{"viewer":{"login":"mira"},"repository":{"labels":{"nodes":[%s]},"milestones":{"nodes":[{"title":"December release"}]}},"search":{"issueCount":%d,"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}', $labels, scalar(@shown), join(',', map { node($_, 0) } @shown));
+  # All of them on one page, or as many as `page` says; `no-more` refuses a page after the first.
+  my ($count, $page, $from) = (scalar(@shown), slurp('page') || 1000, $in =~ /"after":"at(\d+)"/ ? $1 : 0);
+  if ($from && -f "$dir/no-more") { print '{"errors":[{"message":"try again later"}]}'; exit 0; }
+  my $next = $from + $page < $count ? sprintf('{"hasNextPage":true,"endCursor":"at%d"}', $from + $page) : '{"hasNextPage":false,"endCursor":null}';
+  @shown = grep { defined } @shown[$from .. $from + $page - 1];
+  printf('{"data":{"viewer":{"login":"mira"},"repository":{"labels":{"nodes":[%s]},"milestones":{"nodes":[{"title":"December release"}]}},"search":{"issueCount":%d,"pageInfo":%s,"nodes":[%s]}}}', $labels, $count, $next, join(',', map { node($_, 0) } @shown));
 } elsif ($in =~ /issue\(number:\$n\)/) {
   my ($n) = $in =~ /"n":(\d+)/;
   if (!exists $issues{$n}) { print '{"data":{"viewer":{"login":"mira","id":"U_mira"},"repository":{"id":"R_shop","issue":null,"labels":{"nodes":[]}}}}'; exit 0; }

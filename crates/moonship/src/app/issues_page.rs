@@ -321,8 +321,9 @@ pub enum Outcome {
 }
 
 enum Answer {
-    /// A project's list, by its place, and whether it is its next page.
-    Listed(u64, usize, bool, Result<String, String>),
+    /// A project's list, by its place, and where the page of it that was
+    /// asked for begins: none for its first.
+    Listed(u64, usize, Option<String>, Result<String, String>),
     /// Who a project's issues can be assigned to.
     People(usize, Result<String, String>),
     /// An issue read, by its project and number; and what was done to one,
@@ -495,6 +496,12 @@ struct List {
     milestones: Vec<String>,
     /// Where its next page begins: none after the last.
     cursor: String,
+    /// What it was asked last, without where a page begins, and how many
+    /// pages after the first Show More put to that.
+    question: Vec<String>,
+    further: usize,
+    /// While it is read anew: the pages that came, and their issues.
+    fresh: Option<(usize, Vec<J>)>,
     /// A Moonship before 0.31 there: it neither sorts nor loads more.
     older: bool,
     /// Who its issues can go to, login and name, once told.
@@ -1291,9 +1298,9 @@ impl IssuesPage {
         self.send(waker, vec!["issues".into(), "drafts".into()], Answer::Drafts);
     }
 
-    /// Asks one project's list, or its next page.
-    fn ask_one(&self, waker: &Waker, at: usize, after: Option<String>) {
-        let Some(root) = self.projects.get(at).map(|p| p.root.clone()) else { return };
+    /// What a project's list is asked with, as the filters say.
+    fn question(&self, at: usize) -> Option<Vec<String>> {
+        let root = self.projects.get(at)?.root.clone();
         let older = self.lists.get(at).is_some_and(|l| l.older);
         let mut args = vec!["issues".to_owned(), "list".into(), root, "--state".into(), self.state.into()];
         match self.who.as_str() {
@@ -1315,22 +1322,105 @@ impl IssuesPage {
         if !older {
             args.extend(["--sort".into(), self.sort.into()]);
         }
-        let more = after.is_some();
-        if let Some(after) = after.filter(|_| !older) {
-            args.extend(["--after".into(), after]);
-        }
-        let stamp = self.asked;
-        self.send(waker, args, move |result| Answer::Listed(stamp, at, more, result));
+        Some(args)
     }
 
-    /// Loads the next page of every project in the list that has one.
+    /// Asks one project's list, or its next page.
+    fn ask_one(&mut self, waker: &Waker, at: usize, after: Option<String>) {
+        let Some(mut args) = self.question(at) else { return };
+        match (&after, self.lists.get_mut(at)) {
+            (Some(after), _) => args.extend(["--after".into(), after.clone()]),
+            (None, Some(list)) => {
+                // Asked something else, it begins with one page again.
+                if list.question != args {
+                    (list.question, list.further) = (args.clone(), 0);
+                }
+                list.fresh = Some((0, vec![]));
+            }
+            (None, None) => {}
+        }
+        let stamp = self.asked;
+        self.send(waker, args, move |result| Answer::Listed(stamp, at, after, result));
+    }
+
+    /// Loads the next page of every project in the list that has one. One
+    /// that is being read anew goes on to it.
     fn load_more(&mut self, waker: &Waker) {
         for at in self.in_scope() {
-            let Some(cursor) = self.lists.get(at).map(|l| l.cursor.clone()).filter(|c| !c.is_empty()) else { continue };
-            if let Some(list) = self.lists.get_mut(at) {
-                list.cursor.clear();
+            let Some(list) = self.lists.get_mut(at).filter(|l| !l.cursor.is_empty()) else { continue };
+            let cursor = std::mem::take(&mut list.cursor);
+            list.further += 1;
+            if list.fresh.is_none() {
+                self.ask_one(waker, at, Some(cursor));
             }
-            self.ask_one(waker, at, Some(cursor));
+        }
+    }
+
+    /// Takes in a page of a project's list. One that is read anew shows
+    /// once as many of its pages came as were shown of it: till then what
+    /// was there stays.
+    fn page_came(&mut self, waker: &Waker, at: usize, after: Option<String>, told: Result<String, String>) {
+        let Some(list) = self.lists.get_mut(at) else { return };
+        let told = match told.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".into())) {
+            Ok(told) => told,
+            // A Moonship before 0.31 knows no order and no page after:
+            // asked again without them, it says so in the head.
+            Err(why) if after.is_none() && !list.older && why.ends_with("is not a filter of issues.") => {
+                list.older = true;
+                return self.ask_one(waker, at, None);
+            }
+            Err(why) => {
+                match after {
+                    None => *list = List { listing: Listing::Failed(why), issues: vec![], cursor: String::new(), fresh: None, ..std::mem::take(list) },
+                    // What came before it shows, and it can be asked for
+                    // again.
+                    Some(after) => {
+                        match list.fresh.take() {
+                            Some((pages, issues)) => (list.further, list.issues) = (pages.saturating_sub(1), issues),
+                            None => list.further = list.further.saturating_sub(1),
+                        }
+                        list.cursor = after;
+                        self.say(why, Tone::Bad);
+                    }
+                }
+                return self.found_wanted(waker);
+            }
+        };
+        let cursor = told.str("cursor").unwrap_or_default().to_owned();
+        let (mut pages, mut issues) = list.fresh.take().unwrap_or_else(|| (list.further, std::mem::take(&mut list.issues)));
+        // What came already is not repeated.
+        let have: Vec<f64> = issues.iter().filter_map(|i| i.num("number")).collect();
+        issues.extend(told.arr("issues").iter().filter(|i| i.num("number").is_some_and(|n| !have.contains(&n))).cloned());
+        pages += 1;
+        if pages <= list.further && !cursor.is_empty() {
+            list.fresh = Some((pages, issues));
+            self.asked_at = Some(Instant::now());
+            return self.ask_one(waker, at, Some(cursor));
+        }
+        list.further = pages - 1;
+        list.issues = issues;
+        list.cursor = cursor;
+        list.repo = told.str("repo").unwrap_or_default().to_owned();
+        list.viewer = told.str("viewer").unwrap_or_default().to_owned();
+        list.count = told.num("count").map_or(0, |n| n as u64);
+        list.labels = told.arr("labels").to_vec();
+        list.milestones = told.arr("milestones").iter().filter_map(J::as_str).map(str::to_owned).collect();
+        list.listing = Listing::Ready;
+        // Who its issues can go to, asked once.
+        if !list.asked_people {
+            list.asked_people = true;
+            if let Some(root) = self.projects.get(at).map(|p| p.root.clone()) {
+                self.send(waker, vec!["issues".into(), "people".into(), root], move |result| Answer::People(at, result));
+            }
+        }
+        self.found_wanted(waker);
+        if self.new.is_none() && self.chosen.is_none() && self.want.is_none() {
+            let first = self.merged().first().and_then(|(at, i)| Some((*at, i.num("number")? as u64)));
+            if let Some((at, n)) = first {
+                self.project = at;
+                self.chosen = Some(n);
+                self.read(waker, n);
+            }
         }
     }
 
@@ -1417,65 +1507,7 @@ impl IssuesPage {
             view.request_frame();
             match answer {
                 Answer::Listed(stamp, ..) if stamp != self.asked => {}
-                Answer::Listed(_, at, more, Ok(text)) => {
-                    let Some(list) = self.lists.get_mut(at) else { continue };
-                    let Some(told) = J::parse(&text) else {
-                        list.listing = Listing::Failed("Its answer could not be read.".into());
-                        continue;
-                    };
-                    list.repo = told.str("repo").unwrap_or_default().to_owned();
-                    list.viewer = told.str("viewer").unwrap_or_default().to_owned();
-                    list.count = told.num("count").map_or(0, |n| n as u64);
-                    let issues = told.arr("issues").to_vec();
-                    if more {
-                        // A page after: what came already is not repeated.
-                        let have: Vec<f64> = list.issues.iter().filter_map(|i| i.num("number")).collect();
-                        list.issues.extend(issues.into_iter().filter(|i| i.num("number").is_some_and(|n| !have.contains(&n))));
-                    } else {
-                        list.issues = issues;
-                    }
-                    list.labels = told.arr("labels").to_vec();
-                    list.milestones = told.arr("milestones").iter().filter_map(J::as_str).map(str::to_owned).collect();
-                    list.cursor = told.str("cursor").unwrap_or_default().to_owned();
-                    list.listing = Listing::Ready;
-                    // Who its issues can go to, asked once.
-                    if !list.asked_people {
-                        list.asked_people = true;
-                        if let Some(root) = self.projects.get(at).map(|p| p.root.clone()) {
-                            self.send(&waker, vec!["issues".into(), "people".into(), root], move |result| Answer::People(at, result));
-                        }
-                    }
-                    self.found_wanted(&waker);
-                    if self.new.is_none() && self.chosen.is_none() && self.want.is_none() {
-                        let first = self.merged().first().and_then(|(at, i)| Some((*at, i.num("number")? as u64)));
-                        if let Some((at, n)) = first {
-                            self.project = at;
-                            self.chosen = Some(n);
-                            self.read(&waker, n);
-                        }
-                    }
-                }
-                // A Moonship before 0.31 knows no order and no page after:
-                // asked again without them, it says so in the head.
-                Answer::Listed(_, at, more, Err(why)) if why.ends_with("is not a filter of issues.") && self.lists.get(at).is_some_and(|l| !l.older) => {
-                    if let Some(list) = self.lists.get_mut(at) {
-                        list.older = true;
-                    }
-                    if !more {
-                        self.ask_one(&waker, at, None);
-                    }
-                }
-                Answer::Listed(_, at, more, Err(why)) => {
-                    if let Some(list) = self.lists.get_mut(at) {
-                        if more {
-                            self.notice = Some((why, Tone::Bad, Instant::now()));
-                        } else {
-                            list.listing = Listing::Failed(why);
-                            list.issues.clear();
-                        }
-                    }
-                    self.found_wanted(&waker);
-                }
+                Answer::Listed(_, at, after, told) => self.page_came(&waker, at, after, told),
                 Answer::People(at, Ok(text)) => {
                     if let Some(list) = self.lists.get_mut(at) {
                         list.people = J::parse(&text).map(|t| t.arr("people").iter().filter_map(|p| Some((p.str("login")?.to_owned(), p.str("name").unwrap_or_default().to_owned()))).take(30).collect()).unwrap_or_default();
