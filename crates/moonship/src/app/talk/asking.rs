@@ -4,6 +4,7 @@
 //! runs. A card that appears while someone types takes no key for a moment
 //! (CONTRACT.md §4, rule 6), and Return alone never allows.
 
+use super::answers::{AGAIN, LINGERS};
 use super::question::{Laid, Own, one_of, said_lines};
 use super::text;
 use super::view::{TERMINAL, Talk, Want};
@@ -88,6 +89,9 @@ pub struct Asking {
     pub hears: Option<usize>,
     /// Why the answer given was not taken.
     pub said: Option<String>,
+    /// An answer was given that did not reach the agent, which had taken the
+    /// question back: asked again, it says so.
+    pub unheard: bool,
     /// An approval's command: the first of its rows in sight, how many
     /// rows it has and how many are in sight, and whether its end has
     /// been in sight: only then does it allow.
@@ -270,6 +274,10 @@ impl Talk {
             (over, now) => over.is_none() && now.is_none(),
         };
         if same {
+            let asked = self.live_ask().is_some();
+            if asked && let Some(a) = self.asking.as_mut().filter(|a| a.unheard && a.said.as_deref() == Some(LINGERS)) {
+                (a.said, a.unheard) = (Some(AGAIN.to_owned()), false);
+            }
             return;
         }
         // The rows on the screen are another card's until this one is
@@ -310,31 +318,34 @@ impl Talk {
 
     /// Whether an answer to the card is on its way.
     pub(super) fn on_its_way(&self) -> bool {
-        let Some(a) = &self.asking else { return false };
-        self.asked.iter().any(|(_, request)| request.str("do") == Some("answer") && request.str("ask") == Some(a.ask.as_str()))
+        self.asking.as_ref().is_some_and(|a| self.is_answering(&a.ask))
     }
 
-    /// An answer was not taken: a question that still stands says why, and
-    /// has all that was chosen and written for it.
+    /// Whether an answer given here to what `ask` asks is on its way.
+    pub(super) fn is_answering(&self, ask: &str) -> bool {
+        self.asked.iter().any(|(_, request)| request.str("do") == Some("answer") && request.str("ask") == Some(ask))
+    }
+
+    /// An answer was not taken. A question was not answered then, and has all
+    /// that was chosen and written for it. The words that went with an
+    /// approval's no are in the field again: its no still, where it stands.
     pub(super) fn refused(&mut self, request: &J, why: String) {
-        let question = self.question_shown();
         self.answer_sent = None;
-        match self.asking.as_mut().filter(|a| request.str("ask") == Some(a.ask.as_str())) {
-            Some(a) if question => (a.said, a.told) = (Some(why), false),
-            _ => {
-                let own = self.own_told.take().filter(|(ask, _)| request.str("ask") == Some(ask)).map(|(_, words)| words);
-                let words = request.str("words").map(str::to_owned).or(own);
-                self.composer.warning = Some(why);
-                // Never dropped: after what stands in the field, if anything.
-                if let Some(words) = words {
-                    if self.composer.empty() {
-                        self.composer.set(&words);
-                        self.composer.keep();
-                    } else if !super::answers::holds(self.composer.text(), &words) {
-                        let _ = self.words_to_field(&words);
-                    }
-                }
-            }
+        let ask = request.str("ask").unwrap_or_default();
+        if request.get("answers").is_some() {
+            return self.not_answered(ask, why);
+        }
+        self.composer.warning = Some(why);
+        // Never dropped: after what stands in the field, if anything.
+        let Some(words) = request.str("words") else { return };
+        if self.asking.as_ref().is_some_and(|a| a.ask != ask) {
+            self.no_answer();
+        }
+        if self.composer.empty() {
+            self.composer.set(words);
+            self.composer.keep();
+        } else {
+            let _ = self.words_to_field(words);
         }
     }
 
@@ -940,5 +951,241 @@ mod tests {
         assert_eq!(narrow.height(2) - one.height(2), 34.);
         let drawn = Approval::of(&ask(r#","drawn":true"#), 420.);
         assert_eq!(drawn.code, ["mkdir -p notes &&", " ls"]);
+    }
+
+    /// A chat that hears its program's lines as a window does. A `Waker` can
+    /// be made by itself on Linux alone.
+    #[cfg(target_os = "linux")]
+    mod heard {
+        use super::super::super::answers::MOVED;
+        use super::super::super::line::Heard;
+        use super::*;
+
+        fn chat() -> Talk {
+            let mut talk = Talk::made(Default::default(), &Default::default(), 1, None, false);
+            hears(&mut talk, &[r#"{"hello":1,"epoch":"e1","chat":"c"}"#.into(), r#"{"n":1,"ready":true}"#.into()]);
+            talk
+        }
+
+        fn hears(talk: &mut Talk, together: &[String]) {
+            talk.hear(together.iter().map(|line| Heard::Line(J::parse(line).unwrap())).collect());
+        }
+
+        /// How the program tells the card `card`, and that it is asked now, or
+        /// is not any more.
+        fn tells(id: &str, card: &str, state: &str) -> Vec<String> {
+            let asked = if state == "open" { format!(r#""{id}""#) } else { String::new() };
+            vec![format!(r#"{{"set":[{{"id":"{id}","kind":"ask","at":5,"state":"{state}",{card}}}]}}"#), format!(r#"{{"state":{{"asks":[{asked}]}}}}"#)]
+        }
+
+        /// A question of so many parts, each with room for one's own words.
+        fn question(parts: usize) -> String {
+            let parts: Vec<String> = (1..=parts).map(|n| format!(r#"{{"id":"q{n}","title":"Colour {n}?","own":true,"choices":[{{"id":"red","name":"Red"}},{{"id":"blue","name":"Blue"}}]}}"#)).collect();
+            format!(r#""of":"choose","title":"Colours?","questions":[{}]"#, parts.join(","))
+        }
+
+        fn approval(code: &str) -> String {
+            format!(r#""of":"allow","title":"Run this?","code":"{code}","choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}]"#)
+        }
+
+        fn refused(key: &str, why: &str) -> String {
+            format!(r#"{{"re":"{key}","error":"{why}"}}"#)
+        }
+
+        /// Answers the question in front, its first part in words of one's
+        /// own and the next, where it has one, with a choice: the key that
+        /// went with.
+        fn answers(talk: &mut Talk, words: &str) -> String {
+            talk.write_own();
+            assert!(talk.field().insert(words));
+            talk.answer_question();
+            if talk.asking.as_ref().unwrap().question == 1 {
+                talk.option(1);
+            }
+            let (key, request) = talk.asked.last().unwrap();
+            assert_eq!(request.str("do"), Some("answer"), "{request:?}");
+            key.clone()
+        }
+
+        /// What the card in front holds: which it is and what part it shows,
+        /// what was chosen of each part and written for it.
+        fn holds(talk: &Talk) -> (&str, usize, Vec<&str>, Vec<&str>) {
+            let a = talk.asking.as_ref().expect("a card");
+            (&a.ask, a.question, a.chosen.iter().map(|chosen| chosen.first().map_or("", String::as_str)).collect(), a.own.iter().map(|own| own.words.field.value.as_str()).collect())
+        }
+
+        fn said(talk: &Talk) -> Option<&str> {
+            talk.asking.as_ref()?.said.as_deref()
+        }
+
+        /// The agent took its question back as the answer was on its way, and
+        /// asks it again: all that was chosen and written is on the card that
+        /// asks it now, in whatever order and in how many rounds the window
+        /// hears of the three. What stands between two bars comes together;
+        /// one asked again as the same one would take an answer by then.
+        #[test]
+        fn an_answer_that_came_too_late_is_whole_on_the_card_that_asks_again() {
+            let orders = ["gone|refused|again", "gone refused|again", "gone|refused again", "gone refused again", "refused|gone|again", "refused gone again", "gone|again|refused", "gone|again refused", "gone again|refused", "gone again refused"];
+            for (order, id) in orders.into_iter().map(|order| (order, "b")).chain(orders.into_iter().take(4).map(|order| (order, "a"))) {
+                for parts in [1, 2] {
+                    let (talk, card) = (&mut chat(), question(parts));
+                    hears(talk, &tells("a", &card, "open"));
+                    let key = answers(talk, "a little of both");
+                    for together in order.split('|') {
+                        let lines = together.split(' ').flat_map(|what| match what {
+                            "gone" => tells("a", &card, "gone"),
+                            "again" => tells(id, &card, "open"),
+                            _ => vec![refused(&key, "It was withdrawn.")],
+                        });
+                        hears(talk, &lines.collect::<Vec<_>>());
+                    }
+                    assert_eq!(holds(talk), if parts == 2 { (id, 1, vec!["", "blue"], vec!["a little of both", ""]) } else { (id, 0, vec![""], vec!["a little of both"]) }, "{order}");
+                    assert_eq!((said(talk), talk.composer.text(), talk.composer.warning.as_deref()), (Some(AGAIN), "", None), "{order}");
+                    assert!(talk.answering.is_empty() && talk.left.is_empty(), "{order}");
+                    talk.answer_question();
+                    let request = &talk.asked.last().unwrap().1;
+                    assert_eq!(request.str("ask"), Some(id), "{order}");
+                    assert_eq!(request.get("answers").unwrap().text(), if parts == 2 { r#"{"q1":["a little of both"],"q2":["blue"]}"# } else { r#"{"q1":["a little of both"]}"# }, "{order}");
+                }
+            }
+        }
+
+        /// Until it is known what became of the answer the card stays in sight
+        /// and takes no key; then it says that the agent is not asking.
+        #[test]
+        fn a_question_that_goes_as_it_is_answered_stays_in_sight_until_that_is_known() {
+            let (talk, card) = (&mut chat(), question(2));
+            hears(talk, &tells("a", &card, "open"));
+            let key = answers(talk, "a little of both");
+            hears(talk, &tells("a", &card, "gone"));
+            assert!(talk.question_shown() && talk.on_its_way());
+            hears(talk, &[refused(&key, "It was withdrawn.")]);
+            assert_eq!((holds(talk), said(talk)), (("a", 1, vec!["", "blue"], vec!["a little of both", ""]), Some(LINGERS)));
+            assert!(!talk.on_its_way());
+        }
+
+        /// One passed over goes the same way. What stands in the field, where
+        /// passing it over stops the agent, stands there once.
+        #[test]
+        fn a_question_passed_over_too_late_has_the_rest_of_its_answer_as_it_is_asked_again() {
+            for (stops, left) in [("", ""), (r#","skip":"stop""#, "no idea")] {
+                let (talk, card) = (&mut chat(), question(2) + stops);
+                hears(talk, &tells("a", &card, "open"));
+                for words in ["a little of both", "no idea"] {
+                    talk.write_own();
+                    assert!(talk.field().insert(words));
+                    if talk.asking.as_ref().unwrap().question == 0 { talk.answer_question() } else { talk.skip_question() }
+                }
+                let key = talk.asked.last().unwrap().0.clone();
+                assert_eq!(talk.composer.text(), left);
+                hears(talk, &tells("a", &card, "gone"));
+                hears(talk, &[refused(&key, "It was withdrawn.")]);
+                hears(talk, &tells("b", &card, "open"));
+                assert_eq!((holds(talk), said(talk)), (("b", 1, vec!["", ""], vec!["a little of both", "no idea"]), Some(AGAIN)));
+                assert_eq!(talk.composer.text(), left);
+            }
+        }
+
+        /// One that was taken is over: asked again, it is asked anew.
+        #[test]
+        fn a_question_whose_answer_was_taken_is_asked_anew() {
+            for heard_first in [false, true] {
+                let (talk, card) = (&mut chat(), question(2));
+                hears(talk, &tells("a", &card, "open"));
+                let key = answers(talk, "a little of both");
+                let taken = format!(r#"{{"re":"{key}","ok":true}}"#);
+                let mut lines = tells("a", &card, "answered");
+                lines.insert(if heard_first { 0 } else { lines.len() }, taken);
+                hears(talk, &lines);
+                assert!(talk.asking.is_none() && talk.answering.is_empty() && talk.composer.empty());
+                hears(talk, &tells("b", &card, "open"));
+                assert_eq!((holds(talk), said(talk)), (("b", 0, vec!["", ""], vec!["", ""]), None));
+            }
+        }
+
+        /// Answered on another device first, its words are in the field: each
+        /// part's, after what stands there, and the field says why.
+        #[test]
+        fn words_for_a_question_another_device_answered_first_are_in_the_field() {
+            for together in [false, true] {
+                let (talk, card) = (&mut chat(), question(2));
+                hears(talk, &tells("a", &card, "open"));
+                let key = answers(talk, "a little of both");
+                talk.composer.set("and the docs");
+                let mut lines = tells("a", &card, "answered");
+                if !together {
+                    hears(talk, &std::mem::take(&mut lines));
+                }
+                lines.push(refused(&key, "phone answered it already."));
+                hears(talk, &lines);
+                assert_eq!(talk.composer.text(), "and the docs\n\na little of both");
+                assert_eq!(talk.composer.warning.as_deref(), Some("phone answered it already. What you wrote for it is in the field."));
+                assert!(talk.asking.is_none() && talk.answering.is_empty() && talk.left.is_empty());
+            }
+        }
+
+        /// Where nobody can say for long what became of the answer, the card
+        /// goes, and what was refused then goes as any question does: into the
+        /// field, and out of it onto its card once it is asked again.
+        #[test]
+        fn an_answer_refused_long_after_its_card_went_is_in_the_field() {
+            let (talk, card) = (&mut chat(), question(2));
+            hears(talk, &tells("a", &card, "open"));
+            let key = answers(talk, "a little of both");
+            hears(talk, &tells("a", &card, "gone"));
+            talk.lingering.as_mut().unwrap().1 = Instant::now();
+            talk.follow_ask();
+            assert!(talk.asking.is_none() && talk.composer.empty() && talk.answering.len() == 1);
+            hears(talk, &[refused(&key, "It was withdrawn.")]);
+            assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("a little of both", Some(MOVED)));
+            hears(talk, &tells("b", &card, "open"));
+            assert_eq!((holds(talk), said(talk)), (("b", 1, vec!["", "blue"], vec!["a little of both", ""]), Some(AGAIN)));
+            assert!(talk.composer.empty() && talk.composer.warning.is_none());
+        }
+
+        /// The chat goes before that is known: the words are in its field.
+        #[test]
+        fn an_answer_on_its_way_as_the_chat_goes_is_in_the_field() {
+            let (talk, card) = (&mut chat(), question(1));
+            hears(talk, &tells("a", &card, "open"));
+            answers(talk, "a little of both");
+            assert_eq!(talk.let_go_of_asks().len(), 1);
+            assert_eq!(talk.composer.text(), "a little of both");
+        }
+
+        /// An answer begun anew on the card that asks again stays; what was
+        /// given before is there for the parts that have none.
+        #[test]
+        fn what_was_given_before_goes_where_nothing_was_given_since() {
+            let (talk, card) = (&mut chat(), question(2));
+            hears(talk, &tells("a", &card, "open"));
+            let key = answers(talk, "a little of both");
+            hears(talk, &[tells("a", &card, "gone"), tells("b", &card, "open")].concat());
+            assert_eq!(holds(talk), ("b", 0, vec!["", ""], vec!["", ""]));
+            talk.write_own();
+            assert!(talk.field().insert("green"));
+            hears(talk, &[refused(&key, "It was withdrawn.")]);
+            assert_eq!((holds(talk), said(talk)), (("b", 0, vec!["", "blue"], vec!["green", ""]), Some(AGAIN)));
+            assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("a little of both", Some(MOVED)));
+        }
+
+        /// The words of a no that was not taken are its no still where it
+        /// stands. Where another asks by then they are a message of their own:
+        /// nobody wrote them for that one.
+        #[test]
+        fn the_words_of_a_no_that_came_too_late_are_no_answer_to_another_approval() {
+            for another in [false, true] {
+                let talk = &mut chat();
+                hears(talk, &tells("a", &approval("rm -r build"), "open"));
+                talk.composer.set("Only the cache");
+                assert!(!talk.a_message() && talk.instead() && talk.composer.empty());
+                let key = talk.asked.last().unwrap().0.clone();
+                if another {
+                    hears(talk, &[tells("a", &approval("rm -r build"), "gone"), tells("b", &approval("git push"), "open")].concat());
+                }
+                hears(talk, &[refused(&key, "It was withdrawn.")]);
+                assert_eq!((talk.composer.text(), talk.a_message()), ("Only the cache", another));
+            }
+        }
     }
 }

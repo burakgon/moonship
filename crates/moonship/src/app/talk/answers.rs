@@ -7,10 +7,12 @@
 //! sight for a moment, and one that comes back with the same words and
 //! choices takes up all that was chosen and written for it. One that really
 //! went leaves what was written for it in the chat's field, and the field
-//! says so: never nowhere.
+//! says so: never nowhere. An answer is not given until it was taken: until
+//! then its question is kept as it was.
 
 use super::asking::Asking;
 use super::model::Item;
+use super::question::Own;
 use super::view::Talk;
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
@@ -24,6 +26,9 @@ pub const MOVED: &str = "The question went before it was answered: what you wrot
 
 /// What a question says that is answered while the agent does not ask it.
 pub const LINGERS: &str = "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.";
+/// What it says once the agent asks it again, which had taken it back as it
+/// was answered.
+pub const AGAIN: &str = "Your answer did not reach the agent, and it asks again. What you chose and wrote is still here: answer once more.";
 
 /// A question that went: what makes it the same, where the person was in
 /// it, and what its words did to the field (the field before and after).
@@ -44,7 +49,7 @@ const KEPT_WAITS: Duration = Duration::from_secs(3);
 /// The words and choices of one question, as kept on the disk.
 fn kept_of(print: &str, a: &Asking) -> Option<J> {
     let written = a.own.iter().any(|own| !own.blank()) || a.chosen.iter().any(|c| !c.is_empty());
-    (!a.told && !print.is_empty() && written).then(|| {
+    (!print.is_empty() && written).then(|| {
         J::obj()
             .with("print", print)
             .with("question", a.question)
@@ -57,10 +62,10 @@ fn kept_of(print: &str, a: &Asking) -> Option<J> {
 /// A question kept on the disk, taken up again.
 fn asking_of(kept: &J) -> Option<(String, Asking)> {
     let print = kept.str("print")?.to_owned();
-    let own: Vec<super::question::Own> = kept
+    let own: Vec<Own> = kept
         .arr("own")
         .iter()
-        .map(|own| super::question::Own { on: own.flag("on"), words: crate::app::multiline::Editor::answer(own.str("text").unwrap_or_default().to_owned()) })
+        .map(|own| Own { on: own.flag("on"), words: crate::app::multiline::Editor::answer(own.str("text").unwrap_or_default().to_owned()) })
         .collect();
     let chosen: Vec<Vec<String>> = kept.arr("chosen").iter().map(|c| match c { J::Arr(ids) => ids.iter().filter_map(J::as_str).map(str::to_owned).collect(), _ => Vec::new() }).collect();
     let questions = own.len().max(chosen.len());
@@ -70,7 +75,7 @@ fn asking_of(kept: &J) -> Option<(String, Asking)> {
     let mut chosen = chosen;
     chosen.resize(questions, Vec::new());
     let mut own = own;
-    own.resize_with(questions, super::question::Own::default);
+    own.resize_with(questions, Own::default);
     let question = (kept.num("question").unwrap_or(0.) as usize).min(questions - 1);
     Some((print.clone(), Asking { question, at: kept.num("at").unwrap_or(0.) as usize, chosen, own, print, ..Asking::default() }))
 }
@@ -90,6 +95,46 @@ pub fn print(ask: &J) -> Option<String> {
         })
         .collect();
     Some(J::obj().with("title", ask.str("title").unwrap_or_default()).with("questions", J::Arr(questions)).text())
+}
+
+/// Whether the question `a` was answered with the words written for it, as
+/// `items` tell: its answer was on its way as the window that kept it closed.
+fn answered_since(items: &[Item], a: &Asking) -> bool {
+    let said: Vec<&str> = a.own.iter().filter(|own| own.on && !own.blank()).map(|own| own.words.field.value.trim()).collect();
+    let told = |item: &Item| {
+        let answers: Vec<&str> = item.j.get("answer").and_then(|answer| answer.get("answers")).map(J::members).unwrap_or_default().iter().flat_map(|(_, given)| given.as_arr()).filter_map(J::as_str).collect();
+        said.iter().all(|words| answers.contains(words))
+    };
+    !said.is_empty() && items.iter().any(|item| item.kind == "ask" && item.str("state") == "answered" && print(&item.j).as_ref() == Some(&a.print) && told(item))
+}
+
+impl Asking {
+    /// Whether nothing was chosen, written or said for it yet.
+    fn untouched(&self) -> bool {
+        !self.told && !self.writing && self.hears.is_none() && self.question == 0 && self.chosen.iter().all(Vec::is_empty) && self.own.iter().all(Own::blank)
+    }
+
+    /// What was chosen and written for the same question as it was asked
+    /// before, for each of its questions that has nothing yet; and where the
+    /// person was in it, unless they began anew. The words that have no place
+    /// beside others written since.
+    fn take_back(&mut self, before: Asking) -> Vec<String> {
+        if self.untouched() {
+            (self.question, self.at, self.writing, self.reveal) = (before.question, before.at, before.writing, true);
+            (self.drawn, self.came) = (false, None);
+        }
+        let mut rest = Vec::new();
+        for ((chosen, own), (now, words)) in before.chosen.into_iter().zip(before.own).zip(self.chosen.iter_mut().zip(&mut self.own)) {
+            if now.is_empty() && words.blank() {
+                (*now, *words) = (chosen, own);
+            } else if words.blank() {
+                *words = Own { on: false, ..own };
+            } else if !own.blank() && own.words.field.value.trim() != words.words.field.value.trim() {
+                rest.push(own.words.field.value.trim().to_owned());
+            }
+        }
+        rest
+    }
 }
 
 /// Whether the field holds `words` already: as one of its paragraphs,
@@ -118,9 +163,10 @@ impl Talk {
     }
 
     /// The card being followed is no longer told: a question nobody
-    /// answered stays in sight a moment, as it was.
+    /// answered stays in sight a moment, as it was, and so does one whose
+    /// answer is only on its way.
     pub(super) fn linger(&mut self) {
-        let Some(a) = self.asking.as_ref().filter(|a| !a.told && !a.print.is_empty()) else { return };
+        let Some(a) = self.asking.as_ref().filter(|a| !a.print.is_empty() && (!a.told || self.is_answering(&a.ask))) else { return };
         let Some(item) = self.shown_ask.as_ref().filter(|item| item.id == a.ask) else { return };
         // One answered, here or in its Terminal, went for good.
         if self.conv.get(&a.ask).is_some_and(|now| now.str("state") == "answered") {
@@ -134,25 +180,94 @@ impl Talk {
     /// went, and is kept with what it left.
     pub(super) fn carry_or_leave(&mut self, over: Asking, now: Option<(&str, Option<&str>)>) -> Option<Asking> {
         // One answered, here or in its Terminal, is never carried nor kept:
-        // the same question asked again is asked anew (0.30.2).
-        let answered = over.told || self.conv.get(&over.ask).is_some_and(|item| item.str("state") == "answered");
+        // the same question asked again is asked anew (0.30.2). But until its
+        // answer was taken it is not answered here.
+        if over.told {
+            if self.is_answering(&over.ask) {
+                self.answering.push(Asking { hears: None, ..over });
+            }
+            return None;
+        }
+        let answered = self.was_answered(&over.ask);
         // Asked on under another id while it stood in sight: as it was.
         if let Some((id, Some(print))) = now
             && !answered
             && !over.print.is_empty()
             && over.print == print
         {
-            return Some(Asking { ask: id.to_owned(), guarded: false, next: false, said: None, ..over });
+            let said = over.unheard.then(|| AGAIN.to_owned());
+            return Some(Asking { ask: id.to_owned(), guarded: false, next: false, said, unheard: false, ..over });
         }
+        if answered {
+            let _ = self.keep_own(&over);
+        } else {
+            self.went(over);
+        }
+        None
+    }
+
+    /// The question `over` went before it was answered: its words are in the
+    /// field, and all of it is kept should it be asked again. Whether the
+    /// field has words of it now.
+    fn went(&mut self, over: Asking) -> bool {
         let moved = self.keep_own(&over);
-        if !answered && !over.print.is_empty() {
+        let has = moved.is_some();
+        if !over.print.is_empty() {
             self.left.retain(|left| left.print != over.print);
             if self.left.len() >= LEFT_MOST {
                 self.left.remove(0);
             }
             self.left.push(Left { print: over.print.clone(), asking: Asking { hears: None, ..over }, moved, kept: false });
         }
-        None
+        has
+    }
+
+    /// Whether `ask` was answered, by whomever.
+    fn was_answered(&self, ask: &str) -> bool {
+        self.conv.get(ask).is_some_and(|item| item.str("state") == "answered")
+    }
+
+    /// The answer given here to the question `ask` was not taken, as `why`
+    /// says. Its card, where it still stands or is in sight a moment longer,
+    /// says so and takes keys again. One whose card went has all that was
+    /// chosen and written for it back on the card that asks the same now, or
+    /// goes as any question nobody answered; and one that was answered
+    /// elsewhere leaves its words in the field.
+    pub(super) fn not_answered(&mut self, ask: &str, why: String) {
+        let (answered, live) = (self.was_answered(ask), self.is_live(ask));
+        if !answered && let Some(a) = self.asking.as_mut().filter(|a| a.ask == ask) {
+            (a.said, a.told, a.unheard) = (Some(if live { why } else { LINGERS.to_owned() }), false, true);
+            return;
+        }
+        let over = match self.asking.take_if(|a| a.ask == ask) {
+            Some(over) => {
+                self.card_hits.clear();
+                Some(over)
+            }
+            None => self.answering.iter().position(|a| a.ask == ask).map(|at| self.answering.remove(at)),
+        };
+        let Some(over) = over.map(|over| Asking { told: false, said: None, unheard: true, ..over }) else {
+            self.composer.warning = Some(why);
+            return;
+        };
+        // Asked again meanwhile.
+        if !answered && let Some(now) = self.asking.as_mut().filter(|a| a.print == over.print) {
+            let rest = now.take_back(over);
+            if !now.told {
+                now.said = Some(AGAIN.to_owned());
+            }
+            if !now.drawn {
+                self.card_hits.clear();
+            }
+            let _ = self.words_to_field(&rest.join("\n\n"));
+            return;
+        }
+        if answered {
+            let moved = self.keep_own(&over).is_some();
+            self.composer.warning = Some(if moved { format!("{why} What you wrote for it is in the field.") } else { why });
+        } else if !self.went(over) {
+            self.composer.warning = Some(why);
+        }
     }
 
     /// A question asked again that went before: where the person was in
@@ -178,7 +293,7 @@ impl Talk {
                 // The field was written on since: the words stay there
                 // alone, never in two places to be said twice.
                 for own in &mut left.asking.own {
-                    *own = super::question::Own::default();
+                    *own = Own::default();
                 }
                 left.asking.writing = false;
             }
@@ -186,7 +301,8 @@ impl Talk {
         // It went and comes again: as a new card does, it holds keys typed
         // as it comes.
         let (since, guarded, next) = self.coming();
-        Some(Asking { ask: id.to_owned(), guarded, next, said: None, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, ..left.asking })
+        let said = left.asking.unheard.then(|| AGAIN.to_owned());
+        Some(Asking { ask: id.to_owned(), guarded, next, said, unheard: false, told: false, since: Some(since), before: !self.composer.empty(), drawn: false, ..left.asking })
     }
 
     /// Words of one's own for a question that went, not told: in the
@@ -215,6 +331,10 @@ impl Talk {
         if let Some(over) = self.asking.take() {
             let _ = self.carry_or_leave(over, None);
         }
+        // Nobody will hear whether these were taken.
+        for over in std::mem::take(&mut self.answering) {
+            self.went(Asking { told: false, ..over });
+        }
         std::mem::take(&mut self.left)
     }
 
@@ -222,7 +342,9 @@ impl Talk {
     /// draft, where it changed: a window that opens next takes it up.
     pub(super) fn keep_asks(&mut self) {
         let Some(path) = self.composer.asks_path() else { return };
-        let mut all: Vec<J> = self.asking.as_ref().and_then(|a| kept_of(&a.print, a)).into_iter().collect();
+        // One answered here too, until its answer was taken.
+        let now = self.asking.as_ref().filter(|a| !a.told || self.is_answering(&a.ask));
+        let mut all: Vec<J> = now.into_iter().chain(&self.answering).filter_map(|a| kept_of(&a.print, a)).collect();
         // One whose words went into the field is kept there alone.
         all.extend(self.left.iter().filter(|left| left.moved.is_none()).filter_map(|left| kept_of(&left.print, &left.asking)));
         let text = if all.is_empty() { String::new() } else { J::obj().with("asks", J::Arr(all)).text() };
@@ -280,7 +402,9 @@ impl Talk {
             gone
         };
         for left in gone {
-            let _ = self.keep_own(&left.asking);
+            if !answered_since(&self.conv.items, &left.asking) {
+                let _ = self.keep_own(&left.asking);
+            }
         }
         false
     }
@@ -293,7 +417,29 @@ impl Talk {
 
 #[cfg(test)]
 mod tests {
-    use super::holds;
+    use super::*;
+
+    /// An answer that was on its way as the window closed, and was taken: what
+    /// was kept of it is not put in the field a second time.
+    #[test]
+    fn an_answer_taken_after_its_window_closed_is_not_said_again() {
+        let ask = |state: &str, answer: &str| {
+            let questions = r#"[{"id":"q1","title":"Colour?","own":true,"choices":[{"id":"red","name":"Red"}]}]"#;
+            Item::of(J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"choose","title":"Colours?","state":"{state}","questions":{questions}{answer}}}"#)).unwrap(), 1).unwrap()
+        };
+        let print = print(&ask("open", "").j).unwrap();
+        let kept = |text: &str, on: bool| Asking { own: vec![Own { on, words: crate::app::multiline::Editor::answer(text.into()) }], chosen: vec![vec![]], print: print.clone(), ..Asking::default() };
+        let taken = ask("answered", r#","answer":{"by":"studio","answers":{"q1":["a little of both"]}}"#);
+        assert!(answered_since(&[taken], &kept("a little of both ", true)));
+        for (item, own) in [
+            (ask("open", ""), kept("a little of both", true)),
+            (ask("gone", ""), kept("a little of both", true)),
+            (ask("answered", r#","answer":{"by":"phone","answers":{"q1":["red"]}}"#), kept("a little of both", true)),
+            (ask("answered", r#","answer":{"by":"studio","answers":{"q1":["a little of both"]}}"#), kept("a little of both", false)),
+        ] {
+            assert!(!answered_since(&[item], &own));
+        }
+    }
 
     /// Words are in the field only as a paragraph of their own: a short
     /// answer inside other words is not, and is never dropped for it.

@@ -5207,6 +5207,61 @@ fn words_written_for_a_question_stay_with_it_whatever_the_agent_does_meanwhile()
     until(|| host.ok(&["read", &id]).contains(&format!("Answers: {want}; 1")));
 }
 
+/// An agent takes its question back while the answer to it is on its way from
+/// another computer: nothing was answered then. The card stays, says so, and
+/// has all that was chosen and written for each of its parts as it is asked
+/// again; it was a new card, with nothing on it. Asked again by the time the
+/// answer comes, it is answered.
+#[test]
+fn an_answer_that_came_too_late_is_whole_on_the_card_that_asks_again() {
+    let pair = Pair::new();
+    let (id, say) = typed(&pair.there, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("begun in a terminal", "You said: begun in a terminal");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    show_chat(&mut app, "You said: begun in a terminal");
+    app.ask("commit question");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose Which colour? question 1 ");
+    see(&mut app, "guarded false");
+    press(&mut app, 0x14, 0, ["3", "3", "#"]);
+    see(&mut app, "\ntalk-own ");
+    type_keys(&mut app, "green and blue", std::time::Duration::from_millis(20));
+    see(&mut app, " written green and blue\n");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "choose Which colour? question 2 ");
+    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    see(&mut app, "question 2 at 0 chosen choice-1 ");
+    let asks = || pair.there.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#));
+    assert!(asks());
+    // The answer waits in the Bridge while the agent takes the question back.
+    let answer_late = |app: &mut App, asked_again: bool| {
+        let held = pause_bridge(&pair);
+        press(app, 0x24, 0, ["\r"; 3]);
+        pair.there.ok(&["write", &id, "/gone\r"]);
+        until(|| !asks());
+        if asked_again {
+            pair.there.ok(&["write", &id, "/again\r"]);
+            until(asks);
+        }
+        drop(held);
+    };
+    answer_late(&mut app, false);
+    see(&mut app, "The agent is not asking this right now.");
+    assert!(app.scene().contains("question 2 at 0 chosen choice-1 "), "{}", app.scene());
+    pair.there.ok(&["write", &id, "/again\r"]);
+    see(&mut app, "Your answer did not reach the agent, and it asks again.");
+    assert!(app.scene().contains("question 2 at 0 chosen choice-1 "), "{}", app.scene());
+    assert_eq!(written(&app.scene()).as_deref(), Some(""), "{}", app.scene());
+    assert!(!pair.there.ok(&["read", &id]).contains("Answers: "), "{}", pair.there.ok(&["read", &id]));
+    answer_late(&mut app, true);
+    see(&mut app, "Answers: green and blue; 1");
+    until(|| !app.scene().contains("\ntalk-ask "));
+    assert_eq!(written(&app.scene()).as_deref(), Some(""), "{}", app.scene());
+}
+
 /// A chat's own program takes a question back and, later, asks it again
 /// under another id: what was written for it waits in the field meanwhile,
 /// as the field says, and is in its row again once it is asked again; then

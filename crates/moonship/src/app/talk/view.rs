@@ -231,9 +231,9 @@ pub struct Talk {
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
-    /// One's own words told of an ask that is gone, should they be
-    /// refused.
-    pub(super) own_told: Option<(String, String)>,
+    /// Questions answered here whose card went before their answer was
+    /// taken or refused: whole, for one that was refused was never answered.
+    pub(super) answering: Vec<super::asking::Asking>,
     /// The question shown last, a question the agent no longer shows that
     /// stays in sight a moment, and questions that went with what was
     /// chosen and written for them, should they be asked again (0.30.2).
@@ -391,19 +391,21 @@ impl Talk {
     /// `name` is what its unsent words are kept by; `followed` whether the
     /// conversation goes on in the Terminal's own program.
     pub fn new(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
-        let mut talk = Self::made(view, route, terminal, name, followed);
+        let mut talk = Self::made(view.waker(), route, terminal, name, followed);
+        talk.line = Some(Line::open(view, route, terminal, followed));
         // What an earlier window kept of its questions (0.31).
         talk.read_kept_asks();
         talk
     }
 
-    fn made(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
+    /// The same, with no line to its program yet.
+    pub(super) fn made(waker: desktop::window::Waker, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
         Talk {
             terminal,
             followed,
             session: name.filter(|_| followed).map(str::to_owned),
             route: route.clone(),
-            line: Some(Line::open(view, route, terminal, followed)),
+            line: None,
             conv: Conversation::default(),
             composer: super::composer::Composer::new(name),
             dock: Default::default(),
@@ -416,7 +418,7 @@ impl Talk {
             card_hits: vec![],
             card_hover: None,
             card_pressed: None,
-            own_told: None,
+            answering: Vec::new(),
             shown_ask: None,
             lingering: None,
             left: Vec::new(),
@@ -471,7 +473,7 @@ impl Talk {
             look_asked: None,
             reading: Default::default(),
             takeback: Default::default(),
-            waker: view.waker(),
+            waker,
             going: Default::default(),
             files: None,
             files_coming: None,
@@ -543,9 +545,12 @@ impl Talk {
         let made = self.pictures.poll() | self.marking_poll() || again;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
-        if heard.is_empty() {
-            return made;
-        }
+        if heard.is_empty() { made } else { self.hear(heard) }
+    }
+
+    /// What its program said since it was heard last, in its order; whether
+    /// anything changed.
+    pub(super) fn hear(&mut self, heard: Vec<Heard>) -> bool {
         let mut changed = Changed::default();
         let mut redraw = false;
         for heard in heard {

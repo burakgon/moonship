@@ -306,19 +306,17 @@ impl Talk {
         }
     }
 
-    /// Words of one's own on a card that is gone: not told, they are in the
-    /// composer, if nothing else is.
-    /// Every question's, also words left in their row: none is ever
-    /// dropped (0.30.2). What the field held and holds after, where they
-    /// went there.
+    /// Words of one's own on a card that is gone, not told: they are in the
+    /// field, a message of their own there. Every question's, also words left
+    /// in their row: none is ever dropped (0.30.2). What the field held and
+    /// holds after, where they went there.
     pub(super) fn keep_own(&mut self, over: &Asking) -> Option<(String, String)> {
-        if over.told {
-            let own = over.own.get(over.question).filter(|own| !own.blank())?;
-            self.own_told = Some((over.ask.clone(), own.words.field.value.trim().to_owned()));
-            return None;
-        }
         let words: Vec<&str> = over.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect();
-        self.words_to_field(&words.join("\n\n"))
+        let moved = self.words_to_field(&words.join("\n\n"));
+        if moved.is_some() {
+            self.no_answer();
+        }
+        moved
     }
 
     /// Chooses choice `n` of the question shown: one alone, or one more of
@@ -389,7 +387,7 @@ impl Talk {
         // The agent does not ask it this moment: no answer goes to it, and
         // all that was chosen and written stays (0.30.2).
         if lingers {
-            a.said = Some(super::answers::LINGERS.to_owned());
+            (a.said, a.unheard) = (Some(super::answers::LINGERS.to_owned()), true);
             return;
         }
         let mut answers = J::obj();
@@ -401,7 +399,7 @@ impl Talk {
                 answers.set(id, J::Arr(given));
             }
         }
-        (a.said, a.told) = (None, true);
+        (a.said, a.told, a.unheard) = (None, true, false);
         let id = ask.id.clone();
         self.answer_sent = Some(Instant::now());
         self.ask(J::obj().with("do", "answer").with("ask", id).with("answers", answers));

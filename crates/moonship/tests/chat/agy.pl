@@ -318,6 +318,20 @@ sub line {
         after(0.5, sub { now($shown, $n, 'WAITING', requestedInteraction => $asks) });
         return printed('blinked');
     }
+    # The same, for as long as it takes: gone until it is asked again.
+    if ($line eq '/gone') {
+        my ($n) = keys %{ $shown->{open} };
+        $shown->{asked} = [$n, $shown->{steps}[$n]{requestedInteraction}];
+        now($shown, $n, 'RUNNING', requestedInteraction => undef);
+        status('working');
+        return printed('gone');
+    }
+    if ($line eq '/again') {
+        my ($n, $asks) = @{ delete $shown->{asked} };
+        now($shown, $n, 'WAITING', requestedInteraction => $asks);
+        status('blocked:kind=permission');
+        return printed('asked again');
+    }
     if ($line eq '/twolocks') { open $main::kidlock, ">", "$data/presence/" . uuid() . ".lock" or die; return printed('two locks') }
     if ($line eq '/onelock') { close $main::kidlock; return printed('one lock') }
     if ($line eq '/away') { return away() }

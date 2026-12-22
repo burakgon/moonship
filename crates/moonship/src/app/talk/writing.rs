@@ -492,8 +492,10 @@ impl Talk {
                 new
             }
             "answer" => {
-                if let Some(error) = error {
-                    self.refused(request, error);
+                match error {
+                    Some(error) => self.refused(request, error),
+                    // Taken: nothing of it is needed any more.
+                    None => self.answering.retain(|a| request.str("ask") != Some(a.ask.as_str())),
                 }
                 true
             }
@@ -797,7 +799,7 @@ impl Talk {
     /// What comes into the field by itself, or is brought there, is a message
     /// of its own, as on the phones: only words written or said for the card
     /// in front answer it.
-    fn no_answer(&mut self) {
+    pub(super) fn no_answer(&mut self) {
         if let Some(asking) = &mut self.asking {
             asking.before = true;
         }
