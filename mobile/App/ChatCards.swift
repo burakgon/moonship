@@ -773,7 +773,6 @@ enum PlanStopWords {
     }
 
     /// What a notice of it is called: "Claude Code reached its 5-hour
-    /// limit".
     /// limit", the Core's words (`PlanStop::title`), as the bell's entry
     /// says them.
     static func title(_ limit: String, agent: String, words: ChatWords = .shared) -> String {

@@ -30,7 +30,6 @@ struct StartPicker: View {
     let agent: Binding<String>
     /// The model and effort chosen for it; nil for the profile's own.
     let model: Binding<ModelSelection?>
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
@@ -72,17 +71,7 @@ struct StartPicker: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.raisedSheet)
-            .navigationTitle("Start With").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-                ToolbarItem(placement: .topBarLeading) {
-                    Text("Start With").font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold).tint(Ink.working).accessibilityIdentifier("picker-done")
-                }
-            }
+            .sheetTitle("Start With")
         }
         // As tall as its rows; the choices of a model grow it.
         .fittedSheet()
