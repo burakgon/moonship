@@ -513,6 +513,37 @@ fn what_was_typed_waits_for_its_workspace_and_keys_go_where_they_belong() {
     assert!(!ship.host.ok(&["read", "1"]).contains("thought"));
 }
 
+/// In a project's own folder on its default branch a commit does as the
+/// settings say: a branch first, asked with the tick off, or just the
+/// commit, with nothing asked.
+#[test]
+fn a_commit_on_the_default_branch_asks_about_a_branch_unless_it_is_to_just_commit() {
+    for (said, tick) in [("branch", Some("on")), ("ask", Some("off")), ("commit", None)] {
+        let mut ship = Ship::with(|host, folder| {
+            std::fs::create_dir_all(host.0.join("config")).unwrap();
+            std::fs::write(host.0.join("config/settings"), format!("on-default-branch = {said}\n")).unwrap();
+            git_in(folder, &host.0, &["switch", "-q", "main"]);
+            std::fs::write(folder.join("README.md"), "two\n").unwrap();
+            git_in(folder, &host.0, &["add", "README.md"]);
+        });
+        ship.see(if said == "branch" { " Commit on New Branch\n" } else { " Commit 1 File\n" });
+        let panel = ship.panel();
+        let asked = panel.iter().find_map(|line| line.strip_prefix("branch-first Make a branch first "));
+        assert_eq!(asked, tick, "{said}: {panel:?}");
+        assert!(panel.contains(&"on-default You are on main.".to_owned()), "{said}: {panel:?}");
+        assert_eq!(panel.iter().any(|line| line.starts_with("new-branch ")), said == "branch", "{said}: {panel:?}");
+        if tick.is_none() {
+            ship.app.click("ship message");
+            ship.app.ask("select-all");
+            ship.app.ask("commit Say two");
+            ship.app.ask(RETURN);
+            until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Say two |")));
+            assert_eq!(ship.git(&["log", "-1", "--format=%s", "main"]), "Say two");
+            assert_eq!(ship.git(&["branch", "--show-current"]), "main");
+        }
+    }
+}
+
 #[test]
 fn the_first_commit_of_a_workspace_goes_by_its_name_and_only_what_is_staged_is_chosen() {
     let mut ship = Ship::new();

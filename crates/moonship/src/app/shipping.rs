@@ -386,11 +386,18 @@ impl Work {
         }
     }
 
+    /// Whether "Make a branch first" is offered on the default branch: in a
+    /// project's own folder a commit just goes there where the settings
+    /// say so.
+    fn offers_branch(&self) -> bool {
+        self.leaves || self.on_default != choices::OnDefault::Commit
+    }
+
     /// Whether the next commit goes on a branch of its own, on the default
     /// branch: as the person left the tick, else on in a workspace and as
     /// the settings say in a project's own folder.
     fn branch_first(&self) -> bool {
-        self.branch_first.unwrap_or(self.leaves || self.on_default == choices::OnDefault::Branch)
+        self.offers_branch() && self.branch_first.unwrap_or(self.leaves || self.on_default == choices::OnDefault::Branch)
     }
 
     /// The name of the branch "Make a branch first" makes: the settings'

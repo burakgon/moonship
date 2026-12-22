@@ -1272,8 +1272,8 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         }
         y = field.y + field.height;
     }
-    // On the default branch: what it is, and the tick that makes a branch
-    // first, with the name it will get.
+    // On the default branch: what it is, and, where the settings leave it
+    // open, the tick that makes a branch first, with the name it will get.
     let next = work.primary();
     let branch_first = next == Some(Step::Commit) && state.on_default_branch() && work.branch_first();
     if next == Some(Step::Commit) && state.on_default_branch() {
@@ -1281,7 +1281,10 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         let you = format!("You are on {}.", visible(&state.branch));
         d.p.text(line, &you, Style::Note, Align::Start, c.secondary);
         d.say(format_args!("ship on-default"), line, &you);
-        let tick = Rect { x: line.x, y: line.y + d.px(LINE + 6.), width: area.width - d.px(24.), height: d.px(18.) };
+        y = line.y + line.height;
+    }
+    if next == Some(Step::Commit) && state.on_default_branch() && work.offers_branch() {
+        let tick = Rect { x: area.x + d.px(12.), y: y + d.px(6.), width: area.width - d.px(24.), height: d.px(18.) };
         let side = d.px(14.);
         let square = Rect { x: tick.x, y: tick.y + (tick.height - side) / 2, width: side, height: side };
         let over = d.over(Action::BranchFirst);
