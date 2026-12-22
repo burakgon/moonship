@@ -222,25 +222,23 @@ impl Bar {
 
     /// What the pointer resting on one says.
     pub(super) fn action_tip(&self, button: Button) -> Option<String> {
-        let linux = cfg!(target_os = "linux");
+        use crate::app::{menus::Command, shortcuts::hint};
         match button {
             Button::Run => Some(match self.button_action() {
                 Some((action, State::Running(_))) => format!("{} is running: press to see it, restart or stop it", action.name),
                 Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}): press to run it again", action.name),
-                Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R)", action.name),
-                Some((action, _)) => format!("Run {} (⌘R)", action.name),
+                Some((action, _)) => hint(&format!("Run {}", action.name), Command::RunAction),
                 None => "Add the commands this project runs: dev, test, lint, build".into(),
             }),
             Button::Actions => Some("Other actions, and Edit Actions…".into()),
-            Button::OpenIn => self.editor.map(|name| if linux { format!("Open in {name} (Ctrl+Alt+Shift+O)") } else { format!("Open in {name} (⌥⌘O)") }),
+            Button::OpenIn => self.editor.map(|name| hint(&format!("Open in {name}"), Command::OpenInEditor)),
             Button::Editors => Some("Open in another editor".into()),
             Button::Folded => {
                 let holds = if self.page_folded().is_some() { "This page, actions and Open In" } else { "Actions and Open In" };
                 Some(match self.button_action() {
                     Some((action, State::Running(_))) => format!("{} is running · {holds}", action.name),
                     Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · {holds}", action.name),
-                    Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R) · {holds}", action.name),
-                    Some((action, _)) => format!("Run {} (⌘R) · {holds}", action.name),
+                    Some((action, _)) => format!("{} · {holds}", hint(&format!("Run {}", action.name), Command::RunAction)),
                     None => holds.into(),
                 })
             }

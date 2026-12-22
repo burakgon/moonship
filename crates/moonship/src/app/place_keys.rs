@@ -528,8 +528,8 @@ pub static PLACES: [Place; 37] = [
         rows: &[
             row(&ARROWS, "Go to the line before, or after").act("step"),
             row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of lines up, or down").act("page"),
-            row(&[RET], "Open the line at its place; in Replace, ⌘Return replaces all").act("open"),
-            row(&[k(RETURN, COMMAND)], "Open it in your editor").ctrl().act("editor"),
+            row(&[RET], "Open the line at its place").act("open"),
+            row(&[k(RETURN, COMMAND)], "Open it in your editor; in Replace, replace them all").ctrl().act("editor"),
             row(&[k(TAB, 0), k(TAB, SHIFT)], "Go from the words to Replace, to the files, and back").act("files"),
             row(&[k("c", COMMAND | OPTION)], "Turn Match Case on or off").linux(&[k("c", CONTROL | OPTION)]).act("case"),
             row(&[k("w", COMMAND | OPTION)], "Turn Whole Word on or off").linux(&[k("w", CONTROL | OPTION)]).act("word"),

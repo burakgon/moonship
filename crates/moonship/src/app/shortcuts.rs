@@ -1426,4 +1426,49 @@ mod tests {
         }
         assert!(both.is_empty(), "{both:#?}");
     }
+
+    /// Words that name a key name the one this system has: where they say ⌘,
+    /// ⌥, ⌃ or ⇧ before a key, what they say on Linux stands beside them, or
+    /// they are made of a command's keys (`hint`).
+    #[test]
+    fn no_words_of_the_window_name_a_macs_keys_alone() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, found);
+                    continue;
+                }
+                // The tables of the keys, and the sheet the look is seen on.
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                if !name.ends_with(".rs") || ["place_keys.rs", "look_sheet.rs", "tests.rs"].contains(&name.as_str()) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // What a file's own tests say is theirs.
+                let code = text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or_default();
+                let lines: Vec<&str> = code.lines().map(|line| line.split("// ").next().unwrap_or_default()).collect();
+                for (at, line) in lines.iter().enumerate() {
+                    let mut chars = line.chars().peekable();
+                    let mut named = false;
+                    while let Some(c) = chars.next() {
+                        named |= "⌘⌥⌃⇧".contains(c) && chars.peek().is_some_and(|next| next.is_ascii_alphanumeric() || "↑↓←→↩⏎⌫⌘⌥⌃⇧".contains(*next));
+                    }
+                    let both = lines[at.saturating_sub(2)..=at].iter().any(|line| line.contains("target_os") || line.contains("primary(\""));
+                    if named && !both && !line.trim_start().starts_with("//") {
+                        found.push(format!("{}:{}: {}", path.display(), at + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app"), &mut found);
+        assert!(found.is_empty(), "only a Mac's keys:\n{}", found.join("\n"));
+        // Nor does the list of the places' keys.
+        for place in &place_keys::PLACES {
+            for row in place.rows.iter().filter(|row| !matches!(row.linux, place_keys::Linux::None)) {
+                assert!(!format!("{} {}", row.does, row.when).contains(['⌘', '⌥', '⌃', '⇧']), "{}: {}", place.word, row.does);
+            }
+        }
+    }
 }

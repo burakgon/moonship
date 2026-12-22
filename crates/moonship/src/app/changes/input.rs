@@ -1,7 +1,8 @@
 //! What a press or a key does on the page.
 use super::{Action, Changes, Outcome, gaps::Who, page::Piece, scene::LINE};
-use crate::app::{menus::Command, renderer::Mark, sidebar::Rect, theme::Theme};
+use crate::app::{menus::Command, renderer::Mark, shortcuts, sidebar::Rect, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
+use std::borrow::Cow;
 
 const TOO_LONG: &str = "A note holds up to 16 KB.";
 
@@ -501,7 +502,7 @@ impl Changes {
                     Some(Action::Line(_) | Action::Gap(..)) | None => Pointer::Arrow,
                     Some(_) => Pointer::Link,
                 });
-                view.tool_tip(hit.and_then(|action| self.tip(action)));
+                view.tool_tip(hit.and_then(|action| self.tip(action)).as_deref());
                 if std::mem::replace(&mut self.hovering, hit) == hit {
                     return Outcome::Stay;
                 }
@@ -617,14 +618,23 @@ impl Changes {
     }
 
     /// What the pointer rests on does, where it has no words.
-    fn tip(&self, action: Action) -> Option<&'static str> {
-        Some(match action {
-            Action::Find if !self.find.open => "Find in all files (⌘F)",
+    fn tip(&self, action: Action) -> Option<Cow<'static, str>> {
+        // What a command of the menus does too says the keys it has now.
+        let told = match action {
+            Action::Find if !self.find.open => Some(("Find in all files", Command::Find)),
+            Action::NextMatch => Some(("Next match", Command::FindNext)),
+            Action::PrevMatch => Some(("Previous match", Command::FindPrevious)),
+            _ => None,
+        };
+        if let Some((words, command)) = told {
+            return Some(shortcuts::hint(words, command).into());
+        }
+        Some(Cow::Borrowed(match action {
             Action::Sources if self.given.is_none() => "What the diff is of: uncommitted work, this branch, a commit, a turn, or any branch",
-            Action::NextMatch => "Next match (⌘G)",
-            Action::PrevMatch => "Previous match (⇧⌘G)",
             Action::EndFind => "Done (Esc)",
+            Action::PreviousChange if cfg!(target_os = "linux") => "Previous change, in this file or the one before (Alt+Up)",
             Action::PreviousChange => "Previous change, in this file or the one before (⌥↑)",
+            Action::NextChange if cfg!(target_os = "linux") => "Next change, in this file or the next (Alt+Down)",
             Action::NextChange => "Next change, in this file or the next (⌥↓)",
             Action::ExpandAll => "Open every file",
             Action::CollapseAll => "Fold every file to its head",
@@ -640,6 +650,6 @@ impl Changes {
             Action::NotesHead(crate::app::line_notes::head::Part::More) => "Other Ways to Send",
             Action::More => "More",
             _ => return None,
-        })
+        }))
     }
 }

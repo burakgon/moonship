@@ -35,7 +35,7 @@ pub const PARITY: &[Slash] = &[
     Slash { name: "/memory", about: "Instructions: the files it reads at every start, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
     Slash { name: "/permissions", about: "Allowed commands: what it may run without asking, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
     Slash { name: "/agents", about: "Sub-agents: the helpers at work, and the types it may start", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
-    Slash { name: "/todos", about: "To-dos: what it does in this turn (⌃T)", hint: "", agents: &["claude", "codex"], offered: |_| true, run: Run::Chat(|talk, _| open(talk, TODOS)) },
+    Slash { name: "/todos", about: if cfg!(target_os = "linux") { "To-dos: what it does in this turn (Ctrl+T)" } else { "To-dos: what it does in this turn (⌃T)" }, hint: "", agents: &["claude", "codex"], offered: |_| true, run: Run::Chat(|talk, _| open(talk, TODOS)) },
     Slash { name: "/review", about: "Codex reviews changes, a branch or a commit", hint: "", agents: &[], offered: |f| f.can("review"), run: Run::Chat(|talk, _| open(talk, REVIEW)) },
     Slash { name: "/cost", about: "What this conversation used, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/usage", about: "How much of the plan is left, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },

@@ -228,7 +228,9 @@ impl Panel for Drafts {
         p.fill(Rect { x: r.x + px(1.), y: head.y + head.height, width: r.width - px(2.), height: px(1.).max(1) }, 0., tint(c.label, 0x14));
         if self.drafts.is_empty() {
             let line = Rect { x: r.x + px(14.), y: head.y + head.height + px(8.), width: r.width - px(28.), height: px(EMPTY - 16.) };
-            let words = self.unreadable.as_deref().unwrap_or("Nothing is put aside. ⌘S puts what the field holds here, for any chat of the project to take up.");
+            let key = if cfg!(target_os = "linux") { "Ctrl+S" } else { "⌘S" };
+            let nothing = format!("Nothing is put aside. {key} puts what the field holds here, for any chat of the project to take up.");
+            let words = self.unreadable.as_deref().unwrap_or(&nothing);
             p.text(line, words, Style::Message, Align::Start, if self.unreadable.is_some() { c.status[2] } else { c.secondary });
             self.rows_shown = 0;
             return;

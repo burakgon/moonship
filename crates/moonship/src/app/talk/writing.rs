@@ -516,7 +516,8 @@ impl Talk {
                     if self.question_shown()
                         && let Some(a) = self.asking.as_mut()
                     {
-                        a.said = Some(format!("Your message was not sent: {}. A number, a press or ⇧Return answers this question.", error.trim_end_matches('.')));
+                        let key = if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" };
+                        a.said = Some(format!("Your message was not sent: {}. A number, a press or {key} answers this question.", error.trim_end_matches('.')));
                     }
                     self.composer.warning = Some(error);
                     // What did not go is where it was written, with what

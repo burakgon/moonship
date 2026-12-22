@@ -2,6 +2,7 @@
 //! the agent's own, each only where the chat in front can do it. Another
 //! part adds a table of its own to `TABLES` (FOR-NEIGHBOURS.md).
 
+use crate::app::{menus::Command, shortcuts};
 use crate::chat::js::J;
 
 /// What a chat tells of itself, for whether it has a command.
@@ -72,8 +73,8 @@ pub const MOONSHIP: &[Slash] = &[
     Slash { name: "/fork", about: "Go on from here in a new tab; this one stays as it is", hint: "", agents: &[], offered: |f| f.can("fork"), run: Run::Window },
     Slash { name: "/btw", about: "Ask on the side, without adding to this conversation", hint: "question", agents: &[], offered: |f| f.can("side"), run: Run::Window },
     Slash { name: "/side", about: "Ask on the side, without adding to this conversation", hint: "question", agents: &[], offered: |f| f.can("side"), run: Run::Window },
-    Slash { name: "/drafts", about: "The drafts put aside in this project (⌘S)", hint: "", agents: &[], offered: |_| true, run: Run::Chat(|talk, _| talk.show_parked()) },
-    Slash { name: "/resume", about: "Find a conversation and go on with it (⌘Y)", hint: "", agents: &[], offered: |_| true, run: Run::Window },
+    Slash { name: "/drafts", about: if cfg!(target_os = "linux") { "The drafts put aside in this project (Ctrl+S)" } else { "The drafts put aside in this project (⌘S)" }, hint: "", agents: &[], offered: |_| true, run: Run::Chat(|talk, _| talk.show_parked()) },
+    Slash { name: "/resume", about: "Find a conversation and go on with it", hint: "", agents: &[], offered: |_| true, run: Run::Window },
 ];
 
 /// Every part's commands: a part adds its own table here, in one line.
@@ -102,7 +103,9 @@ pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, lower: &s
     let mut ours: Vec<(String, String, String)> = vec![];
     for s in all().filter(|s| s.here(facts)) {
         if !ours.iter().any(|(name, _, _)| name == s.name) {
-            ours.push((s.name.to_owned(), s.about.to_owned(), s.hint.to_owned()));
+            // One is a command of the menus too, and says the keys it has.
+            let about = if s.name == "/resume" { shortcuts::hint(s.about, Command::ResumeConversation) } else { s.about.to_owned() };
+            ours.push((s.name.to_owned(), about, s.hint.to_owned()));
         }
     }
     let theirs: Vec<(String, String, String)> = agents.iter().filter(|(name, _, _)| !ours.iter().any(|(o, _, _)| o == name)).cloned().collect();

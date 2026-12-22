@@ -2113,7 +2113,7 @@ impl PullPage {
             let cancel = Rect { x: save.x - d.px(8.) - cancel_w, width: cancel_w, ..buttons };
             d.button(Spot::Unedit, cancel, "Cancel", Look::Quiet, !saving);
             d.button(Spot::Save, save, if saving { "Saving…" } else { "Save" }, if ready { Look::Primary } else { Look::Plain }, ready);
-            let note = "⌘↩ saves it on GitHub.";
+            let note = if cfg!(target_os = "linux") { "Ctrl+↩ saves it on GitHub." } else { "⌘↩ saves it on GitHub." };
             d.text(Rect { width: (cancel.x - buttons.x - d.px(8.)).max(0), ..buttons }, note, Style::Note, Align::Start, c.tertiary);
             y = card.y + card.height + d.px(14.);
         } else {

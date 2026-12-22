@@ -697,7 +697,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
-            Row::Return => return_line(settings.return_waits).into(),
+            Row::Return => return_line(settings.return_waits),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
@@ -1056,7 +1056,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::OpenAs => open_as_line(value == "chat").into(),
         Part::Option => option_line(settings::OPTION_KEYS.iter().find(|(_, name)| *name == value)?.0),
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
-        Part::Return => return_line(value == "waits").into(),
+        Part::Return => return_line(value == "waits"),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
         Part::Dark => match value.rsplit('/').next()? {
@@ -1194,11 +1194,12 @@ fn return_label(waits: bool) -> &'static str {
 }
 
 /// What Return does while an agent works, in a sentence.
-fn return_line(waits: bool) -> &'static str {
+fn return_line(waits: bool) -> String {
+    let other = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
     if waits {
-        "A message written while the agent works waits until it is done; ⌘↩ adds it to what it does now."
+        format!("A message written while the agent works waits until it is done; {other} adds it to what it does now.")
     } else {
-        "A message written while the agent works goes into what it does now; ⌘↩ makes it wait its turn. One that cannot take it makes it wait."
+        format!("A message written while the agent works goes into what it does now; {other} makes it wait its turn. One that cannot take it makes it wait.")
     }
 }
 

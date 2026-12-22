@@ -6,7 +6,7 @@
 use super::super::panel::Do;
 use super::super::view::{Talk, Want};
 use super::sheet::{Kind, Line, Row, Tone, button};
-use super::{look, tokens};
+use super::{THINKING_KEY, look, tokens};
 use crate::app::icons::Icon;
 use crate::chat::js::J;
 
@@ -102,7 +102,7 @@ impl Kind for Status {
         }
         if self.state.arr("options").iter().any(|o| o.str("id") == Some("thinking")) {
             let off = self.state.arr("options").iter().find(|o| o.str("id") == Some("thinking")).and_then(|o| o.str("value")) == Some("off");
-            lines.push(Line::Row(Row { title: "Thinking".into(), value: if off { "Off · ⌥T turns it on".into() } else { "On · ⌥T turns it off".into() }, dot: Some(Tone::Quiet), ..Row::default() }));
+            lines.push(Line::Row(Row { title: "Thinking".into(), value: if off { format!("Off · {THINKING_KEY} turns it on") } else { format!("On · {THINKING_KEY} turns it off") }, dot: Some(Tone::Quiet), ..Row::default() }));
         }
         if let Some(context) = self.state.get("context")
             && let (Some(used), Some(of)) = (context.num("used"), context.num("of"))
