@@ -14,6 +14,7 @@ struct MainAction: View {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.footMargin) private var margin
     @Environment(\.footDrop) private var drop
+    @Environment(\.wordsGround) private var ground
 
     init(_ title: Text, symbol: String? = nil, busy: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -42,8 +43,13 @@ struct MainAction: View {
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
         .font(.subheadline.weight(.semibold))
         .disabled(busy)
-        // Off, it lets through what scrolls under it: the ground stands behind it.
-        .background { if busy || !enabled { Capsule().fill(Plane.ground) } }
+        // Off, it lets through what scrolls under it: the ground stands behind
+        // it. A list's column is lighter than a page and has none of its own.
+        .background {
+            if busy || !enabled {
+                Capsule().fill(ground == .page ? AnyShapeStyle(Plane.ground) : AnyShapeStyle(.thickMaterial))
+            }
+        }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, margin ?? Measure.margin).padding(.top, 6).padding(.bottom, drop)
     }
