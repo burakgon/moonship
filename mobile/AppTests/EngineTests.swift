@@ -317,6 +317,30 @@ struct EngineTests {
         }
     }
 
+    /// The same of the system's own rows, those of a page and the lighter ones
+    /// of a sheet, where what an empty field asks for is written too.
+    @Test func wordsAreLegibleOnTheSystemsRows() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for level in [UIUserInterfaceLevel.base, .elevated] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.userInterfaceLevel = level
+                }
+                func rgb(_ color: UIColor) -> UInt32 {
+                    var (red, green, blue) = (CGFloat.zero, CGFloat.zero, CGFloat.zero)
+                    color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: nil)
+                    return [red, green, blue].reduce(0) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+                }
+                let row = rgb(.secondarySystemGroupedBackground)
+                for ink in [Ink.secondary, Ink.tertiary, Ink.waitingText, Ink.failedText, Ink.added] {
+                    #expect(
+                        Theme.contrast(rgb(UIColor(ink)), row) >= 4.4,
+                        "\(style == .dark ? "dark" : "light"), \(level == .elevated ? "a sheet" : "a page")")
+                }
+            }
+        }
+    }
+
     @Test func preservesFileBytesAndRejectsInvalidText() throws {
         for text in ["", "Güneş ☀️\n東京", "a\r\nb\r\n", "X\rY\r", "a\r\nb\n", "e\u{301}"] {
             for prefix in [Data(), Data([239, 187, 191])] {

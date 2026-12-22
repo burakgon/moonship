@@ -5,11 +5,11 @@ import UIKit
 /// the dark ones.
 enum Ink {
     static let secondary = Color.adaptive(
-        page: (0x646876, 0x8e8e93), column: (0x646876, 0xaeaeb4), chosen: (0x545864, 0xd2d2d7))
-    /// The quietest a word is written in, legible still on what it stands on;
-    /// what is fainter is a sign's.
+        page: (0x646876, 0x8e8e93), sheet: 0x9a9aa0, column: (0x646876, 0xaeaeb4), chosen: (0x545864, 0xd2d2d7))
+    /// The quietest a word is written in, legible still on what it stands on,
+    /// a field's own card too; what is fainter is a sign's.
     static let tertiary = Color.adaptive(
-        page: (0x727684, 0x7a7a82), column: (0x727684, 0xa4a4ab), chosen: (0x5c606d, 0xc8c8ce))
+        page: (0x727684, 0x828289), sheet: 0x929298, column: (0x727684, 0xa4a4ab), chosen: (0x5c606d, 0xc8c8ce))
     static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
     static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
     static let chip = Color.adaptive(light: 0xe4e5ea, dark: 0x1c1c1f)
@@ -22,11 +22,11 @@ enum Ink {
     static let waiting = Color.adaptive(light: 0xe07b00, dark: 0xff9f0a)
     // Those with `Text` write words: legible on a card and in a field too.
     static let waitingText = Color.adaptive(
-        page: (0xa15500, 0xff9f0a), column: (0xa15500, 0xff9f0a), chosen: (0x964f00, 0xffbd59))
+        page: (0xa15500, 0xff9f0a), sheet: 0xff9f0a, column: (0xa15500, 0xff9f0a), chosen: (0x964f00, 0xffbd59))
     static let done = Color.adaptive(light: 0x1f9d44, dark: 0x30d158)
     static let failed = Color.adaptive(light: 0xe0342b, dark: 0xff453a)
     static let failedText = Color.adaptive(
-        page: (0xc82b23, 0xff453a), column: (0xc82b23, 0xff7d75), chosen: (0xb3241c, 0xffaaa4))
+        page: (0xc82b23, 0xff453a), sheet: 0xff6961, column: (0xc82b23, 0xff7d75), chosen: (0xb3241c, 0xffaaa4))
     static let added = Color.adaptive(light: 0x177934, dark: 0x30d158)
     static let removed = failedText
     /// GitHub's own colour of what was taken in, or is done.
@@ -43,14 +43,17 @@ extension Color {
             })
     }
 
-    /// An ink for words, light and dark for each ground they stand on.
+    /// An ink for words, light and dark for each ground they stand on. The
+    /// rows of a sheet are the page's in the light look, and lighter in a dark
+    /// one: the system raises what lies over something else.
     fileprivate nonisolated static func adaptive(
-        page: (UInt32, UInt32), column: (UInt32, UInt32), chosen: (UInt32, UInt32)
+        page: (UInt32, UInt32), sheet: UInt32, column: (UInt32, UInt32), chosen: (UInt32, UInt32)
     ) -> Color {
         Color(
             uiColor: UIColor { @Sendable traits in
                 let ink =
                     switch traits[GroundTrait.self] {
+                    case .page where traits.userInterfaceLevel == .elevated: (page.0, sheet)
                     case .page: page
                     case .column: column
                     case .chosen: chosen
