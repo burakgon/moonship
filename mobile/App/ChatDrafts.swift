@@ -28,57 +28,85 @@ struct ChatEditing: Equatable {
 
 /// What the conversation's draft holds beside its words: quotes and files a
 /// window put in the field (0.29). They go with the next message.
-struct ChatDraftExtras: Equatable {
+struct ChatDraftExtras: Codable, Equatable {
     var quotes: [ChatValue] = []
     var files: [ChatValue] = []
     var empty: Bool { quotes.isEmpty && files.isEmpty }
 }
 
 extension ChatFeed {
+    /// How long nothing is typed before the chat is told of it.
+    static var pause = Duration.milliseconds(900)
+
     /// Whether the chat keeps the field's draft beside the conversation.
     var keepsDraft: Bool { state?.can.contains("draft") == true }
 
     /// The field changed by the person's hand: the chat is told a moment
     /// after they stop, at once when it was emptied.
     func typed() {
-        typedAt = .now
-        guard keepsDraft else { return }
         tellDraft?.cancel()
-        let emptied = draft.isEmpty && extras.empty
+        guard keepsDraft, session.ready else { return }
+        let emptied = writing.shared.empty
         tellDraft = Task { [weak self] in
-            if !emptied { try? await Task.sleep(for: .milliseconds(900)) }
+            if !emptied { try? await Task.sleep(for: Self.pause) }
             guard !Task.isCancelled, let self else { return }
             self.sayDraft()
         }
     }
 
-    /// Says what the field holds now, as this phone has it.
+    /// Says what the field holds now, where the chat was not told yet: one
+    /// at a time and to the chat that is there, so that only the newest
+    /// waits, and none is said late over what was written elsewhere since.
     func sayDraft() {
-        guard keepsDraft else { return }
-        var line: [String: Any] = ["do": "draft", "text": String(draft.prefix(1 << 20))]
-        if !extras.quotes.isEmpty { line["quotes"] = extras.quotes.map(\.anyValue) }
-        if !extras.files.isEmpty { line["files"] = extras.files.map(\.anyValue) }
-        saidDraft = draft
-        Task { try? await session.request(line) }
+        guard keepsDraft, session.ready, !saying, writing.untold, writing.refused != writing.shared else { return }
+        saying = true
+        let writing = writing
+        let draft = writing.say(by: self)
+        Task {
+            do {
+                try await session.request(["do": "draft"].merging(draft.line) { $1 }, again: false)
+                writing.answered(draft, refused: false)
+            } catch ChatFailure.refused {
+                writing.answered(draft, refused: true)
+            } catch {}
+            saying = false
+            // What was typed on since follows; what was lost with the
+            // connection is said over the next (`draftsMet`).
+            if self.writing.untold { typed() }
+        }
     }
 
-    /// A draft another window or phone wrote: it stands in the field unless
-    /// the person is writing here now, whose words are never written over.
+    /// A draft the chat told, by whoever wrote it: it stands in the field
+    /// unless what is written here was not told yet (`ChatWriting.heard`).
     func draftArrived(_ told: ChatDraft) {
         guard told != heard else { return }
         heard = told
-        // This phone's own, come back.
-        if told.by == session.by && told.text == saidDraft { return }
-        let writing = typedAt.map { Date.now.timeIntervalSince($0) < 4 } ?? false
-        if writing && !draft.isEmpty { return }
-        if told.empty {
-            // A field emptied elsewhere: older words here go too.
-            if !writing { draft = "" }
-            extras = ChatDraftExtras()
+        let theirs = ChatShared(told)
+        // Never with a waiting message that is being changed, which it would
+        // be sent with: it waits with what stood in the field before.
+        if let editing {
+            guard theirs != writing.shared, theirs != writing.agreed, theirs != writing.said else { return }
+            let before = ChatShared(editing.before).with(ChatShared(theirs.text)).text
+            self.editing = ChatEditing(
+                id: editing.id, place: editing.place, text: editing.text, files: editing.files, before: before)
+            writing.agreed = theirs
             return
         }
-        draft = told.text
-        extras = ChatDraftExtras(quotes: told.quotes, files: told.files)
+        let ours = writing.shared
+        guard let next = writing.heard(theirs) else { return }
+        draft = next.text
+        extras = next.extras
+        // The words of both stand there.
+        if next.text != ours.text && next.text != theirs.text { fieldNote = ChatWriting.differed }
+        sayDraft()
+    }
+
+    /// The chat is there, with the draft it has if it told one: what is
+    /// written here and was not told yet is, now.
+    func draftsMet() {
+        guard keepsDraft else { return }
+        writing.met(by: self, draft: session.draft != nil)
+        sayDraft()
     }
 
     /// The words that go: each quote a Markdown quote whose first line says
@@ -129,6 +157,7 @@ extension ChatFeed {
                 id: item.id, place: place, text: item.text, files: item["files"]?.array ?? [], before: before)
         }
         draft = item.text
+        typed()
     }
 
     /// The one being changed goes back as it was, and what stood in the
@@ -144,6 +173,7 @@ extension ChatFeed {
             }
         }
         draft = editing.before
+        typed()
     }
 
     /// The changed words go where the message waited.
@@ -165,6 +195,7 @@ extension ChatFeed {
             } catch {}
         }
         draft = editing.before
+        typed()
     }
 
     func ask(_ line: [String: Any]) {

@@ -46,14 +46,15 @@ final class ChatFeed {
     /// The cards an answer from here is on its way to.
     private(set) var answering: Set<String> = []
     /// Quotes and files of the conversation's draft, from a window.
-    var extras = ChatDraftExtras()
+    var extras: ChatDraftExtras {
+        get { writing.extras }
+        set { writing.extras = newValue }
+    }
     /// A waiting message being changed in the field.
     var editing: ChatEditing?
-    /// When the person last typed here: a draft from elsewhere waits.
-    @ObservationIgnored var typedAt: Date?
     @ObservationIgnored var tellDraft: Task<Void, Never>?
-    /// What this phone last told as the draft, and the last draft heard.
-    @ObservationIgnored var saidDraft = ""
+    /// Whether the chat is being told a draft, and the last one it told.
+    @ObservationIgnored var saying = false
     @ObservationIgnored var heard: ChatDraft?
     /// Full Access was asked once in this chat: asked no more while it is open.
     @ObservationIgnored var fullAccessAsked = false
@@ -245,10 +246,12 @@ final class ChatFeed {
         if named != self.named { self.named = named }
         state = session.state
         hello = session.hello
+        let met = session.ready && !ready
         ready = session.ready
         more = session.more
         if ready { denied = false }
         if let told = session.draft { draftArrived(told) }
+        if met { draftsMet() }
     }
 
     private func lost(_ error: Error) {

@@ -5519,20 +5519,91 @@ final class Flows: XCTestCase {
         sleep(2)
         XCTAssertEqual(count("You said: Written offline"), 0)
 
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
-        if !message.waitForExistence(timeout: 10) {
-            app.buttons.matching(
-                NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", "Before the trip")
-            ).firstMatch.tap()
-        }
+        openAgain(at: "Before the trip")
         XCTAssertTrue(said("You said: Written offline").waitForExistence(timeout: 30), app.debugDescription)
         sleep(2)
         XCTAssertEqual(count("You said: Written offline"), 1)
         XCTAssertEqual(count("Written offline"), 1)
         XCTAssertFalse(said("Waits for the connection").exists)
         capture("Sent once", fold: false)
+    }
+
+    /// Words written without a connection stay over the older ones its
+    /// computer kept, also where the app was closed before it was reached
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testWordsWrittenWithoutAConnectionStandOnceTheComputerIsReached() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        startChat("Before the trip")
+        XCTAssertTrue(typeInChat("Draw"), app.debugDescription)
+        // Its computer is told a moment after one stops.
+        sleep(3)
+        openAgain(at: "Before the trip", steps: "chat,wait:1500,offline")
+        XCTAssertTrue(said("Studio is offline").waitForExistence(timeout: 30), app.debugDescription)
+        let field = element("chat-field")
+        XCTAssertTrue(holds(field, "Draw"), app.debugDescription)
+        XCTAssertTrue(typeInChat(" the ring"), app.debugDescription)
+        sleep(2)
+        field.typeText(" in blue")
+        sleep(1)
+        capture("Written out of reach", fold: false)
+        openAgain(at: "Before the trip")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(4)
+        XCTAssertEqual(words(of: field), "Draw the ring in blue", app.debugDescription)
+        capture("What was written out of reach", fold: false)
+    }
+
+    /// Half a message in a chat, then a review's note sent to it from another
+    /// tab: the note stands after it in the field, and both are there still
+    /// as the app is opened again (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testAReviewsNoteStandsAfterWhatIsHalfWrittenInItsChat() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        startChat("Draw the ring")
+        XCTAssertTrue(typeInChat("Half a thought"), app.debugDescription)
+        newTab("Terminal")
+        let shell = app.buttons["keyboard"].firstMatch
+        XCTAssertTrue(shell.waitForExistence(timeout: 15), app.debugDescription)
+        run("echo ten > rows.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(diffLine("ten").waitForExistence(timeout: 8), app.debugDescription)
+        diffLine("ten").tap()
+        let note = element("review-message")
+        XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
+        note.typeText("Why a tenth?")
+        button("review-save").tap()
+        button("review-draft").tap()
+        let field = element("chat-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(holds(field, "Why a tenth?", timeout: 5), app.debugDescription)
+        XCTAssertTrue(words(of: field).hasPrefix("Half a thought\n\n"), words(of: field))
+        capture("A note after half a message", fold: false)
+        let whole = words(of: field)
+        openAgain(at: "Draw the ring")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(3)
+        XCTAssertEqual(words(of: field), whole, app.debugDescription)
+    }
+
+    /// Closes the app and opens it again, at the chat of this workspace.
+    /// `steps`: what the fixture does by itself then.
+    private func openAgain(at name: String, steps: String? = nil) {
+        app.terminate()
+        let before = app.launchArguments
+        if let steps { app.launchArguments += ["-MoonshipTestOpen", steps] }
+        app.launch()
+        app.launchArguments = before
+        XCTAssertTrue(
+            app.buttons["new-workspace"].waitForExistence(timeout: 12) || element("chat-field").exists, app.debugDescription)
+        guard steps == nil, !element("chat-field").waitForExistence(timeout: 10) else { return }
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", name))
+            .firstMatch.tap()
     }
 
     /// New workspace as a chat with Claude Code: its folder trusted, its first

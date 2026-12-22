@@ -91,7 +91,9 @@ import Testing
     }
 
     private func line(_ object: [String: Any]) -> String {
-        String(decoding: (try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data(), as: UTF8.self)
+        String(
+            decoding: (try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data(),
+            as: UTF8.self)
     }
 
     /// What it was asked to do of this kind.
@@ -186,7 +188,9 @@ import Testing
 
     private func scene() async throws -> UIWindowScene {
         for _ in 0..<200 {
-            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first { return scene }
+            if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                return scene
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
         return try #require(nil, "No window scene after ten seconds.")

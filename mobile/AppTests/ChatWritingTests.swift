@@ -56,7 +56,8 @@ import Testing
         defer { talk.end() }
         try await talk.appear()
         talk.answers["rewind"] = #""text":"Draw the ring""#
-        let item = try #require(ChatItem(json: ["id": "u1", "kind": "user", "at": 1, "text": "Draw the ring", "key": "k"]))
+        let item = try #require(
+            ChatItem(json: ["id": "u1", "kind": "user", "at": 1, "text": "Draw the ring", "key": "k"]))
         talk.feed.write("Twice")
         try await talk.leave()
         talk.feed.rewind(item, files: false)
@@ -73,14 +74,15 @@ import Testing
         let item = try #require(
             ChatItem(json: [
                 "id": "q1", "kind": "ask", "of": "choose", "state": "open", "at": 1,
-                "questions": [["id": "a", "title": "Which one?", "own": true, "choices": [["id": "1", "name": "The first"]]]],
+                "questions": [
+                    ["id": "a", "title": "Which one?", "own": true, "choices": [["id": "1", "name": "The first"]]]
+                ],
             ]))
         talk.feed.asking(item)
         talk.feed.questions.draft = QuestionDraft(own: ["a": "The one on the left"])
         talk.feed.notAsking(item)
         try await talk.leave()
-        try await talk.until { talk.feed.fieldNote != nil }
-        #expect(talk.kept == "The one on the left")
+        try await talk.until { talk.kept == "The one on the left" }
         try await talk.appear()
         #expect(talk.feed.draft == "The one on the left")
     }
@@ -98,6 +100,8 @@ import Testing
     }
 
     @Test func wordsWrittenBeforeAChatIsNamedGoToItAndToNoOther() async throws {
+        // A version before kept such words under one key.
+        UserDefaults.standard.removeObject(forKey: "chat-draft-")
         let talk = try await ScriptedChat()
         defer { talk.end() }
         talk.host.layout.chats = [:]
@@ -129,7 +133,8 @@ import Testing
         talk.host.layout.talks = [5: next]
         try await talk.until { talk.feed.draft != "Half a thought more" }
         #expect(talk.feed.draft == "Kept for the next\n\nHalf a thought more")
-        #expect(UserDefaults.standard.string(forKey: "chat-draft-" + next) == "Kept for the next\n\nHalf a thought more")
+        #expect(
+            UserDefaults.standard.string(forKey: "chat-draft-" + next) == "Kept for the next\n\nHalf a thought more")
         #expect(talk.kept.isEmpty)
     }
 
@@ -142,7 +147,8 @@ import Testing
             UserDefaults.standard.removeObject(forKey: "chat-draft-" + next)
         }
         try await talk.appear()
-        let item = try #require(ChatItem(json: ["id": "u1", "kind": "user", "at": 1, "text": "Draw the ring", "key": "k"]))
+        let item = try #require(
+            ChatItem(json: ["id": "u1", "kind": "user", "at": 1, "text": "Draw the ring", "key": "k"]))
         talk.feed.write("Half a thought")
         talk.feed.change(item)
         talk.feed.write("Draw the ring in blue")

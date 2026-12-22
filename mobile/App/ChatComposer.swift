@@ -336,14 +336,10 @@ struct ChatComposer<Over: View>: View {
     /// shown now, and what did not go.
     @ViewBuilder private var notes: some View {
         if let note = feed.fieldNote {
-            Text(
-                note == QuestionBook.moved
-                    ? "The question went before it was answered: what you wrote for it is in the field."
-                    : "This Terminal shows another conversation now: what you wrote for the one before stands here."
-            )
-            .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("chat-field-note")
+            Text(ChatWriting.note(note))
+                .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-field-note")
         }
         if let words = feed.problemWithSend {
             Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)

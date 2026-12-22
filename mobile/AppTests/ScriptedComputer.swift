@@ -74,10 +74,14 @@ import Testing
 
     private func wrote(_ words: String, to terminal: TerminalID, on id: UInt32) {
         written[terminal, default: ""] += words
-        var lines = (begun[id, default: ""] + words).components(separatedBy: "\n")
-        begun[id] = lines.removeLast()
+        var lines = words.components(separatedBy: "\n")
+        let rest = lines.removeLast()
+        defer { begun[id, default: ""] += rest }
         for line in lines {
-            guard let asked = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+            let whole = (begun.removeValue(forKey: id) ?? "") + line
+            guard let asked = try? JSONSerialization.jsonObject(with: Data(whole.utf8)) as? [String: Any] else {
+                continue
+            }
             for answer in talk?(terminal, asked) ?? [] { pipe.say(answer, on: id) }
         }
     }
@@ -149,6 +153,8 @@ import Testing
 
         private func take(_ body: Data, of id: UInt32) {
             if let chat = chats[id] {
+                // Read, it leaves room for as much more.
+                source.yield(.bytes(Data([4]) + little(Int(id)) + little(4) + little(body.count)))
                 return MainActor.assumeIsolated { wrote?(id, chat, String(decoding: body, as: UTF8.self)) }
             }
             let all = questions[id, default: Data()] + body

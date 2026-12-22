@@ -1,6 +1,44 @@
 import MoonshipBridge
 import SwiftUI
 
+/// What a chat's field shares with its computer: the words, and what a
+/// window put in beside them.
+struct ChatShared: Codable, Equatable {
+    var text = ""
+    var extras = ChatDraftExtras()
+
+    init(_ text: String = "", _ extras: ChatDraftExtras = ChatDraftExtras()) {
+        self.text = text
+        self.extras = extras
+    }
+
+    init(_ told: ChatDraft) { self.init(told.text, ChatDraftExtras(quotes: told.quotes, files: told.files)) }
+
+    /// The members of a `draft`, as the chat is told it.
+    var line: [String: Any] {
+        var line: [String: Any] = ["text": text]
+        if !extras.quotes.isEmpty { line["quotes"] = extras.quotes.map(\.anyValue) }
+        if !extras.files.isEmpty { line["files"] = extras.files.map(\.anyValue) }
+        return line
+    }
+
+    var empty: Bool { text.isEmpty && extras.empty }
+
+    /// Both of two versions, the other after this one, where neither goes on
+    /// from the other: no words of either are lost.
+    func with(_ other: ChatShared) -> ChatShared {
+        var both = self
+        if other.text.hasPrefix(text) {
+            both.text = other.text
+        } else if !text.hasPrefix(other.text) && !text.hasSuffix(other.text) {
+            both.text = ChatWriting.joined([text, other.text])
+        }
+        both.extras.quotes += other.extras.quotes.filter { !extras.quotes.contains($0) }
+        both.extras.files += other.extras.files.filter { !extras.files.contains($0) }
+        return both
+    }
+}
+
 /// What stands in a chat's field: its words, and the files chosen to go with
 /// them. They belong to the conversation and not to a view of it: read once,
 /// and kept on this phone as they change, whoever changes them and whether or
@@ -11,13 +49,38 @@ final class ChatWriting {
     /// Terminal showed before.
     static let moved =
         "This Terminal shows another conversation now: what you wrote for the one before stands here."
+    /// And of words written here and elsewhere at once.
+    static let differed = "Two versions of this draft differed: both stand here."
+
+    /// A note over the field, in the phone's language.
+    static func note(_ note: String) -> LocalizedStringKey {
+        switch note {
+        case moved: "This Terminal shows another conversation now: what you wrote for the one before stands here."
+        case differed: "Two versions of this draft differed: both stand here."
+        default: "The question went before it was answered: what you wrote for it is in the field."
+        }
+    }
 
     /// The conversation; nil until its computer names one. The words wait
     /// here for it then, and are kept once it does.
     let chat: String?
-    var text: String { didSet { if text != oldValue { keep() } } }
+    var text: String { didSet { if text != oldValue { keep(words: true) } } }
+    /// Quotes and files a window put in the field.
+    var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
     /// Files chosen here, for as long as the app runs.
     var attached: [Attachment] = []
+
+    /// What the computer has as the field's draft, by what this phone heard
+    /// and said: while the field holds something else, the computer was not
+    /// told yet, and that is kept with the words.
+    @ObservationIgnored var agreed: ChatShared { didSet { if agreed != oldValue { keep() } } }
+    /// Said to it and not answered: it may have come there all the same.
+    @ObservationIgnored private(set) var said: ChatShared? { didSet { if said != oldValue { keep() } } }
+    /// The feed that said it; nil as it was kept from before the app started.
+    @ObservationIgnored private var sayer: ObjectIdentifier?
+    /// What it would not take: this phone's own, until the field changes.
+    @ObservationIgnored var refused: ChatShared?
+    @ObservationIgnored private var mark: Data?
 
     /// Those read since the app started, by their conversations.
     static var read = [String: ChatWriting]()
@@ -31,27 +94,100 @@ final class ChatWriting {
 
     init(_ chat: String? = nil) {
         self.chat = chat
-        text = chat.flatMap { UserDefaults.standard.string(forKey: Self.name($0)) } ?? ""
+        let words = chat.flatMap { UserDefaults.standard.string(forKey: Self.words + $0) } ?? ""
+        mark = chat.flatMap { UserDefaults.standard.data(forKey: Self.untold + $0) }
+        // Without a mark they were told.
+        let kept = mark.flatMap { try? JSONDecoder().decode(Untold.self, from: $0) }
+        text = words
+        extras = kept?.beside ?? ChatDraftExtras()
+        agreed = kept?.agreed ?? ChatShared(words)
+        said = kept?.said
     }
 
     /// What was written in more than one place, together in the field.
-    static func joined(_ words: [String]) -> String {
+    nonisolated static func joined(_ words: [String]) -> String {
         words.filter { ChatAsk.words($0) != nil }.joined(separator: "\n\n")
     }
 
-    private static func name(_ chat: String) -> String { "chat-draft-" + chat }
+    /// What the field holds, as it is shared.
+    var shared: ChatShared { ChatShared(text, extras) }
+    /// The computer was not told yet what the field holds.
+    var untold: Bool { shared != agreed && !Self.pictured }
 
-    private func keep() {
-        guard let chat else { return }
+    /// The mark of words that the computer was not told yet.
+    private struct Untold: Codable {
+        let agreed: ChatShared
+        let said: ChatShared?
+        let beside: ChatDraftExtras
+    }
+
+    private static let words = "chat-draft-", untold = "chat-untold-"
+    private static let json: JSONEncoder = {
+        let json = JSONEncoder()
+        json.outputFormatting = .sortedKeys
+        return json
+    }()
+    /// A picture's words are not the chat's own: they would stay for the next one.
+    private static var pictured: Bool {
         #if DEBUG
-            // A picture's words are not the chat's own: they would stay for the next one.
-            if UserDefaults.standard.string(forKey: "MoonshipTestDraft") != nil { return }
+            UserDefaults.standard.string(forKey: "MoonshipTestDraft") != nil
+        #else
+            false
         #endif
-        if text.isEmpty {
-            UserDefaults.standard.removeObject(forKey: Self.name(chat))
-        } else {
-            UserDefaults.standard.set(text, forKey: Self.name(chat))
+    }
+
+    private func keep(words changed: Bool = false) {
+        guard let chat, !Self.pictured else { return }
+        if changed { UserDefaults.standard.set(text.isEmpty ? nil : text, forKey: Self.words + chat) }
+        // The mark says nothing of the words: as they are typed it stays.
+        guard !changed || untold != (mark != nil) else { return }
+        let next = untold ? try? Self.json.encode(Untold(agreed: agreed, said: said, beside: extras)) : nil
+        guard next != mark else { return }
+        mark = next
+        UserDefaults.standard.set(next, forKey: Self.untold + chat)
+    }
+
+    // MARK: The computer's draft
+
+    /// What the field holds once the chat told `theirs`, by whoever wrote
+    /// it; nil where it stays as it is. Words the computer was not told of
+    /// are never written over: what was written elsewhere meanwhile stands
+    /// after them.
+    func heard(_ theirs: ChatShared) -> ChatShared? {
+        guard !Self.pictured else { return nil }
+        let ours = shared
+        // This phone's own come back, or what it heard before.
+        if theirs == ours || theirs == said || theirs == agreed {
+            if theirs == said { said = nil }
+            agreed = theirs
+            return nil
         }
+        let told = ours == agreed
+        agreed = theirs
+        if told || ours.empty { return theirs }
+        return theirs.empty || refused == ours ? nil : ours.with(theirs)
+    }
+
+    /// What is said now, by `feed`: all that the field holds.
+    func say(by feed: ChatFeed) -> ChatShared {
+        said = shared
+        sayer = ObjectIdentifier(feed)
+        return shared
+    }
+
+    /// The chat has it, or would not take it.
+    func answered(_ line: ChatShared, refused: Bool) {
+        if refused { self.refused = line } else if said == line { agreed = line }
+        if said == line { said = nil }
+    }
+
+    /// The first part of a connection of `feed` has come: what was said over
+    /// its last one and is not what the chat told now never came there. A
+    /// program that told no draft has none.
+    func met(by feed: ChatFeed, draft: Bool) {
+        if sayer == nil || sayer == ObjectIdentifier(feed) { said = nil }
+        if !draft { agreed = ChatShared() }
+        refused = nil
     }
 }
 
@@ -71,7 +207,9 @@ extension ChatFeed {
         }
         writing = .of(chat)
         attached += before.attached
+        extras = ChatShared("", extras).with(ChatShared("", before.extras)).extras
         before.attached = []
+        before.extras = ChatDraftExtras()
         before.text = ""
         words.removeAll { ChatAsk.words($0) == nil || $0 == draft }
         guard !words.isEmpty else { return }

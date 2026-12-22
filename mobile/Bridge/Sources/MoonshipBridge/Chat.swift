@@ -43,6 +43,38 @@ public enum ChatValue: Sendable, Equatable {
     public var strings: [String] { array?.compactMap(\.string) ?? [] }
 }
 
+/// Kept on this phone as the JSON it came as.
+extension ChatValue: Codable {
+    public init(from decoder: Decoder) throws {
+        let one = try decoder.singleValueContainer()
+        if one.decodeNil() {
+            self = .null
+        } else if let value = try? one.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? one.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? one.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? one.decode([ChatValue].self) {
+            self = .array(value)
+        } else {
+            self = .object(try one.decode([String: ChatValue].self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var one = encoder.singleValueContainer()
+        switch self {
+        case .null: try one.encodeNil()
+        case .bool(let value): try one.encode(value)
+        case .number(let value): try one.encode(value)
+        case .string(let value): try one.encode(value)
+        case .array(let value): try one.encode(value)
+        case .object(let value): try one.encode(value)
+        }
+    }
+}
+
 /// One item of a conversation: what was said, done or asked.
 public struct ChatItem: Sendable, Equatable, Identifiable {
     public let id: String
@@ -238,7 +270,8 @@ public final class ChatSession {
     private weak var bridge: Bridge?
     private var stream: UInt32?
     private var buffer = Data()
-    private var requests: [String: (line: [String: Any], done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
+    private var requests:
+        [String: (line: [String: Any], again: Bool, done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
     private var order: [String] = []
     private var refetching = Set<String>()
 
@@ -277,6 +310,11 @@ public final class ChatSession {
         buffer = Data()
         connected = false
         ready = false
+        // What was for this connection alone ends with it.
+        for key in order where requests[key]?.again == false {
+            requests.removeValue(forKey: key)?.done.resume(throwing: CancellationError())
+        }
+        order.removeAll { requests[$0] == nil }
     }
 
     /// The requests with no answer yet are given up: each ends in `error`,
@@ -289,9 +327,14 @@ public final class ChatSession {
     }
 
     /// Asks the program; the answer's members, or its words as an error.
-    /// The same key again does nothing twice and gives the same answer.
+    /// The same key again does nothing twice and gives the same answer. One
+    /// without an answer goes again over the next connection, but where it
+    /// holds for this one alone (`again` false): then it ends with it.
     @discardableResult
-    public func request(_ line: [String: Any], key: String = UUID().uuidString) async throws -> [String: ChatValue] {
+    public func request(
+        _ line: [String: Any], key: String = UUID().uuidString, again: Bool = true
+    ) async throws -> [String: ChatValue] {
+        guard again || connected else { throw CancellationError() }
         let line = asking(line, key: key)
         return try await withCheckedThrowingContinuation { done in
             if let earlier = requests[key] {
@@ -299,7 +342,7 @@ public final class ChatSession {
             } else {
                 order.append(key)
             }
-            requests[key] = (line, done)
+            requests[key] = (line, again, done)
             if connected { write(line) }
         }
     }
@@ -376,8 +419,9 @@ public final class ChatSession {
                 items = []
                 n = 0
                 more = true
-                draft = nil
             }
+            // Told after every hello by a program that has one.
+            draft = nil
             epoch = hello.epoch
             self.hello = hello
         }
