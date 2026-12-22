@@ -750,9 +750,11 @@ pub struct Agents {
     /// How far the list and the detail are scrolled, in points.
     list_top: f64,
     detail_top: f64,
+    /// What the detail keeps where it is as something above it grows.
+    stands: Option<page::Stands>,
     /// The Copy Command pressed last, and when.
     copied: Option<(Spot, Instant)>,
-    /// An Update or "Update N agents" pressed, which waits for the versions
+    /// An Update or "Update N Agents" pressed, which waits for the versions
     /// of its profiles read anew: who is at work is told as it is now.
     pressing: Option<Pressing>,
     /// When the versions of the agents being updated are asked again next.
@@ -817,6 +819,7 @@ impl Agents {
             hover: None,
             list_top: 0.,
             detail_top: 0.,
+            stands: None,
             copied: None,
             pressing: None,
             look: None,

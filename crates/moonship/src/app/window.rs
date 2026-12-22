@@ -4301,6 +4301,7 @@ impl Viewer {
             // What is described by this name, pressed where it is now and at
             // once: a list may move before an event of the system comes.
             ["click-on", what @ ..] => {
+                self.settle_as_drawn();
                 let (what, scene) = (what.join(" "), self.describe());
                 let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
@@ -4476,7 +4477,7 @@ impl Viewer {
                 _ => reply(Err(format!("not a place: {line}"))),
             },
             ["describe"] => {
-                self.follow_plus();
+                self.settle_as_drawn();
                 reply_text(&self.describe())
             }
             ["menus"] => match view.menus() {

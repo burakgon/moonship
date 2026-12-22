@@ -312,11 +312,25 @@ pub struct Layout {
     scale: f64,
 }
 
+/// What the detail keeps where it is (`Agents::stand_still`): a control of
+/// the profile chosen, or of the form over it, and how far under the top of
+/// the view it stands, in points.
+pub struct Stands {
+    of: (Option<Pick>, bool),
+    spot: Spot,
+    y: f64,
+}
+
 /// The detail's parts, how tall they are, and a profile's head: how many
 /// of the first parts it is and how tall.
 type Detail = (Vec<(Part, Rect)>, i32, Option<(usize, i32)>);
 
 impl Layout {
+    /// How far the detail can be scrolled, in points.
+    fn detail_room(&self) -> f64 {
+        f64::from((self.detail_full - (self.detail_view.height - (18. * self.scale) as i32)).max(0)) / self.scale
+    }
+
     /// What can be pressed, in the order Tab goes through the detail's.
     fn spots(&self, page: &Agents) -> Vec<(Spot, Rect)> {
         let mut spots: Vec<(Spot, Rect)> = self.page_head.spots.parts.iter().filter_map(|&(part, r)| self.head_spot(part).map(|spot| (spot, r))).collect();
@@ -2028,13 +2042,48 @@ impl Agents {
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        self.stand_still(size, scale);
         let outcome = self.take(view, event, size, scale);
         // What a key or a press put the focus on, or opened, is scrolled
         // into the detail's view.
         if matches!(event, Event::Key(_)) || matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
             self.show_focus(size, scale);
         }
+        self.note_place(&self.lay_out(size, scale), scale);
         outcome
+    }
+
+    /// Keeps what is in sight of the detail where it is as something above
+    /// it grows: what the plan has left and the version come a moment after
+    /// the page opens, and a press would meet another control than the one
+    /// it was meant for. At the detail's top they come in sight, as ever.
+    pub fn stand_still(&mut self, size: (usize, usize), scale: f64) {
+        let layout = self.lay_out(size, scale);
+        if self.detail_top > 0.
+            && let Some(stands) = self.stands.as_ref().filter(|stands| stands.of == (self.chosen.clone(), self.adding.is_some()))
+            && let Some(y) = layout.parts.iter().find(|(part, _)| part.spot().as_ref() == Some(&stands.spot)).map(|(_, r)| r.y)
+        {
+            let by = f64::from(y - layout.detail_view.y) / scale - stands.y;
+            if by.abs() * scale >= 1. {
+                self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
+                return self.note_place(&self.lay_out(size, scale), scale);
+            }
+        }
+        self.note_place(&layout, scale);
+    }
+
+    /// Notes what is to stay where it is: the control under the pointer,
+    /// else the one with the keys, else the first in sight.
+    fn note_place(&mut self, layout: &Layout, scale: f64) {
+        let view = layout.detail_view;
+        let seen = |r: &Rect| r.y >= view.y && r.y < view.y + view.height;
+        let controls = || layout.parts.iter().filter(|(_, r)| seen(r)).filter_map(|(part, r)| Some((part.spot()?, r.y)));
+        let at = |wanted: &Option<Spot>| controls().find(|(spot, _)| Some(spot) == wanted.as_ref());
+        self.stands = at(&self.hover).or_else(|| at(&self.focus)).or_else(|| controls().next()).map(|(spot, y)| Stands {
+            of: (self.chosen.clone(), self.adding.is_some()),
+            spot,
+            y: f64::from(y - view.y) / scale,
+        });
     }
 
     /// Scrolls the detail so that the part with the focus is in its view,
@@ -2059,8 +2108,7 @@ impl Agents {
         } else {
             return;
         };
-        let room = f64::from((layout.detail_full - (layout.detail_view.height - (18. * scale) as i32)).max(0)) / scale;
-        self.detail_top = (self.detail_top + by).clamp(0., room);
+        self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
     }
 
     fn take(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -2265,8 +2313,7 @@ impl Agents {
                     let room = f64::from((layout.rows_full - layout.rows_view.height).max(0)) / scale;
                     self.list_top = (self.list_top - by).clamp(0., room);
                 } else if layout.detail_view.contains(x, y) {
-                    let room = f64::from((layout.detail_full - (layout.detail_view.height - (18. * scale) as i32)).max(0)) / scale;
-                    self.detail_top = (self.detail_top - by).clamp(0., room);
+                    self.detail_top = (self.detail_top - by).clamp(0., layout.detail_room());
                 }
                 self.hover = None;
             }
@@ -3071,6 +3118,38 @@ mod tests {
 
     fn apart(one: &Rect, other: &Rect) -> bool {
         one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
+    }
+
+    #[test]
+    fn what_is_in_sight_stays_where_it_is_as_what_its_plan_has_left_comes_above_it() {
+        let mut page = lab();
+        page.choose(Pick::Profile("claude@work".into()));
+        let connection = page.sections[0].connection.clone();
+        let (left, version) = (connection.reading("claude@work"), connection.version("claude@work"));
+        for scale in [1., 2.] {
+            let size = ((1000. * scale) as usize, (360. * scale) as usize);
+            page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale));
+            // Scrolled by `top`, the plan's windows and the version come;
+            // where its arguments stand before and after, in points.
+            let mut come = |top: f64, hover: Option<Spot>| {
+                connection.keep("claude@work", None, None);
+                (page.detail_top, page.hover) = (top, hover);
+                page.note_place(&page.lay_out(size, scale), scale);
+                let stands = |page: &Agents| f64::from(page.lay_out(size, scale).rect(page, &Spot::Field(Control::Arguments)).unwrap().y) / scale;
+                let was = stands(&page);
+                connection.keep("claude@work", left.clone(), version.clone());
+                page.stand_still(size, scale);
+                (was, stands(&page))
+            };
+            let (was, is) = come(60., None);
+            assert!((was - is).abs() < 1., "@{scale}: {was} then {is}");
+            // So does the control under the pointer.
+            let (was, is) = come(60., Some(Spot::Field(Control::Arguments)));
+            assert!((was - is).abs() < 1., "@{scale}: {was} then {is}");
+            // At the top they come in sight: what is under them goes down.
+            let (was, is) = come(0., None);
+            assert!(is - was >= 60., "@{scale}: {was} then {is}");
+        }
     }
 
     #[test]

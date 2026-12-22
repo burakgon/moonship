@@ -96,6 +96,15 @@ impl Viewer {
 
     /// An event for the page: in Settings, Settings gives it what is
     /// pressed in its place and the keys (`given`).
+    /// Sees to what a frame sees to before it draws, for what the seam says
+    /// and presses to be what is on the screen.
+    pub(super) fn settle_as_drawn(&mut self) {
+        self.follow_plus();
+        if let Some(card) = &mut self.agents_card {
+            card.stand_still(self.size, self.glyphs.scale);
+        }
+    }
+
     pub(super) fn agents_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         if matches!(event, Event::Frame) {
             self.tend_updates(view);

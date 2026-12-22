@@ -432,6 +432,7 @@ impl Viewer {
             (Some(_), true) => {
                 if let Some(card) = &mut self.agents_card {
                     card.inside = place;
+                    card.stand_still(self.size, self.glyphs.scale);
                 }
             }
             (Some(true), false) => self.agents_card = None,
