@@ -16,91 +16,96 @@ changed, ship it and start the next thing. English and Turkish are included.
 Add the computer your agents run on: a Mac or Linux computer with
 Moonship, or any computer you reach over SSH.
 
-- **Scan a code** shown in **Computers → Connect phone** on the Mac, and
-  compare the six digits on both devices before you allow access.
-- **Enter a code** copied there with **Copy code**, without a camera.
-- **Find one nearby** lists computers on this network and on Tailscale.
-- **SSH** takes an address, an account, and a password or key. Check the
-  host key's fingerprint on the computer. Choose **Moonship** for its
+- **Scan the Code on Your Computer**: **Connect a Phone…** in Settings ›
+  Computers and Phones shows it there. On a Mac, compare the six digits on
+  both devices before you allow access.
+- **Type the Code** takes what **Copy code** copied there.
+- **Find One Nearby** lists computers on this network and on Tailscale.
+- **Enter an Address (SSH)** takes an account and a password or key. Check
+  the host key's fingerprint on the computer. Choose **Moonship** for its
   workspaces and agents, or SSH, tmux, Zellij or Herdr for a plain session.
 
-**Computers**, at the top of the list, opens each computer's page: its
-connection, Moonship Direct, sign-in, Disconnect, Remove and Diagnostics.
+**More** lists your computers, each with its Moonship's version, and **Add
+computer**. The **…** beside one renames, disconnects or removes it; **Why
+can't I connect?** says what was tried and what to look at.
 
 ## Moonship Direct on a Mac
 
 Direct is Moonship's own connection to a Mac, on UDP 47761 in private
 networks or Tailscale. Pairing lets the phone into your shell and files
-for up to 90 days; its key stays on the phone. Revoke a phone in
-**Moonship → Moonship Direct…** on the Mac. Screens need Direct.
+for up to 90 days; its key stays on the phone. **Revoke** a phone in
+Settings › Computers and Phones on the Mac. Screens need Direct.
 
 ## The list
 
-One screen holds every computer's workspaces, under a heading with a
-green dot, or **Offline** and **Connect**.
+**Agents** holds every computer's workspaces and agents under their
+projects. With several computers each has a heading with a green dot, or
+**Offline** and **Connect**. Beside it are **Inbox**, with who waits for you
+and what happened; **Tasks**, the scheduled ones; **Issues**, a project's on
+GitHub; and **More**, with pull requests, projects, computers, Usage and
+Settings.
 
-A row has the project's letters on its colour, the workspace's name, its
-branch or project, and what its agent last said. At the right: a ring
-while it works, amber when it waits for you, a green check when it is
+A row has the agent's mark, its name and what it last said. At the right: a
+ring while it works, amber when it waits for you, a green check when it is
 done and unread, red when it failed. A Helper an agent opened hangs under
-it. Pinned rows come first. The search field finds workspaces, tabs, open
-files and computers. A long press offers New tab, New workspace from
-here…, Rename…, Pin and Delete… (Remove from list… where the computer
-keeps the folder).
+it. The search field finds workspaces, tabs, open files, conversations and
+computers. Swipe a row right for Done, left for Snooze or Archive. A long
+press also offers Pin, Rename Workspace…, New Tab, New Workspace from Here…
+and Delete… (Remove from list… where the computer keeps the folder).
 
 ## Answer an agent
 
-Tap the row that waits: the workspace opens at that agent's tab, and the
-back button counts the others that wait. Type in the terminal or use the
-keys under it: **+** for Paste, File, Photo and Compose, then esc, tab,
-ctrl and more by scrolling. Tap ctrl twice to lock it. The arrows are one
-key that is always in sight: drag it any way to move, further to go
-faster; tap or hold an edge; tap its middle for the four arrows in the
+Tap the row that waits: the workspace opens at that agent's tab. Type in the
+terminal or use the keys under it: **+** for Compose, Photo, File and Paste,
+then esc, tab, ctrl and more by scrolling. Tap ctrl twice to lock it. The
+arrows are one key that is always in sight: drag it any way to move, further
+to go faster; tap or hold an edge; tap its middle for the four arrows in the
 keys' place. Several lines you paste wait in a field there until you send
-them. A conversation between agents
-(`moonship ask`) is a tab you read and answer like any other.
+them. A conversation between agents (`moonship ask`) is a tab you read and
+answer like any other.
 
-The tabs run along the top. **+** opens a sheet: a terminal, every
-profile of the agents on that computer, each with what its plan has left,
-Resume a conversation… and the browser. **Chat** or **Terminal** beside
-"Agents" says how they open, and the phone remembers it. A tap starts a
-profile as it is set up. The sliders at the end of its row open **Starts
-with**: its model and effort, which you can change for this start, its
-arguments and every limit of its plan. Arguments are the profile's own;
-a profile is made and changed in **Agents**, on a computer. The rings
-beside a computer's name in the list show what each plan has left, and a
-tap on them opens **Usage**: every limit with a bar, a mark where an even
-pace would stand, and when it starts anew. **…** holds Find, Files, Browser, Screens, Full screen,
-Rename tab… and Close tab; closing asks only when a program would be lost.
+The tabs run along the top. **+** lists every profile of the agents on that
+computer, each with what its plan has left, then Terminal, Browser and
+Resume a Conversation…. A tap starts a profile as it is set up. **Open with
+Options…** says whether they open as a **Chat** or in a **Terminal**, and
+the phone remembers it; **Options** beside a profile opens **Starts with**:
+its model and effort, which you can change for this start, its arguments and
+every limit of its plan. A profile is made and changed in **Agents**, on a
+computer. **Usage** shows every limit of each plan and when it starts anew.
+
+**…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
+Screens and Full screen, or a chat's Actions and About, then Rename tab… and
+Close tab. Closing asks only when a program would be lost.
 
 ## Chat
 
 An agent that runs as a chat needs no terminal on the phone: its answers
-are text, its steps short lines that open on a tap. When it asks, the card
-shows the whole command or change, and **Allow** works once you have seen
-its end. Write in the field, send photos and files with **+**, let a
-message wait, or stop it. What you write without a connection waits on the
-phone and is sent once. The computer, the desktop window and the phone show
-the same conversation, and the first answer counts.
+are text, and a finished turn's steps one line that opens on a tap. When it
+asks, the card shows the whole command or change, and **Allow** works once
+you have seen its end. Write in the field and send photos and files with
+**+**. While the agent works, **Send Now** goes into its turn, **Queue**
+waits for its end, and the last button stops it. The agent's mark in the
+field changes the mode, the model and what it may do. What you write without
+a connection waits on the phone and is sent once. The computer, the desktop
+window and the phone show the same conversation, and the first answer counts.
 
-A new workspace starts Claude Code as a chat; choose **Terminal** beside
-the agent if you want that, and the phone remembers it. Behind the tabs'
-**+** the choice stands above the agents. The button over a Claude Code tab goes on with
+A new workspace starts its agent as a chat; choose **Terminal** there if you
+want that, and the phone remembers it. The round button beside the field or
+the keys, on a foldable **Chat** and **Terminal** at its side, goes on with
 the same conversation in its other form, also for one typed in a shell. It
 asks first while the agent works.
 
 ## Start something
 
-The round **+** under the list opens one field, "What should Claude Code
-do?", with chips for the project, the agent and the branch (New branch
-from main, another branch, or the project folder), and Chat or Terminal
-for an agent that can be both. The agent's chip opens the same list of
-profiles, with what each plan has left and the one this project was
-started with last already chosen. **Start** closes the
-sheet at once; the row says Starting… and the app goes into the workspace
-when it is ready, unless you did something else meanwhile. A start that
-fails keeps its row with the reason; a tap brings back everything you
-typed. On a computer without tasks the field names the workspace.
+The list's **+** opens one field, "What should Claude Code do?", with chips
+for the agent, the project and the branch (New branch from main, another
+branch, or the project folder), and Chat or Terminal for an agent that can
+be both. The agent's chip opens the list of profiles, with what each plan
+has left and the one this project starts with already chosen. **Start**
+closes the sheet at once; the row says Starting… and the app goes into the
+workspace when it is ready, unless you did something else meanwhile. A start
+that fails keeps its row with the reason; a tap brings back everything you
+typed.
 
 ## Review and ship
 
@@ -128,23 +133,23 @@ The browser uses the whole display with one bar: back, forward, address,
 tabs, and Reload, Find on page, Desktop site, Share, and Mark up and send
 to agent in its menu.
 
-### Find computers and servers
+<a id="find-computers-and-servers"></a>A new tab lists the development
+servers running on the computer; opening one forwards it to the phone, and
+**Stop** ends it.
 
-**Find one nearby** lists computers on this network and on Tailscale. A
-new browser tab lists the development servers running on the computer;
-opening one forwards it to the phone, and **Stop** ends it.
-
-<a id="remote-desktop-and-live-windows"></a>**Screens**, in **…**, lists the computer's screens, its windows, its
-browser pages and its simulators, each shown live over Direct.
+<a id="remote-desktop-and-live-windows"></a>**Screens**, in the **…** of a
+Terminal, lists the computer's screens, windows, browser pages and
+simulators, each shown live over Direct.
 
 ## Wide screens and keyboards
 
 On an iPad or an open foldable, the list stays at the left, and tabs and
-terminal sit in one card. On a wide iPad **Changes | Files** stands at the
-right; elsewhere they open in the terminal's place, beside the list. In
-book posture each half keeps to its side of the fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close
-tab, ⌘P search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs,
-⌥⌘G Changes, ⇧⌘C copy mode.
+terminal sit in one card. Where there is room, **Changes**, **Pull
+Request**, **About** and **Files** stand at the right; elsewhere they open in
+the terminal's place. In book posture each half keeps to its side of the
+fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close tab, ⌘P
+search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G
+Changes, ⇧⌘C copy mode.
 
 ## Settings
 
@@ -181,7 +186,7 @@ cargo +1.100.1 test --locked --release -p moonship-mobile
 The unit tests hold the list, names and settings to the desktop's rules
 and to settings saved by earlier versions. The flows open a workspace, go
 back with the edge swipe, start a workspace, commit from Changes and
-visit Computers, Settings and a wide screen. `MS_TEST_BIN` picks the
+visit Inbox, Tasks, Issues and a wide screen. `MS_TEST_BIN` picks the
 Moonship serving the test computer; Changes and New workspace need one
 that knows `projects ship`. `verify.sh` checks a signed build, its
 Turkish strings and its licenses.
