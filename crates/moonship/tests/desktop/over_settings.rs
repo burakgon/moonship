@@ -640,17 +640,17 @@ fn settings_over_a_new_workspace_draws_whole_and_gives_it_back() {
     let host = Client::new();
     let mut app = orbit(&host);
     app.ask("command 81");
-    see(&mut app, "\nstarting ");
+    see(&mut app, "\nnew-workspace page ");
     app.ask("commit Half written");
     until(|| app.scene().contains("Half written"));
     app.ask("settings projects");
     see(&mut app, "\nsetting card ");
     let scene = app.scene();
-    assert!(!scene.contains("\nstarting ") && !scene.contains("Half written"), "{scene}");
+    assert!(!scene.contains("\nnew-workspace page ") && !scene.contains("Half written"), "{scene}");
     // A letter typed there is not the page's.
     app.ask("commit , and more");
     send_key(&mut app, ESCAPE, 0);
-    see(&mut app, "\nstarting ");
+    see(&mut app, "\nnew-workspace page ");
     let scene = app.scene();
     assert!(!scene.contains("\nsetting card ") && scene.contains("Half written") && !scene.contains("and more"), "{scene}");
 }
