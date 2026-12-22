@@ -40,6 +40,10 @@ const ROW: f64 = 50.;
 const ROW_GAP: f64 = 2.;
 const TILE: f64 = 34.;
 const SET: f64 = 36.;
+/// How high a label is that stands over its control, and the least width a
+/// control has beside one: the rows of the variables have two fields in it.
+const LABEL: f64 = 20.;
+const VALUE_LEAST: f64 = 200.;
 const LIMIT: f64 = 30.;
 const CONTROL: f64 = 28.;
 const FIELD: f64 = 260.;
@@ -471,6 +475,24 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
+/// A row of a profile's settings in the detail `r` from `y` down: its label
+/// beside its value, or over it where both begin at the same place; and
+/// where its value goes.
+fn set_row(parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str, (r, label_w, value_x, value_w): (Rect, i32, i32, i32), scale: f64) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    if !label.is_empty() {
+        let over = value_x == r.x;
+        let at = if over { Rect { y: *y + px(4.), height: px(LABEL), ..r } } else { Rect { y: *y, height: px(SET), ..r } };
+        parts.push((Part::Label(label.to_owned()), Rect { width: label_w, ..at }));
+        if over {
+            *y += px(4. + LABEL);
+        }
+    }
+    let row = Rect { x: value_x, y: *y, width: value_w, height: px(SET) };
+    *y += px(SET);
+    row
+}
+
 /// What Saved says beside a field its computer took, and how wide it
 /// is with its tick: the same on every card.
 use card::{SAVED, saved_wide};
@@ -797,7 +819,11 @@ impl Agents {
         let field_w = (value_w - name_w - gap - if editable { gap + cross_w } else { 0 }).max(0);
         let value_left = value_x + name_w + gap;
         // Its fields say NAME and value: no caption over them.
-        parts.push((Part::Label("Variables".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(CONTROL + 8.) }));
+        let over = value_x == x;
+        parts.push((Part::Label("Variables".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(if over { LABEL } else { CONTROL + 8. }) }));
+        if over {
+            *y += px(LABEL);
+        }
         let locks = editable && self.can_lock();
         // The row to type the next in stands where it is typed in, or where
         // there is none yet: + Add Variable brings it.
@@ -879,7 +905,12 @@ impl Agents {
             let add_w = wide(Style::Entry, add, scale) + px(22. + 18.);
             let paste_w = wide(Style::Entry, paste, scale) + px(22.);
             parts.push((Part::Button(Spot::AddVariable, format!("+ {add}"), Look::Plain), Rect { x: value_x, y: *y, width: add_w, height: px(CONTROL) }));
-            parts.push((Part::Button(Spot::PasteEnv, paste.to_owned(), Look::Plain), Rect { x: value_x + add_w + gap, y: *y, width: paste_w, height: px(CONTROL) }));
+            let mut paste_x = value_x + add_w + gap;
+            if paste_x + paste_w > value_x + value_w {
+                paste_x = value_x;
+                *y += px(CONTROL) + gap;
+            }
+            parts.push((Part::Button(Spot::PasteEnv, paste.to_owned(), Look::Plain), Rect { x: paste_x, y: *y, width: paste_w, height: px(CONTROL) }));
             *y += px(CONTROL) + gap;
         }
         // What Paste .env… found, to add or not.
@@ -1068,6 +1099,8 @@ impl Agents {
         let mut y = r.y;
         // 140 points, as the mock-up's; where a quarter of the detail is
         // less, as wide as its widest label while that is under a third.
+        // Where that leaves a control no room, each label stands over its
+        // control, which then has the whole width.
         let quarter = f64::from(r.width) / scale * 0.25;
         let label_w = if quarter >= 140. {
             px(140.)
@@ -1075,18 +1108,12 @@ impl Agents {
             let widest = ["Name", "Sign-in", "Program", "Model and effort", "Arguments", "Environment", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
             (widest + px(4.)).max(px(quarter.max(80.))).min(px((quarter * 4. / 3.).max(80.)))
         };
-        let value_x = r.x + label_w + px(12.);
+        let over = r.width - label_w - px(12.) < px(VALUE_LEAST);
+        let (label_w, value_x) = if over { (r.width, r.x) } else { (label_w, r.x + label_w + px(12.)) };
         let value_w = (r.x + r.width - value_x).max(0);
         // A row of the account's settings: its label, and where its value
         // goes.
-        let set = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str| -> Rect {
-            let row = Rect { x: r.x, y: *y, width: r.width, height: px(SET) };
-            if !label.is_empty() {
-                parts.push((Part::Label(label.to_owned()), Rect { width: label_w, ..row }));
-            }
-            *y += px(SET);
-            Rect { x: value_x, width: value_w, ..row }
-        };
+        let set = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str| -> Rect { set_row(parts, y, label, (r, label_w, value_x, value_w), scale) };
         let caption = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: String| {
             *y += px(16.);
             parts.push((Part::Caption(words), Rect { x: r.x, y: *y, width: r.width, height: px(14.) }));
@@ -1311,11 +1338,12 @@ impl Agents {
                 jobs.push((Spot::Remove(profile.id.clone()), "Remove…".to_owned()));
             }
         }
-        // Beside the name where the name keeps 90 points; else on a line
-        // of their own under the top.
+        // Beside the name where that keeps its room, the profile's own with
+        // the agent's; else on a line of their own under the top.
         let after = r.x + px(TILE + 12.);
         let jobs_w: i32 = jobs.iter().map(|(_, words)| button_w(words) + px(10.)).sum();
-        let wrap = !jobs.is_empty() && after + px(90.) + jobs_w > r.x + r.width;
+        let name_w = wide(Style::Dialog, profile.agent.title(), scale) + if profile.name.is_empty() { 0 } else { px(7.) + wide(Style::Task, &profile.name, scale) };
+        let wrap = !jobs.is_empty() && after + name_w.clamp(px(90.), px(170.)) + jobs_w > r.x + r.width;
         let jobs_y = if wrap { y + px(TILE + 8.) } else { y - px(3.) };
         let mut right = r.x + r.width;
         for (spot, words) in jobs.into_iter().rev() {
@@ -1513,11 +1541,16 @@ impl Agents {
         };
         parts.push((Part::Words(words, Ink::Label, Style::Quiet), Rect { width: room, ..row }));
         if again.is_some() || second.is_some() {
-            let row = set(&mut parts, &mut y, "");
+            let mut row = set(&mut parts, &mut y, "");
             let mut x = row.x;
             let buttons = again.map(|again| (Spot::SignIn(profile.id.clone()), again.to_owned())).into_iter().chain(second);
             for (spot, words) in buttons {
-                let w = button_w(&words).min((row.x + row.width - x).max(0));
+                let w = button_w(&words).min(row.width);
+                // One that has no room beside the other, under it.
+                if x > row.x && x + w > row.x + row.width {
+                    row = set(&mut parts, &mut y, "");
+                    x = row.x;
+                }
                 parts.push((Part::Button(spot, words, Look::Plain), Rect { x, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
                 x += w + px(10.);
             }
@@ -1698,12 +1731,7 @@ impl Agents {
     #[allow(clippy::too_many_arguments)]
     fn carry_parts(&self, section: &Section, profile: &Profile, parts: &mut Vec<(Part, Rect)>, y: &mut i32, (r, label_w, value_x, value_w): (Rect, i32, i32, i32), scale: f64) {
         let px = |n: f64| (n * scale).round() as i32;
-        let row = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str| -> Rect {
-            let row = Rect { x: r.x, y: *y, width: r.width, height: px(SET) };
-            parts.push((Part::Label(label.to_owned()), Rect { width: label_w, ..row }));
-            *y += px(SET);
-            Rect { x: value_x, width: value_w, ..row }
-        };
+        let row = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, label: &str| -> Rect { set_row(parts, y, label, (r, label_w, value_x, value_w), scale) };
         let note = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: String, refused: Option<&str>| {
             let (words, ink) = match refused {
                 Some(why) => (section.said(why), Ink::Blocked),
@@ -3217,6 +3245,10 @@ mod tests {
         Agents::new(vec![here, there], super::super::Show::First)
     }
 
+    fn px_of(points: f64, scale: f64) -> i32 {
+        (points * scale).round() as i32
+    }
+
     fn apart(one: &Rect, other: &Rect) -> bool {
         one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
     }
@@ -3303,9 +3335,64 @@ mod tests {
     }
 
     #[test]
+    fn in_a_narrow_window_every_control_of_a_profile_keeps_its_room_and_none_runs_out() {
+        let mut page = lab();
+        (page.sections[0].setup, page.sections[0].carries) = (true, true);
+        let profiles = page.sections[0].profiles.as_mut().unwrap();
+        for profile in profiles.iter_mut().filter(|profile| profile.id == "claude@work") {
+            profile.name = "Work".into();
+            profile.environment = vec!["HTTPS_PROXY".into(), "ANTHROPIC_API_KEY".into()];
+        }
+        // What is under the page's end counts as well.
+        for width in [360., 480., 560., 640., 760., 900.] {
+            let (scale, size) = (2., ((width * 2.) as usize, 1600));
+            page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale));
+            page.cancel_add();
+            for of in ["claude@work", "pi", "agy", "the form"] {
+                if of == "the form" {
+                    page.begin_add();
+                } else {
+                    page.choose(Pick::Profile(of.into()));
+                }
+                page.refill_env();
+                let layout = page.lay_out(size, scale);
+                let said = format!("{of} at {width}");
+                let end = layout.detail.x + layout.detail.width - px_of(22., scale);
+                // What stands in a field is the field's own; a line of words
+                // is not as high as its row.
+                let own = |part: &Part, r: Rect| match part {
+                    Part::Words(..) => Rect { y: r.y + px_of(4., scale), height: r.height - px_of(8., scale), ..r },
+                    _ => r,
+                };
+                // The head and the foot stand; what is between them scrolls.
+                for group in [&layout.top, &layout.parts, &layout.foot] {
+                    let parts: Vec<(&Part, Rect)> = group.iter().filter(|(part, r)| r.width > 0 && !matches!(part, Part::Rule | Part::ShowsGround | Part::Eye(..) | Part::Lock(..) | Part::Saved(_))).map(|(part, r)| (part, own(part, *r))).collect();
+                    for (n, (part, r)) in parts.iter().enumerate() {
+                        assert!(r.x + r.width <= end, "{said}: {part:?} {r:?} runs out at {end}");
+                        if let Part::Field(..) = part {
+                            assert!(f64::from(r.width) / scale >= 76., "{said}: {part:?} {r:?}");
+                        }
+                        if let Part::Button(_, words, _) = part {
+                            assert!(r.width >= wide(Style::Entry, words, scale) + px_of(16., scale), "{said}: {part:?} {r:?}");
+                        }
+                        for (other, o) in &parts[n + 1..] {
+                            assert!(apart(r, o), "{said}: {part:?} {r:?} over {other:?} {o:?}");
+                        }
+                    }
+                }
+                // Whose it is, by its name, also where the list has tiles.
+                if of == "claude@work" {
+                    let (_, r) = layout.top.iter().find(|(part, _)| matches!(part, Part::Name(..))).unwrap();
+                    assert!(r.width >= wide(Style::Dialog, "Claude Code", scale) + px_of(7., scale) + wide(Style::Task, "Work", scale), "{said}: {r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn why_something_of_a_profile_was_refused_is_said_whole_in_every_window() {
         let long = "arguments are options, as --chrome: \"resume the work of yesterday\" would be said to the agent on every start";
-        for (width, height) in [(1360., 850.), (1000., 700.), (640., 800.), (480., 800.)] {
+        for (width, height) in [(1360., 850.), (1000., 700.), (640., 800.), (480., 800.), (360., 800.)] {
             let (scale, size) = (2., ((width * 2.) as usize, (height * 2.) as usize));
             let mut page = lab();
             (page.sections[0].setup, page.sections[0].carries) = (true, true);

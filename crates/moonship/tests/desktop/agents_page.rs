@@ -973,8 +973,8 @@ fn the_sign_in_reads_its_sentence_over_two_buttons_side_by_side_and_its_folder_u
     app.click("agents-account local.claude@work");
     holds(&mut app, "agents-says local.claude@work ", "/claude-work");
     // The sentence still says who is signed in, on as many lines as its
-    // letters need (Linux's are wider), and the buttons stay side by side
-    // under it.
+    // letters need (Linux's are wider), and the buttons stay under it: side
+    // by side where both have room, else one under the other.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
         let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ")
@@ -988,9 +988,12 @@ fn the_sign_in_reads_its_sentence_over_two_buttons_side_by_side_and_its_folder_u
         assert!(std::time::Instant::now() < deadline, "never says who is signed in: {said:?}");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
-    let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
-    assert!(again[1] == back[1] && again[0] + again[2] < back[0], "{again:?} {back:?}");
+    let [again, back] = ["agents-sign-in", "agents-shared-login"].map(|button| place(&line(&mut app, &format!("button {button} local.claude@work "))));
+    let page = place(&line(&mut app, "agents page "));
+    let beside = again[1] == back[1] && again[0] + again[2] < back[0];
+    let under = again[0] == back[0] && again[1] + again[3] < back[1] && again[0] + again[2] + 20 + back[2] > page[0] + page[2] - 44;
+    assert!(beside || under, "{again:?} {back:?} {page:?}");
+    assert!(back[0] + back[2] <= page[0] + page[2] - 44, "{back:?} {page:?}");
 }
 
 #[test]
