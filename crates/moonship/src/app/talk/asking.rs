@@ -434,9 +434,13 @@ impl Talk {
         }
         self.send(true);
         // Only what went says so; one that sends nothing changes nothing,
-        // and the words stay their own.
+        // and the words stay their own. What is written from here on, typed
+        // or pasted, is written under the card.
         if self.composer.empty() {
             self.composer.warning = Some(WAITS.to_owned());
+            if let Some(asking) = &mut self.asking {
+                asking.before = false;
+            }
         }
         true
     }

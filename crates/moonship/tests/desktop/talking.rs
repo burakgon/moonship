@@ -3314,6 +3314,45 @@ fn the_send_button_over_an_approval_does_as_return_does() {
     }
 }
 
+/// The words from before an approval sent to wait their turn, by Return or by
+/// the button, what is pasted then is written under it: it is its no.
+#[test]
+fn words_pasted_under_an_approval_are_its_no_once_those_from_before_it_went() {
+    for button in [false, true] {
+        let host = Client::new();
+        let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"write notes/u1.txt: quick 1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"q0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}
+{"after":2000,"hold":true,"set":[{"id":"q3","kind":"ask","turn":"i2","of":"allow","title":"Write notes/u1.txt?","code":"quick 1","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"q4","kind":"text","turn":"i2","text":"Wrote it."}]}
+{"after":0,"end":"done"}
+"#;
+        let id = play(&host, script);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask q0 ");
+        host.ok(&["chat", "answer", &id, "q0", "allow"]);
+        until(|| !app.scene().contains("\ntalk-ask q0 "));
+        app.ask("commit write it in docs");
+        until(|| composer(&mut app) == "write it in docs");
+        assert!(!app.scene().contains("talk-ask q3"), "the card came before the words: the test proves nothing");
+        see(&mut app, "\ntalk-ask q3 ");
+        // Past the time in which a press may be meant for what stood there.
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        if button {
+            app.click("talk-dock send");
+        } else {
+            press(&mut app, 0x24, 0, ["\r"; 3]);
+        }
+        see(&mut app, "It waits its turn: it goes once the question above is answered.");
+        app.ask("paste No, in the tests folder");
+        until(|| composer(&mut app) == "No, in the tests folder");
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        until(|| answer_of(&host, &id, "q3").is_some_and(|a| a.contains(r#""choice":"deny""#) && a.contains(r#""words":"No, in the tests folder""#)));
+    }
+}
+
 /// Words written over the question of trust are no answer to it: by the
 /// button too they wait for the agent.
 #[test]
