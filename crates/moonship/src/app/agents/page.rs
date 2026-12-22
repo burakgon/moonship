@@ -181,6 +181,8 @@ pub enum Outcome {
     Install(Agent),
     /// Limits are to be said by what is used of them, or by what is left.
     Shows(bool),
+    /// The menu of the row chosen, where the pointer is.
+    Row,
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -2042,6 +2044,38 @@ impl Agents {
         Outcome::Stay
     }
 
+    /// What the row's menu offers: its profile's name, and what its page
+    /// has a button for, that removes it last.
+    pub fn row_jobs(&self, size: (usize, usize), scale: f64) -> (String, Vec<(String, Spot)>) {
+        let title = self.chosen_profile().map(|profile| profile.title.clone()).unwrap_or_default();
+        let layout = self.lay_out(size, scale);
+        let mut jobs: Vec<(String, Spot)> = layout
+            .top
+            .iter()
+            .chain(&layout.parts)
+            .filter_map(|(part, _)| match part {
+                Part::Button(spot @ (Spot::SignIn(_) | Spot::Update(_) | Spot::Copy(_) | Spot::Duplicate(_) | Spot::Remove(_)), words, _) => Some((words.clone(), spot.clone())),
+                _ => None,
+            })
+            .collect();
+        jobs.sort_by_key(|(_, spot)| match spot {
+            Spot::Remove(_) => 2,
+            Spot::Duplicate(_) => 1,
+            _ => 0,
+        });
+        (title, jobs)
+    }
+
+    /// A choice of the row's menu: what its button on the page does, where
+    /// the page still has it.
+    pub fn row_chosen(&mut self, view: View, spot: Spot, size: (usize, usize), scale: f64) -> Outcome {
+        if !self.row_jobs(size, scale).1.iter().any(|(_, has)| *has == spot) {
+            return Outcome::Stay;
+        }
+        let layout = self.lay_out(size, scale);
+        self.press(view, spot, &layout, &view.waker())
+    }
+
     /// What has no room in the head, for its "…": the words of each and
     /// the word `head_chosen` takes.
     pub fn folded_head(&self, size: (usize, usize), scale: f64) -> Vec<(String, &'static str)> {
@@ -2384,8 +2418,15 @@ impl Agents {
                         self.blur(&waker);
                         return Outcome::Close;
                     }
+                    MouseKind::Down if mouse.second() => {
+                        if let Some(Spot::Row(Pick::Profile(id)) | Spot::RowSignIn(id)) = spot {
+                            self.press(view, Spot::Row(Pick::Profile(id)), &layout, &waker);
+                            self.cancel_remove();
+                            return Outcome::Row;
+                        }
+                    }
                     // No other button of the pointer presses anything here.
-                    MouseKind::Down if mouse.button != 0 || mouse.second() => {}
+                    MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => match spot {
                         Some(Spot::Field(control)) => {
                             if field != Some(control) {

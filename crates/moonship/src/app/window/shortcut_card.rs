@@ -3,10 +3,19 @@
 //! are made again with what the file says then.
 use super::*;
 use crate::app::picker;
-use crate::app::shortcuts::{self, Change};
+use crate::app::shortcuts::{self, Change, Chord};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::shortcuts_page::{Asked, ShortcutsPage};
 use super::menu::{Menu, Offer};
+
+/// What the menu of a command's row does: records keys in place of some it
+/// has, or besides them; takes some away; gives it those it came with.
+#[derive(Clone)]
+pub(super) enum Keys {
+    Record(Option<Chord>),
+    Drop(Chord),
+    Reset,
+}
 
 /// The tallest the page's card grows, in points: its rows scroll in it.
 const TALLEST: f64 = 680.;
@@ -146,6 +155,22 @@ impl Viewer {
                 self.write_keys(view, None, |path| settings::write_setting(path, "ghostty-keys", if on { "on" } else { "off" }));
             }
             Asked::Change(change) => self.change_keys(view, change),
+            Asked::Row(command, keys, changed) => {
+                let mut menu = Menu::new();
+                menu.caption(&shortcuts::table().iter().find(|row| row.command == command).map(|row| row.title.clone()).unwrap_or_default());
+                if let Some(keys) = &keys {
+                    menu.add(format!("Change {}…", keys.label()), Offer::KeysOf(command, Keys::Record(Some(keys.clone()))));
+                }
+                menu.add("Add Keys…", Offer::KeysOf(command, Keys::Record(None)));
+                if let Some(keys) = keys {
+                    menu.add(format!("Remove {}", keys.label()), Offer::KeysOf(command, Keys::Drop(keys)));
+                }
+                if changed {
+                    menu.rule();
+                    menu.add("Reset", Offer::KeysOf(command, Keys::Reset));
+                }
+                self.offer_at(view, menu, None);
+            }
             Asked::Menu(under, items) => {
                 // Reset All Keys… is there while nothing is set, not to be
                 // chosen.
@@ -177,6 +202,21 @@ impl Viewer {
         let (gone, added) = shortcuts::change(&self.settings.keybinds, &shortcuts::ghostty_now(), &change);
         let taken = |value: &str| gone.as_ref().is_none_or(|gone| gone.iter().any(|line| line == value));
         self.write_keys(view, Some(change.clone()), |path| settings::rewrite_lines(path, "keybind", taken, &added));
+    }
+
+    /// A choice of the menu of a command's row on the page.
+    pub(super) fn keys_of_row(&mut self, view: View, command: Command, what: Keys) {
+        match what {
+            Keys::Drop(keys) => self.change_keys(view, Change::Drop(command, keys)),
+            Keys::Reset => self.change_keys(view, Change::Reset(command)),
+            Keys::Record(instead) => {
+                if let Some(page) = self.screen.as_mut().and_then(|card| card.keys.as_mut()) {
+                    page.record(command, instead);
+                    view.take_every_key(true);
+                }
+            }
+        }
+        view.request_frame();
     }
 
     /// A choice of the page's "…", or of its tabs that had no room.

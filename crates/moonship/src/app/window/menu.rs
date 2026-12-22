@@ -115,9 +115,14 @@ pub(super) enum Offer {
     AgentChange(usize, String, crate::app::agents::Change),
     /// What the Agents page's head had no room for, from its "…".
     AgentsHead(&'static str),
+    /// What the menu of a row of the Agents page does, on that computer: as
+    /// the button of its page.
+    AgentRow(String, crate::app::agents::Spot),
     /// A choice of the Keyboard Shortcuts page's "…", or a filter of its
     /// tabs that had no room, by its word.
     Keys(&'static str),
+    /// What the menu of a command's row there does to its keys.
+    KeysOf(Command, super::shortcut_card::Keys),
     /// A chat's own: its form, and what its "…" did.
     TalkDo(u32, TalkDo),
     /// The conversation of a Terminal as a chat, or in its Terminal.
@@ -145,8 +150,6 @@ pub(super) enum Offer {
     /// What a message's menu does to message `item` of the chat of a
     /// Terminal, in the word of the action (0.29, `window/of_message.rs`).
     Message(u32, String, String),
-    /// Settings › New Work for the project at that root (0.30): what its
-    /// new work starts with and where it goes.
     /// A project pinned or archived, on its computer (0.31).
     ProjectFlag(String, String, &'static str, bool),
     /// What a menu of the browser's profiles, elements or a project's
@@ -1200,7 +1203,9 @@ impl Viewer {
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
             Offer::AgentsHead(word) => self.agents_head(view, word),
+            Offer::AgentRow(computer, spot) => self.agents_row(view, &computer, spot),
             Offer::Keys(word) => self.keys_more(view, word),
+            Offer::KeysOf(command, what) => self.keys_of_row(view, command, what),
             Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
             Offer::Task(id, what) => self.task_row_do(view, id, what),
             Offer::IssueChoice(which, value) => self.issue_choice(view, which, &value),

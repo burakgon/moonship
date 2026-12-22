@@ -168,6 +168,9 @@ pub enum Outcome {
     NewPrivate,
     /// The menu of what the head had no room for, under its "…".
     HeadMore(Rect),
+    /// The menu of the row chosen, where the pointer is; and whether the
+    /// profiles changed as a name was left.
+    Row(bool),
 }
 
 /// What the page shows beside the profiles: the projects of this computer
@@ -540,6 +543,23 @@ impl BrowserPage {
         page::Lit { hover: of(&self.hover), pressed: of(&self.held), keys: of(&self.focus) }
     }
 
+    /// What the row's menu offers: what its page has a button for, that
+    /// deletes it last.
+    pub fn row_jobs(&self, facts: &Facts, size: (usize, usize), scale: f64) -> Vec<(&'static str, Spot)> {
+        let layout = self.lay_out(facts, size, scale);
+        [("New Private Page", Spot::NewPrivate), ("Import Cookies…", Spot::Import), ("Clear Data…", Spot::Clear), ("Delete Profile…", Spot::Delete)].into_iter().filter(|(_, spot)| layout.rect(spot).is_some()).collect()
+    }
+
+    /// A choice of the row's menu: what its button on the page does, where
+    /// the page still has it.
+    pub fn row_chosen(&mut self, spot: Spot, profiles: &mut Profiles, facts: &Facts, size: (usize, usize), scale: f64) -> Outcome {
+        let layout = self.lay_out(facts, size, scale);
+        if layout.rect(&spot).is_none() {
+            return Outcome::Stay;
+        }
+        self.press(spot, profiles, &layout)
+    }
+
     /// New Profile, chosen in the head's "…".
     pub fn new_profile(&mut self, profiles: &mut Profiles, facts: &Facts, size: (usize, usize), scale: f64) -> Outcome {
         let layout = self.lay_out(facts, size, scale);
@@ -748,6 +768,14 @@ impl BrowserPage {
                         }
                         self.hover = spot;
                         Outcome::Stay
+                    }
+                    // A row's menu, as everywhere: the row is chosen first,
+                    // which an import under way does not let.
+                    MouseKind::Down if mouse.second() => {
+                        self.held = None;
+                        let Some(Spot::Row(id)) = spot else { return Outcome::Stay };
+                        let changed = self.press(Spot::Row(id.clone()), profiles, &layout) == Outcome::Changed;
+                        if self.chosen == id && self.import.is_none() { Outcome::Row(changed) } else { Outcome::Stay }
                     }
                     MouseKind::Down if mouse.button == 0 => {
                         if !layout.sheet.contains(mouse.x, mouse.y) {
@@ -1503,6 +1531,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_profiles_row_offers_what_its_page_has_a_button_for() {
+        let mut profiles = Profiles::read("");
+        let work = profiles.add("Work").unwrap();
+        let kept = Profiles::read(&profiles.text());
+        let facts = Facts { profiles: &kept, computer: "local", projects: &[], pages: &[], imports: true };
+        let size = (1360, 850);
+        let jobs = |chosen: &str| BrowserPage::new(&kept, Some(chosen)).row_jobs(&facts, size, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        assert_eq!(jobs(&work), ["Import Cookies…", "Clear Data…", "Delete Profile…"]);
+        assert_eq!(jobs(DEFAULT), ["Import Cookies…", "Clear Data…"]);
+        assert_eq!(jobs(PRIVATE), ["New Private Page"]);
+        let mut page = BrowserPage::new(&kept, Some(DEFAULT));
+        assert_eq!(page.row_chosen(Spot::Clear, &mut profiles, &facts, size, 1.), Outcome::Clear(DEFAULT.into()));
+        // The one that is built in is not deleted.
+        assert_eq!(page.row_chosen(Spot::Delete, &mut profiles, &facts, size, 1.), Outcome::Stay);
     }
 
     #[test]

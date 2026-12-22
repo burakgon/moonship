@@ -456,6 +456,43 @@ fn a_new_profiles_form_that_is_left_is_there_again_with_new_profile() {
     assert!(line(&mut app, "agents-field new-arguments ").ends_with(" | "), "{}", app.scene());
 }
 
+/// A right press on a profile's row chooses it and offers what its page has
+/// a button for; on an agent that is not installed it offers nothing.
+#[test]
+fn a_right_press_on_a_profiles_row_offers_what_its_page_has_a_button_for() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    read_lab(&mut app);
+    open_page(&mut app);
+    for (row, button) in [("codex", "update"), ("pi", "copy"), ("agy", "sign-in"), ("claude@work", "remove")] {
+        app.click(&format!("agents-account local.{row}"));
+        see(&mut app, &format!("\nbutton agents-{button} local.{row} "));
+    }
+    for (row, offers) in [("codex", &["Update", "Sign In Again…", "Duplicate…"][..]), ("pi", &["Copy Command", "Sign In Again…", "Duplicate…"]), ("agy", &["Sign In…", "Duplicate…"]), ("claude@work", &["Sign In Again…", "Duplicate…", "Remove…"])] {
+        app.right_click(&format!("agents-account local.{row}"));
+        until(|| app.menu() == offers);
+        assert!(line(&mut app, &format!("agents-account local.{row} ")).contains(" chosen"), "{}", app.scene());
+    }
+    app.right_click("agents-account local.pi");
+    until(|| app.menu().iter().any(|item| item == "Copy Command"));
+    app.choose("Copy Command");
+    until(|| app.ask("pasteboard").contains("pi-coding-agent"));
+    app.right_click("agents-account local.claude@work");
+    until(|| app.menu().iter().any(|item| item == "Remove…"));
+    app.choose("Remove…");
+    see(&mut app, "\nbutton agents-remove-yes ");
+    // A press on its row again asks no more.
+    app.right_click("agents-account local.claude@work");
+    until(|| app.menu().iter().any(|item| item == "Duplicate…"));
+    app.choose("Duplicate…");
+    holds(&mut app, "agents-field add ", " | Work 2");
+    app.right_click("agents-missing local.opencode");
+    app.still();
+    assert!(app.menu().is_empty() && app.scene().contains("\nagents-form add "), "{}", app.scene());
+}
+
 /// Writes `value` in place of what Arguments has, and keeps it with
 /// Return.
 fn keep_arguments(app: &mut App, value: &str) {

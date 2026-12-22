@@ -177,6 +177,39 @@ fn the_shortcuts_head_holds_the_find_field_and_its_menu_asks_before_every_key_is
     assert!(app.scene().contains("\nsetting-page keyboard-shortcuts "), "{}", app.scene());
 }
 
+/// A right press on a command's row offers what can be done with its keys:
+/// others in their place, more, none; and those it came with, once they are
+/// others.
+#[test]
+fn a_right_press_on_a_commands_row_offers_what_can_be_done_with_its_keys() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    let row = "keys-row new_tab";
+    let keys = |app: &mut App| line(app, &format!("{row} ")).rsplit(" | ").next().unwrap_or_default().to_owned();
+    let had = keys(&mut app);
+    let (change, remove) = (format!("Change {had}…"), format!("Remove {had}"));
+    assert_eq!(app.menu_of(row), [change.as_str(), "Add Keys…", &remove], "{}", app.scene());
+    app.choose(&change);
+    until(|| line(&mut app, &format!("{row} ")).contains(" recording "));
+    key(&mut app, 0x2, COMMAND | OPTION | CONTROL, "d");
+    until(|| !line(&mut app, &format!("{row} ")).contains(" recording ") && keys(&mut app) != had);
+    let now = keys(&mut app);
+    assert_eq!(app.menu_of(row), [&format!("Change {now}…"), "Add Keys…", &format!("Remove {now}"), "Reset"]);
+    app.choose(&format!("Remove {now}"));
+    until(|| line(&mut app, &format!("{row} ")).ends_with(" | "));
+    assert_eq!(app.menu_of(row), ["Add Keys…", "Reset"]);
+    app.choose("Add Keys…");
+    until(|| line(&mut app, &format!("{row} ")).contains(" recording "));
+    // Asked of another row, the keys being recorded are let go.
+    app.menu_of("keys-row new_workspace");
+    assert!(!app.scene().contains(" recording "), "{}", app.scene());
+    app.menu_of(row);
+    app.choose("Reset");
+    until(|| keys(&mut app) == had);
+}
+
 #[test]
 fn tabs_with_no_room_go_into_the_rows_more_and_one_chosen_there_stands_in_the_row() {
     let host = Client::new();

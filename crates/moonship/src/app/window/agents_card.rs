@@ -105,8 +105,6 @@ impl Viewer {
         self.agents_event(view, event, false)
     }
 
-    /// An event for the page: in Settings, Settings gives it what is
-    /// pressed in its place and the keys (`given`).
     /// Sees to what a frame sees to before it draws, for what the seam says
     /// and presses to be what is on the screen.
     pub(super) fn settle_as_drawn(&mut self) {
@@ -116,6 +114,8 @@ impl Viewer {
         }
     }
 
+    /// An event for the page: in Settings, Settings gives it what is
+    /// pressed in its place and the keys (`given`).
     pub(super) fn agents_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         if matches!(event, Event::Frame) {
             self.tend_updates(view);
@@ -182,6 +182,22 @@ impl Viewer {
             _ => return false,
         }
         let outcome = card.input(view, event, self.size, self.glyphs.scale);
+        self.agents_did(view, outcome);
+        true
+    }
+
+    /// A choice of the menu of a row of the page, on the computer it was
+    /// opened for.
+    pub(super) fn agents_row(&mut self, view: View, computer: &str, spot: crate::app::agents::Spot) {
+        let Some(card) = self.agents_card.as_mut().filter(|card| card.section().is_some_and(|section| section.computer == computer)) else { return };
+        let outcome = card.row_chosen(view, spot, self.size, self.glyphs.scale);
+        self.agents_did(view, outcome);
+        view.request_frame();
+    }
+
+    /// What the window does after what was pressed on the page.
+    fn agents_did(&mut self, view: View, outcome: Outcome) {
+        let Some(card) = &mut self.agents_card else { return };
         let outcome_kind = match &outcome {
             Outcome::Efforts(_) => Some(true),
             Outcome::Models(_) => Some(false),
@@ -192,6 +208,23 @@ impl Viewer {
             Outcome::Close => self.close_agents_card(view),
             Outcome::Refresh => card.ask(&view.waker(), true),
             Outcome::Shows(used) => self.show_limits(view, used),
+            Outcome::Row => {
+                let Some(computer) = card.section().map(|section| section.computer.clone()) else { return };
+                let (title, jobs) = card.row_jobs(self.size, self.glyphs.scale);
+                let mut menu = Menu::new();
+                menu.caption(&title);
+                for (words, spot) in jobs {
+                    let removes = matches!(spot, crate::app::agents::Spot::Remove(_));
+                    if removes {
+                        menu.rule();
+                    }
+                    menu.add(words, Offer::AgentRow(computer.clone(), spot));
+                    if removes {
+                        menu.danger();
+                    }
+                }
+                self.offer_at(view, menu, None);
+            }
             Outcome::More(under) => {
                 let mut menu = Menu::new();
                 // What the head had no room for, first.
@@ -215,7 +248,7 @@ impl Viewer {
                     Some(_) => String::new(),
                     None => match card.chosen_id() {
                         Some(id) => id.to_owned(),
-                        None => return true,
+                        None => return,
                     },
                 };
                 let mut menu = Menu::new();
@@ -265,7 +298,6 @@ impl Viewer {
                 }
             }
         }
-        true
     }
 
     /// Tells each tab of the page which Terminals named for an update run
@@ -367,7 +399,6 @@ impl Viewer {
         }
     }
 
-    /// What a menu of the page chose.
     /// What the Agents page's head had no room for, chosen in its "…".
     pub(super) fn agents_head(&mut self, view: View, word: &'static str) {
         let Some(card) = &mut self.agents_card else { return };
@@ -377,6 +408,7 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// What a menu of the page chose.
     pub(super) fn agent_change(&mut self, view: View, section: usize, id: String, change: Change) {
         let Some(card) = &mut self.agents_card else { return };
         if change == Change::File {

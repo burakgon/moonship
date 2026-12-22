@@ -102,6 +102,10 @@ pub enum Asked {
     /// A menu under a "…": the head's, by `more` words, or the filters'
     /// tabs that had no room, by theirs.
     Menu(Rect, Vec<(&'static str, &'static str)>),
+    /// The menu of a command's row, where the pointer is: the keys of it
+    /// the menu changes or takes away, if it has any, and whether the
+    /// settings file changed its keys.
+    Row(Command, Option<Chord>, bool),
 }
 
 /// What is said under the row whose keys are being recorded.
@@ -804,7 +808,7 @@ impl ShortcutsPage {
 
     /// Records keys for a command from the next ones pressed: in place of
     /// those named, or besides those it has.
-    fn record(&mut self, command: Command, instead: Option<Chord>) {
+    pub fn record(&mut self, command: Command, instead: Option<Chord>) {
         self.at = Some(command);
         self.recording = Some(Recording { command, instead, held: 0, said: None });
         self.finding_keys = false;
@@ -1020,6 +1024,16 @@ impl ShortcutsPage {
             MouseKind::Moved => {
                 window::set_pointer(Self::pointer_for(part));
                 self.hover = part;
+            }
+            // The menu of a row, as everywhere; keys being recorded are let
+            // go, as by a click elsewhere.
+            MouseKind::Down if mouse.second() => {
+                (self.recording, self.held) = (None, None);
+                if let Some(Part::Row(command) | Part::Caps(command, _) | Part::Add(command) | Part::Reset(command)) = part {
+                    self.at = Some(command);
+                    let at = if let Some(Part::Caps(_, at)) = part { at } else { 0 };
+                    return Asked::Row(command, map.keys(command).get(at).cloned(), self.changed(map, command));
+                }
             }
             MouseKind::Down if mouse.button == 0 => {
                 // Its head, in Settings' row over the card, is the page's

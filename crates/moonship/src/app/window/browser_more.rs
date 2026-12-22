@@ -85,6 +85,9 @@ pub(super) enum Do {
     /// New Profile, from the Browser page's "…" where its head had no
     /// room for it.
     NewProfile,
+    /// What the menu of a profile's row there does, by its id: as the
+    /// button of its page.
+    Row(String, browser_page::Spot),
 }
 
 /// The questions before a profile's data goes.
@@ -501,6 +504,12 @@ impl Viewer {
                     let _ = native::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
                 }
             }
+            Outcome::Row(changed) => {
+                if changed {
+                    self.keep_profiles(view);
+                }
+                self.browser_row_menu(view);
+            }
             Outcome::HeadMore(under) => {
                 let mut menu = Menu::new();
                 menu.add("New Profile", Offer::Browser(Do::NewProfile));
@@ -617,8 +626,9 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// New Profile, chosen in the Browser page's "…".
-    fn new_browser_profile(&mut self, view: View) {
+    /// A choice of a menu of the Browser page: New Profile, of its "…", or
+    /// what the menu of a row does.
+    fn browser_page_chose(&mut self, view: View, spot: Option<browser_page::Spot>) {
         let (projects, pages) = self.page_lists();
         let here = self.here();
         let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
@@ -626,9 +636,10 @@ impl Viewer {
         let outcome = {
             let snapshot = Profiles::read(&profiles.text());
             let facts = Facts { profiles: &snapshot, computer: &here, projects: &projects, pages: &pages, imports };
-            match &mut self.browser_more.page {
-                Some(page) => page.new_profile(&mut profiles, &facts, self.size, self.glyphs.scale),
-                None => browser_page::Outcome::Stay,
+            match (&mut self.browser_more.page, spot) {
+                (Some(page), None) => page.new_profile(&mut profiles, &facts, self.size, self.glyphs.scale),
+                (Some(page), Some(spot)) => page.row_chosen(spot, &mut profiles, &facts, self.size, self.glyphs.scale),
+                (None, _) => browser_page::Outcome::Stay,
             }
         };
         *self.browser_profiles() = profiles;
@@ -636,10 +647,38 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// What the menu of the row chosen on the Browser page offers.
+    fn browser_row_menu(&mut self, view: View) {
+        let (projects, pages) = self.page_lists();
+        let here = self.here();
+        let imports = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import"));
+        let profiles = Profiles::read(&self.browser_profiles().text());
+        let facts = Facts { profiles: &profiles, computer: &here, projects: &projects, pages: &pages, imports };
+        let Some(page) = &self.browser_more.page else { return };
+        let mut menu = Menu::new();
+        menu.caption(&profiles.name(&page.chosen));
+        for (words, spot) in page.row_jobs(&facts, self.size, self.glyphs.scale) {
+            let deletes = spot == browser_page::Spot::Delete;
+            if deletes {
+                menu.rule();
+            }
+            menu.add(words, Offer::Browser(Do::Row(page.chosen.clone(), spot)));
+            if deletes {
+                menu.danger();
+            }
+        }
+        self.offer_at(view, menu, None);
+    }
+
     /// Does what a menu of this part chose.
     pub(super) fn browser_offer(&mut self, view: View, what: Do) {
         match what {
-            Do::NewProfile => self.new_browser_profile(view),
+            Do::NewProfile => self.browser_page_chose(view, None),
+            Do::Row(profile, spot) => {
+                if self.browser_more.page.as_ref().is_some_and(|page| page.chosen == profile) {
+                    self.browser_page_chose(view, Some(spot));
+                }
+            }
             Do::Move(page, profile) => {
                 self.sync_browser_profiles(view);
                 self.move_page(view, page, &profile);
