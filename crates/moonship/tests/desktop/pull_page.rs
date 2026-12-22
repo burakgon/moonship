@@ -1493,6 +1493,39 @@ fn the_pull_requests_that_are_left_stand_in_sight_as_the_list_gets_short() {
     see(&mut app, "\npulls row #119 ");
 }
 
+/// What Show More put to the list stays as it is read anew, and is read
+/// anew with it; a page GitHub did not give can be asked for again.
+#[test]
+fn pull_requests_loaded_by_show_more_stay_as_the_list_is_read_anew() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    let (list, two) = (host.0.join("list"), host.0.join("two"));
+    let first = std::fs::read_to_string(&list).unwrap().replace(r#""totalCount":2,"pageInfo":{"hasNextPage":false,"endCursor":null}"#, r#""totalCount":3,"pageInfo":{"hasNextPage":true,"endCursor":"two"}"#);
+    assert!(first.contains(r#""endCursor":"two""#), "{first}");
+    let second = |title: &str| {
+        let row = pull_json(77, title, "sam", "SUCCESS", "REVIEW_REQUIRED", true);
+        format!(r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","pullRequests":{{"totalCount":3,"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{row}]}}}}}}}}"#)
+    };
+    install_in(&host, "gh", &LIST_GH.replacen("    *'pullRequests(states:'*", "    *'pullRequests(states:'*'\"after\":\"two\"'*) cat \"$HOME/two\" ;;\n    *'pullRequests(states:'*", 1));
+    std::fs::write(&list, first).unwrap();
+    std::fs::write(&two, second("Third of them")).unwrap();
+    app.click("pulls button Refresh");
+    see(&mut app, " 2 of 3 shown | Show More\n");
+    app.click("pulls more");
+    see(&mut app, " Third of them | ");
+    std::fs::write(&two, second("Third, renamed")).unwrap();
+    app.click("pulls button Refresh");
+    see(&mut app, " Third, renamed | ");
+    std::fs::remove_file(&two).unwrap();
+    app.click("pulls button Refresh");
+    see(&mut app, " 2 of 3 shown | Show More\n");
+    see(&mut app, "\npulls failed ");
+    std::fs::write(&two, second("Third, renamed")).unwrap();
+    app.click("pulls more");
+    see(&mut app, " Third, renamed | ");
+    assert!(!app.scene().contains("\npulls failed "), "{}", app.scene());
+}
+
 /// A workspace asked for on a pull request's branch and not made says why
 /// where the person is by then, though the list was put away meanwhile.
 #[test]

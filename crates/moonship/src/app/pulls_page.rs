@@ -319,13 +319,17 @@ fn ago(at: u64) -> String {
     crate::tasks::schedule::from_now(at as i64, now())
 }
 
-/// What a project's computer answered, of which state.
+/// What a project's computer answered, of which state: its first pages, or
+/// one after those shown.
 struct Answer {
     stamp: u64,
     state: &'static str,
     root: String,
     more: bool,
-    told: Result<String, String>,
+    pages: Vec<J>,
+    /// Where the page after them begins: none after the last.
+    next: Option<String>,
+    failed: Option<String>,
 }
 
 /// One state's pull requests, as read.
@@ -336,6 +340,9 @@ struct Set {
     failed: Vec<(String, String)>,
     /// The projects with more to read, and their cursors.
     next: HashMap<String, String>,
+    /// How many pages after its first each project shows, by Show More: as
+    /// many are read of it anew.
+    further: HashMap<String, usize>,
     /// How many each project has on GitHub, read or not.
     totals: HashMap<String, usize>,
     waiting: usize,
@@ -424,6 +431,7 @@ impl PullList {
             set.rows.retain(|row| here(&row.root));
             set.failed.retain(|(root, _)| here(root));
             set.next.retain(|root, _| here(root));
+            set.further.retain(|root, _| here(root));
             set.totals.retain(|root, _| here(root));
         }
         self.left_out.retain(|root| here(root));
@@ -450,10 +458,10 @@ impl PullList {
         let stamp = self.stamp;
         let set = self.sets.entry(state).or_default();
         set.stamp = stamp;
-        let asks: Vec<(String, Option<String>)> = if more {
-            set.next.iter().map(|(root, cursor)| (root.clone(), Some(cursor.clone()))).collect()
+        let asks: Vec<(String, Option<String>, usize)> = if more {
+            set.next.iter().map(|(root, cursor)| (root.clone(), Some(cursor.clone()), 1)).collect()
         } else {
-            self.projects.iter().map(|p| (p.root.clone(), None)).collect()
+            self.projects.iter().map(|p| (p.root.clone(), None, 1 + set.further.get(&p.root).copied().unwrap_or_default())).collect()
         };
         set.waiting = asks.len();
         if asks.is_empty() {
@@ -464,16 +472,30 @@ impl PullList {
         // One after another: GitHub's own program is not started many
         // times at once on the computer.
         let _ = std::thread::Builder::new().name("pull-list".into()).spawn(move || {
-            for (root, cursor) in asks {
-                let mut args = vec!["issues", "pulls", &root];
-                if state != "open" {
-                    args.extend(["--state", state]);
+            for (root, mut next, most) in asks {
+                let more = next.is_some();
+                let (mut pages, mut failed) = (Vec::new(), None);
+                while pages.len() < most && failed.is_none() {
+                    let mut args = vec!["issues", "pulls", &root];
+                    if state != "open" {
+                        args.extend(["--state", state]);
+                    }
+                    if let Some(cursor) = &next {
+                        args.extend(["--after", cursor.as_str()]);
+                    }
+                    let told = super::projects::request(&connection, &args).map_err(|why| if why == crate::projects::UNKNOWN || why == crate::projects::ISSUES_OLDER { OLDER.to_owned() } else { why });
+                    match told.and_then(|text| J::parse(&text).ok_or_else(|| "The computer's answer could not be read.".to_owned())) {
+                        Ok(page) => {
+                            next = page.str("next").filter(|c| !c.is_empty()).map(str::to_owned);
+                            pages.push(page);
+                            if next.is_none() {
+                                break;
+                            }
+                        }
+                        Err(why) => failed = Some(why),
+                    }
                 }
-                if let Some(cursor) = &cursor {
-                    args.extend(["--after", cursor.as_str()]);
-                }
-                let told = super::projects::request(&connection, &args).map_err(|why| if why == crate::projects::UNKNOWN || why == crate::projects::ISSUES_OLDER { OLDER.to_owned() } else { why });
-                if tell.send(Answer { stamp, state, root, more: cursor.is_some(), told }).is_err() {
+                if tell.send(Answer { stamp, state, root, more, pages, next, failed }).is_err() {
                     return;
                 }
                 waker.wake();
@@ -496,29 +518,35 @@ impl PullList {
             }
             set.failed.retain(|(root, _)| *root != answer.root);
             set.next.remove(&answer.root);
-            match answer.told.and_then(|text| J::parse(&text).ok_or_else(|| "The computer's answer could not be read.".to_owned())) {
-                Ok(told) => {
-                    self.left_out.retain(|root| *root != answer.root);
-                    for row in told.arr("pulls").iter().filter_map(|j| Row::of(&answer.root, &name, j)) {
-                        if !set.rows.iter().any(|had| had.root == row.root && had.number == row.number) {
-                            set.rows.push(row);
-                        }
-                    }
-                    if let Some(total) = told.num("total").filter(|n| *n >= 0. && *n < 1e9) {
-                        set.totals.insert(answer.root.clone(), total as usize);
-                    }
-                    if let Some(cursor) = told.str("next").filter(|c| !c.is_empty()) {
-                        set.next.insert(answer.root.clone(), cursor.to_owned());
+            for told in &answer.pages {
+                for row in told.arr("pulls").iter().filter_map(|j| Row::of(&answer.root, &name, j)) {
+                    if !set.rows.iter().any(|had| had.root == row.root && had.number == row.number) {
+                        set.rows.push(row);
                     }
                 }
+                if let Some(total) = told.num("total").filter(|n| *n >= 0. && *n < 1e9) {
+                    set.totals.insert(answer.root.clone(), total as usize);
+                }
+            }
+            if !answer.pages.is_empty() {
+                self.left_out.retain(|root| *root != answer.root);
+                let further = set.further.entry(answer.root.clone()).or_default();
+                *further = if answer.more { *further + answer.pages.len() } else { answer.pages.len() - 1 };
+            }
+            // Of a page that was not given too: it can be asked for again.
+            if let Some(cursor) = answer.next {
+                set.next.insert(answer.root.clone(), cursor);
+            }
+            match answer.failed {
+                None => {}
                 // A project whose remote is not on GitHub has no pull
                 // requests here, and that is no failure: it is named.
-                Err(why) if why == crate::projects::issues::NO_REPO => {
+                Some(why) if why == crate::projects::issues::NO_REPO => {
                     if !self.left_out.contains(&answer.root) {
                         self.left_out.push(answer.root.clone());
                     }
                 }
-                Err(why) => set.failed.push((answer.root.clone(), why)),
+                Some(why) => set.failed.push((answer.root.clone(), why)),
             }
             if set.waiting == 0 {
                 set.read = true;
@@ -2286,7 +2314,7 @@ mod tests {
         // Both were asked before it left, and answer now.
         let told = r#"{"pulls":[{"number":7,"title":"Late","url":"https://github.com/team/x/pull/7","state":"OPEN"}],"total":1}"#;
         for root in ["/p/atlas", "/p/orbit"] {
-            list.tell.send(Answer { stamp: 0, state: "open", root: root.into(), more: false, told: Ok(told.into()) }).unwrap();
+            list.tell.send(Answer { stamp: 0, state: "open", root: root.into(), more: false, pages: vec![J::parse(told).unwrap()], next: None, failed: None }).unwrap();
         }
         assert!(list.wake());
         assert_eq!(list.open_rows().iter().map(|row| (row.root.as_str(), row.number)).collect::<Vec<_>>(), [("/p/orbit", 7)]);
