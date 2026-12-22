@@ -149,6 +149,10 @@ class ShippingTest {
             "remote":["origin/main"],"held":{"main":"/work/orbit"}}""").branches("w1")
         assertEquals("ms/flaky", listed.current)
         assertEquals("/work/orbit", listed.held["main"])
+        // One of before says only that some files are changed; a newer one says how many.
+        assertEquals(1, listed.changed)
+        val counted = client("""{"version":1,"key":"$key","current":"ms/flaky","changed":3,"local":[],"remote":[],"held":{}}""").branches("w1")
+        assertEquals(3, counted.changed)
         done.switch(listed, "ms/next", new = true, keep = true)
         assertArrayEquals(Request.projects(arrayOf("switch", "w1", key, "ms/next", "new", "keep")).frame, seen.last().frame)
         done.switch(listed, "main", new = false, keep = false)
@@ -156,7 +160,135 @@ class ShippingTest {
         val amend = client("""{"version":1,"key":"$key","branch":"ms/flaky","head":"0123456789","message":"Fix the wait","on":"x",
             "paths":["a.rs"],"unstaged":[],"hooks":false,"signed":false}""").amendPreview("w1")
         assertEquals("Fix the wait", amend.message)
+        // Which branch of the remote has that commit already.
+        assertEquals("x", amend.on)
         done.amend(amend, "Fix the wait for the server")
         assertArrayEquals(Request.projects(arrayOf("amend", "w1", key, "Fix the wait for the server")).frame, seen.last().frame)
+    }
+
+    /** What the computer's own look says, which never asks GitHub. */
+    private fun look(files: Int = 0, next: String = "none", step: String = "none", head: String = "0123456789", branch: String = "topic") = runBlocking {
+        client("""{"version":1,"workspace":"w1","git":true,"branch":"$branch","head":"$head","base":"main","files":$files,"added":0,"removed":0,
+            "linesComplete":true,"ahead":0,"published":true,"remote":"origin","target":"$branch","repo":"team/orbit","refresh":true,"checked":false,
+            "pr":null,"next":"$next","reason":"","step":"$step","why":"Nothing to commit. Everything is pushed."}""").status("w1")!!
+    }
+
+    /** What GitHub was asked right after it. */
+    private fun asked(state: String = "open", pr: Boolean = true) = runBlocking {
+        val pull = """{"number":128,"title":"Draw less","url":"https://github.com/team/orbit/pull/128","state":"$state","checks":"failing"}"""
+        client("""{"version":1,"workspace":"w1","git":true,"branch":"topic","head":"0123456789","base":"main","files":0,"added":0,"removed":0,
+            "linesComplete":true,"ahead":0,"published":true,"remote":"origin","target":"topic","repo":"team/orbit","refresh":true,"checked":true,
+            "pr":${if (pr) pull else "null"},"next":"view","reason":"","step":"view","why":""}""").status("w1", refresh = true)!!
+    }
+
+    @Test fun whatGitHubSaidStaysWhileTheComputerLooksByItself() {
+        val seen = ShipSeen.of(asked(), look())!!
+        // A file changes: the pull request stays, and the commit is what comes next.
+        val changed = look(files = 1, next = "commit", step = "commit").with(seen)
+        assertEquals(128, changed.pr!!.number)
+        assertEquals("commit" to "commit", changed.next to changed.step)
+        assertEquals(1, changed.files)
+        // The same commits keep the step GitHub named.
+        val same = look().with(seen)
+        assertEquals("view" to "view", same.next to same.step)
+        assertEquals("", same.why)
+        assertTrue(same.checked)
+        // A commit that is new here keeps the pull request, and its own step.
+        val ahead = look(next = "push", step = "push", head = "aaaaaaaaaa").with(seen)
+        assertEquals(128, ahead.pr!!.number)
+        assertEquals("push" to "push", ahead.next to ahead.step)
+        // An open pull request comes before an update; a merged one does not.
+        val update = look(step = "update", head = "aaaaaaaaaa")
+        assertEquals("view", update.with(seen).step)
+        assertEquals("update", update.with(ShipSeen.of(asked("merged"), look())).step)
+        // Another branch takes nothing of it, and neither does an answer of GitHub's own.
+        assertNull(look(branch = "other").with(seen).pr)
+        assertNull(asked(pr = false).with(seen).pr)
+        // A look that did not reach GitHub says nothing to keep.
+        assertNull(ShipSeen.of(look(), look()))
+    }
+
+    @Test fun whyGitHubWasNotAskedGoesBeforeWhatTheComputerAloneTells() {
+        val words = "GitHub CLI is not signed in on this computer."
+        val nothing = look()
+        assertEquals("Nothing to commit. Everything is pushed.", nothing.about)
+        assertEquals(words, nothing.missing(words).about)
+        assertEquals(nothing, nothing.missing(null))
+        // With a step to take, what the step is about comes first.
+        val update = look(step = "update").copy(why = "main has 1 commit new: update first.")
+        assertEquals("main has 1 commit new: update first.", update.missing(words).about)
+        assertEquals(words, update.missing(words).reason)
+        // The computer's own reason stays, and an answer of GitHub's has none to add.
+        val own = nothing.copy(reason = "Check out a branch in Terminal first.")
+        assertEquals(own, own.missing(words))
+        assertEquals("", look().with(ShipSeen.of(asked(), look())).missing(words).reason)
+    }
+
+    @Test fun whatRunsProgramsTheNewestCommitsAndAFolderOutsideGitAreRead() = runBlocking {
+        val other = "cd".repeat(32)
+        val rich = client(answer.removeSuffix("}") + """,
+            "recent":[{"key":"$key","subject":"Skip rows","time":1766000000,"hash":"abc","author":"Test","pushed":false},
+                      {"key":"$other","subject":"Start","time":1765000000,"pushed":true},{"key":"../x","subject":"No key"}],
+            "programs":{"version":1,"hash":"00","allowed":false,"file":"/x/.git/config",
+              "list":[{"key":"pre-commit","value":"sha256 00","file":"","moves":false,"was":null,"hook":true}],"gone":[]}}""").status("w1")!!
+        assertEquals(listOf(false, true), rich.recent.map { it.pushed })
+        assertEquals(OwnPrograms(allowed = false, hooks = true), rich.programs)
+        assertTrue(rich.git)
+        assertEquals("main", rich.since)
+        val plain = client(answer.replace(""""git":true""", """"git":false""")).status("w1")!!
+        assertFalse(plain.git)
+        assertNull(plain.programs)
+        assertTrue(plain.recent.isEmpty())
+        // A setting that names a program is no hook, and a list left empty is none.
+        fun programs(list: String) = runBlocking { client(answer.removeSuffix("}") + ""","programs":{"allowed":true,"list":[$list]}}""").status("w1")!!.programs }
+        assertEquals(OwnPrograms(allowed = true, hooks = false), programs("""{"key":"filter.lfs.clean"},{"key":"pre-push","hook":true}"""))
+        assertNull(programs(""))
+        // On the base itself its commits are counted from nothing.
+        assertNull(client(answer.replace(""""branch":"ms/flaky"""", """"branch":"main"""")).status("w1")!!.since)
+    }
+
+    @Test fun olderCommitsAreReadWithTheKeysThatOpenThemAndAHooksWordsAreAskedFor() = runBlocking {
+        val seen = mutableListOf<Request>()
+        val (older, more) = client("""{"version":1,"commits":[{"key":"$key","subject":"Start","time":1765000000,"hash":"abc","author":"Test","pushed":true},
+            {"subject":"No key"}],"more":true}""", seen).log("w1", 10, 30, "main")
+        assertArrayEquals(Request.projects(arrayOf("log", "w1", "10", "30", "main")).frame, seen.last().frame)
+        assertEquals(listOf(OwnCommit(key, "Start", 1765000000, true)), older)
+        assertTrue(more)
+        client("""{"version":1,"commits":[],"more":false}""", seen).log("w1", 0, 30, null)
+        assertArrayEquals(Request.projects(arrayOf("log", "w1", "0", "30")).frame, seen.last().frame)
+        assertEquals("row.rs: trailing space\n", client("""{"version":1,"output":"row.rs: trailing space\n"}""", seen).refused("w1"))
+        assertArrayEquals(Request.projects(arrayOf("refused", "w1")).frame, seen.last().frame)
+        assertNull(client("""{"version":1,"output":null}""").refused("w1"))
+    }
+
+    @Test fun aCommitIsOpenedByTheKeyItsComputerGaveAndOnlyThroughTheClientThatMadeIt() = runBlocking {
+        val asked = mutableListOf<ByteArray>()
+        fun client() = Project(12, "/repo") { request ->
+            asked += request.frame
+            Reply.Project(Writer().apply {
+                tag(1)
+                string("/repo")
+                string("main")
+                int(1)
+                string("retry.rs")
+                string("")
+                flag(false)
+                int('M'.code)
+            }.data())
+        }.review
+        val key = OwnCommit(key, "Wait for the server", 0).reviewKey
+        val review = client()
+        val commit = review.commit(key, "Wait for the server")!!
+        assertEquals("Wait for the server", commit.name)
+        val files = review.list(commit)
+        assertEquals(listOf("retry.rs"), files.changes.map { it.path })
+        assertTrue(files.readOnly)
+        // It asked for that commit: the key's own bytes go with it.
+        assertTrue(asked.single().toList().windowed(32).any { it == List(32) { 0xab.toByte() } })
+        // Another page has a client of its own; what this one made is not that one's, and what is no key opens nothing.
+        val refused = assertThrows(LinkException::class.java) { runBlocking { client().list(commit) } }
+        assertEquals(Failure.Conflict, refused.failure)
+        assertNull(review.commit("../x", "Not one"))
+        assertNull(review.commit("", "Not one"))
     }
 }

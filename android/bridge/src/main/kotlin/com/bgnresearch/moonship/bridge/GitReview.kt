@@ -46,6 +46,9 @@ interface GitReview {
     /** What one turn of a chat changed, between the two trees its checkpoints kept, as Git writes their ids (forty or
      * sixty-four hexadecimal digits, both alike); none where these are not such, or where this computer cannot read one. */
     fun turn(began: String, ended: String, name: String, short: String): ReviewRevision? = null
+    /** A commit of this repository by the [key] its computer gave with it ([OwnCommit.reviewKey]); none where this is not one, or where
+     * commits are not read. */
+    fun commit(key: String, name: String): ReviewRevision? = null
     suspend fun list(revision: ReviewRevision? = null): Repository
     suspend fun history(): ReviewHistory
     suspend fun preview(repo: Repository, file: Change): ReviewedChange
@@ -92,6 +95,9 @@ internal class CoreReview(private val project: Project) : GitReview {
         val key = "turn $began $ended".encodeToByteArray().sha256().base64()
         return ReviewRevision(this, key, name, "", short, false, from to to)
     }
+
+    override fun commit(key: String, name: String): ReviewRevision? =
+        if (runCatching { key.fromBase64().size }.getOrNull() == 32) ReviewRevision(this, key, name, "", "", false) else null
 
     private fun Writer.source(revision: ReviewRevision?) {
         if (revision != null) {

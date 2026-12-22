@@ -32,12 +32,69 @@ data class ShipStatus(
     val remoteless: Boolean = false,
     /** Git's stash entry of what was kept when the person last switched away from this branch, while it is there (0.29). */
     val kept: String? = null,
+    /** Whether the folder is a Git repository at all. */
+    val git: Boolean = true,
+    /** The newest commits of a branch that has none of its own, as the base itself has none (0.29). */
+    val recent: List<OwnCommit> = emptyList(),
+    /** What of the repository's own runs programs, such as its hooks; none where it has no such thing, or a computer does not say (0.29). */
+    val programs: OwnPrograms? = null,
 ) {
     /** The branch it started from, as a person calls it. */
     val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
     /** Something for Changes to show: files, commits to push or to pull, a pull request, or a Git operation that waits. */
     val anything get() = files > 0 || ahead > 0 || behind > 0 || rewritten || pr != null || paused != null
+
+    /** The base the branch's commits are counted from, as the computer names it; none where that is the branch itself, or there is none, as
+     * on the main branch of a repository without a remote. */
+    val since: String? get() = base.takeIf { it.isNotEmpty() && it != branch }
+
+    /** No step comes next, by this computer's own words. */
+    private val still get() = step == "none" || step == null && next == "none"
+
+    /** What there is to say of the next step: what it is about, or why there is none. What kept GitHub from being asked goes before what the
+     * computer alone can tell, as in the window. */
+    val about: String get() = if (why.isEmpty() || still && reason.isNotEmpty()) reason else why
+
+    /** This answer with why GitHub could not be asked, where it says nothing of that itself: the computer's own look never does. */
+    fun missing(words: String?): ShipStatus = if (words == null || reason.isNotEmpty() || checked) this else copy(reason = words)
+
+    /** This answer with what GitHub said last. The computer's own look says nothing of GitHub, and a pull request must not go from the screen
+     * each time a file changes: it stays until GitHub is asked again. The window joins the two the same way. */
+    fun with(seen: ShipSeen?): ShipStatus {
+        val there = seen?.status ?: return this
+        if (checked || branch != there.branch || remote != there.remote || target != there.target || repo != there.repo) return this
+        var state = copy(checked = true, pr = there.pr)
+        val calm = files == 0 && reason.isEmpty() && paused == null
+        if (seen.place == place) {
+            state = state.copy(ahead = there.ahead, published = there.published, base = there.base, commits = there.commits)
+            // With files to commit it said nothing of what comes after them.
+            if (there.next != "commit" && calm) return state.copy(next = there.next, step = there.step, reason = there.reason, why = there.why)
+        }
+        // An open pull request is what comes next, before an update.
+        val open = there.pr?.state == "open" || there.pr?.state == "draft"
+        return if (open && calm && (still || step == "update")) state.copy(next = "view", step = step?.let { "view" }, why = "") else state
+    }
+
+    /** Where a branch's commits go and how far they got. */
+    internal data class Place(val branch: String, val head: String, val remote: String, val target: String, val repo: String, val ahead: Int, val published: Boolean)
+
+    internal val place get() = Place(branch, head, remote, target, repo, ahead, published)
 }
+
+/** What GitHub said last of a workspace, and how far its commits had got as its computer knew it just before. */
+class ShipSeen private constructor(internal val status: ShipStatus, internal val place: ShipStatus.Place) {
+    companion object {
+        /** None where the look did not reach GitHub. [local] is the computer's own look, right before it. */
+        fun of(status: ShipStatus, local: ShipStatus): ShipSeen? = if (status.checked) ShipSeen(status, local.place) else null
+    }
+}
+
+/** The repository's own programs, which only Moonship's window on a computer allows: until then Git takes no step from here. */
+data class OwnPrograms(
+    val allowed: Boolean,
+    /** Hooks alone, and no setting that names a program. */
+    val hooks: Boolean,
+)
 
 /** What Git is in the middle of (0.29). [kinds] says, for each of [conflicts], what the two sides did to it. */
 data class GitPaused(
@@ -71,7 +128,8 @@ data class ShipFile(
     val added: Int?, val removed: Int?,
 )
 
-data class OwnCommit(val key: String, val subject: String, val time: Long) {
+/** [pushed]: whether the branch's remote has it already; none from a computer that does not say (before 0.31). */
+data class OwnCommit(val key: String, val subject: String, val time: Long, val pushed: Boolean? = null) {
     /** The same commit's key as a review's history gives it. */
     val reviewKey: String get() = ByteArray(32) { key.substring(it * 2, it * 2 + 2).toInt(16).toByte() }.base64()
 }
@@ -95,6 +153,8 @@ class PullAnswer(val form: PullForm?, val existing: PullRequest?)
 class CommitChoice internal constructor(
     val workspace: String, internal val key: String, val branch: String, val head: String,
     val staged: List<String>, val unstaged: List<String>?, val message: String, val hooks: Boolean, val signed: Boolean,
+    /** Of the last commit, to amend it: the remote's branch that has it already, "" where none has. */
+    val on: String = "",
 ) {
     /** Computers before "Choosing the files of a commit" only commit what is staged. */
     val choosable get() = unstaged != null
@@ -103,12 +163,13 @@ class CommitChoice internal constructor(
 
 /** The branches of a workspace's folder as `branches` tells them, the key binding Switch to what was seen (0.29). */
 class Branches internal constructor(
-    val workspace: String, internal val key: String, val current: String, val changed: Boolean,
-    val local: List<String>, val remote: List<String>, val held: Map<String, String>,
+    val workspace: String, internal val key: String, val current: String,
+    /** How many files are changed and not committed; one of before 0.31 says only that some are. */
+    val changed: Int,
+    val local: List<String>, val remote: List<String>,
+    /** The branches checked out in another folder, which Git lets no second one have, each with that folder. */
+    val held: Map<String, String>,
 )
-
-/** A commit of the branch as `log` tells it (0.31). */
-data class LogCommit(val hash: String, val subject: String, val time: Long, val author: String, val pushed: Boolean)
 
 /** Commit, push and pull request of a saved workspace through its computer
  * (`road-0170/ship/CONTRACT.md`). Never retries a write. */
@@ -197,7 +258,8 @@ class Shipping(private val send: suspend (Request) -> Reply) {
     /** Amend Last Commit's preview: what is staged now and the last commit's message (0.29). */
     suspend fun amendPreview(workspace: String): CommitChoice = directory.call("amend", workspace) {
         val message = optString("message", "").takeIf { it.length <= TEXT && '\u0000' !in it }.orEmpty()
-        CommitChoice(workspace, receipt(), text("branch"), text("head"), paths("paths"), null, message, flag("hooks"), flag("signed"))
+        CommitChoice(workspace, receipt(), text("branch"), text("head"), paths("paths"), null, message, flag("hooks"), flag("signed"),
+            (opt("on") as? String).orEmpty().take(512))
     }
 
     /** The last commit made anew with what is staged and [message]. */
@@ -209,7 +271,7 @@ class Shipping(private val send: suspend (Request) -> Reply) {
     suspend fun branches(workspace: String): Branches = directory.call("branches", workspace) {
         val held = HashMap<String, String>()
         optJSONObject("held")?.let { all -> for (name in all.keys().asSequence().take(1000)) (all.opt(name) as? String)?.let { held[name.take(4096)] = it.take(4096) } }
-        Branches(workspace, receipt(), text("current"), optBoolean("changed"), words("local"), words("remote"), held)
+        Branches(workspace, receipt(), text("current"), if (opt("changed") == true) 1 else optCount("changed"), words("local"), words("remote"), held)
     }
 
     /** Switches to [to]: a new branch where [new], the changes kept aside where [keep], else carried along. */
@@ -228,18 +290,16 @@ class Shipping(private val send: suspend (Request) -> Reply) {
     suspend fun stageAll(workspace: String, on: Boolean): String =
         directory.call(if (on) "stage-all" else "unstage-all", workspace) { optString("message", "").take(1024) }
 
-    /** The branch's commits after the newest [skip], at most [count]; whether there are more. */
-    suspend fun log(workspace: String, skip: Int, count: Int, base: String?): Pair<List<LogCommit>, Boolean> {
+    /** The branch's commits after the newest [skip], at most [count] (0.31); whether there are more. [base]: what they are counted from. */
+    suspend fun log(workspace: String, skip: Int, count: Int, base: String?): Pair<List<OwnCommit>, Boolean> {
         verify(skip >= 0 && count in 1..200)
         val args = listOfNotNull("log", workspace, skip.toString(), count.toString(), base?.takeIf { it.isNotEmpty() })
-        return directory.call(*args.toTypedArray()) {
-            val list = optJSONArray("commits") ?: JSONArray()
-            (0 until minOf(list.length(), 200)).mapNotNull { list.optJSONObject(it) }.map { c ->
-                LogCommit(c.optString("hash").take(64), c.optString("subject").take(1024), (c.opt("time") as? Number)?.toLong() ?: 0,
-                    c.optString("author").take(256), c.optBoolean("pushed", true))
-            }.filter { it.hash.isNotEmpty() } to optBoolean("more")
-        }
+        return directory.call(*args.toTypedArray()) { optJSONArray("commits").newest() to (opt("more") == true) }
     }
+
+    /** What a hook printed that refused the last step here, while the computer keeps it (0.31); none where it keeps nothing. */
+    suspend fun refused(workspace: String): String? =
+        directory.call("refused", workspace) { (opt("output") as? String)?.takeIf { it.isNotBlank() } }
 
     /** With [paths], exactly those files as they are on disk; without, what is staged. */
     suspend fun commit(choice: CommitChoice, message: String, paths: List<String>? = null): String {
@@ -295,7 +355,17 @@ private fun JSONObject.ship(workspace: String): ShipStatus {
         paused = (opt("paused") as? JSONObject)?.paused(),
         remoteless = opt("remoteless") == true,
         kept = ((opt("kept") as? JSONObject)?.opt("stash") as? String)?.takeIf { (it.length == 40 || it.length == 64) && it.hexId() },
+        git = opt("git") != false,
+        recent = optJSONArray("recent").newest(),
+        programs = (opt("programs") as? JSONObject)?.programs(),
     )
+}
+
+/** The repository's own programs, where there is one: a list of none says that nothing runs. */
+private fun JSONObject.programs(): OwnPrograms? {
+    val rows = optJSONArray("list") ?: return null
+    val list = (0 until minOf(rows.length(), 200)).mapNotNull { rows.opt(it) as? JSONObject }
+    return if (list.isEmpty()) null else OwnPrograms(opt("allowed") == true, list.all { it.opt("hook") == true })
 }
 
 private val STEPS = setOf("commit", "push", "open", "view", "delete", "pull", "update", "replace", "continue", "none")
@@ -334,14 +404,22 @@ private fun shipFiles(rows: JSONArray): List<ShipFile> {
     }
 }
 
-private fun String.key() = also { verify(length == 64 && all { it in '0'..'9' || it in 'a'..'f' }) }
+private fun String.isKey() = length == 64 && all { it in '0'..'9' || it in 'a'..'f' }
+private fun String.key() = also { verify(isKey()) }
+
+/** The commits of a list that 0.29 and later add to an answer; one that is not whole is left out and the others stay. */
+private fun JSONArray?.newest(): List<OwnCommit> = if (this == null) emptyList() else (0 until minOf(length(), 200)).mapNotNull { i ->
+    val row = opt(i) as? JSONObject ?: return@mapNotNull null
+    val key = (row.opt("key") as? String)?.takeIf { it.isKey() } ?: return@mapNotNull null
+    OwnCommit(key, (row.opt("subject") as? String).orEmpty().take(2048), (row.opt("time") as? Number)?.toLong()?.coerceAtLeast(0) ?: 0, row.opt("pushed") as? Boolean)
+}
 
 private fun JSONObject.own(): OwnCommits {
     val rows = getJSONArray("list")
     verify(rows.length() <= 10_000, Failure.Overflow)
     val list = List(rows.length()) { i ->
         val row = rows.get(i) as? JSONObject ?: throw LinkException(Failure.Invalid)
-        OwnCommit(row.text("key").key(), row.text("subject").take(2048), row.number("time"))
+        OwnCommit(row.text("key").key(), row.text("subject").take(2048), row.number("time"), row.opt("pushed") as? Boolean)
     }
     return OwnCommits(text("key").key(), list, flag("more"), count("added"), count("removed"))
 }
