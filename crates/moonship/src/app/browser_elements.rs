@@ -542,6 +542,20 @@ impl ElementsCard {
         self.field()?.selected_text().map(str::to_owned)
     }
 
+    /// Hands the pointer, pressed or held since, to the note with the keys.
+    fn point_in_note(&mut self, mouse: &window::Mouse, layout: &Layout, scale: f64) {
+        let Some(Spot::Note(at)) = self.focus else { return };
+        if let (Some(field), Some((_, r))) = (self.notes.get_mut(at), layout.spots.iter().find(|(s, _)| *s == Spot::Note(at))) {
+            field.pointer_in(Style::Entry, mouse, Self::note_words(*r, scale), scale);
+        }
+    }
+
+    /// Where the words of the note at `r` stand in it.
+    fn note_words(r: Rect, scale: f64) -> Rect {
+        let pad = (8. * scale).round() as i32;
+        Rect { x: r.x + pad, width: r.width - 2 * pad, ..r }
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         let layout = self.lay_out(size, scale);
         match event {
@@ -648,12 +662,9 @@ impl ElementsCard {
                         if !layout.card.contains(mouse.x, mouse.y) {
                             return Outcome::Close;
                         }
-                        if let Some(Spot::Note(at)) = spot {
-                            self.focus = Some(Spot::Note(at));
-                            if let (Some(field), Some((_, r))) = (self.notes.get_mut(at), layout.spots.iter().find(|(s, _)| *s == Spot::Note(at))) {
-                                let inner = Rect { x: r.x + (8. * scale) as i32, width: r.width - (16. * scale) as i32, ..*r };
-                                field.locate_in(Style::Entry, mouse.x, inner, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
-                            }
+                        if let Some(Spot::Note(_)) = spot {
+                            self.focus = spot;
+                            self.point_in_note(mouse, &layout, scale);
                             return Outcome::Stay;
                         }
                         if spot == Some(Spot::To) {
@@ -661,7 +672,9 @@ impl ElementsCard {
                         }
                         self.held = spot;
                     }
+                    MouseKind::Dragged => self.point_in_note(mouse, &layout, scale),
                     MouseKind::Up if mouse.button == 0 => {
+                        self.point_in_note(mouse, &layout, scale);
                         if let Some(held) = self.held.take().filter(|held| Some(held) == spot.as_ref()) {
                             return match held {
                                 Spot::Forget(at) => self.elements.get(at).map_or(Outcome::Stay, |e| Outcome::Forget(e.number)),
@@ -751,7 +764,7 @@ impl ElementsCard {
                 // list, and the list's clip comes back after them, so that
                 // nothing of a row lies over the foot.
                 let whole = f.y >= layout.list.y && f.y + f.height <= layout.list.y + layout.list.height;
-                let inner = Rect { x: f.x + p.px(8.), width: f.width - p.px(16.), ..*f };
+                let inner = Self::note_words(*f, scale);
                 if whole
                     && let Some(field) = self.notes.get(at)
                 {
@@ -864,6 +877,28 @@ mod tests {
         assert_eq!(card.focus, Some(Spot::Forget(0)));
         card.update(vec![]);
         assert_eq!(card.focus, None);
+    }
+
+    /// The pointer held over a note chooses its words, from where it was
+    /// pressed.
+    #[test]
+    fn a_notes_words_are_chosen_by_the_pointer() {
+        let mut card = ElementsCard::new(1, read(r#"[{"number":4,"tag":"p"},{"number":5,"tag":"p"}]"#), None);
+        card.notes[1].value = "Make it blue".into();
+        card.focus = Some(Spot::Note(1));
+        let layout = card.lay_out((2000, 1400), 2.);
+        let field = layout.spots.iter().find(|(spot, _)| *spot == Spot::Note(1)).unwrap().1;
+        let words = ElementsCard::note_words(field, 2.);
+        let mut point = |kind, x: i32| {
+            card.point_in_note(&window::Mouse { kind, button: 0, x: f64::from(x), y: f64::from(field.y + 8), modifiers: 0, clicks: 1 }, &layout, 2.);
+            card.notes[1].selected_text().unwrap_or_default().to_owned()
+        };
+        let five = words.x + (Style::Entry.wide("Make ") * 2.).round() as i32;
+        assert_eq!(point(MouseKind::Down, five), "");
+        assert_eq!(point(MouseKind::Dragged, field.x + field.width + 90), "it blue");
+        assert_eq!(point(MouseKind::Dragged, words.x), "Make ");
+        point(MouseKind::Up, words.x);
+        assert_eq!(point(MouseKind::Dragged, field.x + field.width), "Make ");
     }
 
     /// Whom the elements go to is said whole where there is room for it.

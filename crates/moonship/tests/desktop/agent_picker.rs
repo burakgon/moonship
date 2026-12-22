@@ -438,8 +438,13 @@ fn typing_finds_accounts_and_models_by_letters_in_order_and_return_chooses_the_f
     see(&mut app, "\npicker-keys model\n");
     reads(&mut app, "picker-find field ", " focused | ");
     // Nothing found says so, in a card as high as a row; Esc empties the
-    // field before it closes.
-    app.ask("commit zzz");
+    // field before it closes. What is looked for is chosen by the pointer
+    // held over it, and typed over.
+    app.ask("commit alpha");
+    reads(&mut app, "picker-find field ", " | alpha");
+    until(|| !app.settling());
+    app.drag_and_type("picker-find field", 24, "zzz");
+    reads(&mut app, "picker-find field ", " | zzz");
     see(&mut app, "\npicker-note ");
     assert_eq!(card(&mut app), [whole[0], whole[1], whole[2], 2 * (40 + 6 + 34 + 6 + 40)], "{whole:?}");
     send_key(&mut app, ESCAPE, 0);

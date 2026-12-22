@@ -2091,6 +2091,21 @@ impl App {
             copied(self)
         })
     }
+    /// Chooses all that a field holds by holding the pointer from right of
+    /// it, `from` pixels before the field's end, to its start, and types over
+    /// it.
+    #[track_caller]
+    fn drag_and_type(&mut self, field: &str, from: i32, words: &str) {
+        let [x, y, width, height] = self.place_of(field);
+        let (from, y) = (x + width - from, y + height / 2);
+        self.at_once(&[
+            format!("mouse down 0 {from} {y}"),
+            format!("mouse drag 0 {} {y}", (from + x) / 2),
+            format!("mouse drag 0 {} {y}", x + 4),
+            format!("mouse up 0 {} {y}", x + 4),
+            format!("commit {words}"),
+        ]);
+    }
     /// The rectangle of what the scene names so.
     #[track_caller]
     fn place_of(&mut self, what: &str) -> [i32; 4] {

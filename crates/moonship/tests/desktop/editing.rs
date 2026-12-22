@@ -646,6 +646,30 @@ fn a_double_click_keeps_its_word_as_the_hand_moves_and_goes_on_by_words_in_every
     check_a_held_double_click(&mut app, "picker card ", Some(54));
 }
 
+/// What is looked for in a review, and what its files are narrowed to, is
+/// chosen by the pointer held over it: what is typed then takes its place.
+#[test]
+fn what_a_review_looks_for_and_shows_is_chosen_by_the_pointer() {
+    let host = Client::new();
+    let mut app = start(&host);
+    app.ask("resize 1400 860");
+    app.ask("review-changes");
+    see(&mut app, "change-line 2 ");
+    app.ask("command 8");
+    for field in ["change search", "change filter"] {
+        let says = |app: &mut App, words: &str| app.scene().lines().any(|line| line.starts_with(field) && line.split(" | ").next().is_some_and(|line| line.ends_with(words)));
+        app.click(field);
+        app.ask("commit alpha beta");
+        until(|| says(&mut app, " alpha beta"));
+        app.drag_and_type(field, 90, "gamma");
+        until(|| says(&mut app, " gamma"));
+        // A press alone puts the caret where it falls.
+        let [x, y, _, height] = app.place_of(field);
+        app.at_once(&[format!("mouse down 0 {} {}", x + 4, y + height / 2), format!("mouse up 0 {} {}", x + 4, y + height / 2), "commit to ".into()]);
+        until(|| says(&mut app, " to gamma"));
+    }
+}
+
 #[test]
 fn a_name_is_clicked_and_dragged_in() {
     let host = Client::new();

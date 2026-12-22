@@ -2209,11 +2209,10 @@ impl AgentPicker {
                 _ => Outcome::Stay,
             },
             MouseKind::Down if mouse.button == 0 => {
-                let shift = mouse.modifiers & modifiers::SHIFT != 0;
                 self.door = None;
                 match part {
                     Some(Part::Find) => {
-                        self.find.locate_in(Style::Cell, mouse.x, layout.field, scale, shift, mouse.clicks);
+                        self.find.pointer_in(Style::Cell, mouse, layout.field, scale);
                         Outcome::Stay
                     }
                     Some(Part::Edit) => Outcome::Arguments,
@@ -2241,6 +2240,10 @@ impl AgentPicker {
                     Some(Part::Open) => self.open_at(),
                     Some(Part::Thinking) | None => Outcome::Stay,
                 }
+            }
+            MouseKind::Dragged | MouseKind::Up => {
+                self.find.pointer_in(Style::Cell, mouse, layout.field, scale);
+                Outcome::Stay
             }
             _ => Outcome::Stay,
         }

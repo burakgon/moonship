@@ -655,13 +655,11 @@ impl Until {
                     MouseKind::Down if !laid.card.contains(mouse.x, mouse.y) => return UntilOutcome::Close,
                     MouseKind::Down if hover == Some(0) => return UntilOutcome::Close,
                     MouseKind::Down if hover == Some(1) => return snooze(self),
-                    MouseKind::Down | MouseKind::Dragged if laid.field.contains(mouse.x, mouse.y) || self.field.dragging => {
+                    MouseKind::Down if !laid.field.contains(mouse.x, mouse.y) => {}
+                    _ => {
                         let text = Rect { x: laid.field.x + (10. * scale).round() as i32, width: laid.field.width - (20. * scale).round() as i32, ..laid.field };
-                        self.field.dragging = mouse.kind == MouseKind::Down || self.field.dragging;
-                        self.field.locate_in(Style::Entry, mouse.x, text, scale, mouse.kind == MouseKind::Dragged || mouse.modifiers & desktop::window::modifiers::SHIFT != 0, mouse.clicks);
+                        self.field.pointer_in(Style::Entry, mouse, text, scale);
                     }
-                    MouseKind::Up => self.field.dragging = false,
-                    _ => {}
                 }
             }
             _ => return UntilOutcome::Stay,

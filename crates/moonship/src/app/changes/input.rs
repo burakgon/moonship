@@ -1,6 +1,6 @@
 //! What a press or a key does on the page.
-use super::{Action, Changes, Outcome, gaps::Who, page::Piece, scene::LINE};
-use crate::app::{menus::Command, renderer::Mark, shortcuts, sidebar::Rect, theme::Theme};
+use super::{Action, Changes, Outcome, gaps::Who, page::Piece, scene::{LINE, Scene}};
+use crate::app::{glyphs::Style, look, menus::Command, renderer::Mark, shortcuts, sidebar::Rect, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use std::borrow::Cow;
 
@@ -550,10 +550,6 @@ impl Changes {
                         action = Some(Action::Find);
                     } else {
                         self.find.typing = true;
-                        if let Some(field) = scene.rect_of(Action::Find) {
-                            let text = Rect { x: field.x + g.px(30.), width: field.width - g.px(36.), ..field };
-                            self.find.field.locate_in(crate::app::glyphs::Style::Quiet, mouse.x, text, g.scale, held, mouse.clicks);
-                        }
                     }
                 }
                 if hit == Some(Action::Filter) {
@@ -561,8 +557,10 @@ impl Changes {
                     self.find.typing = false;
                 }
                 (self.dragging, self.pressed) = (false, hit);
+                self.point_in_text(mouse, &scene, g.scale);
             }
             MouseKind::Dragged if mouse.button == 0 => {
+                self.point_in_text(mouse, &scene, g.scale);
                 if let (Some(Action::Line(first)), Some(Action::Line(to) | Action::Add(to))) = (self.pressed, hit)
                     && first.file == to.file
                     && (first != to || self.dragging)
@@ -577,6 +575,7 @@ impl Changes {
                 }
             }
             MouseKind::Up if mouse.button == 0 => {
+                self.point_in_text(mouse, &scene, g.scale);
                 let same = self.pressed.take() == hit;
                 if same && !std::mem::take(&mut self.dragging) {
                     action = match hit {
@@ -601,6 +600,19 @@ impl Changes {
         self.fit(&g);
         view.request_frame();
         outcome
+    }
+
+    /// Hands the pointer to what is looked for or filtered by, where it was
+    /// pressed in its field.
+    fn point_in_text(&mut self, mouse: &window::Mouse, scene: &Scene, scale: f64) {
+        let Some(action @ (Action::Find | Action::Filter)) = self.pressed else { return };
+        let Some(field) = scene.rect_of(action) else { return };
+        if action == Action::Filter {
+            self.filter.pointer_in(Style::Quiet, mouse, look::search_words(field, scale), scale);
+        } else if self.find.typing {
+            let words = self.find_words(field, scale);
+            self.find.field.pointer_in(Style::Quiet, mouse, words, scale);
+        }
     }
 
     /// A press beside a note ends it, and what is written is kept: false

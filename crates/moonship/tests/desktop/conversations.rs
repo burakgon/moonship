@@ -290,6 +290,9 @@ fn a_second_device_answering_in_the_same_chat_never_silently_reuses_the_draft() 
     app.click("chat 2.find");
     app.ask("commit tablet");
     see(&mut app, "chat 2.matches.2");
+    // Chosen by the pointer, what is looked for is typed over.
+    app.drag_and_type("chat 2.matches.2", 8, "review the");
+    see(&mut app, "chat 2.matches.1");
     maybe_save_frame(&mut app, &c.0, "conversation-stale");
     app.click("chat 2.close-search");
     let history = c.ok(&["history", "--json", &first]);

@@ -42,9 +42,8 @@ impl Chats {
             | Event::Command(_) => None,
             Event::Focus(false) | Event::Left | Event::Resized { .. } => {
                 for t in &mut host.threads {
-                    t.pressed = None;
                     t.hover = None;
-                    t.editor.field.dragging = false;
+                    t.let_go();
                 }
                 return None;
             }
@@ -62,8 +61,7 @@ impl Chats {
                     if t.hover.take().is_some() {
                         view.request_frame();
                     }
-                    t.pressed = None;
-                    t.editor.field.dragging = false;
+                    t.let_go();
                 }
             }
             return None;
@@ -87,10 +85,9 @@ impl Chats {
                     focus = Some(shown.id);
                 }
                 if let (Some(rect), Some(search)) = (g.query, &mut t.search)
-                    && rect.contains(m.x, m.y)
-                    && m.kind == MouseKind::Down
+                    && (search.dragging || rect.contains(m.x, m.y) && m.kind == MouseKind::Down)
                 {
-                    search.locate_in(scene::FIND, m.x, rect, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                    search.pointer_in(scene::FIND, m, rect, scale);
                 } else if t.send.is_none()
                     && t.confirm.is_none()
                     && let Some(rect) = g.field
@@ -241,6 +238,15 @@ impl Chats {
 }
 
 impl Thread {
+    /// What was pressed is let go of where the pointer left, and nothing
+    /// goes on being chosen.
+    fn let_go(&mut self) {
+        self.pressed = None;
+        self.editor.field.dragging = false;
+        if let Some(search) = &mut self.search {
+            search.dragging = false;
+        }
+    }
     fn insert(&mut self, s: &str) {
         if !self.editor.insert(s) {
             self.warning = Some("Message exceeds 16 KiB");

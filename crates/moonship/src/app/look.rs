@@ -750,6 +750,12 @@ pub fn search(p: &mut Paint<'_, '_>, r: Rect, hint: &str, typed: bool, key: &str
     text
 }
 
+/// Where what is typed stands in the search field at `r`.
+pub fn search_words(r: Rect, scale_: f64) -> Rect {
+    let px = |n: f64| (n * scale_).round() as i32;
+    Rect { x: r.x + px(30.), width: r.width - px(6.) - px(30.), ..r }
+}
+
 /// How large a key's cap is: in a row of a page, or inside a menu, a
 /// tooltip or a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

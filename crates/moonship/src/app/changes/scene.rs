@@ -601,6 +601,15 @@ impl Changes {
         caret
     }
 
+    /// Where what is looked for stands in its field: before how many there
+    /// are.
+    pub(super) fn find_words(&self, field: Rect, scale: f64) -> Rect {
+        let text = look::search_words(field, scale);
+        let status = self.find.status();
+        let taken = if status.is_empty() { 0 } else { (Style::Message.wide(&status) * scale).ceil() as i32 + 1 + (8. * scale).round() as i32 };
+        Rect { width: text.width - taken, ..text }
+    }
+
     fn search(&self, c: &mut Canvas<'_>, field: Rect, keys: bool) -> Option<Rect> {
         let chrome = c.theme.chrome;
         let typing = keys && self.find.typing;
@@ -608,10 +617,9 @@ impl Changes {
         let typed = self.find.open && (!self.find.field.value.is_empty() || !self.find.field.composing.is_empty());
         let text = look::search(&mut c.p, field, "Find in all files", typed, "", state, c.theme);
         let status = self.find.status();
-        let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
-        let mut room = text;
+        let room = self.find_words(field, c.p.scale);
+        let width = text.width - room.width - c.px(8.);
         if width > 0 {
-            room.width -= width + c.px(8.);
             c.p.text(Rect { x: end(text) - width, width, ..text }, &status, Style::Message, Align::Start, chrome.tertiary);
         }
         let caret = if typed || typing { self.find.field.paint_in(Style::Quiet, &mut c.p, c.theme, room, typing, "") } else { None };
