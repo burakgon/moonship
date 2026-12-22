@@ -888,7 +888,11 @@ impl IssuesPage {
             match answer {
                 Answer::Did(root, n, sent, result) => self.did(waker, root, n, &sent, result),
                 Answer::Made(id, _, _, result) => {
-                    self.made(id, number_made(&result).err().as_deref());
+                    if self.made(id, &result).is_some()
+                        && let Some(waker) = waker
+                    {
+                        self.ask(waker);
+                    }
                 }
                 _ => {}
             }
@@ -945,17 +949,28 @@ impl IssuesPage {
         }
     }
 
-    /// The answer to a new issue: its form goes once it is made, and has
-    /// its words still where it was refused. Whether it was the one open.
-    fn made(&mut self, id: u64, refused: Option<&str>) -> bool {
+    /// What came of a new issue, of this page or one before it: its form
+    /// goes once it is made, and has its words still where it was refused.
+    /// The number it got, and whether its form was the one open.
+    fn made(&mut self, id: u64, result: &Result<String, String>) -> Option<(u64, bool)> {
         let open = self.new.as_ref().is_some_and(|form| form.id == id);
-        if refused.is_none() {
-            self.new = self.new.take().filter(|form| form.id != id);
-            self.kept.retain(|form| form.id != id);
-        } else if let Some(form) = self.new.iter_mut().chain(&mut self.kept).find(|form| form.id == id) {
-            (form.sending, form.refused) = (false, refused.map(str::to_owned));
+        let why = match number_made(result) {
+            Ok(number) => {
+                self.new.take_if(|form| form.id == id);
+                self.kept.retain(|form| form.id != id);
+                self.say(format!("Issue #{number} was made."), Tone::Good);
+                return Some((number, open));
+            }
+            Err(why) => why,
+        };
+        if let Some(form) = self.new.iter_mut().chain(&mut self.kept).find(|form| form.id == id) {
+            (form.sending, form.refused) = (false, Some(why.clone()));
+            // The form that is open says it itself.
+            if !open {
+                self.say(format!("{why} {KEPT}"), Tone::Bad);
+            }
         }
-        open
+        None
     }
 
     /// Whether something is written on the page that is not sent: a comment,
@@ -1447,26 +1462,17 @@ impl IssuesPage {
                 Answer::Made(id, draft, root, result) => {
                     // Taken in also where the form was left while it went;
                     // a form opened since is another's, and stays as it is.
-                    match number_made(&result) {
-                        Ok(number) => {
-                            if let Some(draft) = draft {
-                                self.drop_draft(&waker, draft);
-                            }
-                            self.made(id, None);
-                            // The issue made is read, in its own project;
-                            // an edit of another issue stays that one's.
-                            self.project = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
-                            self.state = "open";
-                            self.chosen = Some(number);
-                            self.say(format!("Issue #{number} was made."), Tone::Good);
-                            self.read(&waker, number);
-                            self.ask(&waker);
+                    if let Some((number, _)) = self.made(id, &result) {
+                        if let Some(draft) = draft {
+                            self.drop_draft(&waker, draft);
                         }
-                        Err(why) => {
-                            if !self.made(id, Some(&why)) {
-                                self.say(format!("{why} {KEPT}"), Tone::Bad);
-                            }
-                        }
+                        // The issue made is read, in its own project; an
+                        // edit of another issue stays that one's.
+                        self.project = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
+                        self.state = "open";
+                        self.chosen = Some(number);
+                        self.read(&waker, number);
+                        self.ask(&waker);
                     }
                 }
                 Answer::Fetched(url, path) => {
@@ -3699,6 +3705,9 @@ mod tests {
             let [comment, made]: [Result<String, String>; 2] = answers.try_into().unwrap();
             tell.send(Answer::Did("/p/orbit".into(), 41, vec!["comment".into(), "Seen on an iPad too".into()], comment)).unwrap();
             tell.send(Answer::Made(id, None, "/p/orbit".into(), made)).unwrap();
+            // One without that project: the form is not on it, and its
+            // answer is not lost with it.
+            drop(IssuesPage::new(Connection::new(None, false), "This Mac".into(), vec![Project { root: "/p/harbor".into(), name: "harbor".into() }], Vec::new(), None));
             let mut page = self::page();
             page.turn_to(0, 41);
             assert_eq!(page.doing(), None);
