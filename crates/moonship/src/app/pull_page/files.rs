@@ -593,9 +593,21 @@ impl PullPage {
                 field.editor.field.dragging = false;
             }
         }
-        let files = self.files.as_mut()?;
+        let seen = self.files.as_mut()?.page.input(view, event, body, scale, theme);
+        Some(self.seen(view, seen))
+    }
+
+    /// What a right press on the diff offered, chosen by its place there.
+    pub(super) fn take_pressed(&mut self, view: View, at: &str) -> Outcome {
+        let (Some(files), Ok(at)) = (self.files.as_mut().filter(|_| self.tab == Tab::Files), at.parse()) else { return Outcome::Stay };
+        let seen = files.page.take_offer(view, Offer::Pressed(at));
+        self.seen(view, seen)
+    }
+
+    /// Does what the diff asked, or has the window do it.
+    fn seen(&mut self, view: View, seen: Seen) -> Outcome {
         let mut outcome = Outcome::Stay;
-        match files.page.input(view, event, body, scale, theme) {
+        match seen {
             Seen::Viewed { path, viewed } => {
                 if let Some(n) = self.more.as_ref().and_then(|m| m.files.iter().position(|f| f.path == path)) {
                     if let Some(file) = self.more.as_mut().and_then(|m| m.files.get_mut(n)) {
@@ -609,6 +621,7 @@ impl PullPage {
             Seen::Ask(text, false) => outcome = Outcome::Tell(text),
             Seen::Ask(_, true) => outcome = Outcome::Notes(crate::app::line_notes::head::Press::Send),
             Seen::Notes(press) => outcome = Outcome::Notes(press),
+            Seen::Offers(name, offers) => outcome = Outcome::Offers(name, offers),
             _ => {}
         }
         // What the field asked to send goes now.
@@ -620,7 +633,7 @@ impl PullPage {
             self.act_sending(view, Spot::LineComment, words, Sent::Line(line.text));
         }
         view.request_frame();
-        Some(outcome)
+        outcome
     }
 
     /// What became of a comment on a line: sent, its field goes; refused,

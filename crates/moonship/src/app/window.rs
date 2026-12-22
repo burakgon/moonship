@@ -1813,6 +1813,8 @@ impl Viewer {
                 }
             }
             Outcome::Menu(under) => self.review_menu(view, under),
+            Outcome::Offers(name, offers) => self.pressed_menu(view, &name, offers, menu::Offer::Review),
+            Outcome::About(path, gone) => self.change_menu(view, path, gone),
             Outcome::Sources(under) => self.sources_menu(view, under),
             Outcome::Discard(files) => self.discard_changes(view, files),
             Outcome::Stage(staging) => self.stage_change(view, staging),

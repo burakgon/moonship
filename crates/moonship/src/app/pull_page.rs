@@ -159,6 +159,8 @@ pub enum Outcome {
     Menu(Rect, Vec<Option<(String, bool, String)>>),
     /// A press of the Files tab's notes: they go to the workspace's agent.
     Notes(crate::app::line_notes::head::Press),
+    /// What a right press on its diff offers, of the file with this name.
+    Offers(String, Vec<crate::app::changes::Offered>),
 }
 
 enum Log {
@@ -1613,6 +1615,8 @@ impl PullPage {
                             self.show_outside(view);
                         }
                     }
+                } else if let Some(at) = word.strip_prefix("pressed:") {
+                    return self.take_pressed(view, at);
                 } else if let Some(way) = word.strip_prefix("view:") {
                     self.take_view(view, way);
                 }

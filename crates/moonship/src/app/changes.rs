@@ -10,6 +10,7 @@ pub mod gaps;
 pub mod halves;
 mod input;
 mod list;
+mod menu;
 mod notes;
 mod page;
 mod pictures;
@@ -186,6 +187,12 @@ pub enum Outcome {
     File(String, usize),
     /// What else there is to do, under its button.
     Menu(Rect),
+    /// What a right press offers, of the file with this name, where the
+    /// pointer is.
+    Offers(String, Vec<Offered>),
+    /// The same of a file that is not committed, by its path and whether it
+    /// is gone: the menu the panel has for it.
+    About(String, bool),
     /// The sources there are to see a diff of, under the chip that names
     /// the one in view.
     Sources(Rect),
@@ -259,10 +266,13 @@ pub enum Offer {
     AskAgent,
     NextConflict,
     PreviousConflict,
+    /// Of a right press's menu, by its place there (`menu`).
+    Pressed(usize),
 }
 
 /// A line of the menu: what it says, what it does, whether it is ticked,
 /// and its key.
+#[derive(Debug, PartialEq)]
 pub struct Offered {
     pub title: String,
     pub offer: Offer,
@@ -412,6 +422,8 @@ pub struct Changes {
     room: Option<(Rect, f64)>,
     hovering: Option<Action>,
     pressed: Option<Action>,
+    /// What the menu of the last right press does.
+    picks: Vec<menu::Pick>,
     notice: Option<(&'static str, Instant)>,
     /// A file in conflict is seen by one side, with what that is called.
     side: Option<(bool, String)>,
@@ -488,6 +500,7 @@ impl Changes {
             room: None,
             hovering: None,
             pressed: None,
+            picks: Vec::new(),
             notice: None,
             side: None,
             plain: false,
@@ -1163,6 +1176,7 @@ impl Changes {
 
     pub fn take_offer(&mut self, view: View, offer: Offer) -> Outcome {
         match offer {
+            Offer::Pressed(at) => return self.take_pick(view, at),
             Offer::AskAgent => return self.merge.as_ref().map_or(Outcome::Stay, |merge| Outcome::Ask(merge.asked(), false)),
             Offer::NextConflict | Offer::PreviousConflict => {
                 if let Some(merge) = &mut self.merge {
@@ -1206,9 +1220,37 @@ impl Changes {
 
     /// The line of the file the person is at, as it is on disk.
     fn line_in_file(&self, at: usize) -> usize {
+        self.line_from(at, if at == self.at { self.selected } else { None }.unwrap_or_else(|| self.top_line_of(at)))
+    }
+
+    /// Where line `line` of a diff is in the file on disk: where the next
+    /// line is that is still there, or, with none after it, the last.
+    fn line_from(&self, at: usize, line: usize) -> usize {
         let Some(diff) = self.sections.get(at).and_then(Section::diff) else { return 1 };
-        let from = if at == self.at { self.selected } else { None }.unwrap_or_else(|| self.top_line_of(at));
-        diff.lines.iter().skip(from).find_map(|line| line.new).unwrap_or(1).max(1) as usize
+        let (before, from) = diff.lines.split_at(line.min(diff.lines.len()));
+        from.iter().chain(before.iter().rev()).find_map(|line| line.new).unwrap_or(1).max(1) as usize
+    }
+
+    /// Whether a pull request's file is ticked as viewed, where it can be.
+    fn viewed(&self, at: usize) -> Option<bool> {
+        let (path, viewed) = (&self.sections.get(at)?.file.path, self.given.as_ref()?.viewed.as_ref()?);
+        Some(viewed.files.contains(path) && !viewed.changed_since.contains(path))
+    }
+
+    /// What "Stage Change" on the head of one, or "Stage File", takes into
+    /// the index or out of it.
+    fn staging(&self, action: Action) -> Option<Staging> {
+        let (at, line) = match action {
+            Action::StageHunk(spot) => (spot.file as usize, Some(spot.line as usize)),
+            Action::StageFile(at) => (at, None),
+            _ => return None,
+        };
+        let (out, change) = match line {
+            Some(line) => (self.stages_hunk(at, line)?, Some(self.hunk(at, line)?)),
+            None => (self.stages_file(at)?, None),
+        };
+        let loose = change.is_some() && self.shape() & review::HIDE_SPACE != 0;
+        Some(Staging { workspace: self.home.workspace.clone(), path: self.sections.get(at)?.file.path.clone(), change, out, loose })
     }
 
     fn activate(&mut self, view: View, action: Action) -> Outcome {
@@ -1253,22 +1295,15 @@ impl Changes {
                     return Outcome::File(section.file.path.clone(), self.line_in_file(at));
                 }
             }
-            StageFile(at) => {
-                if let (Some(section), Some(out)) = (self.sections.get(at), self.stages_file(at)) {
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), change: None, out, loose: false });
-                }
-            }
-            StageHunk(spot) => {
-                let at = spot.file as usize;
-                if let (Some(section), Some(out), Some(change)) = (self.sections.get(at), self.stages_hunk(at, spot.line as usize), self.hunk(at, spot.line as usize)) {
-                    let loose = self.shape() & review::HIDE_SPACE != 0;
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), change: Some(change), out, loose });
+            StageFile(_) | StageHunk(_) => {
+                if let Some(staging) = self.staging(action) {
+                    return Outcome::Stage(staging);
                 }
             }
             Viewed(at) => {
+                let viewed = self.viewed(at).unwrap_or(false);
                 let Some(section) = self.sections.get_mut(at) else { return Outcome::Stay };
                 let path = section.file.path.clone();
-                let viewed = self.given.as_ref().and_then(|given| given.viewed.as_ref()).is_some_and(|viewed| viewed.files.contains(&path) && !viewed.changed_since.contains(&path));
                 section.open = viewed;
                 if let Some(given) = &mut self.given {
                     let seen = given.viewed.get_or_insert_default();

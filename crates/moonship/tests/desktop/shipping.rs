@@ -1006,6 +1006,91 @@ fn each_change_of_a_file_is_staged_and_taken_out_again_by_itself() {
     assert!(!ship.app.scene().contains("\nship trouble "), "{}", ship.app.scene());
 }
 
+/// A right press on a line of a diff offers what can be done with the lines
+/// chosen, where it is one of them, else with itself, which it chooses; and
+/// what can be done with the change it is in, and with its file. One on a
+/// file's head, or on its row at the left, offers what the panel does.
+#[test]
+fn a_right_press_in_a_diff_offers_what_can_be_done_with_its_lines_and_its_files() {
+    let mut ship = Ship::with(|host, folder| {
+        let text: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(folder.join("README.md"), &text).unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Long"]);
+        std::fs::write(folder.join("README.md"), text.replace("line 5\n", "line five\n").replace("line 29\n", "line 29\nnew\nnewer\n")).unwrap();
+        std::fs::write(folder.join("src/draw.rs"), "one\n").unwrap();
+    });
+    ship.app.ask("resize 1736 1133");
+    ship.see("\nship-file 1 ");
+    ship.app.click("ship-file 0");
+    ship.see(" −two\n");
+    // The line with these words, by the name the scene has for it.
+    let named = |ship: &mut Ship, words: &str| {
+        let scene = ship.app.scene();
+        let line = scene.lines().find(|line| line.starts_with("change-line ") && line.trim_end_matches(" | chosen").ends_with(words)).unwrap_or_else(|| panic!("no {words}: {scene}"));
+        line.split(' ').take(2).collect::<Vec<_>>().join(" ")
+    };
+    let chosen = |ship: &mut Ship| -> Vec<String> {
+        let scene = ship.app.scene();
+        let lines = scene.lines().filter(|line| line.starts_with("change-line ")).filter_map(|line| line.strip_suffix(" | chosen"));
+        lines.map(|line| line.splitn(7, ' ').last().unwrap().to_owned()).collect()
+    };
+    let staged = |ship: &Ship| ship.git(&["diff", "--cached", "--unified=0"]).lines().filter(|line| line.starts_with("+n") || line.starts_with("+line")).map(str::to_owned).collect::<Vec<_>>();
+    let new = named(&mut ship, " +new");
+    let offers = |change: &'static str, file: &'static str| ["Copy", "Add Note…", "Ask an Agent", change, file, "Open File", "Copy Relative Path", "Copy Path"];
+    assert_eq!(ship.app.menu_of(&new), offers("Stage Change", "Stage File"));
+    assert_eq!(chosen(&mut ship), ["+new"]);
+    // The change it is in, and no other of its file.
+    ship.app.choose("Stage Change");
+    until(|| staged(&ship) == ["+new", "+newer"]);
+    until(|| ship.app.scene().contains("\nchange unstage-change "));
+    // Two lines are chosen: they stay so.
+    ship.app.click(&new);
+    let (from, to) = (ship.app.center_of(&new), named(&mut ship, " +newer"));
+    let to = ship.app.center_of(&to);
+    ship.app.at_once(&[format!("mouse down 0 {} {}", from.0, from.1), format!("mouse drag 0 {} {}", to.0, to.1), format!("mouse up 0 {} {}", to.0, to.1)]);
+    until(|| chosen(&mut ship) == ["+new", "+newer"]);
+    assert_eq!(ship.app.menu_of(&new), offers("Unstage Change", "Stage File"));
+    ship.app.choose("Copy");
+    assert_eq!(ship.app.ask("pasteboard").trim_end(), "ok new\\nnewer");
+    assert_eq!(chosen(&mut ship), ["+new", "+newer"]);
+    // One beside them is chosen in their place.
+    let five = named(&mut ship, " +line five");
+    ship.app.menu_of(&five);
+    assert_eq!(chosen(&mut ship), ["+line five"]);
+    ship.app.choose("Add Note…");
+    ship.see("\nchange body ");
+    ship.app.ask("commit Why a word?");
+    // It ends that note, as any press beside it does, and what was written
+    // is kept.
+    let last = named(&mut ship, " −two");
+    ship.app.menu_of(&last);
+    ship.see("\nchange-note 0 ");
+    ship.app.choose("Copy Relative Path");
+    assert_eq!(ship.app.ask("pasteboard").trim(), "ok src/draw.rs");
+    // A file's head and its row have the menu the panel has for it.
+    let panel = ship.app.menu_of("ship-file 1");
+    assert!(panel.contains(&"Discard Changes…".to_owned()), "{panel:?}");
+    for place in ["change head 1", "change file 1"] {
+        assert_eq!(ship.app.menu_of(place), panel, "{place}");
+    }
+    ship.app.choose("Stage");
+    until(|| ship.git(&["diff", "--cached", "--name-only"]).contains("src/draw.rs"));
+    let five = named(&mut ship, " +line five");
+    ship.app.menu_of(&five);
+    ship.app.choose("Open File");
+    ship.see("\nfile-tab README.md ");
+    // Of a commit nothing is staged.
+    ship.git(&["commit", "-qam", "Both"]);
+    ship.stir();
+    until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Both |")));
+    ship.app.click("ship-commit 0");
+    ship.see(" +line five\n");
+    let of_file = ["Open File", "Copy Relative Path", "Copy Path"];
+    assert_eq!(ship.app.menu_of("change head 0"), of_file);
+    let five = named(&mut ship, " +line five");
+    assert_eq!(ship.app.menu_of(&five), ["Copy", "Add Note…", "Ask an Agent", "Open File", "Copy Relative Path", "Copy Path"]);
+}
+
 /// "N unchanged lines" reads that file whole and no other: the page keeps
 /// its shape, and the next file still shows its changes alone.
 #[test]

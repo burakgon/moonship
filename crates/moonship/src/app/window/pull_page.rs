@@ -337,6 +337,10 @@ impl Viewer {
                 self.open_issue(view, String::new(), number);
             }
             Pulled::Notes(press) => self.pull_notes_press(view, &id, press),
+            Pulled::Offers(name, offers) => self.pressed_menu(view, &name, offers, |offer| match offer {
+                crate::app::changes::Offer::Pressed(at) => Offer::Pull(format!("pressed:{at}")),
+                offer => Offer::Review(offer),
+            }),
         }
     }
 

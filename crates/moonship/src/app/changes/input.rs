@@ -506,15 +506,38 @@ impl Changes {
                     return Outcome::Stay;
                 }
             }
-            MouseKind::Down if mouse.button == 0 => {
-                // A press beside a note ends it. What is written is kept.
-                let inside = matches!(hit, Some(Action::Body | Action::Save | Action::Cancel | Action::Delete));
-                if self.writing().is_some() && !inside {
-                    self.save_note();
-                    if self.writing().is_some() {
-                        view.request_frame();
-                        return Outcome::Stay;
+            // A right press on a line, or on a file's head or its row, has a
+            // menu of what can be done with it.
+            MouseKind::Down if mouse.second() => {
+                (self.dragging, self.pressed) = (false, None);
+                let (line, file) = match hit {
+                    // A line's own buttons are a part of it.
+                    Some(Action::Line(_) | Action::Add(_) | Action::StageHunk(_) | Action::Unfold(_)) => {
+                        let under = scene.hits.iter().rev().find_map(|&(action, rect)| match action {
+                            Action::Line(spot) if rect.contains(mouse.x, mouse.y) => Some(spot),
+                            _ => None,
+                        });
+                        (under, None)
                     }
+                    Some(Action::Fold(at) | Action::Open(at) | Action::StageFile(at) | Action::Viewed(at) | Action::Row(at) | Action::Whole(at)) => (None, Some(at)),
+                    _ => (None, None),
+                };
+                if (line, file) == (None, None) || !self.end_note(view) {
+                    return Outcome::Stay;
+                }
+                (self.find.typing, self.filtering) = (false, false);
+                self.dirty = true;
+                view.request_frame();
+                return match (line, file) {
+                    (Some(spot), _) => self.line_menu(spot),
+                    (_, Some(at)) => self.file_menu(at),
+                    _ => Outcome::Stay,
+                };
+            }
+            MouseKind::Down if mouse.button == 0 => {
+                let inside = matches!(hit, Some(Action::Body | Action::Save | Action::Cancel | Action::Delete));
+                if !inside && !self.end_note(view) {
+                    return Outcome::Stay;
                 }
                 if self.find.open && hit != Some(Action::Find) {
                     self.find.typing = false;
@@ -578,6 +601,19 @@ impl Changes {
         self.fit(&g);
         view.request_frame();
         outcome
+    }
+
+    /// A press beside a note ends it, and what is written is kept: false
+    /// where it cannot be, and the note stays open.
+    fn end_note(&mut self, view: View) -> bool {
+        if self.writing().is_some() {
+            self.save_note();
+            if self.writing().is_some() {
+                view.request_frame();
+                return false;
+            }
+        }
+        true
     }
 
     /// What the pointer rests on does, where it has no words.

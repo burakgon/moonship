@@ -826,6 +826,39 @@ fn words_written_on_after_a_comment_or_a_review_went_stay_without_it() {
     assert_eq!((sent.matches("Reads well.").count(), sent.matches("Two rows.").count(), sent.matches("Or three?").count()), (1, 2, 2), "{sent}");
 }
 
+/// A right press on a line of a pull request's diff offers a comment on it,
+/// and on a file's head the tick GitHub keeps of it.
+#[test]
+fn a_right_press_in_a_pull_requests_diff_offers_a_comment_and_the_files_tick() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), "diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n@@ -1 +1,3 @@\n-one\n+two\n+three\n+four\n").unwrap();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-files");
+    see(&mut app, "\nchange-line 3 ");
+    assert_eq!(app.menu_of("change-line 3"), ["Copy", "Comment…", "Ask an Agent", "Copy Relative Path"]);
+    app.choose("Copy");
+    assert_eq!(app.ask("pasteboard").trim(), "ok three");
+    app.menu_of("change-line 3");
+    app.choose("Comment…");
+    see(&mut app, "\npr-files field ");
+    app.ask("commit Why three?");
+    see(&mut app, " text Why three?\n");
+    until(|| app.scene().lines().any(|line| line.starts_with("pr-files note ") && line.ends_with(" Line 2")));
+    // GitHub tells that it was viewed.
+    let more = std::fs::read_to_string(host.0.join("more")).unwrap();
+    let told = more.replace(r#""files":{"nodes":[]}"#, r#""files":{"nodes":[{"path":"draw.rs","additions":3,"deletions":1,"viewerViewedState":"VIEWED"}]}"#);
+    assert_ne!(more, told);
+    std::fs::write(host.0.join("more"), told).unwrap();
+    app.click("pr more");
+    app.choose("Refresh");
+    let ticked = |app: &mut App| app.scene().lines().any(|line| line.starts_with("change viewed 0 ") && line.ends_with(" ticked"));
+    until(|| ticked(&mut app));
+    assert_eq!(app.menu_of("change head 0"), ["Viewed", "Copy Relative Path"]);
+    app.choose("Viewed");
+    until(|| !ticked(&mut app));
+    until(|| writes(&host).contains("unmarkFileAsViewed"));
+}
+
 /// The buttons under a line's comment act on a press of their own: one that
 /// began on the diff, as a choice of lines does, and ends over them puts no
 /// words away and sends none. Nor is a comment put away while it is on its

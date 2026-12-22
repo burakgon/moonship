@@ -333,6 +333,37 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// What a diff offers: its ways ticked where they are on, with their
+    /// keys; the notes under a heading of their own.
+    fn offered(&mut self, offers: Vec<changes::Offered>, take: impl Fn(changes::Offer) -> Offer) {
+        for offered in offers {
+            if offered.rule {
+                self.rule();
+            }
+            if let Some(heading) = offered.heading {
+                self.heading(heading);
+            }
+            let offer = take(offered.offer);
+            match offered.ticked {
+                Some(on) => self.choose(offered.title, on, offer),
+                None => self.add(offered.title, offer),
+            }
+            match (offered.offer, offered.key) {
+                (changes::Offer::Find, _) => self.keys_of(Command::Find),
+                (changes::Offer::DeleteNotes, _) => self.danger(),
+                // GTK names no key that nothing is held with.
+                (_, Some(("\r", 0))) if cfg!(target_os = "linux") => self.key("Enter"),
+                (_, Some((key, held))) => self.key(&crate::app::popup::key_text(key, held)),
+                _ => {}
+            }
+            // Only the ways between conflicts are ever off, once none is left.
+            if offered.off {
+                self.off();
+                self.line("Every conflict is resolved");
+            }
+        }
+    }
+
     /// One of several with a dim line under its title: what it runs.
     pub(super) fn choose_with(&mut self, title: &str, detail: &str, holds: bool, offer: Offer) {
         self.choose(format!("{title}{}{detail}", desktop::window::MENU_DETAIL), holds, offer);
@@ -564,34 +595,18 @@ impl Viewer {
     pub(super) fn review_menu(&mut self, view: View, under: Rect) {
         let Some(changes) = &self.changes else { return };
         let mut menu = Menu::new();
-        // The page's ways, ticked where they are on, with their keys; the
-        // notes under a heading of their own.
-        for offered in changes.offers() {
-            if offered.rule {
-                menu.rule();
-            }
-            if let Some(heading) = offered.heading {
-                menu.heading(heading);
-            }
-            let offer = Offer::Review(offered.offer);
-            match offered.ticked {
-                Some(on) => menu.choose(offered.title, on, offer),
-                None => menu.add(offered.title, offer),
-            }
-            match (offered.offer, offered.key) {
-                (changes::Offer::Find, _) => menu.keys_of(Command::Find),
-                (changes::Offer::DeleteNotes, _) => menu.danger(),
-                (_, Some((key, held))) => menu.key(&crate::app::popup::key_text(key, held)),
-                _ => {}
-            }
-            // Only the ways between conflicts are ever off, once none is left.
-            if offered.off {
-                menu.off();
-                menu.line("Every conflict is resolved");
-            }
-        }
+        menu.offered(changes.offers(), Offer::Review);
         menu.end();
         self.offer_at(view, menu, Some(under));
+    }
+
+    /// What a right press in a diff offers, of the lines chosen or of the
+    /// file with this name: a review's, or a pull request's.
+    pub(super) fn pressed_menu(&mut self, view: View, name: &str, offers: Vec<changes::Offered>, take: impl Fn(changes::Offer) -> Offer) {
+        let mut menu = Menu::new();
+        menu.caption(name);
+        menu.offered(offers, take);
+        self.offer(view, menu);
     }
 
     /// What a right click on a changed file offers.
