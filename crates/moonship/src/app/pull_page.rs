@@ -177,6 +177,8 @@ enum Sent {
     Line(String),
     /// A review, with the words of its card.
     Review(String),
+    /// One's own comment changed, with its new words.
+    Change(String),
     Other,
 }
 
@@ -784,6 +786,14 @@ impl PullPage {
                                         }
                                     } else if let Some(review) = &mut self.review {
                                         review.sending = false;
+                                    }
+                                }
+                                Sent::Change(text) => {
+                                    if self.changing.as_ref().is_some_and(|(_, editor)| editor.field.value == text) {
+                                        self.changing = None;
+                                        if self.focus == Some(Spot::EditField) {
+                                            self.focus = None;
+                                        }
                                     }
                                 }
                                 Sent::Other => {}

@@ -764,10 +764,11 @@ impl PullPage {
             Spot::CommentMenu(n) => Outcome::Menu(under(spot), self.comment_menu(n)),
             Spot::EditSave => {
                 if let Some((id, editor)) = &self.changing {
-                    let text = editor.field.value.trim_end().to_owned();
+                    let typed = editor.field.value.clone();
+                    let text = typed.trim_end().to_owned();
                     if !text.trim().is_empty() {
                         let id = id.clone();
-                        self.act(view, Spot::EditSave, vec!["edit-comment".into(), id, text]);
+                        self.act_sending(view, Spot::EditSave, vec!["edit-comment".into(), id, text], Sent::Change(typed));
                     }
                 }
                 Outcome::Stay

@@ -463,6 +463,75 @@ fn a_review_taken_went_once_and_its_card_is_put_away() {
     assert!(sent.matches("addPullRequestReview").count() == 1 && sent.contains("Reads well."), "{sent}");
 }
 
+/// The page of #128 on its Conversation tab, with these comments under its
+/// thread, each by its id, who wrote it and what it says: the stand-in lets
+/// alex change and delete theirs, and answers a second late while `slow` is
+/// there.
+fn talked_about(host: &Client, comments: &[(&str, &str, &str)]) -> App {
+    let telling = GH.replace("    *) cat \"$HOME/reply\"", "    *viewerDidAuthor*) cat \"$HOME/more\" ;;\n    *) cat \"$HOME/reply\"");
+    assert_ne!(telling, GH);
+    install_in(host, "gh", &telling);
+    at_github(host);
+    comments_are(host, comments);
+    let folder = host.0.join("Orbit");
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, " View #128\n");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    app.click("pr tab-conversation");
+    app
+}
+
+/// GitHub's stand-in has these comments on #128 from here on.
+fn comments_are(host: &Client, comments: &[(&str, &str, &str)]) {
+    let before = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let (start, rest) = before.split_once(r#""comments":{"nodes":["#).filter(|(start, _)| start.contains("reviewThreads")).map(|(start, rest)| (start.to_owned(), rest.to_owned())).unwrap();
+    // The first is the thread's own.
+    let (thread, rest) = rest.split_once(r#""comments":{"nodes":["#).unwrap();
+    let (_, end) = rest.split_once(r#"]},"reviews""#).unwrap();
+    let said = |(n, (id, who, body)): (usize, &(&str, &str, &str))| format!(r#"{{"id":"{id}","author":{{"__typename":"User","login":"{who}"}},"authorAssociation":"MEMBER","body":"{body}","createdAt":"2026-12-19T09:4{n}:00Z","url":"https://github.com/team/Orbit/pull/128#{id}"}}"#);
+    let list: Vec<String> = comments.iter().enumerate().map(said).collect();
+    let list = list.join(",");
+    std::fs::write(host.0.join("page"), format!(r#"{start}"comments":{{"nodes":[{thread}"comments":{{"nodes":[{list}]}},"reviews"{end}"#)).unwrap();
+    let own = |(id, who, _): &(&str, &str, &str)| format!(r#"{{"id":"{id}","viewerDidAuthor":{own},"viewerCanUpdate":{own},"viewerCanDelete":{own},"reactionGroups":[]}}"#, own = *who == "alex");
+    let own: Vec<String> = comments.iter().map(own).collect();
+    let none = r#"{"nodes":[]}"#;
+    let more = format!(
+        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"labels":{none},"pullRequest":{{"id":"PR_1","labels":{none},"reactionGroups":[],"comments":{{"nodes":[{}]}},"reviewThreads":{none},"reviews":{none},"commits":{none},"files":{none},"timelineItems":{none}}}}}}}}}"#,
+        own.join(",")
+    );
+    std::fs::write(host.0.join("more"), more).unwrap();
+}
+
+/// One's own comment changed: once GitHub has its new words the field goes,
+/// and the comment stands there with them.
+#[test]
+fn the_field_of_a_comment_being_changed_goes_once_its_new_words_are_saved() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[("IC_7", "alex", "Seen on an iPad.")]);
+    see(&mut app, "\npr comment-menu-0 ");
+    app.click("pr comment-menu-0");
+    app.ask("context-choose Edit");
+    see(&mut app, " focus text Seen on an iPad.\n");
+    app.ask("select-all");
+    app.ask("paste Seen on an iPhone too.");
+    see(&mut app, " focus text Seen on an iPhone too.\n");
+    comments_are(&host, &[("IC_7", "alex", "Seen on an iPhone too.")]);
+    app.ask(COMMAND_RETURN);
+    until(|| writes(&host).contains("Seen on an iPhone too."));
+    until(|| !app.scene().contains("\npr edit-comment "));
+    see(&mut app, " alex: Seen on an iPhone too.\n");
+    // ⌘Return once more saves nothing more.
+    app.ask(COMMAND_RETURN);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(writes(&host).matches("Seen on an iPhone too.").count(), 1);
+}
+
 /// A workspace renamed from its row with a page beside the Sidebar: what is
 /// typed is its name, no task and no search, and Return starts nothing.
 #[test]
