@@ -1892,15 +1892,19 @@ fn answer(app: &mut App, words: &str, title: &str) {
         asked = app.scene().lines().find(|l| l.starts_with("talk-ask ") && l.contains(title) && l.ends_with("guarded false")).unwrap_or_default().to_owned();
         !asked.is_empty()
     });
-    // A yes to an approval counts only once what it allows was drawn to its
-    // end, and a card that came unguarded stands in the scene a frame before
-    // it is drawn.
     let mut parts = asked.split(' ');
     let (id, of) = (parts.nth(1).unwrap_or_default().to_owned(), parts.nth(4).unwrap_or_default());
     if of == "allow" {
-        until(|| app.scene().lines().any(|l| l.starts_with(&format!("talk-code {id} ")) && l.contains(" seen true ")));
+        takes_a_yes(app, &id);
     }
     press(app, 0x24, COMMAND, ["\r"; 3]);
+}
+
+/// Waits until a yes to the approval `id` counts: only once what it allows
+/// was drawn to its end, and a card that came unguarded stands in the scene a
+/// frame before it is drawn.
+fn takes_a_yes(app: &mut App, id: &str) {
+    until(|| app.scene().lines().any(|l| l.starts_with(&format!("talk-code {id} ")) && l.contains(" seen true ")));
 }
 
 /// Antigravity typed in a shell: its conversation is a chat from its first
@@ -2280,6 +2284,7 @@ fn a_yes_leaves_what_is_written_and_a_no_takes_it_along() {
         see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
         app.ask("commit Use the smaller one");
         if choice == "allow" {
+            takes_a_yes(&mut app, "i3");
             press(&mut app, key, COMMAND, ["\r"; 3]);
         } else {
             app.click("talk-card choice-deny");
