@@ -141,8 +141,8 @@ internal fun ListQuestions(fleet: Fleet) {
     val workspace = ask.workspace ?: return
     val name = visibleText(workspace.name)
     // Left empty it keeps the name it has.
-    NameAlert(t(R.string.rename_title), name, name, { given -> if (given.isNotEmpty()) ask.host.projects.rename(fleet, workspace, given) }, done, tag = "rename",
-        problem = { given -> if (given.toByteArray().size > 512) t(R.string.home_name_long) else null })
+    NameAlert(t(R.string.home_rename_title), name, name, { given -> if (given.isNotEmpty()) ask.host.projects.rename(fleet, workspace, given) }, done, tag = "rename",
+        confirm = t(R.string.session_rename_now), problem = { given -> if (given.toByteArray().size > 512) t(R.string.home_name_long) else null })
 }
 
 /** Whether the person is still where [ask] was asked, and its computer still among theirs. Where not, it is [over]. */

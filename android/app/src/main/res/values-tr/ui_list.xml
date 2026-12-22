@@ -38,7 +38,7 @@
     <string name="home_rename_tab">Yeniden Adlandır…</string>
     <string name="home_new_tab">Yeni Sekme</string>
     <string name="home_from_here">Buradan Yeni Çalışma Alanı…</string>
-    <string name="home_pull">Pull Request %1$d</string>
+    <string name="home_pull">Pull Request #%1$d</string>
     <string name="home_close_tab">Sekmeyi Kapat</string>
     <string name="home_unpin">Sabitlemeyi Kaldır</string>
     <string name="home_fold">Projeyi Katla</string>
@@ -53,6 +53,7 @@
     <string name="home_said_archived">Arşivlendi. Klasörü ve Terminalleri olduğu gibi kalır.</string>
     <string name="home_said_restored">Listeye geri getirildi.</string>
     <string name="home_said_dismissed">“%1$s” kaldırıldı.</string>
+    <string name="home_rename_title">Çalışma Alanını Yeniden Adlandır</string>
     <string name="home_not_renamed">“%1$s” artık orada değil; adı değişmedi.</string>
     <string name="home_name_long">Daha kısa bir ad seçin.</string>
     <!-- Deleting -->

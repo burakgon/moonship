@@ -38,7 +38,7 @@
     <string name="home_rename_tab">Rename Tab…</string>
     <string name="home_new_tab">New Tab</string>
     <string name="home_from_here">New Workspace from Here…</string>
-    <string name="home_pull">Pull Request %1$d</string>
+    <string name="home_pull">Pull Request #%1$d</string>
     <string name="home_close_tab">Close Tab</string>
     <string name="home_unpin">Unpin</string>
     <string name="home_fold">Fold Project</string>
@@ -53,6 +53,7 @@
     <string name="home_said_archived">Archived. Its folder and Terminals stay as they are.</string>
     <string name="home_said_restored">Restored to the list.</string>
     <string name="home_said_dismissed">“%1$s” was dismissed.</string>
+    <string name="home_rename_title">Rename Workspace</string>
     <string name="home_not_renamed">“%1$s” is no longer there, so it was not renamed.</string>
     <string name="home_name_long">Choose a shorter name.</string>
     <!-- Deleting -->
