@@ -132,3 +132,29 @@ fn a_folder_that_may_hold_another_repository_is_used_for_the_project_it_was_name
     until(|| pair.there.ok(&["projects", "list"]).contains(moved.to_str().unwrap()));
     see(&mut app, "\nprojects-row Moved ");
 }
+
+#[test]
+fn each_projects_setup_is_its_own_as_another_is_chosen_and_it_is_again() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    project(&host, "Lantern");
+    host.ok(&["projects", "setup", &orbit, "--set", "pnpm install"]);
+    let mut app = page(&host, &["local.Orbit", "local.Lantern"]);
+    choose(&mut app, "Orbit", "setup");
+    until(|| field(&mut app, "setup").as_deref() == Some("pnpm install"));
+    // Lantern has none; Orbit, whose setup was read before, has its own.
+    choose(&mut app, "Lantern", "setup");
+    until(|| field(&mut app, "setup").as_deref() == Some(""));
+    choose(&mut app, "Orbit", "setup");
+    until(|| field(&mut app, "setup").as_deref() == Some("pnpm install"));
+    // Changed, and left by a press on Lantern, it is Orbit's alone.
+    app.click("projects-field setup");
+    app.ask("command 21");
+    type_keys(&mut app, "make deps");
+    choose(&mut app, "Lantern", "setup");
+    until(|| host.ok(&["projects", "setup", &orbit]).contains("make deps"));
+    app.still();
+    assert_eq!(field(&mut app, "setup").as_deref(), Some(""), "{}", app.scene());
+    choose(&mut app, "Orbit", "setup");
+    until(|| field(&mut app, "setup").as_deref() == Some("make deps"));
+}

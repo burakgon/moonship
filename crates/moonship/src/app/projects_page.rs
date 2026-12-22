@@ -1187,6 +1187,11 @@ impl ProjectsPage {
             values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
             values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
         }
+        // Its setup, as far as it is read: never what another project's was.
+        if let Some(root) = self.root() {
+            let setup = section.and_then(|section| section.setups.get(root)?.as_ref().ok()?.as_ref());
+            values.push((Control::Setup, setup.map(|(command, ..)| command.clone()).unwrap_or_default()));
+        }
         if let Some(every) = &every {
             values.push((Control::Projects, every.projects.clone()));
             values.push((Control::AllWorkspaces, every.workspaces.clone()));
