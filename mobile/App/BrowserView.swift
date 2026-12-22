@@ -71,7 +71,7 @@ struct BrowserView: View {
             }
         }
         .modifier(PageAsks(page: browser.pending == nil && browser.capture == nil ? page : nil))
-        .fullScreenCover(item: $browser.capture) { capture in
+        .fullScreenCover(item: picture) { capture in
             MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
                 .preferredColorScheme(theme.isDark ? .dark : .light)
         }
@@ -81,6 +81,13 @@ struct BrowserView: View {
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled { slow = true }
         }
+    }
+
+    /// The picture of a page that is being marked up. As the app is locked it
+    /// goes with the browser, which the system tells as put away; nobody did
+    /// that, and it comes back with the browser.
+    private var picture: Binding<Capture?> {
+        Binding(get: { browser.capture }, set: { if $0 != nil || !fleet.locked { browser.capture = $0 } })
     }
 
     // MARK: The column
