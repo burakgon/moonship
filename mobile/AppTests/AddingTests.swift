@@ -256,6 +256,28 @@ import Testing
         #expect(throws: BridgeFailure.self) { try fleet.invitationTarget(offer) }
     }
 
+    @Test func aComputerReachedByDirectAloneHasNoOtherIdentityOverSSH() throws {
+        let fleet = window()
+        defer { fleet.shutdown() }
+        let adding = fleet.adding
+        var profile = Profile(name: "Work", endpoint: Endpoint(host: "studio.invalid", user: "sam"))
+        profile.installation = Self.device
+        let host = fleet.add(profile)
+        fleet.panel = .add(.scan)
+        // Its keys can be compared with nothing: they say nothing against it,
+        // and nothing of the code is taken, no address either.
+        adding.read(try card(alternate: "192.0.2.4"), from: .camera)
+        guard case .card(let card) = adding.found, case .saved(let match) = fleet.pairingMatch(card) else {
+            Issue.record("It is not known by its address")
+            return
+        }
+        #expect(match === host && fleet.pairingRoute(card) == nil)
+        host.state = .online
+        adding.agree(in: fleet)
+        #expect(fleet.panel == nil && fleet.computers.count == 1 && host.profile == profile)
+        host.state = .login
+    }
+
     // MARK: A computer that was sent to this phone
 
     @Test func aComputerThatWasSentIsAddedByThePersonAlone() throws {

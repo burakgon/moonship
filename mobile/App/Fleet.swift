@@ -444,7 +444,9 @@ final class Fleet {
                 $0.host.caseInsensitiveCompare(card.alternate ?? "") == .orderedSame
             }
             guard primary || secondary else { continue }
-            guard host.profile.unmet || !keys.isDisjoint(with: current.fingerprints) else {
+            // One that was never reached, or by Moonship Direct alone, has no
+            // SSH key yet that this one could differ from.
+            guard current.fingerprints.isEmpty || !keys.isDisjoint(with: current.fingerprints) else {
                 return .differentIdentity(host)
             }
             if saved == nil || primary { saved = host }
@@ -453,10 +455,12 @@ final class Fleet {
     }
 
     /// Offer an additional route only when the two addresses belong to
-    /// a single saved profile. A scan cannot replace a manually set route.
+    /// a single saved profile, and only where the card's keys are its own or
+    /// become so. A scan cannot replace a manually set route.
     func pairingRoute(_ card: Pairing) -> PairingRoute? {
         guard let alternate = card.alternate, !alternate.isEmpty,
-            case .saved(let host) = pairingMatch(card), host.profile.alternate.isEmpty
+            case .saved(let host) = pairingMatch(card), host.profile.alternate.isEmpty,
+            host.profile.unmet || !host.profile.endpoint.fingerprints.isEmpty
         else { return nil }
         let primary = card.endpoint.host
         let other = host.profile.endpoint.host.caseInsensitiveCompare(primary) == .orderedSame ? alternate : primary
