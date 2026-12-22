@@ -16402,7 +16402,7 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
     };
     assert_eq!(app.ask(&palette), "ok");
     assert_eq!(app.ask("commit rename tab"), "ok");
-    first(&mut app, "Rename Tab");
+    first(&mut app, "Rename Tab…");
     app.describe_until(|d| cards(d) == ["rename"]);
     key(&mut app, "down", 0x35, 0, ESCAPE);
     app.describe_until(|d| cards(d).is_empty());
