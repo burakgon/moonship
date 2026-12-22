@@ -99,6 +99,11 @@ impl Viewer {
         if self.project_find.is_none() {
             return false;
         }
+        // Settings, or a card that has its events after this, has what is
+        // pressed, typed and chosen, also where it covers the panel.
+        if (self.screen.is_some() || self.computers.is_some() || self.hooking.is_some()) && !matches!(event, Event::Left) {
+            return false;
+        }
         let Some(area) = self.find_area() else { return false };
         // A press can come before the wake that follows another project.
         self.project_find_follows(view);

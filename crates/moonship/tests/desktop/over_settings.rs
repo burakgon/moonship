@@ -83,6 +83,37 @@ fn settings_over_the_new_workspace_page_has_select_all_find_and_close() {
     assert!(scene.contains("new-workspace page ") && scene.contains("Fix the login"), "{scene}");
 }
 
+/// Settings over Find in Files has what is typed, chosen and pressed, also
+/// where it covers the panel; the words looked for are as they were.
+#[test]
+fn settings_over_find_in_files_has_what_is_typed_and_pressed() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    app.ask("resize 1000 700");
+    app.ask("focus in");
+    app.ask("command 231");
+    see(&mut app, "\nfind-in-files words ");
+    type_keys(&mut app, "needle");
+    until(|| app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text needle")));
+    app.ask("command 1");
+    see(&mut app, "\nsetting card ");
+    app.ask("command 8");
+    type_keys(&mut app, "dark");
+    until(|| searched(&mut app) == "dark");
+    app.ask("select-all");
+    type_keys(&mut app, "sound");
+    until(|| searched(&mut app) == "sound");
+    // The switch of the sounds stands over the panel.
+    let scene = app.scene();
+    let ([x, y, ..], panel) = (rect_of(&scene.replace(" on\n", "\n"), "setting sounds "), rect_of(&scene, "find-in-files panel "));
+    assert!(x > panel[0] && y > panel[1], "{scene}");
+    app.click("setting sounds");
+    until(|| app.scene().lines().any(|line| line.starts_with("setting sounds ") && line.ends_with(" off")));
+    app.click("setting close");
+    until(|| !app.scene().contains("\nsetting card "));
+    assert!(app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text needle")), "{}", app.scene());
+}
+
 /// A right click presses nothing on a page: no tab of a project's nor a
 /// button of the agents' in Settings, and no step of Welcome.
 #[test]
