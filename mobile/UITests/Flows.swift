@@ -164,8 +164,11 @@ final class Flows: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 4), app.debugDescription)
         notice.press(forDuration: 1)
         let now = questionButton("close-now", "Close now")
-        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
-        now.tap()
+        // On a slow simulator its time may run out first, which closes it too.
+        guard now.waitForExistence(timeout: 4) else { return XCTAssertFalse(notice.exists, app.debugDescription) }
+        let place = now.frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
     }
 
     /// A tab other than the fixture's three appears in the strip.
@@ -203,6 +206,23 @@ final class Flows: XCTestCase {
     private func openTabs() -> [String] {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
             .allElementsBoundByIndex.map(\.identifier)
+    }
+
+    /// Whether the list of workspaces is in sight, alone or beside a page.
+    private func listStandsHere() -> Bool {
+        let new = app.buttons["new-workspace"].firstMatch
+        return new.exists && new.isHittable
+    }
+
+    /// Turns the list, also where it stands beside the work: in the middle
+    /// of a wide screen it is the work that would be turned.
+    private func turnList(up: Bool) {
+        let window = app.windows.firstMatch
+        let x = app.buttons["new-workspace"].firstMatch.frame.midX / max(1, window.frame.width)
+        let ends = up ? (0.8, 0.3) : (0.3, 0.8)
+        window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: ends.0)).press(
+            forDuration: 0.02, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: ends.1)),
+            withVelocity: .fast, thenHoldForDuration: 0)
     }
 
     /// Back to the list of workspaces from a workspace: the system's back,
@@ -1856,10 +1876,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
     }
 
-    /// Back as a thumb goes: from the screen's left edge.
+    /// Back as a thumb goes: from the screen's left edge. Where the list
+    /// stands beside the page, from inside the page: over the list it is a
+    /// row that is pulled, and at the page's edge the list gets wider.
     private func swipeBack() {
         let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+        let from = listStandsHere() ? 0.55 : 0.005
+        window.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45)))
     }
 
@@ -2128,17 +2151,31 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("project-file-Guide.md").exists)
         leaveFiles()
         backAndAlive()
-        // The button of a Duo's side column has no menu.
-        guard button("BackButton").frame.minX < 80 else { return }
-        openFiles()
-        button("project-file-Guide.md").tap()
-        _ = fileText()
-        // Pressed while the page still comes, the button only goes back.
-        RunLoop.current.run(until: Date() + 1)
-        button("BackButton").press(forDuration: 1.2)
-        let way = menuButton(list)
+        // The button of a Duo's side column has no menu, and beside the list
+        // a session has no way back.
+        let back = app.buttons["BackButton"].firstMatch
+        guard back.exists && back.frame.minX < 80 else { return }
+        /// The menu of a file's way back: its folder, the session, the list.
+        /// It opens under the finger, which leaves it before it lets go.
+        func holdBack() {
+            openFiles()
+            button("project-file-Guide.md").tap()
+            _ = fileText()
+            button("BackButton").coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(
+                forDuration: 1.2,
+                thenDragTo: app.windows.firstMatch.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.6)))
+        }
+        // A tab says its sign, then its name.
+        let tab = button("workspace-tab-1").label
+        holdBack()
+        XCTAssertTrue(menuButton(list).exists, app.debugDescription)
+        let names = app.cells.buttons.allElementsBoundByIndex.map(\.label)
+        let session = try XCTUnwrap(names.first { !$0.isEmpty && tab.hasSuffix($0) }, "\(tab): \(names)")
         capture("The way back from a file", fold: false)
-        way.tap()
+        menuButton(session).tap()
+        backAndAlive()
+        holdBack()
+        menuButton(list).tap()
         XCTAssertTrue(
             element("workspace-search").wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
         capture("The list from a file", fold: false)
@@ -2270,6 +2307,9 @@ final class Flows: XCTestCase {
     /// Another program writes the file while a draft of it is open: neither
     /// is lost, and what is saved is what was chosen.
     func testProjectFileConflictDoesNotOverwriteOrLoseEdits() throws {
+        // What holds a Duo's posture is the other writer too (duo.py).
+        let driven = ProcessInfo.processInfo.environment["MS_POSTURE_REQUEST"] != nil
+        try XCTSkipUnless(driven, "Nobody else writes the file but on a Duo.")
         try start()
         let source = try openProjectFile("Conflict.txt", query: "conf")
         writeText("local edit ", in: source)
@@ -6780,16 +6820,15 @@ final class Flows: XCTestCase {
         let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@", name, " " + name)
         let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
             .containing(named).firstMatch
-        let listShown = { self.app.buttons["new-workspace"].firstMatch.exists && self.app.buttons["new-workspace"].firstMatch.isHittable }
-        if !tab.exists || !tab.isHittable, !listShown() { showList() }
-        if !tab.exists || !tab.isHittable, listShown() {
+        if !tab.exists || !tab.isHittable, !listStandsHere() { showList() }
+        if !tab.exists || !tab.isHittable, listStandsHere() {
             // From the list: its row, else the workspace it was opened in.
             let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
                 .containing(NSPredicate(format: "label == %@", name)).firstMatch
             // A long list makes only the rows in sight.
             if !row.waitForExistence(timeout: 6) {
-                for _ in 0..<5 where !row.exists { app.swipeUp() }
-                if !row.exists { for _ in 0..<5 { app.swipeDown(velocity: .fast) } }
+                for _ in 0..<5 where !row.exists { turnList(up: true) }
+                if !row.exists { for _ in 0..<5 { turnList(up: false) } }
             }
             if row.exists {
                 row.tap()
