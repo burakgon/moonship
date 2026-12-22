@@ -1066,6 +1066,42 @@ fn the_issues_shown_stay_in_sight_as_the_keys_go_down_and_as_the_list_gets_short
     assert!(scene.contains("\nissues row #41 ") && scene.contains("\nissues row #38 "), "{scene}");
 }
 
+/// Pull Requests, Issues and Scheduled Tasks answer the keys alike: what is
+/// typed is a search at once, the arrows go through the list with the caret
+/// in it, and Esc empties it before it leaves the page.
+#[test]
+fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it_leaves() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    for name in ["Backup", "Bench", "Sweep"] {
+        task(&host, name, "daily 09:00");
+    }
+    let mut app = window(&host);
+    for (command, page, field, row) in [(121, "pulls", "pulls field Filter ", None), (402, "issues", "issues field Search ", Some("issues row #")), (400, "tasks", "tasks search ", Some("tasks row "))] {
+        let open = format!("\n{page} page ");
+        app.ask(&format!("command {command}"));
+        see(&mut app, &open);
+        see(&mut app, &format!("\n{field}"));
+        let holds = |app: &mut App, words: &str| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(words));
+        let chosen = |app: &mut App| app.scene().lines().find(|line| row.is_some_and(|row| line.starts_with(row)) && line.contains(" chosen ")).map(str::to_owned);
+        until(|| row.is_none() || chosen(&mut app).is_some());
+        app.ask("commit e");
+        until(|| holds(&mut app, " e"));
+        if row.is_some() {
+            let was = chosen(&mut app);
+            send_key(&mut app, 0x7d, 0);
+            until(|| chosen(&mut app).is_some_and(|now| was.as_ref() != Some(&now)));
+            assert!(holds(&mut app, " e"), "{}", app.scene());
+        }
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !holds(&mut app, " e"));
+        assert!(app.scene().contains(&open), "{}", app.scene());
+        app.ask("key down 35 0 1b 1b 1b");
+        until(|| !app.scene().contains(&open));
+    }
+}
+
 /// A workspace that waits for its issue's pictures is let go with another
 /// issue read, also where that one has the same number in its project.
 #[test]

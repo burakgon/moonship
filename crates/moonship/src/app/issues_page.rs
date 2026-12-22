@@ -1547,7 +1547,8 @@ impl IssuesPage {
                 self.started = Some((root, words, files));
             }
         }
-        if self.asked_at.is_some_and(|at| at.elapsed() >= AGAIN) && self.focus != Some(Spot::Search) {
+        // Not with a search half written, which would be asked for as it is.
+        if self.asked_at.is_some_and(|at| at.elapsed() >= AGAIN) && self.search.value.trim() == self.searched {
             self.ask(&waker);
         }
     }
@@ -2243,7 +2244,7 @@ impl IssuesPage {
         // Its head: its title over its state, and what a person does with
         // it, the one blue among them.
         let open = issue.str("state") == Some("open");
-        let state = if open { "Open" } else if issue.str("reason") == Some("not_planned") { "Closed as Not Planned" } else { "Closed" };
+        let state = if open { "Open" } else if issue.str("reason") == Some("not_planned") { "Closed as not planned" } else { "Closed" };
         let project = self.projects.get(self.project).map_or("", |p| p.name.as_str());
         let facts = format!("#{n} · {project} · opened {} by {}", ago(issue.num("created").unwrap_or(0.)), issue.str("author").unwrap_or_default());
         let title = issue.str("title").unwrap_or_default().to_owned();
@@ -2622,7 +2623,17 @@ impl IssuesPage {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
                 if !key.composing && key.code == 0x35 {
-                    if self.focus.as_ref().is_some_and(Spot::text) {
+                    let (searching, writing) = (self.focus == Some(Spot::Search), self.new.is_some() || self.editing.is_some());
+                    // Esc: a search first, then the page.
+                    if (searching || self.focus.is_none() && !writing) && !self.search.value.is_empty() {
+                        self.search = TextField::new(String::new(), false);
+                        if !self.searched.is_empty() {
+                            self.list_scroll = 0;
+                            self.ask(&waker);
+                        }
+                        return Outcome::Stay;
+                    }
+                    if self.focus.as_ref().is_some_and(Spot::text) && (writing || !searching) {
                         self.focus = None;
                         return Outcome::Stay;
                     }
@@ -2660,6 +2671,9 @@ impl IssuesPage {
                 }
                 let enter = !key.composing && matches!(key.code, 0x24 | 0x4c);
                 match self.focus.clone() {
+                    Some(Spot::Search) if self.new.is_none() && held == 0 && !key.composing && matches!(key.code, 0x7e | 0x7d) => {
+                        self.move_chosen(&waker, key.code == 0x7d, room, scale);
+                    }
                     Some(Spot::Search) => {
                         if enter {
                             self.list_scroll = 0;
@@ -2720,6 +2734,7 @@ impl IssuesPage {
                     form.leaving = false;
                     form.refused = None;
                 }
+                self.typed(text);
                 match self.focus {
                     Some(Spot::Search) => {
                         self.search.insert(text, pasted);
@@ -2752,6 +2767,7 @@ impl IssuesPage {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
+                self.typed(text);
                 let field = match self.focus {
                     Some(Spot::Search) => Some(&mut self.search),
                     Some(Spot::Title) => self.new.as_mut().map(|f| &mut f.title),
@@ -2769,6 +2785,13 @@ impl IssuesPage {
                 Outcome::Stay
             }
             _ => Outcome::Stay,
+        }
+    }
+
+    /// What is typed with nothing else to take it is a search.
+    fn typed(&mut self, text: &str) {
+        if self.focus.is_none() && self.new.is_none() && self.editing.is_none() && !text.trim().is_empty() {
+            self.focus = Some(Spot::Search);
         }
     }
 

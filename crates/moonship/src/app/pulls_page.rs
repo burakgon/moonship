@@ -800,7 +800,7 @@ impl PullsPage {
             renamed: None,
             says: None,
             chosen: None,
-            focus: Some(Spot::Search),
+            focus: None,
             hover: None,
             pressed: None,
             scroll: 0,

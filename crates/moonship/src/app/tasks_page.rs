@@ -2623,21 +2623,24 @@ impl TasksPage {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
                 // A field has the keys: what it does not take, the page does.
                 if self.focus == Some(Spot::Search) {
-                    // Esc empties the search, then leaves it.
+                    // Esc empties the search, then leaves it for a form, or
+                    // the page with it.
                     if !key.composing && key.code == 0x35 {
-                        if self.search.value.is_empty() {
-                            self.focus = None;
-                        } else {
+                        if !self.search.value.is_empty() {
                             self.search = TextField::new(String::new(), false);
                             self.list_scroll = 0;
+                            return Outcome::Stay;
                         }
-                        return Outcome::Stay;
+                        self.focus = None;
+                        if self.form.is_some() || self.deleting.is_some() {
+                            return Outcome::Stay;
+                        }
                     }
                     if !key.composing && matches!(key.code, 0x7e | 0x7d) && held == 0 {
                         self.move_chosen(&waker, key.code == 0x7d);
                         return Outcome::Stay;
                     }
-                    if key.code != 0x30 {
+                    if !matches!(key.code, 0x30 | 0x35) {
                         self.search.edit_key(view, key);
                         self.list_scroll = 0;
                         return Outcome::Stay;
@@ -2731,7 +2734,9 @@ impl TasksPage {
                     }
                 }
             }
-            Event::Text(text) | Event::Paste(text) if self.focus == Some(Spot::Search) => {
+            // What is typed with nothing else to take it is a search.
+            Event::Text(text) | Event::Paste(text) if self.focus == Some(Spot::Search) || self.idle() && !text.trim().is_empty() => {
+                self.focus = Some(Spot::Search);
                 self.search.insert(text, matches!(event, Event::Paste(_)));
                 self.list_scroll = 0;
                 Outcome::Stay
@@ -2754,7 +2759,8 @@ impl TasksPage {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
-                if self.focus == Some(Spot::Search) {
+                if self.focus == Some(Spot::Search) || self.idle() && !text.trim().is_empty() {
+                    self.focus = Some(Spot::Search);
                     self.search.composing = text.clone();
                     self.search.composing_cursor = *selected;
                     return Outcome::Stay;
@@ -2772,6 +2778,12 @@ impl TasksPage {
             }
             _ => Outcome::Stay,
         }
+    }
+
+    /// There are tasks to search, no form or question is open over them, and
+    /// nothing has the keys.
+    fn idle(&self) -> bool {
+        self.focus.is_none() && self.form.is_none() && self.deleting.is_none() && self.sections.iter().any(|s| !s.tasks.is_empty())
     }
 
     /// Scrolls the form so that the control the keys went to shows.

@@ -128,7 +128,7 @@ impl Row {
 pub enum Source {
     /// Its handler asks the table what a key means there.
     Reads,
-    /// Copied from its handler by hand, at these places of the code.
+    /// Copied from its handlers by hand: their files, and the functions there.
     Copied(&'static str),
 }
 
@@ -218,11 +218,11 @@ const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 36] = [
+pub static PLACES: [Place; 37] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
-        source: Source::Copied("app/talk/writing.rs:909 (Talk::key), app/talk/panels/mod.rs:176 (key)"),
+        source: Source::Copied("app/talk/writing.rs (key), app/talk/panels/mod.rs (key)"),
         rows: &[
             row(&[RET], "Send; while the agent works, wait its turn or go at once, as Settings say"),
             row(&[k(RETURN, SHIFT)], "Begin a new line"),
@@ -241,7 +241,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-menus",
         name: "The field's menus and panels",
-        source: Source::Copied("app/talk/writing.rs:927, app/talk/panels/sheet.rs:585"),
+        source: Source::Copied("app/talk/writing.rs (key), app/talk/panels/sheet.rs (key)"),
         rows: &[
             row(&ARROWS, "Go through the menu's choices").when("with a menu of / or @ open"),
             row(&[k(TAB, 0), RET], "Take the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
@@ -255,7 +255,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "drafts",
         name: "Drafts put aside",
-        source: Source::Copied("app/talk/drafts.rs:328 (key), app/talk/writing.rs:867"),
+        source: Source::Copied("app/talk/drafts.rs (key), app/talk/writing.rs (key)"),
         rows: &[
             row(&ARROWS, "Go through the drafts"),
             row(&[RET], "Take the chosen draft up into the field"),
@@ -267,7 +267,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "waiting",
         name: "Waiting messages",
-        source: Source::Copied("app/talk/writing.rs:899, app/talk/writing.rs:935"),
+        source: Source::Copied("app/talk/writing.rs (key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the first waiting message now").when("with nothing written, while the agent works").ctrl(),
             row(&[k(UP, OPTION)], "Bring up the last waiting message to change it").when("with the field empty"),
@@ -277,7 +277,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "run-line",
         name: "A line to run",
-        source: Source::Copied("app/talk/panels/mod.rs:186, app/talk/panels/mod.rs:258 (begins)"),
+        source: Source::Copied("app/talk/panels/mod.rs (key), app/talk/panels/mod.rs (begins)"),
         rows: &[
             row(&[k("!", 0)], "Make the field a line to run in the workspace").when("typed first in the empty field"),
             row(&[RET], "Run the line"),
@@ -288,7 +288,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "asking",
         name: "A card that asks",
-        source: Source::Copied("app/talk/asking.rs:453 (card_key), app/talk/question.rs:328 (question_key)"),
+        source: Source::Copied("app/talk/asking.rs (card_key), app/talk/question.rs (question_key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl(),
             row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow").ctrl(),
@@ -305,7 +305,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "marking",
         name: "A picture marked up",
-        source: Source::Copied("app/talk/marking.rs:852"),
+        source: Source::Copied("app/talk/marking.rs (mark_input)"),
         rows: &[
             row(&[k("b", 0)], "Box"),
             row(&[k("a", 0)], "Arrow"),
@@ -325,7 +325,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "conversation",
         name: "The conversation",
-        source: Source::Copied("app/talk.rs:556, app/talk/looking.rs:162, app/talk/reading.rs:736"),
+        source: Source::Copied("app/talk.rs (input), app/talk/looking.rs (look_input), app/talk/reading.rs (rename_key)"),
         rows: &[
             row(&[k(UP, OPTION), k(DOWN, OPTION)], "Go to your message before, or after").when("unless the field holds lines"),
             row(&[ESC], "Close the conversation's details").when("with the details open"),
@@ -338,7 +338,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "find-bar",
         name: "Find in a Terminal or a chat",
-        source: Source::Copied("app/window.rs:3918 (find_key)"),
+        source: Source::Copied("app/window.rs (find_key)"),
         rows: &[
             row(&[RET], "Go to the match before"),
             row(&[k(RETURN, SHIFT)], "Go to the match after"),
@@ -348,7 +348,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "list",
         name: "The list",
-        source: Source::Copied("app/window/tidying.rs:590, app/window.rs:2055, app/tidy.rs:414, app/tidy.rs:647"),
+        source: Source::Copied("app/window/tidying.rs (tidy_input), app/window.rs (handle), app/tidy.rs (input)"),
         rows: &[
             row(&[ESC], "Let go of the rows chosen").when("with rows chosen"),
             row(&[ESC], "Stop a drag").when("while dragging"),
@@ -360,7 +360,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "tabs",
         name: "The tabs",
-        source: Source::Copied("app/window.rs:3515 (rename_key)"),
+        source: Source::Copied("app/window.rs (rename_key)"),
         rows: &[
             row(&[RET], "Keep a Terminal's new name").when("while renaming it"),
             row(&[ESC], "Leave the name as it was").when("while renaming it"),
@@ -369,7 +369,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "terminal",
         name: "A Terminal",
-        source: Source::Copied("app/keys.rs:28 (in_line)"),
+        source: Source::Copied("app/keys.rs (in_line)"),
         rows: &[
             row(&[k(LEFT, COMMAND)], "Go to the line's start, as ⌃A").mac_only(),
             row(&[k(RIGHT, COMMAND)], "Go to the line's end, as ⌃E").mac_only(),
@@ -382,7 +382,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "copy-mode",
         name: "Copy Mode",
-        source: Source::Copied("app/pane/copy_mode.rs:290 (key), app/pane/copy_mode.rs:385 (typed)"),
+        source: Source::Copied("app/pane/copy_mode.rs (key), app/pane/copy_mode.rs (typed)"),
         rows: &[
             row(&[k("h", 0), k("j", 0), k("k", 0), k("l", 0)], "Go left, down, up, right; the arrows too"),
             row(&[k("w", 0), k("b", 0), k("e", 0)], "Go a word on, back, to its end"),
@@ -400,7 +400,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "changes",
         name: "Changes and a diff",
-        source: Source::Copied("app/changes/input.rs:250 (key), app/changes/input.rs:335 (move_by)"),
+        source: Source::Copied("app/changes/input.rs (key), app/changes/input.rs (move_by)"),
         rows: &[
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the file before, or after"),
             row(&ARROWS, "Go a line up, or down"),
@@ -421,7 +421,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "commit",
         name: "The commit message",
-        source: Source::Copied("app/shipping.rs:2286, app/shipping.rs:2378 (meant)"),
+        source: Source::Copied("app/shipping.rs (input), app/shipping.rs (meant)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Commit").ctrl(),
             row(&[RET], "Begin a new line"),
@@ -431,7 +431,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "pull-request",
         name: "The pull request page",
-        source: Source::Copied("app/pull_page.rs:952 (input_here)"),
+        source: Source::Copied("app/pull_page.rs (input_here)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the reply or the comment, or save the title and description").when("in a field").ctrl(),
             row(&[RET], "Go on to the description").when("in the title"),
@@ -444,7 +444,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "new-pull-request",
         name: "A new pull request",
-        source: Source::Copied("app/pull_request.rs:966 (key)"),
+        source: Source::Copied("app/pull_request.rs (key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Open the pull request").ctrl(),
             row(&TABS, "Go from field to field: the title, the description, Draft and Open"),
@@ -456,7 +456,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "files",
         name: "Files",
-        source: Source::Copied("app/window/explorer/manage.rs:575 (tree_key), app/window/explorer/manage.rs:699 (name_keys), app/window/explorer/filter.rs:277"),
+        source: Source::Copied("app/window/explorer/manage.rs (tree_key), app/window/explorer/manage.rs (name_keys), app/window/explorer/filter.rs (tree_search_input)"),
         rows: &[
             row(&ARROWS, "Go from row to row"),
             row(&[k(UP, SHIFT), k(DOWN, SHIFT)], "Choose the rows on the way"),
@@ -483,7 +483,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "file",
         name: "A file",
-        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1469 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:846"),
+        source: Source::Copied("app/files/input.rs (key), app/files/big.rs (big_key), app/files/table.rs (key), app/files/seen.rs (seen_input)"),
         rows: &[
             row(&[k("g", CONTROL)], "Go to Line").mac_only(),
             row(&[], "Go to Line").linux(&[k("g", CONTROL)]).when("while nothing is found"),
@@ -504,7 +504,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "notes",
         name: "Notes on lines",
-        source: Source::Copied("app/files/notes.rs:472 (writing_input)"),
+        source: Source::Copied("app/files/notes.rs (writing_input)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Keep the note").ctrl(),
             row(&[RET], "Begin a new line"),
@@ -545,7 +545,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "lists",
         name: "Every list",
-        source: Source::Copied("app/picker.rs:284 (input)"),
+        source: Source::Copied("app/picker.rs (input)"),
         rows: &[
             row(&ARROWS, "Go through the rows"),
             row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of rows up, or down"),
@@ -561,7 +561,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "agent-picker",
         name: "The agent picker",
-        source: Source::Copied("app/agent_picker.rs:1975"),
+        source: Source::Copied("app/agent_picker.rs (key)"),
         rows: &[
             row(&ARROWS, "Go through the agents and their models"),
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go from the agents to their models, and back"),
@@ -573,7 +573,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "new-workspace",
         name: "New workspace",
-        source: Source::Copied("app/new_workspace.rs:1506"),
+        source: Source::Copied("app/new_workspace.rs (key)"),
         rows: &[
             row(&[RET], "Start"),
             row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line"),
@@ -588,7 +588,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "projects",
         name: "The Projects page",
-        source: Source::Copied("app/projects_page/page.rs:1458"),
+        source: Source::Copied("app/projects_page/page.rs (take_event)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
             row(&ARROWS, "Go from project to project").when("where no field has the keys"),
@@ -602,7 +602,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "actions",
         name: "A project's actions",
-        source: Source::Copied("app/actions/page.rs:395"),
+        source: Source::Copied("app/actions/page.rs (input)"),
         rows: &[
             row(&[RET], "Add the action, or keep what was changed").when("in a field"),
             row(&[k(TAB, 0)], "Go from the name to the command, and back").when("in a field"),
@@ -612,7 +612,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "browser",
         name: "The browser",
-        source: Source::Copied("app/browser_elements.rs:522, app/browser_page.rs:724"),
+        source: Source::Copied("app/browser_elements.rs (input), app/browser_page.rs (key)"),
         rows: &[
             row(&[RET], "Send to the chat, or press To, More or Clear in focus").when("on elements pointed at"),
             row(&[k(UP, 0), k(DOWN, 0), k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go to the note above or below, or a page of them").when("in an element's note"),
@@ -627,7 +627,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "talking",
         name: "Talking",
-        source: Source::Copied("app/voice/mod.rs:1678 (key)"),
+        source: Source::Copied("app/voice/mod.rs (key)"),
         rows: &[
             row(&[k(SPACE, COMMAND | SHIFT)], "Hold to listen until let go; press to listen until pressed again").mac_only().over(Over::Same("Talk")),
             row(&[RET], "Finish, and press Return once the words are in").when("while listening").mac_only(),
@@ -650,7 +650,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "settings",
         name: "Settings",
-        source: Source::Copied("app/settings_screen.rs:1264"),
+        source: Source::Copied("app/settings_screen.rs (key)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
             row(&[RET, k(SPACE, 0)], "Press the control in focus"),
@@ -664,7 +664,7 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "agents",
         name: "The Agents page and a profile's form",
-        source: Source::Copied("app/agents/page.rs:1800"),
+        source: Source::Copied("app/agents/page.rs (take)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
             row(&ARROWS, "Go from profile to profile").when("where no field has the keys"),
@@ -679,35 +679,47 @@ pub static PLACES: [Place; 36] = [
     Place {
         word: "scheduled-tasks",
         name: "Scheduled Tasks",
-        source: Source::Copied("app/tasks_page.rs:2269 (input)"),
+        source: Source::Copied("app/tasks_page.rs (input)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
-            row(&ARROWS, "Go from task to task").when("with no form open"),
+            row(&ARROWS, "Go from task to task").when("with no form open, also in Search"),
             row(&[RET, k(SPACE, 0)], "Press the control in focus"),
             row(&[RET], "Change the task chosen").when("with no form open and nothing in focus"),
             row(&[RET], "Keep what was written and leave the field").when("in a field"),
             row(&[k(RETURN, COMMAND)], "Make the task").when("in the form of a new task").ctrl(),
-            row(&[ESC], "Leave the field, then the question, then the form, asking before new words go, then the page"),
+            row(&[ESC], "Empty the search, leave the field, then the question, then the form, asking before new words go, then the page"),
         ],
     },
     Place {
         word: "issues",
         name: "Issues",
-        source: Source::Copied("app/issues_page.rs:2034 (input)"),
+        source: Source::Copied("app/issues_page.rs (input)"),
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
-            row(&ARROWS, "Go from issue to issue").when("with no new issue open, where no field has the keys"),
+            row(&ARROWS, "Go from issue to issue").when("with no new issue open, also in Search"),
             row(&[RET, k(SPACE, 0)], "Press the control in focus"),
             row(&[RET], "Find the issues with the words").when("in Search"),
             row(&[RET], "Go to the new issue's words").when("in its title"),
             row(&[k(RETURN, COMMAND)], "Send the comment, or make the issue").when("in a comment or a new issue's words").ctrl(),
-            row(&[ESC], "Leave the field, then the new issue, asking before its words go, then the page"),
+            row(&[ESC], "Empty the search, leave the field, then the new issue, asking before its words go, then the page"),
+        ],
+    },
+    Place {
+        word: "pull-requests",
+        name: "Pull Requests",
+        source: Source::Copied("app/pulls_page.rs (input)"),
+        rows: &[
+            row(&ARROWS, "Go from pull request to pull request"),
+            row(&[RET], "Open the one chosen"),
+            row(&[k(RETURN, COMMAND)], "Start a workspace on its branch").ctrl(),
+            row(&[RET], "Save the view under its name").when("in a view's name"),
+            row(&[ESC], "Empty the search, then leave the page"),
         ],
     },
     Place {
         word: "dialogs",
         name: "A question, Computers, What's New",
-        source: Source::Copied("app/question.rs:278, app/computers.rs:1001, app/window/notes.rs:126"),
+        source: Source::Copied("app/question.rs (input), app/computers.rs (key), app/window/notes.rs (key)"),
         rows: &[
             row(&[RET], "Choose the answer in focus, or the safe one"),
             row(&[k(TAB, 0), k(TAB, SHIFT), k(LEFT, 0), k(RIGHT, 0)], "Go from answer to answer"),
@@ -746,8 +758,12 @@ mod tests {
         for (at, place) in PLACES.iter().enumerate() {
             assert!(PLACES[at + 1..].iter().all(|other| other.word != place.word), "{}", place.word);
             assert!(!place.rows.is_empty(), "{}", place.word);
-            if let Source::Copied(at) = place.source {
-                assert!(at.contains(".rs:"), "{}", place.word);
+            if let Source::Copied(handlers) = place.source {
+                for handler in handlers.split(", ") {
+                    let (file, name) = handler.strip_suffix(')').and_then(|named| named.split_once(" (")).unwrap_or_else(|| panic!("{handler}"));
+                    let code = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap_or_else(|why| panic!("{file}: {why}"));
+                    assert!(code.contains(&format!("fn {name}(")), "{}: no {name} in {file}", place.word);
+                }
             }
             for row in place.rows {
                 assert!(!row.does.is_empty() && !row.does.contains(" - ") && !row.does.ends_with('.'), "{}: {}", place.word, row.does);

@@ -25,11 +25,6 @@ pub enum Icon {
     /// The panel at the window's left, and the one at its right.
     Sidebar,
     Panel,
-    /// A window divided across, and text in two columns.
-    #[allow(dead_code, reason = "menus are words only: no row of one draws a move into a split")]
-    PaneRight,
-    #[allow(dead_code, reason = "the diff's two columns are in its menu since 0.31")]
-    Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,
     /// An Agent: a star of four points, for one without a mark of its own.
@@ -101,15 +96,8 @@ pub enum Icon {
     Keyboard,
     Palette,
     Info,
-    #[allow(dead_code, reason = "menus are words only: no row of one draws a move into a split")]
-    PaneDown,
-    /// For a toast's or a menu's Undo.
-    #[allow(dead_code)]
-    Undo,
-    /// A person and a pin.
+    /// A person.
     User,
-    #[allow(dead_code, reason = "menus are words only: no row of one draws a pin")]
-    Pin,
     /// A phone, upright, with the line of its speaker.
     Phone,
     /// A project's actions: run, test, lint, build, configure, debug; and
@@ -412,9 +400,6 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
-        // Two panes apart, not a window with a line: the right panel is that.
-        Icon::PaneRight => vec![frame((2.2, 3.0), (4.4, 10.0), 1.8), frame((9.4, 3.0), (4.4, 10.0), 1.8)],
-        Icon::Columns => [3.0, 9.4].into_iter().flat_map(|x| [4.2, 8.0, 11.8].map(|y| line([(x, y), (x + 3.6, y)]))).collect(),
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
             let tips = [(8.0, 1.8), (14.2, 8.0), (8.0, 14.2), (1.8, 8.0)];
@@ -568,20 +553,12 @@ fn shape(icon: Icon) -> Vec<Part> {
         }
         Icon::Palette => vec![ring((8.0, 8.0), 6.0), disc((5.7, 6.7), 0.75), disc((8.0, 5.0), 0.75), disc((10.3, 6.7), 0.75)],
         Icon::Info => vec![ring((8.0, 8.0), 5.7), line([(8.0, 7.4), (8.0, 11.0)]), disc((8.0, 5.1), 0.75)],
-        Icon::PaneDown => vec![window(), line([(2.2, 8.0), (13.8, 8.0)])],
-        Icon::Undo => {
-            let mut back = vec![(2.8, 6.2), (9.6, 6.2)];
-            back.extend(arc((9.6, 9.4), 3.2, -0.25, 0.25));
-            back.push((6.4, 12.6));
-            vec![line([(5.6, 3.4), (2.8, 6.2), (5.6, 9.0)]), stroke(back)]
-        }
         Icon::User => {
             let mut shoulders = curve((2.7, 14.0), (3.7, 11.3), (5.7, 10.0), (8.0, 10.0));
             shoulders.extend(curve((8.0, 10.0), (10.3, 10.0), (12.3, 11.3), (13.3, 14.0)));
             vec![ring((8.0, 5.3), 2.7), stroke(shoulders)]
         }
         Icon::Phone => vec![frame((4.4, 1.8), (7.2, 12.4), 1.6), line([(7.0, 3.8), (9.0, 3.8)]), line([(7.4, 12.0), (8.6, 12.0)])],
-        Icon::Pin => vec![round([(6.0, 2.2), (10.0, 2.2), (9.4, 6.0), (11.4, 8.0), (4.6, 8.0), (6.6, 6.0), (6.0, 2.2)], 0.5), line([(8.0, 8.0), (8.0, 13.8)])],
         Icon::Eye => {
             let mut lids = curve((1.5, 8.0), (3.4, 4.9), (5.6, 3.5), (8.0, 3.5));
             lids.extend(curve((8.0, 3.5), (10.4, 3.5), (12.6, 4.9), (14.5, 8.0)));
@@ -712,7 +689,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 89] = [
+    const ALL: [Icon; 84] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -727,8 +704,6 @@ mod tests {
         Icon::Search,
         Icon::Sidebar,
         Icon::Panel,
-        Icon::PaneRight,
-        Icon::Columns,
         Icon::Prompt,
         Icon::Agent,
         Icon::Claude,
@@ -796,10 +771,7 @@ mod tests {
         Icon::Keyboard,
         Icon::Palette,
         Icon::Info,
-        Icon::PaneDown,
-        Icon::Undo,
         Icon::User,
-        Icon::Pin,
         Icon::Phone,
         Icon::Dashed,
     ];
@@ -897,9 +869,6 @@ mod tests {
         }
         assert!(at(Icon::Sidebar, (6.4, 6.0)) > 200 && at(Icon::Sidebar, (9.6, 6.0)) == 0);
         assert!(at(Icon::Panel, (9.6, 6.0)) > 200 && at(Icon::Panel, (6.4, 6.0)) == 0);
-        // A split is two panes apart (0.30), unlike the panel's window.
-        assert!(at(Icon::PaneRight, (2.2, 8.0)) > 200 && at(Icon::PaneRight, (13.8, 8.0)) > 200, "edges");
-        assert!(at(Icon::PaneRight, (8.0, 8.0)) == 0 && at(Icon::PaneRight, (4.6, 8.0)) == 0, "gap {} {}", at(Icon::PaneRight, (8.0, 8.0)), at(Icon::PaneRight, (4.6, 8.0)));
     }
 
     #[test]
