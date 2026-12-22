@@ -27,7 +27,7 @@ moonship browser back|forward|reload|stop <page>
 moonship browser wait <page> [selector]    wait for load or a visible CSS match
 moonship browser wait-text <page> <text>   wait for visible page text
 moonship browser text <page> [selector]    read rendered text
-moonship browser picked <page>             read the user’s element selection
+moonship browser picked <page>             the element the user pointed at (Linux)
 moonship browser elements <page>           the elements the user pointed at, with notes (macOS)
 moonship browser snapshot <page>           accessible names, roles and node ids
 moonship browser click <page> <selector>   CSS selector or @node-id

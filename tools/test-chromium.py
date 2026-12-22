@@ -893,7 +893,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("eval", tab, "document.querySelector('#language').value") == "tr"
         run("select", tab, "#language", "unknown", deny=True)
         run("click", tab, "#locked", deny=True)
-        run("picked", tab, deny=True)
+        # It names the place in the page's menu where the user points.
+        where_to = "Point at an Element" if LINUX else "Point at Elements"
+        assert where_to in run("picked", tab, deny=True)
         pos = run("eval", tab, "(()=>{const r=document.querySelector('#send').getBoundingClientRect();return {x:r.x+9,y:r.y+9}})()")
 
         def press_send():
@@ -921,6 +923,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
             assert element["selector"] == "#send" and element["tag"] == "button" and element["number"] == 1, element
             assert element["rect"]["width"] > 0 and element["styles"]["font-size"] and element["viewport"]["width"]
             assert Path(element["picture"]).read_bytes().startswith(b"\x89PNG")
+            assert "1 element of this page" in run("picked", tab, deny=True)
             choose(int(tab), "Done Pointing")
             retry(lambda: not state()["picking"] and not page_state()["pointing"])
             # The card that sends them opens: Escape puts it away.

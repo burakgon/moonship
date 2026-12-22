@@ -1615,9 +1615,17 @@ void forgetDeadElementFolders(void) {
     if ([op isEqual:@"picked"]) {
       NSNumber *node = self.picked;
       if (!node) {
-        [self cancel:self.picking
-                         ? @"Waiting for the user to select an element"
-                         : @"No element selected. Use the target button in the browser."];
+        // Pointed at one after another, as the page's menu has it here, they
+        // are kept in a list with a command of its own.
+        NSUInteger kept = self.elements.count;
+        [self cancel:kept ? [NSString stringWithFormat:@"The user pointed at %lu element%@ of this page. Read %@ "
+                                                       @"with browser elements.",
+                                                       (unsigned long)kept, kept == 1 ? @"" : @"s",
+                                                       kept == 1 ? @"it" : @"them"]
+                     : self.picking
+                         ? @"Waiting for the user to point at an element. Read it with browser elements."
+                         : @"No element pointed at. Ask the user to choose Point at Elements in the "
+                           @"page's “…” menu, then read them with browser elements."];
         return;
       }
       [self call:@"DOM.describeNode"
@@ -1625,7 +1633,7 @@ void forgetDeadElementFolders(void) {
             done:^(NSDictionary *result, NSString *error) {
               NSDictionary *n = pageObject(result[@"node"]);
               if (error || !n) {
-                [self cancel:@"Selection expired. Ask the user to select again."];
+                [self cancel:@"The element is gone. Ask the user to point at it again."];
                 return;
               }
               NSArray *attrs = [n[@"attributes"] isKindOfClass:NSArray.class] ? n[@"attributes"] : @[];

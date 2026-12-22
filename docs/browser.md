@@ -224,14 +224,15 @@ moonship browser list
   shortly after, on macOS for a minute, and the input waits for its first
   frame. If none comes within five seconds, as while a stylesheet is long in
   coming, the input is sent, and told as done only if the page took it.
-- `browser picked`, `browser feedback` and `browser attachment` read what
-  you pointed at or shared. On macOS, `browser elements <page>` reads the
-  elements you pointed at one after another and have not sent yet: each
-  with its `selector`, `tag`, `text`, `html` (values and secrets left
-  out), `styles` that are not defaults, `rect`, `role`, `name`, `note` and
-  the `picture` file cut from the page. `browser record <page> start` and `stop
-  <path>` record a page that is shown. Pressing Stop Recording yourself
-  ends an agent's recording without a file.
+- `browser feedback` and `browser attachment` read what you shared. On
+  macOS, `browser elements <page>` reads the elements you pointed at one
+  after another and have not sent yet: each with its `selector`, `tag`,
+  `text`, `html` (values and secrets left out), `styles` that are not
+  defaults, `rect`, `role`, `name`, `note` and the `picture` file cut from
+  the page. On Linux, `browser picked <page>` reads the one you pointed at.
+- `browser record <page> start` and `stop <path>` record a page that is
+  shown. Pressing Stop Recording yourself ends an agent's recording without
+  a file.
 
 `moonship browser help` lists every command, and [Agent tools](agent-tools.md)
 the MCP tools. Chromium's own settings and extension screens are yours: an

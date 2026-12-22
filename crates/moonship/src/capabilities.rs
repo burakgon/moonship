@@ -475,6 +475,7 @@ pub const TOPICS: &[Topic] = &[
             "browser list",
             "browser open --background URL",
             "browser snapshot PAGE",
+            "browser elements PAGE",
             "browser picked PAGE",
             "browser feedback PAGE",
             "browser text PAGE",

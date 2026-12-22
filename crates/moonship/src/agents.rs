@@ -299,7 +299,8 @@ When the user wants a recording, show the page first and run
 Switching away ends capture. Retrieve it before recording another clip.
 Keep recordings free of secrets. Do not start a recording for a still image.
 
-If the user points to an element, use `moonship browser picked "$page"`.
+When the user points at elements, read them with `moonship browser elements
+"$page"`, on Linux with `moonship browser picked "$page"`.
 Use a fresh snapshot to check the target after navigation. Use `fill`
 to replace field text, `hover` for menus and `wait-text` for results.
 Read `moonship browser help` for the arguments. Verify the outcome

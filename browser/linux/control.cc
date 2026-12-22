@@ -699,15 +699,16 @@ void Page::act(const std::vector<std::string> &args) {
     if (op == "picked") {
       int node = picked;
       if (!node) {
-        cancel(picking ? "Waiting for the user to select an element"
-                       : "No element selected. Use the target button in the browser.");
+        cancel(picking ? "Waiting for the user to point at an element"
+                       : "No element pointed at. Ask the user to choose Point at an Element in the "
+                         "page's “…” menu.");
         return;
       }
       call("DOM.describeNode", obj({{"backendNodeId", node}, {"depth", 0}}),
            [self, node](const Json &result, const std::string &error) {
              const Json &n = result["node"];
              if (!error.empty() || !n.isObject()) {
-               self->cancel("Selection expired. Ask the user to select again.");
+               self->cancel("The element is gone. Ask the user to point at it again.");
                return;
              }
              static const std::set<std::string> kept = {"id",    "role", "aria-label",
