@@ -970,7 +970,7 @@ impl PullsPage {
         let inner = card.width - p.px(48.);
         let head = Rect { x, y: card.y + p.px(18.), width: inner, height: p.px(26.) };
         p.sized(Rect { width: p.px(18.), ..head }, Icon::PullRequest, 15., theme.status_label("done"));
-        p.text(Rect { x: head.x + p.px(26.), width: inner - p.px(70.), ..head }, &format!("Start a workspace on #{}", start.row.number), Style::Dialog, Align::Start, c.label);
+        p.text(Rect { x: head.x + p.px(26.), width: inner - p.px(70.), ..head }, &format!("Start a Workspace on #{}", start.row.number), Style::Dialog, Align::Start, c.label);
         p.text(Rect { x: head.x + inner - p.px(40.), width: p.px(40.), ..head }, "Esc", Style::Note, Align::End, c.tertiary);
         let caption = |p: &mut Paint<'_, '_>, y: i32, words: &str, note: &str| {
             p.text(Rect { x, y, width: inner, height: p.px(18.) }, words, Style::Caption, Align::Start, c.secondary);

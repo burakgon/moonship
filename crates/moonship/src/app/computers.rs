@@ -1489,7 +1489,7 @@ impl Computers {
         let title = match &self.face {
             Face::List => String::new(),
             Face::Form(Form { editing: Some(name), .. }) => format!("Edit “{name}”"),
-            Face::Form(_) => "Add a computer".to_owned(),
+            Face::Form(_) => "Add a Computer".to_owned(),
             Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
         };
         if let Some(r) = layout.title {
