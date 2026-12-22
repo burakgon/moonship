@@ -94,6 +94,7 @@ private struct ProjectColumn: View {
                 field
                 ProjectOutline(
                     paths: names.files.paths, matches: results, filtering: !query.isEmpty,
+                    missed: searched == query && !query.isEmpty && results.isEmpty ? query : nil,
                     drafts: query.isEmpty ? drafts : [], open: { open($0, in: names) }, resume: { present($0, line: nil) }
                 )
                 .disabled(opening || searched != query)
@@ -313,6 +314,8 @@ private struct ProjectOutline: View {
     let paths: [String]
     let matches: [Int]
     let filtering: Bool
+    /// What was looked for in vain, once the search is through.
+    let missed: String?
     let drafts: [ProjectDraft]
     let open: (Int) -> Void
     let resume: (ProjectDraft) -> Void
@@ -333,11 +336,7 @@ private struct ProjectOutline: View {
     var body: some View {
         List {
             if !drafts.isEmpty { DraftRows(drafts: drafts, resume: resume) }
-            if paths.isEmpty || (filtering && matches.isEmpty) {
-                Text(paths.isEmpty ? "No project files" : "No matching files")
-                    .foregroundStyle(Ink.secondary).font(.subheadline)
-                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
-            } else if filtering {
+            if filtering {
                 ForEach(matches, id: \.self) { i in
                     if paths.indices.contains(i) { entry(Entry(path: paths[i], depth: 0, file: i)) }
                 }
@@ -347,6 +346,13 @@ private struct ProjectOutline: View {
         }
         .listStyle(.plain).scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 40)
+        .overlay {
+            if paths.isEmpty, drafts.isEmpty {
+                ContentUnavailableView("No project files", systemImage: "folder")
+            } else if let missed {
+                ContentUnavailableView.search(text: missed)
+            }
+        }
         .task(id: Key(expanded: expanded, paths: paths)) {
             let result = await Self.outline(paths, expanded: expanded)
             if !Task.isCancelled { rows = result }

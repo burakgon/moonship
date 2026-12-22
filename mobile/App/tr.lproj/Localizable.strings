@@ -191,7 +191,6 @@
 "No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu Terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
 "No matches" = "Eşleşme yok";
 "No matching computers" = "Eşleşen bilgisayar yok";
-"No matching files" = "Eşleşen dosya yok";
 "No results" = "Sonuç yok";
 "No sessions found" = "Oturum bulunamadı";
 "Numbered pin" = "Numaralı işaret";
