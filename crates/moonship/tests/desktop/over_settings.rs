@@ -197,6 +197,37 @@ fn what_is_typed_in_the_actions_sheet_outlives_every_press_and_no_press_is_lost(
     assert!(list.contains("pnpm test --watch") && list.contains("Dev Server"), "{list}");
 }
 
+/// A command changed while the action's new name is on its way is kept as
+/// the name is, though the sheet goes for Settings before that is answered:
+/// the action's id is another one then.
+#[test]
+fn an_actions_new_name_and_command_are_both_kept_though_the_sheet_goes_at_once() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let folder = host.0.join("Orbit");
+    app.ask("command 212");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-row dev ") && line.contains(" chosen")));
+    app.click("actions-field name");
+    app.ask("commit  Server");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-field name ") && line.ends_with(" | Dev Server")));
+    // Its computer answers only once the sheet is gone.
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let held = PausedBridge(Some(core));
+    app.click("actions-field command");
+    app.ask("commit  --watch");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-field command ") && line.ends_with(" | pnpm dev --watch")));
+    app.ask("command 1");
+    see(&mut app, "\nsetting card ");
+    drop(held);
+    until(|| {
+        let list = host.ok(&["projects", "actions", folder.to_str().unwrap()]);
+        list.contains("Dev Server") && list.contains("pnpm dev --watch")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!app.scene().contains("no action called"), "{}", app.scene());
+}
+
 /// Remove from Moonship…, in a project's "…", is asked in a question over
 /// Settings: Esc and Cancel give Settings back as it was. Remove asks the
 /// computer, which refuses while the project's Terminal is open: said on

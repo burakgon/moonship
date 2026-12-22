@@ -93,11 +93,35 @@ pub enum Outcome {
     /// Requests to its computer, one after another: the words after
     /// `projects actions ROOT`.
     Ask(Vec<Vec<String>>),
+    /// A request that is worded once the one before it is answered.
+    Later(Box<Later>),
     /// A menu of choices under a control: each title, its value, whether it
     /// holds.
     Menu(Choice, Vec<(String, String, bool)>, Rect),
     /// The card of the project's setup.
     Setup,
+}
+
+/// What was changed of an action while its new name was on its way: its id
+/// follows its name, and is another one once that is kept.
+pub struct Later {
+    action: Action,
+    name: String,
+    words: Vec<String>,
+}
+
+impl Later {
+    /// The requests, by the list the name was answered with; none where it
+    /// was refused, and the action is as it was. The name is not asked for
+    /// twice.
+    pub fn asks(self, told: Option<&str>) -> Vec<Vec<String>> {
+        let words: Vec<String> = self.words.chunks(2).filter(|option| **option != ["--name", self.name.as_str()]).flatten().cloned().collect();
+        if words.is_empty() {
+            return vec![];
+        }
+        let list = told.and_then(Told::of).map(|told| told.actions.list).unwrap_or_default();
+        vec![editing(list.iter().find(|a| a.name.eq_ignore_ascii_case(&self.name)).unwrap_or(&self.action), words)]
+    }
 }
 
 pub struct Page {
@@ -352,7 +376,12 @@ impl Page {
     /// all the same.
     pub fn goes(&mut self) -> Outcome {
         self.focus = None;
-        self.change(None, false).unwrap_or(Outcome::Stay)
+        let name = self.choose_name.clone().filter(|_| self.keeping_words());
+        let Some((field, action, words)) = self.changed(None, false) else { return Outcome::Stay };
+        match name {
+            Some(name) => Outcome::Later(Box::new(Later { action, name, words })),
+            None => self.ask(Spot::Field(field), vec![editing(&action, words)]),
+        }
     }
 
     /// A new action's name and command, where some were typed and it is not
@@ -530,10 +559,16 @@ impl Page {
     }
 
     /// The request that keeps what the person changed in the fields, but
-    /// for the one still written; none where nothing changed. A field left
-    /// empty says again what its action does. `again` sends also what was
-    /// refused before.
+    /// for the one still written; none where nothing changed.
     fn change(&mut self, but: Option<Field>, again: bool) -> Option<Outcome> {
+        let (field, action, words) = self.changed(but, again)?;
+        Some(self.ask(Spot::Field(field), vec![editing(&action, words)]))
+    }
+
+    /// What the person changed in the fields: the last of them, the action,
+    /// and the options that say it. A field left empty says again what its
+    /// action does. `again` takes also what was refused before.
+    fn changed(&mut self, but: Option<Field>, again: bool) -> Option<(Field, Action, Vec<String>)> {
         let action = self.action().filter(|a| !a.setup()).cloned()?;
         let given_up = !again && self.refused.take().is_some_and(|refused| refused == self.words());
         if given_up {
@@ -560,8 +595,7 @@ impl Page {
             kept = Some(field);
             words.extend([flag.to_owned(), value]);
         }
-        let asks = vec![editing(&action, words)];
-        kept.map(|field| self.ask(Spot::Field(field), asks))
+        kept.map(|field| (field, action, words))
     }
 
     /// Whether what a field says is on its way to its computer.
@@ -1663,6 +1697,27 @@ mod tests {
         page.told(&list(&[("server", "Server", "pnpm serve")]));
         assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Stay));
         assert_eq!((page.chosen.clone(), page.words()), (Some(Chosen::New), Default::default()));
+    }
+
+    /// The sheet goes for something else as an action's new name is still on
+    /// its way: what was typed since is asked of the action by the id it has
+    /// then, and the name once.
+    #[test]
+    fn a_command_typed_while_the_name_is_on_its_way_is_kept_though_the_sheet_goes() {
+        let left = |command: &str| {
+            let mut page = page();
+            page.told(&list(&[("dev", "Dev", "pnpm dev")]));
+            types(&mut page, Field::Name, "Server");
+            let kept = page.go_to(Field::Command);
+            assert_eq!(asked(&mut page, kept), [["edit", "dev", "--name", "Server"]]);
+            types(&mut page, Field::Command, command);
+            let Outcome::Later(later) = page.goes() else { panic!("asked at once") };
+            later
+        };
+        let kept = list(&[("server", "Server", "pnpm dev"), ("dev", "dev!", "pnpm other")]);
+        assert_eq!(left("pnpm serve").asks(Some(&kept)), [["edit", "server", "--command", "pnpm serve"]]);
+        assert_eq!(left("pnpm serve").asks(None), [["edit", "dev", "--command", "pnpm serve"]]);
+        assert!(left("pnpm dev").asks(Some(&kept)).is_empty());
     }
 
     #[test]

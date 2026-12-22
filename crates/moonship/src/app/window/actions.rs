@@ -77,7 +77,7 @@ pub(super) struct Desk {
     pub(super) page: Option<crate::app::actions::page::Page>,
     /// The end of the page's last request to each computer, by its name: the
     /// next one there is worked out from what it left, and waits for it.
-    asking: HashMap<String, mpsc::Receiver<()>>,
+    asking: HashMap<String, mpsc::Receiver<String>>,
     /// The name and command of a new action typed in a project's page that
     /// closed before it was added, by the project's computer and root: the
     /// same folder can be a project on two.
@@ -849,11 +849,11 @@ impl Viewer {
                 }
             }
             Outcome::Close => self.close_actions_page(view),
-            Outcome::Ask(asks) => {
+            asked @ (Outcome::Ask(_) | Outcome::Later(_)) => {
                 let Some(page) = &mut self.desk.page else { return };
                 page.asked();
                 let root = page.root.clone();
-                let changes = asks.iter().any(|ask| !ask.is_empty());
+                let changes = !matches!(&asked, Outcome::Ask(asks) if asks.iter().all(Vec::is_empty));
                 let route = self.connection.clone();
                 let (tx, rx) = mpsc::channel();
                 let waker = view.waker();
@@ -861,10 +861,17 @@ impl Viewer {
                 let of = (route.name().to_owned(), root.clone());
                 let before = self.desk.asking.insert(of.0.clone(), end);
                 let spawned = std::thread::Builder::new().name("actions-page".into()).spawn(move || {
-                    // Dropped with this thread: the next request goes then.
-                    let _ends: mpsc::Sender<()> = ends;
-                    if let Some(before) = before {
-                        let _ = before.recv();
+                    // Dropped with this thread, once it told the list it
+                    // left, if any: the next request goes then.
+                    let ends: mpsc::Sender<String> = ends;
+                    let left = before.and_then(|before| before.recv().ok());
+                    let asks = match asked {
+                        Outcome::Ask(asks) => asks,
+                        Outcome::Later(later) => later.asks(left.as_deref()),
+                        _ => vec![],
+                    };
+                    if asks.is_empty() {
+                        return;
                     }
                     let mut answer = Err("Nothing was asked.".to_owned());
                     for ask in asks {
@@ -877,8 +884,12 @@ impl Viewer {
                     }
                     // A refusal shows what the project says now.
                     let now = answer.is_err().then(|| crate::app::projects::request(&route, &["actions", root.as_str()]).ok()).flatten();
+                    let left = answer.clone();
                     if tx.send(Done::Page { of, answer, now, changes }).is_ok() {
                         waker.wake();
+                    }
+                    if let Ok(left) = left {
+                        let _ = ends.send(left);
                     }
                 });
                 if spawned.is_ok() {
