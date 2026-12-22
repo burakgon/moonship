@@ -130,10 +130,15 @@ import Testing
             said("a", "text"), step("s1"), said("q1", "user"), step("s2"), said("b", "text"), said("c", "text"),
             step("s3"), said("q2", "user"), said("q3", "user"), said("d", "text"), step("s4"), said("e", "text"),
         ]
-        #expect(
-            ids(ChatFeed.rows(items, state: nil, opened: [])) == [
-                "u", "turn-t", "q1", "b", "q2", "q3", "d", "e", "foot-t",
-            ])
+        let rows = ChatFeed.rows(items, state: nil, opened: [])
+        #expect(ids(rows) == ["u", "turn-t", "q1", "b", "q2", "q3", "d", "e", "foot-t"])
+        // The last words would read as a part of the answer over them: what
+        // was done between them is out of sight.
+        let apart = rows.compactMap { row -> String? in
+            guard case .text(let item, true) = row else { return nil }
+            return item.id
+        }
+        #expect(apart == ["e"])
     }
 
     @Test func aTurnThatOnlyAnsweredHasNoLineOfItsOwn() {

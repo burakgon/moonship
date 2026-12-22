@@ -292,7 +292,7 @@ struct ChatRowView: View {
                     }
                 }
             }
-        case .text(let item):
+        case .text(let item, _):
             ChatMarkdownView(
                 blocks: ChatMarkdown.blocks(item.text, open: item.open),
                 said: feed.agentName)
@@ -483,7 +483,7 @@ extension ChatFeed.Row {
         switch self {
         case .turn, .thought, .steps, .ask, .compacting: EdgeInsets()
         case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
-        case .text: EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0)
+        case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
         case .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
         }

@@ -244,7 +244,9 @@ final class ChatFeed {
         /// A turn's head: "Worked for 1 m 12 s · 5 steps ›", open or folded,
         /// with the pictures folded away.
         case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int)
-        case text(ChatItem)
+        /// `apart`: work was done between it and the words above it that is
+        /// out of sight.
+        case text(ChatItem, apart: Bool = false)
         case thought(ChatItem)
         /// Steps in a row: those folded into one line, "› Read 3 files, ran 2
         /// commands", then the ones shown; `open`, the line stays over all of
@@ -263,7 +265,7 @@ final class ChatFeed {
 
         var id: String {
             switch self {
-            case .user(let item), .text(let item), .thought(let item), .note(let item), .ask(let item):
+            case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _, _, _): "turn-" + item.id
             case .steps(let id, _, _, _): "steps-" + id
@@ -413,6 +415,8 @@ final class ChatFeed {
                 }
             }
         }
+        /// Whether something a finished turn folds away comes before the item.
+        var leftOut = false
         for item in items {
             // What waits stands over the field, until the conversation ends.
             if item.kind == "user", item.state == "waiting", !over { continue }
@@ -445,9 +449,14 @@ final class ChatFeed {
                 // last words, its failure and its files, and that it could not be recorded: what to know
                 // before taking it back. As the window: what was cut or begun again, a compaction, a
                 // note with its action, and where what worked is hidden, a step that went wrong.
+                let shown = rows.count
+                defer { leftOut = rows.count == shown }
                 if ChatAsk.decided(item) { rows.append(.ask(item)) }
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id || answers.contains(item.id) {
-                    rows.append(.text(item))
+                    // Said before the work left out here and after it, they are not one text.
+                    var apart = false
+                    if leftOut, case .text = rows.last { apart = true }
+                    rows.append(.text(item, apart: apart))
                 }
                 if item.kind == "note" {
                     if item["of"]?.string == "compact" {
