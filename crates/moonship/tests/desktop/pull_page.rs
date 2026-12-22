@@ -1703,6 +1703,37 @@ fn a_right_press_on_a_saved_view_offers_its_new_name_and_its_end() {
     until(|| views_are(&mut app, &[]));
 }
 
+/// What is written in each field of Pull Requests is selected and copied
+/// there: in a saved view's name, a new workspace's, and what is searched
+/// for.
+#[test]
+fn every_field_of_pull_requests_is_written_in_and_copied_from() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    let write = |app: &mut App, field: &str, words: &str| {
+        app.click(field);
+        app.ask("select-all");
+        type_keys(app, words);
+        type_made(app, &host);
+        let (start, end) = (format!("{field} "), format!(" {words}é"));
+        until(|| app.scene().lines().any(|line| line.starts_with(&start) && line.ends_with(&end)));
+        app.ask("select-all");
+        assert_eq!(app.ask("copy"), format!("ok {words}é\n"));
+    };
+    app.click("pulls picker-author");
+    app.choose("sam");
+    app.click("pulls button Save This View");
+    see(&mut app, "\npulls view-name ");
+    write(&mut app, "pulls view-name", "View");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\npulls view-name "));
+    offered_a_workspace(&mut app, 119);
+    write(&mut app, "pulls start-name", "Workspace");
+    app.click("pulls start-cancel");
+    until(|| !app.scene().contains("\npulls start "));
+    write(&mut app, "pulls field Filter", "Search");
+}
+
 /// What is being made of two keys in a comment on a line shows there, and
 /// what an input method offers for it stands at that line: not at the
 /// Terminal behind the page.

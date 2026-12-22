@@ -1463,9 +1463,16 @@ impl PullsPage {
     }
 
     pub fn select_all(&mut self) {
-        match &mut self.naming {
-            Some(field) => field.select_all(),
-            None => self.search.select_all(),
+        self.with_keys().select_all();
+    }
+
+    /// The text that has the keys: the name of a workspace to start or of a
+    /// view to keep, else what is searched for.
+    fn with_keys(&mut self) -> &mut TextField {
+        match (&mut self.start, &mut self.naming) {
+            (Some(start), _) => &mut start.name,
+            (None, Some(name)) if self.focus == Some(Spot::ViewName) => name,
+            _ => &mut self.search,
         }
     }
 
@@ -1835,12 +1842,15 @@ impl PullsPage {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
-                let field = match (&mut self.naming, self.focus.clone()) {
-                    (Some(field), Some(Spot::ViewName)) => field,
-                    _ => &mut self.search,
-                };
+                let field = self.with_keys();
                 field.composing = text.clone();
                 field.composing_cursor = *selected;
+                Outcome::Stay
+            }
+            Event::Copy => {
+                if let Some(words) = self.with_keys().selected_text() {
+                    let _ = view.set_pasteboard_text(words);
+                }
                 Outcome::Stay
             }
             Event::Left => {

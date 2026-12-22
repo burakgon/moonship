@@ -2119,6 +2119,19 @@ impl IssuesPage {
         }
     }
 
+    /// The text that has the keys, of a field or of several lines.
+    fn with_keys(&mut self) -> Option<&mut TextField> {
+        match self.focus {
+            Some(Spot::Search) => Some(&mut self.search),
+            Some(Spot::Comment) => Some(&mut self.comment.field),
+            Some(Spot::Title) => self.new.as_mut().map(|form| &mut form.title),
+            Some(Spot::Body) => self.new.as_mut().map(|form| &mut form.body.field),
+            Some(Spot::EditTitle) => self.editing.as_mut().map(|(title, _)| title),
+            Some(Spot::EditBody) => self.editing.as_mut().map(|(_, body)| &mut body.field),
+            _ => None,
+        }
+    }
+
     pub fn turns(&self) -> bool {
         self.lists.iter().any(|l| l.listing == Listing::Asking) || self.doing().is_some() || self.fetched.values().any(Option::is_none) || self.new.as_ref().is_some_and(|f| f.sending)
     }
@@ -2809,15 +2822,15 @@ impl IssuesPage {
                 if !text.trim().is_empty() {
                     self.typed();
                 }
-                let field = match self.focus {
-                    Some(Spot::Search) => Some(&mut self.search),
-                    Some(Spot::Title) => self.new.as_mut().map(|f| &mut f.title),
-                    Some(Spot::EditTitle) => self.editing.as_mut().map(|(title, _)| title),
-                    _ => None,
-                };
-                if let Some(field) = field {
+                if let Some(field) = self.with_keys() {
                     field.composing = text.clone();
                     field.composing_cursor = *selected;
+                }
+                Outcome::Stay
+            }
+            Event::Copy => {
+                if let Some(words) = self.with_keys().and_then(|field| field.selected_text()) {
+                    let _ = view.set_pasteboard_text(words);
                 }
                 Outcome::Stay
             }

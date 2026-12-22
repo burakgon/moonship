@@ -194,6 +194,7 @@ impl Viewer {
             }
             page.tipped = tip.is_some();
         }
+        self.copy_told(view, event);
         self.pulls_outcome(view, outcome);
         true
     }

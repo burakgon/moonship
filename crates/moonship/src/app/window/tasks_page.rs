@@ -199,6 +199,8 @@ impl Viewer {
             }
             page.tipped = tip.is_some();
         }
+        self.copy_told(view, event);
+        let Some(page) = &mut self.tasks_page else { return true };
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_tasks_page(view),

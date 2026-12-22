@@ -1488,6 +1488,50 @@ fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it
     }
 }
 
+/// What is written in each field of Issues and of Scheduled Tasks is
+/// selected and copied there, by their keys and by the Edit menu.
+#[test]
+fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "daily 09:00");
+    let mut app = window(&host);
+    let write = |app: &mut App, field: &str, words: &str| {
+        app.click(field);
+        app.ask("select-all");
+        type_keys(app, words);
+        type_made(app, &host);
+        let (start, end) = (format!("{field} "), format!(" {words}é"));
+        until(|| app.scene().lines().any(|line| line.starts_with(&start) && line.ends_with(&end)));
+        app.ask("select-all");
+        assert_eq!(app.ask("copy"), format!("ok {words}é\n"));
+    };
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    write(&mut app, "issues field Search", "Search");
+    send_key(&mut app, 0x35, 0);
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    write(&mut app, "issues field Comment", "Comment");
+    let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    app.choose("Edit");
+    see(&mut app, "\nissues title Edit Issue ");
+    write(&mut app, "issues field EditTitle", "Its title");
+    write(&mut app, "issues field EditBody", "Its words");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    write(&mut app, "issues field Title", "New title");
+    write(&mut app, "issues field Body", "New words");
+    app.ask("command 400");
+    see(&mut app, "\ntasks row Backup ");
+    write(&mut app, "tasks search", "Search");
+    new_form(&mut app);
+    write(&mut app, "tasks field Name", "Name");
+    write(&mut app, "tasks field Words", "Words");
+}
+
 /// A workspace that waits for its issue's pictures is let go with another
 /// issue read, also where that one has the same number in its project.
 #[test]

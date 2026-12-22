@@ -1662,11 +1662,21 @@ impl TasksPage {
     }
 
     pub fn select_all(&mut self) {
-        let Some(form) = &mut self.form else { return };
-        match self.focus {
-            Some(Spot::Field(f)) => form.field(f).select_all(),
-            Some(Spot::Words) => form.words.select_all(),
+        match (&self.focus, &mut self.form) {
+            (Some(Spot::Search), _) => self.search.select_all(),
+            (Some(Spot::Field(f)), Some(form)) => form.field(*f).select_all(),
+            (Some(Spot::Words), Some(form)) => form.words.select_all(),
             _ => {}
+        }
+    }
+
+    /// The text that has the keys, of a field or of several lines.
+    fn with_keys(&mut self) -> Option<&mut TextField> {
+        match (&self.focus, &mut self.form) {
+            (Some(Spot::Search), _) => Some(&mut self.search),
+            (Some(Spot::Field(f)), Some(form)) => Some(form.field(*f)),
+            (Some(Spot::Words), Some(form)) => Some(&mut form.words.field),
+            _ => None,
         }
     }
 
@@ -2866,16 +2876,18 @@ impl TasksPage {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
-                if self.focus == Some(Spot::Search) || self.idle() && !text.trim().is_empty() {
+                if self.idle() && !text.trim().is_empty() {
                     self.focus = Some(Spot::Search);
-                    self.search.composing = text.clone();
-                    self.search.composing_cursor = *selected;
-                    return Outcome::Stay;
                 }
-                if let (Some(Spot::Field(f)), Some(form)) = (&self.focus, &mut self.form) {
-                    let field = form.field(*f);
+                if let Some(field) = self.with_keys() {
                     field.composing = text.clone();
                     field.composing_cursor = *selected;
+                }
+                Outcome::Stay
+            }
+            Event::Copy => {
+                if let Some(words) = self.with_keys().and_then(|field| field.selected_text()) {
+                    let _ = view.set_pasteboard_text(words);
                 }
                 Outcome::Stay
             }
