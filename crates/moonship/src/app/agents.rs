@@ -952,7 +952,7 @@ impl Agents {
         section.profiles = profiles;
         section.versions = versions;
         self.keep_chosen();
-        self.refill_all();
+        self.refill();
         true
     }
 
@@ -1227,7 +1227,12 @@ impl Agents {
             }
         }
         self.keep_chosen();
-        self.refill_all();
+        // What is typed for another account, or in the form, is not this
+        // answer's to change.
+        match shown_here {
+            true => self.refill_all(),
+            false => self.refill(),
+        }
     }
 
     /// Sends the next change, once the one before was answered.

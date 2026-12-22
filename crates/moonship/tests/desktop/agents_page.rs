@@ -1195,6 +1195,43 @@ fn what_paste_env_found_for_one_profile_is_not_offered_to_the_next() {
     assert!(!app.scene().contains("\nbutton agents-paste-add "), "{}", app.scene());
 }
 
+/// An answer about one profile that comes while another one's field is typed
+/// in leaves that field as it is, with the keys: what had been typed there
+/// went, as its computer answered late.
+#[test]
+fn what_is_typed_for_one_profile_stays_as_the_answer_about_another_comes() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    std::fs::write(host.0.join("config/profiles"), profiles_file(&host.0) + "\n[claude@home]\nname = Home\narguments = --verbose\n").unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    settled(&mut app);
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask("commit --chrome --debug");
+    let held = Held::core(&host);
+    send_key(&mut app, RETURN, 0);
+    holds(&mut app, "agents-field arguments ", " sending");
+    app.click("agents-account local.claude@home");
+    see(&mut app, "\nagents-detail local.claude@home ");
+    // Beside what it has, which is short: the caret is at its end.
+    app.click("agents-field arguments");
+    app.ask("commit  --mcp-debug");
+    let typing = |app: &mut App| Some(line(app, "agents-field arguments ")).filter(|line| line.contains(" focused ") && line.ends_with(" | --verbose --mcp-debug"));
+    assert!(typing(&mut app).is_some(), "{}", app.scene());
+    drop(held);
+    until(|| profiles_file(&host.0).contains("\narguments = --chrome --debug\n"));
+    // The answer is in the window a moment later.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(typing(&mut app).is_some(), "{}", app.scene());
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains("\narguments = --verbose --mcp-debug\n"));
+}
+
 #[test]
 fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_read() {
     let host = Client::new();
