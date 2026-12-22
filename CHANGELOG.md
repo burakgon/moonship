@@ -1,5 +1,80 @@
 # Moonship release notes
 
+## 0.35.0 · 2026-12-22
+
+- Copying what you choose in a chat no longer closes the window, and gives just those letters. A “ş” or a “—” on a line before them in the same paragraph was enough for it. Terminals and agents went on.
+- Settings, Scheduled Tasks and New Workspace have room in a narrow window: a list stands as tiles or over what was chosen, and every field keeps a width it can be read in. They were squeezed to a few letters there, and ran out of the page.
+- Settings shows and changes what a project of another computer starts with on that computer. It told this one’s, and a choice did nothing or changed the project of the same folder here.
+- Every workspace ticked for Delete in Settings goes also as you leave the page, and the window names each that stayed. The rest were left where they were, and nothing said so.
+- A press on the file and line of a comment in a pull request shows the lines it is about, and says which are from before the change.
+- From this version on, an update on a Mac stays small also when all of Moonship’s own programs changed: some 16 MB in place of 115.
+
+### Chats and changes
+
+- What you choose in a chat stays on its words as steps are opened over it, a turn ends or its column gets wider or narrower. It lay on other words from then on, and Copy gave those.
+- Copy gives code its tabs, and a word in bold or in code without a mark in front of it.
+- Only words begun under an approval go with its no. With a quote or a file beside them they are a message that waits its turn. They went as the no, and the picture they were about was gone.
+- While an approval asks, Return chooses in the open menu of files or commands, and a waiting message you changed goes back to its place. Both went as the no.
+- An edit of Codex’s that was refused opens also where its place is told in words, and Changes with Find open goes on as a new file comes before the others. An emoji or a “ğ” at the wrong place closed the window there.
+
+### Settings
+
+- What one project, one profile or one computer was refused stands with that one alone, told whole, with what you typed still in its field. It stood under the one chosen since.
+- A program half changed, and what Paste .env… found, stay with the profile they were for. They stood in the next one’s own rows, which took them.
+- Each project shows its own setup and what of it can go. The answer for another one could take its place, with its ticks for Delete.
+- A variable’s name and value are selected whole with ⌘A, Esc gives back the value it has, and what you type over a hidden one stays as its eye is pressed.
+- The switch for locked variables says beside it the two ways their values would go into the file as plain text.
+- Add Project keeps the address and the name you type while a clone begins, and names the folder a new project gets.
+- A folder written from ~ is taken for a moved project of another computer.
+- A computer that could not be added says why also once its form is closed, and so do Disconnect, Remove and Revoke.
+- Return on Revoke revokes that phone. It opened Add a Computer.
+- The slash its field shows goes to the search of Settings.
+- Over New Workspace and Find in Files, what you type and press in Settings is its own. ⌘W, Select All and Find went to the page behind it.
+- A long list stays in sight as its rows go. It was empty until it was scrolled.
+
+### Edit Actions
+
+- The list scrolls to every action and to all that was found in the project. With more than eleven the rest stood under the sheet.
+- Two scripts whose names come to the same word, such as test:unit and test-unit, can both be added.
+- When a project refuses one of those you ticked, the others are added and the ticks stay.
+- What was found where, and why something was refused, is told whole.
+
+### Keys and fields
+
+- On a Mac, ⌘ with the up and the down arrow goes to the beginning and the end in What’s New, in a project’s files and in every field of one line.
+- A letter made of two keys, such as é, and what an input method makes go into every field of Settings, Edit Actions and Pull Requests and into a comment on a line. They were dropped there.
+- The window of an input method, and of the accents a held key offers, stands at the words it is for.
+- The word a double click took stays whole as the hand moves a little, and dragging on takes whole words. It was cut to where the pointer was.
+- Holding the pointer chooses words in every field: a search, a title, a name, a note, a variable’s value. Only a message and a comment could be chosen from that way.
+- What you choose in a chat and on a pull request’s page goes on over the Sidebar, the panel and the message’s field. It ended at the edge, and the next press there did nothing.
+- A press in a value longer than its field puts the caret where you pressed.
+- Copy and Select All work in every field of Issues, Scheduled Tasks and Pull Requests, and in the lines written for a conflict.
+- With the keys in the list of files, what you type finds a file. Letters did nothing there, and what was pasted went to the Terminal beside it.
+- Esc asks again before it leaves a new issue or a new profile you wrote on since it asked.
+
+### Terminals and tasks
+
+- Copy takes what is selected in a Terminal’s history also while a program such as vim has the whole screen.
+- What is selected in a Terminal is let go once its text was cleared. Its ground stayed behind over blank rows.
+- A conversation’s workspace stays in the Sidebar once its scheduled task is set to start a new one each time, and a task’s row says at once what was done to it.
+
+### In small windows
+
+- The narrow head of a pull request says how it stands and what is asked for.
+- The cards of usage and of keeping awake go along with the bar as the window changes its size, and their menus stay in it however many computers there are.
+- An address longer than its field is shown from its beginning, and a first step’s name is read whole.
+- The edge of the Sidebar is dragged over Issues, Pull Requests, Scheduled Tasks and a new workspace too, and the window moves by its top there.
+
+### On the iPhone
+
+- New work begins from one field: who does it and where it starts stand over it, and what you write stays until the session has it.
+- What you write stays through the app lock, a fold, a lost connection and the end of the app: in a chat, for a Terminal, for a commit, on a pull request and for a new computer.
+- Words begun before an agent’s question are a message of their own. A choice gave them as the answer, or emptied the field.
+- The list beside a session stays as an iPhone Duo is folded and opened again, and a Terminal has its keyboard back once a question over it is answered.
+- A tab where one agent asks another shows what the two say. It opened empty.
+- What a page in the Browser asks is shown, under the name of its host. An alert was never seen, and every question was answered no.
+- A link in what an agent or anyone else wrote leads to a web page or a letter alone. It could open another app and have it do something.
+
 ## 0.34.0 · 2026-12-22
 
 - What an agent answers while it works stays in sight once its turn is over, apart from its last words. Folded, the turn used to show only those.
