@@ -156,7 +156,8 @@ struct WayRow<Value: View>: View {
 
     var body: some View {
         HStack(spacing: Measure.gap) {
-            LabeledContent(name) { value }
+            // A name with no value beside it, the system would not say aloud.
+            if Value.self == EmptyView.self { Text(name) } else { LabeledContent(name) { value } }
             Spacer(minLength: 0)
             WaySign(name: sign)
         }

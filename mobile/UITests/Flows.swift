@@ -111,7 +111,9 @@ final class Flows: XCTestCase {
 
     /// One kind of key, from the key bar's page.
     private func keyGroup(_ group: String) {
-        visibleButton("bar-group-" + group).tap()
+        let row = visibleButton("bar-group-" + group)
+        XCTAssertFalse(row.label.isEmpty, group)
+        row.tap()
         XCTAssertTrue(element("key-group-page").waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -2156,6 +2158,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["project-browse"].waitForExistence(timeout: 15), app.debugDescription)
         let form = app.navigationBars["Open Folder"]
         let short = settledTop(form)
+        XCTAssertEqual(button("project-browse").label, "Browse Folders")
         button("project-browse").tap()
         button("project-folder-Projects").tap()
         // They have the sheet's whole height, not that of the short form under them.
@@ -2199,6 +2202,8 @@ final class Flows: XCTestCase {
         visibleButton("computer-edit").tap()
         XCTAssertLessThan(settledTop(app.navigationBars["Name and Address"]), short - 40, "A page over a page keeps it")
         capture("A page over a page of a short sheet")
+        let advanced = visibleButton("connection-advanced").label
+        XCTAssertTrue(advanced.hasPrefix("Advanced"), advanced)
         back()
         back()
         XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
@@ -7564,7 +7569,9 @@ final class Flows: XCTestCase {
         }
         capture("Several computers", fold: false)
         // Where several are not reached, first which.
-        visibleButton("why-not-connected").tap()
+        let why = visibleButton("why-not-connected")
+        XCTAssertEqual(why.label, "Why Can’t I Connect?")
+        why.tap()
         menuButton("Luna").tap()
         XCTAssertTrue(element("why-page").waitForExistence(timeout: 5), app.debugDescription)
         for words in ["luna.invalid", "tmux", "alex"] { XCTAssertTrue(said(words).exists, words) }
