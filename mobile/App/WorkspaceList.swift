@@ -426,7 +426,7 @@ struct WorkspaceList: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+        .pageFoot { foot }
         .clearTop()
         // The title is the computer's name, a menu of the computers; of
         // several, the place's name, each computer named by its heading.
