@@ -190,6 +190,9 @@ impl Viewer {
             let place = self.draft_location().map(|place| format!(" {place}")).unwrap_or_default();
             lines.push((Tone::Lost, format!("A reply you did not send is lost.{place}")));
         }
+        if self.unsent_issues() {
+            lines.push((Tone::Lost, "What you wrote on the Issues page and did not send is lost.".into()));
+        }
         if self.starting.underway() {
             lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
         }

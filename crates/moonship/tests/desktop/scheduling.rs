@@ -631,6 +631,42 @@ fn what_was_written_for_an_issue_is_there_again_once_another_page_was_opened_ove
     assert!(!app.scene().contains("Crash on launch"), "{}", app.scene());
 }
 
+/// What is written on the Issues page is this window's alone until it is
+/// sent: a quit asks first, with the page open and with it gone.
+#[test]
+fn a_quit_asks_before_what_is_written_on_the_issues_page_is_lost() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("resize 1360 1300");
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Seen on an iPad too.");
+    for page in [true, false] {
+        if !page {
+            app.ask("command 121");
+            until(|| !app.scene().contains("\nissues "));
+        }
+        app.ask("command 23");
+        see(&mut app, "What you wrote on the Issues page and did not send is lost.");
+        app.click("quit stay");
+        until(|| !app.scene().contains("\nquit "));
+    }
+    // Sent, there is nothing to ask about.
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")));
+    app.click("issues button Comment");
+    see(&mut app, " Commented.");
+    // Quit is answered by the window's end.
+    let _ = std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"command 23\n");
+    until(|| app.child.try_wait().unwrap().is_some());
+}
+
 #[test]
 fn an_issue_of_another_project_with_the_same_number_is_never_shown_as_the_one_read() {
     let host = Client::new();

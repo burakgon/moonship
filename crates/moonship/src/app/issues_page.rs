@@ -375,6 +375,8 @@ struct Unsent {
     forms: Vec<(String, String, NewIssue)>,
     /// What was on its way as its page went.
     going: Vec<Going>,
+    /// What came of it since, by computer, for the next page there to tell.
+    came: Vec<(String, Answer)>,
 }
 
 /// What was on its way to a computer as its page went.
@@ -402,6 +404,39 @@ impl Unsent {
         changed
     }
 
+    /// Takes in what came of what was on its way as its page went: words
+    /// that were sent are kept no longer, also with no page open since.
+    fn hear(&mut self) {
+        let mut came = Vec::new();
+        self.going.retain_mut(|going| loop {
+            match going.answers.try_recv() {
+                Ok(answer @ (Answer::Did(..) | Answer::Made(..))) => {
+                    if matches!(answer, Answer::Did(..)) {
+                        going.doing = None;
+                    }
+                    came.push((going.computer.clone(), answer));
+                }
+                Ok(_) => {}
+                Err(gone) => return gone == mpsc::TryRecvError::Empty,
+            }
+        });
+        for (computer, answer) in came {
+            match &answer {
+                Answer::Did(root, n, sent, Ok(_)) => self.taken((computer.clone(), root.clone(), *n), sent),
+                Answer::Made(id, _, _, result) => match number_made(result) {
+                    Ok(_) => self.forms.retain(|(.., form)| form.id != *id),
+                    Err(why) => {
+                        if let Some((.., form)) = self.forms.iter_mut().find(|(.., form)| form.id == *id) {
+                            (form.sending, form.refused) = (false, Some(why));
+                        }
+                    }
+                },
+                _ => {}
+            }
+            self.came.push((computer, answer));
+        }
+    }
+
     /// A comment or an edit was taken in: it is kept no longer, but for what
     /// was written on after a comment went.
     fn taken(&mut self, place: Place, sent: &Sent) {
@@ -417,6 +452,12 @@ impl Unsent {
             _ => {}
         });
     }
+}
+
+/// The number of the issue made, or why none was.
+fn number_made(result: &Result<String, String>) -> Result<u64, String> {
+    let text = result.as_ref().map_err(String::clone)?;
+    J::parse(text).and_then(|told| told.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())
 }
 
 /// What was written on after a comment went, where what is in its field
@@ -742,6 +783,16 @@ fn person_words(login: &str, name: &str, before: &str) -> String {
     if name.is_empty() || name.eq_ignore_ascii_case(login) { format!("{before}{login}") } else { format!("{before}{login} · {name}") }
 }
 
+/// Whether something written on an Issues page that went is kept, and not
+/// sent, for a project `of` says yes to: by its computer and its folder,
+/// which is none for a new issue written with no project there.
+pub fn keeps(of: impl Fn(&str, &str) -> bool) -> bool {
+    UNSENT.with_borrow_mut(|unsent| {
+        unsent.hear();
+        unsent.words.iter().any(|((computer, root, _), _)| of(computer, root)) || unsent.forms.iter().any(|(computer, root, _)| of(computer, root))
+    })
+}
+
 impl Drop for IssuesPage {
     fn drop(&mut self) {
         self.set_aside();
@@ -822,37 +873,22 @@ impl IssuesPage {
     /// its way: with a waker, what they changed is read again.
     fn take_up(&mut self, waker: Option<&Waker>) {
         let computer = self.connection.name().to_owned();
-        let (forms, answers) = UNSENT.with_borrow_mut(|unsent| {
+        let (forms, came) = UNSENT.with_borrow_mut(|unsent| {
+            unsent.hear();
             let mine = |form: &(String, String, NewIssue)| form.0 == computer && self.projects.iter().any(|p| p.root == form.1);
             let forms: Vec<_> = unsent.forms.extract_if(.., |form| mine(form)).collect();
-            let mut answers = Vec::new();
-            unsent.going.retain_mut(|going| {
-                if going.computer != computer {
-                    return true;
-                }
-                loop {
-                    match going.answers.try_recv() {
-                        Ok(answer) => {
-                            if matches!(answer, Answer::Did(..)) {
-                                going.doing = None;
-                            }
-                            answers.push(answer);
-                        }
-                        Err(gone) => return gone == mpsc::TryRecvError::Empty,
-                    }
-                }
-            });
-            (forms, answers)
+            let came: Vec<_> = unsent.came.extract_if(.., |(of, _)| *of == computer).collect();
+            (forms, came)
         });
         for (_, root, mut form) in forms {
             form.at = self.projects.iter().position(|p| p.root == root).unwrap_or(0);
             self.kept.push(form);
         }
-        for answer in answers {
+        for (_, answer) in came {
             match answer {
                 Answer::Did(root, n, sent, result) => self.did(waker, root, n, &sent, result),
                 Answer::Made(id, _, _, result) => {
-                    self.made(id, result.err().as_deref());
+                    self.made(id, number_made(&result).err().as_deref());
                 }
                 _ => {}
             }
@@ -860,17 +896,16 @@ impl IssuesPage {
     }
 
     /// What came of something done to an issue, on this page or one before
-    /// it. Of the issue read still, what was sent goes from its field: words
-    /// being typed for another issue stay.
+    /// it: what was sent goes from its fields where they are that issue's,
+    /// and words being typed for another stay.
     fn did(&mut self, waker: Option<&Waker>, root: String, n: u64, sent: &Sent, result: Result<String, String>) {
-        let same = Some(n) == self.chosen && self.root() == Some(root.as_str());
         if let Err(why) = result {
             return self.say(why, Tone::Bad);
         }
-        if same {
+        let same = Some(n) == self.chosen && self.root() == Some(root.as_str());
+        if self.place() == Some((self.connection.name().to_owned(), root, n)) {
             self.sent(sent);
         }
-        UNSENT.with_borrow_mut(|unsent| unsent.taken((self.connection.name().to_owned(), root, n), sent));
         // A page just opened, or turning to an issue, reads it all anyway.
         let Some(waker) = waker else { return };
         let said = match sent.first().map_or("", String::as_str) {
@@ -923,6 +958,14 @@ impl IssuesPage {
         open
     }
 
+    /// Whether something is written on the page that is not sent: a comment,
+    /// a change to the issue read, a new issue.
+    pub fn unsent(&self) -> bool {
+        !self.comment.field.value.trim().is_empty()
+            || self.editing.as_ref().is_some_and(|(title, body)| self.own().is_none_or(|own| (title.value.as_str(), body.field.value.as_str()) != (own.0.as_str(), own.1.as_str())))
+            || self.new.iter().chain(&self.kept).any(|form| form.sending || form.typed())
+    }
+
     /// The form of a new issue goes aside, not away: New Issue brings it
     /// back.
     fn set_aside(&mut self) {
@@ -969,8 +1012,8 @@ impl IssuesPage {
 
     /// Turns to an issue: the words written for it before are in its field.
     fn turn_to(&mut self, at: usize, number: u64) {
-        self.put_aside();
         self.take_up(None);
+        self.put_aside();
         self.written_for = Some((at, number));
         if let Some(place) = self.place() {
             self.comment = Editor::chat(UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| std::mem::take(&mut words.comment))));
@@ -1396,12 +1439,15 @@ impl IssuesPage {
                 Answer::Viewed(..) => {}
                 Answer::Did(root, n, sent, result) => {
                     self.busy = None;
+                    if result.is_ok() {
+                        UNSENT.with_borrow_mut(|unsent| unsent.taken((self.connection.name().to_owned(), root.clone(), n), &sent));
+                    }
                     self.did(Some(&waker), root, n, &sent, result);
                 }
                 Answer::Made(id, draft, root, result) => {
                     // Taken in also where the form was left while it went;
                     // a form opened since is another's, and stays as it is.
-                    match result.and_then(|text| J::parse(&text).and_then(|t| t.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())) {
+                    match number_made(&result) {
                         Ok(number) => {
                             if let Some(draft) = draft {
                                 self.drop_draft(&waker, draft);
@@ -3659,8 +3705,31 @@ mod tests {
             page.new_issue("", "");
             (page.comment.field.value.clone(), written(&page), page.new.as_ref().unwrap().refused.clone())
         };
-        assert_eq!(leave(vec![Ok("{}".into()), Ok("{}".into())]), (String::new(), two("", ""), None));
+        assert_eq!(leave(vec![Ok("{}".into()), Ok(r#"{"number":101}"#.into())]), (String::new(), two("", ""), None));
         assert_eq!(leave(vec![Err("No.".into()), Err("GitHub did not answer.".into())]), ("Seen on an iPad too".into(), two("Crash on launch", ""), Some("GitHub did not answer.".into())));
+    }
+
+    #[test]
+    fn what_was_sent_is_unsent_until_its_answer_also_with_no_page_open_since() {
+        let every = |_: &str, _: &str| true;
+        for (refused, answer) in [(false, Ok(r#"{"number":101}"#.to_owned())), (true, Err("GitHub did not answer.".to_owned()))] {
+            let mut page = page();
+            page.turn_to(0, 41);
+            assert!(!page.unsent() && !keeps(every));
+            page.comment.insert("Seen on an iPad too.");
+            page.busy = Some((("local".into(), "/p/orbit".into(), 41), "Commenting…".into()));
+            page.new_issue("Words of a message", "All of them");
+            page.new.as_mut().unwrap().sending = true;
+            assert!(page.unsent());
+            let (tell, id) = (page.tell.clone(), page.new.as_ref().unwrap().id);
+            drop(page);
+            assert!(keeps(every) && keeps(|computer, root| (computer, root) == ("local", "/p/orbit")) && !keeps(|_, root| root == "/p/atlas"));
+            tell.send(Answer::Did("/p/orbit".into(), 41, vec!["comment".into(), "Seen on an iPad too.".into()], answer.clone())).unwrap();
+            assert!(keeps(every), "the new issue is on its way");
+            tell.send(Answer::Made(id, None, "/p/orbit".into(), answer)).unwrap();
+            assert_eq!(keeps(every), refused);
+            UNSENT.take();
+        }
     }
 
     #[test]

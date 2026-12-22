@@ -201,6 +201,7 @@ impl Viewer {
     pub(super) fn block_restart(&self) -> bool {
         self.unsaved_files()
             || self.unsent()
+            || self.unsent_issues_listed()
             || self.shipping.busy()
     }
 
