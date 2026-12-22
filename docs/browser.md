@@ -28,8 +28,8 @@ the address and its menu.
 
 A page's tab has a globe, its title and a cross. ⌃Tab, Search and the tab's
 place in the strip work as for a Terminal. Right-click it for Reload, Copy
-Address, Open in Default Browser, Put Beside Terminal (or Move to Its Own
-Tab) and Close.
+Address, Open in Default Browser, Move to Right Split, Move to Bottom Split
+(or Move Back to Tabs) and Close.
 
 Drag a page's tab onto an edge of a Terminal to put it beside that Terminal.
 Drag a page by the line over it back into the strip to give it a tab again.
@@ -49,18 +49,17 @@ line while it stands beside a Terminal:
 
 | Item | What it does |
 | --- | --- |
-| Open in Default Browser | The address, in your own browser. |
-| Point at Elements | On macOS: press parts of the page one after another and write a note on each. Done Pointing opens the card that sends them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
+| Point at Elements | On macOS: press parts of the page one after another. A line over the page counts them, with **Send 2 Elements…** and **Done Pointing**. Both open the card where you write a note on each and send them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
 | Mark Up Screenshot… ⇧⌘M | Draw on a picture of the page and share it with agents. |
 | Record Page | Up to 60 seconds of the page, silent. The tab shows a red dot. |
-| Full Size, Phone Size, Tablet Size | The page at its own size, 390 × 844 or 768 × 1024. |
-| Developer Tools ⌥⌘I | Chromium's tools for the page. |
-| Put Beside Terminal, Move to Its Own Tab | Where the page stands. |
-| Reload Without Cache ⇧⌘R | The page again, nothing taken from the cache. On macOS. |
 | Find in Page… ⌘F | Chromium's find bar. On macOS. |
+| Reload Without Cache ⇧⌘R | The page again, nothing taken from the cache. On macOS. |
 | Mute Page, Unmute Page | The page's sound off or on. On macOS. |
-| In Default, In Work… | The page opens again at its address in that browser profile, where it stood. On macOS. |
-| Browser Profiles… | Settings ▸ Browser, where profiles are made and changed. On macOS. |
+| Size | Full Size, Phone Size (390 × 844) or Tablet Size (768 × 1024). |
+| Profile | The browser profile the page is in. Another one opens the page again at its address there, where it stood. On macOS. |
+| Developer Tools ⌥⌘I | Chromium's tools for the page. |
+| Open in Default Browser | The address, in your own browser. |
+| Put Beside Terminal, Move to Its Own Tab | Where the page stands. |
 
 Stop Recording, Review Capture… and Stop Sharing Capture are there while
 there is something to stop or review.
@@ -85,18 +84,19 @@ accounts. Two profiles are always there:
   of them is open; when the last one closes, its cookies, storage and cache
   go.
 
-Browser profiles are made and changed in **Settings ▸ Browser**, which
-**View ▸ Browser Profiles…**, a page's **…** menu and Search open too. The
-profiles are at its left, with **New Profile** at their foot; the one you
+Browser profiles are made and changed in **Settings › Browser**, which **View
+▸ Browser Profiles…**, **Profile** in a page's **…** menu and Search open
+too. **New Profile** is at its top. The profiles are at its left; the one you
 choose is at its right:
 
 - **Name**, at most 48 characters. Leaving the field keeps it.
 - **Colour**, one of eight. The profile's pages show it as a dot on the globe
   of their tab.
-- **Open new pages in this profile.** A page you open yourself goes there,
+- **Open new pages in this profile**: a page you open yourself goes there,
   unless its project has a profile of its own.
-- **Projects: Choose…** ticks the projects whose pages, an agent's too, open
-  in this profile. A project's own menu in the list offers the same choice.
+- **Choose…** beside Projects ticks the projects whose pages, an agent's too,
+  open in this profile. A project's own menu in the list offers the same
+  choice.
 - **Import Cookies…**, below.
 - **Clear Data…** signs every site of the profile out: its cookies, storage
   and cache go once you say so. Its pages stay open.
@@ -105,16 +105,17 @@ choose is at its right:
 
 A page's tab tells whose it is: the plain globe for Default, a coloured dot
 for a profile of yours, a hat and glasses for Private. Rest the pointer on
-the tab to read the profile's name. To move a page, choose **In Work** (or
-another profile) in its **…** menu: it opens again at its address there.
+the tab to read the profile's name. To move a page, choose **Work** (or
+another profile) under **Profile** in its **…** menu: it opens again at its
+address there.
 
 **A private page** opens with **View ▸ New Private Browser Page** (⌃⌘N) or
 **New Private Page** on the Private profile.
 
 ## Bring your sign-ins along
 
-**Import Cookies…** (View, a profile in Settings ▸ Browser, or Search) copies the
-cookies of the sites you choose from another browser of this Mac into a
+**Import Cookies…** (View, a profile in Settings › Browser, or Search) copies
+the cookies of the sites you choose from another browser of this Mac into a
 profile. Nothing is read until you choose a browser.
 
 1. The browsers that keep cookies are listed, each of their profiles on a
@@ -124,8 +125,8 @@ profile. Nothing is read until you choose a browser.
 2. Choose one: its sites are listed with how many cookies each keeps, the
    most first. **Nothing is ticked.** Tick the sites you want, or search and
    **Tick All Shown**.
-3. **Import 3 Sites.** The profile's cookies of those sites are replaced,
-   and no others. Its open pages of them load again, signed in.
+3. **Import 3 Sites** replaces the profile's cookies of those sites, and no
+   others. Its open pages load again, signed in.
 
 Chrome and the browsers made like it seal their cookies with a key in your
 keychain: at Import, macOS asks whether Moonship may use it. Choose
@@ -141,7 +142,7 @@ would not take them. The cookies are copied on this Mac and go nowhere else.
 On macOS, a page's tab shows a **speaker** while the page plays sound. Press
 it to mute the page; a muted page shows the speaker crossed out, and
 pressing it again lets the sound play. **Mute Page** and **Unmute Page** are
-in the page's and the tab's menus too.
+in the page's **…** and the tab's menu too.
 
 A red **count** on the tab tells how many errors the page logged since it
 loaded. Press it for the list, newest first, with **Copy** for one,
@@ -174,12 +175,13 @@ Terminal.
 
 ## Development servers
 
-Search for `localhost`, or choose **View ▸ Open Development Server…**, to see
-the development servers of the computer in front, by tool and port. Choose
-HTTP or HTTPS with ← and →. Return opens it in Moonship, beside your
-Terminal when there is room. A server of another computer is reached through a port of this one: open it
-in Moonship, in your default browser, or copy its address. Discovery uses
-`lsof` and lists the tools you run on ports 1024 and above.
+**View ▸ Open Development Server…**, **Servers** in Search, or a press on “3
+servers” in the bar at the bottom lists the development servers of the
+computer in front, by port and tool. Return opens one in Moonship, beside
+your Terminal when there is room. **→**, or a right click, offers your
+default browser, **Copy Address** and **Use HTTPS**. A server of another
+computer is reached through a port of this one, until **Stop Forwarding**.
+Discovery uses `lsof` and lists the tools you run on ports 1024 and above.
 
 ## What an agent can do
 
@@ -228,11 +230,13 @@ agent can show and close them, but not script or type in them.
 
 ## Linux
 
-Ctrl takes the place of ⌘ and Alt the place of ⌥. Chromium draws no
-toolbar of its own on Linux: Moonship's address row has back, forward,
-reload and the address, and a menu at its end for Manage Extensions and the
-Chrome Web Store, which open in a separate Chromium window of the same
-profile. Recording needs the system's FFmpeg with libx264 or libopenh264.
+Ctrl takes the place of ⌘ and Alt the place of ⌥, but Ctrl+Shift+T opens a
+new tab: Reopen Closed Browser Page is under **Browser** in the main menu,
+with the rows a Mac has under View. Chromium draws no toolbar of its own on
+Linux: Moonship's address row has back, forward, reload and the address, and
+a menu at its end with **Manage Extensions…** and **Visit Chrome Web
+Store…**, which open in a separate Chromium window of the same profile.
+Recording needs the system's FFmpeg with libx264 or libopenh264.
 
 ## Costs
 
