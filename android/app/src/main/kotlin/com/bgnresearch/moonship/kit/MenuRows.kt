@@ -50,22 +50,23 @@ internal class MenuGroup(val heading: String?, val beside: Boolean) {
     val rows: List<MenuRow> get() = said.sortedBy(MenuRow::danger)
 
     /** A row that does something. [note] stands under its words: the account, the value it has now. [chosen] where the rows are a
-     * choice; one that is chosen has a check. [mark] is a sign of its own in the icon's place, an agent's for example. */
+     * choice; one that is chosen has a check. [mark] is a sign of its own in the icon's place, an agent's for example. The keys of a
+     * keyboard begin at the one that is [first] for them, wherever it stands. */
     fun item(words: String, icon: G? = null, tag: String = "", note: String? = null, chosen: Boolean? = null, enabled: Boolean = true,
-        danger: Boolean = false, mark: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
-        said += MenuRow(words, icon, tag, note, chosen, enabled, danger, mark, null, onClick)
+        danger: Boolean = false, mark: (@Composable () -> Unit)? = null, first: Boolean = false, onClick: () -> Unit) {
+        said += MenuRow(words, icon, tag, note, chosen, enabled, danger, mark, null, first, onClick)
     }
 
     /** A row that opens more rows, in its own menu and with a way back over them. */
     fun more(words: String, icon: G? = null, tag: String = "", note: String? = null, enabled: Boolean = true,
         mark: (@Composable () -> Unit)? = null, rows: MenuRows.() -> Unit) {
-        said += MenuRow(words, icon, tag, note, null, enabled, false, mark, rows) {}
+        said += MenuRow(words, icon, tag, note, null, enabled, false, mark, rows, false) {}
     }
 }
 
 internal class MenuRow(
     val words: String, val icon: G?, val tag: String, val note: String?, val chosen: Boolean?, val enabled: Boolean, val danger: Boolean,
-    val mark: (@Composable () -> Unit)?, val opens: (MenuRows.() -> Unit)?, val run: () -> Unit,
+    val mark: (@Composable () -> Unit)?, val opens: (MenuRows.() -> Unit)?, val first: Boolean, val run: () -> Unit,
 ) {
     val key get() = tag.ifEmpty { words }
 }

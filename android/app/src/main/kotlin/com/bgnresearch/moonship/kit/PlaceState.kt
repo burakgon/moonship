@@ -72,9 +72,10 @@ internal enum class PlaceState {
     }
 }
 
-/** What a page says where it has nothing else to show: a sentence, a line under it, and what can be done about it. */
+/** What a page says where it has nothing else to show: a sentence, a line under it, and what can be done about it. Where that is a
+ * choice, [menu] has it, and stands at the button once [run] has been done. */
 internal class PlaceWords(val title: String, val line: String? = null, val action: String? = null, val icon: G? = null, val second: String? = null,
-    val onSecond: () -> Unit = {}, val run: () -> Unit = {})
+    val onSecond: () -> Unit = {}, val menu: (MenuRows.() -> Unit)? = null, val run: () -> Unit = {})
 
 /** The whole of a page that has nothing to show yet, each reason in its own words. A page that just came says nothing for the first
  * 400 ms, so a quick answer brings no flicker, and then shows a ring; one that has said something before has it at once, for there the
@@ -120,9 +121,14 @@ internal fun PlaceState(place: PlaceState, computer: String, modifier: Modifier 
                 NameText(said.title, style = Type.title.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
                 if (said.line != null) NameText(said.line, color = ink.muted, style = Type.row.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
             }
-            if (said.action != null) MainAnswer(said.action, Modifier.padding(top = 18.dp), tag = "$tag-action", wide = false) {
-                voice.asked()
-                said.run()
+            if (said.action != null) Box(Modifier.padding(top = 18.dp)) {
+                var open by remember(said.menu == null) { mutableStateOf(false) }
+                MainAnswer(said.action, tag = "$tag-action", wide = false) {
+                    voice.asked()
+                    said.run()
+                    open = said.menu != null
+                }
+                if (said.menu != null) MenuPopup(open, { open = false }, rows = said.menu)
             }
             if (said.second != null) PlainAnswer(said.second, Modifier.padding(top = 10.dp), tag = "$tag-second", wide = false, onClick = said.onSecond)
         }

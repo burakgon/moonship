@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +37,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -183,8 +188,8 @@ private fun fits(rows: List<MenuRow>, width: Dp): Boolean {
 @Composable
 private fun Beside(row: MenuRow, modifier: Modifier, press: () -> Unit) {
     val tint = if (row.danger) ink.danger else ink.text
-    Column(modifier.heightIn(min = 60.dp).clip(MenuDefaults.standaloneItemShape).clickable(row.enabled, role = Role.Button, onClick = press).tagged(row.tag)
-        .alpha(if (row.enabled) 1f else .4f).padding(horizontal = 4.dp, vertical = 8.dp),
+    Column(modifier.heightIn(min = 60.dp).clip(MenuDefaults.standaloneItemShape).firstForKeys(row).clickable(row.enabled, role = Role.Button, onClick = press)
+        .tagged(row.tag).alpha(if (row.enabled) 1f else .4f).padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (row.mark != null) row.mark.invoke() else if (row.icon != null) Glyph(row.icon, tint = tint, size = 20.dp)
         NameText(row.words, color = tint, style = Type.small.copy(fontWeight = FontWeight.Medium), align = TextAlign.Center)
@@ -197,8 +202,8 @@ private fun Under(row: MenuRow, signs: Boolean, shape: Shape, press: () -> Unit)
     val tint = if (row.danger) ink.danger else ink.text
     val pressed = if (row.chosen == null) Modifier.clickable(row.enabled, role = Role.Button, onClick = press)
         else Modifier.selectable(row.chosen, row.enabled, Role.RadioButton, onClick = press)
-    Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).clip(shape).then(pressed).tagged(row.tag).alpha(if (row.enabled) 1f else .4f)
-        .padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).clip(shape).firstForKeys(row).then(pressed).tagged(row.tag)
+        .alpha(if (row.enabled) 1f else .4f).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val own = row.icon != null || row.mark != null
         if (signs) Box(Modifier.size(20.dp.grown()), contentAlignment = Alignment.Center) {
@@ -215,4 +220,14 @@ private fun Under(row: MenuRow, signs: Boolean, shape: Shape, press: () -> Unit)
         if (own && row.chosen == true) Glyph(G.Check, tint = Brand.word, size = 20.dp.grown())
         if (row.opens != null) Glyph(G.ChevronRight, tint = ink.muted, size = 18.dp.grown())
     }
+}
+
+/** The [first] of a menu's rows has a keyboard's focus as it comes up. Under a finger none has, and none is drawn differently for it. */
+@Composable
+private fun Modifier.firstForKeys(row: MenuRow): Modifier {
+    if (!row.first) return this
+    val focus = remember { FocusRequester() }
+    val input = LocalInputModeManager.current
+    LaunchedEffect(focus) { if (input.inputMode == InputMode.Keyboard) focus.requestFocus() }
+    return focusRequester(focus)
 }
