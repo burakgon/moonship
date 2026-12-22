@@ -103,17 +103,7 @@
     <string name="takeback_no_side_of_side">A side question cannot have a side question of its own.</string>
 
     <!-- The line of a plan that ran out -->
-    <string name="going_used_named">%1$s\'s plan is used up until %2$s.</string>
-    <string name="going_used">Its plan is used up until %1$s.</string>
-    <string name="going_used_named_alone">%1$s\'s plan is used up.</string>
-    <string name="going_used_alone">Its plan is used up.</string>
-    <string name="going_anew_named">%1$s\'s plan started anew at %2$s.</string>
-    <string name="going_anew">Its plan started anew at %1$s.</string>
-    <string name="going_goes_on">Goes on at %1$s unless you write first.</string>
-    <string name="going_now">Go on now</string>
-    <string name="going_dont">Don\'t go on</string>
     <string name="going_continue_with">Continue with %1$s…</string>
-    <string name="going_continue_any">Continue with…</string>
     <string name="going_go_on_words">Go on with this work.</string>
     <string name="going_passed_named">%1$s\'s plan stopped this turn. The reset time it gave has passed: send a message to go on.</string>
     <string name="going_passed">Its plan stopped this turn. The reset time it gave has passed: send a message to go on.</string>

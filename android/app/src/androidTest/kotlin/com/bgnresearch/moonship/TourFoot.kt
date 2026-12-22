@@ -208,7 +208,7 @@ internal class TourFoot : Tour() {
         }
         part("limit") {
             val room = chat("Go on after the limit")
-            waitFor("the plan's stop", 30_000) { room.stopsAtPlan }
+            waitFor("the plan's stop", 30_000) { room.hindrance == Hindrance.Plan }
             shot("foot-limit", 900)
             write(FIELD)
             shot("foot-limit-keyboard", 400)

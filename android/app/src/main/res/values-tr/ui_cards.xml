@@ -14,4 +14,10 @@
     <string name="card_answer">Yanıtla</string>
     <string name="card_own">Ya da kendi sözlerinizle yanıtlayın</string>
     <string name="card_own_short">Ya da kendiniz yazın</string>
+    <string name="card_renews">%1$s yenilenir</string>
+    <string name="card_go_on_at">%1$s Sürdür</string>
+    <string name="card_go_on_now">Şimdi Devam Et</string>
+    <string name="card_dont_go_on">Devam Etme</string>
+    <string name="card_continue_with">Şununla Sürdür…</string>
+    <string name="card_sign_in">Terminal’de Oturum Aç</string>
 </resources>

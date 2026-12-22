@@ -45,11 +45,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.AskPlane
@@ -114,7 +112,8 @@ internal fun asker(room: ChatRoom): String = room.hello?.name?.ifEmpty { null } 
 internal fun headOf(agent: String, title: String, folded: Boolean): String =
     if (folded || title.length <= LONG_TITLE) title else t(R.string.card_asks, agent)
 
-private const val LONG_TITLE = 110
+/** More letters than a plane's head holds. */
+internal const val LONG_TITLE = 110
 
 /** What an agent asks to be allowed, over the field: what it is about, whole, and the agent's own answers. What is written under it in the
  * field goes along with its no as what to do instead.
@@ -447,49 +446,5 @@ internal fun visible(text: String, breaks: Boolean): String = buildString {
         c.code in 0x80..0x9f || c in "\u061c\u200b\u200c\u200d\u200e\u200f\u2060\ufeff" || c.code in 0x202a..0x202e || c.code in 0x2066..0x2069 ->
             append("‹U+%04X›".format(c.code))
         else -> append(c)
-    }
-}
-
-/** What keeps the agent from going on, where none of its own notes says so with a way on. */
-internal enum class Hindrance { SignIn, Limit }
-
-internal val ChatRoom.blocked: Hindrance?
-    get() {
-        val chat = state ?: return null
-        fun noted(action: String) = items.any { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == action }
-        val limit = chat.limitUntil
-        return when {
-            chat.signin && !noted("signin") -> Hindrance.SignIn
-            // Where the chat tells of its plan's stop, that says it, with what can be done.
-            limit != null && limit > System.currentTimeMillis() && chat.planStop == null && "go-on" !in chat.can && "fork" !in chat.can &&
-                !noted("continue-at-reset") -> Hindrance.Limit
-            else -> null
-        }
-    }
-
-/** The agent can't go on: its limit, or it is not signed in. */
-@Composable
-internal fun Blocked(room: ChatRoom) {
-    val chat = room.state ?: return
-    when (room.blocked) {
-        // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
-        Hindrance.SignIn -> Line(t(R.string.chat_signin, room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)), t(R.string.chat_signin_action), "chat-signin") {
-            room.showTerminal()
-        }
-        Hindrance.Limit -> Line(t(R.string.chat_limit, said(chat.limitName ?: ""), timeOfDay(chat.limitUntil ?: 0)), null, "chat-limit") {}
-        null -> Unit
-    }
-}
-
-@Composable
-private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
-    Row(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-        .background(ink.warning.copy(alpha = .10f)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag(tag),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(words, Modifier.weight(1f).padding(vertical = 6.dp), color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp)
-        if (action != null) Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = act)
-            .padding(horizontal = 10.dp, vertical = 8.dp).testTag("$tag-action")) {
-            Text(action, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-        }
     }
 }

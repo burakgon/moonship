@@ -4,10 +4,10 @@ import androidx.compose.runtime.Composable
 import com.bgnresearch.moonship.bridge.PlanStop
 
 // A plan's stop in the phone's words (0.29, `plan_stop.rs`): the same fact said the same way wherever it shows, a row's line,
-// the line over a chat's field and its short form. Never a failure's words.
+// and the card over a chat's field. Never a failure's words.
 
-/** The short words, where there is little room: a row's second line, and the chat's line in a narrow column. [time] says a
- * time in seconds since 1970 as the person reads it, by the clock [now] is told by. */
+/** The short words: a row's second line, and the card over a chat's field where that is one line. [time] says a time in seconds since 1970
+ * as the person reads it, by the clock [now] is told by. */
 @Composable
 internal fun planLine(stop: PlanStop, now: Long, time: (Long) -> String): String {
     val until = stop.until.takeIf { it > 0 }
@@ -24,24 +24,21 @@ internal fun planLine(stop: PlanStop, now: Long, time: (Long) -> String): String
     }
 }
 
-/** The long words, over a chat's field: [name] is whose plan it is, a profile's or an agent's name, or none for "Its". */
+/** The words over a chat's field: what holds, and where it does not go on by itself, why. [name] is whose plan it is, a profile's or an
+ * agent's name, or none for "Its". */
 @Composable
-internal fun planLong(stop: PlanStop, now: Long, name: String?, time: (Long) -> String): String {
-    val until = stop.until.takeIf { it > 0 }
-    val used = if (name != null) t(R.string.going_used_named_alone, name) else t(R.string.going_used_alone)
-    return when (val case = stop.caseAt(now)) {
-        PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> {
-            val then = when {
-                until == null -> t(R.string.plan_will_not_reset)
-                until <= now -> t(R.string.going_did_not_reset)
-                else -> t(R.string.plan_will_not, time(until))
-            }
-            t(R.string.going_not_why, then, t(if (case == PlanStop.Case.WillNotTerminal) R.string.going_why_terminal else R.string.going_why_conversation))
+internal fun planTitle(stop: PlanStop, now: Long, name: String?, time: (Long) -> String): String = when (val case = stop.caseAt(now)) {
+    // When it renews stands beside it.
+    PlanStop.Case.UsedUp -> t(R.string.plan_used)
+    PlanStop.Case.GoesOn, PlanStop.Case.Anew -> planLine(stop, now, time)
+    PlanStop.Case.Passed -> if (name != null) t(R.string.going_passed_named, name) else t(R.string.going_passed)
+    PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> {
+        val then = when {
+            stop.until <= 0 -> t(R.string.plan_will_not_reset)
+            stop.until <= now -> t(R.string.going_did_not_reset)
+            else -> t(R.string.plan_will_not, time(stop.until))
         }
-        PlanStop.Case.Passed -> if (name != null) t(R.string.going_passed_named, name) else t(R.string.going_passed)
-        PlanStop.Case.GoesOn -> until?.let { t(R.string.going_goes_on, time(it)) } ?: used
-        PlanStop.Case.Anew -> until?.let { if (name != null) t(R.string.going_anew_named, name, time(it)) else t(R.string.going_anew, time(it)) } ?: used
-        PlanStop.Case.UsedUp -> until?.let { if (name != null) t(R.string.going_used_named, name, time(it)) else t(R.string.going_used, time(it)) } ?: used
+        t(R.string.going_not_why, then, t(if (case == PlanStop.Case.WillNotTerminal) R.string.going_why_terminal else R.string.going_why_conversation))
     }
 }
 

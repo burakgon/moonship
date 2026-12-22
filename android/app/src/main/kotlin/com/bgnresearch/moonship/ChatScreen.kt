@@ -144,7 +144,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
     RewindQuestion(room)
     ChatPanel(room)
-    if (room.continuing) ContinuePicker(room, null) { room.continuing = false }
+    // Where its plan ran out in the middle of the work, the other one is told to go on with it.
+    if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
 }
 
 /** The way back to a conversation's end. It lies over the words, so it stands off from them on every theme's ground: with a ground and an edge of

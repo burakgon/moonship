@@ -28,8 +28,6 @@
         <item quantity="other">%d workspaces</item>
     </plurals>
     <!-- The plan's card in a chat (0.31). -->
-    <string name="going_waits">Nothing failed; the turn waits.</string>
-    <string name="going_by_itself">Go on by itself at %1$s</string>
     <!-- The chat's field (0.31). -->
     <string name="queue_edit">Edit</string>
     <string name="chat_fork_word">Fork</string>

@@ -15,4 +15,11 @@
     <string name="card_answer">Answer</string>
     <string name="card_own">Or answer in your own words</string>
     <string name="card_own_short">Or write your own</string>
+    <!-- Its plan ran out, or it is not signed in. -->
+    <string name="card_renews">Renews at %1$s</string>
+    <string name="card_go_on_at">Go On at %1$s</string>
+    <string name="card_go_on_now">Go On Now</string>
+    <string name="card_dont_go_on">Don’t Go On</string>
+    <string name="card_continue_with">Continue With…</string>
+    <string name="card_sign_in">Sign In in Terminal</string>
 </resources>

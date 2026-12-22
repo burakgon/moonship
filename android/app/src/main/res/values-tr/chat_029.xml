@@ -96,17 +96,7 @@
     <string name="takeback_after_answer">İlk yanıttan sonra kullanılabilir.</string>
     <string name="takeback_no_side_of_side">Bir yan sorunun kendine ait bir yan sorusu olamaz.</string>
 
-    <string name="going_used_named">%1$s planı doldu; %2$s olunca yenilenir.</string>
-    <string name="going_used">Planı doldu; %1$s olunca yenilenir.</string>
-    <string name="going_used_named_alone">%1$s planı doldu.</string>
-    <string name="going_used_alone">Planı doldu.</string>
-    <string name="going_anew_named">%1$s planı yenilendi (%2$s).</string>
-    <string name="going_anew">Planı yenilendi (%1$s).</string>
-    <string name="going_goes_on">Siz önce yazmazsanız %1$s olunca devam eder.</string>
-    <string name="going_now">Şimdi sürdür</string>
-    <string name="going_dont">Sürdürme</string>
     <string name="going_continue_with">%1$s ile Sürdür…</string>
-    <string name="going_continue_any">Başka ajanla sürdür…</string>
     <string name="going_go_on_words">Bu işe devam et.</string>
     <string name="going_passed_named">%1$s planı bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.</string>
     <string name="going_passed">Planı bu turu durdurdu. Verdiği sıfırlanma zamanı geçti: devam etmek için bir mesaj gönderin.</string>

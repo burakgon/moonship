@@ -86,8 +86,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val over get() = follows && (refused != null || state?.phase == "ended")
     /** It ended, or its Terminal goes on with another one. */
     val ended get() = over || follows && host.sidebar.talks[terminal] != chat
-    /** It waits for its plan, and the person has not said that it stays so. */
-    val stopsAtPlan get() = !follows && state?.let { !it.working && it.planStop != null && it.planStop != setAside } == true
     /** Whether something can be written to the agent here: to one in its Terminal only where its computer types it there. */
     val writes get() = !follows || state?.can?.contains("queue") == true
 
@@ -428,9 +426,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         panels["mcp"] = line.look("mcp")
     }
 
-    /** The plan's stop the person said not to go on from (0.31): its card stands aside until another stop comes. */
-    var setAside by mutableStateOf<com.bgnresearch.moonship.bridge.PlanStop?>(null)
-
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
     fun goOn(at: String) = request { line.goOn(at) }
 
@@ -438,7 +433,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     fun clear() = request { line.control("clear") }
 
-    /** The picker of Continue with Another Agent is open, from the tab's menu. */
+    /** The picker of Continue with Another Agent is open, from the tab's menu or because its plan ran out. */
     var continuing by mutableStateOf(false)
 
     /** The agent's panel open over the chat: status, context, mcp or todos. */

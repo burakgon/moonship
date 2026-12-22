@@ -28,8 +28,6 @@
         <item quantity="other">%d çalışma alanı</item>
     </plurals>
     <!-- The plan's card in a chat (0.31). -->
-    <string name="going_waits">Hiçbir şey başarısız olmadı; tur bekliyor.</string>
-    <string name="going_by_itself">%1$s olunca kendiliğinden sürsün</string>
     <!-- The chat's field (0.31). -->
     <string name="queue_edit">Düzenle</string>
     <string name="chat_fork_word">Çatalla</string>

@@ -1,137 +1,149 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.AgentProfile
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.PlanStop
-import com.bgnresearch.moonship.kit.BodyAndFoot
-import kotlinx.coroutines.delay
+import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.AskPlane
+import com.bgnresearch.moonship.kit.MainAnswer
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.Net
+import com.bgnresearch.moonship.kit.NetLine
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.Type
 
-// The line of a plan that ran out (0.29, going_on.rs): over the field while the chat is quiet. It waits for its plan, which
-// is no failure: said in the warning's ink, by the way its plan's stop waits (`planStop`, or of a program before it `usedUp`
-// and `goOn`), with what can be done then, as the window has it (`app/talk/going_on.rs`).
+// What keeps an agent from going on though it asks nothing: its plan ran out (0.29, `going_on.rs`), which is no failure and never said as one,
+// or it is not signed in on its computer. It stands over the field, with what can be done.
 
-/** What it waits for in one line: "Plan used up until 15:30". */
-@Composable
-internal fun planStopTitle(room: ChatRoom): String {
-    val stop = room.state?.planStop ?: return ""
-    val now = System.currentTimeMillis()
-    val clock = planClock(now / 1000)
-    return planLine(stop, now / 1000) { ResetWords.at(it, now, clock.zone, clock.locale, ending = false) }
+/** What keeps the agent from going on, where none of its own notes says so with a way on. */
+internal enum class Hindrance {
+    /** It is not signed in on its computer. */
+    SignIn,
+    /** Its plan stopped the last turn, and nothing happened since. */
+    Plan,
+    /** The limit of a chat that tells no more of it than until when it lasts. */
+    Limit,
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Of what a [chat] tells the first that keeps it from going on, at [now] by its computer's clock in ms. [noted] says of an action whether a
+ * note in the conversation offers it. One that goes on in a Terminal says there that its plan ran out. */
+internal fun hindranceOf(chat: ChatState, follows: Boolean, now: Long, noted: (String) -> Boolean): Hindrance? = when {
+    chat.signin && !noted("signin") -> Hindrance.SignIn
+    chat.planStop != null && !chat.working && !follows -> Hindrance.Plan
+    "move" !in chat.can && chat.planStop == null && (chat.limitUntil ?: 0) > now && !noted("continue-at-reset") -> Hindrance.Limit
+    else -> null
+}
+
+internal val ChatRoom.hindrance: Hindrance?
+    get() = state?.let { chat ->
+        hindranceOf(chat, follows, host.clockNow * 1_000) { action -> items.any { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == action } }
+    }
+
+/** What can be done about a plan's stop. */
+internal enum class GoingWay(val tag: String) {
+    /** Another agent goes on with the work. */
+    Carry("chat-going-carry"),
+    /** It does not go on by itself after all. */
+    Off("chat-going-off"),
+    /** It goes on by itself once its plan starts anew. */
+    At("chat-going-at"),
+    Now("chat-going-now"),
+}
+
+/** The ways on from a plan's [stop] at [now], the quiet one first and the blue one last. [goes] where the chat can go on by itself at the
+ * reset, [carries] where another agent can take over. */
+internal fun goingWays(stop: PlanStop, now: Long, goes: Boolean, carries: Boolean): List<GoingWay> {
+    val carry = listOf(GoingWay.Carry).filter { carries }
+    return when (stop.caseAt(now)) {
+        PlanStop.Case.UsedUp -> carry + (if (goes && stop.until > now) GoingWay.At else GoingWay.Now)
+        PlanStop.Case.GoesOn -> listOf(GoingWay.Off, GoingWay.Now)
+        PlanStop.Case.Anew -> listOf(GoingWay.Now)
+        // Whether it would go on could not be known: once its time has passed it can be told to.
+        PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> if (stop.until in 1..now) carry + GoingWay.Now else carry
+        PlanStop.Case.Passed -> carry
+    }
+}
+
+/** A turn that ended: another agent goes on from there. */
+private val ChatItem.ended: Boolean get() = kind == "turn" && json.has("end")
+
+/** What a profile is called beside [other]: by its own name where both are one agent's. */
+private fun AgentProfile.beside(other: AgentProfile?): String = name.takeIf { it.isNotEmpty() && agent == other?.agent } ?: title
+
+/** Says a time that [host] tells, in seconds since 1970 by its own clock, by this phone's clock and in its words, and with the ending it is
+ * read with where it stands in a sentence. */
 @Composable
-internal fun GoingOn(room: ChatRoom, modifier: Modifier) {
+private fun timesOf(host: Computer): (Long, Boolean) -> String {
+    val clock = planClock(0)
+    return { at, ending -> ResetWords.at(at - (host.clockOffset ?: 0), System.currentTimeMillis(), clock.zone, clock.locale, ending) }
+}
+
+/** Its plan ran out: that it is used up and when it renews, or why it does not go on, and the ways on. While one types it is [folded] to
+ * its first line. */
+@Composable
+internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold: () -> Unit) {
     val chat = room.state ?: return
     val stop = chat.planStop ?: return
-    if (chat.working || room.follows) return
-    val forks = "fork" in chat.can
     val host = room.host
     val profile = host.profileOf(room)
-    val fallback = profile?.let { host.startsInstead(it) }?.takeIf { !it.hidden && host.canChat(it.program) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(stop) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
-    val clock = planClock(now / 1000)
-    val seconds = now / 1000
-    fun time(at: Long) = ResetWords.at(at, now, clock.zone, clock.locale, ending = false)
-    // Whose plan it is: the profile's name, else its agent's ("Claude Code"); the limit's own name is not one.
-    val name = profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }
-    val until = stop.until.takeIf { it > 0 }
-    val goes = "go-on" in chat.can
-    var picking by remember(room) { mutableStateOf(false) }
-    // Going on with another agent starts from this conversation (`--from`), which a chat that cannot fork has not.
-    val carry: List<Pair<String, () -> Unit>> = if (!forks) emptyList() else listOf(
-        (fallback?.let { t(R.string.going_continue_with, it.title) } ?: t(R.string.going_continue_any)) to {
-            if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
-        })
-    val goNow: Pair<String, () -> Unit> = t(R.string.going_now) to { room.goOnNow() }
-    val case = stop.caseAt(seconds)
-    // 0.31, as T3 Code's card: used up until a time told, a switch says whether it goes on by itself then; Go on now,
-    // Don't go on and Continue with … beside it. Nothing here says "Failed": the turn waits.
-    val switchable = goes && until != null && (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn)
-    if (room.setAside == stop) return
-    val dont: Pair<String, () -> Unit> = t(R.string.going_dont) to {
-        if (case == PlanStop.Case.GoesOn) room.goOn("off")
-        room.setAside = stop
-    }
-    val buttons = when (case) {
-        // Where it cannot be known, it did not go on, and says why.
-        PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> if (until != null && until <= seconds) listOf(goNow) + carry else carry
-        PlanStop.Case.Passed -> listOf(goNow) + carry
-        PlanStop.Case.Anew -> listOf(goNow) + carry
-        PlanStop.Case.GoesOn, PlanStop.Case.UsedUp -> listOf(goNow, dont) + carry
-    }
-    // While the switch says when, the first line says what holds: used up until then.
-    val long = if (switchable) planLong(stop.copy(case = PlanStop.Case.UsedUp), seconds, name, ::time) else planLong(stop, seconds, name, ::time)
-    val short = planLine(stop.copy(case = if (switchable) PlanStop.Case.UsedUp else stop.case), seconds, ::time) + "."
-    val under = if (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn)
-        (listOfNotNull(profile?.name?.ifEmpty { null }, stop.limit.ifEmpty { null }).joinToString(" · ").let { if (it.isEmpty()) "" else "$it. " } +
-            t(R.string.going_waits)) else null
-    BoxWithConstraints(modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
-        val narrow = maxWidth < 360.dp
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.warning.copy(alpha = if (ink.dark) .13f else .09f))
-            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp).testTag("going-on")) {
-            // What can be done stays in sight, however little room there is over the field.
-            BodyAndFoot(Modifier.weight(1f, fill = false).fillMaxWidth(), fade = 16.dp, beside = true, foot = {
-                Column(Modifier.fillMaxWidth()) {
-                    if (switchable && until != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 44.dp)
-                        .toggleable(case == PlanStop.Case.GoesOn, role = Role.Switch) { on -> room.goOn(if (on) "reset" else "off") }
-                        .testTag("going-switch"), verticalAlignment = Alignment.CenterVertically) {
-                        Text(t(R.string.going_by_itself, time(until)), Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp)
-                        androidx.compose.material3.Switch(case == PlanStop.Case.GoesOn, onCheckedChange = null)
-                    }
-                    if (buttons.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((index, button) in buttons.withIndex()) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
-                            .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button, onClick = button.second)
-                            .padding(horizontal = 13.dp).testTag("going-$index"), contentAlignment = Alignment.Center) {
-                            Text(button.first, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Box(Modifier.padding(top = 2.dp)) { Glyph(G.Clock3, tint = ink.warning, size = 15.dp) }
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (narrow) short else long, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-                        under?.let { Text(it, Modifier.padding(top = 2.dp), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp) }
-                    }
-                }
-            }
+    val instead = profile?.let(host::startsInstead)?.takeIf { !it.hidden && host.canChat(it.program) }
+    val now = clockOf(host, 15_000) / 1_000
+    val case = stop.caseAt(now)
+    val times = timesOf(host)
+    // Going on with another agent starts from this conversation, which not every chat can hand over.
+    val ways = goingWays(stop, now, "go-on" in chat.can, "fork" in chat.can && room.items.any { it.ended })
+    // Whose plan it is: the profile's, else its agent's.
+    val whole = planTitle(stop, now, profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }) { times(it, false) }
+    // Why it does not go on is a sentence: in the plane's head as long as that holds it.
+    val brief = (case.willNot || case == PlanStop.Case.Passed) && (folded || whole.length > LONG_TITLE)
+    // Two profiles of one agent have a plan each.
+    val whose = profile?.name?.takeIf { it.isNotEmpty() && (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn) }
+        ?.let { own -> listOfNotNull(own, said(stop.limit).takeIf { stop.limit != PlanStop.called(null) }).joinToString(" · ") }
+    // What stands under a finger now is not what stood there a moment ago: a press that was meant for that does nothing.
+    val stood = remember(ways, folded) { SystemClock.elapsedRealtime() }
+    fun go(way: GoingWay) {
+        if (tooSoon(SystemClock.elapsedRealtime() - stood)) return
+        when (way) {
+            GoingWay.Carry -> if (instead == null) room.continuing = true else host.goOnFrom(room, null, GoOn.Continue, instead, room.app(R.string.going_go_on_words))
+            GoingWay.Off -> room.goOn("off")
+            GoingWay.At -> room.goOn("reset")
+            GoingWay.Now -> room.goOnNow()
         }
     }
-    if (picking) ContinuePicker(room, null, room.app(R.string.going_go_on_words)) { picking = false }
+    AskPlane(Status.Limit, if (brief) planLine(stop, now) { times(it, false) } else whole, modifier, if (folded) "card-folded" else "going-on",
+        trailing = if (case == PlanStop.Case.UsedUp && stop.until > now) t(R.string.card_renews, times(stop.until, true)) else null, folded = folded, unfold = unfold,
+        answers = if (ways.isEmpty()) null else ({
+            val words = ways.map { way ->
+                when (way) {
+                    GoingWay.Carry -> if (instead == null) t(R.string.card_continue_with) else t(R.string.going_continue_with, instead.beside(profile))
+                    GoingWay.Off -> t(R.string.card_dont_go_on)
+                    GoingWay.At -> t(R.string.card_go_on_at, times(stop.until, true))
+                    GoingWay.Now -> t(R.string.card_go_on_now)
+                }
+            }
+            if (ways.size > 1) AnswerPair(words[0], words[1], { go(ways[0]) }, { go(ways[1]) }, plainTag = ways[0].tag, mainTag = ways[1].tag)
+            else MainAnswer(words[0], tag = ways[0].tag) { go(ways[0]) }
+        }), content = when {
+            brief -> ({ NameText(whole) })
+            whose != null -> ({ NameText(whose, color = ink.muted, style = Type.second) })
+            else -> null
+        })
+}
+
+/** It is not signed in: that is done in the agent's own program, so the chat goes on as a Terminal for it. */
+@Composable
+internal fun NotSignedIn(room: ChatRoom, modifier: Modifier) =
+    NetLine(Net.NeedsYou, t(R.string.chat_signin, asker(room)), modifier, "chat-signin", t(R.string.card_sign_in), onAction = room::showTerminal)
+
+/** The limit of an older chat: until when. */
+@Composable
+internal fun LimitReached(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold: () -> Unit) {
+    val chat = room.state ?: return
+    AskPlane(Status.Limit, t(R.string.chat_limit, said(PlanStop.called(chat.limitName)), timesOf(room.host)((chat.limitUntil ?: 0) / 1_000, false)), modifier,
+        if (folded) "card-folded" else "chat-limit", folded = folded, unfold = unfold)
 }

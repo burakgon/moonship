@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,15 +34,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
-import com.bgnresearch.moonship.kit.AskPlane
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
-import com.bgnresearch.moonship.kit.Status
 import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.Type
-import com.bgnresearch.moonship.kit.atMost
 import com.bgnresearch.moonship.kit.tells
 import com.bgnresearch.moonship.kit.yields
 import kotlinx.coroutines.delay
@@ -120,15 +116,13 @@ internal sealed interface FootCard {
 
     /** An approval, or a question: [turn] tells each from the one before it, and each question of a card that asks several. */
     data class Asks(val ask: ChatAsk, val turn: Int) : FootCard { override val key get() = "ask $turn" }
-    /** Its plan stopped it. */
-    data object PlanStopped : FootCard { override val key get() = "plan" }
-    /** It is not signed in, or a limit is reached. */
-    data object Blocked : FootCard { override val key get() = "blocked" }
+    /** What keeps it from going on: its plan ran out, or it is not signed in. */
+    data class Stopped(val by: Hindrance) : FootCard { override val key get() = by.name }
 }
 
 /** Of all that waits what the person is asked comes first. */
 private val ChatRoom.card: FootCard?
-    get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: FootCard.PlanStopped.takeIf { stopsAtPlan } ?: FootCard.Blocked.takeIf { blocked != null }
+    get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
 
 /** What stands under a conversation: one plane, which shows one thing at a time, and under it the one row with the field. That row is
  * never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
@@ -175,7 +169,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         when (over) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
-            Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins), slot) { focuses.clearFocus() }
+            Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins)) { focuses.clearFocus() }
             Over.Ways -> TwoWays(room, does, line)
             Over.Step -> WorkLine(room, saying.working, going, line.yields()) { page = it }
             Over.Nothing -> Unit
@@ -294,24 +288,23 @@ private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, end
 /** What the agent waits on, in the plane's place. While one types in the field it is [folded] to its title, so that the words have the
  * room, and a press on that puts the keyboard down and has all of it back. */
 @Composable
-private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: CardKeys, modifier: Modifier, slot: Modifier, unfold: () -> Unit) {
+private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     when (card) {
         // Each card, and each question of one, is met at its beginning and told anew, wherever the one before it was scrolled to.
         is FootCard.Asks -> key(card.turn) {
+            LaunchedEffect(folded) { if (!folded) room.asks.opens() }
             when (val ask = card.ask) {
                 is ChatAsk.Allow -> AllowCard(room, ask, folded, keys, modifier, unfold)
                 is ChatAsk.Question -> QuestionCard(room, ask, folded, keys, modifier, unfold)
             }
         }
-        FootCard.PlanStopped -> if (folded) FoldedCard(planStopTitle(room), Status.Limit, modifier.yields(), unfold)
-            else GoingOn(room, slot.atMost(.62f))
-        FootCard.Blocked -> Box(slot.yields()) { Blocked(room) }
+        is FootCard.Stopped -> when (card.by) {
+            Hindrance.SignIn -> NotSignedIn(room, modifier.yields())
+            Hindrance.Plan -> GoingOn(room, folded, modifier.yields(), unfold)
+            Hindrance.Limit -> LimitReached(room, folded, modifier.yields(), unfold)
+        }
     }
 }
-
-@Composable
-private fun FoldedCard(title: String, sign: Status, modifier: Modifier, unfold: () -> Unit) =
-    AskPlane(sign, title, modifier, "card-folded", folded = true, unfold = unfold)
 
 /** The two ways on, by their names. While the agent works: into its turn, or after it. Of a waiting message that is being changed: as it
  * was, or as it is now, both at its place. */

@@ -84,7 +84,6 @@
     <string name="chat_skipped">Atlandı</string>
     <string name="chat_answered">Yanıtlandı</string>
     <string name="chat_signin">%1$s bu bilgisayarda oturum açmamış.</string>
-    <string name="chat_signin_action">Terminalde Oturum Aç</string>
     <string name="chat_limit">%1$s doldu; %2$s olunca yenilenir.</string>
     <string name="chat_show">Sohbet Olarak Göster</string>
     <string name="chat_show_terminal">Terminal’i Göster</string>

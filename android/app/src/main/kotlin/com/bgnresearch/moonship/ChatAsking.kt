@@ -53,8 +53,11 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     private var cameAt = Long.MIN_VALUE / 2
     /** For how long it has stood there. */
     val stood: Long get() = clock() - cameAt
-    /** Whether a press now is for what is in sight: a finger that was on its way as it came was for what stood there before. */
-    val takesPress: Boolean get() = !tooSoon(stood)
+    private var openedAt = Long.MIN_VALUE / 2
+    /** It opens where only its title stood: now its answers are where that was pressed. */
+    fun opens() { openedAt = clock() }
+    /** Whether a press now is for what is in sight: a finger that was on its way as it came or opened was for what stood there before. */
+    val takesPress: Boolean get() = !tooSoon(minOf(stood, clock() - openedAt))
 
     // An approval is read before it is allowed.
 

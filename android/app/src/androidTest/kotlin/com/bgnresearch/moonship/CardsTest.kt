@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.PlanStop
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,5 +113,38 @@ internal class CardsTest : Tour() {
         tap("question-answer")
         waitFor("answered", 15_000) { room.items.first { it.id == "i24" }.state == "answered" }
         assertEquals(mapOf("q1" to listOf("keep"), "q2" to listOf("tabs", "min")), room.answer("i24")?.optJSONObject("answers").lists())
+    }
+
+    /** Its plan ran out: it goes on by itself at the reset once one says so, that can be taken back, and another agent can take over instead. */
+    @Test fun whatItsPlanStoppedGoesOnAtTheResetUntilThatIsTakenBack() {
+        begin()
+        val room = chat("Go on after the limit")
+        fun case() = room.state?.planStop?.case
+        waitFor("its plan's stop", 30_000) { room.hindrance == Hindrance.Plan }
+        seen("chat-going-at")
+        settle(16)
+        shot("cards-limit")
+        tap("chat-going-at")
+        waitFor("set to go on", 15_000) { case() == PlanStop.Case.GoesOn }
+        seen("chat-going-now")
+        settle(16)
+        shot("cards-limit-goes-on")
+        tap("chat-going-off")
+        waitFor("as it was", 15_000) { case() == PlanStop.Case.UsedUp }
+        seen("chat-going-carry")
+        settle(16)
+        tap("chat-going-carry")
+        seen("continue-list")
+        shot("cards-limit-continue", 900)
+        back()
+        seen("continue-list", there = false)
+        // While one types it waits under its title, and is there again as it was.
+        write("chat-field")
+        seen("card-folded")
+        assertFalse(exists("chat-going-at"))
+        shot("cards-limit-folded", 400)
+        tap("card-folded")
+        seen("chat-going-at")
+        assertEquals("nothing was said", 0, ask { room.outbox.size })
     }
 }

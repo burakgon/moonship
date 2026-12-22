@@ -84,7 +84,6 @@
     <string name="chat_skipped">Skipped</string>
     <string name="chat_answered">Answered</string>
     <string name="chat_signin">%1$s is not signed in on this computer.</string>
-    <string name="chat_signin_action">Sign In in Terminal</string>
     <string name="chat_limit">Your %1$s is used up until %2$s.</string>
     <string name="chat_show">Show as Chat</string>
     <string name="chat_show_terminal">Show Terminal</string>

@@ -555,6 +555,11 @@ class ChatCardWordsTest {
         assertFalse("the next question of the card only just came", phone.asks.takesPress)
         phone.later += 400
         assertTrue(phone.asks.takesPress)
+        // Folded to its title while one types, and pressed there: its answers come up under that finger.
+        phone.asks.opens()
+        assertFalse(phone.asks.takesPress)
+        phone.later += 400
+        assertTrue(phone.asks.takesPress)
     }
 
     private companion object {
