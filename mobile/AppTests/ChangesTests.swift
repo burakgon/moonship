@@ -1039,7 +1039,7 @@ struct DiffLandingTests {
         let fresh = try await book.file("a.rs", for: there.terminal)
         book.follow("a.rs", in: fresh)
         #expect(book.lines["a.rs"]?.line == 12 && book.lines["a.rs"]?.text == "Why?")
-        book.comment(on: "a.rs", now: true) {}
+        book.comment(on: "a.rs", now: true)
         try await there.until { book.acting == nil }
         #expect(there.asked("pull-do").last == ["pull-do", id, "7", "line", "a.rs", "12", "right", "now", "Why?"])
         #expect(book.lines["a.rs"] == nil)
@@ -1049,7 +1049,7 @@ struct DiffLandingTests {
         let at = try #require(next.lines.firstIndex { $0.text == "+two" })
         book.lines["a.rs"] = PullLineDraft(anchor: next.anchor(at...at), text: "And here?")
         (head, diff) = ("ghi", one)
-        book.comment(on: "a.rs", now: false) {}
+        book.comment(on: "a.rs", now: false)
         try await there.until { book.acting == nil }
         #expect(there.asked("pull-do").last == ["pull-do", id, "7", "line", "a.rs", "10", "right", "add", "And here?"])
         // The line itself is gone: nothing is sent, and the words stay.
@@ -1057,7 +1057,7 @@ struct DiffLandingTests {
         book.lines["a.rs"] = PullLineDraft(anchor: patch.anchor(row...row), text: "Gone?")
         (head, diff) = ("jkl", one.replacingOccurrences(of: "+two", with: "+2"))
         let sent = there.asked("pull-do").count
-        book.comment(on: "a.rs", now: true) {}
+        book.comment(on: "a.rs", now: true)
         try await there.until { book.acting == nil }
         #expect(there.asked("pull-do").count == sent && book.issue != nil && book.lines["a.rs"]?.text == "Gone?")
     }
@@ -1113,6 +1113,49 @@ struct DiffLandingTests {
         book.refresh()
         await book.settled()
         #expect(book.comment == "Half a thought" && book.lines["a.rs"]?.text == "Why?")
+    }
+
+    @Test func ofWhatWasSentNothingStaysInItsField() async throws {
+        var answer: String?
+        let there = try await ScriptedComputer([
+            "pull-page": { _ in pull(#""head":"abc""#) }, "pull-do": { _ in answer },
+            "pull-more": { _ in #"{"version":1,"files":[{"path":"a.rs"}]}"# },
+            "pull-diff": { _ in #"{"version":1,"diff":\#(json(one))}"# },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.pull(of: there.terminal, on: there.host)
+        book.refresh()
+        let patch = try #require(try await book.file("a.rs", for: there.terminal)?.halves.first?.patch)
+        await book.settled()
+        /// Sends, and writes on before GitHub has answered.
+        func send(_ press: () -> Void, _ on: () -> Void = {}) async throws {
+            let before = there.asked("pull-do").count
+            answer = nil
+            press()
+            try await there.until { there.asked("pull-do").count > before }
+            on()
+            answer = pull(#""head":"abc""#)
+            there.release()
+            try await there.until { book.acting == nil }
+            await book.settled()
+        }
+        book.write(.comment)
+        book.comment = "First. "
+        try await send(book.send) { book.comment += "Then this." }
+        #expect(book.comment == "Then this." && book.writing == .comment)
+        try await send(book.send)
+        #expect(there.asked("pull-do").last?.last == "Then this." && book.comment.isEmpty && book.writing == nil)
+        book.replies["one"] = "Yes."
+        try await send({ book.reply(to: "one") }) { book.replies["one"]? += "\nOr no." }
+        #expect(book.replies["one"] == "Or no.")
+        book.lines["a.rs"] = PullLineDraft(anchor: patch.anchor(4...4), text: "Why?")
+        try await send({ book.comment(on: "a.rs", now: true) }) { book.lines["a.rs"]?.text += " Here too." }
+        #expect(book.lines["a.rs"]?.text == "Here too.")
+        // Written anew meanwhile, it is another one.
+        book.write(.changes)
+        book.changes = "Split it."
+        try await send(book.send) { book.changes = "Leave it." }
+        #expect(book.changes == "Leave it." && book.writing == .changes)
     }
 
     @Test func whyTheFilesCouldNotBeReadIsSaidAndAskedAgain() async throws {

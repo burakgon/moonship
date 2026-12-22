@@ -422,9 +422,18 @@ final class PullBook {
     func reply(to thread: String) {
         guard let text = replies[thread] else { return }
         act(.reply(thread), ["reply", thread, text]) { [self] in
-            // What was typed while it went stays.
-            if replies[thread] == text { replies[thread] = nil }
+            replies[thread] = Self.left(in: replies[thread] ?? "", after: text).nilIfEmpty
         }
+    }
+
+    /// What stays in a field once `sent` went from it: what was written on
+    /// since, never the part GitHub already has. Words that were written
+    /// anew meanwhile stay whole.
+    private static func left(in written: String, after sent: String) -> String {
+        let sent = sent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = written.drop(while: \.isWhitespace)
+        guard words.hasPrefix(sent) else { return written }
+        return String(words.dropFirst(sent.count).drop(while: \.isWhitespace))
     }
 
     /// Marks a file viewed, or no longer. It shows at once, and goes back
@@ -508,21 +517,21 @@ final class PullBook {
 
     func stopWriting() { writing = nil }
 
-    /// Sends what is in the field.
+    /// Sends what is in the field, which goes once nothing is left in it.
     func send() {
         switch writing {
         case .comment:
             let text = comment
             act(.comment, ["comment", text]) { [self] in
-                if comment == text { comment = "" }
-                writing = nil
+                comment = Self.left(in: comment, after: text)
+                if comment.isEmpty { writing = nil }
                 result = String(localized: "Commented.")
             }
         case .changes:
             let text = changes
             act(.askChanges, ["review", "request-changes", text]) { [self] in
-                if changes == text { changes = "" }
-                writing = nil
+                changes = Self.left(in: changes, after: text)
+                if changes.isEmpty { writing = nil }
                 refresh()
             }
         case nil: break
@@ -545,7 +554,7 @@ final class PullBook {
     /// Sends the comment written on a line of `path`: now, or into the
     /// reader's review. The computer puts it on the branch as it is by then,
     /// so the line is always looked for first in the diff of that.
-    func comment(on path: String, now: Bool, sent: @escaping () -> Void) {
+    func comment(on path: String, now: Bool) {
         guard acting == nil, let host, host.canInteract, item != nil, let draft = lines[path], draft.written else { return }
         let about = number
         acting = .line(now: now)
@@ -582,9 +591,9 @@ final class PullBook {
             }
             guard await tell(["line", path, String(line.line), line.old ? "left" : "right", now ? "now" : "add", line.text], on: host)
             else { return }
-            if lines[path]?.text == draft.text { lines[path] = nil }
+            let left = Self.left(in: lines[path]?.text ?? "", after: draft.text)
+            if left.isEmpty { lines[path] = nil } else { lines[path]?.text = left }
             result = now ? String(localized: "Commented.") : String(localized: "Added to your review.")
-            sent()
             refresh()
         }
     }

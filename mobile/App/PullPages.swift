@@ -263,7 +263,7 @@ struct PullFileView: View {
 
     private func send(_ book: PullBook, now: Bool) {
         typing = false
-        book.comment(on: path, now: now) {}
+        book.comment(on: path, now: now)
     }
 
     private func put(away book: PullBook) {
