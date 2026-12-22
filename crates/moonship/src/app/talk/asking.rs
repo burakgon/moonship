@@ -382,11 +382,11 @@ impl Talk {
 
     /// Whether what stands in the field is a message of its own and no answer
     /// to an approval, as on the phones: written before that came, one that
-    /// waits, being changed, or with a quote or a file beside it, which no
-    /// answer takes along.
+    /// waits, being changed, with a quote or a file beside it, which no
+    /// answer takes along, or a command.
     pub(super) fn a_message(&self) -> bool {
         let of = &self.composer;
-        of.editing.is_some() || !of.quotes.is_empty() || !of.files.is_empty() || self.asking.as_ref().is_some_and(|a| a.before)
+        of.editing.is_some() || !of.quotes.is_empty() || !of.files.is_empty() || self.asking.as_ref().is_some_and(|a| a.before) || self.a_command()
     }
 
     /// Answers an approval with one of its choices. With a no go the words
@@ -440,21 +440,16 @@ impl Talk {
 
     /// A message of its own goes to wait its turn while an approval asks, by
     /// Return and by the button; words for a card that has no "no" here, too.
-    /// Whether the field holds one.
+    /// A command runs at once. Whether the field holds one of these.
     pub fn behind_the_card(&mut self) -> bool {
         let waits = self.open_ask().is_some_and(|a| a.str("of") == "allow" && (self.a_message() || !of_trust(a) && !self.refusable()));
         if !waits || self.composer.empty() {
             return false;
         }
-        self.send(true);
-        // Only what went says so; one that sends nothing changes nothing,
-        // and the words stay their own. What is written from here on, typed
-        // or pasted, is written under the card.
-        if self.composer.empty() {
+        // Only a message that went says so; one that sends nothing changes
+        // nothing, and the words stay their own.
+        if self.send(true) {
             self.composer.warning = Some(WAITS.to_owned());
-            if let Some(asking) = &mut self.asking {
-                asking.before = false;
-            }
         }
         true
     }

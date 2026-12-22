@@ -3995,6 +3995,59 @@ fn words_under_an_approval_without_a_no_wait_their_turn() {
     assert_eq!(answer_of(&host, &id, "i3"), None);
 }
 
+/// A line to run or a command written under an approval does what it does
+/// anywhere, by Return and by the button, and leaves the approval open: it
+/// went as its no, so that "!ls" to look first refused what was asked. One of
+/// the agent's own waits its turn. Don't Allow goes without a command, which
+/// stays in the field.
+#[test]
+fn a_command_written_under_an_approval_is_no_answer_to_it() {
+    for button in [false, true] {
+        let host = Client::new();
+        let script = approval(0).replace(r#"["stop","queue","steer"]"#, r#"["stop","queue","steer","shell","compact","status"]"#);
+        let commands = r#"{"after":0,"commands":[{"name":"/bench","about":"Run the bench","hint":"which"}]}"#;
+        let id = play(&host, &script.replacen('\n', &format!("\n{commands}\n"), 1));
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        let go = |app: &mut App| if button { app.click("talk-dock send") } else { press(app, 0x24, 0, ["\r"; 3]) };
+        let read = || host.ok(&["chat", "read", &id, "--json"]);
+        let waits = "It waits its turn: it goes once the question above is answered.";
+        press(&mut app, 0x12, SHIFT, ["!", "1", "!"]);
+        app.ask("commit ls bench");
+        until(|| composer(&mut app) == "!ls bench");
+        go(&mut app);
+        until(|| composer(&mut app).is_empty());
+        until(|| read().lines().any(|l| l.contains(r#""title":"You ran","what":"ls bench""#)) || answer_of(&host, &id, "i3").is_some());
+        assert_eq!(answer_of(&host, &id, "i3"), None, "button {button}: the line was the no");
+        assert!(!app.scene().contains(waits), "button {button}: {}", app.scene());
+        // The window's own: the panel of its status opens.
+        app.ask("commit /status of it");
+        go(&mut app);
+        until(|| composer(&mut app).is_empty());
+        assert_eq!(answer_of(&host, &id, "i3"), None, "button {button}: the command was the no");
+        see(&mut app, "\nparity-panel-status ");
+        app.click("parity-close");
+        until(|| !app.scene().contains("\nparity-panel-status "));
+        // The agent's own, which its list told of as the "/" was typed.
+        app.ask("commit /");
+        see(&mut app, "\ntalk-dock menu-0 ");
+        app.ask("commit bench the idle one");
+        until(|| composer(&mut app) == "/bench the idle one" && !app.scene().contains("\ntalk-dock menu-0 "));
+        go(&mut app);
+        see(&mut app, waits);
+        until(|| read().lines().any(|l| l.contains(r#""text":"/bench the idle one""#) && l.contains(r#""state":"waiting""#)));
+        assert_eq!(answer_of(&host, &id, "i3"), None, "button {button}: the agent's command was the no");
+        app.ask("commit /compact keep the numbers");
+        app.click("talk-card choice-deny");
+        until(|| answer_of(&host, &id, "i3").is_some());
+        let answer = answer_of(&host, &id, "i3").unwrap();
+        assert!(answer.contains(r#""choice":"deny""#) && !answer.contains("words"), "button {button}: {answer}");
+        assert_eq!(composer(&mut app), "/compact keep the numbers", "button {button}");
+    }
+}
+
 /// The words from before an approval sent to wait their turn, by Return or by
 /// the button, what is pasted then is written under it: it is its no.
 #[test]
@@ -4060,7 +4113,8 @@ fn the_send_button_over_the_question_of_trust_answers_nothing() {
 
 /// A Return that sends nothing changes nothing: words that stood in the
 /// field before the card came stay a message of their own after it, and a
-/// second Return never makes them the card's answer.
+/// second Return never makes them the card's answer. A line to run from
+/// before it runs.
 #[test]
 fn a_return_that_sends_nothing_leaves_words_from_before_a_card_its_own() {
     let host = Client::new();
@@ -4093,6 +4147,16 @@ fn a_return_that_sends_nothing_leaves_words_from_before_a_card_its_own() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(answer_of(&host, &id, "q3").is_none(), "words from before the card answered it: {:?}", answer_of(&host, &id, "q3"));
     assert_eq!(composer(&mut app), "!");
+    // Whole, the line runs at once: it is not said to wait.
+    app.ask("commit ls");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""title":"You ran","what":"ls""#));
+    assert_eq!((composer(&mut app).as_str(), answer_of(&host, &id, "q3")), ("", None));
+    assert!(!app.scene().contains("It waits its turn"), "{}", app.scene());
+    // What is written once it ran is written under the card.
+    app.ask("commit No, by hand");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "q3").is_some_and(|a| a.contains(r#""words":"No, by hand""#)));
 }
 
 /// Types `text` key by key, as a person does: a letter's key, then the next.

@@ -189,8 +189,7 @@ impl Talk {
     /// Words of the field's own that stand under a question go to wait
     /// their turn, and the card says so.
     pub(super) fn send_over_question(&mut self) {
-        self.send(true);
-        if self.composer.empty()
+        if self.send(true)
             && let Some(a) = &mut self.asking
         {
             a.said = Some(WAITS_HERE.to_owned());

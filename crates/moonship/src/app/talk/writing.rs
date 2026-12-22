@@ -677,8 +677,25 @@ impl Talk {
     }
 
     /// Sends what is written: now, read at the agent's next step while it
-    /// works, or after, in the queue. A command of Moonship's runs.
-    pub fn send(&mut self, after: bool) {
+    /// works, or after, in the queue. A command of Moonship's runs. Whether
+    /// a message went.
+    pub fn send(&mut self, after: bool) -> bool {
+        let went = self.send_written(after);
+        self.written_anew();
+        went
+    }
+
+    /// With the field empty, what is written from now on is written with the
+    /// card in front of the person, typed or pasted.
+    fn written_anew(&mut self) {
+        if self.composer.empty()
+            && let Some(asking) = &mut self.asking
+        {
+            asking.before = false;
+        }
+    }
+
+    fn send_written(&mut self, after: bool) -> bool {
         if self.composer.quotes.is_empty() && self.composer.files.is_empty() && self.composer.editing.is_none() {
             let text = self.composer.text().to_owned();
             // A line that begins with ! runs in the workspace (0.29, parity).
@@ -687,16 +704,15 @@ impl Talk {
                     self.composer.clear();
                     self.composer.keep();
                     self.say_draft(true);
-                    return;
+                    return false;
                 }
-                Some(false) => return,
+                Some(false) => return false,
                 None => {}
             }
             let facts = self.facts();
             if let Some((slash, rest)) = slash::typed(&text, &facts) {
                 let rest = rest.to_owned();
-                self.run(slash, &rest);
-                return;
+                return self.run(slash, &rest, after);
             }
         }
         if self.composer.empty() {
@@ -706,11 +722,11 @@ impl Talk {
                 self.restore_files();
                 self.composer.keep();
             }
-            return;
+            return false;
         }
         if !self.composer.files.iter().all(File::ready) {
             self.composer.warning = Some("The files are still on their way.".into());
-            return;
+            return false;
         }
         let text = self.composer.message();
         // An agent's own command never goes into a turn that runs: it is a
@@ -740,10 +756,20 @@ impl Talk {
         self.composer.keep();
         self.say_draft(true);
         self.follow_end();
+        true
     }
 
-    /// Runs a command of Moonship's with the words after it.
-    fn run(&mut self, slash: &slash::Slash, rest: &str) {
+    /// Whether the field holds a command and no words: one of Moonship's or
+    /// a line for the shell, which run at once, or one of the agent's own,
+    /// which waits for a turn of its own.
+    pub(super) fn a_command(&self) -> bool {
+        let text = self.composer.text();
+        super::panels::runs(&self.composer, &self.conv.state) || text.trim_start().starts_with('/') && (slash::typed(text, &self.facts()).is_some() || self.agents_command(text))
+    }
+
+    /// Runs a command of Moonship's with the words after it, those that are
+    /// a message sent as `after` says. Whether a message went.
+    fn run(&mut self, slash: &slash::Slash, rest: &str, after: bool) -> bool {
         self.composer.clear();
         self.composer.keep();
         self.say_draft(true);
@@ -757,20 +783,21 @@ impl Talk {
                 self.ask(request);
             }
             Run::Plan => {
-                let Some(access) = super::access::Access::of(&self.conv.state) else { return };
-                let Some((plan, on, back)) = access.plan else { return };
+                let Some(access) = super::access::Access::of(&self.conv.state) else { return false };
+                let Some((plan, on, back)) = access.plan else { return false };
                 // With words after it, it plans them.
                 let value = if on && rest.is_empty() { back } else { plan };
                 self.choose("mode", &value);
                 if !rest.is_empty() {
                     self.composer.set(rest);
-                    self.send(false);
+                    return self.send(after);
                 }
             }
             Run::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Run::Window => self.wants.push(Want::Slash(self.terminal, slash.name.to_owned(), rest.to_owned())),
             Run::Chat(run) => run(self, rest),
         }
+        false
     }
 
     /// Sends a message that did not go, or may not have, once more: its
@@ -1155,13 +1182,7 @@ impl Talk {
     }
 
     fn after_edit(&mut self) {
-        // Emptied, the field's words from now on are written with the card
-        // in front of the person.
-        if self.composer.empty()
-            && let Some(a) = self.asking.as_mut()
-        {
-            a.before = false;
-        }
+        self.written_anew();
         super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;
