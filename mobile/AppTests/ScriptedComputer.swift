@@ -5,7 +5,9 @@ import Testing
 @testable import Moonship
 
 /// A computer with one workspace, "draw-less", that answers what the app asks
-/// of its Projects from a script and keeps what it was asked, in order.
+/// of its Projects from a script and keeps what it was asked, in order. What
+/// is typed into its Terminal it keeps too, and says that it has it only when
+/// it is told to.
 @MainActor final class ScriptedComputer {
     let host: Computer
     let terminal: Terminal
@@ -25,26 +27,46 @@ import Testing
     /// The streams the app has opened to each chat, the last one last.
     private var open = [TerminalID: [UInt32]]()
     private var held = [(id: UInt32, words: [String])]()
-    private let pipe: Pipe
+    /// What was typed into the Terminal, one for each write.
+    private(set) var typed = [String]()
+    private var unconfirmed = [UInt32]()
+    private var pipe = Pipe()
     private var running: Task<Void, Never>?
 
     static let id = String(repeating: "a", count: 32)
     static let key = String(repeating: "b", count: 64)
 
-    /// `host`: the computer of a window, else one of its own.
-    init(_ answers: [String: ([String]) -> String?], host: Computer? = nil) async throws {
+    /// `host`: the computer of a window, else one of its own, of `profile`.
+    init(
+        _ answers: [String: ([String]) -> String?],
+        profile: Profile = Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")),
+        host: Computer? = nil, terminal make: (Computer) -> Terminal = { Terminal(id: 1, host: $0) }
+    ) async throws {
         self.answers = answers
-        let host = host ?? Computer(Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")))
+        let host = host ?? Computer(profile)
         self.host = host
-        terminal = Terminal(id: 1, host: host)
-        pipe = Pipe()
-        let bridge = Bridge(pipe)
-        host.bridge = bridge
+        terminal = make(host)
         host.terminals[1] = terminal
         host.layout.rows = host.terminals.keys.sorted().map { .terminal($0) }
+        try await connect()
+        host.projects.refresh(on: host)
+        try await until { self.host.projects.row(for: 1)?.workspace != nil }
+    }
+
+    /// A connection, or the next one after it broke.
+    func connect() async throws {
+        running?.cancel()
+        let pipe = Pipe()
+        self.pipe = pipe
+        let bridge = Bridge(pipe)
+        host.bridge = bridge
         host.state = .online
+        (unconfirmed, begun, open) = ([], [:], [:])
         pipe.receive = { [weak self] id, words in self?.answer(id, words) }
-        let pipe = pipe
+        pipe.typed = { [weak self] id, text in
+            self?.typed.append(text)
+            self?.unconfirmed.append(id)
+        }
         pipe.opened = { [weak self] id, terminal in
             self?.open[terminal, default: []].append(id)
             for line in self?.chats[terminal] ?? [] { pipe.say(line, on: id) }
@@ -52,8 +74,22 @@ import Testing
         pipe.wrote = { [weak self] id, terminal, words in self?.wrote(words, to: terminal, on: id) }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
-        host.projects.refresh(on: host)
-        try await until { self.host.projects.row(for: 1)?.workspace != nil }
+    }
+
+    /// The Terminal in front, with its program ready for keys.
+    func show() throws {
+        host.selected = 1
+        terminal.ingest(.attached(80, 24, 0))
+        try #require(terminal.inputReady)
+    }
+
+    /// Says that it has what was typed first of what it said nothing of yet.
+    func confirm() async throws {
+        let bridge = try #require(host.bridge)
+        let waiting = bridge.unacknowledgedWrites
+        try #require(!unconfirmed.isEmpty)
+        pipe.done(unconfirmed.removeFirst())
+        try await until { bridge.unacknowledgedWrites < waiting }
     }
 
     func stop() {
@@ -126,6 +162,7 @@ import Testing
         var opened: (@MainActor (UInt32, TerminalID) -> Void)?
         var wrote: (@MainActor (UInt32, TerminalID, String) -> Void)?
         private var chats = [UInt32: TerminalID]()
+        var typed: (@MainActor (UInt32, String) -> Void)?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -172,6 +209,11 @@ import Testing
                 let agent = String(decoding: all.dropFirst(9), as: UTF8.self)
                 return MainActor.assumeIsolated { receive?(id, ["models", agent]) }
             }
+            // 4 is typed into a Terminal: its number, then the bytes with their length.
+            if all.count > 13, all[4] == 4 {
+                let text = String(decoding: all.dropFirst(13), as: UTF8.self)
+                return MainActor.assumeIsolated { typed?(id, text) }
+            }
             // 56 is a Projects question: its words, each with its length.
             guard all.count >= 9, all[4] == 56 else { return reply(id, "malformed request") }
             var rest = all.dropFirst(9)
@@ -195,6 +237,8 @@ import Testing
             let frame = little(payload.count) + payload
             source.yield(.bytes(Data([2]) + little(Int(id)) + little(frame.count) + frame))
         }
+
+        func done(_ id: UInt32) { source.yield(.bytes(Data([2]) + little(Int(id)) + little(5) + little(1) + [3])) }
 
         private func little(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
         private func number(_ data: Data) -> UInt32 {

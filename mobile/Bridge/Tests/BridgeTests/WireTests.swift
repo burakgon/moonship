@@ -697,6 +697,21 @@ private let sharedFolder = #"""
     #expect(b.unacknowledgedWrites == 0)
 }
 
+@Test @MainActor func aWriteIsToldOnceWhetherTheComputerHasIt() throws {
+    let b = Bridge(send: { _ in }, stop: {})
+    var told = [String]()
+    b.onWriteFailure = { _, _ in told.append("lost") }
+    try b.receive(hello)
+    try b.write(to: 3, Data([65])) { told.append("first \($0)") }
+    try b.write(to: 3, Data([66]))
+    try b.write(to: 4, Data([67])) { told.append("last \($0)") }
+    try b.receive(Packet.make(2, 1, frame(Data([3]))))
+    #expect(told == ["first true"])
+    b.close()
+    b.close()
+    #expect(told == ["first true", "last false", "lost"])
+}
+
 @Test @MainActor func anIdleWriterCanCloseWithoutImplyingThatInputWasLost() throws {
     let client = Bridge(send: { _ in }, stop: {})
     var warnings = 0

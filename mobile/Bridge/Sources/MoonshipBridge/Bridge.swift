@@ -355,7 +355,13 @@ public final class Bridge {
     private var writer: UInt32?
     // Receipts are ordered across panes. Keep only the destination and
     // size and send time, never typed bytes. Wheel receipts have no key.
-    private var writes: [(destination: TerminalID?, size: Int, sent: ContinuousClock.Instant)] = []
+    private struct Write {
+        let destination: TerminalID?
+        let size: Int
+        let sent: ContinuousClock.Instant
+        let receipt: ((Bool) -> Void)?
+    }
+    private var writes: [Write] = []
     // Stream 1 can deliver output and the mux can answer heartbeats while
     // Core no longer acknowledges writes on another channel. New writes
     // do not prove progress. Only an ordered receipt restarts this clock.
@@ -963,9 +969,16 @@ public final class Bridge {
 
     /// All keystrokes travel on the same stream, in order, with bounded
     /// outstanding acknowledgements. Never enqueue a key for a future link.
-    public func write(to terminal: TerminalID, _ bytes: Data, wheel: Bool = false) throws {
+    /// `receipt` is told once whether the computer has these bytes: false
+    /// where the stream ended before it said so, and they may have arrived.
+    public func write(
+        to terminal: TerminalID, _ bytes: Data, wheel: Bool = false, receipt: ((Bool) -> Void)? = nil
+    ) throws {
         guard ready else { throw BridgeFailure.disconnected }
-        guard !bytes.isEmpty else { return }
+        guard !bytes.isEmpty else {
+            receipt?(true)
+            return
+        }
         // Receipts must stay ordered, but a fling must not consume any
         // of the 64 keyboard slots. Once 32 writes of either kind are in
         // flight, stop adding scroll events. This bounds the queue at 96.
@@ -991,15 +1004,18 @@ public final class Bridge {
         if !wheel { lastWrite = sent }
         lastActivity = sent
         if writes.isEmpty { receiptProgress = sent }
-        writes.append((wheel ? nil : terminal, bytes.count, sent))
+        writes.append(
+            Write(destination: wheel ? nil : terminal, size: bytes.count, sent: sent, receipt: receipt))
         outstanding += bytes.count
         transmit(Packet.request(frame, id: writer, open: opening))
     }
 
     private func written(_ result: Result<Reply, Error>) {
         if case .success(.done) = result, !writes.isEmpty {
-            outstanding -= writes.removeFirst().size
+            let taken = writes.removeFirst()
+            outstanding -= taken.size
             receiptProgress = writes.isEmpty ? nil : .now
+            taken.receipt?(true)
             return
         }
         let reason: Error
@@ -1010,10 +1026,12 @@ public final class Bridge {
         }
         if let writer { discard(writer) }
         writer = nil
-        let affected = Set(writes.compactMap(\.destination))
+        let lost = writes
+        let affected = Set(lost.compactMap(\.destination))
         writes.removeAll()
         receiptProgress = nil
         outstanding = 0
+        for write in lost { write.receipt?(false) }
         if !affected.isEmpty { onWriteFailure?(affected, reason) }
     }
 

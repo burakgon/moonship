@@ -41,6 +41,8 @@ struct SavedDraft: Codable, Identifiable, Sendable, Equatable {
     var attempt: AgentDraft.Attempt?
     /// Whether its field was open: it opens again with the words.
     var open: Bool?
+    /// Some of the words were sent, and nothing said that they arrived.
+    var sent: Bool?
 }
 
 /// Words written in a field and not sent yet, kept on this device: the system
@@ -154,7 +156,7 @@ actor DraftArchive {
         guard notes.contains(previous), !notes.contains(where: { $0.id == id }) else { return false }
         let copy = SavedDraft(
             id: id, launch: Self.launch, scope: previous.scope, date: Date(), text: previous.text,
-            attempt: previous.attempt, open: previous.open)
+            attempt: previous.attempt, open: previous.open, sent: previous.sent)
         try write([copy] + notes.filter { $0.id != previous.id }, key)
         revisions[id] = revision
         revisions[previous.id] = .max

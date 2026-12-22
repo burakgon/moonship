@@ -108,7 +108,13 @@ struct ComposeField: UIViewRepresentable {
 }
 
 final class ComposeView: UITextView {
-    weak var terminal: Terminal?
+    weak var terminal: Terminal? {
+        didSet {
+            guard terminal !== oldValue else { return }
+            if oldValue?.field === self { oldValue?.field = nil }
+            terminal?.field = self
+        }
+    }
     weak var fleet: Fleet?
 
     init() {
@@ -138,10 +144,16 @@ final class ComposeView: UITextView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// Words that came from elsewhere, a paste or a file's path; what is being
-    /// typed here is never written over.
+    /// Words that came from elsewhere, a paste or a file's path. What is being
+    /// typed here is among them, a letter half made too: it ends as it is.
     func take(_ words: String) {
-        guard markedTextRange == nil, text != words else { return }
+        guard text != words else { return }
+        if markedTextRange != nil {
+            let hand = delegate
+            delegate = nil
+            unmarkText()
+            delegate = hand
+        }
         text = words
         selectedRange = NSRange(location: textStorage.length, length: 0)
         invalidateIntrinsicContentSize()

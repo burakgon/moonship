@@ -20,7 +20,8 @@ final class DraftWriter {
     init(archive: DraftArchive = .shared) { self.archive = archive }
 
     func schedule(
-        _ scope: DraftScope, text: String, attempt: AgentDraft.Attempt?, open: Bool = true, immediate: Bool = false
+        _ scope: DraftScope, text: String, attempt: AgentDraft.Attempt?, open: Bool = true, sent: Bool = false,
+        immediate: Bool = false
     ) {
         let editor = scope.editor
         guard ids[editor] != nil || !text.isEmpty else { return }
@@ -30,7 +31,7 @@ final class DraftWriter {
         let kept = text.utf8.count <= DraftArchive.byteLimit
         let note = SavedDraft(
             id: id, launch: DraftArchive.launch, scope: scope, date: Date(), text: kept ? text : "",
-            attempt: kept && attempt?.message.body == text ? attempt : nil, open: open)
+            attempt: kept && attempt?.message.body == text ? attempt : nil, open: open, sent: sent ? true : nil)
         pending[editor] = Pending(note: note, revision: next())
         waits[editor]?.cancel()
         if immediate || text.isEmpty {
@@ -98,8 +99,8 @@ extension Terminal {
     func scheduleDraft(_ editor: DraftScope.Editor, immediate: Bool = false) {
         guard let scope = draftScope(editor) else { return }
         recovery.schedule(
-            scope, text: editor == .command ? draft : agent.body, attempt: editor == .agent ? agent.last : nil,
-            open: editor == .agent || composing, immediate: immediate)
+            scope, text: editor == .command ? unsent : agent.body, attempt: editor == .agent ? agent.last : nil,
+            open: editor == .agent || composing, sent: editor == .command && maybeSent, immediate: immediate)
     }
 
     /// Puts what was written here before the app was last closed back in its
@@ -113,7 +114,11 @@ extension Terminal {
     func take(_ found: SavedDraft) {
         switch found.scope.editor {
         case .command:
-            guard draft.isEmpty, found.open == false else { return compose(adding: found.text) }
+            // What was on its way as the app was closed is in sight, to be
+            // compared with the last line.
+            let sent = found.sent == true
+            if sent { inputIssue = .unconfirmed }
+            guard draft.isEmpty, found.open == false, !sent else { return compose(adding: found.text) }
             draft = found.text
         case .agent:
             guard agent.body.isEmpty else { return agent.appendScreen(found.text) }

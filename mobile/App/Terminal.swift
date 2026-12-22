@@ -154,14 +154,18 @@ final class Terminal: Identifiable {
     @ObservationIgnored private(set) var inputGeneration: UInt64 = 0
     var match: Match?
     var clipboard: String?
-    @ObservationIgnored let recovery = DraftWriter()
+    @ObservationIgnored let recovery: DraftWriter
     /// The words of the field over the keys, kept while the tab exists.
     var draft = "" {
         didSet {
             if draft.isEmpty { handed = [] }
+            // At once: a key pressed before the next frame would write over
+            // what came from elsewhere.
+            field?.take(draft)
             scheduleDraft(.command)
         }
     }
+    @ObservationIgnored weak var field: ComposeView?
     /// The field over the keys is open: what is typed goes into `draft` until
     /// it is put in the line or sent. The Terminal holds this and not a view,
     /// so a fold, another tab or a lost connection takes neither the field
@@ -181,6 +185,19 @@ final class Terminal: Identifiable {
     private(set) var takesTaps = false
     /// Who gave the draft's words, told once they are with the program.
     @ObservationIgnored private var handed = [() -> Void]()
+    /// Words sent to the program that its computer has not said it has: a
+    /// connection that breaks before that gives them back to the field.
+    private struct Going {
+        let id = UUID()
+        let words: String
+        let handed: [() -> Void]
+    }
+    @ObservationIgnored private var going = [Going]()
+    /// What is not with the computer yet, in the order it was written: this
+    /// device keeps all of it.
+    var unsent: String { going.reversed().reduce(draft) { $1.words.followed(by: $0) } }
+    /// Some of it was sent, and may have arrived.
+    var maybeSent: Bool { !going.isEmpty || inputIssue == .unconfirmed }
     /// Files open in tabs of its own.
     var projectDrafts = [ProjectDraft]()
     var recentFiles = RecentProjectFiles()
@@ -290,6 +307,7 @@ final class Terminal: Identifiable {
             case .unconfirmed: host?.record(.uncertain)
             case nil: host?.record(.resumed)
             }
+            if !draft.isEmpty { scheduleDraft(.command) }
         }
     }
     var inputRejected: Bool { inputIssue != nil }
@@ -392,9 +410,10 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var firstKnown: UInt64 = 0
     @ObservationIgnored private var renderTimer: Task<Void, Never>?
 
-    init(id: TerminalID, host: Computer) {
+    init(id: TerminalID, host: Computer, recovery: DraftWriter = DraftWriter()) {
         self.id = id
         self.host = host
+        self.recovery = recovery
         agent.owner = self
     }
 
@@ -881,13 +900,18 @@ final class Terminal: Identifiable {
         } catch { host.notice = error.localizedDescription }
     }
 
+    /// `receipt` is told once whether the computer has it. A shell of its own
+    /// never says, and is taken to have what it was given.
     @discardableResult
-    func send(_ data: Data, wheel: Bool = false) -> Bool {
+    func send(_ data: Data, wheel: Bool = false, receipt: ((Bool) -> Void)? = nil) -> Bool {
         guard let host, canType else {
             if !wheel { rejectInput() }
             return false
         }
-        if data.isEmpty { return true }
+        if data.isEmpty {
+            receipt?(true)
+            return true
+        }
         inputGeneration &+= 1
         if readingHistory || scrolling != nil { bottom() }
         if selection != nil { selection = nil }
@@ -896,9 +920,10 @@ final class Terminal: Identifiable {
             if raw {
                 guard let pipe = rawPipe, pipe.active else { throw BridgeFailure.disconnected }
                 try pipe.writeInput(data)
+                receipt?(true)
             } else {
                 guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
-                try bridge.write(to: id, data, wheel: wheel)
+                try bridge.write(to: id, data, wheel: wheel, receipt: receipt)
             }
             return true
         } catch {
@@ -951,7 +976,8 @@ final class Terminal: Identifiable {
     /// in as it is, and several do where the program takes them as one paste.
     /// Several from the clipboard, or where each line break would be a
     /// Return, wait in the field over the keys: nothing runs until they are
-    /// sent. `written` is called once the words are with the program.
+    /// sent. `written` is called once the computer has the words: until then
+    /// they are kept, as those of the field are.
     @discardableResult
     func paste(_ text: String, source: PasteSource = .terminal, written: (() -> Void)? = nil) -> Bool {
         guard let live, canType, !text.isEmpty else { return false }
@@ -962,16 +988,50 @@ final class Terminal: Identifiable {
         }
         // A copied line often brings its line break. Where that would be a
         // Return it stays the person's to press.
-        guard write(whole ? text : text.withoutLastBreak, enter: false) else { return false }
-        written?()
+        let line = whole ? text : text.withoutLastBreak
+        guard let written else { return write(line, enter: false) }
+        guard give(text, as: line, enter: false, handed: [written]) else { return false }
+        scheduleDraft(.command)
         return true
     }
 
-    private func write(_ text: String, enter: Bool) -> Bool {
+    private func write(_ text: String, enter: Bool, receipt: ((Bool) -> Void)? = nil) -> Bool {
         guard let live, enter || !text.isEmpty else { return false }
         var data = text.isEmpty ? Data() : live.paste(text)
         if enter { data.append(live.key(2, 0, "", 0)) }
-        return send(data)
+        return send(data, receipt: receipt)
+    }
+
+    /// Writes `words` as the program takes them, and keeps them until the
+    /// computer says that it has them.
+    private func give(_ words: String, as line: String, enter: Bool, handed: [() -> Void]) -> Bool {
+        let one = Going(words: words, handed: handed)
+        going.append(one)
+        guard write(line, enter: enter, receipt: { [weak self] in self?.settle(one.id, taken: $0) }) else {
+            going.removeAll { $0.id == one.id }
+            return false
+        }
+        return true
+    }
+
+    /// The computer has the words, or the connection ended before it said so.
+    /// Then they stand in the field again, before what was written since:
+    /// they may have arrived, so only a person sends them once more.
+    private func settle(_ id: UUID, taken: Bool) {
+        guard let at = going.firstIndex(where: { $0.id == id }) else { return }
+        guard taken else {
+            // What else is on its way ended with the same connection.
+            let words = unsent
+            handed = going.flatMap(\.handed) + handed
+            going = []
+            draft = words
+            composing = true
+            inputIssue = .unconfirmed
+            return
+        }
+        let one = going.remove(at: at)
+        scheduleDraft(.command)
+        for tell in one.handed { tell() }
     }
 
     /// The field over the keys, to write in: with the keyboard.
@@ -985,8 +1045,7 @@ final class Terminal: Identifiable {
     /// The keyboard stays as it is.
     func compose(adding text: String, written: (() -> Void)? = nil) {
         if let written { handed.append(written) }
-        let between = draft.isEmpty || draft.withoutLastBreak != draft ? "" : "\n"
-        draft += between + text.withoutLastBreak
+        draft = draft.followed(by: text.withoutLastBreak)
         composing = true
     }
 
@@ -1002,17 +1061,16 @@ final class Terminal: Identifiable {
     var canInsertDraft: Bool { canType && !draft.isEmpty && (takesLines || !draft.hasSeveralLines) }
 
     /// Put the field's words in the line, or send them with Return at the end.
-    /// They leave the field only once they are with the program.
+    /// They leave the field, and are kept until the computer has them.
     @discardableResult
     func sendDraft(enter: Bool) -> Bool {
         readPasteMode(soon: false)
         guard canType, !draft.isEmpty, enter || canInsertDraft else { return false }
         // The line break at the end is the Return itself.
-        guard write(enter || !takesLines ? draft.withoutLastBreak : draft, enter: enter) else { return false }
-        let told = handed
+        let line = enter || !takesLines ? draft.withoutLastBreak : draft
+        guard give(draft, as: line, enter: enter, handed: handed) else { return false }
         draft = ""
         closeCompose()
-        for tell in told { tell() }
         return true
     }
 
@@ -1352,6 +1410,10 @@ extension String {
     var withoutLastBreak: String {
         guard let last, last == "\n" || last == "\r" || last == "\r\n" else { return self }
         return String(dropLast())
+    }
+    /// With `next` after it, on a line of its own.
+    func followed(by next: String) -> String {
+        isEmpty || next.isEmpty || withoutLastBreak != self ? self + next : self + "\n" + next
     }
     /// A line break with something after it.
     var hasSeveralLines: Bool { withoutLastBreak.utf8.contains { $0 == 10 || $0 == 13 } }
