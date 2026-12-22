@@ -58,7 +58,7 @@ struct ComputerEditor: View {
             .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
         }
         .wholeSheet(advanced)
-        .navigationDestination(isPresented: $advanced) { AdvancedConnection(profile: $profile) }
+        .navigationDestination(isPresented: $advanced) { AdvancedConnection(profile: $profile).sheetPage() }
         .navigationTitle("Name and Address")
         .navigationBarTitleDisplayMode(.inline)
         // Nothing that was written goes by a slip of the finger: until it is

@@ -114,6 +114,7 @@ struct SheetGround: ViewModifier {
             .presentationBackground(ground)
             // A list shows the sheet's ground, not a grey of its own.
             .scrollContentBackground(theme.background == 0 ? .hidden : .automatic)
+            .environment(\.inSheet, true)
             .overlay {
                 if theme.background == 0 {
                     // Half of the line lies outside the sheet: one pixel shows.
@@ -126,6 +127,36 @@ struct SheetGround: ViewModifier {
 
 extension View {
     func sheetGround(_ ground: Color) -> some View { modifier(SheetGround(ground: ground)) }
+    /// Said of each page that may stand in a sheet over its first one: they
+    /// all have one ground. The system gives those over the first its own
+    /// grey, which on OLED is another than the sheet's. In a place it changes
+    /// nothing. `cards`: cards stand on it that bring no ground of their own,
+    /// as a form's do; in every look it is that of such a page then.
+    func sheetPage(cards: Bool = false) -> some View { modifier(SheetPage(cards: cards)) }
+}
+
+private struct SheetPage: ViewModifier {
+    let cards: Bool
+    @Environment(\.inSheet) private var inSheet
+    @Environment(\.theme) private var theme
+
+    private var ground: Color? {
+        if theme.background == 0 { return theme.raisedSheet }
+        return cards ? Color(uiColor: .systemGroupedBackground) : nil
+    }
+
+    func body(content: Content) -> some View {
+        if inSheet, let ground {
+            content.scrollContentBackground(.hidden).containerBackground(ground, for: .navigation)
+        } else {
+            content
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// What is shown stands in a sheet, not in a place of the window.
+    @Entry var inSheet = false
 }
 
 extension PlanLeft {

@@ -34,10 +34,10 @@ struct AddSheet: View {
     }
 }
 
-/// How each step writes its values. Said of each: on a narrow screen those
+/// How each step writes its values, and what it stands on. Said of each: those
 /// over the first hear nothing said of the stack.
 private struct AddPage: ViewModifier {
-    func body(content: Content) -> some View { content.labeledContentStyle(ValueRow()) }
+    func body(content: Content) -> some View { content.labeledContentStyle(ValueRow()).sheetPage(cards: true) }
 }
 
 /// A step over the first one.

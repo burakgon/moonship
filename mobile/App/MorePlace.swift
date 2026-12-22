@@ -399,12 +399,13 @@ struct MoreStack<First: View>: View {
     }
 }
 
-/// What each page is told: its stack, and how its values are written.
+/// What each page is told: its stack, how its values are written, and the
+/// ground it has where the stack stands in a sheet.
 private struct PageOfMore: ViewModifier {
     let pages: MorePages
 
     func body(content: Content) -> some View {
-        content.environment(\.morePages, pages).labeledContentStyle(ValueRow())
+        content.environment(\.morePages, pages).labeledContentStyle(ValueRow()).sheetPage()
     }
 }
 

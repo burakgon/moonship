@@ -132,7 +132,7 @@ struct SignIn: View {
                 ended = true
                 finished()
             }
-            .environment(\.pushedPage, true)
+            .environment(\.pushedPage, true).sheetPage(cards: true)
             // Now this page is at rest. On its way back it would make no room
             // for the keyboard, which then covers Connect.
             .onDisappear {

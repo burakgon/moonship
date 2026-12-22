@@ -51,6 +51,7 @@ struct AddProject: View {
                     fleet.forms[.folder(host.id)] = choice.path
                     browsing = false
                 }
+                .sheetPage()
             } else {
                 Text(verbatim: WorkspaceIssue.changed.localizedDescription).padding()
             }

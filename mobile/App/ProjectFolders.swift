@@ -106,6 +106,7 @@ private struct FolderChoice: View {
         }
         .navigationDestination(item: next) {
             FolderChoice(host: host, terminal: terminal, folder: folder, location: $0, choose: choose, go: go)
+                .sheetPage()
         }
         .onChange(of: location) {
             folders = nil
