@@ -513,12 +513,15 @@ struct TaskFormSheet: View {
 
     private var says: some View {
         Section {
-            TextField("Name", text: Binding(get: { draft.form.name }, set: { draft.form.name = $0 }))
+            TextField(
+                "Name", text: Binding(get: { draft.form.name }, set: { draft.form.name = $0 }),
+                prompt: Text("Name").foregroundStyle(Ink.tertiary)
+            )
                 .focused($typing, equals: .name).submitLabel(.next).onSubmit { typing = .words }
                 .accessibilityIdentifier("task-form-name")
             TextField(
                 "What to say to the agent", text: Binding(get: { draft.form.words }, set: { draft.form.words = $0 }),
-                axis: .vertical
+                prompt: Text("What to say to the agent").foregroundStyle(Ink.tertiary), axis: .vertical
             )
             .focused($typing, equals: .words)
             .lineLimit(3...8)
@@ -549,8 +552,8 @@ struct TaskFormSheet: View {
                 HStack(spacing: 10) {
                     Text("Every")
                     Spacer(minLength: 8)
-                    TextField("Every", text: everyBinding, prompt: Text(verbatim: "1")).keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing).frame(maxWidth: 80)
+                    TextField("Every", text: everyBinding, prompt: Text(verbatim: "1").foregroundStyle(Ink.tertiary))
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(maxWidth: 80)
                         .accessibilityIdentifier("task-form-every")
                     Picker("Every", selection: Binding(get: { draft.form.unit }, set: { draft.form.unit = $0 })) {
                         Text("Minutes").tag(TaskForm.Unit.minutes)
@@ -574,7 +577,7 @@ struct TaskFormSheet: View {
                 LabeledContent("Cron Line") {
                     TextField(
                         "Cron Line", text: Binding(get: { draft.form.cron }, set: { draft.form.cron = $0 }),
-                        prompt: Text(verbatim: "0 9 * * 1-5")
+                        prompt: Text(verbatim: "0 9 * * 1-5").foregroundStyle(Ink.tertiary)
                     )
                     .font(.body.monospaced()).literalInput()
                     .accessibilityIdentifier("task-form-cron")
@@ -712,7 +715,7 @@ struct TaskFormSheet: View {
                     LabeledContent("Branch") {
                         TextField(
                             "Branch", text: Binding(get: { draft.form.branch }, set: { draft.form.branch = $0 }),
-                            prompt: Text("The usual one")
+                            prompt: Text("The usual one").foregroundStyle(Ink.tertiary)
                         )
                         .literalInput()
                         .accessibilityIdentifier("task-form-branch")
@@ -875,7 +878,7 @@ struct TaskFormSheet: View {
             LabeledContent("Check First") {
                 TextField(
                     "Check First", text: Binding(get: { draft.form.check }, set: { draft.form.check = $0 }),
-                    prompt: Text("None")
+                    prompt: Text("None").foregroundStyle(Ink.tertiary)
                 )
                 .font(draft.form.check.isEmpty ? .body : .body.monospaced())
                 .literalInput()

@@ -352,7 +352,7 @@ struct CodeStep: View {
     private var field: some View {
         @Bindable var adding = fleet.adding
         return HStack(alignment: .top, spacing: 4) {
-            TextField("Code", text: $adding.code, axis: .vertical)
+            TextField("Code", text: $adding.code, prompt: Text("Code").foregroundStyle(Ink.tertiary), axis: .vertical)
                 .font(.body.monospaced()).lineLimit(type.isAccessibilitySize ? 1...2 : 3...6)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading).literalInput()
                 .focused($typing).accessibilityIdentifier("pair-input")

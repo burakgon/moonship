@@ -263,7 +263,11 @@ struct SessionsView: View {
                 }
             }
             Section {
-                TextField("Session name", text: fleet.forms.binding(.session(host.id))).literalInput()
+                TextField(
+                    "Session name", text: fleet.forms.binding(.session(host.id)),
+                    prompt: Text("Session name").foregroundStyle(Ink.tertiary)
+                )
+                .literalInput()
                 Button("Create or Attach", systemImage: "plus") { open(tool, session: name, create: true) }
                     .disabled(!Multiplexer.valid(name))
             } footer: {

@@ -336,10 +336,17 @@ struct IssueFormSheet: View {
                 Form {
                     top
                     Section {
-                        TextField("Title", text: field(\.title), axis: .vertical).lineLimit(1...3)
-                            .focused($typing).accessibilityIdentifier("issue-title")
-                        TextField("Steps to see it, and what you expected", text: field(\.words), axis: .vertical)
-                            .lineLimit(4...10).accessibilityIdentifier("issue-words")
+                        TextField(
+                            "Title", text: field(\.title), prompt: Text("Title").foregroundStyle(Ink.tertiary),
+                            axis: .vertical
+                        )
+                        .lineLimit(1...3).focused($typing).accessibilityIdentifier("issue-title")
+                        TextField(
+                            "Steps to see it, and what you expected", text: field(\.words),
+                            prompt: Text("Steps to see it, and what you expected").foregroundStyle(Ink.tertiary),
+                            axis: .vertical
+                        )
+                        .lineLimit(4...10).accessibilityIdentifier("issue-words")
                     }
                     Section {
                         projects
@@ -519,7 +526,7 @@ struct IssueCommentSheet: View {
                 Section {
                     TextField(
                         "Write a comment", text: Binding(get: { words }, set: { writing.write($0, on: at) }),
-                        axis: .vertical
+                        prompt: Text("Write a comment").foregroundStyle(Ink.tertiary), axis: .vertical
                     )
                     .lineLimit(5...14).focused($typing).accessibilityIdentifier("issue-comment-words")
                 }

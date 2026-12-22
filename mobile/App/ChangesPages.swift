@@ -314,17 +314,22 @@ struct PullRequestForm: View {
     var body: some View {
         Form {
             Section {
-                TextField("Title", text: $draft.title, axis: .vertical).lineLimit(1...4).focused($typing, equals: .title)
-                    .accessibilityIdentifier("pull-request-title")
-                    // A title is one line: Return goes on to the description.
-                    .onChange(of: draft.title) { before, title in
-                        guard title.contains(where: \.isNewline) else { return }
-                        let same = title.filter { !$0.isNewline } == before
-                        draft.title = same ? before : title.split(whereSeparator: \.isNewline).joined(separator: " ")
-                        typing = .text
-                    }
-                TextField("Description", text: $draft.text, axis: .vertical).lineLimit(5...14)
-                    .focused($typing, equals: .text).accessibilityIdentifier("pull-request-body")
+                TextField(
+                    "Title", text: $draft.title, prompt: Text("Title").foregroundStyle(Ink.tertiary), axis: .vertical
+                )
+                .lineLimit(1...4).focused($typing, equals: .title).accessibilityIdentifier("pull-request-title")
+                // A title is one line: Return goes on to the description.
+                .onChange(of: draft.title) { before, title in
+                    guard title.contains(where: \.isNewline) else { return }
+                    let same = title.filter { !$0.isNewline } == before
+                    draft.title = same ? before : title.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    typing = .text
+                }
+                TextField(
+                    "Description", text: $draft.text, prompt: Text("Description").foregroundStyle(Ink.tertiary),
+                    axis: .vertical
+                )
+                .lineLimit(5...14).focused($typing, equals: .text).accessibilityIdentifier("pull-request-body")
             } footer: {
                 if tooLong {
                     Text("The description is too long. Shorten it to open the pull request.")

@@ -179,14 +179,17 @@ private struct ProjectColumn: View {
     private var field: some View {
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Name or path:line", text: $query).literalInput()
-                .frame(minHeight: 44).contentShape(.rect)
-                .onTapGesture { focused = true }
-                .accessibilityIdentifier("project-search")
-                .focused($focused).submitLabel(.go)
-                .onSubmit {
-                    if let names = files.names, searched == query, let i = results.first { open(i, in: names) }
-                }
+            TextField(
+                "Name or path:line", text: $query, prompt: Text("Name or path:line").foregroundStyle(Ink.tertiary)
+            )
+            .literalInput()
+            .frame(minHeight: 44).contentShape(.rect)
+            .onTapGesture { focused = true }
+            .accessibilityIdentifier("project-search")
+            .focused($focused).submitLabel(.go)
+            .onSubmit {
+                if let names = files.names, searched == query, let i = results.first { open(i, in: names) }
+            }
             if searched != query {
                 ProgressView().controlSize(.small)
             }
