@@ -1054,6 +1054,7 @@ fn a_right_press_on_a_pull_requests_row_offers_what_can_be_done_with_it() {
     assert!(scene.lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")), "{scene}");
     app.choose("Copy Link");
     until(|| app.ask("pasteboard").trim() == "ok https://github.com/team/Orbit/pull/119");
+    see(&mut app, "Copied");
     // Over the buttons of the row chosen too.
     assert_eq!(app.menu_of("pulls action Review"), menu);
     app.choose("Open on GitHub");

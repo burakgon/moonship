@@ -198,9 +198,7 @@ impl Viewer {
             }
             Outcome::Begin(begin) => self.begin_pull_workspace(view, *begin),
             Outcome::Url(url) => self.open(&url),
-            Outcome::Copy(words) => {
-                let _ = view.set_pasteboard_text(&words);
-            }
+            Outcome::Copy(words) => self.copy_and_say(view, &words),
             Outcome::Menu(under, items) => {
                 let mut menu = Menu::new();
                 for item in items {
