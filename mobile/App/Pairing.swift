@@ -61,6 +61,8 @@ struct SignIn: View {
     @State private var covered = false
     /// It was signed in to from there: this page has nothing more to say.
     @State private var ended = false
+    /// What the keyboard and the page's foot take of it.
+    @State private var below: CGFloat = 0
     @FocusState private var typing: Bool
 
     private var stand: SignInStand {
@@ -101,12 +103,17 @@ struct SignIn: View {
             .onChange(of: typing) { if typing { reader.scrollTo("password", anchor: .center) } }
             // Refused, the field and why stand over the keyboard together,
             // however it came up; at the largest sizes the field at the top.
+            // The form has the keyboard's room a moment after this page knows
+            // of it: asked at once, it would stay where it is.
             .onGeometryChange(for: CGFloat.self) {
                 $0.safeAreaInsets.bottom
-            } action: { _ in
-                if refused, typing { showWhy(reader) }
+            } action: {
+                below = $0
             }
-            .onChange(of: refused) { if refused, typing { showWhy(reader) } }
+            .task(id: refused && typing ? below : nil) {
+                guard refused, typing, (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                showWhy(reader)
+            }
             .onAppear {
                 guard key == nil, password.isEmpty else { return }
                 if let known = Self.key(of: computer.profile) {
@@ -126,6 +133,9 @@ struct SignIn: View {
                 .disabled(!ready).accessibilityIdentifier("submit-ssh")
         }
         .sheetTitle("Sign In")
+        // On a small screen the title's row would go as the form is brought
+        // up over the keyboard, come back, and take the form down with it.
+        .toolbarMinimizationBehavior(.never, for: .navigationBar)
         .interactiveDismissDisabled(!password.isEmpty)
         .navigationDestination(isPresented: $verifying) {
             FirstConnection(computer: computer) {

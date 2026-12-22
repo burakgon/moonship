@@ -3840,15 +3840,20 @@ final class Flows: XCTestCase {
         let problem = element("sign-in-problem")
         XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertEqual(password.value as? String, written)
-        capture("A password that was refused")
         // The keyboard is back for another one, Connect stands over it, and
         // why it was refused over that.
         XCTAssertTrue(typing(in: password), app.debugDescription)
-        let read = NSPredicate { _, _ in problem.frame.maxY <= connect.frame.minY + 1 }
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: read, object: nil)], timeout: 5), .completed,
-            "\(problem.frame) under \(connect.frame)")
-        // A password's field begins anew.
+        assertSaid(problem, under: password, over: connect)
+        capture("A password that was refused")
+        // Refused once more, now with no page in between. A password's field
+        // begins anew.
+        XCTAssertTrue(typing(in: password), app.debugDescription)
+        app.typeText("star")
+        XCTAssertTrue(problem.waitForNonExistence(timeout: 4), app.debugDescription)
+        connect.tap()
+        XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(typing(in: password), app.debugDescription)
+        assertSaid(problem, under: password, over: connect)
         app.typeText("moon")
         XCTAssertTrue(problem.waitForNonExistence(timeout: 4), app.debugDescription)
         assertAboveKeyboard(connect)
@@ -3865,6 +3870,56 @@ final class Flows: XCTestCase {
     ) {
         let so = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in met() }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [so], timeout: 5), .completed, said(), file: file, line: line)
+    }
+
+    /// Why something was refused is in sight between its field and the button
+    /// over the keyboard, and stays there: whole, or where the text is too
+    /// large, its first line.
+    private func assertSaid(
+        _ problem: XCUIElement, under field: XCUIElement, over action: XCUIElement, whole: Bool = true,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        func stands() -> String { "\(field.frame), \(problem.frame), \(action.frame)" }
+        func said() -> Bool {
+            guard problem.exists, field.exists, field.isHittable else { return false }
+            return (whole ? problem.frame.maxY : problem.frame.minY + 70) <= action.frame.minY + 1
+        }
+        comes(stands(), file: file, line: line) { said() }
+        for _ in 0..<6 {
+            usleep(250_000)
+            XCTAssertTrue(said(), stands(), file: file, line: line)
+        }
+    }
+
+    /// The words about a refused password are read over the keyboard in either
+    /// language. In the largest text they are longer than the room it leaves:
+    /// their first line stands there, and the page brings the last.
+    func testWhyAPasswordWasRefusedIsReadOverTheKeyboard() {
+        let largest = "AccessibilityXXXL"
+        for (turkish, size) in [(false, "L"), (true, "L"), (true, "XXXL"), (false, largest), (true, largest)] {
+            startAt(
+                "sheet:signin-refused", turkish: turkish,
+                extra: ["-MoonshipBlank", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"])
+            let password = app.secureTextFields["ssh-password"].firstMatch
+            XCTAssertTrue(password.waitForExistence(timeout: 10) && typing(in: password), app.debugDescription)
+            let (problem, connect) = (element("sign-in-problem"), app.buttons["submit-ssh"].firstMatch)
+            assertSaid(problem, under: password, over: connect, whole: size != largest)
+            assertAboveKeyboard(connect)
+            capture("Refused \(turkish ? "TR" : "EN") \(size)", fold: false)
+            guard size == largest else { continue }
+            // Drawn by hand from right over Connect to where the field was.
+            let (window, x) = (app.windows.firstMatch, password.frame.minX + 40)
+            let (low, high) = (connect.frame.minY - 16, password.frame.minY)
+            func at(_ y: CGFloat) -> XCUICoordinate {
+                window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: x - window.frame.minX, dy: y - window.frame.minY))
+            }
+            func read() -> Bool { !problem.exists || problem.frame.maxY <= connect.frame.minY + 1 }
+            for _ in 0..<6 where !read() {
+                at(low).press(forDuration: 0.05, thenDragTo: at(high), withVelocity: .default, thenHoldForDuration: 0.1)
+            }
+            comes("\(problem.frame) under \(connect.frame)") { read() }
+        }
     }
 
     /// What a pairing came to, and its digits, are longer than a small screen
