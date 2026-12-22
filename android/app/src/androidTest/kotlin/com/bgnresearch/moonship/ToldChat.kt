@@ -50,6 +50,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.bridge.Endpoint
 import java.util.Locale
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
@@ -59,7 +60,8 @@ import org.junit.Assert.assertTrue
  * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
 internal class ToldChat(activity: ComponentActivity, vararg can: String) {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
-    val room = ChatRoom(host, TERMINAL, "told")
+    /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
+    val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID())
     private val session = Session(host, TERMINAL)
     private val state = WorkspaceState(ViewModelProvider(activity)[Fleet::class.java], host)
     /** What was asked of it, in its order, but for what stands in the field. */

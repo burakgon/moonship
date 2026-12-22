@@ -111,7 +111,7 @@ class ChatCardWordsTest {
             assertEquals(if (many) listOf("1") else emptyList<String>(), phone.draft.chosen["a"].orEmpty())
             phone.asks.finish()
             settled()
-            assertEquals(mapOf("a" to (if (many) listOf("1") else emptyList()) + LEFT), given().last())
+            assertEquals(mapOf("a" to (if (many) listOf("1") else emptyList<String>()) + LEFT), given().last())
             assertEquals("", phone.words)
         }
     }
@@ -309,7 +309,7 @@ class ChatCardWordsTest {
         phone.asks.answer(card, "deny")
         program.slow = false
         settled()
-        assertEquals(listOf(mapOf("a" to listOf("1")), emptyMap()), given())
+        assertEquals(listOf(mapOf("a" to listOf("1")), emptyMap<String, List<String>>()), given())
         assertEquals("allow", program.did("answer").last().getString("choice"))
         assertTrue(phone.asks.notTaken.isEmpty() && phone.asks.answeredFirst.isEmpty() && phone.asks.answering.isEmpty())
     }
