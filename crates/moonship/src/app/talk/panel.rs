@@ -3,9 +3,9 @@
 //! until it is done or Esc puts it away. Another part makes one, and its
 //! command opens it with `Talk::open_panel` (FOR-NEIGHBOURS.md).
 
-use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
+use crate::app::{card::Paint, sidebar::Rect, text_field::TextField, theme::Theme};
 use crate::chat::js::J;
-use desktop::window::{Key, Mouse};
+use desktop::window::{Key, Mouse, View};
 
 /// What a panel asks of its chat after an event.
 pub enum Do {
@@ -54,10 +54,14 @@ pub trait Panel {
     fn mouse(&mut self, m: &Mouse, r: Rect) -> Reply;
     /// A key, before the field gets it. Esc it does not take puts the
     /// panel away.
-    fn key(&mut self, key: &Key) -> Reply;
+    fn key(&mut self, view: View, key: &Key) -> Reply;
     /// Words typed or pasted, before the field gets them.
     fn text(&mut self, _text: &str) -> Reply {
         Reply::passed()
+    }
+    /// A field of its own, while the keys go to it.
+    fn field(&mut self) -> Option<&mut TextField> {
+        None
     }
     /// The wheel over it, `dy` points down; whether it moved.
     fn scroll(&mut self, _dy: f64) -> bool {

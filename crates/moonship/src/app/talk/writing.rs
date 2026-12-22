@@ -928,7 +928,7 @@ impl Talk {
         // everywhere.
         let written = !self.composer.text().is_empty() || !self.composer.files.is_empty() || !self.composer.quotes.is_empty();
         if let Some(open) = self.panel.as_mut().filter(|open| !(written && open.of == super::drafts::OF && super::drafts::lets_go(key))) {
-            let reply = open.panel.key(key);
+            let reply = open.panel.key(view, key);
             if self.panel_did(reply) {
                 return true;
             }

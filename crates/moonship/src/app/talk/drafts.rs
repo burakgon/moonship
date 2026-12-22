@@ -16,7 +16,7 @@ use crate::app::{
     theme::Theme,
 };
 use crate::chat::js::J;
-use desktop::window::{Key, Mouse, MouseKind, modifiers};
+use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
 use std::fmt::Write as _;
 
 /// What names it among panels.
@@ -332,7 +332,7 @@ impl Panel for Drafts {
         }
     }
 
-    fn key(&mut self, key: &Key) -> Reply {
+    fn key(&mut self, _view: View, key: &Key) -> Reply {
         if key.composing {
             return Reply::passed();
         }

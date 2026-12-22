@@ -19,7 +19,7 @@ use crate::app::{
     theme::Theme,
 };
 use crate::chat::js::J;
-use desktop::window::{Key, Mouse, MouseKind, modifiers};
+use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
@@ -185,6 +185,8 @@ pub struct Sheet {
     room: f64,
     hits: Vec<(Spot, Rect)>,
     pressed: Option<Spot>,
+    /// How many pixels a point was, last drawn.
+    scale: f64,
     field: TextField,
     /// The keys go to the field.
     writing: bool,
@@ -197,7 +199,7 @@ pub struct Sheet {
 impl Sheet {
     pub fn new(of: &'static str, agent: &str, kind: Box<dyn Kind>, reading: bool) -> Sheet {
         let asking = kind.look().is_some() && !reading;
-        Sheet { of, kind, agent: agent.to_owned(), asking, reading, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, field: TextField::default(), writing: false, busy: false, changing: None }
+        Sheet { of, kind, agent: agent.to_owned(), asking, reading, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, scale: 1., field: TextField::default(), writing: false, busy: false, changing: None }
     }
 
     /// The lines as they are now: what it says while it asks, or why it
@@ -331,6 +333,21 @@ impl Sheet {
     fn button_width(label: &str) -> f64 {
         text::wide(Style::Quiet, label) + 2. * BUTTON_PAD
     }
+
+    /// The caret goes where the pointer is in the field, and a drag chooses
+    /// what it went over.
+    fn point_in_field(&mut self, m: &Mouse) {
+        let Some(field) = self.hits.iter().find(|(spot, _)| *spot == Spot::Field).map(|(_, r)| *r) else { return };
+        let dragged = m.kind == MouseKind::Dragged;
+        let extend = dragged || m.modifiers & modifiers::SHIFT != 0;
+        self.field.locate_in(Style::Quiet, m.x, inside(field, self.scale), self.scale, extend, if dragged { 1 } else { m.clicks });
+    }
+}
+
+/// Where the words of the field stand in it.
+fn inside(field: Rect, scale: f64) -> Rect {
+    let side = (9. * scale).round() as i32;
+    Rect { x: field.x + side, width: field.width - 2 * side, ..field }
 }
 
 impl Panel for Sheet {
@@ -342,6 +359,7 @@ impl Panel for Sheet {
 
     fn paint(&mut self, p: &mut Paint<'_, '_>, t: &Theme, r: Rect, pointer: Option<(f64, f64)>) {
         let scale = p.scale;
+        self.scale = scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let width = f64::from(r.width) / scale;
@@ -530,7 +548,7 @@ impl Panel for Sheet {
                     } else {
                         p.fill(field, 7., tint(c.label, if over(field) { 0x12 } else { 0x0a }));
                     }
-                    let inside = Rect { x: field.x + px(9.), width: field.width - px(18.), ..field };
+                    let inside = inside(field, scale);
                     self.field.paint_in(Style::Quiet, p, t, inside, self.writing, hint);
                     Self::paint_button(p, t, go, label, over(go));
                     if seen(field) {
@@ -559,10 +577,17 @@ impl Panel for Sheet {
                 self.pressed = spot.clone();
                 match spot {
                     Some(Spot::Row(n)) => self.chosen = Some(n),
-                    Some(Spot::Field) => self.writing = true,
+                    Some(Spot::Field) => {
+                        self.writing = true;
+                        self.point_in_field(m);
+                    }
                     Some(Spot::Act(ref a)) if a == "field" => {}
                     _ => self.writing = false,
                 }
+                Reply::taken()
+            }
+            MouseKind::Dragged if self.pressed == Some(Spot::Field) => {
+                self.point_in_field(m);
                 Reply::taken()
             }
             MouseKind::Up if m.button == 0 => {
@@ -597,39 +622,24 @@ impl Panel for Sheet {
         }
     }
 
-    fn key(&mut self, key: &Key) -> Reply {
-        let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+    fn key(&mut self, view: View, key: &Key) -> Reply {
         if self.writing {
-            if key.composing {
-                return Reply::passed();
-            }
-            let command = held & modifiers::COMMAND != 0;
-            let shift = held & modifiers::SHIFT != 0;
-            let word = held & modifiers::OPTION != 0;
             match key.code {
+                _ if key.composing => {
+                    self.field.edit_key(view, key);
+                }
                 RETURN | ENTER => return self.act("field"),
-                ESCAPE => {
-                    self.writing = false;
-                    return Reply::taken();
+                // Tab leaves it too.
+                ESCAPE | 0x30 => self.writing = false,
+                UP => self.field.set_cursor(0, key.modifiers & modifiers::SHIFT != 0),
+                DOWN => self.field.set_cursor(self.field.value.len(), key.modifiers & modifiers::SHIFT != 0),
+                _ => {
+                    self.field.edit_key(view, key);
                 }
-                0x33 => {
-                    self.field.backspace(word, command);
-                }
-                0x75 => {
-                    self.field.delete_forward(word, command);
-                }
-                0x7b => self.field.move_left(shift, word, command),
-                0x7c => self.field.move_right(shift, word, command),
-                0x73 | UP => self.field.set_cursor(0, shift),
-                0x77 | DOWN => self.field.set_cursor(self.field.value.len(), shift),
-                _ if command && key.base.eq_ignore_ascii_case("a") => self.field.select_all(),
-                // Copy, cut and paste are the menus'; Tab leaves it.
-                _ if command => return Reply::passed(),
-                0x30 => self.writing = false,
-                _ => {}
             }
             return Reply::taken();
         }
+        let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
         if key.composing || held != 0 {
             return Reply::passed();
         }
@@ -677,6 +687,10 @@ impl Panel for Sheet {
         let line: String = text.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
         self.field.insert(&line, text.len() > 1);
         Reply::taken()
+    }
+
+    fn field(&mut self) -> Option<&mut TextField> {
+        self.writing.then_some(&mut self.field)
     }
 
     fn scroll(&mut self, dy: f64) -> bool {
@@ -761,7 +775,8 @@ impl Panel for Sheet {
                 Spot::Act(act) => format!("parity-act-{}", act.replace(char::is_whitespace, "_").trim_start_matches('\u{1}')),
                 Spot::Field => "parity-field".to_owned(),
             };
-            let _ = writeln!(out, "{name} {} {} {} {}", b.x, b.y, b.width, b.height);
+            let said = if *spot == Spot::Field { format!(" text {}", self.field.value) } else { String::new() };
+            let _ = writeln!(out, "{name} {} {} {} {}{said}", b.x, b.y, b.width, b.height);
         }
     }
 }

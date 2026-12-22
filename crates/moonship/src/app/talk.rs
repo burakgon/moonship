@@ -648,13 +648,15 @@ impl Talks {
                 }
             }
             Event::Copy => {
-                let text = talk.field().field.selected_text().map(str::to_owned).or_else(|| talk.copied());
+                let line = talk.line_written().and_then(|line| line.selected_text().map(str::to_owned));
+                let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned)).or_else(|| talk.copied());
                 if let Some(text) = text {
                     let _ = view.set_pasteboard_text(&text);
                 }
                 return Some(None);
             }
             Event::Command(n) => match Command::numbered(*n)? {
+                Command::SelectAll if let Some(line) = talk.line_written() => line.select_all(),
                 Command::SelectAll => {
                     let empty = if talk.writing_own() { talk.field().field.value.is_empty() } else { talk.composer.empty() };
                     if empty || talk.selection.is_some() {
@@ -706,6 +708,10 @@ impl Talks {
                 files if !files.is_empty() && !talk.writing_own() => talk.attach(&files),
                 _ => talk.paste(text),
             },
+            Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
+                line.composing = text.clone();
+                line.composing_cursor = *selected;
+            }
             Event::Marked { text, selected } => {
                 if !text.is_empty() {
                     talk.over_question();

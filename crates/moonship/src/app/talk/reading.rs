@@ -751,6 +751,12 @@ impl Talk {
         }
     }
 
+    /// The field of one line that has the keys before the message's: that
+    /// of a panel over it.
+    pub(super) fn line_written(&mut self) -> Option<&mut TextField> {
+        self.panel.as_mut()?.panel.field()
+    }
+
     pub(super) fn rename_type(&mut self, text: &str) {
         if let Some(field) = &mut self.reading.renaming {
             field.insert(text, false);

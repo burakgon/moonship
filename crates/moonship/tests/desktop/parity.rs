@@ -8,7 +8,7 @@ use super::*;
 /// A chat of Claude Code's that may run lines in its workspace and show
 /// its rules.
 const CAN: &str = r#"{"agent":"claude","name":"Claude Code"}
-{"after":0,"state":{"can":["stop","queue","steer","shell","rules"],"form":"chat"}}
+{"after":0,"state":{"can":["stop","queue","steer","shell","rules","memory"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Look at the build","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It builds."}]}
 "#;
 
@@ -43,6 +43,8 @@ fn enter(app: &mut App) {
 }
 
 const SHIFT: usize = 1 << 17;
+const CONTROL: usize = 1 << 18;
+const OPTION: usize = 1 << 19;
 
 #[test]
 fn a_bang_typed_first_runs_its_line_and_one_pasted_or_handed_in_as_text_is_words() {
@@ -107,4 +109,51 @@ fn a_double_press_on_remove_takes_out_the_one_rule_pressed() {
     see(&mut app, "\nparity-panel-permissions ready");
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      \"Read\"\n    ]\n  }\n}\n");
     assert_eq!(removes(&app.scene()).len(), 2);
+}
+
+/// A line it is to remember is typed at the keyboard in its panel, with the
+/// keys every field has, and the caret goes where the field is pressed: the
+/// letters typed there went nowhere, and only what was pasted was written.
+#[test]
+fn a_line_to_remember_is_typed_in_its_panels_field_as_in_any_other() {
+    let host = Client::new();
+    let (_, mut app) = chat(&host);
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+    app.click("parity-field");
+    let typed = |app: &mut App, words: &str| {
+        for letter in words.chars() {
+            let code = match letter {
+                'r' => 0x0f,
+                'u' => 0x20,
+                'n' => 0x2d,
+                't' => 0x11,
+                'o' => 0x1f,
+                _ => 0x31,
+            };
+            let (small, large) = (letter.to_string(), letter.to_uppercase().to_string());
+            key(app, code, 0, [&small, &small, &large]);
+        }
+    };
+    let holds = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("parity-field ") && line.ends_with(&format!(" text {words}"))));
+    typed(&mut app, "run unto");
+    holds(&mut app, "run unto");
+    // The last word goes as it does in every field.
+    key(&mut app, 0x33, if cfg!(target_os = "linux") { CONTROL } else { OPTION }, ["\u{7f}", "\u{7f}", "\u{7f}"]);
+    holds(&mut app, "run ");
+    typed(&mut app, "out");
+    let scene = app.scene();
+    let field = scene.lines().find_map(|line| line.strip_prefix("parity-field ")).unwrap_or_else(|| panic!("{scene}"));
+    let field: Vec<i32> = field.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    for kind in ["down", "up"] {
+        app.ask(&format!("mouse {kind} 0 {} {} 1", field[0] + 4, field[1] + field[3] / 2));
+    }
+    typed(&mut app, "not ");
+    holds(&mut app, "not run out");
+    // The menus' Select All and Copy are of it too, not of the message.
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim_end(), "ok not run out");
+    enter(&mut app);
+    see(&mut app, "\nparity-notice Added to CLAUDE.md.");
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/CLAUDE.md")).unwrap(), "- not run out\n");
 }
