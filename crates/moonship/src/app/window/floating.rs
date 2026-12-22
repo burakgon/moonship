@@ -295,6 +295,12 @@ impl Viewer {
         }
     }
 
+    /// Whether a menu is open, which has every press, or a toast lies at a
+    /// point.
+    pub(super) fn floats_over(&self, x: f64, y: f64) -> bool {
+        self.floating.menu.is_some() || !self.control && self.toast_rects().iter().any(|r| r.contains(x, y))
+    }
+
     /// The toasts take a press on them, and go when their time is up.
     fn toasts_input(&mut self, view: View, event: &Event) -> bool {
         if self.floating.toasts.is_empty() {

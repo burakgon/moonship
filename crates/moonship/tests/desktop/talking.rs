@@ -2664,6 +2664,46 @@ fn the_windows_keys_work_while_the_composer_has_the_keys() {
     assert!(!scene.contains("talk-composer") || composer(&mut app) == "a draft", "{scene}");
 }
 
+/// What is said goes to a field in sight. On a page over the chat neither
+/// the key, nor the menu, nor a press where the chat's microphone stands
+/// under it listens for the chat: it is said where to click first.
+#[test]
+fn talking_on_a_page_never_speaks_to_the_chat_behind_it() {
+    let host = Client::new();
+    play(&host, DONE);
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_VOICE_SCRIPT", host.0.join("voice.txt")));
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntalk-said i1 ");
+    see(&mut app, "\nvoice-mic mic ");
+    let mic = app.center_of("voice-mic mic");
+    let first = "Click in a chat's field or a Terminal first, then talk.";
+    let heard = |app: &mut App| {
+        let scene = app.scene();
+        let of = |start: &str| scene.lines().filter(|line| line.starts_with(start)).map(str::to_owned).collect::<Vec<_>>();
+        (of("voice ").iter().any(|line| line.starts_with("voice idle ")), of("voice-note "), of("toast "))
+    };
+    for (command, page) in [(402, "issues page "), (400, "tasks page "), (121, "pulls page "), (360, "welcome-page ")] {
+        app.ask(&format!("command {command}"));
+        see(&mut app, &format!("\n{page}"));
+        app.ask("command 390");
+        until(|| heard(&mut app).1.iter().any(|line| line.ends_with(first)));
+        let (idle, _, said) = heard(&mut app);
+        assert!(idle && said.iter().any(|line| line.ends_with(first)), "{page}{}", app.scene());
+        app.ask(&format!("click {} {}", mic.0, mic.1));
+        let (idle, notes, _) = heard(&mut app);
+        assert!(idle && notes.iter().all(|line| line.ends_with(first)), "{page}{}", app.scene());
+        if app.scene().contains(&format!("\n{page}")) {
+            app.ask(&format!("command {command}"));
+        }
+        until(|| !app.scene().contains(&format!("\n{page}")));
+    }
+    // New Workspace has a field and a microphone of its own: the chat's,
+    // under it, is not to be pressed.
+    app.ask("command 81");
+    until(|| app.scene().lines().filter(|line| line.starts_with("voice-mic ")).count() == 1 && app.center_of("voice-mic mic") != mic);
+}
+
 #[test]
 fn a_turkish_at_sign_opens_the_files_by_the_sign_that_arrives_not_the_key() {
     let host = Client::new();

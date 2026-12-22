@@ -78,7 +78,7 @@ impl Viewer {
 
     /// Whether a card or a question is over the window: the page new work
     /// is written on leaves the Sidebar and the strip beside it.
-    fn card_in_front(&self) -> bool {
+    pub(super) fn card_in_front(&self) -> bool {
         self.starting.choosing()
             || self.pull_request.is_some()
             || self.computers.is_some()

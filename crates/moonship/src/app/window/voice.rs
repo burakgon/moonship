@@ -481,25 +481,17 @@ impl Viewer {
     /// Where words would go now: the field or the Terminal with the keys,
     /// if nothing covers it.
     fn voice_front(&self) -> Option<talking::Target> {
-        let covered = self.confirmation.is_some()
-            || self.notes.is_some()
-            || self.pull_request.is_some()
-            || self.computers.is_some()
-            || self.screen.is_some()
-            || self.finding.is_some()
-            || self.agent_picker.is_some()
-            || self.agents_card.is_some()
-            || self.renaming.is_some()
-            || self.hooking.is_some()
-            || self.usage_popover.is_some()
-            || self.starting.choosing();
-        if covered {
+        if self.voice_covered() {
             return None;
         }
         if self.starting.writing() {
             return Some(talking::Target::NewWork);
         }
-        if self.changes.is_some() || self.files.is_some() && !self.for_terminal(&Event::Key(native::Key::default())) {
+        // A pull request or a file beside the chat that has the keys.
+        if self.pull_page.is_some() && self.pull_focus
+            || self.changes.is_some()
+            || self.files.is_some() && !self.for_terminal(&Event::Key(native::Key::default()))
+        {
             return None;
         }
         let bar = self.bar.as_ref()?;
@@ -516,9 +508,14 @@ impl Viewer {
         Some(talking::Target::Terminal(self.connection.clone(), pane.id))
     }
 
-    /// Whether a card covers talking's controls.
+    /// Whether a card, a sheet or a page covers the fields words go in, and
+    /// talking's controls with them. New Workspace has a field of its own.
     fn voice_covered(&self) -> bool {
-        self.voice_front().is_none() && (self.has_dialog() && !self.starting.writing() || self.usage_popover.is_some())
+        self.card_in_front()
+            || self.desk.page.is_some()
+            || self.usage_popover.is_some()
+            || self.middle_open()
+            || !self.starting.writing() && self.bar.as_ref().is_some_and(Bar::file_replaces_terminal)
     }
 
     /// The field a microphone at a point belongs to.
@@ -592,7 +589,7 @@ impl Viewer {
     }
 
     fn voice_mouse(&mut self, view: View, mouse: &native::Mouse, now: Instant) -> bool {
-        let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_covered());
+        let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_covered() && !self.floats_over(mouse.x, mouse.y));
         match mouse.kind {
             MouseKind::Moved => {
                 let hit = at.map(|(hit, _)| hit);
@@ -612,11 +609,16 @@ impl Viewer {
                 self.voice.pressed = Some(hit);
                 if hit == Hit::Mic {
                     let target = self.voice_target_at(mouse.x, mouse.y);
-                    // The chat it is in has the keys from now.
-                    if let Some(talking::Target::Chat(_, id)) = &target
-                        && self.bar.as_ref().and_then(Bar::selection) != Some(*id)
-                    {
-                        self.look_at(view, *id);
+                    // The chat it is in has the keys from now, also from
+                    // what stands beside it.
+                    if let Some(talking::Target::Chat(_, id)) = &target {
+                        self.pull_focus = false;
+                        if let Some(file) = &mut self.files {
+                            file.terminal_focus = true;
+                        }
+                        if self.bar.as_ref().and_then(Bar::selection) != Some(*id) {
+                            self.look_at(view, *id);
+                        }
                     }
                     let names = self.voice_names();
                     self.voice.hit(Hit::Mic, target, &names, &view.waker(), now);
@@ -664,6 +666,9 @@ impl Viewer {
             } else if let Err(reason) = native::open_url(page) {
                 eprintln!("moonship: {reason}");
             }
+        }
+        for words in self.voice.take_aloud() {
+            self.toast(view, None, words, None);
         }
         self.voice.schedule(&view.waker(), now);
         self.voice_sync(view);

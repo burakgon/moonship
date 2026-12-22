@@ -3910,6 +3910,10 @@ impl Viewer {
             view.request_frame();
         }
         self.draw_voice(&mut over);
+        // New Workspace, over the chats, has a microphone of its own.
+        if self.starting.writing() {
+            super::voice::hide();
+        }
         self.draw_failure_bar(&mut over);
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()

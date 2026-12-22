@@ -291,7 +291,7 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
 }
 
 /// Orbit with a file of its own, a Terminal and pull request #128 in front,
-/// a reply begun there.
+/// a reply begun there; the computer can talk.
 fn a_reply_begun(host: &Client, size: &str) -> App {
     install_in(host, "gh", GH);
     at_github(host);
@@ -300,7 +300,8 @@ fn a_reply_begun(host: &Client, size: &str) -> App {
     let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     host.ok(&["focus", "1"]);
-    let mut app = App::start(host, &["app", "--control"]);
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_VOICE_SCRIPT", host.0.join("voice.txt")));
     app.ask("animate off");
     app.ask(&format!("resize {size}"));
     app.ask("focus in");
@@ -416,6 +417,26 @@ fn a_picture_pasted_on_a_pull_requests_page_goes_to_no_terminal_behind_it() {
     app.ask("commit here");
     until(|| host.ok(&["read", "1"]).contains("here"));
     assert!(!host.ok(&["read", "1"]).contains(".png"), "{}", host.ok(&["read", "1"]));
+}
+
+/// Nor is what is said spoken into that Terminal: talking says where to
+/// click first.
+#[test]
+fn talking_on_a_pull_requests_page_never_speaks_to_the_terminal_behind_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let first = "Click in a chat's field or a Terminal first, then talk.\n";
+    app.ask("command 390");
+    see(&mut app, "\nvoice-note ");
+    assert!(app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")), "{}", app.scene());
+    // Beside the Terminal, as long as the page has the keys.
+    app.ask("command 19");
+    see(&mut app, "\nfile-divider right ");
+    app.ask("command 390");
+    assert!(app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")), "{}", app.scene());
+    app.click("pane 1");
+    app.ask("command 390");
+    until(|| !app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")));
 }
 
 /// The edge of the right panel and the one between a Terminal and the page

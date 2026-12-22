@@ -758,6 +758,12 @@ fn drawn(hit: Hit, r: Rect) {
     });
 }
 
+/// What was drawn of talking so far this frame is covered: no press there
+/// is for it.
+pub fn hide() {
+    HITS.with(|h| h.borrow_mut().clear());
+}
+
 /// The control of talking at a point, as last drawn; and where it is.
 pub fn hit(x: f64, y: f64) -> Option<(Hit, Rect)> {
     HITS.with(|h| h.borrow().iter().rev().find(|(_, r)| r.contains(x, y)).copied())
@@ -782,6 +788,8 @@ pub struct Voice {
     landing: Vec<Landing>,
     /// Pages of System Settings to open, for the window.
     opening: Vec<&'static str>,
+    /// Words of no field, for the window to say.
+    aloud: Vec<String>,
     /// The keyboard's language as last read, and when.
     keyboard: Option<(Instant, Option<String>)>,
     /// The field words were last shown in.
@@ -847,6 +855,7 @@ impl Default for Voice {
             hover: None,
             landing: Vec::new(),
             opening: Vec::new(),
+            aloud: Vec::new(),
             keyboard: None,
             shown: None,
             titled: None,
@@ -1131,14 +1140,23 @@ impl Voice {
         std::mem::take(&mut self.opening)
     }
 
+    /// What was said of no field, which no field shows.
+    pub fn take_aloud(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.aloud)
+    }
+
     fn say(&mut self, text: impl Into<String>, warn: bool, act: Option<(&'static str, &'static str)>, target: Option<Target>, now: Instant) {
         // The test of the microphone says it under its row.
         if matches!(target, Some(Target::Test)) {
             self.tested = Some(text.into());
             return;
         }
+        let text = text.into();
+        if target.is_none() {
+            self.aloud.push(text.clone());
+        }
         let until = now + if act.is_some() { NOTE_LONG } else { NOTE_FOR };
-        self.note = Some(Note { text: text.into(), warn, act, target, until });
+        self.note = Some(Note { text, warn, act, target, until });
     }
 
     /// Begins to talk into `target`; `held` since a key or a button went
@@ -1729,7 +1747,7 @@ impl Voice {
                 if let Some(target) = front {
                     self.start(target, false, names, waker, now);
                 } else {
-                    self.say("Click in a chat's field or a Terminal first, then talk.", false, None, None, now);
+                    self.nowhere(now);
                 }
             }
             Phase::Listening(_) => self.finish(false, now),
@@ -1738,9 +1756,14 @@ impl Voice {
         }
     }
 
+    /// Asked to talk where no field takes the words.
+    fn nowhere(&mut self, now: Instant) {
+        self.say("Click in a chat's field or a Terminal first, then talk.", false, None, None, now);
+    }
+
     /// The field the words were for went: they are on the clipboard.
     pub fn lost(&mut self, now: Instant) {
-        self.say("The field you talked into closed. What you said is on the clipboard.", false, None, None, now);
+        self.say("What you said is on the clipboard: its field closed.", false, None, None, now);
     }
 
     /// The key or the microphone pressed: talks, or stops.
@@ -1749,6 +1772,8 @@ impl Voice {
             Phase::Idle => {
                 if let Some(target) = front {
                     self.start(target, true, names, waker, now);
+                } else {
+                    self.nowhere(now);
                 }
             }
             Phase::Listening(s) if s.held.is_none() => self.finish(false, now),
