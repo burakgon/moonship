@@ -1656,10 +1656,9 @@ impl ProjectsPage {
             Act::Relocate => {
                 let typed = self.fields.get(&Control::Moved).map(|field| field.value.trim().to_owned()).unwrap_or_default();
                 if let Some(root) = root {
-                    match crate::projects::tools::expand(&typed) {
-                        Some(to) if self.section().is_some_and(|section| section.here) => self.relocate(root, to.display().to_string(), false, waker),
-                        _ if typed.starts_with('/') => self.relocate(root, typed, false, waker),
-                        _ => self.refused = Some(("relocate".into(), "Type the folder from / or from ~, as ~/Developer/name.".into())),
+                    match self.section().and_then(|section| section.folder(&typed)) {
+                        Some(to) => self.relocate(root, to, false, waker),
+                        None => self.refused = Some(("relocate".into(), "Type the folder from / or from ~, as ~/Developer/name.".into())),
                     }
                 }
             }

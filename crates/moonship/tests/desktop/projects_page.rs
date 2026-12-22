@@ -441,3 +441,24 @@ fn a_refused_action_of_a_projects_files_leaves_its_list_in_sight() {
     let scene = app.scene();
     assert!(scene.contains("\nbutton projects-add-found ") && scene.contains(" | A project keeps up to 50 actions."), "{scene}");
 }
+
+#[test]
+fn a_moved_project_of_another_computer_is_found_by_a_folder_from_its_home() {
+    let pair = Pair::new();
+    let orbit = project(&pair.there, "Orbit");
+    let moved = Path::new(&orbit).with_file_name("Moved");
+    std::fs::rename(&orbit, &moved).unwrap();
+    let mut app = page(&pair.here, &["studio.Orbit"]);
+    app.click("projects-tab studio");
+    see(&mut app, "\nprojects-row Orbit ");
+    app.click("projects-row Orbit");
+    see(&mut app, "\nprojects-field moved ");
+    app.click("projects-field moved");
+    type_keys(&mut app, "~/Moved");
+    app.click("button projects-relocate");
+    // It has no commit that tells its repository: the person says so.
+    see(&mut app, " warning | ~/Moved may hold another repository. ");
+    app.click("button projects-relocate-anyway");
+    until(|| pair.there.ok(&["projects", "list"]).contains(moved.to_str().unwrap()));
+    see(&mut app, "\nprojects-row Moved ");
+}

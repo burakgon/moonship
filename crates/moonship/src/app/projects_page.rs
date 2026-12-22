@@ -365,6 +365,19 @@ impl Section {
         }
     }
 
+    /// The folder of this computer that `typed` names, as `shown` writes
+    /// one: from `/`, or from `~` for the home the computer told.
+    pub fn folder(&self, typed: &str) -> Option<String> {
+        if self.here {
+            return crate::projects::tools::expand(typed).map(|folder| folder.display().to_string());
+        }
+        let home = self.all.as_ref().map(|all| all.home.trim_end_matches('/')).filter(|home| !home.is_empty());
+        match typed.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => home.map(|home| format!("{home}{rest}")),
+            _ => typed.starts_with('/').then(|| typed.to_owned()),
+        }
+    }
+
     pub fn listed(&self, root: &str) -> Option<&Listed> {
         self.projects.iter().find(|p| p.root == root)
     }
