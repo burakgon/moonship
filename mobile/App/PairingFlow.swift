@@ -289,7 +289,7 @@ private struct PasteCode: View {
 
     var body: some View {
         PasteButton(payloadType: String.self) { if let first = $0.first { take(first) } }
-            .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.large).tint(Color(white: 0.22))
+            .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Color(white: 0.22))
             .accessibilityIdentifier("pair-clipboard")
     }
 }
@@ -386,7 +386,9 @@ struct CodeStep: View {
             adding.paste($0)
         }
         Button("From a File…", systemImage: "square.and.arrow.down") { importing = true }
-            .quietWay().fixedSize(horizontal: true, vertical: false).accessibilityIdentifier("pair-file")
+            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+            // At the largest text it is as wide as the page, not wider.
+            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("pair-file")
     }
 }
 
