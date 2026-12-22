@@ -275,7 +275,7 @@ struct CommitPage: View {
             } else if repo == nil {
                 ProgressView()
             } else if repo?.changes.isEmpty == true {
-                ContentUnavailableView("This commit changes no file.", systemImage: "doc")
+                ContentUnavailableView("This commit changes no file", systemImage: "doc")
             }
         }
         .navigationTitle("Commit").navigationBarTitleDisplayMode(.inline)
@@ -368,7 +368,7 @@ struct HookRefusalPage: View {
             .overlay {
                 // Another commit was made meanwhile.
                 if book.refusal == nil {
-                    ContentUnavailableView("Its log is empty.", systemImage: "doc.text")
+                    ContentUnavailableView("Its log is empty", systemImage: "doc.text")
                 }
             }
             .pageFoot {

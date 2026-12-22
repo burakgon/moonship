@@ -400,10 +400,10 @@ struct PatchView: View {
         if let failure {
             RetryNotice(error: ChatWords.sentences(failure)) { reading = UUID() }
         } else if large {
-            ContentUnavailableView("This patch is too large to preview.", systemImage: "doc.text")
+            ContentUnavailableView("This patch is too large to preview", systemImage: "doc.text")
         } else if gone {
             ContentUnavailableView(
-                "This file has no change any more.", systemImage: "checkmark.circle",
+                "This file has no change any more", systemImage: "checkmark.circle",
                 description: Text("It was committed or put back meanwhile."))
         } else if let diff {
             let draft = book.notes.draft(on: source)

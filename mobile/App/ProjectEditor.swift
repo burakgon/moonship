@@ -295,7 +295,7 @@ struct ProjectEditor: View {
             NoticeLine(Text("Copied \(copied)"), undo: nil).accessibilityIdentifier("project-copied")
         } else if let notice = draft.notice {
             switch notice {
-            case .checked: NoticeLine(Text("Checked against the computer."), undo: nil)
+            case .checked: NoticeLine(Text("Checked against the computer"), undo: nil)
             case .loaded: NoticeLine(Text("The computer’s version is shown"), undoID: "project-restore-notice") { draft.restore() }
             case .discarded: NoticeLine(Text("Draft discarded"), undoID: "project-restore-notice") { draft.restore() }
             case .copied(let name): NoticeLine(Text("Saved as \(name)"), undo: nil)

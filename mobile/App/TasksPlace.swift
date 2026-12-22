@@ -242,7 +242,7 @@ private struct TasksList: View {
         if stands.isEmpty {
             ContentUnavailableView(
                 "No tasks", systemImage: HomeTab.tasks.symbol,
-                description: Text("Connect to a computer to see its scheduled tasks."))
+                description: Text("These come from computers that run Moonship."))
         } else if stands.contains(.empty) {
             ContentUnavailableView {
                 Label("No tasks", systemImage: HomeTab.tasks.symbol)
@@ -467,7 +467,7 @@ struct TaskPage: View {
 
     @ViewBuilder private var missing: some View {
         switch book?.state {
-        case .ready?: ContentUnavailableView("This task is no longer there.", systemImage: HomeTab.tasks.symbol)
+        case .ready?: ContentUnavailableView("This task is no longer there", systemImage: HomeTab.tasks.symbol)
         case .failed(let why)? where host.online:
             ContentUnavailableView {
                 Label("\(fleet.computerName(host)) did not answer", systemImage: HomeTab.tasks.symbol)

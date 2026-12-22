@@ -2501,7 +2501,7 @@ final class Flows: XCTestCase {
         sessionMenu().tap()
         menuButton("Check File").tap()
         XCTAssertTrue(
-            app.staticTexts["Checked against the computer."].waitForExistence(timeout: 5), app.debugDescription)
+            app.staticTexts["Checked against the computer"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// Another program writes the file while a draft of it is open: neither

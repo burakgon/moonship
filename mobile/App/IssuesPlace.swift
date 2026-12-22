@@ -478,11 +478,11 @@ private struct IssuesList: View {
             } else if book.listing == nil {
                 ProgressView()
             } else if place.filter.narrow {
-                ContentUnavailableView("No issue fits these filters.", systemImage: "line.3.horizontal.decrease")
+                ContentUnavailableView("No issue fits these filters", systemImage: "line.3.horizontal.decrease")
             } else {
                 ContentUnavailableView {
                     Label(
-                        place.filter.state == "open" ? "No open issues" : "No issues here.",
+                        place.filter.state == "open" ? "No open issues" : "No issues here",
                         systemImage: HomeTab.issues.symbol)
                 } actions: {
                     if place.filter.state == "open" {
@@ -494,8 +494,8 @@ private struct IssuesList: View {
             }
         } else if hosts.isEmpty {
             ContentUnavailableView(
-                "Issues", systemImage: HomeTab.issues.symbol,
-                description: Text("Connect to a computer to see its projects’ issues."))
+                "No open issues", systemImage: HomeTab.issues.symbol,
+                description: Text("These come from computers that run Moonship."))
         } else if hosts.contains(where: { $0.online && $0.projects.catalog == nil && $0.projects.failure == nil }) {
             ProgressView()
         } else if hosts.contains(where: \.online) {

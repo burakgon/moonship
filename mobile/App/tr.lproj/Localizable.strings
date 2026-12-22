@@ -65,7 +65,7 @@
 "Check the uploads folder." = "Yükleme klasörünü kontrol edin.";
 "Checking paired servers…" = "Eşleşmiş sunucular denetleniyor…";
 "Choose a UTF-8 text file." = "UTF-8 kodlamalı bir metin dosyası seçin.";
-"Choose a computer" = "Bilgisayar seç";
+"Choose a computer" = "Bir bilgisayar seçin";
 "Choose a different computer as the jump host." = "Ara sunucu olarak başka bir bilgisayar seçin.";
 "Choose a regular file, not a link." = "Bir bağlantı yerine normal bir dosya seçin.";
 "Choose a valid filename." = "Geçerli bir dosya adı seçin.";
@@ -379,7 +379,7 @@
 "Stopping" = "Durduruluyor";
 "System" = "Sistem";
 "This code has expired. Choose New code on your Mac." = "Kodun süresi doldu. Mac’inizde Yeni kod’u seçin.";
-"This patch is too large to preview." = "Bu değişiklik önizleme için çok büyük.";
+"This patch is too large to preview" = "Bu değişiklik önizleme için çok büyük";
 "TLS protects the connection to the proxy. SSH verifies the computer." = "TLS, proxy bağlantısını korur. SSH, bilgisayarın kimliğini doğrular.";
 "Tab" = "Sekme";
 "Table" = "Tablo";
@@ -514,7 +514,7 @@
 "Use a short name with letters or numbers." = "Harf veya rakam içeren kısa bir ad kullanın.";
 "The conversation changed. Review the latest message before sending." = "Sohbet değişti. Göndermeden önce son mesajı gözden geçirin.";
 "Browse Folders" = "Klasörlere Göz At";
-"Checked against the computer." = "Bilgisayardaki sürümle karşılaştırıldı.";
+"Checked against the computer" = "Bilgisayardaki sürümle karşılaştırıldı";
 "Choose a UTF-8 text file without control characters." = "Kontrol karakteri içermeyen, UTF-8 kodlu bir metin dosyası seçin.";
 "Choose a text file up to 512 KB." = "En fazla 512 KB boyutunda bir metin dosyası seçin.";
 "File Actions" = "Dosya İşlemleri";
@@ -1088,6 +1088,7 @@
 "Rebase and Merge" = "Rebase ile Birleştir";
 "Create a Merge Commit" = "Birleştirme Commit’i Oluştur";
 "This workspace has no open pull request." = "Bu çalışma alanının açık pull request’i yok.";
+"This workspace has no open pull request" = "Bu çalışma alanının açık pull request’i yok";
 "Pull Request" = "Pull Request";
 "#%@ goes into %@ on %@ as it stands now: %lld files, +%lld −%lld. This cannot be undone from here." = "#%1$@ şimdiki hâliyle %3$@ deposundaki %2$@ dalına girer: %4$lld dosya, +%5$lld −%6$lld. Bu, buradan geri alınamaz.";
 "This tab is in no workspace of a project." = "Bu sekme bir projenin çalışma alanında değil.";
@@ -1109,7 +1110,6 @@
 /* 0.29 (2b): scheduled tasks, issues, a repository with no remote */
 "Issues" = "Issue’lar";
 "More" = "Diğer";
-"Connect to a computer to see its scheduled tasks." = "Zamanlanmış görevlerini görmek için bir bilgisayara bağlanın.";
 "Running now" = "Şimdi çalışıyor";
 "No more runs" = "Başka çalıştırma yok";
 "Made by %@. Switch it on to let it run." = "Oluşturan: %@. Çalışabilmesi için açın.";
@@ -1121,6 +1121,7 @@
 "Yesterday at %@" = "Dün %@";
 "%@ at %@" = "%1$@ %2$@";
 "This task is no longer there." = "Bu görev artık yok.";
+"This task is no longer there" = "Bu görev artık yok";
 "Its history goes; the workspaces its runs made stay." = "Geçmişi silinir; çalıştırmalarının açtığı çalışma alanları kalır.";
 "Run Now" = "Şimdi Çalıştır";
 "Stop Run" = "Çalıştırmayı Durdur";
@@ -1165,8 +1166,8 @@
 "Assigned to Me" = "Bana Atananlar";
 "Label" = "Etiket";
 "Any Label" = "Tüm Etiketler";
-"No issues here." = "Burada issue yok.";
-"No issue fits these filters." = "Bu süzgeçlere uyan issue yok.";
+"No issues here" = "Burada issue yok";
+"No issue fits these filters" = "Bu süzgeçlere uyan issue yok";
 "1 comment" = "1 yorum";
 "%lld comments" = "%lld yorum";
 "New Issue" = "Yeni Issue";
@@ -1338,7 +1339,7 @@
 "New" = "Yeni";
 "New Tab" = "Yeni Sekme";
 "New Workspace" = "Yeni Çalışma Alanı";
-"No commits." = "Commit yok.";
+"No commits" = "Commit yok";
 "Nothing failed; the turn waits." = "Hiçbir şey başarısız olmadı; tur bekliyor.";
 "Nothing to show" = "Gösterilecek bir şey yok";
 "On the whole" = "Bütünü üzerine";
@@ -1400,7 +1401,7 @@
 /* The frame: what a place shows beside its list before a row is chosen. */
 "Choose a task" = "Bir görev seçin";
 "Choose an issue" = "Bir issue seçin";
-"Choose a row" = "Bir satır seç";
+"Choose a row" = "Bir satır seçin";
 /* Carried from build 128: leaving the edit of a waiting message. */
 "Cancel Edit" = "Düzenlemekten Vazgeç";
 /* The session's top and its bar: New Tab, the "…" menu, the Chat/Terminal switch, renaming and closing a tab. */
@@ -1562,7 +1563,7 @@
 "It can no longer be run as a program." = "Artık program olarak çalıştırılamaz.";
 "It was committed or put back meanwhile." = "Bu arada commit edildi ya da geri alındı.";
 "Its lines are no longer in this diff." = "Satırları artık bu farkta yok.";
-"Its log is empty." = "Günlüğü boş.";
+"Its log is empty" = "Günlüğü boş";
 "Kept the file" = "Dosya kalıyor";
 "Mark Ready for Review" = "İncelemeye Hazır İşaretle";
 "Mark as Not Viewed" = "Görülmedi İşaretle";
@@ -1579,7 +1580,7 @@
 "Next File" = "Sonraki Dosya";
 "Previous Change" = "Önceki Değişiklik";
 "No branch" = "Dal yok";
-"No changes since the last commit." = "Son commit’ten beri değişiklik yok.";
+"No changes since the last commit" = "Son commit’ten beri değişiklik yok";
 "No checks ran" = "Denetim çalışmadı";
 "No notes" = "Not yok";
 "Not staged" = "Hazırda değil";
@@ -1655,12 +1656,12 @@
 "The staged files changed. Look at them, then commit." = "Hazırdaki dosyalar değişti. Onlara bakın, sonra commit edin.";
 "There is nothing to show of this change." = "Bu değişikliğin gösterilecek bir şeyi yok.";
 "This check is no longer on the pull request." = "Bu denetim artık pull request’te yok.";
-"This commit changes no file." = "Bu commit hiçbir dosyayı değiştirmiyor.";
-"This conversation is no longer on the pull request." = "Bu konuşma artık pull request’te yok.";
-"This file has no change any more." = "Bu dosyada artık değişiklik yok.";
-"This file is no longer in the pull request." = "Bu dosya artık pull request’te yok.";
+"This commit changes no file" = "Bu commit hiçbir dosyayı değiştirmiyor";
+"This conversation is no longer on the pull request" = "Bu konuşma artık pull request’te yok";
+"This file has no change any more" = "Bu dosyada artık değişiklik yok";
+"This file is no longer in the pull request" = "Bu dosya artık pull request’te yok";
 "This file was deleted." = "Bu dosya silindi.";
-"This folder is not a Git repository yet." = "Bu klasör henüz bir Git deposu değil.";
+"This folder is not a Git repository yet" = "Bu klasör henüz bir Git deposu değil";
 "This repository’s own Git hooks run programs." = "Bu deponun kendi Git kancaları program çalıştırıyor.";
 "This repository’s own Git settings run programs." = "Bu deponun kendi Git ayarları program çalıştırıyor.";
 "Unpushed commits · %@" = "Gönderilmemiş commit’ler · %@";
@@ -1679,7 +1680,7 @@
 "Write a Comment…" = "Yorum Yaz…";
 "Writes a comment on this line" = "Bu satıra yorum yazar";
 "Writes a note on this line" = "Bu satıra not yazar";
-"You viewed every file." = "Her dosyayı gördünüz.";
+"You viewed every file" = "Her dosyayı gördünüz";
 "Your approval stands on GitHub in your name." = "Onayınız GitHub’da sizin adınızla durur.";
 "approved it" = "onayladı";
 "asks for changes" = "değişiklik istiyor";
@@ -1751,7 +1752,6 @@
 "No open issues" = "Açık issue yok";
 "No project on GitHub" = "GitHub’da proje yok";
 "%@ is not on GitHub" = "%@ GitHub’da değil";
-"Connect to a computer to see its projects’ issues." = "Projelerinin issue’larını görmek için bir bilgisayara bağlanın.";
 "Comments · %lld" = "Yorumlar · %lld";
 "Comment on #%@" = "#%@ için yorum";
 "Labels" = "Etiketler";
@@ -1863,7 +1863,7 @@
 
 /* Screens: a computer’s screens and windows, and the one that is watched */
 "Browser Pages" = "Tarayıcı Sayfaları";
-"Choose a screen or a window" = "Bir ekran ya da pencere seç";
+"Choose a screen or a window" = "Bir ekran ya da pencere seçin";
 "Screens come with Moonship Direct" = "Ekranlar Moonship Direct ile gelir";
 "Moonship Direct…" = "Moonship Direct…";
 "%@ no longer accepts this device" = "%@ bu aygıtı artık kabul etmiyor";

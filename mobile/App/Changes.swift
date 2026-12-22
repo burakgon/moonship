@@ -110,18 +110,18 @@ struct ChangesView: View {
         if let ship {
             if !ship.git {
                 ContentUnavailableView {
-                    Label("This folder is not a Git repository yet.", systemImage: "arrow.triangle.branch")
+                    Label("This folder is not a Git repository yet", systemImage: "arrow.triangle.branch")
                 } description: {
                     Text(verbatim: ChatWords.sentences(ship.about))
                 }
             } else if ship.files == 0, commits.isEmpty, ship.pr == nil, ship.paused == nil {
-                ContentUnavailableView("No changes since the last commit.", systemImage: "checkmark.circle")
+                ContentUnavailableView("No changes since the last commit", systemImage: "checkmark.circle")
             }
         } else if let failure = book.failure {
             RetryNotice(error: failure) { book.refresh(github: true) }
         } else if book.repo != nil {
             if book.files.isEmpty {
-                ContentUnavailableView("No changes since the last commit.", systemImage: "checkmark.circle")
+                ContentUnavailableView("No changes since the last commit", systemImage: "checkmark.circle")
             }
         } else {
             ProgressView()

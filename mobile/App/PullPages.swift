@@ -35,7 +35,7 @@ struct PullFilesPage: View {
             } else if book.page == nil {
                 PullWaiting(host: host, book: book)
             } else if shown.isEmpty, !files.isEmpty, rest <= 0 {
-                ContentUnavailableView("You viewed every file.", systemImage: "checkmark.circle")
+                ContentUnavailableView("You viewed every file", systemImage: "checkmark.circle")
             }
         }
         .navigationTitle("Files").navigationBarTitleDisplayMode(.inline)
@@ -162,7 +162,7 @@ struct PullFileView: View {
                 reading = UUID()
             }
         } else if gone {
-            ContentUnavailableView("This file is no longer in the pull request.", systemImage: "doc")
+            ContentUnavailableView("This file is no longer in the pull request", systemImage: "doc")
         } else if let diff {
             DiffLines(
                 diff: diff, path: path, wrap: wrap, place: place, noted: row(of: book.lines[path]).map { $0...$0 },
@@ -349,7 +349,9 @@ struct PullCommitsPage: View {
             if book.page == nil {
                 PullWaiting(host: host, book: book)
             } else if let more = book.more {
-                if more.commits.isEmpty { ContentUnavailableView("No commits.", systemImage: "smallcircle.filled.circle") }
+                if more.commits.isEmpty {
+                    ContentUnavailableView("No commits", systemImage: "smallcircle.filled.circle")
+                }
             } else {
                 PullMoreWaiting("Update Moonship on that computer to see the commits here.", book: book)
             }
@@ -421,7 +423,7 @@ struct PullCheckPage: View {
                 } else if log == nil {
                     ProgressView()
                 } else if log?.isEmpty == true, step.isEmpty {
-                    ContentUnavailableView("Its log is empty.", systemImage: "doc.text")
+                    ContentUnavailableView("Its log is empty", systemImage: "doc.text")
                 }
             }
             .pageFoot {
@@ -511,7 +513,7 @@ struct PullThreadPage: View {
             if book.page == nil {
                 PullWaiting(host: host, book: book)
             } else if thread == nil {
-                ContentUnavailableView("This conversation is no longer on the pull request.", systemImage: "text.bubble")
+                ContentUnavailableView("This conversation is no longer on the pull request", systemImage: "text.bubble")
             }
         }
         .pageFoot { if let thread, let page = book.page { foot(thread, page, book) } }

@@ -475,7 +475,7 @@ struct PullWaiting: View {
         if let failure = book.failure {
             RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
         } else if book.none {
-            ContentUnavailableView("This workspace has no open pull request.", systemImage: "arrow.triangle.pull")
+            ContentUnavailableView("This workspace has no open pull request", systemImage: "arrow.triangle.pull")
         } else {
             VStack(spacing: 10) {
                 ProgressView()
