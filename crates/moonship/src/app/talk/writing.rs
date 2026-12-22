@@ -1609,9 +1609,24 @@ impl Talk {
         self.say_draft(false);
     }
 
+    /// Whether a question stands where the panel `name` would open; its card
+    /// says so then. Opened under it, unseen, a panel came up by itself once
+    /// the question was answered, and had the keys.
+    pub(super) fn question_in_place_of(&mut self, name: &str) -> bool {
+        self.follow_ask();
+        let stands = self.question_shown();
+        if stands && let Some(a) = &mut self.asking {
+            a.said = Some(format!("Answer this question first: it stands where {name} would open."));
+        }
+        stands
+    }
+
     /// Shows the drafts put aside in the project over the field, or puts
     /// them away where they show.
     pub fn show_parked(&mut self) {
+        if self.question_in_place_of("Drafts") {
+            return;
+        }
         if self.panel.as_ref().is_some_and(|o| o.of == super::drafts::OF) {
             self.panel = None;
             return;

@@ -84,6 +84,9 @@ pub fn open(talk: &mut Talk, of: &'static str) {
         talk.composer.warning = Some(format!("{} cannot show {} in this chat.", talk.conv.agent_name(), line::name(of)));
         return;
     }
+    if talk.question_in_place_of(line::name(of)) {
+        return;
+    }
     let agent = talk.conv.hello.str("agent").unwrap_or_default().to_owned();
     let name = talk.conv.agent_name().to_owned();
     let place = Place { folder: talk.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned(), remote: talk.route.remote() };

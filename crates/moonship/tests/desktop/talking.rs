@@ -4297,6 +4297,28 @@ fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
     }
 }
 
+/// A panel chosen while a question stands in its place says so on the
+/// question's card. It opened under it, unseen, and came up by itself with
+/// the keys once the question was answered.
+#[test]
+fn a_panel_chosen_while_a_question_stands_says_what_is_in_its_place() {
+    let host = Client::new();
+    let id = play(&host, SHADES);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card option-3 ");
+    app.ask("command 263");
+    see(&mut app, "\ntalk-refused i3 0 0 0 0 Answer this question first: it stands where Instructions would open.");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.click("talk-card option-2");
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains("blue")));
+    see(&mut app, "\ntalk-text i4 ");
+    app.still();
+    assert!(!app.scene().contains("\nparity-panel-"), "{}", app.scene());
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+}
+
 /// A question stands where the panel over the field was: a press on its
 /// answers is for them, and was for the panel that nobody saw.
 #[test]
