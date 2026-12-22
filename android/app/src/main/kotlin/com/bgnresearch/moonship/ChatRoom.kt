@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -456,16 +457,16 @@ internal sealed interface ChatRow {
     val key: String
 
     data class Said(val item: ChatItem) : ChatRow { override val key get() = "u" + item.id }
-    /** [apart]: between it and the words over it work was done that is out of sight. */
-    data class Words(val item: ChatItem, val apart: Boolean = false) : ChatRow { override val key get() = "t" + item.id }
+    /** [apart]: between it and the words over it work was done that is out of sight. [depth]: how far in a sub-agent said it. */
+    data class Words(val item: ChatItem, val apart: Boolean = false, val depth: Int = 0) : ChatRow { override val key get() = "t" + item.id }
     data class Thought(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "h" + item.id }
     data class Step(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "s" + item.id }
     /** Steps in a row beyond the last three of a running turn; or, where what worked is hidden, a run of it, [open] by a press. */
     data class Run(val id: String, val items: List<ChatItem>, val open: Boolean = false) : ChatRow { override val key get() = "r" + id }
     /** A finished turn, folded with the pictures of its work or open, and how many steps it holds. */
     data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0) : ChatRow { override val key get() = "f" + turn.id }
-    /** Under a finished turn: the files it changed, and the button that copies its last words. */
-    data class Foot(val turn: ChatItem, val words: ChatItem?) : ChatRow { override val key get() = "c" + turn.id }
+    /** Under a finished turn's last words: the files it changed, and the buttons that copy those [words] and go on from them. [newest]: the last of these. */
+    data class Foot(val turn: ChatItem, val words: ChatItem?, val newest: Boolean = false) : ChatRow { override val key get() = "c" + turn.id }
     data class Answered(val item: ChatItem) : ChatRow { override val key get() = "a" + item.id }
     data class Note(val item: ChatItem) : ChatRow { override val key get() = "n" + item.id }
     /** A turn that ended with a failure of its own. */
@@ -514,15 +515,58 @@ internal fun refusal(why: String): String? {
 /** A turn that ended `failed` because its agent's plan stopped it (0.29, `"by":"plan"`): it waits for its plan. */
 internal fun byPlan(turn: ChatItem) = turn.json.optString("end") == "failed" && turn.json.optString("by") == "plan"
 
+/** How a turn came to its end, as its line says it: with how long it worked, [after] that, or [plainly] where that was no second or is not known. */
+internal enum class Ended(@param:StringRes val plainly: Int, @param:StringRes val after: Int = plainly) {
+    Well(R.string.chat_worked_plain, R.string.chat_worked),
+    /** At the end of its agent's plan: nothing failed, it waits for that. */
+    Plan(R.string.plan_ran_out, R.string.plan_ran_out_after),
+    /** By a message that was sent into it (0.29). */
+    Cut(R.string.chat_cut_short, R.string.chat_cut_short_after),
+    Stopped(R.string.turn_stopped, R.string.turn_stopped_after),
+    Failed(R.string.turn_failed, R.string.turn_failed_after),
+    /** With its program, and nobody saw when. */
+    Unseen(R.string.turn_ended);
+
+    companion object {
+        fun of(turn: ChatItem): Ended = when (turn.json.optString("end")) {
+            "stopped" -> if (turn.json.optString("by") == "message") Cut else Stopped
+            "failed" -> if (byPlan(turn)) Plan else Failed
+            "unknown" -> Unseen
+            else -> Well
+        }
+    }
+}
+
 /** A note of taking back about its turn (takeback's FOR-NEIGHBOURS): that it could not be recorded, or its new files were
  * not kept. It stands in its turn, folded or not, and never for the turn's failure. */
 internal fun takebackNote(item: ChatItem) = item.kind == "note" && (item.id.startsWith("unrecorded-") || item.id.startsWith("unkept-"))
+
+/** Where the conversation was compacted. */
+internal fun compacted(item: ChatItem) = item.kind == "note" && item.json.optString("of") == "compact"
+
+/** What a note offers to do, up to three things; a computer of before names one. */
+internal fun offers(note: ChatItem): List<JSONObject> =
+    (note.json.optJSONArray("actions")?.objects() ?: listOfNotNull(note.json.optJSONObject("action"))).take(3)
+
+/** Whether a note stays in sight where its turn is folded: one that offers something, that says what is to be known before the turn is taken back, or
+ * where the conversation was compacted, cut or begun again; any of a turn that [failed]; and a warning [after] the last words, which nothing else
+ * says. What one only mentions ("Set the model to Opus") is there once the turn is opened. */
+private fun inSight(note: ChatItem, failed: Boolean, after: Boolean) = failed || takebackNote(note) || offers(note).isNotEmpty() ||
+    note.json.optString("of") in setOf("compact", "cut", "again") || after && note.json.optString("tone") in setOf("warn", "bad")
+
+/** What is shown of [items] while [more] of them may come before these: of a turn whose beginning is not here yet nothing, for its rows would fold as
+ * that came, under what is being read. All of it where no other turn is here. */
+internal fun begun(items: List<ChatItem>, more: Boolean): List<ChatItem> {
+    val turn = items.indexOfFirst { it.kind == "turn" }
+    if (!more || turn < 0) return items
+    return items.subList(items.subList(0, turn).indexOfLast { it.turn != null || it.within != null } + 1, items.size)
+}
 
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */
 internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in setOf("failed", "stopped", "refused") ||
     (item.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
 
-/** The rows of [items] in their order. A finished turn folds to its time and
+/** The rows of [all] in their order. A finished turn folds to how it ended and
  * its last words, unless [opened], and keeps what was said into it with its
  * answer; a running one folds the steps in a row beyond the last three. Open
  * cards, waiting messages and the plan are not rows: they stand over the
@@ -550,45 +594,67 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                 val finished = item.json.has("end") || (item.json.has("ms") && !(working && item.id == lastTurn))
                 if (finished) {
                     val open = opened[item.id] == true
-                    // One that did nothing but answer has no line of its own; where only messages show, neither has one that went well.
+                    // One that did nothing but answer, or compact the conversation, has no line of its own; where only messages show, neither has one
+                    // that went well.
                     val plain = item.json.optString("end") == "done" &&
-                        (messages || own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) })
+                        (messages || own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) || compacted(it) })
                     if (!plain || open) rows.add(ChatRow.Fold(item, open,
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
                         own.count { it.kind == "step" }))
                     val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
-                    val lastAt = own.indexOf(last)
-                    if (open) addAll(rows, own, agents, opened, running = false, shows)
-                    else {
-                        // Folded: what the person said and decided, what it was answered, its notes and its last words stay, and a
-                        // failure of the turn itself; where what worked is hidden, what went wrong before its last words too.
-                        val answers = answers(own)
-                        var leftOut = false
-                        for ((at, member) in own.withIndex()) {
-                            val stays = member === last || member.kind == "user" || member in answers || decided(member) || (wrong && wentWrong(member) && at < lastAt)
-                            val row = if (stays) row(member, 0, agents, opened) else null
-                            // What it said before the work left out here and what it said after are not one text.
-                            if (row is ChatRow.Words && leftOut && rows.lastOrNull() is ChatRow.Words) rows.add(row.copy(apart = true)) else row?.let(rows::add)
-                            // A note is not left out: it stands under the words.
-                            if (member.kind != "note") leftOut = row == null
+                    val files = item.json.optInt("files") > 0
+                    if (open) {
+                        val from = rows.size
+                        addAll(rows, own, agents, opened, running = false, shows)
+                        val words = if (last == null) null else (from until rows.size).firstOrNull { (rows[it] as? ChatRow.Words)?.item === last }
+                        if (words != null) rows.add(words + 1, ChatRow.Foot(item, last)) else if (files) rows.add(ChatRow.Foot(item, null))
+                    } else {
+                        // Right under the last words, or under the turn's line where it said none: what it left running in the background, in sight until
+                        // it ends (where only messages show, once opened from the strip), and the turn's foot.
+                        fun under() {
+                            val left = own.filter { it.kind == "step" && it.state == "doing" && (!messages || opened[stripKey(it.id)] == true) }
+                            for (step in left) add(rows, step, 0, agents, opened)
+                            // Alone under a step the buttons would be that step's.
+                            if (files || last != null && left.isEmpty()) rows.add(ChatRow.Foot(item, last))
                         }
-                        for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
-                        // What the turn left running in the background is in sight until it ends (where only messages show, once
-                        // opened from the strip), and what went wrong after its last words.
-                        for ((at, member) in own.withIndex()) if (member.kind == "step" && (member.state == "doing" &&
-                            (!messages || opened[stripKey(member.id)] == true) || wrong && wentWrong(member) && at > lastAt))
-                            add(rows, member, 0, agents, opened)
+                        if (last == null) under()
+                        // Folded: what the person said and decided, what it was answered, its last words and the notes that ask for a hand stay, each
+                        // where it was said; where what worked is hidden, what went wrong too.
+                        val answers = answers(own)
+                        val failed = item.json.optString("end") in setOf("failed", "unknown")
+                        var after = last == null
+                        var leftOut = false
+                        for (member in own) {
+                            if (member.kind == "user" && member.state == "waiting") continue
+                            val stays = member === last || when (member.kind) {
+                                "user" -> true
+                                "text" -> member in answers
+                                "ask" -> decided(member)
+                                "note" -> inSight(member, failed, after)
+                                "step" -> wrong && wentWrong(member)
+                                else -> false
+                            }
+                            // What it said before the work left out here and what it said after are not one text.
+                            if (stays && member.kind == "text") rows.add(ChatRow.Words(member, apart = leftOut && rows.lastOrNull() is ChatRow.Words))
+                            else if (stays) add(rows, member, 0, agents, opened)
+                            leftOut = !stays
+                            if (member === last) {
+                                under()
+                                after = true
+                            }
+                        }
                     }
-                    // One its plan stopped waits for its plan: its fold says so, and nothing failed.
-                    if (item.json.optString("end") in setOf("failed", "unknown") && !byPlan(item)) rows.add(ChatRow.Lost(item))
-                    // Alone, the button stands right under the words it copies, or nowhere.
-                    val under = last != null && (rows.lastOrNull() as? ChatRow.Words)?.item === last
-                    if (item.json.optInt("files") > 0 || under) rows.add(ChatRow.Foot(item, last))
+                    // One its plan stopped waits for its plan: its line says so, and nothing failed. What the agent says of its failure itself is said once.
+                    val ended = Ended.of(item)
+                    if (ended == Ended.Unseen || ended == Ended.Failed && own.none { it.kind == "note" && !takebackNote(it) && !compacted(it) })
+                        rows.add(ChatRow.Lost(item))
                 } else addAll(rows, own, agents, opened, running = true, shows)
             }
             else -> if (item.turn == null || turns[item.turn] == null) row(item, 0, agents, opened)?.let(rows::add)
         }
     }
+    val newest = rows.indexOfLast { it is ChatRow.Foot }
+    if (newest >= 0) rows[newest] = (rows[newest] as ChatRow.Foot).copy(newest = true)
     return rows
 }
 
@@ -645,7 +711,7 @@ private fun inside(items: List<ChatItem>): Map<String, String> {
 
 private fun row(item: ChatItem, depth: Int, agents: Map<String, List<ChatItem>>, opened: Map<String, Boolean>): ChatRow? = when (item.kind) {
     "user" -> if (item.state == "waiting") null else ChatRow.Said(item)
-    "text" -> ChatRow.Words(item)
+    "text" -> ChatRow.Words(item, depth = depth)
     "thought" -> ChatRow.Thought(item, depth)
     "step" -> ChatRow.Step(item, depth)
     "ask" -> if (item.state == "open") null else ChatRow.Answered(item)

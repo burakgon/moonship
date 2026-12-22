@@ -9,7 +9,6 @@
     <string name="chat_minutes">%1$d dk %2$d sn</string>
     <string name="chat_hours">%1$d sa %2$d dk</string>
     <string name="chat_thought">Düşündü</string>
-    <string name="chat_for">%1$s</string>
     <string name="chat_exit">çıkış %1$d</string>
     <string name="chat_failed">başarısız</string>
     <string name="chat_stopped">durduruldu</string>
@@ -48,7 +47,7 @@
         <item quantity="other">%1$d dosya okudu</item>
     </plurals>
     <plurals name="chat_run_search">
-        <item quantity="one">%1$d kez aradı</item>
+        <item quantity="one">bir kez aradı</item>
         <item quantity="other">%1$d kez aradı</item>
     </plurals>
     <plurals name="chat_run_edit">
@@ -64,12 +63,8 @@
         <item quantity="other">%1$d sayfa okudu</item>
     </plurals>
     <plurals name="chat_run_thought">
-        <item quantity="one">%1$d kez düşündü</item>
+        <item quantity="one">bir kez düşündü</item>
         <item quantity="other">%1$d kez düşündü</item>
-    </plurals>
-    <plurals name="chat_run_other">
-        <item quantity="one">%1$d adım daha</item>
-        <item quantity="other">%1$d adım daha</item>
     </plurals>
     <string name="chat_agent">ajan</string>
     <string name="chat_stop">Durdur</string>

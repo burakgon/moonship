@@ -17,8 +17,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -29,9 +30,10 @@ import kotlin.math.roundToLong
 internal val ChatItem.copied: String
     get() = if (kind == "step") json.optString("short").ifEmpty { json.optString("what") } else text
 
-/** Copies what stands beside it, and says so for a moment: as large as a finger, in the room of its sign. */
+/** Copies what stands beside it, and says so for a moment: as large as a finger, in the room of its sign. [named]: the button of an answer, with its word
+ * beside the sign. */
 @Composable
-internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy), named: Boolean = false) {
+internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label: String = t(R.string.copy), named: Boolean = false, tint: Color = ink.muted) {
     val context = LocalContext.current
     var times by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
@@ -42,15 +44,14 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
         }
     }
     val said = if (done) t(R.string.copied) else label
-    // Under an answer (0.31) the button says its word beside its sign.
     if (named) {
-        AnswerButton(if (done) G.Check else G.Copy, said, said, modifier, if (done) ink.text else ink.muted) { context.copy(words); done = true; times++ }
+        AnswerButton(if (done) G.Check else G.Copy, said, said, modifier, if (done) ink.text else tint) { context.copy(words); done = true; times++ }
         return
     }
     Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.requiredSize(48.dp).clip(CircleShape).clickable(role = Role.Button) { context.copy(words); done = true; times++ }
             .semantics { contentDescription = said }, contentAlignment = Alignment.Center) {
-            Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else ink.muted, size = 17.dp)
+            Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else tint, size = 17.dp)
         }
     }
 }
@@ -59,16 +60,20 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
  * is what it is called either way. */
 @Composable
 internal fun AnswerButton(sign: G, word: String, name: String, modifier: Modifier = Modifier, tint: Color = ink.muted, press: () -> Unit) {
-    Row(modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = press).semantics { contentDescription = name }.padding(horizontal = 11.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Glyph(sign, tint = tint, size = 16.dp.grown())
+    Row(modifier.sizeIn(minWidth = Measure.target, minHeight = Measure.target).clip(CircleShape).clickable(role = Role.Button, onClick = press)
+        .semantics { contentDescription = name }.padding(horizontal = ANSWER_SIDE), Arrangement.Center, Alignment.CenterVertically) {
+        Glyph(sign, tint = tint, size = ANSWER_SIGN.grown())
         Text(word, Modifier.layout { measurable, constraints ->
             val placed = measurable.measure(Constraints())
             val wide = 6.dp.roundToPx() + placed.width
             if (wide > constraints.maxWidth) layout(0, 0) {} else layout(wide, placed.height) { placed.placeRelative(wide - placed.width, 0) }
-        }, color = ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        }, color = tint, style = Type.second.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
     }
 }
+
+/** From a side of such a button to its sign, and that. */
+internal val ANSWER_SIDE = 10.dp
+internal val ANSWER_SIGN = 16.dp
 
 /** How full a conversation is, in numbers: `84K` and `1M`, and the part in a hundred. */
 internal fun fullness(used: Long, of: Long, locale: Locale): Triple<String, String, Int> =

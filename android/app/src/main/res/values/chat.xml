@@ -9,7 +9,6 @@
     <string name="chat_minutes">%1$d m %2$d s</string>
     <string name="chat_hours">%1$d h %2$d m</string>
     <string name="chat_thought">Thought</string>
-    <string name="chat_for">for %1$s</string>
     <string name="chat_exit">exit %1$d</string>
     <string name="chat_failed">failed</string>
     <string name="chat_stopped">stopped</string>
@@ -48,7 +47,7 @@
         <item quantity="other">read %1$d files</item>
     </plurals>
     <plurals name="chat_run_search">
-        <item quantity="one">searched %1$d time</item>
+        <item quantity="one">searched once</item>
         <item quantity="other">searched %1$d times</item>
     </plurals>
     <plurals name="chat_run_edit">
@@ -64,12 +63,8 @@
         <item quantity="other">read %1$d pages</item>
     </plurals>
     <plurals name="chat_run_thought">
-        <item quantity="one">thought %1$d time</item>
+        <item quantity="one">thought once</item>
         <item quantity="other">thought %1$d times</item>
-    </plurals>
-    <plurals name="chat_run_other">
-        <item quantity="one">%1$d more step</item>
-        <item quantity="other">%1$d more steps</item>
     </plurals>
     <string name="chat_agent">the agent</string>
     <string name="chat_stop">Stop</string>

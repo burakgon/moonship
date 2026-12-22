@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.kit.Plane
 import java.io.File
@@ -426,10 +428,13 @@ internal class AboutTest {
         val window = ui.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot
         // The name of a conversation is copied, not read, and what runs is shown whole by a press on it: both may be shortened.
         for (words in ui.cutIn("window")) if (!words.startsWith("6d842df1") && !words.startsWith("Look for every")) wrong += "$at: “${words.take(40)}” is cut"
-        val finger = 47.5f * dp()
+        // Whole pixels, in a window that is drawn smaller than it is.
+        val finger = 48 * dp() - 1
         for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val named = node.config.getOrNull(SemanticsProperties.TestTag) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: "?"
-            if (node.size.height < finger || node.size.width < finger) wrong += "$at: $named is ${node.size} and smaller than a finger"
+            // A switch is drawn lower than a finger, and takes one also in the room around it.
+            val size = if (node.config.getOrNull(SemanticsProperties.Role) == Role.Switch) node.touchBoundsInRoot.size else node.size.toSize()
+            if (size.height < finger || size.width < finger) wrong += "$at: $named is $size and smaller than a finger"
             val stands = Rect(node.positionInRoot.x, node.positionInRoot.y, node.positionInRoot.x + node.size.width, node.positionInRoot.y + node.size.height)
             if (stands.left < window.left - 1 || stands.right > window.right + 1) wrong += "$at: $named at $stands is not inside $window"
         }

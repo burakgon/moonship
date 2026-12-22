@@ -34,6 +34,20 @@ class ChatRowsTest {
             }
         }
 
+    /** The same by what each row is and whose. */
+    private fun told(vararg set: String, opened: Map<String, Boolean> = emptyMap(), working: Boolean = false, shows: String = Shows.EVERYTHING): List<String> =
+        chatRows(items(set.joinToString(",")), opened, working, shows).map { row ->
+            when (row) {
+                is ChatRow.Fold -> "line of ${row.turn.id}"
+                is ChatRow.Words -> "words ${row.item.id}"
+                is ChatRow.Step -> "step ${row.item.id}"
+                is ChatRow.Note -> "note ${row.item.id}"
+                is ChatRow.Foot -> "foot of ${row.turn.id}"
+                is ChatRow.Lost -> "lost ${row.turn.id}"
+                else -> row.key
+            }
+        }
+
     private lateinit var said: (ByteArray) -> Unit
 
     private fun step(id: String, at: Int, rest: String) = """{"id":"$id","kind":"step","at":$at,"verb":"run","title":"Ran","what":"ls",$rest}"""
@@ -154,10 +168,103 @@ class ChatRowsTest {
         // The last words would read as a part of the answer over them: what was done between them is out of sight.
         assertEquals(listOf("e"), apart(*whole))
         assertEquals(emptyList<String>(), apart(*whole, open = true))
-        // Nothing was left out between them; a note stands under the words.
-        val note = """{"id":"n","kind":"note","at":1,"text":"Set the model to Opus","turn":"t"}"""
-        assertEquals(emptyList<String>(), apart(turn, done("s1"), said("q1"), words("b"), note, words("e")))
-        assertEquals(listOf("e"), apart(turn, done("s1"), said("q1"), words("b"), done("s2"), note, words("e")))
+        // Nothing was left out between them.
+        assertEquals(emptyList<String>(), apart(turn, done("s1"), said("q1"), words("b"), words("e")))
+        // What a note only mentions is out of sight as work is; one that asks for a hand stands between them itself.
+        fun note(rest: String) = """{"id":"n","kind":"note","at":1,"text":"Set the model to Opus","turn":"t"$rest}"""
+        assertEquals(listOf("e"), apart(turn, done("s1"), said("q1"), words("b"), note(""), words("e")))
+        assertEquals(emptyList<String>(), apart(turn, done("s1"), said("q1"), words("b"), done("s2"), note(""","action":{"id":"undo","name":"Undo"}"""), words("e")))
+    }
+
+    private fun turn(end: String?, rest: String = "", id: String = "t") = """{"id":"$id","kind":"turn","at":1,"began":0""" +
+        (if (end == null) "" else ""","ms":72000,"end":"$end"""") + "$rest}"
+    private fun words(id: String, rest: String = "", turn: String = "t") = """{"id":"$id","kind":"text","at":1,"text":"$id","turn":"$turn"$rest}"""
+    private fun work(id: String, state: String = "done", rest: String = "", turn: String = "t") = step(id, 1, """"turn":"$turn","state":"$state"$rest""")
+    private fun note(id: String, rest: String = "") = """{"id":"$id","kind":"note","at":1,"text":"$id","turn":"t"$rest}"""
+
+    /** A turn that was stopped, cut short by a message or came to its plan's end did not fail, and none of them "worked for" its time. */
+    @Test fun aTurnsLineSaysHowItEnded() {
+        fun ended(end: String?, rest: String = "") = Ended.of(items(turn(end, rest)).single())
+        assertEquals(listOf(Ended.Well, Ended.Well, Ended.Stopped, Ended.Failed, Ended.Unseen), listOf("done", null, "stopped", "failed", "unknown").map { ended(it) })
+        assertEquals(Ended.Cut, ended("stopped", ""","by":"message""""))
+        assertEquals(Ended.Plan, ended("failed", ""","by":"plan""""))
+        // Nobody saw when it ended: its line names no time.
+        assertEquals(Ended.Unseen.plainly, Ended.Unseen.after)
+    }
+
+    /** In a folded turn a note that asks for a hand stays where it was said, and what one only mentions is out of sight as work is. */
+    @Test fun whatANoteAsksForStaysInAFoldedTurn() {
+        val undo = ""","action":{"id":"undo","name":"Undo"}"""
+        val warns = ""","tone":"warn""""
+        assertEquals(listOf("line of t", "note hand", "note cut", "words x", "foot of t", "note late"), told(turn("done"), work("s"), note("model"), note("hand", undo),
+            note("early", warns), note("cut", ""","of":"cut""""), words("x"), note("late", warns), note("said")))
+        assertEquals(listOf("line of t", "step s", "note model", "words x", "foot of t"),
+            told(turn("done"), work("s"), note("model"), words("x"), opened = mapOf("t" to true)))
+        // Of a turn that failed each of them is told: what the agent says of it itself is not said again.
+        assertEquals(listOf("line of t", "note model", "words x", "foot of t"), told(turn("failed"), work("s"), note("model"), words("x")))
+        assertEquals(listOf("line of t", "words x", "foot of t", "lost t"), told(turn("failed"), work("s"), words("x")))
+        // That its files could not be kept says nothing of why it failed.
+        assertEquals(listOf("line of t", "note unkept-1", "words x", "foot of t", "lost t"), told(turn("failed"), work("s"), note("unkept-1"), words("x")))
+        assertEquals(listOf("line of t", "words x", "foot of t", "note why", "lost t"), told(turn("unknown"), work("s"), words("x"), note("why")))
+    }
+
+    @Test fun aNoteOffersUpToThreeThings() {
+        fun names(rest: String) = offers(items(note("n", rest)).single()).map { it.getString("name") }
+        assertEquals(emptyList<String>(), names(""))
+        assertEquals(listOf("Undo"), names(""","action":{"id":"undo","name":"Undo"}"""))
+        assertEquals(listOf("A", "B", "C"), names(""","actions":[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"}]"""))
+    }
+
+    /** What copies an answer and goes on from it stands under that answer, also where the turn is open and went on after it. */
+    @Test fun aTurnsFootStandsRightUnderItsLastWords() {
+        val files = ""","files":2"""
+        val open = mapOf("t" to true)
+        assertEquals(listOf("line of t", "words x", "foot of t", "step s"), told(turn("done", files), words("x"), work("s"), opened = open))
+        assertEquals(listOf("line of t", "words x", "foot of t"), told(turn("done", files), words("x"), work("s")))
+        // What it left running is seen between them.
+        assertEquals(listOf("line of t", "words x", "step b", "foot of t"), told(turn("done", files), work("b", "doing"), words("x")))
+        // One that said nothing has only its files.
+        assertEquals(listOf("line of t", "foot of t"), told(turn("done", files), work("s")))
+        assertEquals(listOf("line of t", "step s", "foot of t"), told(turn("done", files), work("s"), opened = open))
+        assertEquals(listOf("line of t"), told(turn("done"), work("s")))
+    }
+
+    @Test fun onlyTheNewestFootIsMarked() {
+        val feet = chatRows(items(listOf(turn("done", id = "one"), words("x", turn = "one"), turn("done", id = "two"), words("y", turn = "two"), turn("stopped", id = "three"))
+            .joinToString(",")), emptyMap(), working = false).filterIsInstance<ChatRow.Foot>()
+        assertEquals(listOf("one" to false, "two" to true), feet.map { it.turn.id to it.newest })
+    }
+
+    @Test fun aTurnThatOnlyCompactedTheConversationHasNoLineOfItsOwn() {
+        assertEquals(listOf("note c"), told(turn("done"), note("c", ""","of":"compact"""")))
+        assertEquals(listOf("line of t", "note c"), told(turn("done"), work("s"), note("c", ""","of":"compact"""")))
+    }
+
+    /** Where what worked is hidden, what went wrong stays where it was among what was said. */
+    @Test fun whatWentWrongStaysInItsPlaceWhereWorkIsHidden() {
+        val set = arrayOf(turn("done"), work("s"), work("a", "failed"), words("x"), work("b", rest = ""","exit":1"""))
+        assertEquals(listOf("line of t", "step a", "words x", "foot of t", "step b"), told(*set, shows = Shows.HIDE))
+        assertEquals(listOf("line of t", "words x", "foot of t"), told(*set))
+    }
+
+    @Test fun whatASubAgentSaysStandsWhereItsWorkDoes() {
+        val rows = chatRows(items(listOf(turn(null), work("a"), words("w", ""","in":"a""""), work("s", rest = ""","in":"a""""), words("x")).joinToString(",")),
+            mapOf("a" to true), working = true)
+        assertEquals(listOf("w" to 1, "x" to 0), rows.filterIsInstance<ChatRow.Words>().map { it.item.id to it.depth })
+    }
+
+    /** While more may come before it, a turn whose beginning is not here has no rows: they would fold under what is being read as it comes. */
+    @Test fun ofATurnWhoseBeginningIsNotHereNothingIsShown() {
+        fun said(id: String) = """{"id":"$id","kind":"user","at":1,"text":"$id","state":"sent"}"""
+        val rest = arrayOf(work("s", turn = "old"), said("into"), words("w", turn = "old"))
+        val held = items((rest.toList() + said("u") + turn("done") + words("x")).joinToString(","))
+        assertEquals(listOf("u", "t", "x"), begun(held, more = true).map { it.id })
+        assertEquals(held, begun(held, more = false))
+        // Where that is all there is it is shown: one sees what goes on.
+        val all = items(rest.joinToString(","))
+        assertEquals(all, begun(all, more = true))
+        val whole = items(listOf(said("u"), turn("done"), words("x")).joinToString(","))
+        assertEquals(whole, begun(whole, more = true))
     }
 
     @Test fun aQuestionIsShownWithItsAnswer() {

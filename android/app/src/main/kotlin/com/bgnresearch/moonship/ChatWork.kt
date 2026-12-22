@@ -1,0 +1,553 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.AtFirstLine
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.StatusGlyph
+import com.bgnresearch.moonship.kit.TurningRing
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.tagged
+
+/** The lines of a conversation that say what was done in it: how a turn ended, what an agent did and thought, what a person allowed. All of them are of
+ * one height, their signs under each other and their words too, and what belongs to one of them stands under its words. */
+internal object Work {
+    /** The room of a sign, and the sign in it. */
+    val sign = 18.dp
+    val mark = 16.dp
+    /** From a sign to the words beside it. */
+    val gap = 10.dp
+    /** Over and under the first of its words. */
+    val over = 10.dp
+    /** Where the words begin. */
+    val words: Dp @Composable get() = sign.grown() + gap
+    val name = Type.row.copy(fontWeight = FontWeight.Medium)
+    /** Counts and times: each figure is as wide as any other. */
+    val count = Type.small.merge(FIGURES)
+}
+
+/** What is pressed is seen [out] beyond its words on both sides, and these stay in line with what stands over and under them. */
+internal fun Modifier.hangs(out: Dp): Modifier = layout { measurable, constraints ->
+    val more = out.roundToPx()
+    val placed = measurable.measure(constraints.offset(horizontal = more * 2))
+    layout((placed.width - more * 2).coerceAtLeast(0), placed.height) { placed.placeRelative(-more, 0) }
+}
+
+/** One of these lines: its [sign], and then its words. [over]: what stands free over and under the first of them. */
+@Composable
+internal fun WorkRow(modifier: Modifier, sign: (@Composable () -> Unit)?, press: (() -> Unit)? = null, state: String? = null, over: Dp = Work.over,
+    words: @Composable RowScope.() -> Unit) =
+    Row(modifier.hangs(SEEN).clip(RoundedCornerShape(10.dp))
+        .then(if (press == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = press))
+        .semantics { if (state != null) stateDescription = state }.padding(horizontal = SEEN, vertical = over), horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
+        if (sign != null) AtFirstLine(Type.row, width = Work.sign, content = sign)
+        words()
+    }
+
+/** How far a pressed line is seen beyond its words. */
+private val SEEN = 8.dp
+
+@Composable
+private fun folded(open: Boolean): String = t(if (open) R.string.chat_opened else R.string.chat_folded)
+
+/** How the words of such a line lie. */
+internal enum class WorkFit {
+    /** All in one line. */
+    Beside,
+    /** What was acted on has a line of its own, under the name. */
+    Under,
+    /** So has the end, under both. */
+    Apart,
+}
+
+/** The name of what was done is never cut, nor is what came of it, the [end]: the lines it changed, its time, whose answer it was. What it acted on stands
+ * between them where all of it has room there, or at least as much of it as [least], and else under the name. With very large words the end has no room
+ * beside the name either: [word] is the longest word of that. All in pixels, 0 for a piece that is not there. */
+internal fun workFit(name: Int, word: Int, what: Int, end: Int, gap: Int, room: Int, least: Int): WorkFit {
+    val left = room - if (end > 0) end + gap else 0
+    return when {
+        word > left -> WorkFit.Apart
+        what == 0 || name + gap + minOf(what, least) <= left -> WorkFit.Beside
+        else -> WorkFit.Under
+    }
+}
+
+/** The [name] of what was done, [what] it acted on and what came of it, the [end], laid as [workFit] says. A [path] is one line and keeps its own end, the
+ * file's name; what a sub-agent was given is no code but words ([told]). While it [runs], what it acted on is whole beside the name or on two lines under
+ * it, and does not move as its time grows: there is room for the widest from the start. [near]: the end comes right after the rest, as in a sentence. */
+@Composable
+internal fun WorkWords(name: String, what: String, modifier: Modifier = Modifier, tint: Color = ink.text, path: Boolean = false, told: Boolean = false, runs: Boolean = false,
+    near: Boolean = false, tag: String = "", end: @Composable () -> Unit) {
+    val style = if (told) Type.row else Type.code
+    val widest = if (runs) rememberTextMeasurer().measure(duration(3_599_000), Work.count).size.width else 0
+    Layout(listOf(
+        { Text(name, color = tint, style = Work.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        { if (what.isNotEmpty()) Text(what, Modifier.tagged(tag), color = ink.muted, style = style, maxLines = if (runs && !path) 2 else 1,
+            overflow = if (path) TextOverflow.StartEllipsis else TextOverflow.Ellipsis) },
+        end,
+    ), modifier) { (names, whats, ends), constraints ->
+        val gap = Measure.gap.roundToPx()
+        val room = constraints.maxWidth
+        val named = names.first()
+        val acted = whats.firstOrNull()
+        val last = ends.firstOrNull()?.measure(Constraints(maxWidth = room))
+        val far = last?.width ?: 0
+        // What has lines of its own while it runs has them under the name.
+        val wide = if (acted == null) 0 else if (runs && '\n' in what) room else acted.maxIntrinsicWidth(Constraints.Infinity)
+        val fit = workFit(named.maxIntrinsicWidth(Constraints.Infinity), named.minIntrinsicWidth(Constraints.Infinity), wide, maxOf(far, widest), gap, room,
+            // Some eighteen signs of it say something.
+            least = if (runs) Int.MAX_VALUE else (style.fontSize.toPx() * 11).toInt())
+        val left = if (last == null || fit == WorkFit.Apart) room else (room - far - gap).coerceAtLeast(0)
+        val title = named.measure(Constraints(maxWidth = left))
+        val said = acted?.measure(Constraints(maxWidth = if (fit == WorkFit.Beside) (left - title.width - gap).coerceAtLeast(0) else room))
+        // Beside each other they stand on one line, whatever their sizes; and a line with something in it is no higher than one without.
+        val line = title.base()
+        val after = title.width + gap
+        val under = title.height + if (fit == WorkFit.Beside || said == null) 0 else said.height
+        layout(room, under + if (fit == WorkFit.Apart && last != null) last.height else 0) {
+            title.placeRelative(0, 0)
+            if (said != null) if (fit == WorkFit.Beside) said.placeRelative(after, line - said.base()) else said.placeRelative(0, title.height)
+            if (last != null) if (fit == WorkFit.Apart) last.placeRelative(0, under) else
+                last.placeRelative(if (!near) room - far else if (said != null && fit == WorkFit.Beside) after + said.width + gap else after, line - last.base())
+        }
+    }
+}
+
+/** Where the words of its first line stand. */
+private fun Placeable.base() = this[FirstBaseline].let { if (it == AlignmentLine.Unspecified) height else it }
+
+/** What a sub-agent does stands under the words of its line, with a thin line beside it where the signs of that are. */
+@Composable
+internal fun Modifier.within(depth: Int): Modifier {
+    if (depth <= 0) return this
+    val tint = Plane.line
+    val step = Work.words
+    val sign = Work.sign.grown()
+    val deep = depth.coerceAtMost(3)
+    return drawBehind {
+        for (level in 0 until deep) {
+            val x = (step * level + sign / 2).toPx()
+            drawLine(tint, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+        }
+    }.padding(start = step * deep)
+}
+
+/** What a line opens to, or shows as it comes, on a plane under its words. */
+@Composable
+internal fun WorkBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.padding(start = Work.words, top = 4.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Plane.raised), content = content)
+
+/** What stands under a line of work, in words: what is missing of it, or whose answer was first. */
+@Composable
+internal fun WorkNote(words: String, tint: Color, modifier: Modifier = Modifier) =
+    Text(words, Modifier.padding(start = Work.words, bottom = 10.dp).then(modifier), color = tint, style = Type.second)
+
+/** A word that is pressed in a conversation, as high as a finger. It is seen a little beyond itself and still begins and ends where the words around it do. */
+@Composable
+internal fun WordButton(words: String, tag: String, modifier: Modifier = Modifier, press: () -> Unit) =
+    Box(modifier.hangs(10.dp).heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
+        .padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+        Text(words, color = Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
+    }
+
+/** What stands for work that is folded away: in as many lines as its [words] need at their size, and with its arrow. A turn's words begin where an answer's do
+ * and have the arrow after them; [among] its steps the arrow stands where their signs do, and the words under theirs. What [waits] for its plan says so with
+ * the clock, in the waiting ink: never a failure's sign. */
+@Composable
+private fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Boolean = false, waits: Boolean = false, press: () -> Unit) {
+    val tint = if (waits) ink.warning else ink.muted
+    val arrow = @Composable { Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = tint, size = 14.dp.grown()) }
+    val sign = @Composable { StatusGlyph(Status.Limit, size = Work.mark.grown(), silent = true) }
+    WorkRow(modifier, if (among) arrow else if (waits) sign else null, press, folded(open)) {
+        Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(words, Modifier.weight(1f, fill = false), color = tint, style = Type.row)
+            if (!among) AtFirstLine(Type.row, width = 14.dp, content = arrow)
+        }
+    }
+}
+
+/** "Worked for 1 m 12 s · 5 steps ›": how a finished turn ended and how much of it is folded there, or stands open under it. */
+@Composable
+internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
+    val ended = Ended.of(row.turn)
+    val ms = row.turn.json.optLong("ms", -1)
+    val how = if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
+    Column {
+        FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
+            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan) { room.opened[row.turn.id] = !row.open }
+        if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) { room.opened[row.turn.id] = true }
+    }
+}
+
+/** "› Read 3 files, ran 2 commands": the steps of a running turn beyond its last three, or a run of those that went well. */
+@Composable
+internal fun RunRow(room: ChatRoom, row: ChatRow.Run) {
+    val counts = row.items.groupingBy { if (it.kind == "thought") "thought" else it.json.optString("verb").takeIf { verb -> verb in RUNS }.orEmpty() }.eachCount()
+    val parts = counts.map { (verb, count) -> pluralStringResource(RUNS[verb] ?: R.plurals.run_tools, count, count) }
+    val locale = LocalConfiguration.current.locales[0]
+    val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
+    Column {
+        FoldLine(parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }, row.open, Modifier.testTag("run-${row.id}"), among = true) {
+            room.opened["run" + row.id] = !row.open
+        }
+        if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp)) { room.opened["run" + row.id] = true }
+    }
+}
+
+/** What the steps of a run did, by their verb; any other used a tool. */
+private val RUNS = mapOf("read" to R.plurals.chat_run_read, "search" to R.plurals.chat_run_search, "edit" to R.plurals.chat_run_edit, "run" to R.plurals.chat_run_run,
+    "fetch" to R.plurals.chat_run_fetch, "agent" to R.plurals.run_agents, "thought" to R.plurals.chat_run_thought)
+
+/** A step's title in the phone's language: by its verb and state where the table knows them, else as it came. */
+@Composable
+private fun stepTitle(item: ChatItem): String = saidStep(item.title, item.json.optString("verb"), item.state)
+
+/** "1 m 12 s", "48 s", "2 h 5 m". */
+@Composable
+internal fun duration(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> t(R.string.chat_seconds, seconds.toInt())
+        seconds < 3600 -> t(R.string.chat_minutes, (seconds / 60).toInt(), (seconds % 60).toInt())
+        else -> t(R.string.chat_hours, (seconds / 3600).toInt(), (seconds % 3600 / 60).toInt())
+    }
+}
+
+/** The sign of what a step does; none for a command, which has the prompt's. */
+private fun stepIcon(verb: String) = when (verb) {
+    "read" -> G.FileText
+    "search" -> G.Search
+    "edit" -> G.Pencil
+    "fetch" -> G.Globe
+    "agent" -> G.Bot
+    "ask" -> G.CircleQuestionMark
+    "run" -> null
+    else -> G.WandSparkles
+}
+
+@Composable
+private fun StepSign(item: ChatItem) {
+    val tint = if (item.state == "failed") ink.danger else ink.muted
+    val icon = stepIcon(item.json.optString("verb"))
+    val size = Work.mark.grown()
+    when {
+        item.state == "doing" -> TurningRing(size = size)
+        icon == null -> Sign(S.Prompt, tint = tint, size = size)
+        else -> Glyph(icon, tint = tint, size = size)
+    }
+}
+
+/** What came of a step: the lines it changed, how many tests passed, its time, or how it failed. While it runs, for how long. */
+@Composable
+private fun StepEnd(room: ChatRoom, item: ChatItem) {
+    val add = item.json.optInt("add", 0)
+    val del = item.json.optInt("del", 0)
+    if (add > 0 || del > 0) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (add > 0) Count("+$add", ink.good)
+        if (del > 0) Count("−$del", ink.danger)
+    } else stepEnd(room, item)?.let { (words, tint) -> Count(words, tint) }
+}
+
+@Composable
+private fun Count(words: String, tint: Color) = Text(words, color = tint, style = Work.count, maxLines = 1, softWrap = false)
+
+@Composable
+private fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
+    val json = item.json
+    if (item.state == "doing") return room.running(item.id)?.takeIf { it >= 1_000 }?.let { duration(it) to ink.muted }
+    val exit = json.optInt("exit", 0)
+    if (json.has("exit") && exit != 0) return t(R.string.chat_exit, exit) to ink.danger
+    if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
+    if (item.state == "stopped") return t(R.string.chat_stopped) to ink.muted
+    if (item.state == "refused") return t(R.string.chat_refused) to ink.muted
+    PASSED.find(item.out)?.let { val n = it.groupValues[1].toIntOrNull() ?: return@let; return pluralStringResource(R.plurals.chat_passed, n, n) to ink.muted }
+    if (json.optString("verb") == "search" && item.out.isNotBlank()) {
+        val count = item.out.lines().count { it.isNotBlank() }
+        return pluralStringResource(R.plurals.chat_results, count, count) to ink.muted
+    }
+    if (json.optLong("ms") >= 1_000 && json.optString("verb") in setOf("run", "agent")) return duration(json.optLong("ms")) to ink.muted
+    return null
+}
+
+private val PASSED = Regex("(\\d+) passed")
+
+/** What the agent did: what kind of thing, on what, and what came of it. It opens to its change, to its output or to what it found; what a command prints is
+ * in sight as it comes. What can be stopped alone has its Stop beside it, while the conversation goes on. */
+@Composable
+internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem, depth: Int) {
+    val json = item.json
+    val verb = json.optString("verb")
+    val cut = ((json.opt("cut") as? Number)?.toInt() ?: 0) > 0
+    val opens = json.has("diff") || item.out.isNotEmpty() || verb == "agent" || verb == "run" && item.copied.isNotEmpty() || cut
+    val open = room.opened[item.id] == true
+    val doing = item.state == "doing"
+    val stop = doing && stops(item)
+    val title = stepTitle(item)
+    // A step at work is never cut in its middle (0.31): it says all of what it runs.
+    val what = (if (doing) listOf("what", "short") else listOf("short", "what")).firstNotNullOfOrNull { key -> json.optString(key).ifEmpty { null } }.orEmpty()
+    // Beside a Stop the line is as high as that is.
+    val over = if (stop) 14.dp else Work.over
+    val press = {
+        if (!open && cut) room.whole(item.id)
+        room.opened[item.id] = !open
+    }
+    Column(Modifier.fillMaxWidth().within(depth)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
+                WorkWords(title, what, Modifier.weight(1f), path = verb == "read" || verb == "edit", told = verb == "agent", runs = doing, tag = "step-what-${item.id}") { StepEnd(room, item) }
+            }
+            if (stop) Box(Modifier.heightIn(min = with(LocalDensity.current) { Type.row.lineHeight.toDp() } + over * 2), contentAlignment = Alignment.Center) { StepStop(room, item, title) }
+        }
+        // A command that runs shows its last lines as they come.
+        if (!open && doing && verb == "run" && item.out.isNotBlank()) LiveLines(item)
+        // What it looked at, or was given: seen without opening it.
+        val pictures = remember(item) { ChatPicture.of(item) }
+        if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp))
+        if (open) {
+            StepBody(room, session, state, item)
+            if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
+            // An agent that told only part of it says so, in its words.
+            json.optString("partial").takeIf { it.isNotEmpty() }?.let { WorkNote(said(it), ink.warning) }
+        }
+    }
+}
+
+@Composable
+private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem) {
+    val json = item.json
+    val verb = json.optString("verb")
+    val diff = json.optString("diff")
+    when {
+        diff.isNotEmpty() -> {
+            val lines = remember(diff) { diff.lines().filterNot { it.startsWith("---") || it.startsWith("+++") || it.startsWith("diff ") || it.startsWith("index ") } }
+            val along = rememberScrollState()
+            WorkBox {
+                // Longer lines than the plane is wide move sideways in it, all of them together.
+                Column(Modifier.fillMaxWidth().fadingEdges(along).horizontalScroll(along).width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
+                    for (line in lines.take(DIFF)) {
+                        val (ground, color) = when {
+                            line.startsWith("+") -> ink.good.copy(alpha = .14f) to ink.text
+                            line.startsWith("-") -> ink.danger.copy(alpha = .14f) to ink.text
+                            else -> Color.Transparent to ink.muted
+                        }
+                        Text(line.ifEmpty { " " }, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp), color = color, style = Type.code, maxLines = 1, softWrap = false)
+                    }
+                }
+                val rest = lines.size - DIFF
+                if (rest > 0) WordButton(pluralStringResource(R.plurals.chat_more_lines, rest, rest), "more-lines-${item.id}", Modifier.padding(horizontal = 12.dp)) {
+                    state.fleet.open(ReviewPage(session, focus = json.optString("what")))
+                }
+            }
+        }
+        verb == "agent" -> Unit
+        verb in setOf("read", "search") && item.out.isNotBlank() -> Column(Modifier.padding(start = Work.words, bottom = 10.dp)) {
+            for (line in item.out.lines().filter { it.isNotBlank() }.take(40))
+                Text(line, Modifier.padding(vertical = 3.dp), color = ink.muted, style = Type.code, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        else -> {
+            // What ran, whole, as its line has no room for it; then what it printed.
+            val ran = if (verb == "run") item.copied else ""
+            val cut = (json.opt("cut") as? Number)?.toInt() ?: 0
+            if (ran.isNotEmpty() || item.out.isNotEmpty()) WorkBox {
+                if (ran.isNotEmpty()) Row {
+                    SelectionContainer(Modifier.weight(1f).padding(start = 12.dp, top = 11.dp, bottom = 10.dp)) {
+                        Text(ran, Modifier.testTag("ran-${item.id}"), color = ink.text, style = Type.code, maxLines = 12, overflow = TextOverflow.Ellipsis)
+                    }
+                    ChatCopyButton(ran, Modifier.testTag("copy-${item.id}"), t(R.string.chat_copy_command))
+                }
+                if (ran.isNotEmpty() && item.out.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(1.dp).background(Plane.line))
+                if (item.out.isNotEmpty()) SelectionContainer {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(12.dp)) {
+                        if (cut > 0) Text(t(R.string.chat_earlier, android.text.format.Formatter.formatShortFileSize(LocalContext.current, cut.toLong())), color = ink.muted, style = Type.small)
+                        val along = rememberScrollState()
+                        Text(item.out.trimEnd('\n'), Modifier.fadingEdges(along).horizontalScroll(along), color = if (ran.isEmpty()) ink.text else ink.muted, style = Type.code, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** So many lines of a change stand in the conversation; the rest is in Changes. */
+private const val DIFF = 12
+
+/** The desktop's brain (app/icons.rs, `Icon::Thought`): two lobes and the line between, on a 16 grid. */
+private val brain: List<Path> by lazy {
+    val lobe = "M7.8 3.9C7.2 3.3 6.6 3.2 6.2 3.2C4.5 3.2 3.4 4.4 3.4 5.8C2.5 6.3 2 7.1 2 8.1C2 9.3 2.8 10.3 4 10.6" +
+        "C4.2 11.9 5.2 12.8 6.5 12.8C7.1 12.8 7.6 12.6 8 12.3"
+    val other = "M8.2 3.9C8.8 3.3 9.4 3.2 9.8 3.2C11.5 3.2 12.6 4.4 12.6 5.8C13.5 6.3 14 7.1 14 8.1C14 9.3 13.2 10.3 12 10.6" +
+        "C11.8 11.9 10.8 12.8 9.5 12.8C8.9 12.8 8.4 12.6 8 12.3"
+    listOf(lobe, other, "M8 3.9L8 12.3").map { PathParser().parsePathString(it).toPath() }
+}
+
+@Composable
+private fun ThoughtSign(tint: Color, size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val scale = this.size.minDimension / 16f
+        scale(scale, Offset.Zero) {
+            for (path in brain) drawPath(path, tint, style = Stroke(width = 1.25f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+/** What the agent thought: a quiet line with the brain and for how long, opening to its words. While it thinks they come under it. */
+@Composable
+internal fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
+    val open = room.opened[item.id] == true
+    val ms = item.json.optLong("ms", -1)
+    Column(Modifier.fillMaxWidth().within(depth)) {
+        WorkRow(Modifier.fillMaxWidth().testTag("thought-${item.id}"), {
+            if (item.open) TurningRing(size = Work.mark.grown()) else ThoughtSign(ink.muted, Work.mark.grown())
+        }, { room.opened[item.id] = !open }, folded(open || item.open)) {
+            WorkWords(t(if (item.open) R.string.thinking else R.string.chat_thought), "", Modifier.weight(1f), tint = ink.muted) { if (ms >= 1_000) Count(duration(ms), ink.muted) }
+        }
+        if ((open || item.open) && item.text.isNotBlank()) SelectionContainer {
+            Text(item.text, Modifier.padding(start = Work.words, bottom = 10.dp), color = ink.muted, style = Type.row)
+        }
+    }
+}
+
+/** A card that was answered stays as a line: what, and whose. */
+@Composable
+internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
+    if (item.state == "answered" && item.json.optString("of") == "choose") return DecidedRow(room, item)
+    val answer = item.json.optJSONObject("answer")
+    val by = answer?.optString("by").orEmpty()
+    val gone = item.state == "gone"
+    val choice = answer?.optString("choice").orEmpty()
+    val denied = item.json.optJSONArray("choices").objects().firstOrNull { it.optString("id") == choice }?.optBoolean("no") == true
+    // The trust question (`"trust":true`): what was trusted goes by its name.
+    val beforehand = item.json.optBoolean("trust")
+    val words = when {
+        gone -> t(R.string.chat_ask_gone)
+        beforehand -> t(if (denied) R.string.chat_not_trusted else R.string.chat_trusted)
+        denied -> t(R.string.chat_denied)
+        else -> t(R.string.chat_allowed)
+    }
+    // Cut to a line; a press shows what was asked whole. An edit's line names its file (`what`), and opens to its diff.
+    val diff = item.json.optString("diff").takeIf { it.isNotEmpty() && !gone }
+    val code = (diff ?: item.json.optString("code")).takeIf { it.isNotEmpty() && !gone }
+    val line = when {
+        beforehand -> item.json.optString("what").trimEnd('/').substringAfterLast('/')
+        diff != null -> item.json.optString("short").ifEmpty { item.json.optString("what") }
+        else -> item.json.optString("short").ifEmpty { code.orEmpty() }
+    }
+    val whole = room.opened[item.id] == true
+    val what = if ((code != null || beforehand) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
+    val press = { room.opened[item.id] = !whole }
+    Column {
+        WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {
+            if (gone || denied) Glyph(G.CircleStop, tint = ink.muted, size = Work.mark.grown()) else StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true)
+        }, press.takeIf { code != null }, if (code != null) folded(whole) else null) {
+            WorkWords(words, what, Modifier.weight(1f), path = diff != null, near = true) {
+                if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, style = Type.row, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val added = ink.good
+        val removed = ink.danger
+        val quiet = ink.muted
+        if (code != null && whole) WorkBox {
+            Text(remember(code, diff, added) {
+                if (diff != null) diffText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(given(item.json, code))
+            }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("answered-whole-${item.id}"), color = ink.text, style = Type.code)
+        }
+        AnsweredFirst(room, item)
+    }
+}
+
+/** Each question that was answered with its answer behind it, whole, and after the last by whom. */
+@Composable
+private fun DecidedRow(room: ChatRoom, item: ChatItem) {
+    val answer = item.json.optJSONObject("answer")
+    val by = answer?.optString("by").orEmpty()
+    val who = if (by == room.by) t(R.string.chat_you, deviceKind()) else by
+    val none = t(if (answer?.has("answers") == true) R.string.chat_skipped else R.string.chat_answered)
+    val decisions = decisions(item)
+    Column(Modifier.testTag("answered-${item.id}").semantics(mergeDescendants = true) {}) {
+        for ((index, each) in decisions.withIndex()) Row(Modifier.padding(vertical = Work.over), horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
+            AtFirstLine(Type.row, width = Work.sign) { StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true) }
+            val given = each.answer?.let { said(it) } ?: none
+            val words = ink.text
+            Text(buildAnnotatedString {
+                append(each.question + "  ")
+                withStyle(SpanStyle(color = words)) { append(given) }
+                if (index == decisions.lastIndex && who.isNotEmpty()) append("\u00a0· $who")
+            }, color = ink.muted, style = Type.row)
+        }
+        AnsweredFirst(room, item)
+    }
+}
+
+/** Answered here too, at the same moment: the other answer counted, and this says whose. */
+@Composable
+private fun AnsweredFirst(room: ChatRoom, item: ChatItem) {
+    room.asks.answeredFirst[item.id]?.let { WorkNote(said(it), ink.warning, Modifier.testTag("answered-elsewhere-${item.id}")) }
+}
+
+@Composable
+private fun deviceKind(): String = t(if (LocalConfiguration.current.smallestScreenWidthDp >= 600) R.string.chat_on_tablet else R.string.chat_on_phone)

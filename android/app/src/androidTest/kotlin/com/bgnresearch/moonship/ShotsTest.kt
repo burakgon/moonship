@@ -573,10 +573,12 @@ internal class ShotsTest : ProjectClient() {
         capture("copy-$theme")
         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
         fun copied() = ui.runOnUiThread { clipboard.primaryClip?.getItemAt(0)?.text?.toString() }
+        // The button of an answer carries its name itself, a command's stands in what does.
+        fun button(tag: String) = hasTestTag(tag) or hasAnyAncestor(hasTestTag(tag))
         fun says(tag: String, label: Int) = ui.waitUntil(5_000) {
-            ui.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasContentDescription(context.getString(label))).fetchSemanticsNodes().size == 1
+            ui.onAllNodes(button(tag) and hasContentDescription(context.getString(label))).fetchSemanticsNodes().size == 1
         }
-        fun copy(tag: String) = ui.onNode(hasAnyAncestor(hasTestTag(tag)) and hasClickAction()).performClick()
+        fun copy(tag: String) = ui.onNode(button(tag) and hasClickAction()).performClick()
         copy("copy-x2")
         says("copy-x2", R.string.copied)
         assertEquals(room.items.first { it.id == "x2" }.text, copied())

@@ -174,15 +174,15 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
 /** Under an answer that ended a turn: Fork from Here and Continue with Another Agent, in a menu of their own. An agent that forks nothing leaves one way
  * on, and the button is that. Nothing goes on from a side question. */
 @Composable
-internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatItem) {
+internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color) {
     if (!room.endsTurn(answer) || room.hello?.chat.isNullOrEmpty() || room.hello?.side == true) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
     val tag = Modifier.testTag("answer-more-${answer.id}")
     Box {
         // "Fork" in words (0.31): the branch's sign stands for this alone now.
-        if (room.forks) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag) { open = true }
-        else AnswerButton(G.Bot, t(R.string.card_continue_with), t(R.string.continue_with), tag) { picking = true }
+        if (room.forks) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag, tint) { open = true }
+        else AnswerButton(G.Bot, t(R.string.card_continue_with), t(R.string.continue_with), tag, tint) { picking = true }
         MenuPopup(open, { open = false }) {
             group {
                 item(t(R.string.fork_here), G.GitBranch, "fork-here") { state.host.goOnFrom(room, answer.turn, GoOn.Fork) }

@@ -28,4 +28,23 @@
     <string name="about_slash_usage">How much of the plan is left, with its status</string>
     <!-- Edit from Here, which goes back to a message: why the files cannot be taken back with it. -->
     <string name="rewind_another_works">Another chat works in this folder now: the files can be taken back once it stops.</string>
+    <!-- How a turn of a conversation ended, on the line its steps are folded behind. %1$s is how long it worked: "1 m 12 s". -->
+    <string name="turn_stopped">Stopped</string>
+    <string name="turn_stopped_after">Stopped after %1$s</string>
+    <string name="turn_failed">Failed</string>
+    <string name="turn_failed_after">Failed after %1$s</string>
+    <string name="turn_ended">Ended</string>
+    <!-- While the agent thinks; afterwards the same line says "Thought". -->
+    <string name="thinking">Thinking</string>
+    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, used 2 tools". -->
+    <plurals name="run_agents">
+        <item quantity="one">ran %1$d agent</item>
+        <item quantity="other">ran %1$d agents</item>
+    </plurals>
+    <plurals name="run_tools">
+        <item quantity="one">used %1$d tool</item>
+        <item quantity="other">used %1$d tools</item>
+    </plurals>
+    <!-- Said by TalkBack for a message of one's own. -->
+    <string name="said_by_you">You said, %1$s</string>
 </resources>

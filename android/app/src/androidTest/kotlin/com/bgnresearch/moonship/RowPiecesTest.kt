@@ -65,8 +65,10 @@ internal class RowPiecesTest {
             for (tag in listOf("fold-t1", "fold-t2", "run-w0")) {
                 val line = ui.whole(tag)
                 assertEquals("$tag in $language at $text", emptyList<String>(), ui.cutIn(tag))
-                assertTrue("the arrow of $tag in $language at $text", line.right - said(tag).right >= 19 * dp())
-                assertTrue("$tag in $language at $text", line.height >= 31 * dp())
+                // A turn's arrow comes after its words; among the steps of one it stands where their signs do.
+                val arrow = if (tag == "run-w0") said(tag).left - line.left else line.right - said(tag).right
+                assertTrue("the arrow of $tag in $language at $text", arrow >= (if (tag == "run-w0") 27 else 17) * dp())
+                assertTrue("$tag in $language at $text", line.height >= 39 * dp())
             }
             assertEquals(emptyList<String>(), ui.cutIn("act-n1"))
         }

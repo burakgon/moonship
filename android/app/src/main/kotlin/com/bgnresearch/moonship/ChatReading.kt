@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,13 +29,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.TurningRing
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
 
 /** What goes on by itself in a chat (0.29): sub-agents, and commands that run in the background, not yet ended. */
@@ -95,10 +96,10 @@ internal fun StepStop(room: ChatRoom, item: ChatItem, what: String, modifier: Mo
 internal fun LiveLines(item: ChatItem) {
     val lines = remember(item.out) { item.out.trimEnd('\n').lines().takeLast(5) }
     if (lines.all { it.isBlank() }) return
-    Column(Modifier.padding(start = 28.dp, top = 2.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
-        .background(ink.text.copy(alpha = .05f)).padding(horizontal = 11.dp, vertical = 8.dp).testTag("live-${item.id}")) {
-        for (line in lines) Text(line.ifEmpty { " " }, color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
+    WorkBox(Modifier.testTag("live-${item.id}")) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            for (line in lines) Text(line.ifEmpty { " " }, color = ink.muted, style = Type.code, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
+        }
     }
 }
 
@@ -110,19 +111,15 @@ internal fun CompactRow(item: ChatItem) {
     val after = (item.json.opt("after") as? Number)?.toLong()?.takeIf { it >= 0 }
     val words = if (before != null && after != null) t(R.string.compacted_from, shortCount(before, locale), shortCount(after, locale))
         else t(R.string.compacted)
-    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp).testTag("note-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).height(1.dp).background(ink.hairline))
-        Text(words, Modifier.padding(horizontal = 10.dp), color = ink.quiet, fontSize = 13.sp, maxLines = 2)
-        Box(Modifier.weight(1f).height(1.dp).background(ink.hairline))
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("note-${item.id}"), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(1.dp).background(Plane.line))
+        Text(words, Modifier.padding(horizontal = 10.dp), color = ink.muted, style = Type.second, textAlign = TextAlign.Center)
+        Box(Modifier.weight(1f).height(1.dp).background(Plane.line))
     }
 }
 
 /** While the agent compacts the conversation. */
 @Composable
-internal fun CompactingRow() {
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("compacting"), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        WorkSign(size = 15.dp)
-        Text(t(R.string.compacting), color = ink.muted, fontSize = 14.5.sp)
-    }
+internal fun CompactingRow() = WorkRow(Modifier.fillMaxWidth().testTag("compacting"), { TurningRing(size = Work.mark.grown()) }) {
+    Text(t(R.string.compacting), color = ink.muted, style = Type.row)
 }

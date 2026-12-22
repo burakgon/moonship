@@ -28,4 +28,23 @@
     <string name="about_slash_usage">Planın ne kadarının kaldığı ve durumu</string>
     <!-- Edit from Here, which goes back to a message: why the files cannot be taken back with it. -->
     <string name="rewind_another_works">Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.</string>
+    <!-- How a turn of a conversation ended, on the line its steps are folded behind. %1$s is how long it worked: "1 m 12 s". -->
+    <string name="turn_stopped">Durduruldu</string>
+    <string name="turn_stopped_after">%1$s sonra durduruldu</string>
+    <string name="turn_failed">Başarısız</string>
+    <string name="turn_failed_after">%1$s sonra başarısız oldu</string>
+    <string name="turn_ended">Sona erdi</string>
+    <!-- While the agent thinks; afterwards the same line says "Thought". -->
+    <string name="thinking">Düşünüyor</string>
+    <!-- In a line that says what several steps did: "Read 3 files, ran 1 agent, used 2 tools". -->
+    <plurals name="run_agents">
+        <item quantity="one">%1$d ajan çalıştırdı</item>
+        <item quantity="other">%1$d ajan çalıştırdı</item>
+    </plurals>
+    <plurals name="run_tools">
+        <item quantity="one">%1$d araç kullandı</item>
+        <item quantity="other">%1$d araç kullandı</item>
+    </plurals>
+    <!-- Said by TalkBack for a message of one's own. -->
+    <string name="said_by_you">Siz dediniz ki: %1$s</string>
 </resources>

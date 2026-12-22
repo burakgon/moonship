@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.bridge.Endpoint
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
@@ -82,14 +84,16 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private val items = LinkedHashMap<String, JSONObject>()
     private val main = Handler(Looper.getMainLooper())
     private var tell: ((ByteArray) -> Unit)? = null
+    private var end: (LinkException) -> Unit = {}
     private var n = 0
 
     init {
-        // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there.
-        @Suppress("UNCHECKED_CAST")
-        (Computer::class.java.getDeclaredField("phase\$delegate").apply { isAccessible = true }.get(host) as MutableState<Phase>).value = Phase.Online
-        room.line.connect { _, receive, _ ->
+        // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there, and only the app in front of a person.
+        now("phase", Phase.Online)
+        now("background", false)
+        room.line.connect { _, receive, over ->
             tell = receive
+            end = over
             object : ChatPipe {
                 override fun write(bytes: ByteArray): Boolean {
                     hear(bytes)
@@ -101,6 +105,11 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit").putOpt("from", from))
         tells()
         say(numbered().put("ready", true))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> now(of: String, value: T) {
+        (Computer::class.java.getDeclaredField("$of\$delegate").apply { isAccessible = true }.get(host) as MutableState<T>).value = value
     }
 
     private fun say(json: JSONObject) { tell?.invoke((json.toString() + "\n").toByteArray()) }
@@ -115,6 +124,12 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         if (open.isNotEmpty()) now.put("turn", JSONObject().put("began", 1))
         for (name in more.keys()) now.put(name, more.get(name))
         say(numbered().put("state", now))
+    }
+
+    /** There is no chat to be had, for the reason these [words] give: the line ends with them. */
+    fun isRefused(words: String) {
+        say(JSONObject().put("error", words))
+        end(LinkException(Failure.Offline))
     }
 
     /** It asks [card], and nothing else any more. */
@@ -205,6 +220,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     fun Rows() = Column(Modifier.fillMaxSize().background(chatGround()).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         for (row in chatRows(room.items, room.opened, room.state?.working == true)) key(row.key) { ChatRowView(room, session, state, row) {} }
     }
+
+    /** What stands in the place of a conversation in which there is nothing. */
+    @Composable
+    fun Nothing() = Box(Modifier.fillMaxSize().background(chatGround())) { NothingSaid(room, session) }
 
     private companion object {
         const val TERMINAL = 7
