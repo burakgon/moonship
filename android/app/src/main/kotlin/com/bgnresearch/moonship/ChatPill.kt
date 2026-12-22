@@ -54,7 +54,7 @@ internal fun PillHint(hints: List<String>) {
     if (hints.size == 1) return Hint(hints.first())
     val measurer = rememberTextMeasurer()
     Layout({ for (one in hints) Hint(one) }) { all, constraints ->
-        val placed = all[hintIn(widths(measurer, hints, least = true), constraints.maxWidth)].measure(constraints)
+        val placed = all.map { it.measure(constraints) }[hintIn(widths(measurer, hints, least = true), constraints.maxWidth)]
         layout(placed.width, placed.height) { placed.placeRelative(0, 0) }
     }
 }

@@ -279,10 +279,11 @@ internal class Asked(
         fun of(json: JSONObject): Asked {
             fun words(name: String) = (json.opt(name) as? String)?.ifEmpty { null }
             val change = words("diff")?.let { changeOf(visible(it, breaks = false)) }
+            val file = change?.file
             val what = words("what")
             val choices = json.optJSONArray("choices")
-            return Asked(change?.file, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
-                what?.takeUnless { change?.file != null && change.file in it },
+            return Asked(file, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
+                what?.takeUnless { file != null && file in it },
                 inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
                 (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
         }

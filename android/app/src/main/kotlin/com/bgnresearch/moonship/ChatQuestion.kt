@@ -79,7 +79,7 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
                     id in chosen, many, ready, "choice-$id", line = index > 0) { choose(id) }
             }
             // Words of an answer that did not count, while something else is written in the field: they are given with the next, or go there.
-            if (own != null) ChoiceRow("“$own”", null, on = true, many, ready, "choice-own", line = choices.isNotEmpty()) { asks.takeBack() }
+            if (own != null) ChoiceRow("“$own”", null, on = true, many, ready, "choice-own", line = choices.isNotEmpty()) { if (asks.takesPress) asks.takeBack() }
         }
     }
 }
