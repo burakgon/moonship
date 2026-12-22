@@ -919,6 +919,61 @@ fn a_diff_is_of_all_that_changed_in_a_file_and_follows_what_is_written() {
     see(&mut ship.app, " +and more\n");
 }
 
+/// Each change of a file goes into the commit by itself and comes out of it
+/// by itself, also once others of its file are in it.
+#[test]
+fn each_change_of_a_file_is_staged_and_taken_out_again_by_itself() {
+    let mut ship = Ship::with(|host, folder| {
+        let text: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(folder.join("README.md"), &text).unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Long"]);
+        // One line another, one added, one taken out.
+        let text = text.replace("line 5\n", "line five\n").replace("line 29\n", "line 29\nnew\n").replace("line 50\n", "");
+        std::fs::write(folder.join("README.md"), text).unwrap();
+    });
+    ship.app.ask("resize 1736 1133");
+    ship.see("\nship-file 0 ");
+    ship.app.click("ship-file 0");
+    // What each change's head offers, from the first to the last.
+    let offers = |ship: &mut Ship| -> Vec<(String, String)> {
+        let scene = ship.app.scene();
+        let heads = scene.lines().filter(|line| line.starts_with("change stage-change ") || line.starts_with("change unstage-change "));
+        heads.map(|line| (line.split(' ').take(4).collect::<Vec<_>>().join(" "), line.splitn(9, ' ').last().unwrap().to_owned())).collect()
+    };
+    let words = |ship: &mut Ship| offers(ship).into_iter().map(|(_, words)| words).collect::<Vec<_>>();
+    let press = |ship: &mut Ship, which: usize| {
+        let name = offers(ship)[which].0.clone();
+        ship.app.click(&name);
+    };
+    let staged = |ship: &Ship| -> Vec<String> {
+        let patch = ship.git(&["diff", "--cached", "--unified=0"]);
+        patch.lines().filter(|line| line.starts_with(['+', '-']) && !line.starts_with("+++") && !line.starts_with("---")).map(str::to_owned).collect()
+    };
+    let (stage, unstage) = ("Stage Change", "Unstage Change");
+    until(|| words(&mut ship) == [stage, stage, stage]);
+    press(&mut ship, 1);
+    until(|| words(&mut ship) == [stage, unstage, stage]);
+    assert_eq!(staged(&ship), ["+new"]);
+    press(&mut ship, 2);
+    until(|| words(&mut ship) == [stage, unstage, unstage]);
+    assert_eq!(staged(&ship), ["+new", "-line 50"]);
+    press(&mut ship, 1);
+    until(|| words(&mut ship) == [stage, stage, unstage]);
+    assert_eq!(staged(&ship), ["-line 50"]);
+    for which in [1, 0] {
+        press(&mut ship, which);
+        until(|| words(&mut ship)[which] == unstage);
+    }
+    until(|| ship.app.scene().contains("\nchange unstage-file 0 "));
+    assert_eq!(staged(&ship), ["-line 5", "+line five", "+new", "-line 50"]);
+    press(&mut ship, 0);
+    until(|| words(&mut ship) == [stage, unstage, unstage]);
+    assert_eq!(staged(&ship), ["+new", "-line 50"]);
+    // Nothing of the folder was touched, and the panel says no step failed.
+    assert!(ship.git(&["diff", "HEAD"]).contains("+line five"));
+    assert!(!ship.app.scene().contains("\nship trouble "), "{}", ship.app.scene());
+}
+
 /// "N unchanged lines" reads that file whole and no other: the page keeps
 /// its shape, and the next file still shows its changes alone.
 #[test]

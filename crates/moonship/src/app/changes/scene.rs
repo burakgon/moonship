@@ -969,12 +969,15 @@ impl Changes {
         if let Some(part) = unfold {
             c.hit(Action::Unfold(at), part);
         }
-        // On a change's head: "Stage this change".
-        if line.kind == Kind::Hunk && first && self.stages_hunks(at) {
-            let label = "Stage this change";
+        // On a change's head: "Stage Change", or "Unstage Change".
+        if line.kind == Kind::Hunk
+            && first
+            && let Some(out) = self.stages_hunk(at, row.line)
+        {
+            let (label, name) = if out { ("Unstage Change", "unstage-change") } else { ("Stage Change", "stage-change") };
             let width = c.button_wide(label, false, None) - c.px(8.);
             let rect = Rect { x: end(band) - width - c.px(6.), y: band.y + c.px(1.), width, height: band.height - c.px(2.) };
-            c.button(Action::StageHunk(spot), &format!("stage-change {at} {}", row.line), rect, label, None, None, Look::Quiet);
+            c.button(Action::StageHunk(spot), &format!("{name} {at} {}", row.line), rect, label, None, None, Look::Quiet);
         }
         if adds {
             let lit = c.hover == Some(Action::Add(spot));

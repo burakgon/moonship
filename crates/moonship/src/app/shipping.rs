@@ -165,7 +165,9 @@ enum Done {
 enum Indexing {
     /// By the Core's verb; no path is every file.
     Files(&'static str, Vec<String>),
-    Hunk { path: String, header: String, digest: String },
+    /// One change of a file, or that change out again: as the diff shows
+    /// it, without its whitespace where the diff hides that.
+    Change { path: String, shown: String, out: bool, loose: bool },
 }
 
 /// What a discard kept, as long as it can be brought back from here.
@@ -931,7 +933,7 @@ impl Work {
         (self.trouble, self.refused, self.notice) = (None, None, None);
         self.run(view, Some(Doing::Stage), move |connection, id| match what {
             Indexing::Files(verb, paths) => onward::stage(connection, id, verb, &paths),
-            Indexing::Hunk { path, header, digest } => onward::stage_hunk(connection, id, &path, &header, &digest),
+            Indexing::Change { path, shown, out, loose } => onward::index_change(connection, id, &path, &shown, out, loose),
         });
     }
 
@@ -1937,7 +1939,7 @@ impl Shipping {
     pub fn stage(&mut self, view: View, staging: super::changes::Staging) -> Outcome {
         let Some(work) = self.work_mut().filter(|work| work.id == staging.workspace) else { return Outcome::Stay };
         let path = staging.path;
-        match staging.patch {
+        match staging.change {
             // The whole file, as the panel stages it: both names of one
             // that was renamed.
             None => {
@@ -1945,15 +1947,7 @@ impl Shipping {
                 let paths = row.map_or_else(|| vec![path], |row| row.paths().map(str::to_owned).collect());
                 work.index(view, Indexing::Files(if staging.out { "unstage" } else { "stage" }, paths));
             }
-            // One change: from its `@@` line to its end, as the diff showed it.
-            Some(patch) => {
-                let at = if patch.starts_with("@@ ") { Some(0) } else { patch.find("\n@@ ").map(|at| at + 1) };
-                let Some(at) = at else { return Outcome::Stay };
-                let hunk = patch[at..].to_owned();
-                let header = hunk.lines().next().unwrap_or_default().to_owned();
-                let digest = crate::review::ship::staging::digest(&hunk);
-                work.index(view, Indexing::Hunk { path, header, digest });
-            }
+            Some(shown) => work.index(view, Indexing::Change { path, shown, out: staging.out, loose: staging.loose }),
         }
         Outcome::Stay
     }

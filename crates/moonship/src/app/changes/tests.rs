@@ -294,7 +294,8 @@ fn a_files_head_stages_it_or_takes_it_out_again() {
     let mut ui = sample();
     let said = words(&mut ui);
     assert!(!said.contains("Stage File") && !said.contains("Unstage File"), "nothing is told of what is staged: {said}");
-    ui.set_staging(vec![("README.md".into(), Staged::Nothing), ("src/İş.rs".into(), Staged::Part), ("src/pane.rs".into(), Staged::Whole)]);
+    ui.staging = vec![("README.md".into(), Staged::Nothing), ("src/İş.rs".into(), Staged::Part), ("src/pane.rs".into(), Staged::Whole)];
+    ui.dirty = true;
     let heads = |ui: &mut Changes| (0..3).map(|at| ui.stages_file(at)).collect::<Vec<_>>();
     assert_eq!(heads(&mut ui), [Some(false), Some(false), Some(true)]);
     let said = words(&mut ui);
@@ -302,8 +303,17 @@ fn a_files_head_stages_it_or_takes_it_out_again() {
         assert!(said.lines().any(|line| line.starts_with(name) && line.ends_with(" Stage File")), "{name} {said}");
     }
     assert!(said.lines().any(|line| line.starts_with("change unstage-file 2 ") && line.ends_with(" Unstage File")), "{said}");
-    // One change goes alone only where nothing of its file is staged.
-    assert_eq!((0..3).map(|at| ui.stages_hunks(at)).collect::<Vec<_>>(), [true, false, false]);
+    // One change goes in alone, and comes out alone; of a file staged in
+    // part, once it is known which are.
+    let heads = |ui: &Changes, at: usize| ui.sections[at].diff().unwrap().hunks.iter().map(|&line| ui.stages_hunk(at, line)).collect::<Vec<_>>();
+    assert!(heads(&ui, 0).iter().all(|out| *out == Some(false)) && heads(&ui, 2).iter().all(|out| *out == Some(true)), "{:?} {:?}", heads(&ui, 0), heads(&ui, 2));
+    assert!(heads(&ui, 1).iter().all(Option::is_none), "{:?}", heads(&ui, 1));
+    let all = ui.sections[1].diff().unwrap().patch.text.clone();
+    for (staged, unstaged, out) in [("", all.as_str(), false), (all.as_str(), "", true)] {
+        ui.halves.insert("src/İş.rs".into(), super::halves::Halves::read(staged, unstaged));
+        assert!(heads(&ui, 1).iter().all(|told| *told == Some(out)), "{:?}", heads(&ui, 1));
+    }
+    assert!(said.contains(" Stage Change") && said.contains(" Unstage Change"), "{said}");
 }
 
 /// A press acts on what was drawn under it: where the list of files was

@@ -83,7 +83,7 @@ impl Viewer {
         let (staging, merge) = (self.shipping.staging(), self.shipping.merge_told(self.agent_here()));
         if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == workspace.as_ref()) {
             changes.follow(view, &told);
-            changes.set_staging(staging);
+            changes.set_staging(view, staging);
             // The conflict view goes along with the operation, and ends
             // with it.
             match merge {

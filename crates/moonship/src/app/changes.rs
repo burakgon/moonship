@@ -7,6 +7,7 @@ mod conflicts;
 mod diff;
 mod find;
 pub mod gaps;
+pub mod halves;
 mod input;
 mod list;
 mod notes;
@@ -93,8 +94,8 @@ enum Action {
     Fold(usize),
     Open(usize),
     StageFile(usize),
-    /// "Stage this change" on the head of a hunk: the file, and the line
-    /// of its head.
+    /// "Stage Change" or "Unstage Change" on the head of one: the file, and
+    /// the line of its head.
     StageHunk(Spot),
     /// "N more lines" of a long added or deleted file.
     Whole(usize),
@@ -221,11 +222,13 @@ pub enum Staged {
 pub struct Staging {
     pub workspace: String,
     pub path: String,
-    /// One file's unified diff holding the one change, as Git printed it;
+    /// The one change as the page shows it, from its `@@` line to its end;
     /// none for the whole file.
-    pub patch: Option<String>,
-    /// The whole file out of the index again.
+    pub change: Option<String>,
+    /// Out of the index again.
     pub out: bool,
+    /// The page hides whitespace: that of the change does not count.
+    pub loose: bool,
 }
 
 /// What the menu offers.
@@ -413,9 +416,15 @@ pub struct Changes {
     unfolded: std::collections::HashSet<String>,
     /// The source menu, or Compare with…, open over the page.
     picker: Option<sources::Open>,
-    /// The person's files of the source, as the panel tells them: which
-    /// can have one change staged.
+    /// The person's files of the source, as the panel tells them, and how
+    /// much of each is staged.
     staging: Vec<(String, Staged)>,
+    /// Of those staged in part, which changes are: as their computer told
+    /// it last, and what tells it now.
+    halves: std::collections::HashMap<String, halves::Halves>,
+    halving: Option<std::sync::mpsc::Receiver<(String, Option<halves::Halves>)>>,
+    /// Something happened in the workspace since that was asked.
+    halved_before: bool,
     /// The view of a paused merge, rebase or cherry-pick, in place of the
     /// diff while it is open.
     merge: Option<conflicts::Merge>,
@@ -477,6 +486,9 @@ impl Changes {
             unfolded: Default::default(),
             picker: None,
             staging: Vec::new(),
+            halves: Default::default(),
+            halving: None,
+            halved_before: true,
             merge: None,
             shown: Default::default(),
         }
@@ -521,12 +533,15 @@ impl Changes {
     }
 
     /// The files of the workspace in front as the panel tells them, and how
-    /// much of each is staged: only one with nothing staged has a change
-    /// staged alone.
-    pub fn set_staging(&mut self, files: Vec<(String, Staged)>) {
-        if self.staging != files {
+    /// much of each is staged.
+    pub fn set_staging(&mut self, view: View, files: Vec<(String, Staged)>) {
+        let moved = self.staging != files;
+        if moved {
             self.staging = files;
             self.dirty = true;
+        }
+        if std::mem::take(&mut self.halved_before) || moved {
+            self.read_halves(view);
         }
     }
 
@@ -570,6 +585,7 @@ impl Changes {
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
         self.dirty = true;
+        self.halved_before = true;
         self.read(view, false);
     }
 
@@ -664,6 +680,7 @@ impl Changes {
         if std::mem::replace(&mut self.looks, told.looks) == told.looks {
             return;
         }
+        self.halved_before = true;
         match (&mut self.source, &told.branch) {
             (Some(source), Some((key, name))) if source.branch && source.key != *key => {
                 (source.key, source.name) = (*key, name.clone());
@@ -714,6 +731,7 @@ impl Changes {
             merge.wake(view, &self.connection, &self.home);
         }
         self.find_wake(view);
+        self.halves_wake();
         if self.notice.as_ref().is_some_and(|(_, since)| since.elapsed() >= NOTICE) {
             self.notice = None;
             view.request_frame();
@@ -1161,13 +1179,14 @@ impl Changes {
             }
             StageFile(at) => {
                 if let (Some(section), Some(out)) = (self.sections.get(at), self.stages_file(at)) {
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), patch: None, out });
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), change: None, out, loose: false });
                 }
             }
             StageHunk(spot) => {
-                if let Some(patch) = self.hunk_patch(spot) {
-                    let path = self.sections.get(spot.file as usize).map(|section| section.file.path.clone()).unwrap_or_default();
-                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path, patch: Some(patch), out: false });
+                let at = spot.file as usize;
+                if let (Some(section), Some(out), Some(change)) = (self.sections.get(at), self.stages_hunk(at, spot.line as usize), self.hunk(at, spot.line as usize)) {
+                    let loose = self.shape() & review::HIDE_SPACE != 0;
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), change: Some(change), out, loose });
                 }
             }
             Viewed(at) => {
@@ -1304,31 +1323,66 @@ impl Changes {
         Outcome::Comment(chosen)
     }
 
-    /// The change whose head is at `spot`, as one file's patch of its own.
-    fn hunk_patch(&self, spot: Spot) -> Option<String> {
-        let diff = self.sections.get(spot.file as usize)?.diff()?;
+    /// The change of file `at` whose head is its line `line`, from its `@@`
+    /// line to its end, as Git printed it.
+    fn hunk(&self, at: usize, line: usize) -> Option<String> {
+        let diff = self.sections.get(at)?.diff()?;
+        let which = diff.hunks.iter().position(|&head| head == line)?;
         let text = &diff.patch.text;
-        let mut head = String::new();
-        let mut hunks: Vec<String> = Vec::new();
-        for line in text.split_inclusive('\n') {
-            if line.starts_with("@@ ") {
-                hunks.push(line.to_owned());
-            } else if let Some(hunk) = hunks.last_mut() {
-                hunk.push_str(line);
-            } else {
-                head.push_str(line);
-            }
-        }
-        let which = diff.hunks.iter().position(|&at| at == spot.line as usize)?;
-        Some(format!("{head}{}", hunks.get(which)?))
+        let mut heads = text.match_indices("@@ ").map(|(at, _)| at).filter(|&at| at == 0 || text.as_bytes()[at - 1] == b'\n').skip(which);
+        let from = heads.next()?;
+        Some(text[from..heads.next().unwrap_or(text.len())].to_owned())
     }
 
-    /// Whether a hunk of file `at` can go into the index alone: a file of
-    /// what is not committed, Git knows it, and nothing of it is staged.
-    fn stages_hunks(&self, at: usize) -> bool {
-        let Some(section) = self.sections.get(at) else { return false };
-        self.source.is_none() && self.given.is_none() && self.side.is_none() && !matches!(section.file.status, '?' | 'A' | 'U' | 'D')
-            && self.staged(&section.file.path) == Some(Staged::Nothing)
+    /// Whether the page is of what is not committed, by the whole of it.
+    fn uncommitted(&self) -> bool {
+        self.source.is_none() && self.given.is_none() && self.side.is_none() && self.merge.is_none()
+    }
+
+    /// What the head of a change does with it: into the index, or, where
+    /// all of it is there, out of it again (true). None where it does
+    /// neither: a file that is new, gone or in conflict goes whole.
+    fn stages_hunk(&self, at: usize, line: usize) -> Option<bool> {
+        let section = self.sections.get(at)?;
+        if !self.uncommitted() || matches!(section.file.status, '?' | 'A' | 'U' | 'D') {
+            return None;
+        }
+        let renamed = section.file.status == 'R';
+        match self.staged(&section.file.path)? {
+            // Its two names go in together, and come out together.
+            Staged::Nothing if renamed => None,
+            Staged::Nothing => Some(false),
+            Staged::Part => self.halves.get(&section.file.path)?.out(&section.diff()?.lines.get(line)?.text).filter(|out| !(renamed && *out)),
+            Staged::Whole => (!renamed).then_some(true),
+        }
+    }
+
+    /// Asks anew which changes of the files staged in part are.
+    fn read_halves(&mut self, view: View) {
+        self.halving = None;
+        let own = self.uncommitted();
+        let parts: Vec<String> = self.staging.iter().filter(|(_, staged)| own && *staged == Staged::Part).map(|(path, _)| path.clone()).collect();
+        self.halves.retain(|path, _| parts.contains(path));
+        if !parts.is_empty() {
+            self.halving = halves::start(view, self.connection.clone(), self.home.workspace.clone(), parts);
+        }
+    }
+
+    /// Takes what was told of them.
+    fn halves_wake(&mut self) {
+        let Some(rx) = &self.halving else { return };
+        loop {
+            match rx.try_recv() {
+                Ok((path, Some(halves))) => {
+                    self.halves.insert(path, halves);
+                    self.dirty = true;
+                }
+                Ok((path, None)) => self.dirty |= self.halves.remove(&path).is_some(),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+        self.halving = None;
     }
 
     fn staged(&self, path: &str) -> Option<Staged> {

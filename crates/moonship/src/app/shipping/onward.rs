@@ -461,11 +461,10 @@ pub fn stage(connection: &Connection, id: &str, verb: &str, paths: &[String]) ->
     }
 }
 
-/// One change of a file into the index, named by its `@@` line and the
-/// digest of the change as the person saw it in the diff (0.31): where the
-/// file moved on since, the Core refuses and changes nothing.
-pub fn stage_hunk(connection: &Connection, id: &str, path: &str, header: &str, digest: &str) -> Done {
-    match request(connection, &["stage-hunk", id, path, header, digest]) {
+/// One change of a file into the index, or `out` of it, as the person saw
+/// it in the diff: where the file moved on since, nothing changes.
+pub fn index_change(connection: &Connection, id: &str, path: &str, shown: &str, out: bool, loose: bool) -> Done {
+    match crate::app::changes::halves::index(connection, id, path, shown, out, loose) {
         Ok(_) => match made(connection, id) {
             Done::Made(state) => Done::Staged(state),
             done => done,
