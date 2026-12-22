@@ -1740,7 +1740,7 @@ impl ProjectsPage {
     /// Selects all of the field with the keys.
     pub fn select_all(&mut self) {
         if let Some(Spot::Field(control)) = self.focus
-            && let Some(field) = self.fields.get_mut(&control)
+            && let Some(field) = self.field_of(control)
         {
             field.select_all();
         }

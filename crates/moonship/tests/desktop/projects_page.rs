@@ -278,3 +278,31 @@ fn what_a_project_was_refused_is_said_of_that_project_and_stays_in_its_field() {
     until(|| field(&mut app, "mark") == held);
     assert!(!under(&mut app), "{}", app.scene());
 }
+
+/// Sets the variables `set` names of the project in `folder`.
+fn variables(host: &Client, folder: &str, set: &[&str]) {
+    for pair in set {
+        host.ok(&["projects", "settings", folder, "variable", pair]);
+    }
+}
+
+#[test]
+fn select_all_takes_the_whole_name_or_value_of_a_projects_variable() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    variables(&host, &orbit, &["API_URL=https://one.test"]);
+    let kept = || host.ok(&["projects", "settings", &orbit]);
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "variables");
+    until(|| field(&mut app, "env-value-0").as_deref() == Some("https://one.test"));
+    // The Edit menu's Select All, then words over all of it.
+    app.click("projects-field env-value-0");
+    app.ask("command 21");
+    type_keys(&mut app, "https://two.test");
+    app.click("projects-field env-name-0");
+    until(|| kept().contains(r#"{"name":"API_URL","value":"https://two.test"}"#));
+    app.ask("command 21");
+    type_keys(&mut app, "BASE_URL");
+    app.click("projects-field env-value-0");
+    until(|| kept().contains(r#""variables":[{"name":"BASE_URL","value":"https://two.test"}]"#));
+}

@@ -1503,7 +1503,7 @@ impl ProjectsPage {
         }
     }
 
-    fn field_of(&mut self, control: Control) -> Option<&mut TextField> {
+    pub(super) fn field_of(&mut self, control: Control) -> Option<&mut TextField> {
         match control {
             Control::EnvName(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.name),
             Control::EnvValue(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.value),
