@@ -760,12 +760,13 @@ impl Talk {
     }
 
     /// A press in the name as it is written anew puts the caret there, twice
-    /// chooses a word. Whether it was one.
-    pub(super) fn press_in_name(&mut self, frame: &Frame, m: &desktop::window::Mouse) -> bool {
+    /// chooses a word, and held it selects. Whether it was the name's.
+    pub(super) fn point_in_name(&mut self, frame: &Frame, m: &desktop::window::Mouse) -> bool {
+        use desktop::window::MouseKind;
         let Some((r, inner)) = self.name_place(frame) else { return false };
         match &mut self.reading.renaming {
-            Some(name) if r.contains(m.x, m.y) => {
-                name.locate_in(Style::Tab, m.x, inner, frame.scale, m.modifiers & desktop::window::modifiers::SHIFT != 0, m.clicks);
+            Some(name) if name.dragging && m.kind != MouseKind::Down || m.kind == MouseKind::Down && r.contains(m.x, m.y) => {
+                name.pointer_in(Style::Tab, m, inner, frame.scale);
                 true
             }
             _ => false,

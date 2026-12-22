@@ -1053,12 +1053,24 @@ impl Talk {
         }
     }
 
+    /// Whether a selection in the text goes on with the pointer.
+    pub fn selecting(&self) -> bool {
+        self.selecting.is_some()
+    }
+
+    /// What the pointer went on choosing, in the text or in the message's
+    /// field, stays as it is now.
+    pub fn end_selecting(&mut self) {
+        self.selecting = None;
+        self.field().field.dragging = false;
+    }
+
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
         let Some((grain, (from, to))) = self.selecting.clone() else { return false };
         let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
-        if let Some(Hit::Text(point)) = self.text_at(frame, x, y) {
+        if let Some(point) = self.text_at(frame, x, y, from.row) {
             self.selection = Some(if grain == Grain::Place {
                 (from, point)
             } else {
@@ -1125,18 +1137,27 @@ impl Talk {
         }
     }
 
-    /// The nearest place in text to a point, for a selection that is
-    /// dragged past what is drawn.
-    fn text_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
+    /// The nearest place in text to a point, for a selection from the row
+    /// `began` that is dragged past what is drawn. Over a row with no text,
+    /// as one of buttons, it is the end or the beginning of the last text
+    /// that was crossed on the way there.
+    fn text_at(&mut self, frame: &Frame, x: f64, y: f64, began: usize) -> Option<Point> {
         let (height, _) = self.settle(frame);
         let origin = self.origin(frame, height);
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
-        let built = &self.built.as_ref()?.1;
-        let k = built.rows.partition_point(|r| r.y + r.height < py).min(built.rows.len().checked_sub(1)?);
-        let row = &built.rows[k];
-        let laid = laid_of(row)?;
-        let (rx, ry) = (px - row.x - text_left(row), py - row.y - text_top(row));
-        Some(Hit::Text(place(laid, k, rx, ry, self.pans_of(row))))
+        let rows = &self.built.as_ref()?.1.rows;
+        let k = rows.partition_point(|r| r.y + r.height < py).min(rows.len().checked_sub(1)?);
+        let has_text = |k: &usize| rows.get(*k).and_then(laid_of).is_some();
+        let (k, past) = if has_text(&k) {
+            (k, None)
+        } else if k > began {
+            ((began..k).rev().find(has_text)?, Some(f64::INFINITY))
+        } else {
+            ((k..=began).find(has_text)?, Some(f64::NEG_INFINITY))
+        };
+        let row = rows.get(k)?;
+        let (rx, ry) = past.map_or((px - row.x - text_left(row), py - row.y - text_top(row)), |past| (past, past));
+        Some(place(laid_of(row)?, k, rx, ry, self.pans_of(row)))
     }
 
     /// The selection, copied as it was written: the source of what it

@@ -338,9 +338,7 @@ impl Sheet {
     /// what it went over.
     fn point_in_field(&mut self, m: &Mouse) {
         let Some(field) = self.hits.iter().find(|(spot, _)| *spot == Spot::Field).map(|(_, r)| *r) else { return };
-        let dragged = m.kind == MouseKind::Dragged;
-        let extend = dragged || m.modifiers & modifiers::SHIFT != 0;
-        self.field.locate_in(Style::Quiet, m.x, inside(field, self.scale), self.scale, extend, if dragged { 1 } else { m.clicks });
+        self.field.pointer_in(Style::Quiet, m, inside(field, self.scale), self.scale);
     }
 }
 
@@ -591,6 +589,7 @@ impl Panel for Sheet {
                 Reply::taken()
             }
             MouseKind::Up if m.button == 0 => {
+                self.point_in_field(m);
                 let pressed = self.pressed.take();
                 // The second press of a double click does nothing more: what
                 // stands under it may have moved since the first.

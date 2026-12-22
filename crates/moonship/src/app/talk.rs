@@ -109,6 +109,8 @@ pub(crate) struct Talks {
     /// their questions with what was written for them, for the chat of the
     /// same Terminal made next (0.30.2).
     asks_left: Vec<Gone>,
+    /// The Terminal of the chat the pointer was pressed in, while it is held.
+    held: Option<u32>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -434,8 +436,16 @@ impl Talks {
         })
     }
 
-    /// Takes an event for a chat, if one is its; Some(Some(id)) asks the
-    /// window to bring Pane `id` in front.
+    /// Whether the pointer was pressed in a chat and is held still.
+    pub fn held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The pointer is pressed anew, wherever that is.
+    pub fn let_go(&mut self) {
+        self.held = None;
+    }
+
     /// Takes an event for a chat, if one is its; Some(Some(id)) asks the
     /// window to bring Pane `id` in front. `files` are those of the
     /// workspace in front, for "@".
@@ -456,7 +466,22 @@ impl Talks {
             }
             _ => return None,
         };
-        let shown = *self.target(route, bar, point)?;
+        let shown = *match event {
+            // A pointer that is held stays with the chat it was pressed in,
+            // wherever it goes: what it chooses there goes on, and is let go
+            // there.
+            Event::Mouse(m) if self.held.is_some() && matches!(m.kind, MouseKind::Dragged | MouseKind::Up) => {
+                self.shown(route, bar).find(|s| self.held == Some(s.id) && self.covers(route, bar, s.id))?
+            }
+            _ => self.target(route, bar, point)?,
+        };
+        if let Event::Mouse(m) = event {
+            match m.kind {
+                MouseKind::Down => self.held = Some(shown.id),
+                MouseKind::Up => self.held = None,
+                _ => {}
+            }
+        }
         let talks = self.talks.get_mut();
         let talk = talks.iter_mut().find(|t| t.terminal == shown.id && t.route.same(route))?;
         // Those of the Files panel, until they are read for an "@".
@@ -479,6 +504,10 @@ impl Talks {
             Event::Mouse(m) => {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
+                }
+                // Each press begins anew, however the one before it ended.
+                if m.kind == MouseKind::Down {
+                    talk.end_selecting();
                 }
                 // The line over the field of a chat its plan stopped.
                 if talk.going_input(view, m) {
@@ -570,12 +599,12 @@ impl Talks {
                     }
                     return Some(None);
                 }
+                if m.button == 0 && talk.point_in_name(&frame, m) {
+                    view.request_frame();
+                    return Some(focus);
+                }
                 if m.kind == MouseKind::Down && m.button == 0 {
                     let hit = if in_dock { None } else { talk.hit(&frame, m.x, m.y) };
-                    if talk.press_in_name(&frame, m) {
-                        view.request_frame();
-                        return Some(focus);
-                    }
                     // Leaving the name written anew keeps it.
                     if talk.reading.renaming.is_some() {
                         talk.keep_renaming();
@@ -610,7 +639,7 @@ impl Talks {
                     Self::hand_over(view, talk, &mut self.wants);
                     return Some(None);
                 }
-                if (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
+                if !talk.selecting() && (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
                 } else {
                     let hit = talk.hit(&frame, m.x, m.y);
                     match m.kind {

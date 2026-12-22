@@ -565,6 +565,18 @@ fn the_edges_beside_a_pull_requests_page_are_dragged_over_it() {
     assert_eq!(reply(&mut app), ("Half a thought".to_owned(), true), "{}", app.scene());
 }
 
+/// The words of a reply are chosen by the pointer also where it leaves the
+/// page before it is let go, and what is pressed next is pressed.
+#[test]
+fn what_is_chosen_in_a_reply_goes_on_beside_the_page_and_the_next_press_is_taken() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    assert_eq!(app.dragged_over("pr reply-0"), ["Half a thought", "Half a thought"]);
+    let (x, y) = app.center_of("pr tab-files");
+    app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+    until(|| !app.scene().contains("\npr reply-0 "));
+}
+
 /// A tab dragged off the strip while a pull request is in front joins the
 /// Terminal behind its page, which goes behind its own tab at the press.
 #[test]

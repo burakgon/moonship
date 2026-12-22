@@ -190,6 +190,8 @@ impl Viewer {
             // A drag that began elsewhere, as at the panel's edge, goes on
             // over it.
             Event::Mouse(mouse) if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) && (self.pressed.is_some() || self.held.is_some()) => return false,
+            // One that began in it goes on beside it too.
+            Event::Mouse(mouse) if self.pull_held && matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) => self.pull_held = mouse.kind == MouseKind::Dragged,
             Event::Mouse(mouse) if !room.contains(mouse.x, mouse.y) || !clear(mouse.x, mouse.y) => {
                 if mouse.kind == MouseKind::Down {
                     if clear(mouse.x, mouse.y) {
@@ -202,7 +204,7 @@ impl Viewer {
                 }
                 return false;
             }
-            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => (self.pull_focus, self.pressed) = (true, None),
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => (self.pull_focus, self.pressed, self.pull_held) = (true, None, true),
             Event::Scroll(scroll) if !room.contains(scroll.x, scroll.y) || !clear(scroll.x, scroll.y) => return false,
             Event::Drop { x, y, .. } if clear(*x, *y) && !room.contains(*x, *y) => return false,
             _ if typed && !self.pull_focus => return false,

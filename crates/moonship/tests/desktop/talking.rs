@@ -412,6 +412,52 @@ fn a_double_click_selects_a_word_of_an_answer_and_a_triple_click_its_line() {
     assert_eq!(app.ask("copy").trim(), "ok Idle");
 }
 
+/// A pointer held from the middle of a chat is followed where it leaves it,
+/// over the Sidebar, the panel and the message's field, and what is pressed
+/// after it was let go there is pressed.
+#[test]
+fn what_is_chosen_in_a_chat_goes_on_beside_it_and_the_next_press_is_taken() {
+    const LINE: &str = "Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.";
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let [x, y, ..] = rect_of(&app.scene(), "talk-text i5 ");
+    let y = y + 12;
+    let hold = |app: &mut App, from: (i32, i32), to: (i32, i32)| {
+        app.at_once(&[format!("mouse down 0 {} {}", from.0, from.1), format!("mouse drag 0 {} {}", to.0, to.1), format!("mouse up 0 {} {}", to.0, to.1)]);
+    };
+    // The button beside what was asked copies that.
+    let pressed = |app: &mut App| {
+        let asked = |app: &mut App| app.ask("pasteboard").starts_with("ok Skip the frames nothing changed in");
+        assert!(!asked(app));
+        let (x, y) = app.center_of("talk-under i1/copy");
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+        until(|| asked(app));
+    };
+    hold(&mut app, (x + 300, y), (40, y));
+    let copied = app.ask("copy").trim().trim_start_matches("ok ").to_owned();
+    assert!(copied.len() > 12 && LINE.starts_with(&copied), "{copied}");
+    pressed(&mut app);
+    let right = rect_of(&app.scene(), "panel right ")[0] + 300;
+    hold(&mut app, (x + 1, y), (right, y));
+    assert_eq!(app.ask("copy").trim(), format!("ok {LINE}"));
+    pressed(&mut app);
+    app.ask("commit alpha beta");
+    until(|| composer(&mut app) == "alpha beta");
+    let [left, top, width, height] = rect_of(&app.scene(), "talk-composer ");
+    let middle = top + height / 2;
+    hold(&mut app, (x + 1, y), (left + width / 2, middle));
+    assert!(app.ask("copy").starts_with("ok Idle frames cost"), "{}", app.ask("copy"));
+    pressed(&mut app);
+    for (from, to) in [(left + width / 2, 40), (left + 2, right)] {
+        hold(&mut app, (from, middle), (to, middle));
+        assert_eq!(app.ask("copy").trim(), "ok alpha beta", "{from} to {to}");
+        pressed(&mut app);
+    }
+}
+
 /// What a turn came to, what a step ran and what one said are copied by a
 /// button beside each, as they were written, and the button says so for a
 /// moment. How full the conversation is stands beside Send, where the agent
@@ -3166,6 +3212,14 @@ fn a_conversations_name_is_written_as_any_field_and_leaves_the_message_alone() {
     see(&mut app, " renaming The Frames that stay\n");
     app.ask("select-all");
     assert_eq!(app.ask("copy").trim_end(), "ok The Frames that stay");
+    // Held from its end to its start, also where the pointer leaves the
+    // chat, it is all chosen again.
+    press(&mut app, x + 4, 1);
+    let y = y + h / 2;
+    app.at_once(&[format!("mouse down 0 {} {y}", x + 400), format!("mouse drag 0 {} {y}", x + 90), format!("mouse drag 0 6 {y}"), format!("mouse up 0 6 {y}")]);
+    app.ask("commit Frames");
+    see(&mut app, " renaming Frames\n");
+    app.ask("select-all");
     // A letter in the making is the name's as well.
     app.ask("mark 1 ´");
     app.ask("commit é");

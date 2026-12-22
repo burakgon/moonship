@@ -612,6 +612,7 @@ fn open(
         marked: (String::new(), 0),
         half_made: false,
         middle_pressed: false,
+        pull_held: false,
         copy_wanted: false,
         sent_notes: None,
         stats: Stats::default(),
@@ -1337,6 +1338,8 @@ struct Viewer {
     half_made: bool,
     /// The last press was in the room of a page in the middle.
     middle_pressed: bool,
+    /// The pointer was pressed in a pull request's page and is held still.
+    pull_held: bool,
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
     /// The notes on files an agent was just given, with Undo for a while.
@@ -1918,6 +1921,23 @@ impl Viewer {
         }
     }
 
+    /// Hands a pointer that is held to the chat or the pull request's page
+    /// it was pressed in, wherever it goes: over the Sidebar and the panel
+    /// what it chooses there goes on, and is let go there.
+    fn held_there(&mut self, view: View, event: &Event) -> bool {
+        let Event::Mouse(mouse) = event else { return false };
+        match mouse.kind {
+            MouseKind::Down => {
+                self.talks.let_go();
+                self.pull_held = false;
+                false
+            }
+            MouseKind::Dragged | MouseKind::Up if self.talks.held() => self.chat_input(view, event),
+            MouseKind::Dragged | MouseKind::Up if self.pull_held => self.pull_page_input(view, event),
+            _ => false,
+        }
+    }
+
     /// Whether an event is of a press on a button of a page's head that has
     /// only just come to its place: it was meant for the one before, and
     /// neither the press nor letting it go does anything.
@@ -1965,6 +1985,9 @@ impl Viewer {
             return;
         }
         self.cross_panel(view, &event);
+        if self.held_there(view, &event) {
+            return;
+        }
         if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
