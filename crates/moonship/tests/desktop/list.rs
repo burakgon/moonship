@@ -473,12 +473,33 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     until(|| !app.scene().contains("\nlist-archived "));
 }
 
-/// Presses what the scene names with ⌘ held, as a person chooses one more
-/// row.
+/// Presses what the scene names with ⌘ held, on Linux with Ctrl, as a
+/// person chooses one more row.
 fn press_with_command(app: &mut App, what: &str) {
     let (x, y) = app.center_of(what);
-    app.ask(&format!("mouse down 0 {x} {y} 1 command"));
-    app.ask(&format!("mouse up 0 {x} {y} 1 command"));
+    let held = if cfg!(target_os = "linux") { "control" } else { "command" };
+    app.ask(&format!("mouse down 0 {x} {y} 1 {held}"));
+    app.ask(&format!("mouse up 0 {x} {y} 1 {held}"));
+}
+
+/// The files of the tree are chosen as the rows of the list are: a press
+/// with ⌘ held, on Linux with Ctrl, adds one or takes it out again.
+#[test]
+fn several_files_are_chosen_with_the_key_that_chooses_several_rows() {
+    let host = Client::new();
+    github_fixture(&host);
+    for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
+        std::fs::write(host.0.join("Orbit").join(name), "one\n").unwrap();
+    }
+    let mut app = window(&host, "1280 800");
+    app.show_files("file gamma.txt");
+    let chosen = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("files tree-chosen ")).map(str::to_owned).collect::<Vec<_>>();
+    app.click("explorer-file alpha.txt");
+    until(|| chosen(&mut app) == ["alpha.txt"]);
+    press_with_command(&mut app, "explorer-file gamma.txt");
+    until(|| chosen(&mut app) == ["alpha.txt", "gamma.txt"]);
+    press_with_command(&mut app, "explorer-file alpha.txt");
+    until(|| chosen(&mut app) == ["gamma.txt"]);
 }
 
 /// Orbit, a repository with a first commit, and two workspaces of it:

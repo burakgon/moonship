@@ -1341,7 +1341,7 @@ impl Viewer {
                     Action::Row(i) => {
                         let Some(row) = tree.rows.get(i) else { return true };
                         let (path, folder) = (row.path.clone(), row.folder);
-                        let command = m.modifiers & modifiers::COMMAND != 0;
+                        let command = m.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && m.modifiers & modifiers::CONTROL != 0;
                         let shift = m.modifiers & modifiers::SHIFT != 0;
                         if command || shift {
                             tree.choose(&path, command, shift);

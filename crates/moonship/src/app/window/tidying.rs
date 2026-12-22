@@ -689,7 +689,9 @@ impl Viewer {
                 true
             }
             Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 && bar.owns(mouse.x) => {
-                let (command, shift) = (mouse.modifiers & modifiers::COMMAND != 0, mouse.modifiers & modifiers::SHIFT != 0);
+                // On Linux Ctrl does here what ⌘ does on a Mac.
+                let command = mouse.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && mouse.modifiers & modifiers::CONTROL != 0;
+                let shift = mouse.modifiers & modifiers::SHIFT != 0;
                 if (command || shift) && bar.pick_at(mouse.x, mouse.y, shift) {
                     view.request_frame();
                     return true;
