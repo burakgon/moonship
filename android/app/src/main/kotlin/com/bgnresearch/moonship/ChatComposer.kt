@@ -60,13 +60,14 @@ import java.util.UUID
 @OptIn(ExperimentalLayoutApi::class)
 internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom) {
     val chat = room.state
-    val working = chat?.working == true
-    val asking = chat?.asks?.isNotEmpty() == true
-    // The trust question (`"trust":true`) takes no words: what is written goes into the queue.
-    val beforehand = room.asking?.json?.optBoolean("trust") == true
-    // Words take the place of a no, where the card has one: what only its Terminal answers has none.
-    val refusable = !beforehand && room.asking?.json?.optJSONArray("choices")
-        ?.let { a -> (0 until a.length()).any { a.optJSONObject(it)?.optBoolean("no") == true } } == true
+    val asking = room.asking != null
+    // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or
+    // waited for.
+    val working = chat?.working == true && (!asking || chat.began != null)
+    // Words begun now take the place of the card's no, where it takes any; with a file they are a message.
+    val refusable = (room.asked as? ChatAsk.Allow)?.takesWords == true && room.files.isEmpty()
+    // Those written now were begun under it: Send gives them as that no.
+    val instead = room.instead != null
     var field by remember(room) { mutableStateOf(TextFieldValue(room.draft, TextRange(room.draft.length))) }
     LaunchedEffect(room.draft) { if (room.draft != field.text) field = TextFieldValue(room.draft, TextRange(room.draft.length)) }
     var sheet by remember(room) { mutableStateOf(false) }
@@ -133,7 +134,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         clip.getItemAt(0)?.text?.let { pasted ->
             val value = field.text.replaceRange(field.selection.min, field.selection.max, pasted)
             field = TextFieldValue(value, TextRange(field.selection.min + pasted.length))
-            room.write(value)
+            room.type(value)
         }
     }
 
@@ -166,20 +167,23 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         Slash.typed(field.text, room.hello?.agent.orEmpty(), chat)?.takeIf { room.files.isEmpty() && room.editing == null }?.let { (slash, rest) ->
             return run(slash, rest)
         }
-        room.write(field.text)
+        room.type(field.text)
         room.send(now)
-        field = TextFieldValue("")
+        field = TextFieldValue(room.draft, TextRange(room.draft.length))
     }
-    // Return while it works: read at the agent's next step where it can be steered, else after the turn.
     val steer = chat?.can?.contains("steer") == true
     val queue = chat?.can?.contains("queue") != false
+    // Return, and the round button: the no to the card the words were begun under. While a card stands, a message of its own
+    // waits its turn, and the button says so where a turn runs. With none it is read at the agent's next step where it can be
+    // steered, else after the turn.
+    val goesNow = instead || !asking && (!working || steer)
 
     Column(Modifier.fillMaxWidth()) {
         Queue(room)
         // A question went before it was answered: what was written for it is in the field, and the field says so (0.31).
         if (room.fieldNote == QuestionKeeper.MOVED) Text(t(R.string.chat_question_moved), Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp)
             .testTag("chat-field-note"), color = ink.warning, fontSize = 13.5.sp, lineHeight = 18.sp)
-        Suggestions(room, session, field, ::run) { value -> field = value; room.write(value.text) }
+        Suggestions(room, session, field, ::run) { value -> field = value; room.type(value.text) }
         // A short window keeps one row while it holds one line: "+", the field, the model as its mark with its ring, send.
         // It grows to five lines; the mode is in "+".
         val oneRow = shortWindow()
@@ -187,7 +191,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         val options = chat?.let { it.option("model") != null || it.option("mode") != null || it.option("effort") != null } == true
         @Composable fun Field(modifier: Modifier) {
             BasicTextField(
-                field, { value -> field = value; room.write(value.text) },
+                field, { value -> field = value; room.type(value.text) },
                 modifier.heightIn(min = 24.dp, max = if (oneRow) 117.dp else 160.dp).testTag("chat-field")
                     .semantics { contentDescription = hint }
                     .onPreviewKeyEvent { key ->
@@ -198,11 +202,11 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                             Key.Enter, Key.NumPadEnter -> when {
                                 key.isShiftPressed -> false
                                 key.isCtrlPressed || key.isMetaPressed -> { send(false); true }
-                                else -> { send(!beforehand && (asking || !working || steer)); true }
+                                else -> { send(goesNow); true }
                             }
                             Key.DirectionUp -> if (field.text.isEmpty()) {
                                 room.items.lastOrNull { it.kind == "user" }?.text?.let { said ->
-                                    field = TextFieldValue(said, TextRange(said.length)); room.write(said)
+                                    field = TextFieldValue(said, TextRange(said.length)); room.type(said)
                                 }
                                 true
                             } else false
@@ -252,7 +256,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
             val stop = working && empty
             // While it works words wait for the turn's end: the button says "Queue", and "Send now" stands beside it where
             // the agent can be steered (0.31). No long press is needed.
-            if (working && !empty && queue && !beforehand && !asking) {
+            if (working && !empty && queue && !instead) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (steer && !oneRow) Box(Modifier.heightIn(min = 38.dp).clip(CircleShape).clickable(role = Role.Button) { send(true) }
                         .testTag("chat-send-now").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
@@ -274,7 +278,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                 Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
                     .combinedClickable(enabled = stop || !empty, role = Role.Button,
                         onLongClick = { if (!empty && working && queue) sendMenu = true }) {
-                        if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
+                        if (stop) room.stop() else send(goesNow)
                     }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
                     contentAlignment = Alignment.Center) {
                     if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))

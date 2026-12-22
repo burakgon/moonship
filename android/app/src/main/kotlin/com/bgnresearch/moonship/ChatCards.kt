@@ -44,17 +44,18 @@ import org.json.JSONObject
 internal fun ChatItem.objects(name: String): List<JSONObject> =
     json.optJSONArray(name)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
-/** A card that appears while someone types takes no press for 1.5 seconds (CONTRACT §4, rule 6). */
+/** A card that appears while someone types takes no press for 1.5 seconds (CONTRACT §4, rule 6), and none while an answer to it is
+ * on its way. */
 @Composable
-private fun settled(card: ChatItem, typing: Boolean, same: String = card.id): Boolean {
-    var ready by remember(same) { mutableStateOf(!typing) }
+private fun settled(room: ChatRoom, card: ChatItem, same: String = card.id): Boolean {
+    var ready by remember(same) { mutableStateOf(room.draft.isBlank()) }
     LaunchedEffect(same) {
         if (!ready) {
             delay(1_500)
             ready = true
         }
     }
-    return ready
+    return ready && card.id !in room.answering
 }
 
 @Composable
@@ -87,16 +88,21 @@ private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: 
     }
 }
 
-/** An approval stands above the composer: what is asked, the command or file
- * itself, the agent's own answers. What is written in the composer goes
- * along as "don't, do this instead". */
+/** A card's two answers side by side, equally high whatever each of them says. */
 @Composable
-internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.ui.unit.Dp = 400.dp) {
-    val ready = settled(card, room.draft.isNotBlank())
-    val choices = card.objects("choices")
-    val main = choices.firstOrNull { it.optBoolean("main") } ?: choices.firstOrNull { !it.optBoolean("no") && !it.optBoolean("standing") }
-    val no = choices.firstOrNull { it.optBoolean("no") }
-    val standing = choices.filter { it.optBoolean("standing") }
+private fun CardPair(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.padding(top = 10.dp).fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** An approval stands above the composer: what is asked, the command or file
+ * itself, the agent's own answers. What is written under it in the composer
+ * goes along as "don't, do this instead". */
+@Composable
+internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, space: androidx.compose.ui.unit.Dp = 400.dp) {
+    val card = ask.item
+    val ready = settled(room, card)
+    val main = ask.main
+    val no = ask.no
     // Nothing of what is asked is hidden: it wraps, never ends in an ellipsis, and shows its control and bidirectional
     // characters as what they are. Allowing waits until its end has been in view; a press first scrolls there.
     // Two ends: the command's, inside its own box, and the card's, under the reason.
@@ -113,11 +119,14 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
     val cut = card.json.optBoolean("cut") && room.fetched[card.id] != true
     LaunchedEffect(card.id, cut) { if (cut) room.whole(card.id) }
     fun allow(id: String) = when {
+        !room.takesPress -> Unit
         cut -> room.whole(card.id)
         !codeSeen -> { scope.launch { codeEnd.bringIntoView() }; Unit }
         !cardSeen -> { scope.launch { end.bringIntoView() }; Unit }
         else -> room.answer(card, id, null)
     }
+    // A no is one at once. Only words written for this card go with it: others stay in the field.
+    fun refuse(id: String) { if (room.takesPress) room.answer(card, id, room.instead) }
     CardFrame("allow-${card.id}") {
         CardTitle(visible(said(card.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) })
         card.json.optString("what").takeIf { it.isNotEmpty() }?.let {
@@ -149,22 +158,22 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
             if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
         })
         Refused(room, card)
-        if (no != null || main != null) Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).testTag("deny-${card.id}")) {
-                // No words go with an answer to the trust question.
-                room.answer(card, no.optString("id"), room.draft.trim().ifEmpty { null }?.takeIf { !card.json.optBoolean("trust") })
+        if (no != null || main != null) CardPair {
+            if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).fillMaxHeight().testTag("deny-${card.id}")) {
+                refuse(no.optString("id"))
             }
-            if (main != null) CardButton(said(main.optString("name")), true, ready, Modifier.weight(1f).testTag("allow-main-${card.id}")) {
+            if (main != null) CardButton(said(main.optString("name")), true, ready, Modifier.weight(1f).fillMaxHeight().testTag("allow-main-${card.id}")) {
                 allow(main.optString("id"))
             }
         }
-        for (choice in standing) Row(Modifier.padding(top = 10.dp)) {
+        for (choice in ask.others) Row(Modifier.padding(top = 10.dp)) {
             CardButton(visible(said(choice.optString("name")), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
-                allow(choice.optString("id"))
+                if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
             }
         }
         // Some of what is asked in the agent's own Terminal is only answered there.
-        if (choices.isEmpty() || room.notTaken[card.id] != null) ToTerminal(room, card, main = choices.isEmpty())
+        val there = main == null && no == null && ask.others.isEmpty()
+        if (there || room.notTaken[card.id] != null) ToTerminal(room, card, main = there)
     }
 }
 
@@ -270,7 +279,7 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
     // 0.31: the same question, shown again under a new id or after a moment, takes keys at once and keeps all that was chosen
     // and written: it is kept with the conversation (ChatRoom.answers), by what it asks, not here by its id.
     val print = remember(card.json) { questionPrint(card.json) } ?: card.id
-    val ready = settled(card, room.draft.isNotBlank(), print)
+    val ready = settled(room, card, print)
     val questions = card.objects("questions")
     if (questions.isEmpty()) return
     val draft = room.questionDraft(card.id)
@@ -284,6 +293,7 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
     val many = question.optBoolean("many")
     val picked = chosen[id].orEmpty()
     fun finish(skip: Boolean) {
+        if (!room.takesPress) return
         val now = room.questionDraft(card.id)
         val kept = if (skip) now.chosen - id else now.chosen
         if (at < questions.lastIndex) {
@@ -314,6 +324,7 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
                 val cid = choice.optString("id")
                 val on = cid in picked
                 Option(index + 1, choice.optString("name"), choice.optString("about").ifEmpty { null }, on, many, "choice-$cid") {
+                    if (!room.takesPress) return@Option
                     // From what is chosen now: two presses within one frame both count.
                     val d = room.questionDraft(card.id)
                     val now = d.chosen[id].orEmpty()
@@ -344,13 +355,13 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
             }
         }
         Refused(room, card)
-        Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardPair {
             // With nothing to go on to, passing it over stops the agent.
             val stops = card.json.optString("skip") == "stop"
-            CardButton(t(if (stops) R.string.chat_stop else R.string.chat_skip), false, ready, Modifier.weight(1f).testTag("question-skip")) { finish(skip = true) }
+            CardButton(t(if (stops) R.string.chat_stop else R.string.chat_skip), false, ready, Modifier.weight(1f).fillMaxHeight().testTag("question-skip")) { finish(skip = true) }
             val can = picked.isNotEmpty() || !own[id].isNullOrBlank()
             CardButton(t(if (at < questions.lastIndex) R.string.chat_next else R.string.chat_answer), true, ready,
-                Modifier.weight(1f).testTag("question-answer"), idle = !can) { finish(skip = false) }
+                Modifier.weight(1f).fillMaxHeight().testTag("question-answer"), idle = !can) { finish(skip = false) }
         }
         ToTerminal(room, card, main = false)
     }

@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.launch
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeDown
@@ -1004,7 +1005,8 @@ internal class ShotsTest : ProjectClient() {
         ui.onNodeWithTag("choice-choice-3").performClick()
         ui.onNodeWithTag("choice-own").performClick()
         ui.onNodeWithTag("own-words").performTextInput("and lint")
-        Thread.sleep(400)
+        // The keyboard comes up meanwhile. The field is drawn with its words first, or the keyboard would begin with an empty one.
+        repeat(8) { Thread.sleep(50); ui.waitForIdle() }
         capture("asked-several-$theme")
         ui.onNodeWithTag("question-answer").performClick()
         asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
@@ -1253,6 +1255,52 @@ internal class ShotsTest : ProjectClient() {
         assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a3" }.json.getJSONObject("answer").optString("choice") })
     }
 
+    /** What stands in the field when a card comes was not written for it: Allow and Don't Allow leave it there, and the button
+     * says that it waits its turn. Only what is begun under a card goes as its no. Two quick presses are one answer. */
+    @Test fun chatWordsBeforeCard() {
+        home()
+        val room = chat("Release with cards")
+        fun item(id: String) = ui.runOnUiThread { room.items.firstOrNull { it.id == id } }
+        fun answer(id: String) = item(id)?.json?.optJSONObject("answer")
+        fun seen(tag: String) = ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
+        seen("allow-main-a1")
+        ui.onNodeWithTag("chat-field").performTextInput("Also bump the version")
+        // Begun under this card, the round button would give them as its no. It is allowed instead, by two quick presses.
+        ui.onNodeWithTag("chat-send").assertExists()
+        repeat(3) {
+            if (item("a1")?.state == "open") {
+                ui.onNodeWithTag("allow-main-a1").performScrollTo().performTouchInput { doubleClick() }
+                Thread.sleep(900)
+            }
+        }
+        waitFor("allowed", 15_000) { item("a1")?.state == "answered" }
+        assertEquals(listOf("allow", ""), listOf(answer("a1")?.optString("choice"), answer("a1")?.optString("words")))
+        ui.onNodeWithTag("answered-elsewhere-a1").assertDoesNotExist()
+        // The next card comes over the same words.
+        waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
+        seen("allow-main-a2")
+        ui.onNodeWithTag("chat-send").assertDoesNotExist()
+        Thread.sleep(1_800)
+        capture("chat-own-words-$theme")
+        ui.onNodeWithTag("chat-queue-button").performClick()
+        waitFor("they wait their turn", 15_000) { room.waiting.any { it.text == "Also bump the version" } }
+        assertEquals("open", item("a2")?.state)
+        // The field is empty now, under this card.
+        ui.onNodeWithTag("chat-field").performTextInput("Not yet")
+        ui.onNodeWithTag("chat-send").performClick()
+        waitFor("refused with words", 15_000) { item("a2")?.state == "answered" }
+        assertEquals(listOf("deny", "Not yet"), listOf(answer("a2")?.optString("choice"), answer("a2")?.optString("words")))
+        // Nor do words that came into the field from elsewhere go with a no: they stay there.
+        waitFor("the card after the turn", 20_000) { room.asking?.id == "a3" }
+        seen("deny-a3")
+        ui.runOnUiThread { room.write("Then tag it") }
+        repeat(3) { if (item("a3")?.state == "open") { click("deny-a3"); Thread.sleep(900) } }
+        waitFor("refused without them", 15_000) { item("a3")?.state == "answered" }
+        assertEquals(listOf("deny", ""), listOf(answer("a3")?.optString("choice"), answer("a3")?.optString("words")))
+        assertEquals("Then tag it", ui.runOnUiThread { room.draft })
+    }
+
     /** Trust in a folder, asked before anything began: what is written is no answer and goes into the queue, only the two
      * buttons answer, with no words; "Don’t Trust" has no ellipsis; answered, the line says what was trusted. */
     @Test fun chatTrust() {
@@ -1262,7 +1310,10 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the trust question", 30_000) { room.asking?.id == "trust-1" }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-trust-1").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(if (turkish) "Güvenme" else "Don’t Trust").assertExists()
-        ui.onNodeWithText(if (turkish) "Bu klasöre güveniyor musun?" else "Do you trust this folder?").assertExists()
+        ui.onNodeWithText(if (turkish) "Bu klasöre güveniyor musunuz?" else "Do you trust this folder?").assertExists()
+        // A pair, equally high also where one of them takes two lines (Turkish on a cover).
+        val high = listOf("deny-trust-1", "allow-main-trust-1").map { ui.onNodeWithTag(it).fetchSemanticsNode().size.height }
+        assertEquals(high.toString(), high[0], high[1])
         ui.onNodeWithText(if (turkish) "Sonraki adımı isteyin" else "Ask for the next step").assertExists()
         // Words written now are no answer: they wait behind the first ones.
         ui.onNodeWithTag("chat-field").performTextInput("Also look at the bench")
