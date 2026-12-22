@@ -894,7 +894,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                         continue;
                     }
                     if *ticked {
-                        p.fill(r, 4., tint(t.accent(), 0xff));
+                        p.fill(r, 4., tint(t.blue(), 0xff));
                         p.sized(r, crate::app::icons::Icon::Check, 12., [0xff; 3]);
                     } else {
                         p.fill(r, 4., tint(t.chrome.label, 0x1a));

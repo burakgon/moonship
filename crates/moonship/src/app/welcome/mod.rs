@@ -1886,7 +1886,7 @@ fn preview(p: &mut Paint<'_, '_>, r: Rect, chat: bool, theme: &Theme) {
         p.fill(p.inset(field, 0.5, 0.5), 10.5, c.tile);
         p.text(Rect { x: field.x + p.px(10.), width: field.width - p.px(36.), ..field }, "Ask a follow-up…", Style::Note, Align::Start, c.tertiary);
         let send = Rect { x: field.x + field.width - p.px(19.), y: field.y + p.px(4.), width: p.px(14.), height: p.px(14.) };
-        p.fill(send, 7., tint(theme.accent(), 0xff));
+        p.fill(send, 7., tint(theme.blue(), 0xff));
         p.sized(send, Icon::Up, 8., [0xff; 3]);
     } else {
         // What the agent's own screen shows of the same: the prompt, the

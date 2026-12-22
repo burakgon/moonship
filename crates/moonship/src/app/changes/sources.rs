@@ -160,7 +160,7 @@ impl Changes {
                     _ if item.is_some_and(|item| item.group == Group::Compare) => Icon::Search,
                     _ => Icon::More,
                 };
-                let state = item.filter(|item| item.held).map(|_| (Icon::Check, theme.accent()));
+                let state = item.filter(|item| item.held).map(|_| (Icon::Check, theme.chrome.secondary));
                 Item {
                     face: Face::Icon(icon),
                     name: Cow::Owned(item.map(|item| item.title.clone()).unwrap_or_default()),

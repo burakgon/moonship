@@ -3029,8 +3029,8 @@ fn draw_key(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, end: i32, words: &str
     r.x
 }
 
-/// A value of the model or effort column: the one that holds with a tick,
-/// on the hover's colour, or the tab's while the arrows move in it.
+/// A value of the model or effort column: the one that holds with a tick, as
+/// in a menu, on the hover's colour, or the tab's while the arrows move in it.
 fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, keys: bool, hover: bool) {
     let c = &theme.chrome;
     // What is said of it under its name, where the row is that high.
@@ -3038,7 +3038,7 @@ fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, k
     let name_line = if under { Rect { y: r.y + p.px((OPTION_TWO - 17.) / 2.), height: p.px(17.), ..r } } else { r };
     if choice.holds {
         p.fill(r, 8., if keys { c.tab } else { c.hover });
-        p.sized(Rect { x: r.x + r.width - p.px(10. + 14.), width: p.px(14.), ..name_line }, Icon::Check, 14., theme.accent());
+        p.sized(Rect { x: r.x + r.width - p.px(10. + 14.), width: p.px(14.), ..name_line }, Icon::Check, 14., c.secondary);
     } else if hover {
         p.fill(r, 8., c.hover);
     }
