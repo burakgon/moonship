@@ -439,6 +439,31 @@ fn talking_on_a_pull_requests_page_never_speaks_to_the_terminal_behind_it() {
     until(|| !app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")));
 }
 
+/// The keys of the window that a keyboard's own letters hide from the menus
+/// are told by their place over a page and in a field too, as in a Terminal:
+/// on a Turkish one ⇧⌘] is typed as Ü, and leads on to the next tab.
+#[test]
+fn keys_told_by_their_place_lead_on_from_a_page_and_from_a_field_as_from_a_terminal() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let next = |app: &mut App| app.ask("key down 1e 120000 c39c c3bc c39c");
+    next(&mut app);
+    until(|| !app.scene().contains("\npr page "));
+    next(&mut app);
+    see(&mut app, "\npr page ");
+    app.click("button find-in-files");
+    see(&mut app, "\nfind-in-files words ");
+    app.click("find-in-files words");
+    next(&mut app);
+    until(|| !app.scene().contains("\npr page "));
+    app.ask("command 121");
+    see(&mut app, "\npulls page ");
+    next(&mut app);
+    until(|| !app.scene().contains("\npulls page "));
+    see(&mut app, "\npr page ");
+    assert_eq!(reply(&mut app).0, "Half a thought", "{}", app.scene());
+}
+
 /// The edge of the right panel and the one between a Terminal and the page
 /// beside it follow the pointer over the page as well.
 #[test]

@@ -6,7 +6,9 @@ impl Viewer {
     /// What a key is to the window. Text answers some keys that the menus,
     /// or AppKit, have everywhere else ([`native::for_text`]), and on a Mac
     /// it answers ⌃N and ⌃P as it does Down and Up, as does a list that
-    /// text filters. None is a key that does nothing here.
+    /// text filters. A key of the window that the menus do not know, told by
+    /// its place on the keyboard, is its command wherever theirs are: over a
+    /// page, in a field. None is a key that does nothing here.
     pub(super) fn meant(&self, event: Event) -> Option<Event> {
         let Event::Key(key) = event else { return Some(event) };
         if key.kind != Some(KeyKind::Down) {
@@ -17,7 +19,14 @@ impl Viewer {
         {
             return Some(Event::Key(arrow));
         }
-        if !native::for_text(&key) || self.typing() {
+        if !native::for_text(&key) {
+            // A key being set in Settings is no command yet, and the one
+            // that talks is held.
+            let setting = self.screen.as_ref().and_then(|card| card.keys.as_ref()).is_some_and(|page| page.recording());
+            let command = shortcut_of(&key).filter(|command| self.bar.is_some() && !key.composing && !setting && *command != Command::Talk);
+            return Some(command.map_or(Event::Key(key), |command| Event::Command(command as isize)));
+        }
+        if self.typing() {
             return Some(Event::Key(key));
         }
         match key.menu {
