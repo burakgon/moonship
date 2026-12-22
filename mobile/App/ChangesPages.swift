@@ -138,6 +138,8 @@ struct BranchesPage: View {
             prompt: Text("Switch to a branch, or name a new one")
         )
         .literalInput()
+        .onAppear { if typed.isEmpty { typed = book.newBranch } }
+        .onChange(of: typed) { if typed.isEmpty { book.newBranch = "" } }
         .background { SearchFieldName(id: "branch-search").frame(width: 0, height: 0) }
         .navigationTitle("Switch Branch").navigationBarTitleDisplayMode(.inline)
         .task(id: reading) {

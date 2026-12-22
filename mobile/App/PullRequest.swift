@@ -15,7 +15,6 @@ struct PullRequestPage: View {
     /// The request as it stood when merging it was asked about.
     @State private var merging: PullPage?
     @State private var asking = false
-    @State private var reviewer = ""
     @State private var question: Question?
     /// The comments shown whole.
     @State private var whole = Set<String>()
@@ -29,7 +28,7 @@ struct PullRequestPage: View {
     }
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        @Bindable var book = host.projects.pull(of: terminal, on: host)
         List {
             if let page = book.page {
                 Section {
@@ -57,13 +56,10 @@ struct PullRequestPage: View {
         }
         .modifier(PullIssue(book: book))
         .alert("Request Review", isPresented: $asking) {
-            TextField("Their GitHub login", text: $reviewer).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Request") {
-                let login = reviewer.trimmingCharacters(in: .whitespaces)
-                if !login.isEmpty { book.request(login) }
-                reviewer = ""
-            }
-            Button("Cancel", role: .cancel) { reviewer = "" }
+            TextField("Their GitHub login", text: $book.reviewer).textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Request") { book.requestReview() }
+            Button("Cancel", role: .cancel) { book.reviewer = "" }
         } message: {
             Text("GitHub asks them to review it.")
         }

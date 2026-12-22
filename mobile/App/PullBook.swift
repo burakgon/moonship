@@ -227,6 +227,11 @@ final class PullBook {
         get { talk.lines }
         set { talk.lines = newValue }
     }
+    /// The login of who is asked to review it.
+    var reviewer: String {
+        get { talk.reviewer }
+        set { talk.reviewer = newValue }
+    }
 
     init(key: Data, host: Computer, words: WorkWords) {
         self.key = key
@@ -428,7 +433,14 @@ final class PullBook {
             passOn()
         }
     }
-    func request(_ login: String) { act(.request, ["request", login]) }
+    func requestReview() {
+        let (about, written) = (number, reviewer)
+        let login = written.trimmingCharacters(in: .whitespaces)
+        guard !login.isEmpty else { return }
+        act(.request, ["request", login]) { [self] in
+            if let about, words.pulls[about]?.reviewer == written { words.pulls[about]?.reviewer = "" }
+        }
+    }
     func approve() { act(.approve, ["review", "approve", ""]) { [self] in refresh() } }
     /// Sends the comments that wait in the reader's review.
     func sendReview() { act(.review, ["review", "comment", ""]) { [self] in refresh() } }

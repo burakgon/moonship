@@ -245,6 +245,15 @@ import Testing
         try await send { request.reply(to: "one") }
         request.lines["a.rs"] = PullLineDraft(anchor: try patch().anchor(2...2), text: "Why?")
         try await send { request.comment(on: "a.rs", now: true) }
+        request.reviewer = " ada "
+        there.answers["pull-do"] = { _ in "GitHub knows nobody of that name." }
+        request.requestReview()
+        try await there.until { request.acting == nil }
+        #expect(request.issue != nil && request.reviewer == " ada " && !kept.isEmpty)
+        request.issue = nil
+        there.answers["pull-do"] = answers["pull-do"]
+        try await send(request.requestReview)
+        #expect(there.asked("pull-do").last?.suffix(2) == ["request", "ada"] && request.reviewer.isEmpty)
         // Emptied by hand is thrown away.
         request.comment = "No"
         #expect(!kept.isEmpty)

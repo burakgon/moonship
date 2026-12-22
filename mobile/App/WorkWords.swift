@@ -18,6 +18,8 @@ struct PullTalk: Codable, Equatable {
     var replies = [String: String]()
     /// The comment being written on a line of each file.
     var lines = [String: PullLineDraft]()
+    /// The login of who is asked to review it.
+    var reviewer = ""
 
     subscript(reply thread: String) -> String {
         get { replies[thread] ?? "" }
@@ -29,6 +31,7 @@ struct PullTalk: Codable, Equatable {
         var words = self
         if comment.allSatisfy(\.isWhitespace) { words.comment = "" }
         if changes.allSatisfy(\.isWhitespace) { words.changes = "" }
+        if reviewer.allSatisfy(\.isWhitespace) { words.reviewer = "" }
         words.replies = replies.filter { !$0.value.allSatisfy(\.isWhitespace) }
         words.lines = lines.filter(\.value.written)
         return words == PullTalk() ? nil : words

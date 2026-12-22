@@ -958,6 +958,26 @@ struct DiffLandingTests {
         #expect(there.asked("switch") == [["switch", id, "k", "main"]])
     }
 
+    @Test func aBranchThatWasNotMadeKeepsItsName() async throws {
+        let there = try await ScriptedComputer([
+            "ship": { _ in status([]) }, "switch": { _ in "Git could not make the branch." },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.changes(of: there.terminal, on: there.host)
+        book.refresh()
+        await book.settled()
+        let branches = #"{"key":"k","current":"topic","changed":0,"local":["main"],"remote":[],"held":{}}"#
+        let choice = try #require(BranchChoice(try value(branches)))
+        book.switchBranch(choice, to: "draw-only-what-changed", new: true)
+        try await there.until { book.step == nil }
+        #expect(book.issue != nil && book.newBranch == "draw-only-what-changed")
+        there.answers["switch"] = { _ in #"{"version":1,"message":"Made it."}"# }
+        book.issue = nil
+        book.switchBranch(choice, to: book.newBranch, new: true)
+        try await there.until { book.step == nil }
+        #expect(there.asked("switch").last?.suffix(2) == ["draw-only-what-changed", "new"] && book.newBranch.isEmpty)
+    }
+
     @Test func aRefusedCommitKeepsItsWordsAndWhatTheHookSaid() async throws {
         let key = ScriptedComputer.key
         let there = try await ScriptedComputer([

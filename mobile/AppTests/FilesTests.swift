@@ -92,6 +92,38 @@ private func profile(_ id: UUID = UUID()) -> Profile {
 
 @Suite(.serialized) @MainActor
 struct FilesTests {
+    // MARK: What was not made
+
+    @Test func theNameOfWhatWasNotMadeIsAskedForAgain() async throws {
+        let host = Computer(profile())
+        let terminal = Terminal(id: 1, host: host)
+        host.terminals = [1: terminal]
+        let files = terminal.files
+        let folder = files.listing("/orbit")
+        files.make(.folder)
+        #expect(files.name.isEmpty)
+        files.makeFolder("drafts", in: folder)
+        await until { files.issue != nil }
+        #expect(files.issue != nil)
+        files.makeFile("notes/today", in: folder) { _ in }
+        // Each in its own question, and only once: it may be meant no more.
+        files.make(.file)
+        #expect(files.name == "notes/today")
+        files.make(.folder)
+        #expect(files.name == "drafts")
+        files.make(.folder)
+        #expect(files.name.isEmpty)
+    }
+
+    @Test func aCopyThatWasRefusedKeepsItsName() throws {
+        let desk = Desk()
+        desk.put("one\n", at: "/orbit/a.txt")
+        let draft = try desk.start("a.txt")
+        #expect(draft.copyName() == "a-copy.txt")
+        draft.refusedCopy = "a/b.txt"
+        #expect(draft.copyName() == "a/b.txt" && draft.copyName() == "a-copy.txt")
+    }
+
     // MARK: A draft and its file
 
     @Test func aSaveWritesOverWhatWasReadAndKeepsWhatIsTypedMeanwhile() async throws {

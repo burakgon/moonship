@@ -380,6 +380,8 @@ final class FilesModel {
     enum Making { case file, folder }
     var making: Making?
     var name = ""
+    /// Those that were not made: a name stands there when it is asked for again.
+    @ObservationIgnored private var unmade = [Making: String]()
 
     enum Notice: Hashable {
         case uploaded(String)
@@ -841,7 +843,7 @@ final class FilesModel {
 
     /// Asks for the name of a new one.
     func make(_ kind: Making) {
-        name = ""
+        name = unmade.removeValue(forKey: kind) ?? ""
         making = kind
     }
 
@@ -857,7 +859,10 @@ final class FilesModel {
                 }
                 _ = try await session.makeFolder(name, in: listing.path)
                 await read(listing)
-            } catch { issue = ProjectCopy.message(error) }
+            } catch {
+                unmade[.folder] = name
+                issue = ProjectCopy.message(error)
+            }
         }
     }
 
@@ -865,10 +870,12 @@ final class FilesModel {
     func makeFile(_ name: String, in listing: FolderListing, _ show: (WorkPage) -> Void) {
         begin()
         guard FileName.valid(name) else {
+            unmade[.file] = name
             issue = String(localized: "Choose a valid filename.")
             return
         }
         guard let host, listing.rows?.contains(where: { SourceFile.same($0.name, name) }) != true else {
+            unmade[.file] = name
             issue = String(localized: "\(FileWords.short(name)) is already in this folder.")
             return
         }

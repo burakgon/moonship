@@ -133,6 +133,8 @@ final class ProjectDraft: Identifiable {
     private(set) var message: String?
     /// It cannot be written in its place; a copy beside it can.
     private(set) var copyHelps = false
+    /// The name that a copy of it could not be written under.
+    @ObservationIgnored var refusedCopy: String?
     /// What was just done, until it was read.
     var notice: Notice?
     var text: String {
@@ -236,6 +238,13 @@ final class ProjectDraft: Identifiable {
         guard range != selection else { return }
         selection = range
         top = nil
+    }
+
+    /// What a copy is called where nothing else is written: as the last one
+    /// that was refused, to be mended, or by the file's own name.
+    func copyName() -> String {
+        defer { refusedCopy = nil }
+        return refusedCopy ?? FileName.copy(of: name)
     }
 
     /// The text as the file's own bytes: its line endings, and its mark.

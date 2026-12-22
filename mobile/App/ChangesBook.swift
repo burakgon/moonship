@@ -876,10 +876,16 @@ final class ChangesBook {
         return row.terminals.contains { host.state(of: $0) == .working }
     }
 
+    /// The name of a new branch until it is made: it stands in the field
+    /// again where it was not, until it is emptied there.
+    @ObservationIgnored var newBranch = ""
+
     func switchBranch(_ choice: BranchChoice, to branch: String, new: Bool) {
         guard !agentWorks else { return }
+        newBranch = new ? branch : ""
         run(.switching) { [self] item, host in
-            await finish(["switch", item.id.word, choice.id, branch] + (new ? ["new"] : []), on: host)
+            let ending = await finish(["switch", item.id.word, choice.id, branch] + (new ? ["new"] : []), on: host)
+            if ending == .done { newBranch = "" }
         }
     }
 

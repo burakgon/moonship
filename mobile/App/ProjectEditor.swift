@@ -345,7 +345,7 @@ struct ProjectEditor: View {
     }
 
     private func startCopy() {
-        copyName = FileName.copy(of: draft.name)
+        copyName = draft.copyName()
         copying = true
     }
 
@@ -364,7 +364,10 @@ struct ProjectEditor: View {
                 draft.say(nil)
                 terminal.files.wrote(path)
                 draft.notice = .copied((path as NSString).lastPathComponent)
-            } catch { draft.say(ProjectCopy.message(error), copyHelps: true) }
+            } catch {
+                draft.refusedCopy = name
+                draft.say(ProjectCopy.message(error), copyHelps: true)
+            }
         }
     }
 
