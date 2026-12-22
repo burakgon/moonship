@@ -1008,7 +1008,9 @@ impl Changes {
         let hits = self.find.row(at, row.line);
         let first = hits.partition_point(|hit| hit.span.end <= row.from);
         for hit in hits[first..].iter().take_while(|hit| hit.span.start < row.to) {
-            let place = |at: usize| body.x + measure(&text[row.from..at.clamp(row.from, row.to)], c.p.scale);
+            // Where the list has just changed the matches are of the file that
+            // stood here before, until its own are found.
+            let place = |at: usize| body.x + measure(&text[row.from..text.floor_char_boundary(at.clamp(row.from, row.to))], c.p.scale);
             let (x, to) = (place(hit.span.start), place(hit.span.end));
             let current = self.find.current() == Some(hit);
             let rect = Rect { x, y: body.y + c.px(2.), width: (to - x).max(1), height: body.height - c.px(4.) };

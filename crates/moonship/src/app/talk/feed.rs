@@ -1525,7 +1525,8 @@ pub fn diff_lines(diff: &str, most: usize) -> (Vec<BoxLine>, Option<String>) {
         }
         if let Some(rest) = line.strip_prefix("@@") {
             let mut parts = rest.split_whitespace();
-            let take = |p: Option<&str>| p.and_then(|p| p[1..].split(',').next()?.parse::<u64>().ok()).unwrap_or(1);
+            // An edit an agent was refused may have words there for numbers.
+            let take = |p: Option<&str>| p.and_then(|p| p.get(1..)?.split(',').next()?.parse::<u64>().ok()).unwrap_or(1);
             old = take(parts.next());
             new = take(parts.next());
             continue;
@@ -1917,6 +1918,15 @@ mod tests {
         let c = conversation(&[&line]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
         assert_eq!(kinds(&built), ["fold Read 5 files", "step Read f5", "step Read f6", "step Read f7", "step Running cargo test"]);
+    }
+
+    /// Codex names the place of a change by the line over it, where it was
+    /// refused one: "@@ ## Özet".
+    #[test]
+    fn a_change_whose_place_is_named_in_words_is_read_too() {
+        let (lines, more) = diff_lines("--- a/x\n+++ b/x\n@@ ## 🚀 Kurulum\n-eski\n+yeni\n@@ çiz() Özet\n satır", 12);
+        assert_eq!(lines.iter().map(|line| (line.sign, line.text.as_str())).collect::<Vec<_>>(), [(-1, "−   eski"), (1, "+   yeni"), (0, "    satır")]);
+        assert!(more.is_none());
     }
 
     #[test]

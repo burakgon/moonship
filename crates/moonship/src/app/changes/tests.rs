@@ -235,6 +235,25 @@ fn every_control_is_in_the_page_at_every_size() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// While Find is open an agent writes a file that stands before the others:
+/// what was found is no longer looked for in the letters of the file that is
+/// in its place now, one of which was cut in half, and the window was gone.
+#[test]
+fn a_file_that_comes_before_the_others_while_find_is_open_is_drawn() {
+    let folder = own_store("before");
+    let mut ui = sample();
+    ui.arrived(0, Ok(diff("README.md", 2, "@@ -3,3 +3,3 @@\n-old\n+ğğğğ\n same\n")), false);
+    ui.find.open = true;
+    ui.find.field.insert("new", false);
+    ui.find_more(1);
+    let found = words(&mut ui);
+    assert!(found.contains("\nchange head 1 ") && found.contains("ğğğğ"), "{found}");
+    let files = ["AGENTS.md", "README.md", "src/İş.rs", "src/pane.rs"].map(file).into();
+    ui.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files }));
+    assert!(words(&mut ui).contains("\nchange head 3 "));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// Where a seam of the page is drawn, from what it says of itself.
 fn place_of(said: &str, seam: &str) -> Option<Rect> {
     let line = said.lines().find(|line| line.starts_with(&format!("{seam} ")))?;
