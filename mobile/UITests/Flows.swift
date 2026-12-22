@@ -952,38 +952,6 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("resume-typing").isEnabled)
     }
 
-    func testSlowNewTerminalLeavesTheAgentReplyUntouched() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message, agent-provider, agent-send.")
-        try startSlowOpen()
-        let chat = createConversation("Ask for a color")
-        let tab = chat.identifier
-        let question = app.staticTexts["Which color?"].firstMatch
-        XCTAssertTrue(question.waitForExistence(timeout: 8))
-        let field = app.descendants(matching: .any)["agent-message"].firstMatch
-        field.tap()
-        field.typeText("Teal")
-        let send = button("agent-send")
-        XCTAssertTrue(send.isEnabled)
-        connectSimulatedKeyboard()
-        app.typeKey("t", modifierFlags: .command)
-        app.typeKey("x", modifierFlags: [])
-        capture("Unsent reply while opening")
-        XCTAssertEqual(field.value as? String, "Teal")
-        XCTAssertFalse(send.isEnabled)
-        app.typeKey(.return, modifierFlags: .command)
-        XCTAssertTrue(chat.wait(for: \.isSelected, toEqual: false, timeout: 12))
-        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 4))
-        let original = button(tab)
-        if !original.isHittable { app.scrollViews["workspace-tabs"].firstMatch.swipeRight() }
-        original.tap()
-        XCTAssertTrue(question.waitForExistence(timeout: 5))
-        XCTAssertEqual(field.value as? String, "Teal")
-        capture("Same reply after opening")
-        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 4))
-        send.tap()
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Teal"].firstMatch.waitForExistence(timeout: 8))
-    }
-
     func testSlowOpenHonorsAnExplicitKeyboardReselection() throws {
         try startSlowOpen()
         let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
@@ -3685,102 +3653,56 @@ final class Flows: XCTestCase {
         try start(turkish: turkish, large: large, list: list, arguments: arguments)
     }
 
-    private func createConversation(_ message: String) -> XCUIElement {
-        let field = app.descendants(matching: .any)["agent-message"].firstMatch
-        button("workspace-new-terminal").tap()
-        let start = button("New conversation")
-        XCTAssertTrue(button("New agent tab").isHittable && button("New terminal").isHittable)
-        capture("Create in this workspace", fold: false)
-        start.tap()
-        let destination = app.staticTexts["conversation-destination"].firstMatch
-        XCTAssertTrue(destination.waitForExistence(timeout: 4))
-        XCTAssertTrue(destination.label.contains("Projects") && destination.label.contains("Studio"))
-        button("agent-provider").tap()
-        button("orbit-check").tap()
-        XCTAssertTrue(field.isHittable)
-        XCTAssertFalse(button("agent-send").isEnabled)
-        field.tap()
-        field.typeText(message)
-        capture("Conversation before sending", fold: false)
-        button("agent-send").tap()
-        let tab = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS %@", message)
-        ).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 9), app.debugDescription)
-        XCTAssertTrue(tab.isSelected && tab.isHittable)
-        XCTAssertTrue(button("show-agent-terminal").isHittable)
-        return tab
-    }
-
-    func testFollowUpsStayInTheConversationWithExplicitPermissionForEveryTask() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message, agent-provider, agent-send.")
+    /// What one agent asks another is read and answered in its tab, as in a
+    /// chat. Words begun before another answer came go once the person says so.
+    func testATabOfTwoAgentsIsReadAndAnswered() throws {
         try startProjectFixture()
-        let chat = createConversation("Check timing")
-        let id = chat.identifier
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Check timing"].firstMatch.waitForExistence(timeout: 8))
-        let field = app.descendants(matching: .any)["agent-message"].firstMatch
-        button("Task").tap()
-        XCTAssertTrue(app.staticTexts["May edit files"].firstMatch.waitForExistence(timeout: 3))
-        field.tap()
-        field.typeText("Apply blue")
-        button("agent-send").tap()
-        XCTAssertTrue(app.staticTexts["Moonship • assign • Apply blue"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(button(id).isSelected && button("Ask").isSelected)
-        capture("Explicit task in the same conversation")
-        field.tap()
-        field.typeText("Check again")
-        button("agent-send").tap()
-        let latest = app.staticTexts["Moonship • ask • Check again"].firstMatch
-        XCTAssertTrue(latest.waitForExistence(timeout: 8))
-        XCTAssertTrue(button(id).isSelected)
-        capture("Follow up in Ask mode", fold: false)
-        XCTAssertEqual(app.buttons.matching(identifier: "quote-answer").count, 1)
-        XCTAssertTrue(button("quote-answer").isHittable)
-        let earlier = app.buttons.matching(identifier: "earlier-answer-actions").allElementsBoundByIndex
-        try XCTUnwrap(earlier.last(where: \.isHittable)).tap()
-        XCTAssertTrue(button("Read aloud").isHittable)
-        XCTAssertTrue(button("Quote answer").isHittable)
-        button("Copy").tap()
-        XCTAssertLessThanOrEqual(latest.frame.maxY, button("Ask").frame.minY - 6)
-        field.tap()
-        field.typeText("Keep this as a draft")
-        XCTAssertLessThanOrEqual(latest.frame.maxY, button("Ask").frame.minY - 6)
-        XCTAssertTrue(latest.isHittable)
-        capture("Continue typing without obscuring the answer", fold: false)
-    }
-
-    func testAnAnswerFromAnotherClientRequiresReviewOfTheUnsentFollowUp() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives agent-message, agent-provider, agent-send.")
-        try startProjectFixture()
-        let chat = createConversation("Review the colors")
-        let number = try XCTUnwrap(UInt32(chat.identifier.replacingOccurrences(of: "workspace-tab-", with: "")))
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Review the colors"].firstMatch.waitForExistence(timeout: 8))
-        let field = app.descendants(matching: .any)["agent-message"].firstMatch
-        button("Task").tap()
-        field.tap()
-        field.typeText("Keep this draft")
-        // Simulate a second client on the same isolated computer. A new
-        // answer can be ready before the conversation comes back on screen.
-        button("terminal-overview").tap()
-        button("overview-terminal-1").tap()
-        button("keyboard").tap()
-        app.typeText("moonship ask --async @\(number) 'Review another option'\n")
-        button("terminal-overview").tap()
-        button("overview-terminal-\(number)").tap()
-        XCTAssertTrue(
-            app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 10))
-        let send = button("agent-send")
+        func type(_ command: String) {
+            if !app.keyboards.firstMatch.exists { button("keyboard").tap() }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            app.typeText(command + "\n")
+        }
+        func said(_ words: String) -> XCUIElement { app.staticTexts["orbit-check said, " + words].firstMatch }
+        type("moonship ask --tab --async orbit-check 'Ask for a color'")
+        openTab("orbit-check @")
+        XCTAssertTrue(said("Which color?").waitForExistence(timeout: 10), app.debugDescription)
+        capture("An agent waits for an answer", fold: false)
+        let field = element("conversation-reply")
+        let send = button("conversation-send")
         XCTAssertFalse(send.isEnabled)
-        XCTAssertEqual(field.value as? String, "Keep this draft")
-        button("Review draft").tap()
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Review another option"].firstMatch.waitForExistence(timeout: 5))
-        capture("Review draft beside a changed answer", fold: false)
-        button("Use draft here").tap()
-        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        XCTAssertTrue(button("Ask").isSelected)
-        XCTAssertFalse(app.staticTexts["Moonship • ask • Keep this draft"].exists)
+        field.tap()
+        field.typeText("Teal")
         send.tap()
-        XCTAssertTrue(app.staticTexts["Moonship • ask • Keep this draft"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(said("Moonship • ask • Teal").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["You said, Teal"].exists)
+        capture("The answer it was given", fold: false)
+
+        // The other agent asks again while something is being written here.
+        field.typeText("Keep this draft")
+        let tab = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'orbit-check @'")
+        ).firstMatch.identifier
+        let number = tab.replacingOccurrences(of: "workspace-tab-", with: "")
+        tapTab("workspace-tab-1")
+        type("moonship ask --async @\(number) 'Review another option'")
+        tapTab(tab)
+        XCTAssertTrue(
+            said("Moonship • ask • Review another option").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element("conversation-moved").waitForExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "Keep this draft")
+        XCTAssertFalse(send.isEnabled)
+        capture("Answered while one wrote", fold: false)
+        button("conversation-use").tap()
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 4))
+        send.tap()
+        XCTAssertTrue(said("Moonship • ask • Keep this draft").waitForExistence(timeout: 10), app.debugDescription)
+
+        // Its Terminal is a press away, and so is the way back.
+        button("change-form").tap()
+        XCTAssertTrue(element("terminal-canvas-" + number).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(field.exists)
+        button("change-form").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     private func revealProjectTerminals() {
@@ -5962,8 +5884,10 @@ final class Flows: XCTestCase {
         let tab = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS %@", words)
         ).firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
         let strip = element("workspace-tabs")
+        // On the cover the tabs make room while one writes.
+        if !strip.waitForExistence(timeout: 1) { button("keyboard").tap() }
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
         for _ in 0..<4 where tab.frame.maxX > strip.frame.maxX {
             strip.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).press(
                 forDuration: 0.05, thenDragTo: strip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),

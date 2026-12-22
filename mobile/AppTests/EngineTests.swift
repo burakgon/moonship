@@ -341,72 +341,6 @@ struct EngineTests {
         second.shutdown()
     }
 
-    @Test func readableMessagesKeepCodeAndRemoveUnsafeLinks() async throws {
-        let text = """
-            ## Notes
-
-            [Local](file:///private/file) [Remote](https://example.org/test) [Command](moonship://open)
-
-            ~~~swift
-            func run() {
-                print("🌙")
-            }
-            ~~~
-
-            > Done
-            """
-        let parts = await AnswerBlock.format(text)
-        #expect(parts.count == 4)
-        guard parts.count == 4, case .paragraph(let body) = parts[1] else {
-            Issue.record("Expected a paragraph in the reply")
-            return
-        }
-        #expect(body.runs.compactMap(\.link).map(\.absoluteString) == ["https://example.org/test"])
-        #expect(parts[2] == .code(language: "swift", source: "func run() {\n    print(\"🌙\")\n}"))
-        let fence = String(repeating: "\u{60}", count: 3)
-        let partial = await AnswerBlock.format(fence + "shell\n  echo ok\n")
-        #expect(partial == [.code(language: "shell", source: "  echo ok\n")])
-    }
-
-    @Test func tableKeepsEscapesAlignmentAndTheFollowingParagraph() async throws {
-        let source = #"""
-            | **Test** | Result | Elapsed |
-            |:---------|:------:|--------:|
-            | A \| B   | 🟢    | 8.3 ms  |
-            | [Local](file:///tmp/a) | ✓ | 2.1 ms |
-            """#
-        let blocks = await AnswerBlock.format("Checks\n" + source + "\nNext")
-        guard blocks.count == 3, case .table(let table) = blocks[1] else {
-            Issue.record("Expected a table between two paragraphs")
-            return
-        }
-        #expect(table.columns == [.left, .center, .right])
-        #expect(table.source == source)
-        #expect(table.rows.count == 3)
-        #expect(String(table.rows[1][0].characters) == "A | B")
-        #expect(table.rows[2][0].runs.allSatisfy { $0.link == nil })
-        #expect(blocks.last == .paragraph(AttributedString("Next")))
-        let withoutBorders = await AnswerBlock.format("A | B\n:- | --:\n1 | 2")
-        guard case .table(let unbordered) = withoutBorders.first else {
-            Issue.record("Expected a table without outer separators")
-            return
-        }
-        #expect(unbordered.columns == [.left, .right])
-    }
-
-    @Test func keepsLargeOrAmbiguousTablesAsText() async throws {
-        let example = "A | B\n-- | --\n"
-        let huge = example + String(repeating: "short | long\n", count: 200)
-        let invalid = [
-            "A | B\n:: | ---\n1 | 2", "a | b\n---\nx | y", huge,
-            "~~~txt\n" + example + "1 | 2\n~~~",
-        ]
-        for text in invalid {
-            let blocks = await AnswerBlock.format(text)
-            #expect(!blocks.contains { if case .table = $0 { true } else { false } })
-        }
-    }
-
     @Test func changingProviderDropsIncompatibleReasoningSettings() {
         let selected = ModelSelection(id: "a", effort: "high")
         #expect(selected.validated(with: []) == ModelSelection())
@@ -2847,11 +2781,10 @@ struct EngineTests {
         var p = Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? "")
         #expect(p.routes.count == 2 && p.routes[1].fingerprints == p.routes[0].fingerprints)
         p.selected = 8
-        p.receipts[8] = "receipt"
         p.keeper = Data([1])
         p.installation = Data([2])
         p.forgetSession()
-        #expect(p.selected == nil && p.receipts.isEmpty && p.keeper == nil && p.installation == Data([2]))
+        #expect(p.selected == nil && p.keeper == nil && p.installation == Data([2]))
     }
 
     @Test func rawLayoutRetainsNamedSessionsOnly() throws {

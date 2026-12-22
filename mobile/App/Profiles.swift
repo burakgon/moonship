@@ -70,7 +70,6 @@ struct Profile: Identifiable, Equatable, Codable {
     var installation: Data?
     var keeper: Data?
     var selected: TerminalID?
-    var receipts = [TerminalID: String]()
     var alternate: String = ""
     var route: ConnectionRoute?
     var firstSession: String?
@@ -115,7 +114,6 @@ struct Profile: Identifiable, Equatable, Codable {
     mutating func forgetSession() {
         keeper = nil
         selected = nil
-        receipts = [:]
         remote = nil
     }
 }

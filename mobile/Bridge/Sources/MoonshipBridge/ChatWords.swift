@@ -226,7 +226,7 @@ public struct ChatWords: Sendable {
     /// A name in the table's words where a sentence goes on: one whose row
     /// begins with "Bir " (a) has it small, as Android says it ("Bunu bir
     /// Terminal’deki bir program gönderdi."); any other as its row has it
-    /// ("Bunu Çekme istekleri gönderdi.", "Bunu Terminal 3 içindeki Codex
+    /// ("Bunu Pull request’ler gönderdi.", "Bunu Terminal 3 içindeki Codex
     /// gönderdi.").
     static func within(_ said: String, of english: String) -> String {
         guard said != english, said.hasPrefix("Bir ") else { return said }

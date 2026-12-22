@@ -116,6 +116,9 @@ struct TerminalMenu: View {
         Divider()
         if let form = host.terminals[id]?.talkSwitch {
             Button(form.shown, systemImage: form.symbol) { host.showTalk(id, as: form) }
+        } else if let terminal = host.terminals[id], terminal.supportsChat {
+            let form: ConversationForm = terminal.showingChat ? .terminal : .chat
+            Button(form.shown, systemImage: form.symbol) { terminal.showChat(form == .chat) }
         } else if let form = host.otherForm(of: id) {
             Button(form.title(chat: host.terminals[id]?.chatID != nil), systemImage: form.symbol) {
                 fleet.changeForm(host, id)
@@ -155,6 +158,10 @@ extension Terminal {
     /// The chat view covers the Terminal: a chat in its chat form, or a
     /// followed conversation shown as one.
     var showsChatView: Bool { chatID == nil ? talkShown : chatForm == "chat" }
+
+    /// A conversation covers the Terminal, with a field of its own at its
+    /// foot: a chat, or what two agents say to each other.
+    var reads: Bool { showsChatView || chatID == nil && showingChat }
 
     /// A followed conversation is shown as a chat: not once the Terminal holds a chat of its own.
     var talkInView: Bool { chatID == nil && talkShown }
@@ -312,22 +319,27 @@ extension Fleet {
 }
 
 /// What a press of the Chat/Terminal switch does in a tab: the form it
-/// shows, and its words. A followed conversation changes only the view, at
-/// once and also offline; a chat or Claude Code in a Terminal goes on in
-/// its other form, asked first while the agent works.
+/// shows, and its words. A followed conversation, and one of two agents,
+/// change only the view, at once and also offline; a chat or Claude Code in
+/// a Terminal goes on in its other form, asked first while the agent works.
 struct FormSwitch {
+    private enum Change { case followed, asked, form }
     let form: ConversationForm
-    let followed: Bool
     let words: LocalizedStringKey
+    private let change: Change
 
     @MainActor init?(host: Computer, terminal: Terminal) {
         if let form = terminal.talkSwitch {
             self.form = form
-            followed = true
+            change = .followed
+            words = form.shown
+        } else if terminal.supportsChat {
+            form = terminal.showingChat ? .terminal : .chat
+            change = .asked
             words = form.shown
         } else if let form = host.otherForm(of: terminal.id) {
             self.form = form
-            followed = false
+            change = .form
             words = form.title(chat: terminal.chatID != nil)
         } else {
             return nil
@@ -337,13 +349,13 @@ struct FormSwitch {
     /// The form the tab shows now.
     var shown: ConversationForm { form == .chat ? .terminal : .chat }
 
-    @MainActor func enabled(_ host: Computer) -> Bool { followed || host.canInteract }
+    @MainActor func enabled(_ host: Computer) -> Bool { change != .form || host.canInteract }
 
     @MainActor func press(_ host: Computer, _ terminal: Terminal, fleet: Fleet) {
-        if followed {
-            host.showTalk(terminal.id, as: form)
-        } else {
-            fleet.changeForm(host, terminal.id, atSwitch: true)
+        switch change {
+        case .followed: host.showTalk(terminal.id, as: form)
+        case .asked: terminal.showChat(form == .chat)
+        case .form: fleet.changeForm(host, terminal.id, atSwitch: true)
         }
     }
 }

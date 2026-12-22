@@ -12,6 +12,10 @@ import Testing
     let host: Computer
     let terminal: Terminal
     private(set) var asked = [[String]]()
+    /// What its agents said to each other (`moonship ask`), the newest last.
+    var said = [Said]()
+    /// The messages by which the whole of a conversation was asked for.
+    private(set) var read = [String]()
     /// Answers by their first word, as JSON. One that is not JSON refuses
     /// with those words; nil holds the answer until `release`. "models" is
     /// asked with an agent's name, and answered with its lines.
@@ -72,6 +76,7 @@ import Testing
             for line in self?.chats[terminal] ?? [] { pipe.say(line, on: id) }
         }
         pipe.wrote = { [weak self] id, terminal, words in self?.wrote(words, to: terminal, on: id) }
+        pipe.tell = { [weak self] receipt in self?.told(receipt) ?? [] }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
     }
@@ -152,6 +157,27 @@ import Testing
         pipe.reply(id, said, told: words.first == "models")
     }
 
+    /// A question of one agent to another in a Terminal, and its answer.
+    struct Said {
+        var id: String
+        var terminal: TerminalID
+        var question = "", answer = ""
+        var state = Turn.State.answered
+        var byPerson = false
+    }
+
+    /// The newest of each conversation, the newest first, as the Core tells
+    /// its overview; or the whole of the one a message is of.
+    private func told(_ receipt: String?) -> [Said] {
+        guard let receipt else {
+            var seen = Set<TerminalID>()
+            return said.reversed().filter { seen.insert($0.terminal).inserted }
+        }
+        read.append(receipt)
+        guard let terminal = said.first(where: { $0.id == receipt })?.terminal else { return [] }
+        return said.filter { $0.terminal == terminal }
+    }
+
     /// The bytes between the app and the computer, one channel for each question.
     private final class Pipe: BridgePipe, @unchecked Sendable {
         let output: AsyncThrowingStream<SSHOutput, Error>
@@ -163,6 +189,7 @@ import Testing
         var wrote: (@MainActor (UInt32, TerminalID, String) -> Void)?
         private var chats = [UInt32: TerminalID]()
         var typed: (@MainActor (UInt32, String) -> Void)?
+        var tell: (@MainActor (String?) -> [Said])?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -214,6 +241,14 @@ import Testing
                 let text = String(decoding: all.dropFirst(13), as: UTF8.self)
                 return MainActor.assumeIsolated { typed?(id, text) }
             }
+            // 40 is of what agents say: 14 asks for its overview, 2 for the
+            // whole of the conversation a message is of.
+            if all.count >= 9, all[4] == 40, [2, 14].contains(number(all.dropFirst(5))) {
+                let of = all.dropFirst(9)
+                let receipt =
+                    of.count > 4 ? String(decoding: of.dropFirst(4).prefix(Int(number(of))), as: UTF8.self) : nil
+                return reply(id, MainActor.assumeIsolated { tell?(receipt) ?? [] })
+            }
             // 56 is a Projects question: its words, each with its length.
             guard all.count >= 9, all[4] == 56 else { return reply(id, "malformed request") }
             var rest = all.dropFirst(9)
@@ -232,13 +267,28 @@ import Testing
         }
 
         func reply(_ id: UInt32, _ said: String, told: Bool = false) {
-            let words = Data(said.utf8)
-            let payload = Data([told || said.hasPrefix("{") ? 18 : 4]) + little(words.count) + words
+            send(id, Data([told || said.hasPrefix("{") ? 18 : 4]) + words(said))
+        }
+
+        private func reply(_ id: UInt32, _ said: [Said]) {
+            var payload = Data([22]) + little(said.count)
+            for one in said {
+                payload += words(one.id) + little(Int(one.terminal)) + little(1) + little(0)
+                payload += little(one.byPerson ? 1 : 0) + little(1) + words("claude") + words("") + little(0)
+                payload += words(one.question) + words("") + words("/shop")
+                payload += little(Int(one.state.rawValue)) + words(one.answer)
+            }
+            send(id, payload)
+        }
+
+        private func send(_ id: UInt32, _ payload: Data) {
             let frame = little(payload.count) + payload
             source.yield(.bytes(Data([2]) + little(Int(id)) + little(frame.count) + frame))
         }
 
         func done(_ id: UInt32) { source.yield(.bytes(Data([2]) + little(Int(id)) + little(5) + little(1) + [3])) }
+
+        private func words(_ text: String) -> Data { little(text.utf8.count) + Data(text.utf8) }
 
         private func little(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
         private func number(_ data: Data) -> UInt32 {

@@ -863,11 +863,13 @@ private struct ChangesAsking: ViewModifier {
 /// The computer cannot be reached: said at the foot, with the way on.
 struct HostLine: View {
     let host: Computer
+    /// It stands at the foot by itself, in the margins of a page.
+    var alone = true
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
         if let line {
-            line.padding(.horizontal, Measure.margin).padding(.top, 6)
+            line.padding(.horizontal, alone ? Measure.margin : 0).padding(.top, alone ? 6 : 0)
         }
     }
 

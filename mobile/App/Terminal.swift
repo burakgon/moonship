@@ -208,6 +208,8 @@ final class Terminal: Identifiable {
     var shellIssue: String?
     @ObservationIgnored var shellReader: Task<Void, Never>?
     let agent = AgentDraft()
+    /// What was said in it where one agent asks another.
+    let talk = AskedTalk()
     /// The chat this Terminal holds, kept while the tab exists.
     @ObservationIgnored private var chat: ChatFeed?
     /// Its program's conversation, followed, is shown as a chat: held while
@@ -238,8 +240,8 @@ final class Terminal: Identifiable {
     // alternate view of a consultation owned by this terminal's Keeper.
     private var prefersTerminal = false
     var supportsChat: Bool {
-        guard !raw, let host, facts.conversation else { return false }
-        return host.layout.inboxRevision != 0 || host.profile.receipts[id] != nil
+        guard !raw, let host else { return false }
+        return facts.conversation && host.layout.inboxRevision != 0
     }
     var showingChat: Bool {
         supportsChat && !prefersTerminal && !isFinding && !isClosing && host?.selected == id

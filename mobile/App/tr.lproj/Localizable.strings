@@ -1070,7 +1070,7 @@
 
 /* 0.29: list: the filter */
 "All" = "Tümü";
-"Needs You" = "Seni Bekleyenler";
+"Needs You" = "Sizi Bekleyenler";
 "Archived" = "Arşivlenenler";
 
 /* 0.29: New Workspace */
@@ -1344,7 +1344,7 @@
 "It stays on GitHub, closed; it can be opened again there." = "GitHub’da kapalı olarak kalır; orada yeniden açılabilir.";
 "Move" = "Taşı";
 "Nearby, or an address, an account and a key" = "Yakında ya da bir adres, bir hesap ve bir anahtarla";
-"Needs you" = "Seni bekliyor";
+"Needs you" = "Sizi bekliyor";
 "New" = "Yeni";
 "New Tab" = "Yeni Sekme";
 "New Workspace" = "Yeni Çalışma Alanı";
@@ -1713,7 +1713,7 @@
 "That line is no longer in the diff. Press the line you mean now." = "O satır artık farkta yok. Şimdi hangi satırsa ona basın.";
 
 /* the Inbox, Tasks and Issues as places of their own, with their pages and forms */
-"inbox.waiting" = "Seni bekleyenler";
+"inbox.waiting" = "Sizi bekleyenler";
 "What happened" = "Olup bitenler";
 "Muted" = "Susturuldu";
 "All Computers" = "Tüm Bilgisayarlar";
@@ -1752,7 +1752,7 @@
 "issues.show" = "Göster";
 "%@ ago" = "%@ önce";
 "%@ is working" = "%@ çalışıyor";
-"%@ waits for you" = "%@ seni bekliyor";
+"%@ waits for you" = "%@ sizi bekliyor";
 "%@ stopped with an error" = "%@ bir hatayla durdu";
 "has a workspace" = "çalışma alanı var";
 "An agent wrote it; it waits for you to send it" = "Bir ajan yazdı; göndermeni bekliyor";
@@ -1841,6 +1841,8 @@
 "Answered while you wrote" = "Siz yazarken yanıt geldi";
 "Asked while you wrote" = "Siz yazarken soru geldi";
 "Use My Words" = "Yazdığımı Kullan";
+"Nothing said yet" = "Henüz bir şey söylenmedi";
+"The agent that asked is closed" = "Soruyu soran ajan kapandı";
 
 /* New work: its title, the two choices over the field, what the plane over it says, and the field. */
 "What should be done?" = "Ne yapılacak?";
@@ -1955,7 +1957,7 @@
 "Direct Only" = "Yalnız Direct";
 "Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminallerin Mac’te açık kalır.";
 "Direct did not answer. Check the address, and UDP on the Mac." = "Direct yanıt vermedi. Adresi ve Mac’te UDP’yi denetle.";
-"Every workspace of every computer is in one list; the one that waits for you says so." = "Her bilgisayarın her çalışma alanı tek listede; seni bekleyen bunu söyler.";
+"Every workspace of every computer is in one list; the one that waits for you says so." = "Her bilgisayarın her çalışma alanı tek listede; sizi bekleyen bunu söyler.";
 "Expired" = "Süresi doldu";
 "Find Computers" = "Bilgisayar Bul";
 "For SSH: Remote Login is on" = "SSH için: Uzaktan Oturum Açma açık";

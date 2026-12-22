@@ -658,7 +658,7 @@ private func line(_ json: String) -> [String: ChatValue] {
     @Test func aMessageThePersonDidNotWriteSaysWhoSentIt() throws {
         let words = try turkish
         let notes = [
-            "Pull requests sent this.": "Bunu Çekme istekleri gönderdi.",
+            "Pull requests sent this.": "Bunu Pull request’ler gönderdi.",
             "A program in a Terminal sent this.": "Bunu bir Terminal’deki bir program gönderdi.",
             "A program in Terminal 24 sent this.": "Bunu Terminal 24 içindeki bir program gönderdi.",
             "Codex in Terminal 3 sent this.": "Bunu Terminal 3 içindeki Codex gönderdi.",
@@ -670,7 +670,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         ]
         for (english, turkish) in notes { #expect(words.sentences(english) == turkish, "\(english)") }
         // Before a waiting message's words, where a line begins.
-        #expect(words.sender("Pull requests") == "Çekme istekleri")
+        #expect(words.sender("Pull requests") == "Pull request’ler")
         #expect(words.sender("Scheduled task “Nightly”") == "“Nightly” zamanlanmış görevi")
         #expect(words.sender("A program in a Terminal") == "Bir Terminal’deki bir program")
         #expect(words.sender("Moonship at the reset") == "Moonship (sıfırlanınca)")

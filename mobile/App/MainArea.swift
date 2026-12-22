@@ -122,7 +122,7 @@ struct MainArea: View {
             }
             // A tab that closes says so at the foot of the work, over the keys;
             // over a chat at its top, where it covers neither field nor card.
-            .overlay(alignment: host.selectedTerminal?.showsChatView == true ? .top : .bottom) { closing }
+            .overlay(alignment: host.selectedTerminal?.reads == true ? .top : .bottom) { closing }
             .overlay {
                 if immersive, let terminal = host.selectedTerminal {
                     ExitTerminalFullScreen(host: host, terminal: terminal)
@@ -144,7 +144,7 @@ struct MainArea: View {
                             keyboardKey: !firstRow || typing
                         )
                         .id(ObjectIdentifier(terminal))
-                    } else if circle && !terminal.showsChatView && !immersive {
+                    } else if circle && !terminal.reads && !immersive {
                         // No keys now: the switch alone at the foot.
                         FormCircle(host: host, terminal: terminal).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -271,7 +271,7 @@ struct MainArea: View {
     /// The keyboard, from the foot of a Duo cover's column: the terminal's,
     /// or the field in use, the chat's or Find's.
     private func keyboardKey(_ terminal: Terminal) -> some View {
-        let field = terminal.showsChatView || terminal.isFinding
+        let field = terminal.reads || terminal.isFinding
         return Button("Keyboard", systemImage: "keyboard") {
             if field {
                 NotificationCenter.default.post(name: .raiseChatField, object: terminal)

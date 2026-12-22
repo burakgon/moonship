@@ -278,7 +278,7 @@
                 Section {
                     Text(verbatim: "Waiting · src/pane.rs")
                 } header: {
-                    SectionTitle(Text(verbatim: "Seni bekleyenler"))
+                    SectionTitle(Text(verbatim: "Sizi bekleyenler"))
                 }
                 Section {
                     Text(verbatim: "Review of render.rs bitti")

@@ -464,7 +464,7 @@ final class PullBook {
     /// What stays in a field once `sent` went from it: what was written on
     /// since, never the part GitHub already has. Words that were written
     /// anew meanwhile stay whole.
-    private static func left(in written: String, after sent: String) -> String {
+    static func left(in written: String, after sent: String) -> String {
         let sent = sent.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = written.drop(while: \.isWhitespace)
         guard words.hasPrefix(sent) else { return written }
