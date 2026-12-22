@@ -967,7 +967,7 @@
 "Not done" = "Yapılmadı";
 "Not sent." = "Gönderilmedi.";
 "Opens Changes" = "Değişiklikleri açar";
-"Or tell it what to do instead" = "Ya da bunun yerine ne yapacağını söyleyin";
+"Or what should it do?" = "Ya da ne yapsın?";
 "Photo Library" = "Fotoğraf Arşivi";
 "Plan, step %lld of %lld" = "Plan, adım %lld / %lld";
 "Queue" = "Sıraya Al";

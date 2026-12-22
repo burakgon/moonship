@@ -21,8 +21,16 @@ final class ChatFeed {
     var said: [String: String] = [:]
     /// Why an answer did not go, by the card that still waits for one.
     var refused: [String: String] = [:]
-    /// What is being written in the composer.
-    var draft = ""
+    /// What is being written in the composer. Set from elsewhere it is a
+    /// message of its own; what the person types comes through `write`.
+    var draft = "" { didSet { if draft != oldValue { wordsCard = nil } } }
+    /// The approval the field's words were begun under: they are its "don't,
+    /// do this instead", and answer no other card.
+    private var wordsCard: String?
+    /// Files chosen here, to go with the words: kept while the tab is.
+    var attached: [Attachment] = []
+    /// The cards an answer from here is on its way to.
+    private(set) var answering: Set<String> = []
     /// Quotes and files of the conversation's draft, from a window.
     var extras = ChatDraftExtras()
     /// A waiting message being changed in the field.
@@ -145,6 +153,48 @@ final class ChatFeed {
     /// answered meanwhile says by whom.
     func refuse(_ id: String, _ words: String) {
         if session.items.first(where: { $0.id == id })?.state == "open" { refused[id] = words } else { said[id] = words }
+    }
+
+    /// The oldest card that asks now.
+    var asked: ChatItem? {
+        state?.asks.lazy.compactMap { id in self.items.first { $0.id == id && $0.state == "open" } }.first
+    }
+
+    /// What the person types in the field: begun under an approval, it is
+    /// written for that card. The computer is told a moment after.
+    func write(_ words: String) {
+        let card = ChatAsk.card(for: words, over: draft, written: wordsCard, asked: asked)
+        draft = words
+        wordsCard = card
+        typed()
+    }
+
+    /// The field's words where they are the no to the card that asks. With a
+    /// file or a quote they are a message, as those of one being changed.
+    var instead: String? {
+        guard let asked, asked.id == wordsCard, attached.isEmpty, extras.empty, editing == nil else { return nil }
+        return ChatAsk.words(draft)
+    }
+
+    /// Answers a card that asks to allow something. Words given with its no
+    /// leave the field; what was typed on since is the next message.
+    func answer(_ card: ChatItem, _ choice: String, words: String? = nil) async {
+        guard answering.insert(card.id).inserted else { return }
+        defer { answering.remove(card.id) }
+        refused[card.id] = nil
+        var line: [String: Any] = ["do": "answer", "ask": card.id, "choice": choice]
+        if let words { line["words"] = words }
+        do {
+            try await session.request(line)
+            // The emptied field is told at once, or the computer's copy of
+            // the draft brings the words back.
+            if words != nil, ChatAsk.words(draft) == words {
+                draft = ""
+                typed()
+            }
+        } catch ChatFailure.refused(let why) {
+            refuse(card.id, why)
+        } catch {}
     }
 
     /// Shows a picture large.

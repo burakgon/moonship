@@ -455,12 +455,36 @@ import Testing
     @Test func wordsTakeThePlaceOfANoOnlyWhereTheCardHasOne() {
         let no: [String: Any] = ["id": "deny", "name": "Don’t Allow", "no": true]
         let yes: [String: Any] = ["id": "allow", "name": "Allow"]
-        #expect(ChatComposer.refusable(item(["id": "a", "kind": "ask", "choices": [yes, no]])))
+        #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "choices": [yes, no]])) == "deny")
         // A question, what only the Terminal answers, and the trust question: words wait their turn.
-        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "choices": [yes]])))
-        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "action": ["id": "terminal"]])))
-        #expect(!ChatComposer.refusable(item(["id": "a", "kind": "ask", "trust": true, "choices": [yes, no]])))
-        #expect(!ChatComposer.refusable(nil))
+        #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "choices": [yes]])) == nil)
+        #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "action": ["id": "terminal"]])) == nil)
+        #expect(ChatAsk.no(item(["id": "a", "kind": "ask", "trust": true, "choices": [yes, no]])) == nil)
+        #expect(ChatAsk.no(nil) == nil)
+    }
+
+    @Test func wordsAreForTheCardTheyWereBegunUnderAndNoOther() {
+        func approval(_ id: String, trust: Bool = false) -> ChatItem {
+            item([
+                "id": id, "kind": "ask", "of": "allow", "trust": trust, "state": "open",
+                "choices": [["id": "allow", "name": "Allow"], ["id": "deny", "name": "Don’t Allow", "no": true]],
+            ])
+        }
+        // Begun under a card, they stay its own as they grow and are cut.
+        var card = ChatAsk.card(for: "R", over: "", written: nil, asked: approval("a1"))
+        #expect(card == "a1")
+        card = ChatAsk.card(for: "Run it in docs", over: "R", written: card, asked: approval("a1"))
+        #expect(card == "a1")
+        // The next card gets none of them.
+        card = ChatAsk.card(for: "Run it in docs/", over: "Run it in docs", written: card, asked: approval("a2"))
+        #expect(card == "a1")
+        // Emptied, what is written next is for the card that stands then.
+        #expect(ChatAsk.card(for: " \n", over: "Run", written: card, asked: approval("a2")) == nil)
+        #expect(ChatAsk.card(for: "No", over: " \n", written: nil, asked: approval("a2")) == "a2")
+        // Begun before a card came, or under a question of trust, they are a message.
+        #expect(ChatAsk.card(for: "Then the tests", over: "Then", written: nil, asked: approval("a1")) == nil)
+        #expect(ChatAsk.card(for: "Then", over: "", written: nil, asked: approval("a1", trust: true)) == nil)
+        #expect(ChatAsk.card(for: "Then", over: "", written: nil, asked: nil) == nil)
     }
 
     @Test func aNoteOffersAtMostThreeActionsAndOneOfBefore() {

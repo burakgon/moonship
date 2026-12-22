@@ -82,6 +82,23 @@ enum ChatAsk {
         return words.isEmpty ? nil : words
     }
 
+    /// The no of an approval that words can go with: what to do instead. The
+    /// question of trust takes none, and what only the Terminal answers has none.
+    static func no(_ card: ChatItem?) -> String? {
+        guard let card, card["trust"]?.bool != true else { return nil }
+        return (card["choices"]?.array ?? []).first { $0["no"]?.bool == true }?["id"]?.string
+    }
+
+    /// The approval that the field's words are for, once `words` are written
+    /// where `before` stood: the one that stood over the empty field as they
+    /// were begun, and no other after it. Words begun before a card came are
+    /// a message of their own, and never its answer.
+    static func card(for words: String, over before: String, written: String?, asked: ChatItem?) -> String? {
+        if Self.words(words) == nil { return nil }
+        if Self.words(before) == nil { return no(asked) == nil ? nil : asked?.id }
+        return written
+    }
+
     /// A card that comes while someone types takes nothing for a moment.
     static func settle(typing: Bool) -> Duration { typing ? .milliseconds(1500) : .zero }
 
@@ -204,7 +221,6 @@ struct ChatApprovalCard: View {
     @State private var shown: Set<String> = []
     @State private var known = ChatAllowState()
     @State private var ready = false
-    @State private var sending = false
     @State private var whole: ChatItem?
     /// The height of all of what is asked, laid out.
     @State private var content: CGFloat = 0
@@ -258,28 +274,11 @@ struct ChatApprovalCard: View {
         }.count
     }
 
-    private func send(_ choice: String, words: Bool) {
-        guard ready, !sending else { return }
-        sending = true
-        feed.refused[item.id] = nil
-        var line: [String: Any] = ["do": "answer", "ask": item.id, "choice": choice]
-        let draft = feed.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if words, !draft.isEmpty { line["words"] = draft }
-        Task {
-            defer { sending = false }
-            do {
-                try await feed.session.request(line)
-                // What was typed on since is the next message. The emptied field
-                // is told at once, or the computer's copy of the draft brings
-                // the words back.
-                if words, !draft.isEmpty, feed.draft.trimmingCharacters(in: .whitespacesAndNewlines) == draft {
-                    feed.draft = ""
-                    feed.typed()
-                }
-            } catch ChatFailure.refused(let words) {
-                feed.refuse(item.id, words)
-            } catch {}
-        }
+    private var sending: Bool { feed.answering.contains(item.id) }
+
+    private func send(_ choice: String, words: String? = nil) {
+        guard ready else { return }
+        Task { await feed.answer(item, choice, words: words) }
     }
 
     private func fetch() {
@@ -305,7 +304,7 @@ struct ChatApprovalCard: View {
         switch ChatAsk.press(cut: item["cut"]?.bool == true, whole: known.whole, seenEnd: known.seenEnd || !hasBody) {
         case .fetch: fetch()
         case .show: showEnd()
-        case .send: send(choice, words: false)
+        case .send: send(choice)
         }
     }
 
@@ -321,9 +320,9 @@ struct ChatApprovalCard: View {
 
     private func press(_ choice: ChatValue) {
         guard let id = choice["id"]?.string else { return }
-        // A trust question takes no words: what is written waits in the queue.
+        // The no takes the words written for it along, and no others.
         if choice["no"]?.bool == true {
-            send(id, words: asked["trust"]?.bool != true)
+            send(id, words: feed.instead)
         } else {
             allow(id)
         }

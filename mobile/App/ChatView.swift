@@ -32,10 +32,7 @@ struct ChatView: View {
             .first { $0["of"]?.string == "choose" }
     }
 
-    /// The oldest card open now.
-    private var asked: ChatItem? {
-        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }.first
-    }
+    private var asked: ChatItem? { feed.asked }
 
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
 

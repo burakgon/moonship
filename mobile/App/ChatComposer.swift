@@ -145,7 +145,10 @@ struct ChatComposer<Over: View>: View {
         get { feed.draft }
         nonmutating set { feed.draft = newValue }
     }
-    @State private var attached: [Attachment] = []
+    private var attached: [Attachment] {
+        get { feed.attached }
+        nonmutating set { feed.attached = newValue }
+    }
     @State private var sending = false
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
@@ -383,14 +386,14 @@ struct ChatComposer<Over: View>: View {
     private var field: some View {
         // Typed by hand: the conversation's draft follows a moment after.
         TextField(
-            String(localized: "chat.field", defaultValue: "Message"),
+            // Words begun under an approval are its no, with what to do instead.
+            ChatAsk.no(feed.asked) != nil && attached.isEmpty && feed.extras.empty
+                ? String(localized: "Or what should it do?")
+                : String(localized: "chat.field", defaultValue: "Message"),
             text: Binding(
                 get: { feed.draft },
-                set: {
-                    guard $0 != feed.draft else { return }
-                    feed.draft = $0
-                    feed.typed()
-                }), selection: $selection, axis: .vertical
+                set: { if $0 != feed.draft { feed.write($0) } }
+            ), selection: $selection, axis: .vertical
         )
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
         .padding(.vertical, 11)
@@ -482,11 +485,10 @@ struct ChatComposer<Over: View>: View {
     /// A command begins the field; a file is named where the words end.
     private func start(_ mark: String) {
         if mark == "/" {
-            text = text.isEmpty ? "/" : "/" + text
+            feed.write("/" + text)
         } else {
-            text += text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "@" : " @"
+            feed.write(text + (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "@" : " @"))
         }
-        feed.typed()
         focused.wrappedValue = true
     }
 
@@ -724,16 +726,12 @@ struct ChatComposer<Over: View>: View {
     private func complete(with word: String) {
         var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         if !words.isEmpty { words.removeLast() }
-        text = (words + [word]).joined(separator: " ") + " "
+        feed.write((words + [word]).joined(separator: " ") + " ")
     }
 
     private func pasteImage() {
         guard let image = UIPasteboard.general.image, let data = image.pngData() else { return }
         attached.append(Attachment(bytes: data, name: "Pasted.png"))
-    }
-
-    private var trusting: Bool {
-        (feed.state?.asks ?? []).contains { id in feed.items.contains { $0.id == id && $0["trust"]?.bool == true } }
     }
 
     /// The agent's question in sight: what is typed is the answer of one's
@@ -746,7 +744,8 @@ struct ChatComposer<Over: View>: View {
     private func send(after asked: Bool) {
         // Sent: the field's note of a question's words goes with them.
         feed.fieldNote = nil
-        let after = asked || trusting
+        // Over a card, what is no answer to it waits its turn.
+        let after = asked || feed.asked != nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attached
         // A waiting message changed in the field goes back to its place.
@@ -756,8 +755,14 @@ struct ChatComposer<Over: View>: View {
             feed.sayDraft()
             return
         }
-        if files.isEmpty, feed.extras.empty, let (slash, _) = ChatSlash.typed(words, feed: feed), slash.run != .words {
+        let slash = files.isEmpty && feed.extras.empty ? ChatSlash.typed(words, feed: feed)?.0 : nil
+        if let slash, slash.run != .words {
             choose(slash)
+            return
+        }
+        // Words begun under an approval are its no, as its Don't Allow gives them.
+        if slash == nil, let instead = feed.instead, let card = feed.asked, let no = ChatAsk.no(card) {
+            Task { await feed.answer(card, no, words: instead) }
             return
         }
         // A question stands: the words answer it, as its card's Answer does.
@@ -791,15 +796,6 @@ struct ChatComposer<Over: View>: View {
                 feed.ask(["do": "send", "text": sent, "files": (kept as [Any]) + (ids as [Any]), "when": after ? "after" : "now"])
             }
         }
-    }
-}
-
-extension ChatComposer where Over == EmptyView {
-    /// A card with a choice that says no, and not the trust question: words
-    /// written while it stands take the place of that no.
-    static func refusable(_ card: ChatItem?) -> Bool {
-        guard let card, card["trust"]?.bool != true else { return false }
-        return (card["choices"]?.array ?? []).contains { $0["no"]?.bool == true }
     }
 }
 
