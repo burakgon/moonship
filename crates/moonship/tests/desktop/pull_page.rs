@@ -448,6 +448,38 @@ fn a_review_put_away_comes_back_with_its_words() {
     }
 }
 
+/// The review's card stands over the conversation: a press on its field
+/// gives it the keys, not the reply's field behind it.
+#[test]
+fn a_press_on_the_reviews_words_goes_to_no_field_behind_its_card() {
+    let host = Client::new();
+    let long = "And one more.\\n".repeat(30);
+    let mut app = talked_about(&host, &[("IC_1", "sam", &long)]);
+    see(&mut app, "\npr reply-0 ");
+    app.click("pr review");
+    see(&mut app, "\npr review-field ");
+    // Scrolled a line at a time until the reply's field is where the card's is.
+    let words = app.place_of("pr review-field");
+    until(|| {
+        let reply = app.place_of("pr reply-0");
+        let behind = reply[1] < words[1] + words[3] / 2;
+        if !behind {
+            app.ask(&format!("wheel {} {} -1", reply[0] + 20, reply[1] + 20));
+        }
+        behind
+    });
+    let (scene, over) = (app.scene(), |a: [i32; 4], b: [i32; 4]| [a[0].max(b[0]), a[1].max(b[1]), (a[0] + a[2]).min(b[0] + b[2]), (a[1] + a[3]).min(b[1] + b[3])]);
+    let both = over(rect_of(&scene, "pr review-field "), rect_of(&scene, "pr reply-0 "));
+    assert!(both[0] < both[2] && both[1] < both[3], "the reply's field is not behind the card: {scene}");
+    for kind in ["down", "up"] {
+        app.ask(&format!("mouse {kind} 0 {} {}", (both[0] + both[2]) / 2, (both[1] + both[3]) / 2));
+    }
+    app.ask("commit Reads well.");
+    see(&mut app, " focus text Reads well.\n");
+    assert!(app.scene().lines().any(|line| line.starts_with("pr review-field ") && line.ends_with(" text Reads well.")), "{}", app.scene());
+    assert!(app.scene().lines().any(|line| line.starts_with("pr reply-0 ") && line.ends_with(" text ")), "{}", app.scene());
+}
+
 /// A review taken goes once, and its card is put away.
 #[test]
 fn a_review_taken_went_once_and_its_card_is_put_away() {

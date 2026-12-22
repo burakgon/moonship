@@ -1100,9 +1100,10 @@ impl PullPage {
                 view.request_frame();
             }
             Event::Mouse(mouse) => {
-                // A field takes its own presses and drags.
+                // A field takes its own presses and drags: none behind the
+                // review's card.
                 for (spot, rect) in scene.hits.iter().filter(|(spot, _)| spot.field()) {
-                    if !(scene.body.contains(mouse.x, mouse.y) || mouse.kind != MouseKind::Down) {
+                    if mouse.kind == MouseKind::Down && scene.at(mouse.x, mouse.y) != Some(*spot) {
                         continue;
                     }
                     let (spot, rect) = (*spot, *rect);
