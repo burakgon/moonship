@@ -22,11 +22,6 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     /** The keys speak to the program: no field is open in their place. */
     val keyBarAvailable get() = undisturbed && host.selectedSession?.field == null
 
-    /** Opens Find in the Terminal whose menu it was chosen in. */
-    var finding: Target?
-        get() = host.selectedSession?.takeIf { it.finding != null }?.let { Target(it) }
-        set(value) { value?.session?.openFind() }
-
     /** Another tab, by the keyboard. From [inField], a field in the keys' place, only with a key that writes nothing there. */
     fun tabShortcut(event: KeyEvent, inField: Boolean = false): Boolean {
         if (!undisturbed || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
