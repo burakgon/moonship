@@ -88,9 +88,19 @@ final class TaskBook {
     var clock: Double { now > 0 ? now + Date.now.timeIntervalSince(toldAt) : Date.now.timeIntervalSince1970 }
 
     /// "2026-12-20": the computer's day today.
-    var today: String {
-        let day = TaskTime.calendar(zone).dateComponents(
-            [.year, .month, .day], from: Date(timeIntervalSince1970: clock))
+    var today: String { day(Date(timeIntervalSince1970: clock)) }
+
+    /// The computer's day on which a time of day comes next: today while it
+    /// is still ahead there, else tomorrow.
+    func day(ofNext time: String) -> String {
+        let (now, parts) = (Date(timeIntervalSince1970: clock), time.split(separator: ":").compactMap { Int($0) })
+        guard parts.count == 2 else { return today }
+        let then = DateComponents(hour: parts[0], minute: parts[1], second: 0)
+        return day(TaskTime.calendar(zone).nextDate(after: now, matching: then, matchingPolicy: .nextTime) ?? now)
+    }
+
+    private func day(_ date: Date) -> String {
+        let day = TaskTime.calendar(zone).dateComponents([.year, .month, .day], from: date)
         return TaskForm.day(year: day.year ?? 2026, month: day.month ?? 1, day: day.day ?? 1)
     }
 

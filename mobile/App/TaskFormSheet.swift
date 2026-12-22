@@ -153,6 +153,28 @@ final class TaskDraft {
         now = kept
     }
 
+    /// How often it runs. A once is for the day its time comes next on the
+    /// computer's clock; a task that was one already has its own.
+    func take(_ kind: TaskForm.Kind, by book: TaskBook?) {
+        var form = form
+        if kind != form.kind, start.kind != .once {
+            form.date = kind == .once ? book?.day(ofNext: form.at) ?? start.date : start.date
+        }
+        form.kind = kind
+        self.form = form
+    }
+
+    /// The time of day it runs at. The day of a once goes with it, where no
+    /// later one was chosen: else it would be left at a time gone by.
+    func take(at time: String, by book: TaskBook?) {
+        var form = form
+        if form.kind == .once, let book, form.date <= book.day(ofNext: form.at) {
+            form.date = book.day(ofNext: time)
+        }
+        form.at = time
+        self.form = form
+    }
+
     /// The project a new form begins in, where the computer told its
     /// projects only after it was begun.
     func begin(in project: String) {
@@ -539,7 +561,7 @@ struct TaskFormSheet: View {
 
     private var when: some View {
         Section {
-            Picker("How Often", selection: Binding(get: { draft.form.kind }, set: { kind($0) })) {
+            Picker("How Often", selection: Binding(get: { draft.form.kind }, set: { draft.take($0, by: book) })) {
                 ForEach(TaskForm.Kind.allCases, id: \.self) { kind in Text(Self.kindTitle(kind)).tag(kind) }
             }
             .accessibilityIdentifier("task-form-kind")
@@ -590,12 +612,6 @@ struct TaskFormSheet: View {
                 Text(verbatim: apart).foregroundStyle(Ink.secondary)
             }
         }
-    }
-
-    private func kind(_ kind: TaskForm.Kind) {
-        // A once of a new task begins on the computer's day today.
-        if kind == .once, draft.form.kind != .once, draft.editing == nil, let book { draft.form.date = book.today }
-        draft.form.kind = kind
     }
 
     static func kindTitle(_ kind: TaskForm.Kind) -> LocalizedStringKey {
@@ -917,7 +933,7 @@ struct TaskFormSheet: View {
             },
             set: { date in
                 let parts = calendar.dateComponents([.hour, .minute], from: date)
-                draft.form.at = String(format: "%02d:%02d", parts.hour ?? 9, parts.minute ?? 0)
+                draft.take(at: String(format: "%02d:%02d", parts.hour ?? 9, parts.minute ?? 0), by: book)
             })
     }
 

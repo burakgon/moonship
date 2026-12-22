@@ -192,6 +192,54 @@ import Testing
         #expect(!draft.resume { $0.editing == "t2" })
     }
 
+    /// A task that runs once is for the day its time comes next on its
+    /// computer's clock, and goes with the time until a later day is chosen.
+    @Test func aOnceIsForTheDayItsTimeComesNext() async throws {
+        // 31 December 2026, 18:30 UTC: 21:30 there.
+        let there = try told(#"{"version":1,"now":1798741800,"zone":10800,"tasks":[]}"#)
+        let book = TaskBook()
+        await book.read { _ in .success(there) }
+        let draft = TaskDraft(store: store())
+        draft.begin(on: UUID(), form: TaskForm(today: book.today, project: "/w/orbit"))
+        #expect(draft.form.date == "2026-12-31" && draft.form.at == "09:00")
+        draft.take(.once, by: book)
+        #expect(draft.form.line == "once 2027-01-01 09:00")
+        // Still ahead today, and at this very minute no more.
+        draft.take(at: "21:31", by: book)
+        #expect(draft.form.line == "once 2026-12-31 21:31")
+        draft.take(at: "21:30", by: book)
+        #expect(draft.form.line == "once 2027-01-01 21:30")
+        draft.form.date = "2027-01-05"
+        draft.take(at: "22:00", by: book)
+        #expect(draft.form.line == "once 2027-01-05 22:00")
+        // One that was left until its day had gone by.
+        draft.form.date = "2026-12-24"
+        draft.take(at: "22:30", by: book)
+        #expect(draft.form.line == "once 2026-12-31 22:30")
+        // As it began again, nothing in it is asked about.
+        draft.take(at: "09:00", by: book)
+        draft.take(.weekdays, by: book)
+        #expect(!draft.changed)
+    }
+
+    /// A task that runs once already keeps its day, also through another
+    /// choice of how often.
+    @Test func aTaskThatRunsOnceKeepsItsDay() async throws {
+        let once = #""on":true,"shape":{"kind":"once","date":"2027-02-03","at":"18:00"}"#
+        let there = try list(task("t1", "Nightly", once))
+        let book = TaskBook()
+        await book.read { _ in .success(there) }
+        let seen = try #require(book.task("t1"))
+        let draft = TaskDraft(store: store())
+        draft.begin(on: UUID(), form: TaskForm(seen, today: book.today), editing: seen)
+        #expect(draft.form.line == "once 2027-02-03 18:00")
+        draft.take(.daily, by: book)
+        draft.take(.once, by: book)
+        #expect(draft.form.line == "once 2027-02-03 18:00" && !draft.changed)
+        draft.take(at: "19:00", by: book)
+        #expect(draft.form.line == "once 2027-02-03 19:00")
+    }
+
     /// A press while the form is on its way sends nothing more, and what is
     /// written stays until the computer has it.
     @Test func aNewTaskIsMadeOnce() async throws {
