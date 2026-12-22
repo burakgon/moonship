@@ -761,6 +761,7 @@ impl Files {
         }
         if let Some(o) = &self.opening {
             let _ = writeln!(out, "file-opening {} {} {}", visible(&o.path), b.body, o.draft.field.value.len());
+            let _ = writeln!(out, "file-opening-says {}", self.on_its_way(o, b.panel.width, s).lines.join(" "));
         } else if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
             seen.describe(b, &mut out);
         } else if let Some(e) = self.current() {

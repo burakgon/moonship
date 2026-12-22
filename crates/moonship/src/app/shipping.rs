@@ -25,6 +25,7 @@ pub use onward::Stash;
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 use onward::{Branches, Fetched};
 pub use switch::{Switcher, Switched};
+use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -151,10 +152,20 @@ enum Done {
     Ask(Box<Asking>),
     /// Since 0.31: the index changed, and the message being written stays.
     Staged(Option<Box<State>>),
+    /// A commit went, and the push after it did not, or asks first: what
+    /// came of the push, and where the commit left the workspace.
+    Committed(Box<Done>, Option<Box<State>>),
     /// The stash's entries, for its menu.
     Stashes(Vec<onward::Stash>),
     /// More commits of the branch, and whether there are more still.
     Commits(Vec<state::Commit>, bool),
+}
+
+/// Files, or one change of a file, into the index or out of it.
+enum Indexing {
+    /// By the Core's verb; no path is every file.
+    Files(&'static str, Vec<String>),
+    Hunk { path: String, header: String, digest: String },
 }
 
 /// What a discard kept, as long as it can be brought back from here.
@@ -255,6 +266,10 @@ struct Work {
     /// it was written: the commit goes at the next look.
     commit_written: bool,
     commit_go: bool,
+    /// Whether the message an agent writes is an amend's.
+    writes_amend: bool,
+    /// Pressed while a step ran: into the index after it, in their order.
+    stages: VecDeque<Indexing>,
     /// The message opened by itself: its preview is to be read.
     preview_due: bool,
     /// The commit that waits for its message is pushed too.
@@ -325,6 +340,8 @@ impl Work {
             branch_first: None,
             commit_written: false,
             commit_go: false,
+            writes_amend: false,
+            stages: VecDeque::new(),
             preview_due: false,
             commit_push: false,
             allowing: None,
@@ -464,12 +481,24 @@ impl Work {
         // The repository's own programs were allowed, asked for again, or
         // changed: what a step said of them before no longer holds, and the
         // notice over the changes says what does.
+        // What else stopped the step that allowed them stays said.
         let programs = |state: &State| (state.programs.as_ref().map(|programs| programs.hash.clone()), state.programs_allowed);
         if self.state.as_ref().is_some_and(|before| programs(before) != programs(&state)) {
-            (self.trouble, self.refused) = (None, None);
-            if let Some(form) = &mut self.form {
+            let of_them = |reason: &str| programs_refusal(reason) || reason.contains("until you allow it in the Moonship window");
+            if self.trouble.as_ref().is_some_and(|(reason, _)| of_them(reason)) {
+                (self.trouble, self.refused) = (None, None);
+            }
+            if let Some(form) = &mut self.form
+                && form.problem.as_deref().is_some_and(of_them)
+            {
                 (form.problem, form.refused) = (None, None);
             }
+        }
+        // An amend is of the commit that was the last as it was opened: with
+        // another there, neither its words nor its files are that one's.
+        if self.doing().is_none() && self.form.as_ref().is_some_and(|form| form.amend && form.of != here.head) {
+            self.form = None;
+            self.notice.get_or_insert_with(|| ("The last commit is another one now: the amend was closed.".into(), None));
         }
         match &mut self.notice {
             Some((_, place @ None)) => *place = Some(here.place()),
@@ -484,8 +513,11 @@ impl Work {
         if !self.leaves && state.next == Some(Step::Delete) {
             state.next = None;
         }
-        // Nothing to commit any more: the form has nothing to offer.
-        if state.files.is_empty() && self.doing().is_none() && !self.form.as_ref().is_some_and(|form| form.amend) {
+        // Nothing to commit any more: the form has nothing to offer. Nor
+        // where Git waits in the middle of something: its files are settled
+        // first, and what was written is there again after.
+        let amends = self.form.as_ref().is_some_and(|form| form.amend);
+        if (state.files.is_empty() && !amends || state.paused.is_some()) && self.doing().is_none() {
             self.put_away();
         }
         // The message is always open where there is something to commit
@@ -499,12 +531,14 @@ impl Work {
         self.state = Some(state);
     }
 
-    /// Puts the form away. What was written stays for the next time.
+    /// Puts the form away. What was written stays for the next time, as
+    /// does what was put by for an amend.
     fn put_away(&mut self) {
         if let Some(form) = self.form.take() {
-            self.draft = form.draft();
-            // A step of another kind on its way is not the form's to end.
-            if matches!(self.doing(), None | Some(Doing::Commit | Doing::Amend | Doing::Push)) {
+            self.draft = form.draft().or_else(|| self.draft.take());
+            // Its preview is wanted no more; a step on its way is not the
+            // form's to end.
+            if self.doing().is_none() {
                 self.job = None;
             }
         }
@@ -799,18 +833,19 @@ impl Work {
                 Some(state) => self.take(Look::Here, Ok(Answer { state: *state, older: false })),
                 None => self.clock.again(Look::Here),
             },
+            Done::Committed(push, state) => self.committed(*push, state, what),
             Done::Stashes(list) => self.stashes = Some(list),
             Done::Commits(list, more) => {
                 self.paged.extend(list);
                 self.paged_more = Some(more);
             }
             Done::Failed(reason) => {
-                self.plan = None;
+                self.stopped(what);
                 self.fail(reason);
                 self.clock.again(Look::Here);
             }
             Done::Refused(reason, said) => {
-                self.plan = None;
+                self.stopped(what);
                 self.refuse(reason, said);
                 self.clock.again(Look::Here);
             }
@@ -818,9 +853,46 @@ impl Work {
         true
     }
 
-    /// A step went through: the form goes, and what it left is shown.
+    /// A step did not go: nothing that was to follow it does.
+    fn stopped(&mut self, what: Option<Doing>) {
+        self.plan = None;
+        if matches!(what, Some(Doing::Commit | Doing::Amend | Doing::Push)) {
+            self.open_after = false;
+        }
+    }
+
+    /// A commit went, and the push after it did not, or asks first: the
+    /// message goes with its commit, and only the push is left to do.
+    fn committed(&mut self, push: Done, state: Option<Box<State>>, what: Option<Doing>) {
+        let (opens, told) = (std::mem::take(&mut self.open_after), state.is_some());
+        self.made(state, None, what);
+        match push {
+            // Its pull request opens once the push has gone.
+            Done::Plan(plan) => (self.plan, self.open_after) = (Some(plan), opens),
+            Done::Failed(reason) | Done::Refused(reason, _) => {
+                let words = format!("Committed. The push did not go: {reason}");
+                // Where the commit left the branch was not told: said until
+                // it moves from where it is found.
+                if told { self.fail(words) } else { self.notice = Some((words, None)) }
+            }
+            _ => {}
+        }
+    }
+
+    /// A step went through, and what it left is shown. What was written goes
+    /// with its commit and with no other step; what was put by for an amend
+    /// is there again after it, and an amend stays open while its commit is
+    /// the last (`settle` looks).
     fn made(&mut self, state: Option<Box<State>>, words: Option<String>, what: Option<Doing>) {
-        (self.form, self.draft, self.plan, self.trouble, self.refused) = (None, None, None, None, None);
+        let goes = matches!(what, Some(Doing::Commit | Doing::Amend));
+        match &mut self.form {
+            Some(form) if form.amend && !goes => (form.problem, form.refused) = (None, None),
+            _ => {
+                let written = self.form.take().filter(|_| !goes).and_then(Form::draft);
+                self.draft = written.or_else(|| self.draft.take());
+            }
+        }
+        (self.plan, self.trouble, self.refused) = (None, None, None);
         self.scroll = 0.;
         self.notice = words.map(|words| (words, None));
         match state {
@@ -836,8 +908,37 @@ impl Work {
         if matches!(what, Some(Doing::Commit | Doing::Amend | Doing::Switch | Doing::Revert | Doing::Checkout | Doing::Pull | Doing::Update | Doing::Pick)) {
             (self.paged, self.paged_more) = (Vec::new(), None);
         }
-        if what == Some(Doing::Commit) && std::mem::take(&mut self.open_after) {
+        // Asked for with the commit, whose push may have asked first.
+        if matches!(what, Some(Doing::Commit | Doing::Push)) && std::mem::take(&mut self.open_after) {
             self.opening = true;
+        }
+    }
+
+    /// Files, or a change of one, into the index or out of it: now, or
+    /// after the step on its way where that leaves the files where they
+    /// are, so that ticks pressed one after the other all count.
+    fn index(&mut self, view: View, what: Indexing) {
+        if self.offline() {
+            return;
+        }
+        match self.doing() {
+            None => {}
+            Some(Doing::Stage | Doing::Commit | Doing::Amend | Doing::Push) => return self.stages.push_back(what),
+            Some(_) => return,
+        }
+        (self.trouble, self.refused, self.notice) = (None, None, None);
+        self.run(view, Some(Doing::Stage), move |connection, id| match what {
+            Indexing::Files(verb, paths) => onward::stage(connection, id, verb, &paths),
+            Indexing::Hunk { path, header, digest } => onward::stage_hunk(connection, id, &path, &header, &digest),
+        });
+    }
+
+    /// The next of those that waited for a step.
+    fn index_next(&mut self, view: View) {
+        if self.doing().is_none()
+            && let Some(what) = self.stages.pop_front()
+        {
+            self.index(view, what);
         }
     }
 
@@ -940,8 +1041,9 @@ fn commit(connection: &Connection, id: &str, key: Option<String>, place: &(Strin
             return made(connection, id);
         }
         match push(connection, id, None) {
-            Done::Failed(reason) => Done::Failed(format!("Committed. The push did not go: {reason}")),
-            done => done,
+            done @ Done::Made(_) => done,
+            // The commit went all the same.
+            done => Done::Committed(Box::new(done), ask(connection, id, Look::Here).ok().map(Box::new)),
         }
     };
     let refused = match key.as_deref().map(confirm) {
@@ -1149,6 +1251,7 @@ impl Shipping {
         let mut changed = false;
         for (at, work) in self.works.iter_mut().enumerate() {
             changed |= work.poll(now) && at == 0;
+            work.index_next(view);
         }
         // The branches came: the list to switch to opens with them.
         // Branches read for a cherry-pick: a menu of them, not the switch.
@@ -1286,8 +1389,7 @@ impl Shipping {
                 let key = switcher.key().to_owned();
                 let asking = Asking { connection: switcher.connection, id: switcher.id, what, title: String::new(), lines: Vec::new(), block: Vec::new(), accept: String::new(), check: None, key };
                 if changed == 0 {
-                    self.answered(view, asking, false);
-                    return Some(Outcome::Stay);
+                    return Some(self.answered(view, asking, false));
                 }
                 let files = state::files(changed);
                 let (verb, them, go) = if changed == 1 { ("is", "it", "It goes") } else { ("are", "them", "They go") };
@@ -1406,19 +1508,24 @@ impl Shipping {
     /// not: the words take the field as the person's own, to correct.
     pub fn written(&mut self, connection: &Connection, id: &str, written: Result<String, String>) {
         let Some(work) = self.works.iter_mut().find(|work| work.connection.same(connection) && work.id == id) else { return };
-        let Some(form) = work.form.as_mut() else { return };
+        let (goes, amend) = (std::mem::take(&mut work.commit_written), work.writes_amend);
+        let Some(form) = work.form.as_mut().filter(|form| form.amend == amend) else {
+            // Put away meanwhile, or an amend is written in its place: it is
+            // there again with the message's field.
+            if let (Ok(message), None, false) = (written, &work.draft, amend) {
+                work.draft = Some(Editor::commit(message));
+            }
+            return;
+        };
         match written {
             Ok(message) => {
-                form.text = Editor::commit(message);
-                form.edited();
                 // A commit pressed with the message left empty goes now:
                 // `tend` takes it, with the window at hand.
-                work.commit_go = std::mem::take(&mut work.commit_written);
+                work.commit_go = goes && !message.trim().is_empty();
+                form.text = Editor::commit(message);
+                form.edited();
             }
-            Err(reason) => {
-                form.problem = Some(reason);
-                work.commit_written = false;
-            }
+            Err(reason) => form.problem = Some(reason),
         }
     }
 
@@ -1564,7 +1671,7 @@ impl Shipping {
                 if draft.is_some() {
                     work.draft = draft;
                 }
-                (work.form, work.plan) = (Some(Form::amending()), None);
+                (work.form, work.plan) = (Some(Form::amending(state.head.clone())), None);
                 work.scroll = 0.;
                 work.preview(view, true);
                 self.keys = true;
@@ -1826,7 +1933,7 @@ impl Shipping {
     /// changes part gives the Core's step; until it is joined, the panel
     /// says so.
     pub fn stage(&mut self, view: View, staging: super::changes::Staging) -> Outcome {
-        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let Some(work) = self.work_mut().filter(|work| work.id == staging.workspace) else { return Outcome::Stay };
         let path = staging.path;
         match staging.patch {
             // The whole file, as the panel stages it: both names of one
@@ -1834,8 +1941,7 @@ impl Shipping {
             None => {
                 let row = work.state.as_ref().and_then(|state| state.files.iter().find(|row| row.path == path));
                 let paths = row.map_or_else(|| vec![path], |row| row.paths().map(str::to_owned).collect());
-                let verb = if staging.out { "unstage" } else { "stage" };
-                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, verb, &paths));
+                work.index(view, Indexing::Files(if staging.out { "unstage" } else { "stage" }, paths));
             }
             // One change: from its `@@` line to its end, as the diff showed it.
             Some(patch) => {
@@ -1844,7 +1950,7 @@ impl Shipping {
                 let hunk = patch[at..].to_owned();
                 let header = hunk.lines().next().unwrap_or_default().to_owned();
                 let digest = crate::review::ship::staging::digest(&hunk);
-                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage_hunk(connection, id, &path, &header, &digest));
+                work.index(view, Indexing::Hunk { path, header, digest });
             }
         }
         Outcome::Stay
@@ -1908,10 +2014,10 @@ impl Shipping {
 
     /// The person said yes: the step is taken, if the workspace it was asked
     /// for is still the one in front. `checked` is the box of the question.
-    pub fn answered(&mut self, view: View, asking: Asking, checked: bool) {
-        let Some(work) = self.work_mut().filter(|work| work.connection.same(&asking.connection) && work.id == asking.id) else { return };
+    pub fn answered(&mut self, view: View, asking: Asking, checked: bool) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| work.connection.same(&asking.connection) && work.id == asking.id) else { return Outcome::Stay };
         if work.offline() || work.doing().is_some() {
-            return;
+            return Outcome::Stay;
         }
         let key = asking.key;
         match asking.what {
@@ -1926,7 +2032,8 @@ impl Shipping {
             Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path])),
             Asked::AllowCommit { hash, push, open } => {
                 work.allowing = Some(hash);
-                let _ = self.commit(view, push, open);
+                // With no message, the agent writes it first.
+                return self.commit(view, push, open);
             }
             Asked::Allow { hash } => {
                 (work.notice, work.trouble, work.scroll) = (None, None, 0.);
@@ -1944,6 +2051,7 @@ impl Shipping {
             }
             Asked::Init => work.run(view, Some(Doing::Init), move |connection, id| onward::step(connection, id, &["init", id])),
         }
+        Outcome::Stay
     }
 
     /// Whether the agent is to be asked to fix what a hook refused: the
@@ -2022,6 +2130,17 @@ impl Shipping {
 
     /// A choice of one of the panel's menus.
     pub fn pick(&mut self, view: View, pick: Pick) -> Outcome {
+        let pick = match (self.work_mut(), pick) {
+            (Some(work), Pick::Stage(paths)) => {
+                work.index(view, Indexing::Files("stage", paths));
+                return Outcome::Stay;
+            }
+            (Some(work), Pick::Unstage(paths)) => {
+                work.index(view, Indexing::Files("unstage", paths));
+                return Outcome::Stay;
+            }
+            (_, pick) => pick,
+        };
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         (work.trouble, work.refused, work.notice) = (None, None, None);
         let asking = |what: Asked, title: String, lines: Vec<(bool, String)>, accept: &str| Asking {
@@ -2062,14 +2181,7 @@ impl Shipping {
             )),
             Pick::Show { key, subject } => Outcome::Show(Shown::Commit(key), subject),
             Pick::Explain { hash, subject } => Outcome::Hand(format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject)),
-            Pick::Stage(paths) => {
-                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, "stage", &paths));
-                Outcome::Stay
-            }
-            Pick::Unstage(paths) => {
-                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, "unstage", &paths));
-                Outcome::Stay
-            }
+            Pick::Stage(_) | Pick::Unstage(_) => Outcome::Stay,
             Pick::Stash => {
                 let state = work.state.as_ref();
                 let written = work.form.as_ref().map(|form| form.text.field.value.lines().next().unwrap_or_default().trim().to_owned()).filter(|line| !line.is_empty());
@@ -2123,6 +2235,7 @@ impl Shipping {
                 return Outcome::Stay;
             }
             (work.commit_written, work.commit_push, work.open_after) = (true, push_too, open_after);
+            work.writes_amend = false;
             return Outcome::Write;
         }
         let files = if amend { form.named(&state.files) } else { Vec::new() };
@@ -2148,11 +2261,14 @@ impl Shipping {
         Outcome::Stay
     }
 
+    /// Puts an amend away, or a push that asks first: the message for the
+    /// next commit is there again at once.
     fn put_away(&mut self) {
         self.keys = false;
-        if let Some(work) = self.work_mut() {
-            work.plan = None;
+        if let Some(work) = self.work_mut().filter(|work| work.doing().is_none()) {
+            (work.plan, work.open_after) = (None, false);
             work.put_away();
+            work.settle();
         }
     }
 
@@ -2229,7 +2345,13 @@ impl Shipping {
             Action::Init => return self.take(view, Step::Init),
             Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Action::Message => {}
-            Action::Write => return Outcome::Write,
+            Action::Write => {
+                // To read first: a commit that waited for a message earlier
+                // does not go with this one.
+                work.commit_written = false;
+                work.writes_amend = work.form.as_ref().is_some_and(|form| form.amend);
+                return Outcome::Write;
+            }
             Action::Cancel => self.put_away(),
             Action::Commit => return self.commit(view, false, false),
             Action::Push => {
@@ -2341,7 +2463,8 @@ impl Shipping {
                 let field = self.scene(look, theme).place(Action::Message);
                 // While the commit is made its words are no more to change.
                 if let Some(field) = field {
-                    self.write(view, event, field, look.scale);
+                    view.request_frame();
+                    return Some(self.write(view, event, field, look.scale));
                 }
             }
             _ => return None,
@@ -2350,23 +2473,28 @@ impl Shipping {
         Some(Outcome::Stay)
     }
 
-    fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) {
-        let amend = self.work().and_then(|work| work.form.as_ref()).is_some_and(|form| form.amend);
-        let Some(form) = self.work_mut().and_then(|work| work.form.as_mut()) else { return };
+    fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) -> Outcome {
+        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let files = work.state.as_ref().map(|state| state.files.as_slice()).unwrap_or_default();
+        let Some(form) = work.form.as_mut() else { return Outcome::Stay };
+        let (amend, ready) = (form.amend, form.ready(files));
         let before = form.text.field.value.clone();
         let fits = match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => match Self::meant(key) {
                 // Esc leaves the field: the message stays, always open;
                 // an amend is put away.
-                Some(Action::Cancel) if amend => return self.put_away(),
+                Some(Action::Cancel) if amend => {
+                    self.put_away();
+                    return Outcome::Stay;
+                }
                 Some(Action::Cancel) => {
                     self.keys = false;
-                    return;
+                    return Outcome::Stay;
                 }
-                Some(_) => {
-                    let _ = self.commit(view, false, false);
-                    return;
-                }
+                // As the button with these keys on it.
+                Some(_) if amend => return self.commit(view, false, false),
+                Some(_) if ready => return self.take(view, Step::Commit),
+                Some(_) => return Outcome::Stay,
                 None if !key.composing && matches!(key.code, 0x24 | 0x4c) => form.text.insert("\n"),
                 None if !key.composing && key.code == 0x30 => true,
                 None => form.text.key(view, key, field, scale),
@@ -2391,6 +2519,7 @@ impl Shipping {
         if !fits {
             form.problem = Some("A commit message holds up to 24 KB.".into());
         }
+        Outcome::Stay
     }
 
     fn meant(key: &Key) -> Option<Action> {

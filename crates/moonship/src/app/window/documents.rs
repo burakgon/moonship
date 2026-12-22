@@ -3,7 +3,7 @@
 //! must never revive that draft or accept its Save.
 use super::*;
 use crate::app::changes::Origin;
-use crate::app::files::{Files, Outcome};
+use crate::app::files::{Files, Outcome, Within};
 use crate::app::menus::Reach;
 use crate::app::projects::Projects;
 use crate::app::sidebar::documents::{Action, Document};
@@ -379,7 +379,7 @@ impl Viewer {
         }
     }
 
-    pub(super) fn return_to_file(&mut self, view: View, id: u32, path: &str, line: usize) -> bool {
+    pub(super) fn return_to_file(&mut self, view: View, id: u32, path: &str, line: usize, within: Option<&Within>) -> bool {
         let Some(folder) = self.bar.as_ref().and_then(|b| b.works_in(id)) else {
             return false;
         };
@@ -387,7 +387,7 @@ impl Viewer {
             .editors
             .parked
             .iter()
-            .find(|f| f.connection.same(&self.connection) && f.folder == folder && f.path() == Some(path))
+            .find(|f| f.connection.same(&self.connection) && f.folder == folder && f.path() == Some(path) && f.is_within(within))
             .map(|f| f.tab)
         else {
             return false;

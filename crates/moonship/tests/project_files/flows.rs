@@ -519,6 +519,37 @@ fn a_folder_of_the_tree_that_cannot_be_read_closes_again_and_says_so() {
     assert!(scene.contains("\nexplorer-folder build/deep ") && !scene.contains("\nfiles tree-told "), "{scene}");
 }
 
+/// Undo, offered after a file went to the Trash, is not taken away by what
+/// else there is to say: here of a folder that could not be read.
+#[test]
+fn the_trees_undo_stays_though_a_folder_cannot_be_read_meanwhile() {
+    let host = Client::new();
+    let (id, _) = fixture(&host);
+    let root = host.0.join("Orbit");
+    let build = root.join("build");
+    fs::create_dir_all(&build).unwrap();
+    fs::write(build.join("out.txt"), "made\n").unwrap();
+    fs::write(root.join(".gitignore"), "trash\nbuild/\n").unwrap();
+    fs::set_permissions(&build, fs::Permissions::from_mode(0o000)).unwrap();
+    let closed = fs::read_dir(&build).is_err();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains(&format!("pane {id} ")));
+    app.show_files("folder build");
+    app.menu_of("explorer-file README.md");
+    app.choose("Move to Trash");
+    see(&mut app, "\nfiles tree-undo ");
+    until(|| !root.join("README.md").exists());
+    if closed {
+        app.click("explorer-folder build");
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        assert!(!app.scene().contains(" could not be read"), "{}", app.scene());
+    }
+    app.click("files tree-undo");
+    until(|| root.join("README.md").exists());
+    fs::set_permissions(&build, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn a_file_that_does_not_open_says_why_by_name_and_holds_nothing_else_up() {
     let host = Client::new();
@@ -765,7 +796,13 @@ fn an_expanded_tree_follows_tabs_and_restores_each_project_without_reusing_an_ol
     app.ask("commit Keep this text");
     host.ok(&["close", "2"]);
     until(|| app.scene().contains("pane 1 "));
+    // Another file opens through the Terminal in front now; the one whose
+    // Terminal closed waits in its tab, with what was typed in it.
     app.click("explorer-file README.md");
+    ready(&mut app, "file-tab README.md ");
+    assert!(app.scene().contains("files 1 "), "{}", app.scene());
+    app.click("file-tab Sources/Navigation.swift");
+    until(|| app.scene().contains("files 2 "));
     app.ask("select-all");
     assert!(app.ask("copy").contains("Keep this text"));
     assert!(fs::read_to_string(doc).unwrap().starts_with("import Foundation"));

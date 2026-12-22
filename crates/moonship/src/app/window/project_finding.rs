@@ -14,12 +14,17 @@ impl Viewer {
     }
 
     /// The computer in front may have told its projects just now: what was
-    /// asked of one before that is looked for.
+    /// asked of one before that is looked for. And where another project
+    /// came in front, the tab is of that one, as Changes and Files beside it
+    /// are: nothing is replaced, or opened, in one that is out of sight.
     pub(super) fn project_find_follows(&mut self, view: View) {
-        if let (Some(find), Some(bar)) = (&mut self.project_find, &self.bar)
-            && find.follow(view, &bar.projects, &self.connection)
-        {
-            view.request_frame();
+        let place = self.find_area().is_some().then(|| self.project_in_front()).flatten();
+        if let (Some(find), Some(bar)) = (&mut self.project_find, &self.bar) {
+            let told = find.follow(view, &bar.projects, &self.connection);
+            let moved = place.is_some_and(|place| find.go_to(view, place, &self.connection));
+            if told || moved {
+                view.request_frame();
+            }
         }
     }
 
@@ -95,6 +100,8 @@ impl Viewer {
             return false;
         }
         let Some(area) = self.find_area() else { return false };
+        // A press can come before the wake that follows another project.
+        self.project_find_follows(view);
         let Some(find) = self.project_find.as_mut() else { return false };
         // A press elsewhere takes the keys from it, and goes on; one on the
         // panel's edge is the window's, and leaves them. A drag that began
@@ -148,17 +155,19 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.put_project_find_away(view),
             Outcome::Open(path, line) => {
-                let terminal = find.place.terminal;
+                let (terminal, workspace, root) = (find.place.terminal, find.place.workspace.clone(), find.root());
+                let here = find.is_on(&self.connection);
                 // The file takes the keys; the list stays.
                 find.keys = false;
-                if self.bar.as_ref().is_some_and(|bar| bar.has_terminal(terminal)) {
-                    self.open_file(view, terminal, path, line);
+                if here && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(terminal)) {
+                    self.open_file_of(view, &workspace, terminal, root, path, line);
                 } else {
                     self.opening_failed(view, "The project’s tab was closed. Open it again to open its files.");
                 }
             }
             Outcome::Editor(path, line) => {
-                let root = self.bar.as_ref().and_then(|bar| bar.projects.find(&find.place.workspace)).map(|ws| ws.root.clone());
+                let folder = || self.bar.as_ref().and_then(|bar| bar.projects.find(&find.place.workspace)).map(|ws| ws.folder.clone());
+                let root = find.root().or_else(folder).filter(|_| find.is_on(&self.connection));
                 self.open_found_in_editor(view, root, &path, line);
             }
         }

@@ -200,6 +200,28 @@ pub enum Outcome {
     OpenIn(Option<Rect>),
 }
 
+/// Which project a file is asked for in, where that is not simply the one its
+/// Terminal is in: a Terminal goes where its shell goes, and another project
+/// has files of the same names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Within {
+    /// The one whose files begin at this folder.
+    At(String),
+    /// The one this folder is in.
+    Around(String),
+}
+
+impl Within {
+    /// Whether that is the project whose files begin at `root`.
+    fn is(&self, root: &str) -> bool {
+        let root = std::path::Path::new(root);
+        match self {
+            Self::At(folder) => std::path::Path::new(folder) == root,
+            Self::Around(folder) => std::path::Path::new(folder).starts_with(root),
+        }
+    }
+}
+
 pub struct Files {
     pub tab: u64,
     pub split: Option<u16>,
@@ -215,6 +237,8 @@ pub struct Files {
     /// The editor a file opens in on this computer, and whether there are
     /// others: told by the window as it draws.
     pub open_in: Option<(&'static str, bool)>,
+    /// The project it was asked for in, checked as its list comes.
+    within: Option<Within>,
     call: Call,
     catalog: Option<Arc<Catalog>>,
     pending: Option<Pending>,
@@ -298,8 +322,10 @@ impl Files {
         connection: Connection,
         (path, line): (String, usize),
         tree: Option<Arc<Catalog>>,
+        within: Option<Within>,
     ) -> Self {
         let mut this=Self::empty(id,folder,connection);
+        this.within = within;
         this.opening = Some(Opening::new(view, path, line));
         if let Some(catalog)=tree {
             this.catalog_ready(view,catalog);
@@ -323,6 +349,7 @@ impl Files {
             attached: true,
             saved: false,
             open_in: None,
+            within: None,
             call,
             catalog: None,
             pending: None,
@@ -454,8 +481,11 @@ impl Files {
     }
 
     pub fn shelve(&mut self) {
-        // Keep the editor and its undo history.
-        self.give_up();
+        // Keep the editor and its undo history, and what was typed for a
+        // file still on its way.
+        if self.opening_yields() {
+            self.give_up();
+        }
         self.stop_checking();
         self.terminal_focus=false;
         self.hover = None;
@@ -486,6 +516,25 @@ impl Files {
     /// own opens it.
     pub fn line_now(&self) -> Option<usize> {
         self.current().map(|editor| editor.line_span().0 + 1)
+    }
+    /// Whether its files are those of the project asked for, as far as its
+    /// list has told.
+    pub fn is_within(&self, within: Option<&Within>) -> bool {
+        within.is_none_or(|within| self.catalog.as_ref().is_none_or(|catalog| within.is(&catalog.root)))
+    }
+    /// Another file in its place, by its own list of the project: the tree
+    /// reads one only while it is in sight, and a line found, a link or a
+    /// note leads to a file at any time.
+    pub fn select_own(&mut self, view: View, path: String, line: usize) {
+        if let Some(tree) = self.catalog.clone() {
+            return self.select(view, tree, &path, line);
+        }
+        // The list is still on its way, or did not come: the last file
+        // asked for is the one that opens.
+        if self.opening_yields() && self.dialog == Dialog::None && self.attached {
+            self.opening = Some(Opening::new(view, path, line));
+            self.request(view, Job::Catalog);
+        }
     }
     /// Another file in its place. A refreshed directory can introduce new
     /// paths, but never rebind the active editor to a different project.
@@ -763,8 +812,13 @@ impl Files {
             return;
         }
         self.issue = None;
+        let astray = self.within.as_ref().is_some_and(|within| !within.is(&c.root));
         self.catalog = Some(c);
-        if self.opening.is_some() {
+        if let Some(o) = &mut self.opening {
+            if astray {
+                o.refused = Some(opening::ASTRAY);
+                return;
+            }
             self.read_path(view);
         }
     }

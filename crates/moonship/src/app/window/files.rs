@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::files::{Files, Outcome};
+use crate::app::files::{Files, Outcome, Within};
 use crate::app::menus::Reach;
 
 impl Viewer {
@@ -21,24 +21,47 @@ impl Viewer {
         }
     }
 
+    /// A file of the project Terminal `id` is in.
     pub(super) fn open_file(&mut self, view: View, id: u32, path: String, line: usize) {
+        self.open_within(view, id, path, line, None);
+    }
+
+    /// A file of a workspace, by its path there; `root` is the folder those
+    /// paths begin at, where it was told. It opens through a Terminal that
+    /// stands in the workspace, the one given if that does: its shell can
+    /// have gone to another project since.
+    pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, root: Option<String>, path: String, line: usize) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.find(workspace) else { return self.open_file(view, id, path, line) };
+        let stands = |id: &u32| bar.works_in(*id).is_some_and(|folder| std::path::Path::new(folder).starts_with(&ws.folder));
+        let through = if stands(&id) { id } else { ws.terminals.iter().copied().find(stands).unwrap_or(id) };
+        let within = root.map_or_else(|| Within::Around(ws.folder.clone()), Within::At);
+        self.open_within(view, through, path, line, Some(within));
+    }
+
+    fn open_within(&mut self, view: View, id: u32, path: String, line: usize, within: Option<Within>) {
         self.unveil();
-        if self.return_to_file(view, id, &path, line) {
+        if self.return_to_file(view, id, &path, line, within.as_ref()) {
             return;
         }
         let Some(bar) = &self.bar else { return };
         let folder = bar.works_in(id).unwrap_or_default().to_owned();
         let tree = self.explorer.catalog(&self.connection, bar, id);
         if let Some(f) = &mut self.files {
-            if f.id == id
-                && f.folder == folder
-                && f.connection.same(&self.connection)
-                && let Some(catalog) = tree
-            {
-                f.select(view, catalog, &path, line);
+            if f.id == id && f.folder == folder && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) {
+                match tree {
+                    Some(catalog) => f.select(view, catalog, &path, line),
+                    None => f.select_own(view, path, line),
+                }
                 view.request_frame();
+                return;
             }
-            return;
+            // One of another Terminal or folder waits in its tab, unless it
+            // has something to ask or words for a file still on its way.
+            if f.path().is_some() && !f.can_switch() || f.path().is_none() && f.unsaved() {
+                return;
+            }
+            self.park_editor();
         }
         self.files = Some(Box::new(Files::open(
             view,
@@ -47,6 +70,7 @@ impl Viewer {
             self.connection.clone(),
             (path, line),
             tree,
+            within,
         )));
         self.pressed = None;
         view.request_frame();

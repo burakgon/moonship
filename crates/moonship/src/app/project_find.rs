@@ -49,6 +49,8 @@ const BATCH: usize = 24 << 10;
 /// What a computer found.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
+    /// The folder its paths begin at.
+    pub root: String,
     pub files: Vec<Found>,
     pub lines: usize,
     pub matches: usize,
@@ -115,7 +117,7 @@ impl Answer {
                 Some(Found { path, more: file.num("more").map_or(0, |n| n.max(0.) as usize), lines, digest })
             })
             .collect();
-        Some(Answer { files, lines: count("lines")?, matches: count("matches")?, complete: j.flag("complete"), why: j.str("why").unwrap_or_default().to_owned(), by: j.str("by").unwrap_or_default().to_owned() })
+        Some(Answer { root: j.str("root").unwrap_or_default().to_owned(), files, lines: count("lines")?, matches: count("matches")?, complete: j.flag("complete"), why: j.str("why").unwrap_or_default().to_owned(), by: j.str("by").unwrap_or_default().to_owned() })
     }
 }
 
@@ -202,6 +204,15 @@ pub struct Replaced {
     pub restored: Option<usize>,
 }
 
+/// The project a Replace is of: its files are put back there, whichever is
+/// in front by then.
+#[derive(Clone)]
+struct Of {
+    connection: Connection,
+    workspace: String,
+    title: String,
+}
+
 pub struct ProjectFind {
     pub place: Place,
     connection: Connection,
@@ -222,8 +233,8 @@ pub struct ProjectFind {
     newest: Arc<AtomicU64>,
     /// A Replace or its Undo on its way, and what the last one did; whether
     /// ⌘Z undoes it (nothing typed since).
-    replacing: Option<mpsc::Receiver<Result<Replaced, String>>>,
-    replaced: Option<Replaced>,
+    replacing: Option<(mpsc::Receiver<Result<Replaced, String>>, Of)>,
+    replaced: Option<(Replaced, Of)>,
     undoes: bool,
     folded: HashSet<usize>,
     /// What a pattern's groups make of each match, made off the window's
@@ -276,8 +287,8 @@ impl ProjectFind {
     /// Opened again: the words it had, chosen, to type over or go on with;
     /// in another project, the same words asked there.
     pub fn reopen(&mut self, view: View, place: Place, connection: Connection, chosen: Option<String>) {
-        let moved = place != self.place || !connection.same(&self.connection);
-        (self.place, self.connection, self.keys, self.focus) = (place, connection, true, Focus::Words);
+        let moved = self.moved(place, connection);
+        (self.keys, self.focus) = (true, Focus::Words);
         if let Some(words) = chosen.filter(|words| !words.trim().is_empty() && !words.contains('\n')) {
             self.words = TextField::new(words, true);
             self.ask(view);
@@ -287,6 +298,53 @@ impl ProjectFind {
         if moved {
             self.ask(view);
         }
+    }
+
+    /// Goes along with the project in front, as Changes and Files beside it
+    /// do: the same words are asked there. Whether it changed.
+    pub fn go_to(&mut self, view: View, place: Place, connection: &Connection) -> bool {
+        let moved = self.moved(place, connection.clone());
+        if moved {
+            self.ask(view);
+        }
+        moved
+    }
+
+    /// Takes the project in front, and lets go of what was found in another.
+    /// Whether it is another.
+    fn moved(&mut self, place: Place, connection: Connection) -> bool {
+        let moved = place.workspace != self.place.workspace || !connection.same(&self.connection);
+        (self.place, self.connection) = (place, connection);
+        if moved {
+            (self.answer, self.answered, self.undoes) = (None, None, false);
+            (self.hover, self.held) = (None, None);
+            self.folded.clear();
+        }
+        moved
+    }
+
+    /// The project in front, for a Replace in it.
+    fn of(&self) -> Of {
+        Of { connection: self.connection.clone(), workspace: self.place.workspace.clone(), title: self.place.title.clone() }
+    }
+
+    fn is_of(&self, of: &Of) -> bool {
+        of.connection.same(&self.connection) && of.workspace == self.place.workspace
+    }
+
+    /// What the last Replace did, where the project it is of is in front.
+    fn did(&self) -> Option<&Replaced> {
+        self.replaced.as_ref().filter(|(_, of)| self.is_of(of)).map(|(done, _)| done)
+    }
+
+    /// Whether it looks on this computer.
+    pub fn is_on(&self, connection: &Connection) -> bool {
+        self.connection.same(connection)
+    }
+
+    /// The folder the paths found begin at.
+    pub fn root(&self) -> Option<String> {
+        self.answer.as_ref().map(|answer| answer.root.clone()).filter(|root| !root.is_empty())
     }
 
     /// Asks what was typed by then as soon as the project is told. Whether
@@ -415,21 +473,26 @@ impl ProjectFind {
     /// changed.
     pub fn wake(&mut self, view: View) -> bool {
         let mut changed = false;
-        if let Some(replacing) = &self.replacing {
+        if let Some((replacing, of)) = &self.replacing {
             match replacing.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.replacing = None,
                 Ok(done) => {
+                    let of = of.clone();
                     self.replacing = None;
+                    let here = self.is_of(&of);
+                    if here {
+                        // What the files hold now.
+                        self.ask(view);
+                    }
                     match done {
                         Ok(done) => {
-                            self.undoes = done.restored.is_none() && !done.tokens.is_empty();
-                            self.replaced = Some(done);
+                            self.undoes = here && done.restored.is_none() && !done.tokens.is_empty();
+                            self.replaced = Some((done, of));
                         }
-                        Err(why) => self.failed = Some(why),
+                        Err(why) if here => self.failed = Some(why),
+                        Err(why) => self.failed = Some(format!("{}: {why}", of.title)),
                     }
-                    // What the files hold now.
-                    self.ask(view);
                     changed = true;
                 }
             }
@@ -493,14 +556,14 @@ impl ProjectFind {
             let _ = tx.send(replace_all(&connection, &head, &files));
             waker.wake();
         });
-        self.replacing = done.is_ok().then_some(rx);
+        self.replacing = done.is_ok().then_some((rx, self.of()));
         self.replaced = None;
         self.failed = None;
     }
 
     /// Puts back the files the last Replace changed.
     fn undo(&mut self, view: View) {
-        let Some(replaced) = self.replaced.as_ref().filter(|r| r.restored.is_none() && !r.tokens.is_empty() && self.replacing.is_none()) else { return };
+        let Some(replaced) = self.did().filter(|r| r.restored.is_none() && !r.tokens.is_empty() && self.replacing.is_none()) else { return };
         let (tokens, workspace) = (replaced.tokens.clone(), self.place.workspace.clone());
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
@@ -523,7 +586,7 @@ impl ProjectFind {
             let _ = tx.send(Ok(back));
             waker.wake();
         });
-        self.replacing = done.is_ok().then_some(rx);
+        self.replacing = done.is_ok().then_some((rx, self.of()));
         self.undoes = false;
     }
 
@@ -688,7 +751,7 @@ impl ProjectFind {
 
     /// How wide that Undo is, while there is one.
     fn undo_wide(&self, scale: f64) -> Option<i32> {
-        self.replaced.as_ref().filter(|r| r.restored.is_none() && !r.tokens.is_empty())?;
+        self.did().filter(|r| r.restored.is_none() && !r.tokens.is_empty())?;
         Some((Style::Heading.wide("Undo") * scale).ceil() as i32 + (12. * scale).round() as i32)
     }
 
@@ -970,7 +1033,7 @@ impl ProjectFind {
         if self.replacing.is_some() {
             return ("Replacing…".into(), false);
         }
-        if let Some(done) = &self.replaced {
+        if let Some(done) = self.did() {
             return (replaced_words(done), false);
         }
         if self.words.value.trim().is_empty() {
@@ -1512,7 +1575,7 @@ mod tests {
         assert_eq!(answer.files[0].lines, [Line { number: 2, text: "let needle = 1;".into(), spots: vec![(4, 10)] }]);
         assert_eq!(answer.files[1].more, 4);
         assert_eq!(answer.files[1].lines[0].spots, [(2, 8)]);
-        assert_eq!((answer.lines, answer.matches, answer.complete), (2, 3, true));
+        assert_eq!((answer.root.as_str(), answer.lines, answer.matches, answer.complete), ("/p", 2, 3, true));
         assert_eq!(Answer::read("{}"), None);
         assert_eq!(Answer::read("not json"), None);
     }
@@ -1565,6 +1628,35 @@ mod tests {
         assert_eq!(find.asks().unwrap()[..3], ["find", "a1", "needle"]);
         assert!(!find.told(&projects, &here), "it is told once");
         assert_eq!(Place::of(&projects, "local-1", 1, "studio").unwrap().title, "Orbit on studio");
+    }
+
+    #[test]
+    fn it_goes_along_with_the_project_in_front_and_a_replace_stays_with_its_own() {
+        let place = |terminal, id: &str| Place { terminal, workspace: id.into(), title: id.into(), untold: false };
+        let here = Connection::default();
+        let mut find = ProjectFind::new(place(1, "orbit"), here.clone());
+        find.words = TextField::new("needle".into(), false);
+        let found = Answer { root: "/Code/orbit".into(), files: vec![Found { path: "a.rs".into(), digest: "d".repeat(64), ..Found::default() }], lines: 1, matches: 1, complete: true, ..Answer::default() };
+        let answered = |find: &mut ProjectFind| (find.answer, find.answered) = (Some(found.clone()), Some(find.question()));
+        answered(&mut find);
+        find.replaced = Some((Replaced { replaced: 1, files: 1, tokens: vec!["t".into()], ..Replaced::default() }, find.of()));
+        find.undoes = true;
+        // Another tab of the same project: nothing is asked again.
+        assert!(!find.moved(place(2, "orbit"), here.clone()));
+        assert!(find.can_replace() && find.place.terminal == 2);
+        assert_eq!((find.status().0.as_str(), find.undo_wide(2.).is_some()), ("Replaced 1 match in 1 file.", true));
+        // Another project: what was found in the first is gone at once, so
+        // that nothing is replaced or opened there, and its Undo with it.
+        assert!(find.moved(place(3, "atlas"), here.clone()));
+        assert!(!find.can_replace() && !find.undoes && find.root().is_none());
+        assert_eq!((find.status().0.as_str(), find.undo_wide(2.)), ("Searching…", None));
+        assert_eq!(find.asks().unwrap()[..3], ["find", "atlas", "needle"]);
+        // Back in the first, what was replaced there can be undone.
+        assert!(find.moved(place(1, "orbit"), here.clone()));
+        assert!(find.undo_wide(2.).is_some());
+        // The same workspace id on another computer is another project.
+        assert!(find.moved(place(1, "orbit"), Connection::default()));
+        assert!(find.undo_wide(2.).is_none());
     }
 
     #[test]
@@ -1658,7 +1750,7 @@ mod tests {
         assert_eq!(short, 36);
         assert!(long > short && f64::from(long) >= Style::Code.wide("90001") * 2., "{long}");
         // What a Replace left out needs more rows, each beside its Undo.
-        find.replaced = Some(Replaced { replaced: 2, files: 1, tokens: vec!["t".into()], left: vec![("a".into(), "changed on disk since".into())], ..Replaced::default() });
+        find.replaced = Some((Replaced { replaced: 2, files: 1, tokens: vec!["t".into()], left: vec![("a".into(), "changed on disk since".into())], ..Replaced::default() }, find.of()));
         let form = find.form(area(240), 2.);
         let undo = find.undo_wide(2.).unwrap();
         assert!(form.said.len() > 1 && form.list.y == form.status.y + form.status.height);

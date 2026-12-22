@@ -672,7 +672,7 @@ fn with_nothing_staged_commit_is_dim_and_says_nothing_more() {
 fn while_the_last_commit_is_amended_the_button_says_so_and_takes_it() {
     // Pushed and clean: no step of its own; Amend from the menu.
     let mut work = work(state(&[("next", "\"none\"")]), None);
-    work.form = Some(Form::amending());
+    work.form = Some(Form::amending("0123456789".into()));
     let (scene, _) = shown(work, 316, &OLED);
     assert_eq!(seam(&scene.words, "ship next"), Some("Amend Last Commit"), "{}", scene.words);
     assert!(scene.place(Action::Next).is_some(), "{}", scene.words);
@@ -779,4 +779,187 @@ fn commit_waits_for_a_frame_of_the_new_workspace() {
     assert!(!shipping.shown_front());
     shipping.draw(&look, &LIGHT, &mut Vec::new());
     assert!(shipping.shown_front());
+}
+
+/// A step that ended so: what its answer changed is taken in.
+fn ended(work: &mut Work, what: Doing, done: Done) {
+    let (tx, answer) = mpsc::channel();
+    work.job = Some(Job { what: Some(what), answer });
+    assert!(tx.send(done).is_ok());
+    assert!(work.poll(Instant::now()));
+}
+
+fn typed(work: &mut Work, words: &str) {
+    let form = work.form.as_mut().expect("the message's field");
+    form.text.insert(words);
+    form.edited();
+}
+
+fn read(work: &mut Work, state: State) {
+    work.take(Look::Here, Ok(Answer { state, older: false }));
+}
+
+/// What the message's field holds, or what is put by for it.
+fn message(work: &Work) -> Option<(bool, String)> {
+    let open = work.form.as_ref().map(|form| (true, form.text.field.value.clone()));
+    open.or_else(|| work.draft.as_ref().map(|draft| (false, draft.field.value.clone())))
+}
+
+fn changes(what: &[(&str, bool)], more: &[(&str, &str)]) -> State {
+    let files = files_of(&what.iter().map(|(path, staged)| file(path, 'M', *staged, !staged)).collect::<Vec<_>>());
+    let mut fields = vec![("next", "\"commit\""), ("changes", files.as_str())];
+    fields.extend_from_slice(more);
+    state(&fields)
+}
+
+fn said(work: Work) -> Option<String> {
+    let (scene, _) = shown(work, 316, &OLED);
+    seam(&scene.words, "ship reason").map(str::to_owned)
+}
+
+#[test]
+fn what_a_hook_said_after_allow_and_commit_stays_when_the_hooks_are_read_as_allowed() {
+    let mut work = work(changes(&[("a", true)], &[("programs", &programs_of(false))]), None);
+    typed(&mut work, "Retry uploads");
+    // Allowed and committed in one step: a hook refused.
+    ended(&mut work, Doing::Commit, Done::Refused(crate::review::ship::REFUSED.into(), "eslint: 1 error in a\n".into()));
+    assert!(work.clock.wants(Look::Here, Instant::now()), "it is read again at once");
+    let allowed = programs_of(false).replace(r#""allowed":false"#, r#""allowed":true"#);
+    read(&mut work, changes(&[("a", true)], &[("programs", &allowed)]));
+    let form = work.form.as_ref().unwrap();
+    assert!(form.refused.is_some() && form.text.field.value == "Retry uploads");
+    assert_eq!(form.problem.as_deref(), Some("A hook stopped the commit: eslint: 1 error in a"));
+    // With no field open it stands under the button, and stays there too.
+    let mut clean = super::tests::work(state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &programs_of(false))]), None);
+    clean.fail("The remote has newer commits. Pull first.".into());
+    read(&mut clean, state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &allowed)]));
+    assert!(clean.trouble.is_some());
+}
+
+#[test]
+fn a_message_goes_with_its_commit_and_with_no_other_step() {
+    for what in [Doing::Discard, Doing::Allow, Doing::Pull, Doing::Update, Doing::Push, Doing::Replace, Doing::Switch, Doing::Stash, Doing::Restore, Doing::Revert, Doing::Pick] {
+        let mut work = work(changes(&[("a", true), ("b", false)], &[]), None);
+        typed(&mut work, "Retry uploads");
+        ended(&mut work, what, Done::Made(Some(Box::new(changes(&[("a", true)], &[])))));
+        assert_eq!(message(&work), Some((true, "Retry uploads".into())), "{what:?}");
+        // Nothing left to commit: it waits for the next change.
+        ended(&mut work, what, Done::Made(Some(Box::new(changes(&[], &[])))));
+        assert_eq!(message(&work), Some((false, "Retry uploads".into())), "{what:?}");
+        read(&mut work, changes(&[("c", false)], &[]));
+        assert_eq!(message(&work), Some((true, "Retry uploads".into())), "{what:?}");
+    }
+    let mut work = work(changes(&[("a", true), ("b", false)], &[]), None);
+    typed(&mut work, "Retry uploads");
+    ended(&mut work, Doing::Commit, Done::Made(Some(Box::new(changes(&[("b", false)], &[])))));
+    assert_eq!(message(&work), Some((true, String::new())));
+}
+
+#[test]
+fn a_push_that_did_not_go_after_its_commit_is_said_and_the_message_does_not_come_back() {
+    let after = |left: bool| if left { changes(&[("b", false)], &[("ahead", "1")]) } else { state(&[("next", "\"push\""), ("ahead", "1")]) };
+    for left in [true, false] {
+        let begun = || {
+            let mut work = work(if left { changes(&[("a", true), ("b", false)], &[]) } else { changes(&[("a", true)], &[]) }, None);
+            typed(&mut work, "Retry uploads");
+            work.open_after = true;
+            work
+        };
+        let empty = left.then(|| (true, String::new()));
+        let mut refused = begun();
+        ended(&mut refused, Doing::Commit, Done::Committed(Box::new(Done::Failed("The remote has newer commits.".into())), Some(Box::new(after(left)))));
+        read(&mut refused, after(left));
+        assert_eq!(message(&refused), empty, "files left {left}");
+        assert!(!refused.opening && !refused.open_after, "no pull request of a branch that is not there");
+        assert_eq!(said(refused).as_deref(), Some("Committed. The push did not go: The remote has newer commits."), "files left {left}");
+        // Its hooks are asked for first: the message is gone by then, and
+        // the pull request's form follows the push.
+        let mut asks = begun();
+        let plan = Plan::parse(&format!(r#"{{"version":1,"key":"{KEY}","remote":"origin","target":"main","commits":1,"hooks":true}}"#)).expect("a plan");
+        ended(&mut asks, Doing::Commit, Done::Committed(Box::new(Done::Plan(plan)), Some(Box::new(after(left)))));
+        assert!(asks.plan.is_some() && !asks.opening);
+        read(&mut asks, after(left));
+        assert_eq!(message(&asks), empty, "files left {left}");
+        ended(&mut asks, Doing::Push, Done::Made(Some(Box::new(after(left)))));
+        assert!(asks.opening && asks.plan.is_none());
+        assert_eq!(message(&asks), empty, "files left {left}");
+    }
+}
+
+#[test]
+fn an_amend_is_of_the_commit_it_was_opened_on_and_gives_the_message_back() {
+    let begun = || {
+        let mut work = work(changes(&[("a", true)], &[]), None);
+        typed(&mut work, "Retry uploads");
+        work.draft = work.form.take().and_then(Form::draft);
+        work.form = Some(Form::amending("0123456789".into()));
+        work.form.as_mut().unwrap().text.insert("Skip idle frames");
+        work
+    };
+    let amends = |work: &Work| work.form.as_ref().is_some_and(|form| form.amend);
+    // Another step leaves it as it is.
+    let mut open = begun();
+    ended(&mut open, Doing::Discard, Done::Made(Some(Box::new(changes(&[("a", true)], &[])))));
+    assert!(amends(&open));
+    assert_eq!(message(&open), Some((true, "Skip idle frames".into())));
+    // An agent committed meanwhile: its commit never gets these words.
+    read(&mut open, changes(&[("a", true)], &[("head", "\"9876543210\"")]));
+    assert!(!amends(&open));
+    assert_eq!(message(&open), Some((true, "Retry uploads".into())));
+    assert_eq!(open.notice.as_ref().map(|(words, _)| words.as_str()), Some("The last commit is another one now: the amend was closed."));
+    // Made or put away, the message that waited is there again.
+    let mut made = begun();
+    ended(&mut made, Doing::Amend, Done::Made(Some(Box::new(changes(&[("a", true)], &[("head", "\"9876543210\"")])))));
+    assert_eq!(message(&made), Some((true, "Retry uploads".into())));
+    let mut shipping = Shipping { works: vec![begun()], front: true, ..Shipping::default() };
+    shipping.put_away();
+    assert_eq!(message(&shipping.works[0]), Some((true, "Retry uploads".into())));
+}
+
+#[test]
+fn a_merge_begun_while_the_message_is_open_is_settled_in_the_panel() {
+    let mut open = work(changes(&[("a", false)], &[("branch", "\"ms/retry-backoff\"")]), None);
+    typed(&mut open, "Retry uploads");
+    read(&mut open, paused(false));
+    assert_eq!(message(&open), Some((false, "Retry uploads".into())), "it waits until the merge is done");
+    let of = |scene: &Scene| scene.words.lines().filter(|line| line.starts_with("ship-take ") || line.starts_with("ship-unsettle ")).count();
+    let (same, _) = shown(work(paused(false), None), 316, &OLED);
+    let (scene, _) = shown(open, 316, &OLED);
+    assert!(of(&scene) > 0 && of(&scene) == of(&same), "{}", scene.words);
+    let mut done = work(changes(&[("a", false)], &[("branch", "\"ms/retry-backoff\"")]), None);
+    read(&mut done, paused(true));
+    done.fail("The commit could not be signed.".into());
+    let (scene, _) = shown(done, 316, &OLED);
+    assert!(scene.words.contains("The commit could not be signed."), "{}", scene.words);
+}
+
+#[test]
+fn a_message_an_agent_wrote_is_committed_unread_only_where_the_commit_waited_for_it() {
+    let begun = |waits: bool| {
+        let mut work = work(changes(&[("a", true)], &[]), None);
+        work.commit_written = waits;
+        Shipping { works: vec![work], front: true, ..Shipping::default() }
+    };
+    let write = |shipping: &mut Shipping, words: Result<&str, &str>| {
+        let connection = shipping.works[0].connection.clone();
+        shipping.written(&connection, ID, words.map(str::to_owned).map_err(str::to_owned));
+    };
+    let mut waits = begun(true);
+    write(&mut waits, Ok("Retry uploads"));
+    assert!(waits.works[0].commit_go && !waits.works[0].commit_written);
+    // It stopped, or wrote nothing: the next message is to be read.
+    for first in [Err("It was stopped."), Ok("  ")] {
+        let mut stopped = begun(true);
+        write(&mut stopped, first);
+        write(&mut stopped, Ok("Retry uploads"));
+        assert!(!stopped.works[0].commit_go, "{first:?}");
+    }
+    // An amend opened while it wrote keeps its own words, and is not made.
+    let mut amend = begun(true);
+    amend.works[0].form = Some(Form::amending("0123456789".into()));
+    write(&mut amend, Ok("Retry uploads"));
+    assert!(!amend.works[0].commit_go);
+    assert_eq!(message(&amend.works[0]), Some((true, String::new())));
+    amend.put_away();
+    assert_eq!(message(&amend.works[0]), Some((true, "Retry uploads".into())));
 }

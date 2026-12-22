@@ -480,3 +480,134 @@ fn search_has_four_tabs_under_its_field_that_its_keys_open_with_the_words_kept()
     see(&mut app, "\nsearch-chip here ");
     assert_eq!(on(&mut app, "here"), at_first);
 }
+
+/// A project under Git with these files.
+fn searched(host: &Client, name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let folder = host.0.join(name);
+    for (path, text) in files {
+        let path = folder.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();
+    shipping::git_in(&folder, &host.0, &["init", "-q"]);
+    shipping::git_in(&folder, &host.0, &["add", "."]);
+    shipping::git_in(&folder, &host.0, &["commit", "-qm", "Start"]);
+    folder
+}
+
+/// The files open in tabs, the one in front marked with a star, and how many
+/// lines that one has with the line its caret is on.
+fn open_files(app: &mut App) -> (Vec<String>, String) {
+    let scene = app.scene();
+    let tabs = scene.lines().filter_map(|line| line.strip_prefix("file-tab ")).map(|line| {
+        let words: Vec<&str> = line.split(' ').collect();
+        format!("{}{}", if words[5] == "true" { "*" } else { "" }, words[0])
+    });
+    let lines = scene.lines().find_map(|line| line.strip_prefix("files-lines ")).map(|line| line.split(' ').skip(1).take(2).collect::<Vec<_>>().join(" of "));
+    (tabs.collect(), lines.unwrap_or_default())
+}
+
+/// Find in Files with these words, in the project in front.
+fn look_for(app: &mut App, words: &str) {
+    app.ask("command 231");
+    see(app, "\nfind-in-files words ");
+    app.ask(&format!("commit {words}"));
+}
+
+/// The name of the project Find in Files is of, and the lines it found.
+fn found(app: &mut App) -> (String, Vec<String>) {
+    let scene = app.scene();
+    let title = scene.lines().find_map(|line| line.strip_prefix("find-in-files panel ")).map(|line| line.splitn(5, ' ').last().unwrap().to_owned());
+    let lines = scene.lines().filter_map(|line| line.strip_prefix("find-in-files-line ")).map(|line| line.split(' ').next().unwrap().to_owned());
+    (title.unwrap_or_default(), lines.collect())
+}
+
+/// Each line found opens its file, one after the other, though the tree of
+/// the files is out of sight: the one opened before stays in its tab.
+#[test]
+fn a_line_found_in_another_file_opens_that_one_too() {
+    let host = Client::new();
+    searched(&host, "Orbit", &[("src/draw.rs", "fn draw() {\n    needle();\n}\n"), ("src/pane.rs", "fn pane() {\n    one();\n    needle();\n}\n")]);
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some());
+    look_for(&mut app, "needle");
+    app.click("find-in-files-line src/draw.rs:2");
+    until(|| open_files(&mut app) == (vec!["*src/draw.rs".into()], "2 of 4".into()));
+    app.click("find-in-files-line src/pane.rs:3");
+    until(|| open_files(&mut app) == (vec!["src/draw.rs".into(), "*src/pane.rs".into()], "3 of 5".into()));
+    // And one that is open is gone back to.
+    app.click("find-in-files-line src/draw.rs:2");
+    until(|| open_files(&mut app) == (vec!["*src/draw.rs".into(), "src/pane.rs".into()], "2 of 4".into()));
+}
+
+/// Find in Files is of the project in front, as Changes and Files beside it
+/// are: with another in front the same words are looked for there, a line
+/// opens that project's file, and Replace All changes that project alone.
+/// The Undo of the first is there again with it.
+#[test]
+fn find_in_files_goes_along_with_the_project_in_front() {
+    let host = Client::new();
+    let orbit = searched(&host, "Orbit", &[("main.rs", "needle\n")]);
+    let atlas = searched(&host, "Atlas", &[("main.rs", "one\nneedle\n")]);
+    terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Atlas", "Log");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    app.ask("focus in");
+    until(|| app.row("local.Atlas").is_some());
+    look_for(&mut app, "needle");
+    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:1".into()]));
+    app.click("find-in-files with");
+    app.ask("commit pin");
+    app.click("find-in-files replace-all");
+    until(|| std::fs::read_to_string(orbit.join("main.rs")).unwrap() == "pin\n");
+    see(&mut app, "\nfind-in-files undo ");
+    // The other project: its own lines, and nothing of the first one's.
+    host.ok(&["focus", "2"]);
+    until(|| found(&mut app) == ("Atlas".into(), vec!["main.rs:2".into()]));
+    assert!(!app.scene().contains("\nfind-in-files undo ") && !app.scene().contains(" Replaced "), "{}", app.scene());
+    app.click("find-in-files-line main.rs:2");
+    until(|| open_files(&mut app) == (vec!["*main.rs".into()], "2 of 3".into()));
+    // Back in the first: what was replaced there is put back there.
+    host.ok(&["focus", "1"]);
+    until(|| found(&mut app).0 == "Orbit" && app.scene().contains("\nfind-in-files undo "));
+    app.click("find-in-files undo");
+    until(|| std::fs::read_to_string(orbit.join("main.rs")).unwrap() == "needle\n");
+    assert_eq!(std::fs::read_to_string(atlas.join("main.rs")).unwrap(), "one\nneedle\n");
+}
+
+/// The shell of the project's tab went into another project, which has a
+/// file of the same name. A line found opens the file it is in, through a
+/// tab that stands in the project, and where none does it says so: never the
+/// other project's file.
+#[test]
+fn a_line_found_never_opens_the_file_of_the_project_its_shell_went_to() {
+    let host = Client::new();
+    let orbit = searched(&host, "Orbit", &[("main.rs", "one\nneedle\n")]);
+    searched(&host, "Atlas", &[("main.rs", "one\ntwo\nthree\nfour\n")]);
+    let id = shipping::shell_in(&host, &orbit);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some());
+    look_for(&mut app, "needle");
+    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:2".into()]));
+    host.ok(&["write", &id, "cd ../Atlas\r"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("workspace local.Orbit ") && line.ends_with("/Atlas")));
+    app.click("find-in-files-line main.rs:2");
+    see(&mut app, "\nfile-opening-says The project’s Terminal is in another folder now. Open a new tab in the project to open its files.\n");
+    assert!(open_files(&mut app).1.is_empty(), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nfile-opening "));
+    // Another tab of the project, and it opens through that one.
+    shipping::shell_in(&host, &orbit);
+    host.ok(&["focus", &id]);
+    until(|| app.scene().contains("\nfind-in-files-line main.rs:2 ") && app.scene().contains("\ntab 2 "));
+    app.click("find-in-files-line main.rs:2");
+    until(|| open_files(&mut app).1 == "2 of 3");
+}

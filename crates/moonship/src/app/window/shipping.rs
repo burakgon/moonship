@@ -270,8 +270,8 @@ impl Viewer {
             }
             return;
         }
-        self.shipping.answered(view, asking, checked);
-        view.request_frame();
+        let pressed = self.shipping.answered(view, asking, checked);
+        self.shipped_press(view, pressed);
     }
 
     /// What came of the panel's steps that the window takes on: the stash's
@@ -568,8 +568,9 @@ impl Viewer {
 
     /// The file itself, as it is on disk.
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
-        if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-            self.open_file(view, id, path, 1);
+        let front = self.bar.as_ref().and_then(|bar| Some((bar.focus()?, bar.workspace_in_front()?.id.clone())));
+        if let Some((id, workspace)) = front {
+            self.open_file_of(view, &workspace, id, None, path, 1);
         }
     }
 

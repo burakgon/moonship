@@ -10,6 +10,10 @@ use crate::review::files::Issue;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::time::{Duration, Instant};
 
+/// What is said where the Terminal a file was to open through is in another
+/// project by now.
+pub(super) const ASTRAY: &str = "The project’s Terminal is in another folder now. Open a new tab in the project to open its files.";
+
 pub(super) struct Opening {
     pub path: String,
     pub line: usize,
@@ -150,6 +154,7 @@ impl Files {
         };
         let offers: &[(Action, &str)] = match self.stopped() {
             _ if o.confirming => &[(Action::Cancel, "Keep"), (Action::Discard, "Discard")],
+            true if o.refused == Some(ASTRAY) => &[(Action::Cancel, "Cancel")],
             true => &[(Action::Cancel, "Cancel"), (Action::Refresh, "Try Again")],
             false => &[(Action::Cancel, "Cancel")],
         };

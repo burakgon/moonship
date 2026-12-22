@@ -14,6 +14,8 @@ pub struct Form {
     /// It amends the last commit: its message comes along, and what is
     /// staged goes in with it.
     pub amend: bool,
+    /// The commit an amend is of.
+    pub of: String,
     /// It is pushed once it is made.
     pub push: bool,
 }
@@ -28,13 +30,14 @@ impl Form {
             problem: None,
             refused: None,
             amend: false,
+            of: String::new(),
             push: false,
         }
     }
 
-    /// For the last commit, which has words already.
-    pub fn amending() -> Self {
-        Self { amend: true, ..Self::open(None) }
+    /// For the last commit, `of`, which has words already.
+    pub fn amending(of: String) -> Self {
+        Self { amend: true, of, ..Self::open(None) }
     }
 
     /// The proposal is selected, so that typing takes its place.

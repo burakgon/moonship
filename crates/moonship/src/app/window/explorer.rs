@@ -645,7 +645,10 @@ impl Explorer {
         // showed.
         for (path, issue) in unread {
             if !self.folders.contains_key(&path) && self.expanded.remove(&path) {
-                self.manage.tell(why_unread(&path, issue));
+                // A bar that offers an Undo stays for its time.
+                if self.manage.told() != Some(true) {
+                    self.manage.tell(why_unread(&path, issue));
+                }
                 changed = true;
             }
         }

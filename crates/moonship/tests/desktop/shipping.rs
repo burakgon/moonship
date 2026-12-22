@@ -36,7 +36,7 @@ struct Ship {
     folder: PathBuf,
 }
 
-fn git_in(folder: &Path, home: &Path, args: &[&str]) -> String {
+pub(super) fn git_in(folder: &Path, home: &Path, args: &[&str]) -> String {
     let out = Command::new("/usr/bin/git")
         .current_dir(folder)
         .env_clear()
@@ -65,7 +65,7 @@ fn repository(host: &Client, name: &str) -> PathBuf {
     folder
 }
 
-fn shell_in(host: &Client, folder: &Path) -> String {
+pub(super) fn shell_in(host: &Client, folder: &Path) -> String {
     let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
@@ -600,6 +600,105 @@ fn a_commit_goes_through_while_an_agent_stages_and_a_hook_that_refuses_keeps_the
     ship.app.click("ship message");
     ship.app.ask(RETURN);
     until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Refused |")));
+}
+
+/// The keys on the button do what the button does: the repository's own
+/// hooks are asked about first. What a hook then says stays, though the
+/// answer that allowed it is read right after.
+#[test]
+fn return_in_the_message_asks_about_the_hooks_first_and_what_a_hook_says_stays() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        install_in(host, "Orbit/.git/hooks/pre-commit", "#!/bin/sh\necho 'no tabs in here' >&2\nexit 1\n");
+    });
+    ship.see("\nship allow ");
+    ship.app.click("ship stage-all");
+    ship.see(" Commit 1 File\n");
+    ship.app.click("ship message");
+    ship.app.ask("commit Two");
+    ship.app.ask(RETURN);
+    ship.see("\nship question ");
+    assert_eq!(ship.git(&["log", "-1", "--format=%s"]), "Start");
+    ship.app.click("ship confirm");
+    ship.see("no tabs in here");
+    // The files change and are read again: it is said still, with the
+    // message to try again with.
+    ship.write("notes.txt", "new\n");
+    ship.stir();
+    ship.see(" A notes.txt +1\n");
+    assert!(ship.app.scene().contains("no tabs in here"), "{}", ship.app.scene());
+    assert_eq!((ship.message().as_str(), ship.git(&["log", "-1", "--format=%s"]).as_str()), ("Two", "Start"));
+}
+
+/// Commit and Push is two steps: the message goes with the first, and what
+/// stopped the second is said over what is left to do.
+#[test]
+fn a_push_refused_after_its_commit_is_said_and_the_message_does_not_come_back() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        // The server takes nothing, by a hook of its own: a push over the
+        // network, which asks nothing here.
+        install_in(host, "server.git/hooks/pre-receive", "#!/bin/sh\nexit 1\n");
+    });
+    ship.see("\nship-file 0 ");
+    ship.app.click("ship stage-all");
+    ship.see(" Commit 1 File\n");
+    ship.app.click("ship message");
+    ship.app.ask("commit Two");
+    let menu = ship.app.menu_from("ship more");
+    assert!(menu.iter().any(|row| row == "Commit and Push"), "{menu:?}");
+    ship.app.choose("Commit and Push");
+    // A server in a folder runs its hook on this computer: it is told first,
+    // with the commit made and its message gone.
+    ship.see("\nship hooks ");
+    assert_eq!(ship.git(&["log", "-1", "--format=%s"]), "Two");
+    ship.app.click("ship push");
+    ship.see(" Check push access, hooks and passwordless Git sign-in");
+    ship.see(" Push Branch\n");
+    assert!(ship.panel().iter().any(|line| line.starts_with("commit 0 Two |")), "{:?}", ship.panel());
+    ship.write("notes.txt", "new\n");
+    ship.stir();
+    ship.see(" A notes.txt +1\n");
+    assert_eq!(ship.message(), "");
+}
+
+/// Ticks pressed one after the other, faster than Git takes them, all
+/// count.
+#[test]
+fn ticks_pressed_one_after_the_other_all_go_into_the_commit() {
+    let mut ship = Ship::with(|_, folder| {
+        for name in ["README.md", "src/draw.rs", "notes.txt"] {
+            std::fs::write(folder.join(name), "two\n").unwrap();
+        }
+    });
+    ship.see("\nship-box 2 ");
+    ship.app.at_once(&["ship-box 0", "ship-box 1", "ship-box 2"].map(|what| format!("click-on {what}")));
+    ship.see(" Commit 3 Files\n");
+    assert_eq!(ship.git(&["diff", "--cached", "--name-only"]).lines().count(), 3);
+}
+
+/// An amend is of the commit it was opened on: with another there by then,
+/// made by an agent in the shell, it is put away, and the message for the
+/// next commit is there as it was.
+#[test]
+fn an_amend_closes_where_another_commit_came_and_gives_the_message_back() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Mine"]);
+        std::fs::write(folder.join("src/draw.rs"), "two\n").unwrap();
+    });
+    ship.see("\nship message ");
+    ship.app.click("ship message");
+    ship.app.ask("commit For the next");
+    let menu = ship.app.menu_from("ship more");
+    let amend = menu.iter().find(|row| row.starts_with("Amend")).unwrap_or_else(|| panic!("{menu:?}")).clone();
+    ship.app.choose(&amend);
+    until(|| ship.message() != "For the next");
+    ship.git(&["commit", "-q", "--allow-empty", "-m", "Theirs"]);
+    ship.stir();
+    ship.see("The last commit is another one now");
+    until(|| ship.message() == "For the next");
+    assert_eq!(ship.git(&["log", "-1", "--format=%s"]), "Theirs");
 }
 
 #[test]

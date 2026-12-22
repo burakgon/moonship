@@ -1772,7 +1772,10 @@ impl Viewer {
             }
             // The diff stays until the file has opened. Who cancels a read
             // that takes long is back at the diff, not at a shell.
-            Outcome::File(path, line) => self.open_file(view, id, path, line),
+            Outcome::File(path, line) => {
+                let workspace = changes.home.workspace.clone();
+                self.open_file_of(view, &workspace, id, None, path, line);
+            }
             Outcome::Ask(text, notes) => {
                 // The notes on lines waiting, the diff's and the files' in
                 // one store, go in one message.
