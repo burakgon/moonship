@@ -212,11 +212,8 @@ fn a_chats_field_has_no_caret_while_the_panel_or_a_search_over_it_has_the_keys()
     app.click("button files");
     see(&mut app, "\nexplorer find ");
     until(|| app.scene().contains(&caret));
-    // It opens once the files have been read.
-    until(|| {
-        app.click("explorer find");
-        app.scene().contains("\nexplorer done ")
-    });
+    app.click("explorer find");
+    see(&mut app, "\nexplorer done ");
     until(|| !app.scene().contains(&caret));
     let (field, told) = (rect_of(&app.scene(), "explorer find "), at(&mut app));
     assert!(inside(told, field), "{told:?} {field:?}");

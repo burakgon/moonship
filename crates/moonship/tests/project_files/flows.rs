@@ -1198,6 +1198,33 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     assert!(pair.there.ok(&["read", &id]).trim().is_empty());
 }
 
+/// The search over the files takes a press, words and Return while the
+/// folder is still being read, and answers once it has been.
+#[test]
+fn the_search_over_the_files_takes_what_is_typed_while_the_folder_is_read() {
+    let pair = Pair::new();
+    let (id, _) = fixture(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1400 875");
+    app.show_files("folder Sources");
+    // Out of sight, the tree lets its list go: it is read again.
+    app.click("button changes");
+    until(|| !app.scene().contains("\nexplorer "));
+    let slow = pause_bridge(&pair);
+    app.click("button files");
+    ready(&mut app, "explorer loading ");
+    app.click("explorer find");
+    app.ask("commit Sources/Navigation.swift:4");
+    send_key(&mut app, 0x24, 0);
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("explorer find ") && l.ends_with(" text Sources/Navigation.swift:4")), "{scene}");
+    assert!(!scene.contains("\nfile-tab "), "{scene}");
+    drop(slow);
+    ready(&mut app, "file-tab Sources/Navigation.swift ");
+    ready(&mut app, "files-lines 4 4 ");
+    assert!(pair.there.ok(&["read", &id]).trim().is_empty());
+}
+
 #[test]
 fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     let pair = Pair::new();

@@ -678,7 +678,10 @@ impl Explorer {
                 self.error = None;
             }
             Ok(catalog) => {
+                // A search opened while it was read has waited for it.
+                let filter = self.filter.take().filter(filter::Filter::early);
                 self.clear_details();
+                self.filter = filter;
                 self.catalog = Some(Arc::new(catalog));
                 self.badges_pending = Some((job.source, job.status));
             }
@@ -1131,7 +1134,9 @@ impl Viewer {
                 self.explorer.leave();
             }
         }
-        if !shown {
+        if shown {
+            self.feed_tree_search(view);
+        } else {
             self.explorer.focused = false;
         }
         self.tend_tree(view);
