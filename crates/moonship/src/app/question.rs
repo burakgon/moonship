@@ -90,6 +90,9 @@ struct Layout {
 /// The most lines the question itself has.
 const TITLE_ROWS: usize = 3;
 
+/// What its lines are measured and drawn in.
+const SAID: Style = Style::Quiet;
+
 /// Words of `style` in lines, each with every word that fits in `room`
 /// points: a path is never cut. A word wider than the room has a line of
 /// its own.
@@ -206,7 +209,7 @@ impl Question {
         let said = |lines: &[(Tone, String)], high: &mut i32| {
             let mut laid = Vec::new();
             for (tone, text) in lines {
-                for (i, row) in even(text, Style::Entry, f64::from(wide) / scale).into_iter().enumerate() {
+                for (i, row) in even(text, SAID, f64::from(wide) / scale).into_iter().enumerate() {
                     laid.push((*tone, text[row].trim_end().to_owned(), *high, i > 0));
                     *high += px(18.);
                 }
@@ -410,7 +413,7 @@ impl Question {
                 Tone::Busy => theme.status_label("blocked"),
                 Tone::Lost | Tone::Failed => theme.status_label("error"),
             };
-            p.text(*r, text, Style::Quiet, Align::Start, ink);
+            p.text(*r, text, SAID, Align::Start, ink);
         }
         if let (Some(r), Some((label, ticked))) = (layout.check, &self.check) {
             let side = p.px(16.);
@@ -571,6 +574,23 @@ mod tests {
                 assert!(other.x >= three.card.x && other.x + other.width < between.x && between.x + between.width < three.accept.x, "{w}x{h}");
                 let above = layout.lines.iter().chain(&layout.after).map(|(_, _, r, _)| *r).chain(layout.code.iter().map(|(_, r)| *r)).chain(layout.block);
                 assert!(above.into_iter().all(|r| r.y + r.height <= cancel.y), "{w}x{h}");
+            }
+        }
+    }
+
+    /// However long a sentence is, its lines are broken where they are full
+    /// in the letters they are drawn in, so that none is cut at its end.
+    #[test]
+    fn no_line_of_what_is_said_is_cut_whatever_its_length() {
+        let words = "Each line may run as a command, in the terminal of this workspace, on a computer that is named here to the very end of what it is called.";
+        for (end, _) in words.char_indices().skip(20) {
+            let question = asked(&[(Tone::Plain, &words[..end])]);
+            let mut marks = Vec::new();
+            question.draw((1280, 800), 2., &crate::app::theme::DARK, &mut marks);
+            for mark in &marks {
+                if let Mark::Label { text, style, width, .. } = mark {
+                    assert!(style.wide(text) * 2. <= f64::from(*width), "{text:?} in {width}");
+                }
             }
         }
     }
