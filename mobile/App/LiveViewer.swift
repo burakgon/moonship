@@ -1,26 +1,87 @@
 import MoonshipLink
 import SwiftUI
 
-/// Under the window's name: the size of its picture, how many arrive each
-/// second, and the time to the Mac. Only this reads what is measured, so a
-/// menu open on the page stays open as the numbers change.
-private struct LiveFacts: ViewModifier {
-    let model: LiveScreensModel
-
-    func body(content: Content) -> some View { content.navigationSubtitle(Text(verbatim: words)) }
-
-    private var words: String {
-        let playback = model.playback
-        guard model.ended == nil, !model.isBare else { return "" }
-        guard playback.live, let header = playback.header else { return String(localized: "Connecting") }
-        var facts = ["\(header.width) × \(header.height)"]
+extension LiveScreensModel {
+    /// The size of the picture, how many arrive each second, and the time to
+    /// the Mac. `longest`: as long as these words ever are for this picture.
+    fileprivate func facts(longest: Bool = false) -> String {
+        guard ended == nil, !isBare else { return "" }
+        let measured = playback.live ? playback.header : nil
+        guard longest || measured != nil else { return String(localized: "Connecting") }
+        let width = playback.header?.width ?? choice?.surface.width ?? 0
+        let height = playback.header?.height ?? choice?.surface.height ?? 0
+        var facts = ["\(width) × \(height)"]
         // A picture that stands still sends none.
-        if let rate = playback.framesPerSecond, rate > 0 { facts.append("\(rate) fps") }
-        let host = model.host
-        if let time = playback.controlMs ?? (host.directDestination == nil ? nil : host.latency) {
+        if let rate = longest ? 888 : playback.framesPerSecond, rate > 0 { facts.append("\(rate) fps") }
+        if let time = longest ? 888 : playback.controlMs ?? (host.directDestination == nil ? nil : host.latency) {
             facts.append("\(max(1, Int(time.rounded()))) ms")
         }
         return facts.joined(separator: " · ")
+    }
+}
+
+/// What is measured, under the window's name. Only this reads it, so a menu
+/// open on the page stays open as the numbers change.
+private struct LiveFacts: ViewModifier {
+    let model: LiveScreensModel
+    @Environment(\.dynamicTypeSize) private var type
+
+    func body(content: Content) -> some View {
+        content.navigationSubtitle(Text(verbatim: type.isAccessibilitySize ? "" : model.facts()))
+    }
+}
+
+/// The same at the accessibility sizes. The bar gives that place one line,
+/// and cuts its own words there: these come at a size that fits.
+private struct LargeFacts: ViewModifier {
+    let model: LiveScreensModel
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if type.isAccessibilitySize, model.ended == nil, !model.isBare {
+                    ToolbarItem(placement: .subtitle) {
+                        LiveNumbers(model: model, size: size, leading: fleet.sideBar)
+                    }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                width = $0
+            }
+    }
+
+    /// As large as the bar's title, larger beside a Duo's column, where the
+    /// line has no buttons at its ends; and never too large for the longest
+    /// numbers, so that they keep their size as they change.
+    private var size: CGFloat {
+        let most: CGFloat = fleet.sideBar ? 22 : 17
+        let ends = Measure.margin + (fleet.sideBar ? 0 : Measure.target + Measure.gap)
+        let font = UIFont.monospacedDigitSystemFont(ofSize: most, weight: .regular)
+        let longest = (model.facts(longest: true) as NSString).size(withAttributes: [.font: font]).width
+        guard width > 0, longest > width - 2 * ends else { return most }
+        return max(10, (most * (width - 2 * ends) / longest).rounded(.down))
+    }
+}
+
+/// They have the room of the longest, so the bar does not lay itself out anew
+/// with every digit.
+private struct LiveNumbers: View {
+    let model: LiveScreensModel
+    let size: CGFloat
+    let leading: Bool
+
+    var body: some View {
+        Text(verbatim: model.facts(longest: true)).hidden()
+            .overlay(alignment: leading ? .leading : .center) {
+                Text(verbatim: model.facts()).fixedSize().accessibilityIdentifier("live-numbers")
+            }
+            .font(.system(size: size)).monospacedDigit().lineLimit(1).fixedSize()
+            .foregroundStyle(Ink.secondary)
     }
 }
 
@@ -66,7 +127,7 @@ struct LiveViewer: View {
         .environment(\.footMargin, Measure.edge)
         .navigationTitle(Text(verbatim: model.isBare ? "" : model.choice?.surface.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
-        .modifier(LiveFacts(model: model))
+        .modifier(LiveFacts(model: model)).modifier(LargeFacts(model: model))
         // The system's own way back answers a finger that moves anywhere on
         // the page, which is the Mac's while it is controlled.
         .navigationBarBackButtonHidden(playback.controlling)

@@ -365,7 +365,9 @@ private struct LiveRow: View {
 
     private var size: some View {
         Text(verbatim: "\(surface.width) × \(surface.height)").font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(Ink.secondary).lineLimit(1)
+            .foregroundStyle(Ink.secondary)
+            // Whole, however narrow the list and large the text.
+            .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
     }
 
     var body: some View {

@@ -2935,7 +2935,25 @@ final class Flows: XCTestCase {
         try share(screens)
         try start(turkish: turkish, arguments: ["-MoonshipTestDirect"] + arguments)
         sessionMenu().tap()
-        menuButton(turkish ? "Ekranlar" : "Screens").tap()
+        let name = turkish ? "Ekranlar" : "Screens"
+        scrollMenu(to: app.cells.buttons[name].firstMatch)
+        menuButton(name).tap()
+    }
+
+    /// At the largest text the session's menu is higher than a Duo's screen.
+    /// The finger stays on what is seen of it: beside that it would close it.
+    private func scrollMenu(to row: XCUIElement) {
+        guard !(row.waitForExistence(timeout: 1.5) && row.isHittable) else { return }
+        let first = NSPredicate(format: "label IN %@", ["Changes", "Değişiklikler"])
+        let whole = app.collectionViews.containing(first).firstMatch.frame
+        let seen = whole.intersection(app.windows.firstMatch.frame)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: seen.midX, dy: seen.minY + seen.height * 0.7))
+        let to = origin.withOffset(CGVector(dx: seen.midX, dy: seen.minY + seen.height * 0.1))
+        for _ in 0..<4 where !(row.exists && row.isHittable) {
+            from.press(forDuration: 0, thenDragTo: to)
+            _ = row.waitForExistence(timeout: 1.5)
+        }
     }
 
     private var liveCanvas: XCUIElement { app.descendants(matching: .any)["live-canvas"].firstMatch }
@@ -3049,6 +3067,47 @@ final class Flows: XCTestCase {
         XCTAssertTrue(show.waitForExistence(timeout: 3), app.debugDescription)
         liveCanvas.tap()
         XCTAssertTrue(show.waitForNonExistence(timeout: 3), app.debugDescription)
+    }
+
+    /// At the largest text the numbers under the title are whole, on their one
+    /// line between the bar's buttons, held upright or on its side. They keep
+    /// their size as they change, and so does a menu that is open.
+    func testTheNumbersAreWholeAtTheLargestText() throws {
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        try startScreens(arguments: [
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ])
+        watch(.display)
+        let numbers = app.staticTexts["live-numbers"].firstMatch
+        func checkNumbers() {
+            let all = NSPredicate(format: "label MATCHES '[0-9]+ × [0-9]+ · [0-9]+ fps · [0-9]+ ms'")
+            expectation(for: all, evaluatedWith: numbers)
+            waitForExpectations(timeout: 8)
+            let height = numbers.frame.height
+            let beside = [sessionMenu(), app.buttons["BackButton"].firstMatch].filter(\.exists).map(\.frame)
+            for _ in 0..<8 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+                let place = numbers.frame
+                XCTAssertEqual(place.height, height, accuracy: 0.5, numbers.label)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(place), "\(numbers.label) \(place)")
+                XCTAssertFalse(beside.contains { $0.intersects(place) }, "\(numbers.label) \(place) \(beside)")
+            }
+            XCTAssertLessThanOrEqual(numbers.frame.maxY, liveCanvas.frame.minY + 1)
+        }
+        checkNumbers()
+        capture("Numbers at the largest text", fold: false)
+        sessionMenu().tap()
+        let fill = menuButton("Fill Screen")
+        for _ in 0..<10 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.23))
+            XCTAssertTrue(fill.exists && fill.isHittable, app.debugDescription)
+        }
+        fill.tap()
+        XCTAssertTrue(fill.waitForNonExistence(timeout: 3), app.debugDescription)
+        device.orientation = .landscapeLeft
+        checkNumbers()
+        captureDisplay("Numbers on its side")
     }
 
     /// Under control a tap, the pad, the Mac's keys and a written text reach
