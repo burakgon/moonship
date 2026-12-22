@@ -525,7 +525,8 @@ impl Composer {
     }
 
     /// Adds another draft to what stands in the field: its words after a
-    /// blank line, its quotes, and its files on the chat's computer.
+    /// blank line, its quotes, and its files; those of this computer wait
+    /// in `restore`, as in `take`.
     pub fn add(&mut self, other: &J) {
         let words = other.str("text").unwrap_or_default().trim();
         if !words.is_empty() {
@@ -534,6 +535,7 @@ impl Composer {
         }
         self.quotes.extend(other.arr("quotes").iter().filter_map(Quote::of));
         self.files.extend(other.arr("files").iter().filter_map(File::there_of));
+        self.restore.extend(other.arr("files").iter().filter(|f| f.get("local").is_some()).cloned());
     }
 
     /// Puts other words in the field, the cursor at their end.

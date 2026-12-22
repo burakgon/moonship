@@ -829,6 +829,50 @@ fn waiting(app: &mut App) -> Vec<(String, [i32; 4])> {
         .collect()
 }
 
+/// Holds the chat's own program, a script, until this goes.
+fn hold_the_chat(host: &Client) -> Vec<PausedBridge> {
+    let found = Command::new("pgrep").args(["-f", &format!("chat --play {}", host.0.join("chat.jsonl").display())]).output().unwrap();
+    let pids: Vec<String> = String::from_utf8(found.stdout).unwrap().lines().map(str::to_owned).collect();
+    assert!(!pids.is_empty() && Command::new("kill").arg("-STOP").args(&pids).status().unwrap().success());
+    pids.into_iter().map(|pid| PausedBridge(Some(pid))).collect()
+}
+
+/// A waiting message that had gone to the agent as Change was pressed: what
+/// stood in the field before is there again, and what was written of the
+/// change until then stays before it. It was thrown away.
+#[test]
+fn what_was_written_of_a_change_that_came_too_late_stays() {
+    for writes in [true, false] {
+        let host = Client::new();
+        let id = play(&host, RUNNING);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-step i3 ");
+        host.ok(&["chat", "give", &id, "Then the changelog"]);
+        until(|| waiting(&mut app).len() == 1);
+        let first = waiting(&mut app)[0].0.clone();
+        app.ask("commit For later");
+        until(|| composer(&mut app) == "For later");
+        let held = hold_the_chat(&host);
+        app.click(&format!("talk-dock send-now-{first}"));
+        app.click(&format!("talk-dock edit-{first}"));
+        until(|| composer(&mut app) == "Then the changelog");
+        if writes {
+            type_keys(&mut app, " and its dates", std::time::Duration::from_millis(10));
+            until(|| composer(&mut app) == "Then the changelog and its dates");
+        }
+        drop(held);
+        see(&mut app, "It went to the agent before it could be changed.");
+        let field = composer(&mut app);
+        if writes {
+            assert!(field.starts_with("Then the changelog and its dates") && field.ends_with("For later"), "{field}");
+        } else {
+            assert_eq!(field, "For later");
+        }
+        until(|| waiting(&mut app).is_empty());
+    }
+}
+
 /// What waits stands at the conversation's end, under its last row and over
 /// the field, in the order it goes. The next to go says what can be done
 /// with it; another says so only while the pointer is over it, beside it,

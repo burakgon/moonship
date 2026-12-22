@@ -504,11 +504,7 @@ impl Talk {
                 // it is not sent again from the field.
                 if let Some(error) = error {
                     if self.composer.editing.as_ref().is_some_and(|e| e.id.is_none() && e.dropping.as_deref() == Some(key.as_str())) {
-                        let before = self.composer.editing.take().map(|e| e.before).unwrap_or_else(J::obj);
-                        self.composer.take(&before);
-                        self.restore_files();
-                        self.composer.keep();
-                        self.composer.warning = Some("It went to the agent before it could be changed.".into());
+                        self.gone_before_the_change();
                     } else {
                         self.composer.warning = Some(error);
                     }
@@ -963,6 +959,26 @@ impl Talk {
         self.composer.keep();
     }
 
+    /// The waiting message in the field to be changed had gone to the agent
+    /// by then: what stood in the field before is there again. What was
+    /// changed until the answer came stays, before that.
+    fn gone_before_the_change(&mut self) {
+        let Some(Editing { before, was, .. }) = self.composer.editing.take() else { return };
+        let as_it_was = was.is_none_or(|was| {
+            let files = was.arr("files").iter().filter_map(File::there_of).count();
+            self.composer.text() == was.str("text").unwrap_or_default() && self.composer.files.len() == files && self.composer.quotes.is_empty()
+        });
+        if as_it_was {
+            self.composer.take(&before);
+        } else {
+            self.composer.add(&before);
+            self.no_answer();
+        }
+        self.restore_files();
+        self.composer.keep();
+        self.composer.warning = Some(if as_it_was { "It went to the agent before it could be changed." } else { "It went to the agent before it could be changed. What you wrote is still here." }.into());
+    }
+
     /// Whether `text` is one of the agent's own commands: a word it lists
     /// after "/".
     fn agents_command(&self, text: &str) -> bool {
@@ -1414,6 +1430,7 @@ impl Talk {
         if aside {
             self.composer.say("This Terminal shows another conversation now: what you wrote for the one before was put aside (/drafts).".into());
         } else {
+            self.restore_files();
             self.composer.keep();
             self.composer.say("This Terminal shows another conversation now: what you wrote for the one before stands here.".into());
         }
