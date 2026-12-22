@@ -299,8 +299,9 @@ impl Core {
         }
         if self.list.notices.unread() > 0 && (self.layout_changed || !changed.is_empty()) {
             let (layout, terminals) = (&self.layout, &self.terminals);
-            // An agent's is read once its Terminal is no longer unseen.
-            self.list.notices.read_where(|n| {
+            // An agent's is read once its Terminal is no longer unseen, but for
+            // one the person marked unread since.
+            self.list.notices.seen_where(|n| {
                 matches!(n.kind, Kind::Done | Kind::Asks | Kind::Failed | Kind::Limit) && n.terminal != 0 && terminals.contains_key(&n.terminal) && !layout.unseen(n.terminal)
             });
         }
@@ -399,6 +400,8 @@ impl Core {
         self.list.notices.read_where(|n| {
             matches!(n.kind, Kind::Checks | Kind::Tasks) && (n.terminal == id || n.terminal == tab || workspace.as_deref().is_some_and(|ws| ws == n.workspace))
         });
+        let layout = &self.layout;
+        self.list.notices.looks_at(|n| n.terminal != 0 && layout.tab_of(n.terminal) == tab);
     }
 
     /// Reads what was posted of a row: of its workspace, or of the Terminals

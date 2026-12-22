@@ -8,7 +8,7 @@
 //! say. Another part posts one with [`request`] from anywhere, or with
 //! `Core::notify` inside the Core.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use crate::wire::{Reader, Writer};
@@ -236,6 +236,9 @@ pub const MOST: usize = 300;
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Notices {
     list: VecDeque<Notice>,
+    /// Those the person marked unread, by their numbers: they stay so until
+    /// the person looks there again.
+    held: BTreeSet<u64>,
     next: u64,
     /// Counts each change.
     revision: u64,
@@ -281,6 +284,8 @@ impl Notices {
         while self.list.len() > MOST {
             self.list.pop_front();
         }
+        let list = &self.list;
+        self.held.retain(|held| list.iter().any(|notice| notice.number == *held));
         self.changed();
         number
     }
@@ -299,6 +304,7 @@ impl Notices {
     /// Marks one read or unread: whether it was not so already.
     pub fn mark(&mut self, number: u64, read: bool) -> bool {
         let Some(notice) = self.list.iter_mut().find(|notice| notice.number == number) else { return false };
+        if read { self.held.remove(&number) } else { self.held.insert(number) };
         if notice.read == read {
             return false;
         }
@@ -313,12 +319,29 @@ impl Notices {
         let mut any = false;
         for notice in self.list.iter_mut().filter(|notice| !notice.read && which(notice)) {
             notice.read = true;
+            self.held.remove(&notice.number);
             any = true;
         }
         if any {
             self.changed();
         }
         any
+    }
+
+    /// Marks read every one that `which` says was seen, but for those the
+    /// person marked unread since.
+    pub fn seen_where(&mut self, which: impl Fn(&Notice) -> bool) -> bool {
+        let held = std::mem::take(&mut self.held);
+        let any = self.read_where(|notice| !held.contains(&notice.number) && which(notice));
+        self.held = held;
+        any
+    }
+
+    /// The person looks at what those are of that `which` says: seen again,
+    /// also where they had marked it unread.
+    pub fn looks_at(&mut self, which: impl Fn(&Notice) -> bool) {
+        let list = &self.list;
+        self.held.retain(|held| !list.iter().any(|notice| notice.number == *held && which(notice)));
     }
 
     /// Lets the entries of programs whose Terminal is `gone` be replaced by
@@ -362,6 +385,10 @@ impl Notices {
             let kind = Kind::ALL.iter().position(|kind| *kind == n.kind).unwrap_or(0) as u32;
             w.u64(n.number).u32(kind).str(&n.title).str(&n.body).str(&n.workspace).u32(n.terminal).str(&n.link).str(&n.key).str(&n.about).u64(n.at).u32(u32::from(n.read));
         }
+        w.u32(self.held.len() as u32);
+        for number in &self.held {
+            w.u64(*number);
+        }
         w.finish()
     }
 
@@ -396,7 +423,9 @@ impl Notices {
             list.pop_front();
         }
         let next = list.iter().map(|notice| notice.number).max().unwrap_or(0).max(next);
-        Some((Notices { list, next, revision: 0, stale: false }, owner))
+        // Which the person marked unread: said since 0.34.
+        let held = (0..r.u32().unwrap_or(0)).map_while(|_| r.u64()).filter(|held| list.iter().any(|notice| notice.number == *held)).collect();
+        Some((Notices { list, held, next, revision: 0, stale: false }, owner))
     }
 
     /// Reads the file: none where there is none or it does not read. The
@@ -886,6 +915,44 @@ mod tests {
         assert_eq!((back.title.len(), back.body.as_str()), (TITLE, "[31mred"));
         assert_eq!(New::from_words(&["tasks".into(), "  ".into()]), None);
         assert_eq!(New::from_words(&["bells".into(), "Hi".into()]), None);
+    }
+
+    /// What the person marked unread stays so, past a restart too, until
+    /// they look there again or read it themselves.
+    #[test]
+    fn one_marked_unread_stays_so_until_the_person_looks_there_again() {
+        let mut notices = Notices::default();
+        let done = notices.post(New::new(Kind::Done, "Claude Code finished").terminal(3), String::new(), false, 1);
+        notices.post(New::new(Kind::Done, "Codex finished").terminal(4), String::new(), false, 2);
+        let owner = (5, 6);
+        // A file of before 0.34 ends with its last notification.
+        let mut older = notices.encode(owner);
+        older.truncate(older.len() - 4);
+        let len = older.len() as u32 - 4;
+        older[..4].copy_from_slice(&len.to_le_bytes());
+        assert_eq!(Notices::decode(&older).unwrap().0.list, notices.list);
+        assert!(notices.seen_where(|_| true) && notices.unread() == 0);
+        assert!(notices.mark(done, false));
+        assert!(!notices.seen_where(|_| true) && notices.unread() == 1);
+        let (mut back, _) = Notices::decode(&notices.encode(owner)).unwrap();
+        assert!(!back.seen_where(|_| true));
+        // Looked at elsewhere it stays; looked at there it is read.
+        back.looks_at(|notice| notice.terminal == 4);
+        assert!(!back.seen_where(|_| true));
+        back.looks_at(|notice| notice.terminal == 3);
+        assert!(back.seen_where(|_| true) && back.unread() == 0);
+        // Read by the person, one by one or all at once, none is held.
+        for all in [false, true] {
+            notices.mark(done, false);
+            if all { notices.read_where(|_| true) } else { notices.mark(done, true) };
+            assert!(notices.held.is_empty() && notices.unread() == 0);
+        }
+        // Nor one that another took the place of.
+        notices.mark(done, false);
+        for at in 0..MOST as u64 {
+            notices.post(New::new(Kind::Done, "Codex finished"), String::new(), true, at);
+        }
+        assert!(notices.held.is_empty());
     }
 
     #[test]

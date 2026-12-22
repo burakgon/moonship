@@ -16632,6 +16632,33 @@ fn a_client_that_names_no_kinds_is_told_and_counts_only_the_kinds_before_0_31() 
     assert!(new(&ms).contains(r#""unread":0,"#), "{}", new(&ms));
 }
 
+/// What the person marked unread in the bell's list stays unread as other
+/// Terminals open, change and close, until they go to its own again.
+#[test]
+fn a_notification_marked_unread_stays_unread_until_its_terminal_is_looked_at_again() {
+    let ms = Moonship::new();
+    let (there, elsewhere) = (ms.open(&["cat"]), ms.open(&["cat"]));
+    let unread = |wanted: u32| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ms.ok(&["list", "notifications", "--json"]).contains(&format!(r#""unread":{wanted},"#)) {
+            assert!(Instant::now() < deadline, "not {wanted} unread: {}", ms.ok(&["list", "notifications", "--json"]));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    ms.ok(&["focus", &there]);
+    ms.ok(&["list", "notify", "done", "Claude Code finished", "", "", &there]);
+    // Its Terminal was seen: it is read as the next thing happens.
+    ms.ok(&["focus", &elsewhere]);
+    unread(0);
+    ms.ok(&["list", "unread", "1"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["close", &other]);
+    std::thread::sleep(Duration::from_millis(300));
+    unread(1);
+    ms.ok(&["focus", &there]);
+    unread(0);
+}
+
 #[test]
 fn keeper_identity_is_repaired_without_traffic_and_survives_a_second_start() {
     let ms = Moonship::new();
