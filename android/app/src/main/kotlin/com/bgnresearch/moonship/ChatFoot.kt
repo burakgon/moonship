@@ -357,11 +357,11 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
         open = if (page != null) ({ open(page) }) else if (status) ({ room.panel = "status" }) else null)
 }
 
-/** What the field has to say of its words: that they were a question's, and why something was not done. */
+/** What the field has to say: where its words came from, that a message waits for an answer, and why something was not done. */
 @Composable
 private fun FootNotes(room: ChatRoom, modifier: Modifier) {
     val writing = room.writing
-    if (writing.note == QuestionKeeper.MOVED) FootNote(t(R.string.chat_question_moved), ink.warning, "chat-field-note", modifier) { writing.note = null }
+    writing.note?.let { FootNote(t(it.words), ink.warning, "chat-field-note", modifier) { writing.note = null } }
     writing.problem?.let { FootNote(said(it), ink.danger, "chat-problem", modifier) { writing.problem = null } }
 }
 

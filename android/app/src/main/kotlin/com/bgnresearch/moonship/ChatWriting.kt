@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -30,6 +31,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** What a chat's field says over its words. */
+internal enum class FieldNote(@param:StringRes val words: Int) {
+    /** A question went and left there what was written for it. */
+    Question(R.string.chat_question_moved),
+    /** The Terminal goes on with another conversation: the words were written for the one before. */
+    Before(R.string.foot_from_before),
+    /** What was just said waits for the answer to the card over the field. */
+    Queued(R.string.foot_waits_turn),
+}
 
 /** What a person writes in a chat until the chat has it: the field's words with the files and quotes that go with them, a waiting
  * message taken into the field to be changed, and what was said and is on its way.
@@ -76,8 +87,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Bumps with each message that is said here: whoever says one sees it go, at the end of the conversation. */
     var sayings by mutableIntStateOf(0)
         private set
-    /** What the field says over its words: that a question went and left them there. */
-    var note by mutableStateOf<String?>(null)
+    /** What the field says over its words: where they came from, or that a message said from it waits. */
+    var note by mutableStateOf<FieldNote?>(null)
     /** Why something asked of the chat from here was refused, in its words. */
     var problem by mutableStateOf<String?>(null)
     /** Bumps where the field is to have the keyboard; each is answered once, by whatever screen shows the field then. */
@@ -170,6 +181,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private fun typed(now: String, of: String?) {
         typedAt = clock()
         problem = null
+        unqueued()
         changed(now, of)
     }
 
@@ -190,9 +202,14 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             card = of
             keep.beside = written()
         }
-        if (now.isBlank() && editing == null) note = null
+        if (now.isBlank() && editing == null && note != FieldNote.Queued) note = null
         tell()
     }
+
+    /** The agent asks something: what is said now is heard once that is answered. */
+    private val asks get() = line.ready && openAsks(line.state?.asks.orEmpty(), line.items).isNotEmpty()
+    /** The message that waits for a card's answer is no longer what the field speaks of. */
+    private fun unqueued() { if (note == FieldNote.Queued) note = null }
 
     /** Another conversation goes on here: a card of it may be called as the one these words were begun under. */
     fun anew() {
@@ -304,8 +321,10 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (telling.contested) takeLater() else say()
     }
 
-    /** The chat told something new: a message that is changed where it waits may have gone. */
+    /** The chat told something new: the card a message waits for may have its answer, and a message that is changed where it waits may
+     * have gone. */
     fun follow() {
+        if (line.ready && !asks) unqueued()
         val changing = editing ?: return
         if (!changing.out && line.ready && line.item(changing.item)?.state != "waiting") went(changing, GONE)
     }
@@ -367,8 +386,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val text = withQuotes(all.quotes, all.text.trim())
         val changing = editing
         if (changing != null) return back(changing, text, all.files, all.kept)
-        put(Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named)))
         note = null
+        put(Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named)))
         taken = null
         put(ChatWritten(""))
     }
@@ -388,7 +407,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         outbox.add(outgoing)
         keep.outbox = outbox.toList()
         sayings++
-        if (outgoing.why == null) deliver(outgoing)
+        if (outgoing.why != null) return
+        if (asks) note = FieldNote.Queued
+        deliver(outgoing)
     }
 
     /** Goes once, after the one said before it: its files first, each part with a key of its own, then the message with its key. */
@@ -427,6 +448,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private fun refused(outgoing: Outgoing, why: String) {
         val at = outbox.indexOfFirst { it.key == outgoing.key }
         if (at < 0) return
+        unqueued()
         val waiting = outgoing.takes?.let(line::item)
         // It went as it was while it was on its way back to its place: there is nothing more to say of it.
         if (waiting != null && waiting.state != "waiting" && waiting.text == outgoing.text && outgoing.files.isEmpty() &&
@@ -644,7 +666,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val was = other.written()
         put(was.copy(text = (unsaid.map { it.text } + was.text).reduce(::joined), files = unsaid.flatMap { it.files } + was.files,
             kept = unsaid.flatMap { it.kept } + was.kept, card = null))
-        note = other.note
+        note = if (empty) null else FieldNote.Before
         for (outgoing in unsaid) other.delivering.remove(outgoing.key)?.cancel()
         other.outbox.clear()
         other.keep.outbox = emptyList()

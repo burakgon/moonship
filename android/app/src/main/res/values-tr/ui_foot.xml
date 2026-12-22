@@ -6,6 +6,8 @@
     <string name="foot_send_now">Şimdi Gönder</string>
     <string name="foot_cancel_edit">Düzenlemekten Vazgeç</string>
     <string name="foot_file_waits">Dosya okunuyor</string>
+    <string name="foot_waits_turn">Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.</string>
+    <string name="foot_from_before">Bu Terminal artık başka bir konuşmayı gösteriyor: öncekine yazdıklarınız burada.</string>
     <string name="foot_a_file">Bir dosya</string>
     <string name="foot_quote">Bir alıntı</string>
     <string name="foot_remove">Kaldır: %1$s</string>

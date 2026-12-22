@@ -7,6 +7,8 @@
     <string name="foot_send_now">Send Now</string>
     <string name="foot_cancel_edit">Cancel Edit</string>
     <string name="foot_file_waits">Reading a file</string>
+    <string name="foot_waits_turn">It waits its turn: it goes once the question above is answered.</string>
+    <string name="foot_from_before">This Terminal shows another conversation now: what you wrote for the one before stands here.</string>
     <string name="foot_a_file">A file</string>
     <string name="foot_quote">A quote</string>
     <string name="foot_remove">Remove %1$s</string>

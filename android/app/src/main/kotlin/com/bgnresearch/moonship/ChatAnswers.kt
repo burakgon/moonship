@@ -18,7 +18,7 @@ internal data class QuestionDraft(
 /** The chat's field as the keeper of answers touches it: its words, and the line it says over them. */
 internal interface AnswerField {
     var text: String
-    var note: String?
+    var note: FieldNote?
 }
 
 /** What makes a question card the same one: what it asks and offers, never its id; none for a card that is no question. */
@@ -44,7 +44,7 @@ internal fun questionPrint(ask: JSONObject): String? {
  *
  * A question is known by its words and choices, not its id: shown again under a new id, or after a moment in which it was
  * not told, it keeps everything. One answered is never carried nor kept. One that really went (not told for [LINGER] ms)
- * leaves its own words in the chat's field, after what stands there, with [MOVED]; asked again, the words go back into its
+ * leaves its own words in the chat's field, after what stands there, which says so; asked again, the words go back into its
  * row where the field was not written on since, else they stay in the field alone. While a question stays in sight that the
  * agent no longer asks, it takes no answer ([LINGERS]). [now] is the clock in milliseconds. */
 internal class QuestionKeeper(private val now: () -> Long) {
@@ -156,7 +156,7 @@ internal class QuestionKeeper(private val now: () -> Long) {
         if (moved != null) {
             if (field.text == moved.second) {
                 field.text = moved.first
-                if (field.note == MOVED) field.note = null
+                if (field.note == FieldNote.Question) field.note = null
             } else {
                 // The field was written on since: the words stay there alone, never in two places.
                 draft = draft.copy(own = emptyMap(), writing = false)
@@ -171,7 +171,7 @@ internal class QuestionKeeper(private val now: () -> Long) {
         val before = field.text
         val after = if (before.isBlank()) words else before.trimEnd() + "\n\n" + words
         field.text = after
-        field.note = MOVED
+        field.note = FieldNote.Question
         return before to after
     }
 
@@ -187,7 +187,6 @@ internal class QuestionKeeper(private val now: () -> Long) {
     companion object {
         const val LINGER = 3_000L
         private const val LEFT_MOST = 8
-        const val MOVED = "The question went before it was answered: what you wrote for it is in the field."
         const val LINGERS = "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays."
     }
 }

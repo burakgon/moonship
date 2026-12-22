@@ -16,7 +16,7 @@ class QuestionKeeperTest {
     private val keeper = QuestionKeeper { clock }
     private val field = object : AnswerField {
         override var text = ""
-        override var note: String? = null
+        override var note: FieldNote? = null
     }
     private val answered = HashSet<String>()
     private val question = JSONObject("""{"of":"choose","title":"Which way?","questions":[{"id":"q1","title":"Which way?","own":true,
@@ -56,7 +56,7 @@ class QuestionKeeperTest {
         clock += QuestionKeeper.LINGER
         assertNull(tell(null, null))
         assertEquals("Also run the bench\n\nMerge, then tell me", field.text)
-        assertEquals(QuestionKeeper.MOVED, field.note)
+        assertEquals(FieldNote.Question, field.note)
         // Asked again with the field as it was left: the words go back into its row, and the field is as before.
         tell("c9")
         assertEquals(written, keeper.draft("c9"))
@@ -106,7 +106,7 @@ class QuestionKeeperTest {
         tell(null, null)
         keeper.unsent("c1", written, field)
         assertEquals("Merge, then tell me", field.text)
-        assertEquals(QuestionKeeper.MOVED, field.note)
+        assertEquals(FieldNote.Question, field.note)
     }
 
     @Test fun whatWasWrittenForAQuestionOfAChatThatIsGoneIsInTheField() {
@@ -124,7 +124,7 @@ class QuestionKeeperTest {
         tell("c2", other)
         assertEquals(QuestionDraft(), keeper.draft("c2"))
         assertEquals("Merge, then tell me", field.text)
-        assertEquals(QuestionKeeper.MOVED, field.note)
+        assertEquals(FieldNote.Question, field.note)
     }
 
     @Test fun aChatMadeAnewForTheSameTerminalTakesAllOfIt() {

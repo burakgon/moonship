@@ -870,6 +870,39 @@ class ChatWritingTest {
         assertEquals("the name of a file is no command", "/etc/hosts stays as it is", phone.writing.instead)
     }
 
+    @Test fun theFieldSaysThatAMessageWaitsForTheAnswerToACard() = test {
+        val phone = phone()
+        phone.writing.type("Measure it")
+        phone.writing.send(now = false)
+        settled()
+        assertNull("nothing asks", phone.writing.note)
+        phone.writing.type("Keep the old names")
+        program.set(approval("a1"))
+        phone.writing.send(now = false)
+        settled()
+        assertEquals(FieldNote.Queued, phone.writing.note)
+        // What is written next is no longer that message.
+        phone.writing.type("A")
+        assertNull(phone.writing.note)
+        phone.writing.type("")
+        phone.writing.write("And the tests")
+        phone.writing.send(now = false)
+        settled()
+        assertEquals(FieldNote.Queued, phone.writing.note)
+        // Answered, the card is not over the field any more.
+        program.set(approval("a1").put("state", "answered"))
+        assertNull(phone.writing.note)
+        // One that was not taken waits for the person, and says so itself.
+        program.set(approval("a2"))
+        program.refuses["send"] = "The queue is full."
+        phone.writing.write("One more")
+        phone.writing.send(now = false)
+        assertEquals(FieldNote.Queued, phone.writing.note)
+        settled()
+        assertNull(phone.writing.note)
+        assertEquals("The queue is full.", phone.writing.outbox.single().why)
+    }
+
     // Files.
 
     @Test fun aFileComesToTheMessageItWasChosenFor() = test {
@@ -975,6 +1008,7 @@ class ChatWritingTest {
         assertEquals("Said and heard by nobody\n\nHalf-written", next.words)
         assertEquals("a.txt", next.writing.files.single().name)
         assertEquals("b.png", next.writing.kept.single().getString("name"))
+        assertEquals("the field says where they are from", FieldNote.Before, next.writing.note)
         assertTrue("in one place, not in two", before.writing.empty && before.writing.outbox.isEmpty() && Phone(scope, store).writing.empty)
         // Never over what is being written there already.
         before.writing.type("Older")
