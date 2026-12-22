@@ -249,8 +249,7 @@ private struct TasksList: View {
             } description: {
                 Text("Run an agent on a schedule.").foregroundStyle(Ink.secondary)
             } actions: {
-                Button("New Task", action: make)
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
+                Button("New Task", action: make).mainWay()
                     .disabled(maker == nil).accessibilityIdentifier("task-first")
             }
         } else if stands.contains(.asking) {
@@ -475,8 +474,8 @@ struct TaskPage: View {
             } description: {
                 if !why.unanswered { Text(verbatim: TaskWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
-                Button("Try Again") { Task { await fleet.taskBook(host).read(host) } }.accessibilityIdentifier(
-                    "task-again")
+                Button("Try Again") { Task { await fleet.taskBook(host).read(host) } }.quietWay()
+                    .accessibilityIdentifier("task-again")
             }
         default:
             if host.online {

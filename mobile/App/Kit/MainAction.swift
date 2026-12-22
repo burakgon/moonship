@@ -112,3 +112,18 @@ struct FootGround: View {
         .accessibilityHidden(true)
     }
 }
+
+extension View {
+    /// The way on from a page with nothing on it, where it begins something
+    /// or brings the page's own thing back: blue, as every main action.
+    func mainWay() -> some View {
+        buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue).controlSize(.large)
+            .padding(.top, 10)
+    }
+
+    /// What such a page offers else: to ask again, to show all, to look
+    /// somewhere else.
+    func quietWay() -> some View {
+        buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+    }
+}

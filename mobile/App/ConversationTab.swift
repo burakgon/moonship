@@ -175,7 +175,7 @@ struct ConversationTab: View {
             ContentUnavailableView {
                 Label("Nothing said yet", systemImage: "bubble.left")
             } actions: {
-                Button("Show Terminal") { terminal.showChat(false) }
+                Button("Show Terminal") { terminal.showChat(false) }.quietWay()
             }
         } else {
             ProgressView().opacity(host.online && talk.problem == nil ? 1 : 0)

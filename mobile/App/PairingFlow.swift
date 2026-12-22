@@ -200,12 +200,12 @@ struct ScanStep: View {
                 Image(systemName: ComputerStand.symbol(found.name)).font(.largeTitle).foregroundStyle(Ink.secondary)
                     .accessibilityHidden(true)
                 Text("The code of \(found.name) was read.").font(.headline)
-                Button("Scan Again") { adding.anew() }.plateButton().accessibilityIdentifier("pair-retry")
+                Button("Scan Again") { adding.anew() }.quietWay().accessibilityIdentifier("pair-retry")
             }
         } else if let problem = adding.problem {
             plate {
                 Text(verbatim: problem).accessibilityFocused($hearing).accessibilityIdentifier("pair-error")
-                Button("Try Again") { adding.anew() }.plateButton().accessibilityIdentifier("pair-retry")
+                Button("Try Again") { adding.anew() }.quietWay().accessibilityIdentifier("pair-retry")
             }
         } else if camera == .denied {
             plate {
@@ -213,7 +213,7 @@ struct ScanStep: View {
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .plateButton().accessibilityIdentifier("pair-settings")
+                .quietWay().accessibilityIdentifier("pair-settings")
             }
         } else if camera == .taken {
             plate {
@@ -222,7 +222,7 @@ struct ScanStep: View {
                     camera = .loading
                     turn += 1
                 }
-                .plateButton().accessibilityIdentifier("pair-retry")
+                .quietWay().accessibilityIdentifier("pair-retry")
             }
         } else if camera == .ready && looks {
             picture.aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 26))
@@ -257,13 +257,6 @@ struct ScanStep: View {
         }
         .frame(maxWidth: .infinity)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
-    }
-}
-
-extension View {
-    /// The one thing to do where a camera's picture would be.
-    fileprivate func plateButton() -> some View {
-        buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
     }
 }
 
@@ -393,8 +386,7 @@ struct CodeStep: View {
             adding.paste($0)
         }
         Button("From a File…", systemImage: "square.and.arrow.down") { importing = true }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-            .fixedSize(horizontal: true, vertical: false).accessibilityIdentifier("pair-file")
+            .quietWay().fixedSize(horizontal: true, vertical: false).accessibilityIdentifier("pair-file")
     }
 }
 
@@ -644,8 +636,7 @@ struct ConfirmStep: View {
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-            .accessibilityIdentifier("pair-settings")
+            .quietWay().accessibilityIdentifier("pair-settings")
         }
     }
 }

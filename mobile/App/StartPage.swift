@@ -336,8 +336,7 @@ private struct StartRoom: View {
             } description: {
                 Text("Open a folder on \(fleet.computerName(computer)) to work in.").foregroundStyle(Ink.secondary)
             } actions: {
-                Button("Open Folder…") { fleet.openFolder(on: computer) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
+                Button("Open Folder…") { fleet.openFolder(on: computer) }.mainWay()
                     .disabled(!computer.canInteract)
                     .accessibilityIdentifier("new-workspace-open-folder")
             }

@@ -92,8 +92,7 @@ struct ReleaseNotesPage: View {
                         status = .loading
                         attempt += 1
                     }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("release-notes-again")
+                    .quietWay().accessibilityIdentifier("release-notes-again")
                 }
             case .ready: EmptyView()
             }

@@ -78,7 +78,7 @@ struct ResumeSheet: View {
             if host.state == .dialing {
                 ProgressView()
             } else {
-                Button("Connect") { fleet.reconnect(host) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                Button("Connect") { fleet.reconnect(host) }.quietWay()
                     .accessibilityIdentifier("resume-connect")
             }
         }

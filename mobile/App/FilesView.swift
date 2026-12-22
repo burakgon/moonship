@@ -13,7 +13,7 @@ struct RetryNotice: View {
         } description: {
             Text(verbatim: error).textSelection(.enabled).foregroundStyle(Ink.secondary)
         } actions: {
-            Button("Try Again", action: retry).buttonStyle(.bordered)
+            Button("Try Again", action: retry).quietWay()
         }
     }
 }
@@ -549,7 +549,7 @@ struct FolderPage: View {
                     ContentUnavailableView {
                         Label("\(host.profile.name) is offline", systemImage: "wifi.slash")
                     } actions: {
-                        Button("Connect") { fleet.connect(host) }.buttonStyle(.bordered)
+                        Button("Connect") { fleet.connect(host) }.quietWay()
                             .accessibilityIdentifier("file-connect")
                     }
                 case .tooMany:
@@ -566,7 +566,7 @@ struct FolderPage: View {
                     } description: {
                         Text(verbatim: ProjectCopy.message(BridgeFailure.remote(reason))).foregroundStyle(Ink.secondary)
                     } actions: {
-                        Button("Try Again") { Task { await files.read(listing) } }.buttonStyle(.bordered)
+                        Button("Try Again") { Task { await files.read(listing) } }.quietWay()
                     }
                 }
             } else if listing.rows == nil {
@@ -579,7 +579,7 @@ struct FolderPage: View {
                         String(
                             localized: "files.show.hidden", defaultValue: "Show Hidden Files",
                             comment: "A button, where a folder holds nothing else")
-                    ) { files.hidden = true }.buttonStyle(.bordered).accessibilityIdentifier("file-hidden")
+                    ) { files.hidden = true }.quietWay().accessibilityIdentifier("file-hidden")
                 }
             } else {
                 ContentUnavailableView("Empty folder", systemImage: "folder")

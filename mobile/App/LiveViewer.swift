@@ -264,8 +264,7 @@ struct LiveViewer: View {
     @ViewBuilder private var another: some View {
         if !beside {
             Button("Choose Another Window", action: back)
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-                .accessibilityIdentifier("live-another")
+                .quietWay().accessibilityIdentifier("live-another")
         }
     }
 
@@ -366,13 +365,5 @@ struct LivePair: View {
     let action: () -> Void
     var body: some View {
         Button("Moonship Direct…", action: action).mainWay().accessibilityIdentifier("live-pair")
-    }
-}
-
-extension View {
-    /// The one way on from a page with nothing on it.
-    func mainWay() -> some View {
-        buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue).controlSize(.large)
-            .padding(.top, 10)
     }
 }

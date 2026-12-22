@@ -234,7 +234,7 @@ struct LiveScreens: View {
             case .refused: LiveSign(.refused, computer: host) { LivePair { pairing = true } }
             case .silent:
                 LiveSign(.silent, computer: host) {
-                    Button("Try Again") { Task { await model.refresh() } }.mainWay()
+                    Button("Try Again") { Task { await model.refresh() } }.quietWay()
                         .accessibilityIdentifier("live-again")
                 }
             case .off: LiveSign(.off, computer: host)

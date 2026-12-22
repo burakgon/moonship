@@ -554,13 +554,10 @@ struct WorkspaceList: View {
                     Label("No work yet", systemImage: "sparkle")
                 } actions: {
                     Button("Open Folder…") { fleet.panel = .addProject(host.id) }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
-                        .controlSize(.large).padding(.top, 10)
-                        .accessibilityIdentifier("list-open-folder")
+                        .mainWay().accessibilityIdentifier("list-open-folder")
                     // Whoever closed everything yesterday starts here.
                     if host.resumes {
-                        Button("Resume a Conversation…") { fleet.panel = .resume(host.id) }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                        Button("Resume a Conversation…") { fleet.panel = .resume(host.id) }.quietWay()
                             .accessibilityIdentifier("list-resume")
                     }
                 }
@@ -570,7 +567,7 @@ struct WorkspaceList: View {
                 } description: {
                     Text(verbatim: filter.named).foregroundStyle(Ink.secondary)
                 } actions: {
-                    Button("Show All") { filterWord = ListShows.all.rawValue }
+                    Button("Show All") { filterWord = ListShows.all.rawValue }.quietWay()
                         .accessibilityIdentifier("list-filter-all")
                 }
             }

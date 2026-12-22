@@ -486,7 +486,7 @@ private struct IssuesList: View {
                             place.filter.who = "all"
                             place.filter.label = nil
                         }
-                        .accessibilityIdentifier("issues-filter-all")
+                        .quietWay().accessibilityIdentifier("issues-filter-all")
                     }
                 }
             } else {
@@ -496,8 +496,7 @@ private struct IssuesList: View {
                         systemImage: HomeTab.issues.symbol)
                 } actions: {
                     if place.filter.state == "open" {
-                        Button("New Issue") { place.writing.begin(in: project) }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
+                        Button("New Issue") { place.writing.begin(in: project) }.mainWay()
                             .accessibilityIdentifier("issue-first")
                     }
                 }
@@ -532,7 +531,7 @@ private struct IssuesList: View {
                     Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary)
                 } actions: {
                     if fleet.issueProjects.count > 1 {
-                        Menu("Choose a Project") { projects }.buttonStyle(PlainAnswer())
+                        Menu("Choose a Project") { projects }.quietWay()
                             .accessibilityIdentifier("issues-choose-project")
                     }
                 }
@@ -551,7 +550,7 @@ private struct IssuesList: View {
             } description: {
                 if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
-                Button("Try Again", action: again).accessibilityIdentifier("issues-again")
+                Button("Try Again", action: again).quietWay().accessibilityIdentifier("issues-again")
             }
         }
     }
@@ -749,7 +748,7 @@ struct IssuePage: View {
             } description: {
                 if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
-                Button("Try Again", action: again).accessibilityIdentifier("issue-again")
+                Button("Try Again", action: again).quietWay().accessibilityIdentifier("issue-again")
             }
         } else if host.online {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
