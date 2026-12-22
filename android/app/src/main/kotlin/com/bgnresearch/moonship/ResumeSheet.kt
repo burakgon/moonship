@@ -67,9 +67,9 @@ import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
-import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
+import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fades

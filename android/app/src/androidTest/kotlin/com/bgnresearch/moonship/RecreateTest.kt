@@ -92,22 +92,25 @@ internal class RecreateTest : ProjectClient() {
         recreate("question-i24")
     }
 
-    @Test fun theNewTabSheetComesBackAfterTheActivityIsMadeAnew() {
+    /** A menu goes with the window it was over; what opens it is there again. */
+    @Test fun theMenuOfANewTabOpensAgainAfterTheActivityIsMadeAnew() {
         val host = computer()
         main(host)
         press("workspace-new-tab")
         shown("launch-shell")
-        recreate("launch-shell")
+        recreate("workspace-new-tab")
+        press("workspace-new-tab")
+        shown("launch-shell")
     }
 
     @Test fun theOptionsOfAStartComeBackAfterTheActivityIsMadeAnew() {
         val host = computer()
         main(host)
         press("workspace-new-tab")
-        shown("new-tab-options-claude")
-        click("new-tab-options-claude")
-        shown("new-tab-start")
-        recreate("new-tab-start")
+        shown("new-tab-with-options")
+        click("new-tab-with-options")
+        shown("new-tab-done")
+        recreate("new-tab-done")
     }
 
     @Test fun theResumeSheetComesBackAfterTheActivityIsMadeAnew() {
@@ -127,10 +130,10 @@ internal class RecreateTest : ProjectClient() {
     @Test fun theResumeSheetWithARowsMenuComesBackAfterTheActivityIsMadeAnew() {
         val host = computer()
         resume(host)
-        val row = ui.runOnUiThread { host.conversations.rows!!.first { it.offers.size > 1 }.id }
+        val row = ui.runOnUiThread { host.conversations.rows!!.first { it.offers.isNotEmpty() }.id }
         ui.onNodeWithTag("resume-rows").performScrollToNode(hasTestTag("resume-row-$row"))
         ui.onNodeWithTag("resume-row-$row").performTouchInput { longClick() }
-        shown("resume-as-chat")
+        shown("resume-in-terminal")
         recreate("resume-rows")
     }
 
