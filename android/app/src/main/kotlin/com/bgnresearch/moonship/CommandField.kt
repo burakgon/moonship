@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -58,6 +56,7 @@ import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.RoundControl
+import com.bgnresearch.moonship.kit.Settled
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.footGround
@@ -194,21 +193,6 @@ internal fun KeyboardAsked(session: Session, focus: FocusRequester) {
 @Composable
 internal fun Modifier.overWords(): Modifier = foot().pointerInput(Unit) {}.padding(top = Measure.gap)
     .footGround(Color(ink.terminal.background or 0xff000000.toInt()), Measure.gap)
-
-/** Whether a button has stood in its place for a moment. One that only just came there, or moved, meets a finger that was meant for what
- * was there before, and that press does not count. */
-internal class Settled(private val clock: () -> Long = SystemClock::uptimeMillis) {
-    private var place: Offset? = null
-    private var since = 0L
-
-    fun stands(at: Offset) {
-        if (at == place) return
-        place = at
-        since = clock()
-    }
-
-    val now get() = clock() - since >= 350
-}
 
 /** As much as a Terminal is given at once; a text that is longer already can still be made shorter. What is pasted in the field itself brings
  * the breaks of the place it was copied from. */

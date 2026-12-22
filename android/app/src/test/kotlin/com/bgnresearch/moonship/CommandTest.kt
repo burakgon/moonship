@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.TextRange
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.base64
@@ -108,24 +107,6 @@ class CommandTest {
         handed.arrived(words)
         assertFalse(handed.waits)
         assertEquals("make test", handed.before("make test"))
-    }
-
-    @Test fun aButtonThatOnlyJustCameTakesNoPress() {
-        var now = 1_000L
-        val button = Settled { now }
-        button.stands(Offset(16f, 600f))
-        assertFalse(button.now)
-        now += 349
-        assertFalse(button.now)
-        now += 1
-        assertTrue(button.now)
-        // It is told of its place with every frame.
-        button.stands(Offset(16f, 600f))
-        assertTrue(button.now)
-        button.stands(Offset(16f, 576f))
-        assertFalse(button.now)
-        now += 350
-        assertTrue(button.now)
     }
 
     @Test fun hiddenCharactersAreToldOnceNothingElseIsInTheWay() {

@@ -8,8 +8,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertTrue
@@ -74,15 +77,19 @@ internal abstract class ShellTour : Tour() {
 /** Presses what carries [tag] once it has stood in its place for a moment. An answer that only just came there, or that moved with the
  * keyboard, takes no press. */
 internal fun ComposeTestRule.pressOnceSettled(tag: String) {
+    val answer = onAllNodesWithTag(tag)[0]
     var place: Rect? = null
     var since = 0L
     waitUntil(12_000) {
-        val now = onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+        val now = answer.fetchSemanticsNode().boundsInWindow
         if (now != place) {
             place = now
             since = SystemClock.uptimeMillis()
         }
         SystemClock.uptimeMillis() - since > 500
     }
-    onNodeWithTag(tag).performClick()
+    answer.performClick()
 }
+
+/** Whether what carries [tag] stands in a dialog, as the answers of a question do. */
+internal fun ComposeTestRule.inDialog(tag: String) = onAllNodes(hasTestTag(tag) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty()

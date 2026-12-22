@@ -67,6 +67,7 @@ import com.bgnresearch.moonship.MoonTheme
 import com.bgnresearch.moonship.Preferences
 import com.bgnresearch.moonship.Sheet
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.pressOnceSettled
 import com.bgnresearch.moonship.saidOfKeyboard
 import com.bgnresearch.moonship.sheetEdge
 import java.util.concurrent.CopyOnWriteArrayList
@@ -1151,7 +1152,8 @@ internal class KitTest {
         settle()
         assertTrue(bounds("ask").height <= ui.activity.window.decorView.height)
         ui.onNodeWithTag("ask-cancel").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("close-24").performScrollTo().performClick()
+        ui.onNodeWithTag("close-24").performScrollTo()
+        ui.pressOnceSettled("close-24")
         assertEquals(listOf("24"), said)
     }
 
@@ -1170,10 +1172,42 @@ internal class KitTest {
         settle()
         assertTrue(bounds("close").bottom <= bounds("close-all").top)
         assertTrue(bounds("close-all").bottom <= bounds("ask-cancel").top + 1)
-        ui.onNodeWithTag("close-all").performClick()
+        ui.pressOnceSettled("close-all")
         settle()
         assertEquals(listOf("all"), said)
         assertFalse(open)
+    }
+
+    @Test fun anAnswerCountsOnlyOnceItHasStoodForAMomentAndCancelAtOnce() {
+        var open by mutableStateOf(false)
+        var lines by mutableStateOf(emptyList<String>())
+        draw { if (open) AskBeside("Close “Bench”?", listOf(Answer("Close Tab", "close") { said += "close" }), { open = false }, lines = lines) }
+        /** Presses right after [change], which finds the question [asked] or not, and says that this did not count. On a slow device the press
+         * can come late. Then it does count, and shows nothing: it is made again. */
+        fun tooSoon(asked: Boolean, change: () -> Unit) = assertTrue("no press came soon enough", (1..6).any {
+            ui.runOnUiThread { open = asked; lines = emptyList(); said.clear() }
+            settle()
+            Thread.sleep(400)
+            val since = SystemClock.uptimeMillis()
+            ui.runOnUiThread(change)
+            ui.onNodeWithTag("close").performClick()
+            val soon = SystemClock.uptimeMillis() - since < 350
+            settle()
+            if (soon) assertTrue(open && said.isEmpty())
+            soon
+        })
+        tooSoon(asked = false) { open = true }
+        // What comes in over it moves it.
+        tooSoon(asked = true) { lines = listOf("Claude Code is working.") }
+        ui.pressOnceSettled("close")
+        settle()
+        assertEquals(listOf("close"), said)
+        assertFalse(open)
+        ui.runOnUiThread { open = true }
+        ui.onNodeWithTag("ask-cancel").performClick()
+        settle()
+        assertFalse(open)
+        assertEquals(listOf("close"), said)
     }
 
     // The sheet
@@ -1227,7 +1261,7 @@ internal class KitTest {
         assertTrue(made && words.text.toString() == "Run the tests")
         ui.onNodeWithTag("make-close").performClick()
         settle()
-        ui.onNodeWithTag("make-discard").performClick()
+        ui.pressOnceSettled("make-discard")
         settle()
         assertFalse(made)
     }

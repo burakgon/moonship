@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -28,6 +27,7 @@ import com.bgnresearch.moonship.kit.DialogAnswer
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Settled
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.tagged
 
@@ -87,7 +87,7 @@ private fun PasteQuestion(paste: PasteTarget, cancel: () -> Unit, approve: () ->
     }
     var runs by remember(paste) { mutableStateOf(paste.runs) }
     // A press that was meant for what stood there before says yes to nothing.
-    val settled = remember(paste, runs) { Settled().apply { stands(Offset.Zero) } }
+    val settled = remember(paste, runs) { Settled() }
     val first = remember(paste) { FocusRequester() }
     val place = "${visibleText(paste.target.host.profile.name)} · ${visibleText(paste.session.tabTitle)}"
     // It stays in sight while the text is read, where there is room for both.

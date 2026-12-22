@@ -379,7 +379,7 @@ internal class ShotsTest : ProjectClient() {
         waitFor("asked first") { room.formQuestion == "terminal" }
         Thread.sleep(500)
         capture("chat-form-question-$theme")
-        ui.onNodeWithTag("form-confirm").performClick()
+        ui.pressOnceSettled("form-confirm")
         waitFor("as a Terminal", 30_000) { room.state?.form == "terminal" && room.formQuestion == null }
         Thread.sleep(1_500)
         capture("chat-as-terminal-$theme")
@@ -847,7 +847,7 @@ internal class ShotsTest : ProjectClient() {
         press("workspace-tools")
         Thread.sleep(600)
         click("as-chat")
-        ui.onNodeWithTag("form-confirm").performClick()
+        ui.pressOnceSettled("form-confirm")
         waitFor("a chat in its place", 30_000) {
             val selected = host.selected
             selected != null && selected != terminal && host.chat(selected) != null && host.sessions[terminal] == null

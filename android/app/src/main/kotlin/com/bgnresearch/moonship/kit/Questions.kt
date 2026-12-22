@@ -32,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -126,16 +128,24 @@ internal class Answer(val words: String, val tag: String = "", val danger: Boole
 
 /** Asks before something is lost: the thing by its name in the [title] ("Delete “Skip idle frames”?"), what goes with it in the [lines],
  * and the answers, red where they destroy. A single one stands beside Cancel; more of them stand under each other, Cancel last, and
- * scroll with the lines where the window is too low for all. */
+ * scroll with the lines where the window is too low for all.
+ *
+ * It comes where a finger just was, so an answer counts only once it has stood in its place for a moment ([Settled]), and again once lines
+ * that came in later have moved it. Cancel, Back and a press beside the question lose nothing and count at once. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AskBeside(title: String, answers: List<Answer>, dismiss: () -> Unit, tag: String = "ask", lines: List<String> = emptyList()) {
+    val settled = remember(title, answers.map { it.words }) { Settled() }
     fun give(answer: Answer) {
+        if (!settled.now) return
         dismiss()
         answer.run()
     }
     val said: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { for (line in lines) NameText(line, color = ink.muted) }
+        // By how high they are, and not by where an answer is: that one goes along where the whole question is scrolled.
+        Column(Modifier.onSizeChanged { settled.stands(Offset(0f, it.height.toFloat())) }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (line in lines) NameText(line, color = ink.muted)
+        }
     }
     val only = answers.singleOrNull()
     if (only != null) AlertDialog(dismiss, title = { NameText(title, style = Type.title) },

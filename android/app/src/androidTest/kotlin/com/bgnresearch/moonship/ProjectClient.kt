@@ -16,7 +16,9 @@ internal abstract class ProjectClient : EmulatorClient() {
     /** A press on [tag] where it stands, and in the session's "…" where that is the only place that has it. */
     protected fun press(tag: String) {
         if (tag in MENU && !shown(tag)) return choose(tag)
-        ui.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
+        val node = ui.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+        // An answer of a question counts only once it has stood there for a moment.
+        if (ui.inDialog(tag)) ui.pressOnceSettled(tag) else node.performClick()
     }
 
     /** Opens the session's "…" and presses [rows] in it one after another: each but the last opens more. */
@@ -33,7 +35,7 @@ internal abstract class ProjectClient : EmulatorClient() {
     protected fun close(tab: Session) {
         ui.runOnUiThread { fleet.closeAsked = Target(tab) }
         ui.waitUntil(10_000) { shown("confirm-action") || shown("undo-close-${tab.id}") }
-        if (shown("confirm-action")) ui.onNodeWithTag("confirm-action").performClick()
+        if (shown("confirm-action")) ui.pressOnceSettled("confirm-action")
         ui.waitForIdle()
     }
 

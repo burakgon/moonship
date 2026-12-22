@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import com.bgnresearch.moonship.kit.Answer
@@ -79,8 +78,6 @@ internal fun WebReview(link: WebInvitation, close: () -> Unit) {
     val url = site?.url ?: link.text
     // They are settled as the question comes: one that came or went later would move the others under the finger.
     val ways = remember(link) { LinkWay.of(url, site, link.available) }
-    // It comes where the finger just was. The second press of two is not an answer to it.
-    val settled = remember(link) { Settled().apply { stands(Offset.Zero) } }
     val name = visibleText(link.name)
     val unsure = t(R.string.link_unconfirmed)
     val told = mapOf(WebInvitation.Result.Opened to t(R.string.link_opened, name), WebInvitation.Result.Denied to t(R.string.link_refused, name),
@@ -113,10 +110,10 @@ internal fun WebReview(link: WebInvitation, close: () -> Unit) {
             LinkWay.Computer -> link.available
             else -> true
         }
-        Answer(words, tag, danger = false, enabled = able) { if (settled.now) open(way) }
+        Answer(words, tag, danger = false, enabled = able) { open(way) }
     }
     val shown = shownLink(url)
     // One that is too long for a title stands whole under the place it leads to.
     val place = site?.authority?.takeIf { shown.length > 90 }
-    AskBeside(place ?: shown, answers, { if (settled.now) close() }, tag = "link", lines = if (place == null) emptyList() else listOf(shown))
+    AskBeside(place ?: shown, answers, close, tag = "link", lines = if (place == null) emptyList() else listOf(shown))
 }

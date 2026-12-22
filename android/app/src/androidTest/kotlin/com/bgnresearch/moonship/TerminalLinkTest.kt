@@ -15,8 +15,6 @@ internal class TerminalLinkTest : ShellTour() {
     private fun press(owner: Session, link: String) {
         main { checkNotNull(owner.view).callbacks.onLink(link) }
         wait("link")
-        // It takes no press, and no Back, before it has stood there for a moment.
-        Thread.sleep(500)
         ui.waitForIdle()
     }
 

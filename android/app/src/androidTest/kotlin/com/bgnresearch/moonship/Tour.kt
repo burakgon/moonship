@@ -126,8 +126,9 @@ internal abstract class Tour : ProjectClient() {
         return found.config[SemanticsProperties.TestTag]
     }
 
+    /** Presses what carries [tag]. An answer of a question counts only once it has stood there for a moment. */
     protected fun tap(tag: String) {
-        node(tag).performClick()
+        if (ui.inDialog(tag)) ui.pressOnceSettled(tag) else node(tag).performClick()
         Thread.sleep(70)
     }
 
