@@ -37,7 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -59,12 +59,12 @@ import org.json.JSONObject
 internal fun PullScreen(fleet: Fleet, page: PullPage) {
     LaunchedEffect(page) { page.load() }
     val pull = page.pull
-    val uri = LocalUriHandler.current
+    val context = LocalContext.current
     Column(Modifier.fillMaxSize().testTag("pull-page")) {
         Top(page.shown?.let { "#$it" } ?: t(R.string.pull_title), visibleText(page.ws.name),
             if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.pull_refresh), Modifier.testTag("pull-refresh")) { page.load() }
-            if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { try { uri.openUri(pull.text("url")) } catch (_: Exception) {} }
+            if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { context.openOut(pull.text("url")) }
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         // 0.31: GitHub answers through the computer, and slowly at times: after four seconds the page says it still reads.
@@ -273,7 +273,7 @@ private fun CheckRow(page: PullPage, check: JSONObject) {
 
 @Composable
 private fun FailedLog(log: JSONObject) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(start = 32.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         log.text("error", 600).takeIf { it.isNotEmpty() }?.let { Text(said(it), color = ink.warning, fontSize = 14.sp) }
         log.text("step", 300).takeIf { it.isNotEmpty() }?.let { Text(t(R.string.check_step, visibleText(it)), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium) }

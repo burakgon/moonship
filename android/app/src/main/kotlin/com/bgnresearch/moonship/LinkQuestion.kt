@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -21,6 +22,21 @@ internal fun webLink(text: String): Boolean {
         parsed.scheme?.lowercase() in listOf("http", "https") &&
             parsed.host != null && parsed.userInfo == null && (parsed.port == -1 || parsed.port in 1..65535)
     } catch (_: Exception) { false }
+}
+
+/**
+ * Whether words may lead there, out of the app: to a page, or a letter, and to nothing else, as in the window. A link may
+ * lead to a program, which a press on what an agent or a stranger wrote should not run.
+ */
+internal fun leadsOut(link: String): Boolean =
+    webLink(link) || link.length <= 8192 && link.startsWith("mailto:", ignoreCase = true) && link.none { it.isISOControl() }
+
+/** Opens it in the browser, or in the mail app: where words may lead ([leadsOut]). */
+internal fun Context.openOut(link: String) {
+    if (!leadsOut(link)) return
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+    } catch (_: ActivityNotFoundException) { /* nothing here opens it */ }
 }
 
 @Composable

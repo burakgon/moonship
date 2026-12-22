@@ -25,7 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,7 +53,7 @@ internal fun InboxPage(fleet: Fleet) {
 internal fun InboxList(fleet: Fleet) {
     val hosts = fleet.saved.filter { it.board.able }
     LaunchedEffect(hosts.map { it.board.marks?.notices }) { for (host in hosts) host.board.noticeBook.readNotices() }
-    val uri = LocalUriHandler.current
+    val context = LocalContext.current
     Column {
         val all = hosts.flatMap { host -> host.board.noticeBook.notices?.list.orEmpty().map { host to it } }.sortedByDescending { it.second.at }
         if (all.any { !it.second.read }) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
@@ -69,7 +69,7 @@ internal fun InboxList(fleet: Fleet) {
                 notice.workspace.isNotEmpty() -> host.projects.listing.workspaces.firstOrNull { it.id == notice.workspace }
                     ?.let { host.projects.activate(fleet, it) }
             }
-            if (notice.link.isNotEmpty() && notice.terminal == 0) try { uri.openUri(notice.link) } catch (_: Exception) {}
+            if (notice.link.isNotEmpty() && notice.terminal == 0) context.openOut(notice.link)
         }
     }
 }

@@ -1,7 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
@@ -34,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
 import com.bgnresearch.moonship.bridge.CommitChoice
 import com.bgnresearch.moonship.bridge.GitPaused
 import com.bgnresearch.moonship.bridge.ShipStatus
@@ -161,7 +158,7 @@ private fun PullLine(pr: PullRequest, open: (() -> Unit)? = null) {
         else -> R.string.ship_open_state
     })
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-        if (open != null) open() else try { context.startActivity(Intent(Intent.ACTION_VIEW, pr.url.toUri())) } catch (_: ActivityNotFoundException) {}
+        if (open != null) open() else context.openOut(pr.url)
     }.padding(horizontal = 10.dp).testTag("changes-pr"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Sign(S.PullRequest, tint = tone, size = 17.dp)
@@ -311,9 +308,7 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
 @Composable
 private fun StepsMenu(fleet: Fleet, page: ReviewPage, steps: List<Step>, open: Boolean, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val link = { url: String ->
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: ActivityNotFoundException) {}
-    }
+    val link = context::openOut
     Menu(open, dismiss) {
         for (step in steps.filter { it != Step.Delete }) DropdownMenuItem(text = { Text(label(step, page), color = if (step == Step.Discard) ink.danger else ink.text) },
             modifier = Modifier.testTag("step-" + step.name.lowercase()), onClick = { dismiss(); take(fleet, page, step, link) })
@@ -333,9 +328,7 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
     val main = page.next()
     val others = page.others(main)
     var menu by remember { mutableStateOf(false) }
-    val open = { url: String ->
-        try { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: ActivityNotFoundException) {}
-    }
+    val open = context::openOut
     val busy = desk.working
     Column(Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
         ship.paused?.let { paused -> Paused(fleet, page, paused) }

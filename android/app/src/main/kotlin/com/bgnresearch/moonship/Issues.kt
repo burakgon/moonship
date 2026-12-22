@@ -46,7 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
@@ -477,8 +477,8 @@ private fun Caption(words: String) = Text(words, color = ink.quiet, fontSize = 1
 internal fun IssueScreen(fleet: Fleet, page: IssuePage) {
     LaunchedEffect(page) { page.load() }
     val issue = page.issue
-    val uri = LocalUriHandler.current
-    fun open(url: String) { try { uri.openUri(url) } catch (_: Exception) {} }
+    val context = LocalContext.current
+    fun open(url: String) = context.openOut(url)
     Column(Modifier.fillMaxSize().testTag("issue-page")) {
         Top("#${page.number}", visibleText(page.project.name), { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
             Tool(G.RefreshCw, t(R.string.issues_refresh)) { page.load() }
