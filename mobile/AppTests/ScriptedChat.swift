@@ -246,6 +246,14 @@ import Testing
         open()
     }
 
+    /// The Terminal goes on with another conversation: its program says
+    /// hello anew.
+    func helloAgain() {
+        start()
+        open()
+        for line in computer.chats[5] ?? [] { say(line) }
+    }
+
     private func line(_ object: [String: Any]) -> String {
         String(
             decoding: (try? JSONSerialization.data(withJSONObject: object, options: .sortedKeys)) ?? Data(),
@@ -332,6 +340,12 @@ import Testing
     /// takes a press.
     func press(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws {
         try await press(place) { Self.name(of: $0) == id }
+    }
+
+    /// Whether a control of that name is in sight.
+    func shows(_ id: String) -> Bool {
+        Self.heard
+        return element(in: window) { Self.name(of: $0) == id } != nil
     }
 
     /// The same for one that has only what VoiceOver says of it.

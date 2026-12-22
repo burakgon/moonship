@@ -61,6 +61,36 @@ import Testing
         #expect(talk.feed.draft == "@plan.md ")
     }
 
+    /// The Terminal may go on with another agent's conversation.
+    @Test func theCommandsOfferedAreThoseOfTheConversationThatIsThere() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        talk.answers["commands"] = #""commands":[{"name":"/bench","about":"Measures it"}]"#
+        try await talk.appear()
+        talk.feed.write("/")
+        try await talk.until { talk.shows("suggest-/bench") }
+        talk.answers["commands"] = #""commands":[{"name":"/ring","about":"Draws it"}]"#
+        talk.helloAgain()
+        try await talk.until { talk.shows("suggest-/ring") }
+        #expect(!talk.shows("suggest-/bench") && talk.asked("commands").count == 2)
+        #expect(ChatSlash.names("/ring", feed: talk.feed) && !ChatSlash.names("/bench", feed: talk.feed))
+    }
+
+    /// And in another folder, which can't be listed here.
+    @Test func theFilesOfTheFolderBeforeAreNotOffered() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        talk.computer.files = ["bench.ml"]
+        try await talk.appear()
+        talk.feed.write("@")
+        try await talk.until { talk.shows("suggest-bench.ml") }
+        talk.computer.files = nil
+        talk.helloAgain()
+        try await talk.until { talk.computer.listings == 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!talk.shows("suggest-bench.ml"))
+    }
+
     @Test func aCommandIsOfferedHoweverItIsWritten() {
         let list = [("/ring", "Isıt"), ("/plan", "Önce işi böl"), ("/işle", "")].map {
             ChatSlash(name: $0.0, about: $0.1, hint: "", run: .words)

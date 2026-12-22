@@ -98,7 +98,6 @@ struct ChatComposer<Over: View>: View {
     private var waits: Bool { feed.reading > 0 }
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
-    @State private var paths: ChatFiles?
     /// Full Access, asked once before it is given.
     @State private var askingFull: ChatAccess.Choice?
     /// The field is in a narrow pane.
@@ -170,7 +169,7 @@ struct ChatComposer<Over: View>: View {
                 Suggestion(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
         }
-        return (paths?.named(asking.query) ?? []).map { Suggestion(name: $0, about: "", away: false) }
+        return (feed.paths?.named(asking.query) ?? []).map { Suggestion(name: $0, about: "", away: false) }
     }
 
     /// What the plane shows now, the highest claim first.
@@ -225,7 +224,7 @@ struct ChatComposer<Over: View>: View {
                 }
             #endif
         }
-        .task(id: needs) { if let needs { await load(needs) } }
+        .task(id: [needs.map(String.init), feed.hello?.chat]) { if let needs { await load(needs) } }
         .sheet(isPresented: $startsWith) {
             ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
         }
@@ -602,12 +601,13 @@ struct ChatComposer<Over: View>: View {
     private func load(_ mark: Character) async {
         if mark == "/" {
             await feed.readCommands()
-        } else if let bridge = host.bridge,
+        } else if let bridge = host.bridge, let hello = feed.hello,
             // Anew for each: the agent makes files meanwhile. What is known
             // is offered until then, and where the list does not come.
-            let found = try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? "")
+            let found = try? await bridge.projectFiles(terminal: terminal.id, in: hello.folder)
         {
-            paths = await ChatFiles.of(found.paths)
+            let paths = await ChatFiles.of(found.paths)
+            if feed.hello?.chat == hello.chat { feed.paths = paths }
         }
     }
 

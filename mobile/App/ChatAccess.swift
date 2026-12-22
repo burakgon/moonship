@@ -327,10 +327,12 @@ struct ChatSlash: Identifiable, Equatable {
 }
 
 extension ChatFeed {
-    /// Asks for the commands the agent has, once.
+    /// Asks for the commands the agent has, once for a conversation. An
+    /// answer that comes once another is here is not that one's.
     func readCommands() async {
-        guard commands.isEmpty else { return }
+        guard commands.isEmpty, let hello else { return }
         let answer = try? await session.request(["do": "commands"])
+        guard self.hello?.chat == hello.chat else { return }
         commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
             guard let name = command["name"]?.string else { return nil }
             // What it does, in the phone's language where the engine's table says it.

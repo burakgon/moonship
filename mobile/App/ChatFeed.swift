@@ -86,8 +86,10 @@ final class ChatFeed {
     /// went left them, or a conversation its Terminal showed before. And of
     /// a message sent from it that waits behind a card.
     var fieldNote: String?
-    /// The agent's own commands, once it was asked for them.
+    /// The agent's own commands and the files of its folder, once they were
+    /// asked for: those of the conversation that is here.
     var commands = [(name: String, about: String, hint: String)]()
+    var paths: ChatFiles?
     @ObservationIgnored private var questionsKey: String?
     /// The conversation for which what this phone kept was sent again.
     @ObservationIgnored var resumed: String?
@@ -261,8 +263,13 @@ final class ChatFeed {
     func look(at picture: ChatPicture) { looking = picture }
 
     private func sync() {
-        // The ids of another conversation may be those of this one.
-        if let hello, session.hello?.chat != hello.chat { shelf.clear() }
+        // The ids of another conversation may be those of this one, and its
+        // agent and its folder others.
+        if let hello, session.hello?.chat != hello.chat {
+            shelf.clear()
+            commands = []
+            paths = nil
+        }
         if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }
         items = session.items
         let named = Self.named(items)
