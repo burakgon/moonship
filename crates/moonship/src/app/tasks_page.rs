@@ -2667,6 +2667,29 @@ impl TasksPage {
         }
     }
 
+    /// Hands the pointer, pressed or held since, to the field with the keys.
+    fn point_in_text(&mut self, m: &window::Mouse, layout: &Layout, scale: f64) {
+        let part = |is: &dyn Fn(&Part) -> bool| layout.parts.iter().find(|(part, _)| is(part)).map(|(_, r)| *r);
+        match (&self.focus, &mut self.form) {
+            (Some(Spot::Search), _) => {
+                if let Some(r) = layout.head.spots.rect(page::Part::Search) {
+                    self.search.pointer_in(Style::Quiet, m, page::search_inner(r, scale), scale);
+                }
+            }
+            (Some(Spot::Field(f)), Some(form)) => {
+                if let Some(r) = part(&|part| matches!(part, Part::Field(which, _) if which == f)) {
+                    form.field(*f).pointer_in(face(*f), m, Rect { x: r.x + px(10., scale), width: r.width - px(20., scale), ..r }, scale);
+                }
+            }
+            (Some(Spot::Words), Some(form)) => {
+                if let Some(r) = part(&|part| matches!(part, Part::Words_)) {
+                    form.words.mouse(m, words_rect(r, scale), scale);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
@@ -2700,9 +2723,7 @@ impl TasksPage {
                                 self.blur(&waker);
                             }
                             self.focus = Some(Spot::Search);
-                            if let Some(r) = layout.head.spots.rect(page::Part::Search) {
-                                self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
-                            }
+                            self.point_in_text(m, &layout, scale);
                             return Outcome::Stay;
                         }
                         // A field takes the press itself: the caret goes
@@ -2714,38 +2735,26 @@ impl TasksPage {
                                 self.blur(&waker);
                             }
                             self.focus = Some(Spot::Field(f));
-                            let r = layout.parts.iter().find(|(part, _)| matches!(part, Part::Field(which, _) if *which == f)).map(|(_, r)| *r);
-                            if let (Some(form), Some(r)) = (&mut self.form, r) {
-                                let inner = Rect { x: r.x + px(10., scale), width: r.width - px(20., scale), ..r };
-                                let extend = m.modifiers & modifiers::SHIFT != 0;
-                                form.field(f).locate_in(face(f), m.x, inner, scale, extend, m.clicks);
-                            }
+                            self.point_in_text(m, &layout, scale);
                             return Outcome::Stay;
                         }
-                        if let (Some(Spot::Words), Some((_, r))) = (&spot, layout.parts.iter().find(|(p, _)| matches!(p, Part::Words_))) {
-                            let inner = words_rect(*r, scale);
+                        if spot == Some(Spot::Words) {
                             if self.focus != Some(Spot::Words) {
                                 self.blur(&waker);
                             }
                             self.focus = Some(Spot::Words);
-                            if let Some(form) = &mut self.form {
-                                form.words.mouse(m, inner, scale);
-                            }
+                            self.point_in_text(m, &layout, scale);
                             return Outcome::Stay;
                         }
                         self.pressed = spot;
                         Outcome::Stay
                     }
                     MouseKind::Dragged => {
-                        if let (Some(Spot::Words), Some(form), Some((_, r))) = (&self.focus, &mut self.form, layout.parts.iter().find(|(p, _)| matches!(p, Part::Words_))) {
-                            form.words.mouse(m, words_rect(*r, scale), scale);
-                        }
+                        self.point_in_text(m, &layout, scale);
                         Outcome::Stay
                     }
                     MouseKind::Up if m.button == 0 => {
-                        if let (Some(Spot::Words), Some(form), Some((_, r))) = (&self.focus, &mut self.form, layout.parts.iter().find(|(p, _)| matches!(p, Part::Words_))) {
-                            form.words.mouse(m, words_rect(*r, scale), scale);
-                        }
+                        self.point_in_text(m, &layout, scale);
                         let pressed = self.pressed.take();
                         match (pressed, spot) {
                             (Some(a), Some(b)) if a == b => self.press(view, a, &layout),

@@ -2067,6 +2067,30 @@ impl App {
         let [x, y, width, height] = self.place_of(what);
         (x + width / 2, y + height / 2)
     }
+    /// What Copy gives of a field once the pointer was held from its end to
+    /// the left edge of the window, and once from its start to beyond its
+    /// right side.
+    #[track_caller]
+    fn dragged_over(&mut self, field: &str) -> [String; 2] {
+        let [x, y, width, height] = self.place_of(field);
+        let y = y + height / 2;
+        let copied = |app: &mut Self| app.ask("copy").strip_prefix("ok ").unwrap_or_default().trim_end().to_owned();
+        let (start, end) = (x + 22, x + width - 22);
+        [(end, 6), (start, x + width + 90)].map(|(from, to)| {
+            // Its first letter alone was copied before.
+            self.at_once(&[format!("mouse down 0 {start} {y}"), format!("mouse up 0 {start} {y}")]);
+            send_key(self, 0x7c, 1 << 17);
+            let first = copied(self);
+            assert_eq!(first.chars().count(), 1, "{field}: {first:?}");
+            self.at_once(&[
+                format!("mouse down 0 {from} {y}"),
+                format!("mouse drag 0 {} {y}", (from + to) / 2),
+                format!("mouse drag 0 {to} {y}"),
+                format!("mouse up 0 {to} {y}"),
+            ]);
+            copied(self)
+        })
+    }
     /// The rectangle of what the scene names so.
     #[track_caller]
     fn place_of(&mut self, what: &str) -> [i32; 4] {

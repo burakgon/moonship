@@ -1753,8 +1753,8 @@ fn a_right_press_on_a_saved_view_offers_its_new_name_and_its_end() {
 }
 
 /// What is written in each field of Pull Requests is selected and copied
-/// there: in a saved view's name, a new workspace's, and what is searched
-/// for.
+/// there, by the keys and by the pointer: in a saved view's name, a new
+/// workspace's, and what is searched for.
 #[test]
 fn every_field_of_pull_requests_is_written_in_and_copied_from() {
     let host = Client::new();
@@ -1768,6 +1768,7 @@ fn every_field_of_pull_requests_is_written_in_and_copied_from() {
         until(|| app.scene().lines().any(|line| line.starts_with(&start) && line.ends_with(&end)));
         app.ask("select-all");
         assert_eq!(app.ask("copy"), format!("ok {words}é\n"));
+        assert_eq!(app.dragged_over(field), [format!("{words}é"), format!("{words}é")], "{field}");
     };
     app.click("pulls picker-author");
     app.choose("sam");

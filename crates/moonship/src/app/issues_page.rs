@@ -2854,10 +2854,10 @@ impl IssuesPage {
         let inner = Self::inner(r, scale);
         let line = Rect { x: r.x + px(10., scale), width: r.width - px(20., scale), ..r };
         match spot {
-            Spot::Search if m.kind == MouseKind::Down => self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks),
-            Spot::Title if m.kind == MouseKind::Down => {
+            Spot::Search => self.search.pointer_in(Style::Quiet, m, page::search_inner(r, scale), scale),
+            Spot::Title => {
                 if let Some(form) = &mut self.new {
-                    form.title.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                    form.title.pointer_in(Style::Quiet, m, line, scale);
                 }
             }
             Spot::Comment => {
@@ -2868,9 +2868,9 @@ impl IssuesPage {
                     form.body.mouse(m, inner, scale);
                 }
             }
-            Spot::EditTitle if m.kind == MouseKind::Down => {
+            Spot::EditTitle => {
                 if let Some((title, _)) = &mut self.editing {
-                    title.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                    title.pointer_in(Style::Quiet, m, line, scale);
                 }
             }
             Spot::EditBody => {

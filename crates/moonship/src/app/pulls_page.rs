@@ -932,12 +932,18 @@ impl PullsPage {
                         if spot == Some(Spot::StartName) {
                             self.focus = Some(Spot::StartName);
                             if let Some(start) = &mut self.start {
-                                start.name.locate_in(Style::Quiet, m.x, start_name_room(name_r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                                start.name.pointer_in(Style::Quiet, m, start_name_room(name_r, scale), scale);
                             }
                         }
                         self.pressed = spot;
                     }
-                    MouseKind::Up => {
+                    MouseKind::Dragged | MouseKind::Up => {
+                        if let Some(start) = &mut self.start {
+                            start.name.pointer_in(Style::Quiet, m, start_name_room(name_r, scale), scale);
+                        }
+                        if m.kind == MouseKind::Dragged {
+                            return Some(Outcome::Stay);
+                        }
                         let pressed = self.pressed.take();
                         if pressed.is_some() && pressed == spot {
                             match spot {
@@ -1712,6 +1718,23 @@ impl PullsPage {
         }
     }
 
+    /// Hands the pointer, pressed or held since, to the field with the keys.
+    fn point_in_text(&mut self, m: &window::Mouse, l: &Layout, scale: f64) {
+        match self.focus {
+            Some(Spot::Search) => {
+                if let Some(r) = l.head.spots.rect(page::Part::Search) {
+                    self.search.pointer_in(Style::Quiet, m, page::search_inner(r, scale), scale);
+                }
+            }
+            Some(Spot::ViewName) => {
+                if let (Some(field), Some((r, ..))) = (&mut self.naming, l.naming) {
+                    field.pointer_in(Style::Note, m, view_name_room(r, scale), scale);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn input(&mut self, view: View, list: &mut PullList, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
         if let Some(outcome) = self.sheet_input(view, event, room, scale) {
@@ -1750,23 +1773,16 @@ impl PullsPage {
                         if !l.sheet.contains(m.x, m.y) {
                             return Outcome::Close;
                         }
-                        if spot == Some(Spot::Search)
-                            && let Some(r) = l.head.spots.rect(page::Part::Search)
-                        {
-                            self.focus = Some(Spot::Search);
-                            self.search.locate_in(Style::Quiet, m.x, page::search_inner(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
-                            return Outcome::Stay;
-                        }
-                        if spot == Some(Spot::ViewName) {
-                            self.focus = Some(Spot::ViewName);
-                            if let (Some(field), Some((r, ..))) = (&mut self.naming, l.naming) {
-                                field.locate_in(Style::Note, m.x, view_name_room(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
-                            }
+                        if let Some(Spot::Search | Spot::ViewName) = &spot {
+                            self.focus = spot;
+                            self.point_in_text(m, &l, scale);
                             return Outcome::Stay;
                         }
                         self.pressed = spot;
                     }
+                    MouseKind::Dragged => self.point_in_text(m, &l, scale),
                     MouseKind::Up => {
+                        self.point_in_text(m, &l, scale);
                         let pressed = self.pressed.take();
                         if let (Some(a), Some(b)) = (pressed, spot)
                             && a == b

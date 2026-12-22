@@ -720,6 +720,23 @@ impl TextField {
         start
     }
 
+    /// Takes the pointer for a field painted in `r`: a press puts the cursor
+    /// there, or takes a word or all of it, and what the pointer goes over
+    /// while it is held is selected.
+    pub(super) fn pointer_in(&mut self, style: Style, m: &desktop::window::Mouse, r: Rect, scale: f64) {
+        use desktop::window::{MouseKind, modifiers::SHIFT};
+        match m.kind {
+            MouseKind::Down => {
+                self.dragging = false;
+                self.locate_in(style, m.x, r, scale, m.modifiers & SHIFT != 0, m.clicks);
+                self.dragging = true;
+            }
+            MouseKind::Dragged if self.dragging => self.locate_in(style, m.x, r, scale, true, 1),
+            MouseKind::Up => self.dragging = false,
+            _ => {}
+        }
+    }
+
     pub(super) fn locate(&mut self, x: f64, r: Rect, scale: f64, extend: bool, clicks: usize) {
         self.locate_in(Style::Diff, x, r, scale, extend, clicks)
     }

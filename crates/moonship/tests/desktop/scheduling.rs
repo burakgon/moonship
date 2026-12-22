@@ -1552,7 +1552,8 @@ fn a_new_issue_written_on_after_esc_says_again_that_the_next_one_leaves_it() {
 }
 
 /// What is written in each field of Issues and of Scheduled Tasks is
-/// selected and copied there, by their keys and by the Edit menu.
+/// selected and copied there, by their keys, by the Edit menu and by the
+/// pointer, also where it leaves the page before it is let go.
 #[test]
 fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
     let host = Client::new();
@@ -1569,6 +1570,7 @@ fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
         until(|| app.scene().lines().any(|line| line.starts_with(&start) && line.ends_with(&end)));
         app.ask("select-all");
         assert_eq!(app.ask("copy"), format!("ok {words}é\n"));
+        assert_eq!(app.dragged_over(field), [format!("{words}é"), format!("{words}é")], "{field}");
     };
     app.ask("command 402");
     see(&mut app, "\nissues row #41 ");
