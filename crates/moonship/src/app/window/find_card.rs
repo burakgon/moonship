@@ -19,6 +19,16 @@ pub(super) fn copies_and_pastes(pane: &Pane) -> (bool, bool) {
     (pane.selects(), true)
 }
 
+/// Whether a chat's card ends before the chat hears `event`: a press beside
+/// it, or the keys that open the card under the chat's name in its place.
+pub(super) fn gives_way(event: &Event) -> bool {
+    match event {
+        Event::Mouse(m) => m.kind == MouseKind::Down,
+        Event::Command(n) => Command::numbered(*n) == Some(Command::AboutConversation),
+        _ => false,
+    }
+}
+
 impl Viewer {
     /// The card of the Pane keys go to, laid out, if it has one.
     pub(super) fn find_bar(&self) -> Option<FindBar> {
@@ -170,6 +180,19 @@ impl Viewer {
             Pressed::Pane(i) => Some(i),
             Pressed::Find(_) => Some(self.focused),
             _ => None,
+        }
+    }
+
+    /// Find with the words that are selected (⌘E): in a chat those of the
+    /// message, looked for in the chat.
+    pub(super) fn find_chosen(&mut self, view: View) {
+        let Some(pane) = self.panes.get_mut(self.focused) else { return };
+        if !pane.talk {
+            return pane.find_selected(view);
+        }
+        if let Some(line) = self.talks.chosen_line(&self.connection, pane.id) {
+            pane.find_at(view, line, (u64::MAX, 0));
+            self.chat_find(view, None);
         }
     }
 

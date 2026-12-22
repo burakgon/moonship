@@ -45,6 +45,9 @@ const FEED_LEAST: f64 = 60.;
 const DOCK_BOTTOM: f64 = 18.;
 /// Further than this from the end, a round button leads there.
 const FAR: f64 = 48.;
+/// What a match brought into view keeps from the edges of a table wider
+/// than its room, which fade.
+const PAN_AIR: f64 = 20.;
 
 /// Where a chat's parts are, in pixels.
 #[derive(Debug, Clone, Copy)]
@@ -736,10 +739,45 @@ impl Talk {
     }
 
     /// Opens what folds the match shown, its turn, its run of steps or its
-    /// thought, and brings it into view, a third down the feed.
+    /// thought, and brings it into view, a third down the feed: the line it
+    /// is in, as a message can be longer than the feed is high. A table wider
+    /// than its room moves as far as it must.
     pub fn show_found(&mut self, frame: &Frame) {
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
         self.bring(frame, &id);
+        let Some((k, n, part)) = self.found_line(frame) else { return };
+        let brought = self.brought(frame);
+        let Some(row) = self.built.as_ref().and_then(|(_, built)| built.rows.get(k)) else { return };
+        let Some((laid, line)) = laid_of(row).and_then(|laid| Some((laid, laid.lines.get(n)?))) else { return };
+        self.top = row.y + text_top(row) + line.y - brought;
+        if let Some(at) = usize::from(line.pan).checked_sub(1)
+            && let Some(pan) = laid.pans.get(at)
+        {
+            let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
+            offsets.resize(laid.pans.len(), 0.);
+            // Its start, where it is wider than the room.
+            let most = line.x + x_at(line, part.start) - pan.x - PAN_AIR;
+            let least = line.x + x_at(line, part.end) - pan.x + PAN_AIR - pan.room;
+            offsets[at] = offsets[at].max(least).min(most).clamp(0., pan.most());
+        }
+    }
+
+    /// The line the match shown begins on, by its row and its number there,
+    /// and the match's characters on it: none while what it is in is folded,
+    /// or has no words of its own.
+    fn found_line(&mut self, frame: &Frame) -> Option<(usize, usize, std::ops::Range<usize>)> {
+        let (query, (id, nth)) = self.find.as_ref().and_then(|f| Some((f.query.clone(), f.current().cloned()?)))?;
+        let at = self.rows(frame.width()).rows.iter().position(|row| row.id == id && laid_of(row).is_some())?;
+        self.materialize(at);
+        let row = self.built.as_ref()?.1.rows.get(at)?;
+        let (line, part) = super::find::on_lines(laid_of(row)?, &query).get(nth)?.first()?.clone();
+        Some((at, line, part))
+    }
+
+    /// How far down the feed what is brought into view comes: a third, and
+    /// clear of the find's card.
+    fn brought(&self, frame: &Frame) -> f64 {
+        (frame.height() * 0.35).max(self.under_card(frame))
     }
 
     /// Opens what folds item `id` and brings it into view, a third down
@@ -788,7 +826,7 @@ impl Talk {
         let Some(y) = self.rows(width).rows.iter().find(|r| r.id == id).map(|r| r.y) else { return };
         self.follow = false;
         self.anchor = None;
-        self.top = (y - frame.height() * 0.35).max(0.);
+        self.top = y - self.brought(frame);
     }
 
     /// What is at a point, in pixels.
@@ -1062,6 +1100,31 @@ impl Talk {
         (!text.is_empty()).then_some(text)
     }
 
+    /// The first line of the selection as it reads, for a find to look for:
+    /// what is copied has its marks, which no find sees. A line the column
+    /// broke is one.
+    pub fn chosen_line(&mut self) -> Option<String> {
+        let (a, b) = self.selection.clone()?;
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        let mut chosen = String::new();
+        'rows: for k in a.row..=b.row {
+            self.materialize(k);
+            let lines = self.built.as_ref()?.1.rows.get(k).and_then(laid_of).map_or(&[][..], |laid| &laid.lines);
+            for (n, line) in lines.iter().enumerate().filter(|(n, _)| (a.row, a.line) <= (k, *n) && (k, *n) <= (b.row, b.line)) {
+                match line.goes_on {
+                    Some(blanks) => chosen.extend(std::iter::repeat_n(' ', blanks)),
+                    None if chosen.trim().is_empty() => {}
+                    None => break 'rows,
+                }
+                let from = if (k, n) == (a.row, a.line) { a.char } else { 0 };
+                let to = if (k, n) == (b.row, b.line) { b.char } else { usize::MAX };
+                chosen.extend(feed::line_text(line).chars().skip(from).take(to.saturating_sub(from)));
+            }
+        }
+        let chosen = chosen.trim();
+        (!chosen.is_empty()).then(|| chosen.to_owned())
+    }
+
     pub fn select_all(&mut self) {
         let Some((_, built)) = &self.built else { return };
         let last = built.rows.len().saturating_sub(1);
@@ -1179,6 +1242,15 @@ impl Talk {
             let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
             let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
             let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
+        }
+        if let Some((k, n, part)) = self.found_line(frame)
+            && let Some(row) = self.built.as_ref().and_then(|(_, built)| built.rows.get(k))
+            && let Some(line) = laid_of(row).and_then(|laid| laid.lines.get(n))
+        {
+            let px = |v: f64| (v * frame.scale).round() as i32;
+            let (from, to) = (x_at(line, part.start), x_at(line, part.end));
+            let x = row.x + text_left(row) + line.x + from - shift(line, self.pans_of(row));
+            let _ = writeln!(out, "talk-found {} {} {} {} {}", self.terminal, frame.column.x + px(x), px(origin + row.y + text_top(row) + line.y), px(to - from), px(line.height));
         }
         match &self.hover {
             Some(Hit::Act(Act::Copy(id))) => {
@@ -1429,7 +1501,6 @@ fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
     l.runs.last().map_or(source.len(), |r| (r.src + r.text.len()).min(source.len()))
 }
 
-/// What a point in a row finds, in points from the row's top left.
 /// How far a line's table was moved sideways.
 fn shift(line: &text::Line, pans: &[f64]) -> f64 {
     if line.pan == 0 { 0. } else { pans.get(usize::from(line.pan) - 1).copied().unwrap_or(0.) }
@@ -1704,7 +1775,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let inner = intersect(clip, Rect { y: y + px(4.), height: px(high - 12.), ..bubble });
             p.marks.push(Mark::Clip(Some(inner)));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
-            shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), scale);
+            shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), inner, pans);
             text::paint(laid, p, t, x + px(14.), y + px(9.), inner, hover, pans);
             p.marks.push(Mark::Clip(Some(clip)));
             if high < laid.height + 18. - 0.5 {
@@ -1740,14 +1811,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let inner = intersect(clip, Rect { x: x - px(4.), y, width: w + px(8.), height: h });
             p.marks.push(Mark::Clip(Some(inner)));
             selected(laid, k, selection, p, t, x, y, scale);
-            shown += found_in(laid, found, p, t, x, y, scale);
+            shown += found_in(laid, found, p, t, x, y, inner, pans);
             text::paint(laid, p, t, x, y, inner, hover, pans);
             p.marks.push(Mark::Clip(Some(clip)));
             fade(p, Rect { x: x - px(4.), y: y + h - px(72.), width: w + px(8.), height: px(72.) }, t.background, 0.);
         }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
-            shown += found_in(laid, found, p, t, x, y, scale);
+            shown += found_in(laid, found, p, t, x, y, clip, pans);
             text::paint(laid, p, t, x, y, clip, hover, pans);
         }
         Body::Fold { label, open, warn } => {
@@ -2038,27 +2109,33 @@ fn x_at(line: &text::Line, count: usize) -> f64 {
 }
 
 /// The matches of a find in a row's text, under it, the one shown
-/// brighter; how many.
-fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, scale: f64) -> usize {
+/// brighter, each on every line it is on; how many.
+#[allow(clippy::too_many_arguments)]
+fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, pans: &[f64]) -> usize {
     let Some((query, current)) = found else { return 0 };
+    let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let dark = t.is_dark();
-    let mut n = 0;
-    for line in &laid.lines {
-        for (a, b) in super::find::places(&feed::line_text(line), query) {
-            let lit = current == Some(n);
-            n += 1;
-            let (x0, x1) = (x_at(line, a), x_at(line, b));
-            let alpha = match (lit, dark) {
-                (true, true) => 0x90,
-                (true, false) => 0xb0,
-                (false, true) => 0x38,
-                (false, false) => 0x4c,
-            };
-            p.fill(Rect { x: x + px(line.x + x0 - 1.), y: y + px(line.y + 1.), width: px(x1 - x0 + 2.).max(1), height: px(line.height - 2.) }, 3., tint(t.chrome.status[2], alpha));
+    let found = super::find::on_lines(laid, query);
+    for (nth, lines) in found.iter().enumerate() {
+        let alpha = match (current == Some(nth), t.is_dark()) {
+            (true, true) => 0x90,
+            (true, false) => 0xb0,
+            (false, true) => 0x38,
+            (false, false) => 0x4c,
+        };
+        for (n, part) in lines {
+            let line = &laid.lines[*n];
+            let (from, to) = (x_at(line, part.start), x_at(line, part.end));
+            let at = Rect { x: x + px(line.x + from - 1. - shift(line, pans)), y: y + px(line.y + 1.), width: px(to - from + 2.).max(1), height: px(line.height - 2.) };
+            // In a table that moves sideways, none beyond its room.
+            let table = usize::from(line.pan).checked_sub(1).and_then(|pan| laid.pans.get(pan)).map(|pan| Rect { x: x + px(pan.x), width: px(pan.room), ..at });
+            let at = table.map_or(at, |room| intersect(at, room));
+            if at.width > 0 && intersect(at, clip).height > 0 {
+                p.fill(at, 3., tint(t.chrome.status[2], alpha));
+            }
         }
     }
-    n
+    found.len()
 }
 
 /// The part of a row's text a selection covers, under it.

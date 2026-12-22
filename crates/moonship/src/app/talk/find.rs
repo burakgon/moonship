@@ -4,7 +4,9 @@
 
 use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
+use super::text::Laid;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// A character as find compares it: its case left aside, one character
 /// for one, so that places in the folded text are places in the text.
@@ -147,25 +149,46 @@ fn shown(blocks: &[Block], out: &mut String) {
     }
 }
 
-/// Where `query`, folded, is in `line`: the first and last character of
-/// each match, by count.
-pub fn places(line: &str, query: &str) -> Vec<(usize, usize)> {
+/// Where `query` is in `text`, both folded: the characters of each match.
+fn places(text: &[char], query: &str) -> Vec<Range<usize>> {
     let q: Vec<char> = query.chars().collect();
-    let l: Vec<char> = line.chars().map(fold).collect();
     let mut out = vec![];
     if q.is_empty() {
         return out;
     }
     let mut k = 0;
-    while k + q.len() <= l.len() {
-        if l[k..k + q.len()] == q[..] {
-            out.push((k, k + q.len()));
+    while k + q.len() <= text.len() {
+        if text[k..k + q.len()] == q[..] {
+            out.push(k..k + q.len());
             k += q.len();
         } else {
             k += 1;
         }
     }
     out
+}
+
+/// Where `query`, folded, is in text laid out in lines, a match after
+/// another as they are counted: each line it is on, and its characters
+/// there. One where a line was full is on two or more.
+pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
+    // The text as it was before it was broken, and each line's part of it.
+    let (mut text, mut lines) = (Vec::new(), Vec::with_capacity(laid.lines.len()));
+    for line in &laid.lines {
+        match line.goes_on {
+            Some(blanks) => text.extend(std::iter::repeat_n(' ', blanks)),
+            None => text.push('\n'),
+        }
+        let start = text.len();
+        text.extend(line.runs.iter().flat_map(|run| run.text.chars()).map(fold));
+        lines.push(start..text.len());
+    }
+    let parts = |found: Range<usize>| {
+        let first = lines.partition_point(|line| line.end <= found.start);
+        let on = lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < found.end);
+        on.map(|(n, line)| (n, found.start.max(line.start) - line.start..found.end.min(line.end) - line.start)).filter(|(_, part)| !part.is_empty()).collect()
+    };
+    places(&text, query).into_iter().map(parts).collect()
 }
 
 #[cfg(test)]
@@ -212,9 +235,38 @@ mod tests {
     }
 
     #[test]
-    fn places_in_a_line_are_counted_in_characters() {
-        assert_eq!(places("Şu İdle, şu idle", "idle"), [(3, 7), (12, 16)]);
-        assert_eq!(places("aaaa", "aa"), [(0, 2), (2, 4)]);
-        assert!(places("abc", "").is_empty());
+    fn places_in_a_text_are_counted_in_characters() {
+        let at = |text: &str, query: &str| places(&folded(text).chars().collect::<Vec<_>>(), query);
+        assert_eq!(at("Şu İdle, şu idle", "idle"), [3..7, 12..16]);
+        assert_eq!(at("aaaa", "aa"), [0..2, 2..4]);
+        assert!(at("abc", "").is_empty());
+    }
+
+    /// Every match that is counted is on the lines, however narrow they are:
+    /// also one that a full line broke at a space, or within a long word.
+    #[test]
+    fn what_is_counted_is_on_the_lines_where_they_break_it_too() {
+        let said = "Idle frames cost nothing, and idle  frames are skipped.\n\nA_very_long_name_with_idle_frames_in_it\n\n```\nlet idle frames = idle_frames(1);\n```\n\n| idle frames | cost |\n|---|---|\n| idle frames | idle |";
+        let item = J::obj().with("set", J::Arr(vec![J::obj().with("id", "i1").with("kind", "text").with("text", said)]));
+        let mut c = conversation(&[]);
+        c.apply(&item);
+        for query in ["idle frames", "idle", "frames cost", "very_long_name_with", "let idle", "idle frames ="] {
+            let mut find = Find::default();
+            find.look(&c, query);
+            assert!(!find.hits.is_empty(), "{query}");
+            for room in [60., 90., 140., 200., 320., 720.] {
+                let laid = super::super::text::markdown(said, false, room, super::super::text::Ink::Label);
+                let found = on_lines(&laid, query);
+                assert_eq!(found.len(), find.hits.len(), "{query} in {room}");
+                for lines in found {
+                    let read = |(n, part): &(usize, Range<usize>)| laid.lines[*n].runs.iter().flat_map(|run| run.text.chars()).skip(part.start).take(part.len()).map(fold).collect::<String>();
+                    let read: Vec<String> = lines.iter().map(read).collect();
+                    assert_eq!(read.concat().replace(' ', ""), query.replace(' ', ""), "{query} in {room}: {read:?}");
+                }
+            }
+        }
+        // Lines that were written apart are never one.
+        let laid = super::super::text::markdown("idle\n\nframes", false, 300., super::super::text::Ink::Label);
+        assert!(on_lines(&laid, "idle frames").is_empty() && on_lines(&laid, "idleframes").is_empty());
     }
 }

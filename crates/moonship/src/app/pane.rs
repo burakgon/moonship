@@ -992,7 +992,8 @@ impl Pane {
         self.find_at(view, text, from);
     }
 
-    fn find_at(&mut self, view: View, text: String, from: (u64, u32)) {
+    /// Looks in its find bar for `text`, up from `from` on.
+    pub fn find_at(&mut self, view: View, text: String, from: (u64, u32)) {
         if text.trim().is_empty() {
             return;
         }

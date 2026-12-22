@@ -216,8 +216,6 @@ impl Talks {
         self.sync(view, route, bar, true);
     }
 
-    /// How much of an agent's work every chat shows, from now on; whether
-    /// that changed.
     /// Closes the card under every chat's name, and the strip's lists:
     /// another surface took the front (0.31). Whether one was open.
     pub fn close_cards(&mut self) -> bool {
@@ -229,6 +227,8 @@ impl Talks {
         closed
     }
 
+    /// How much of an agent's work every chat shows, from now on; whether
+    /// that changed.
     pub fn show_steps(&mut self, steps: crate::settings::Steps) -> bool {
         if self.steps == steps {
             return false;
@@ -981,6 +981,13 @@ impl Talks {
     pub fn selected(&self, route: &Connection, terminal: u32) -> Option<String> {
         let mut talks = self.talks.borrow_mut();
         talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.copied()
+    }
+
+    /// The first line of what is selected in the chat of a Terminal, as it
+    /// reads.
+    pub fn chosen_line(&self, route: &Connection, terminal: u32) -> Option<String> {
+        let mut talks = self.talks.borrow_mut();
+        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.chosen_line()
     }
 
     pub fn describe(&self, route: &Connection, bar: &Bar, scale: f64, rows: &mut String) {

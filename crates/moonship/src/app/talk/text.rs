@@ -68,6 +68,9 @@ pub struct Line {
     pub runs: Vec<Run>,
     /// The table it is in that moves sideways, counted from 1; 0 if none.
     pub pan: u8,
+    /// Whether it goes on from the line before, which was full: after how
+    /// many blanks, which no line shows, or within a word after none.
+    pub goes_on: Option<usize>,
 }
 
 /// What is drawn under or beside the lines.
@@ -419,23 +422,27 @@ const CODE_PAD: f64 = 5.;
 
 /// Breaks spans into lines `room` points wide, from `top`; the lines.
 pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &mut Vec<Line>) -> f64 {
-    let mut line = Line { x, y: top, height: look.line, runs: vec![], pan: 0 };
+    let mut line = Line { x, y: top, height: look.line, ..Line::default() };
     let mut at = 0.;
     let mut y = top;
     let room = room.max(24.);
     let mut was_code = false;
+    // How many blanks were left out at its end, for the next to go on after.
     let finish = |line: &mut Line, out: &mut Vec<Line>, y: &mut f64| {
         // Spaces at a line's end take no room.
+        let mut blanks = 0;
         if let Some(last) = line.runs.last_mut() {
             let kept = last.text.trim_end().len();
             if kept < last.text.len() && !last.code {
                 let gone = wide(last.style, &last.text[kept..]);
+                blanks = last.text[kept..].chars().count();
                 last.text.truncate(kept);
                 last.width -= gone;
             }
         }
         out.push(std::mem::take(line));
         *y += look.line;
+        blanks
     };
     for atom in atoms(spans, look.style) {
         let code = atom.span.style & CODE != 0;
@@ -445,8 +452,8 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         let mut width = wide(atom.style, atom.text);
         let mut needs = pad + wide(atom.style, bare) + if code { CODE_PAD } else { 0. };
         if at > 0. && at + needs > room {
-            finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
+            let blanks = finish(&mut line, out, &mut y);
+            line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
         }
         let mut text = atom.text;
@@ -456,8 +463,8 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         while needs > room && !text.is_empty() {
             let fits = cut(text, atom.style, room - first_pad - if code { CODE_PAD } else { 0. });
             add(&mut line, &mut at, atom.span, &text[..fits], from, atom.style, look, first_pad);
-            finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
+            let blanks = finish(&mut line, out, &mut y);
+            line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
             from += fits;
             text = &text[fits..];
@@ -472,7 +479,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         was_code = code;
         if atom.breaks {
             finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, runs: vec![], pan: 0 };
+            line = Line { x, y, height: look.line, ..Line::default() };
             at = 0.;
             was_code = false;
         }
@@ -631,7 +638,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
         let shown = source.replace('\t', "    ");
         let ascii = shown.is_ascii();
         let measure = |s: &str| if ascii { cell * s.len() as f64 } else { wide(Style::Diff, s) };
-        let mut line = Line { x: x + 14., y: *y, height: 19., runs: vec![], pan: 0 };
+        let mut line = Line { x: x + 14., y: *y, height: 19., ..Line::default() };
         let mut at = 0.;
         let mut lines = 1;
         for (range, tone) in syntax::lex(lexer, &shown) {
@@ -648,7 +655,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                 let fresh = at <= indent;
                 if !fresh && width <= inner - indent {
                     // The whole word goes on the next line.
-                    laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., runs: vec![], pan: 0 }));
+                    laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., goes_on: Some(0), ..Line::default() }));
                     lines += 1;
                     at = indent;
                     continue;
@@ -663,7 +670,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                     offset += fits;
                     word = &word[fits..];
                 }
-                laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., runs: vec![], pan: 0 }));
+                laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., goes_on: Some(0), ..Line::default() }));
                 lines += 1;
                 at = indent;
             }

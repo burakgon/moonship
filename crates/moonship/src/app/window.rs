@@ -1830,7 +1830,7 @@ impl Viewer {
             match event {
                 Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } => return false,
                 Event::Mouse(m) if self.find_bar().is_some_and(|b| b.inside(m.x, m.y)) => return false,
-                Event::Mouse(m) if m.kind == MouseKind::Down => {
+                event if find_card::gives_way(event) => {
                     let id = pane.id;
                     if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                         pane.close_finding(view);
@@ -2206,11 +2206,7 @@ impl Viewer {
                             }
                             self.chat_find(view, None);
                         }
-                        Command::UseSelectionForFind => {
-                            if let Some(pane) = self.panes.get_mut(self.focused) {
-                                pane.find_selected(view);
-                            }
-                        }
+                        Command::UseSelectionForFind => self.find_chosen(view),
                         Command::FindNext | Command::FindPrevious => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 match pane.finding() {
@@ -2218,6 +2214,7 @@ impl Viewer {
                                     None => pane.open_finding(view),
                                 }
                             }
+                            self.chat_find(view, Some(command == Command::FindNext));
                         }
                         Command::SelectAll => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -4239,6 +4236,8 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.talk) else { return };
         let Some(typed) = pane.finding().map(|finding| finding.text.value.clone()) else { return };
+        // The card under the chat's name would stand under this one.
+        self.talks.close_cards();
         let found = self.talks.find(&self.connection, bar, pane.id, &typed, older, self.glyphs.scale);
         pane.found_in_chat(found);
         view.request_frame();

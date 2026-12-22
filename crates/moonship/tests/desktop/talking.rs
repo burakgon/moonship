@@ -2885,6 +2885,146 @@ fn find_looks_in_the_whole_chat_and_opens_what_folds_the_match() {
     assert_eq!(composer(&mut app), "a draft!");
 }
 
+/// The card of the find lies over the chat's first rows: a match there is
+/// shown clear of it, and the rows are turned out from under it by hand. In
+/// a message longer than the window is high, the line with the match is
+/// brought into view, not the message's first.
+#[test]
+fn a_match_in_a_chat_is_shown_clear_of_the_card_and_far_down_a_long_message() {
+    let host = Client::new();
+    let long: Vec<String> = (1..=120).map(|n| if n == 90 { "Here is the needle, far down.".to_owned() } else { format!("Paragraph {n} of a long answer.") }).collect();
+    let script = format!("{}{}\n", DONE.replace("Skip the frames nothing changed in", "The needle was asked for in words long enough to go under the card"), format_args!(r#"{{"after":0,"set":[{{"id":"i7","kind":"user","text":"And then?","files":[],"state":"sent"}},{{"id":"i8","kind":"turn","began":-8000,"ms":6000,"end":"done"}},{{"id":"i9","kind":"text","turn":"i8","text":{}}}]}}"#, quoted(&long.join("\n\n"))));
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i9 ");
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    app.ask("commit needle");
+    // The newest is far down the last answer.
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i9 0 ");
+    let inside = |app: &mut App| {
+        let scene = app.scene();
+        let (card, feed, line) = (rect_of(&scene, "find bar "), rect_of(&scene, "talk-feed 1 "), rect_of(&scene, "talk-found 1 "));
+        assert!(line[1] >= card[1] + card[3] && line[1] + line[3] <= feed[1] + feed[3], "{line:?} under {card:?} in {feed:?}");
+    };
+    inside(&mut app);
+    // Find Next goes up, to the first message of all, and Find Previous
+    // back, by the menu's commands as by the card's keys.
+    app.ask("command 9");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    inside(&mut app);
+    app.ask("command 10");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i9 0 ");
+    inside(&mut app);
+    // By hand the first row comes out from under the card too, and is at the
+    // top again once the card is put away.
+    app.ask("command 9");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    let feed = rect_of(&app.scene(), "talk-feed 1 ");
+    app.ask(&format!("wheel {} {} 900", feed[0] + feed[2] / 2, feed[1] + feed[3] / 2));
+    inside(&mut app);
+    send_key(&mut app, 0x35, 0);
+    until(|| {
+        let scene = app.scene();
+        let (said, feed) = (rect_of(&scene, "talk-said i1 "), rect_of(&scene, "talk-feed 1 "));
+        !scene.contains("\nfind bar ") && said[1] >= feed[1] && said[1] < feed[1] + 60
+    });
+}
+
+/// The card under the chat's name and the find card open over the same part
+/// of the chat: each puts the other away.
+#[test]
+fn the_card_under_a_chats_name_and_the_find_card_take_each_others_place() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-head 1 ");
+    let one = |app: &mut App, shown: &str, gone: &str| {
+        until(|| {
+            let scene = app.scene();
+            scene.contains(shown) && !scene.contains(gone)
+        });
+    };
+    app.ask("click-on talk-head 1");
+    see(&mut app, "\ntalk-about 1 ");
+    app.ask("command 8");
+    one(&mut app, "\nfind bar ", "\ntalk-about 1 ");
+    // Its command in the menu opens it while the find has the keys.
+    app.ask("command 182");
+    one(&mut app, "\ntalk-about 1 ", "\nfind bar ");
+    // And looking further, by keys alone, takes its place again.
+    app.ask("command 9");
+    one(&mut app, "\nfind bar ", "\ntalk-about 1 ");
+}
+
+/// Words the column broke over two lines are lit and found from there with
+/// ⌘E as any others, and a match in a table wider than the column is moved
+/// into its room.
+#[test]
+fn a_match_a_line_broke_and_one_far_right_in_a_wide_table_are_seen() {
+    let host = Client::new();
+    let words = |n: usize| (1..=n).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" ");
+    let row = |of: &str| format!("|{}\n", (1..=14).map(|n| format!(" {of}_of_column_{n} |")).collect::<String>());
+    let said = format!("{}\n\n{}{}{}", words(90), row("name"), "|---".repeat(14) + "|\n", row("value"));
+    let script = format!("{}{}\n", DONE, format_args!(r#"{{"after":0,"set":[{{"id":"i7","kind":"user","text":"And then?","files":[],"state":"sent"}},{{"id":"i8","kind":"turn","began":-8000,"ms":6000,"end":"done"}},{{"id":"i9","kind":"text","turn":"i8","text":{}}}]}}"#, quoted(&said)));
+    play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i9 ");
+    // Far more words than there are on a line.
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    app.ask(&format!("commit {}", words(60)));
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i9 0 drawn 1");
+    // Chosen by the mouse over two lines.
+    let [x, y, w, _] = rect_of(&app.scene(), "talk-text i9 ");
+    app.ask(&format!("mouse down 0 {} {}", x + 2, y + 12));
+    app.ask(&format!("mouse drag 0 {} {}", x + w - 2, y + 56));
+    app.ask(&format!("mouse up 0 {} {}", x + w - 2, y + 56));
+    app.ask("command 43");
+    let chosen = |app: &mut App| app.scene().lines().find(|l| l.starts_with("find bar ")).and_then(|l| Some(l.split_once(" text ")?.1.to_owned())).unwrap_or_default();
+    until(|| chosen(&mut app) != words(60));
+    let line = chosen(&mut app);
+    assert!(line.split(' ').count() > 20 && words(90).starts_with(&line), "{line}");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i9 0 drawn 1");
+    // The last column stands far to the right of the table's room, and the
+    // second is left of it once that has moved.
+    for column in [14, 2] {
+        app.ask("command 8");
+        app.ask(&format!("commit value_of_column_{column}"));
+        until(|| {
+            let scene = app.scene();
+            let (text, at) = (rect_of(&scene, "talk-text i9 "), rect_of(&scene, "talk-found 1 "));
+            scene.contains(&format!(" text value_of_column_{column}\n")) && at[0] >= text[0] && at[0] + at[2] <= text[0] + text[2]
+        });
+        see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i9 0 drawn 1");
+    }
+}
+
+/// Find with what is selected (⌘E) looks in the chat for its words as they
+/// read there, its bold and its code aside, and not in the Terminal behind.
+#[test]
+fn what_is_selected_in_a_chat_is_looked_for_in_it_as_it_reads() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    // With nothing selected it does nothing.
+    press(&mut app, 0x0e, COMMAND, ["e", "e", "E"]);
+    assert!(!app.scene().contains("\nfind bar "));
+    let [x, y, w, _] = rect_of(&app.scene(), "talk-text i5 ");
+    app.ask(&format!("mouse down 0 {} {}", x + 2, y + 12));
+    app.ask(&format!("mouse drag 0 {} {}", x + w - 2, y + 12));
+    app.ask(&format!("mouse up 0 {} {}", x + w - 2, y + 12));
+    app.ask("command 43");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i5 0 drawn 1");
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("find bar ") && l.ends_with(" text Idle frames cost nothing now. Each pane keeps a dirty flag.")), "{scene}");
+}
+
 #[test]
 fn an_approval_past_64_kb_is_fetched_whole_before_it_can_be_allowed() {
     let host = Client::new();
