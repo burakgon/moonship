@@ -64,6 +64,34 @@ class ChatFootTest {
         assertFalse(written.copy(queues = false).ways)
     }
 
+    @Test fun aCommandOfMoonshipsRunsAtOnceAndTheAgentsOwnIsATurnOfItsOwn() {
+        val written = works.copy(empty = false)
+        for (runs in listOf(written.copy(runs = true), written.copy(runs = true, asks = true), written.copy(runs = true, steers = false))) {
+            assertTrue(runs.now)
+            assertFalse("there is one way to run it", runs.ways)
+            assertEquals(Act.Send, runs.act(Over.Step))
+        }
+        for (own in listOf(written.copy(command = true), written.copy(command = true, asks = true))) {
+            assertFalse("never read into the turn that runs", own.now)
+            assertFalse(own.ways)
+            assertEquals(Act.Queue, own.act(Over.Step))
+        }
+        // While nothing runs it begins its turn now.
+        assertTrue(Saying(empty = false, command = true).now)
+    }
+
+    @Test fun aCommandIsKnownByTheWordTheFieldBeginsWith() {
+        val commands = listOf(JSONObject().put("name", "/bench"), JSONObject().put("name", "review"))
+        for (text in listOf("/bench", " /bench the idle one", "/bench\nthe idle one", "/review it"))
+            assertTrue(text, Slash.agents(text, commands))
+        for (text in listOf("", "/", "bench", "Run /bench", "/benches", "/etc/hosts stays"))
+            assertFalse(text, Slash.agents(text, commands))
+        assertFalse(Slash.agents("/bench", emptyList()))
+        val state = state(JSONObject())
+        assertEquals("the idle one" to "/todos", Slash.typed("/todos\nthe idle one", "claude", state)?.let { it.second to it.first.name })
+        assertNull(Slash.typed("/compact", "claude", state))
+    }
+
     @Test fun aWaitingMessageThatIsChangedGoesBackOrStaysAsItWas() {
         for (saying in listOf(Saying(changing = true), Saying(changing = true, empty = false), works.copy(changing = true), works.copy(changing = true, empty = false)))
             assertTrue(saying.ways)

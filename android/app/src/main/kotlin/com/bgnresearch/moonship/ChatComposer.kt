@@ -108,12 +108,11 @@ private fun FootRow(state: WorkspaceState, session: Session, modifier: Modifier,
 /** What can be done with the words in a chat's field: say them, or run what they name. */
 internal class ChatDoes(private val state: WorkspaceState, private val room: ChatRoom, private val says: Saying, private val opens: (FootPage) -> Unit) {
     private val writing = room.writing
-    private val agent get() = room.hello?.agent.orEmpty()
 
     /** Says what is written: [now], or after the turn. Where it names one of Moonship's own commands that is run. */
     fun send(now: Boolean) {
         if (writing.empty || writing.waits || !room.writes || room.ended) return
-        val command = if (writing.alone) Slash.typed(writing.draft, agent, room.state) else null
+        val command = if (writing.alone) room.ours(writing.draft) else null
         if (command == null) room.send(now) else run(command.first, command.second, command.first.name)
     }
 

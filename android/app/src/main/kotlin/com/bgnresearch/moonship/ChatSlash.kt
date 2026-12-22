@@ -55,12 +55,20 @@ internal class Slash(
         /** The command of Moonship's that [text] runs, with the words after it. */
         fun typed(text: String, agent: String, state: ChatState?): Pair<Slash, String>? {
             state ?: return null
-            val trimmed = text.trim()
-            if (!trimmed.startsWith("/")) return null
-            val name = trimmed.substringBefore(' ').substringBefore('\n')
+            val name = named(text) ?: return null
             val slash = ALL.firstOrNull { it.name == name && it.here(agent, state) } ?: return null
-            return slash to trimmed.substring(name.length).trim()
+            return slash to text.trim().substring(name.length).trim()
         }
+
+        /** Whether [text] is one of the agent's own commands, with what may follow it: one that it lists. */
+        fun agents(text: String, agentCommands: List<JSONObject>): Boolean {
+            val name = named(text) ?: return false
+            return agentCommands.any { nameOf(it) == name }
+        }
+
+        /** The word after "/" that [text] begins with. */
+        private fun named(text: String): String? = text.trimStart().takeWhile { !it.isWhitespace() }.takeIf { it.length > 1 && it.startsWith("/") }
+        private fun nameOf(command: JSONObject) = command.optString("name").let { if (it.startsWith("/")) it else "/$it" }
 
         /** What the list offers for what was written after "/": Moonship's that the chat has, then the agent's own, those that
          * begin so first, then those that have it inside (their line too, for three letters or more); one name once. Each:
@@ -69,7 +77,7 @@ internal class Slash(
             val lower = typed.trimStart('/').lowercase()
             val ours = ALL.filter { state != null && it.here(agent, state) }.distinctBy { it.name }.map { Triple(it.name, words(it.about), it) }
             val theirs = agentCommands.mapNotNull { command ->
-                val name = command.optString("name").let { if (it.startsWith("/")) it else "/$it" }
+                val name = nameOf(command)
                 if (name.length < 2 || name in ELSEWHERE || ours.any { it.first == name }) null
                 else Triple(name, command.optString("about"), null as Slash?)
             }.distinctBy { it.first }

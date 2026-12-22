@@ -95,13 +95,17 @@ internal data class Saying(
     val empty: Boolean = true,
     /** The words are the no to the card that stands. */
     val instead: Boolean = false,
+    /** They are a command of Moonship's, which runs at once. */
+    val runs: Boolean = false,
+    /** They are one of the agent's own commands: never read into the turn that runs, but a turn of its own after it. */
+    val command: Boolean = false,
     /** A waiting message is being changed in the field. */
     val changing: Boolean = false,
 ) {
     /** Whether what is said with Return or the round button goes now, and does not wait in the queue. */
-    val now: Boolean get() = instead || !asks && (!working || steers)
+    val now: Boolean get() = instead || runs || !asks && (!working || steers && !command)
     /** Whether there are two ways on from here: they stand over the field, each by its name. */
-    val ways: Boolean get() = changing || working && steers && queues && !empty && !instead
+    val ways: Boolean get() = changing || working && steers && queues && !empty && !instead && !runs && !command
 
     /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
     fun act(over: Over): Act = when {
@@ -148,7 +152,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val saying = Saying(
         // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
         working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
-        stops = there && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null, changing = room.editing != null)
+        stops = there && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null,
+        runs = writing.alone && room.ours(writing.draft) != null, command = writing.quotes.isEmpty() && room.agents(writing.draft), changing = room.editing != null)
     val found = if (focused) suggestions(room, session) else null
     val going = room.background()
     val ended = stood(room.ended)

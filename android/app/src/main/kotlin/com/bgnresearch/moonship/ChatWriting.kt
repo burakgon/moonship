@@ -40,6 +40,8 @@ import org.json.JSONObject
 @Stable
 internal class ChatWriting(private val line: ChatLine, private val keep: ChatKeep, private val by: String, private val follows: Boolean,
     private val scope: CoroutineScope, private val asked: () -> ChatAsk?, private val answering: (String) -> Boolean,
+    /** Whether words are a command, one of Moonship's or of the agent's own: those are no answer to a card. */
+    private val command: (String) -> Boolean,
     /** An answer came to words that went with something else than a message; with why, where it was refused. */
     private val answered: (ChatAway, String?) -> Unit,
     /** What is said of a message that did not go for no reason the chat gave. */
@@ -198,10 +200,10 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     /** The field's words where they are the no to the card that stands: not once its answer is on its way, never those of a waiting
-     * message being changed, and not with a file or a quote: an answer takes none, and words with one are a message. */
+     * message being changed, not with a file or a quote, for an answer takes none and words with one are a message, and no command. */
     val instead: String?
         get() = draft.trim().takeIf { it.isNotEmpty() && files.isEmpty() && reading.isEmpty() && quotes.isEmpty() && kept.isEmpty() && editing == null &&
-            card?.let(answering) != true && asked().noFor(card) != null }
+            card?.let(answering) != true && asked().noFor(card) != null && !command(it) }
 
     private fun written() = ChatWritten(known, files.toList(), quotes, kept, card)
 

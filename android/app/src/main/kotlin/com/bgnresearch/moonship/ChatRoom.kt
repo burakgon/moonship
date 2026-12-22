@@ -92,7 +92,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     // Writing (CONTRACT §5, the composer).
     /** What is written here until the chat has it: it outlives the screen, the connection and the app. */
-    val writing = ChatWriting(line, ChatKeep.of(host.app, host.id, chat, keeper?.keeper), by, follows, host.scope, { asked }, { it in answering }, ::answered,
+    val writing = ChatWriting(line, ChatKeep.of(host.app, host.id, chat, keeper?.keeper), by, follows, host.scope, { asked }, { it in answering }, { ours(it) != null || agents(it) }, ::answered,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
     val draft: String get() = writing.draft
     val files get() = writing.files
@@ -332,6 +332,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     private val offered = ReadOnce<List<JSONObject>>(host.scope)
     /** The agent's commands for "/". */
     val commands get() = offered.value
+    /** The command of Moonship's that [words] are, with what follows it: it runs at once, whatever the agent does. */
+    fun ours(words: String) = Slash.typed(words, hello?.agent.orEmpty(), state)
+    /** Whether [words] are one of the agent's own commands: that is a turn of its own, and waits for it. */
+    fun agents(words: String) = Slash.agents(words, commands.orEmpty())
 
     fun readCommands() {
         if (ready) offered.read(line::commands)

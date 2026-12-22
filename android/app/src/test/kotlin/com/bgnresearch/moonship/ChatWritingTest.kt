@@ -37,7 +37,7 @@ class ChatWritingTest {
         var card: ChatAsk? = null
         val answering = HashSet<String>()
         val refused = ArrayList<String>()
-        val writing = ChatWriting(line, keep, "Ada's phone", follows, scope, { card }, { it in answering },
+        val writing = ChatWriting(line, keep, "Ada's phone", follows, scope, { card }, { it in answering }, { it.startsWith("/bench") },
             { away, why -> away.card?.let(answering::remove); if (why != null) refused += why }, { "It was not sent." }, { System.nanoTime() / 1_000_000 },
             pause = PAUSE, lull = LULL)
         init {
@@ -851,6 +851,23 @@ class ChatWritingTest {
         val read = CompletableDeferred<ChatFile>()
         phone.writing.take("b.txt", {}) { read.await() }
         assertNull("one is being read for it", phone.writing.instead)
+    }
+
+    @Test fun aCommandWrittenUnderACardIsAMessageOfItsOwn() = test {
+        val phone = phone()
+        program.set(approval("a1"))
+        phone.writing.type("/bench the idle one")
+        assertNull(phone.writing.instead)
+        phone.writing.send(now = false)
+        settled()
+        assertEquals(listOf("/bench the idle one"), program.did("send").map { it.getString("text") })
+        assertEquals("after", program.did("send").single().getString("when"))
+        assertTrue(program.did("answer").isEmpty())
+        // The card still waits, and what is written under it now is its no.
+        phone.writing.type("Not /bench")
+        assertEquals("Not /bench", phone.writing.instead)
+        phone.writing.type("/etc/hosts stays as it is")
+        assertEquals("the name of a file is no command", "/etc/hosts stays as it is", phone.writing.instead)
     }
 
     // Files.
