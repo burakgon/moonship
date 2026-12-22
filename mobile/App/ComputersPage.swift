@@ -11,6 +11,9 @@ struct ComputersPage: View {
 
     var body: some View {
         List {
+            if fleet.delivered != nil {
+                Section { DeliveredLine().listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+            }
             if !fleet.computers.isEmpty {
                 Section { ForEach(fleet.computers) { row($0) } }
             }

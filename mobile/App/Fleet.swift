@@ -254,7 +254,7 @@ final class Fleet {
     var acceptsNavigation: Bool { activeScene && started && !finished && !locked && !suspended }
     private(set) var finished = false
     @ObservationIgnored private var authentication: LAContext?
-    @ObservationIgnored private let target: WorkspaceTarget?
+    @ObservationIgnored let target: WorkspaceTarget?
     @ObservationIgnored let windows: ProfileWindows
     @ObservationIgnored private var registered = false
     @ObservationIgnored private let monitor = NWPathMonitor()
@@ -310,22 +310,12 @@ final class Fleet {
             }
             windows.attach(self)
             registered = true
-            var paired: Computer?
-            do { paired = try importCard(at: URL.documentsDirectory.appending(path: "MoonshipConnection.json")) } catch
-            { notice = error.localizedDescription }
             started = true
             restoreNewWork()
             let last = UserDefaults.standard.string(forKey: "last-computer")
             let requested = computers.first { target?.resolves($0.profile) == true }
             requested?.selected = target?.terminal
-            focused =
-                requested?.id ?? paired?.id ?? computers.first { $0.id.uuidString == last }?.id ?? computers.first?.id
-            if let paired, requested == nil {
-                // Bring the delivered computer into view on both displays.
-                // A window explicitly opened on another terminal keeps its target.
-                UserDefaults.standard.set(paired.id.uuidString, forKey: "last-computer")
-                compactColumn = .detail
-            }
+            focused = requested?.id ?? computers.first { $0.id.uuidString == last }?.id ?? computers.first?.id
             for host in computers {
                 host.showing = host.id == focused && showsDetail
                 // Do not start extra raw shells in a second window.
@@ -347,6 +337,7 @@ final class Fleet {
                 }
             }
             monitor.start(queue: DispatchQueue(label: "com.bgnresearch.moonship.paths", qos: .utility))
+            lookForDelivered(starting: true)
         } catch {
             computers.removeAll()
             loadFailure = error.localizedDescription
@@ -423,6 +414,7 @@ final class Fleet {
         target.requestDirect = false
         target.profile = profile
         if registered { windows.publish(self) }
+        settleDelivered(with: target)
         return target
     }
 
@@ -513,26 +505,8 @@ final class Fleet {
             scheduleSave()
         }
         bring(target)
+        settleDelivered(with: target)
         return target
-    }
-
-    // This app-private file is delivered over the paired device service.
-    // It contains public host information, never a user password or key.
-    func importCard(at source: URL) throws -> Computer? {
-        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
-        let card = try Pairing.decode(Data(contentsOf: source))
-        let host: Computer
-        switch pairingMatch(card) {
-        case .differentIdentity:
-            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
-        case .saved(let existing): host = existing
-        case .new:
-            host = add(Profile(name: card.name, endpoint: card.endpoint, alternate: card.alternate ?? ""))
-            host.state = .login
-            try save()
-        }
-        try FileManager.default.removeItem(at: source)
-        return host
     }
 
     @discardableResult
@@ -702,7 +676,7 @@ final class Fleet {
                 unlock()
                 return
             }
-            start()
+            if started { lookForDelivered() } else { start() }
             for host in computers { host.active(true) }
         default: break
         }
@@ -732,7 +706,7 @@ final class Fleet {
     func unlocked() {
         if panel == nil { panel = behindLock }
         locked = false
-        start()
+        if started { lookForDelivered() } else { start() }
         for host in computers { host.active(true) }
     }
 

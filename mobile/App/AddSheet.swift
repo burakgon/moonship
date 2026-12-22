@@ -21,11 +21,15 @@ struct AddSheet: View {
     }
 
     @ViewBuilder private var first: some View {
-        switch fleet.adding.way {
-        case .scan: ScanStep()
-        case .code: CodeStep()
-        case .nearby: NearbyStep()
-        case .address: AddressStep()
+        if fleet.adding.sent {
+            ReviewStep()
+        } else {
+            switch fleet.adding.way {
+            case .scan: ScanStep()
+            case .code: CodeStep()
+            case .nearby: NearbyStep()
+            case .address: AddressStep()
+            }
         }
     }
 }

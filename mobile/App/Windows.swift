@@ -33,6 +33,10 @@ final class ProfileWindows {
     static let shared = ProfileWindows()
     private let windows = NSHashTable<Fleet>.weakObjects()
     private var membership = 0
+    /// A computer that was sent to this phone.
+    @ObservationIgnored let delivery: Delivery
+
+    init(delivery: Delivery = Delivery()) { self.delivery = delivery }
 
     func attach(_ fleet: Fleet) {
         windows.add(fleet)

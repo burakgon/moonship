@@ -228,10 +228,8 @@ struct WindowRoot: View {
                 }
             } else if fleet.computers.isEmpty {
                 Welcome()
-            } else if fleet.computers.count == 1, let current = fleet.current,
-                current.state == .login, current.layout.rows.isEmpty
-            {
-                Welcome(computer: current)
+            } else if let computer = fleet.unopened {
+                Welcome(computer: computer)
             } else {
                 workspace.background(theme.backdrop)
             }

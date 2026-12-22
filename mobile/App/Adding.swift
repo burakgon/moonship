@@ -156,6 +156,8 @@ final class Adding {
         }
     }
     private(set) var found: FoundCode?
+    /// It was not read from a code: it was sent to this phone.
+    private(set) var sent = false
     /// Why what was read is no code, or was not taken.
     private(set) var problem: String?
     /// The code that was read is used up, or has run out: another is needed.
@@ -217,7 +219,7 @@ final class Adding {
         stop()
         self.way = way
         path = []
-        (found, problem, alternate, spent, joining) = (nil, nil, nil, false, nil)
+        (found, sent, problem, alternate, spent, joining) = (nil, false, nil, nil, false, nil)
     }
 
     /// Closed by its own button: nothing is kept of it. Its fields are emptied
@@ -241,7 +243,7 @@ final class Adding {
     func read(_ data: Data, from source: Source) {
         do {
             let code = try FoundCode(data)
-            (found, problem, alternate, spent) = (code, nil, nil, false)
+            (found, sent, problem, alternate, spent) = (code, false, nil, nil, false)
             path = [.review]
         } catch {
             problem = Self.problem(error, size: data.count, from: source)
@@ -288,13 +290,20 @@ final class Adding {
         if !code.isEmpty { read(code, from: .text) }
     }
 
+    /// Shows a computer that was sent to this phone. There is no code to go
+    /// back to: the review is the first step.
+    func look(at card: Pairing) {
+        (found, sent, problem, alternate, spent) = (.card(card), true, nil, nil, false)
+        path = []
+    }
+
     /// Looks at what was read again, after the way back.
     func review() { if found != nil { path = [.review] } }
 
     /// Back at the first step, for another code.
     func anew() {
         stop()
-        (found, problem, alternate, spent, code) = (nil, nil, nil, false, "")
+        (found, sent, problem, alternate, spent, code) = (nil, false, nil, nil, false, "")
         path = []
     }
 
@@ -341,9 +350,12 @@ final class Adding {
     /// The computer is reached, or on its way: the sheet has done its work.
     func end(with host: Computer, in fleet: Fleet) {
         done = true
-        if over { over = false } else { fleet.close(.add(opened)) }
+        close(in: fleet)
         fleet.bring(host)
     }
+
+    /// Takes its sheet away, wherever it stands.
+    func close(in fleet: Fleet) { if over { over = false } else { fleet.close(.add(opened)) } }
 
     // MARK: The pairing
 

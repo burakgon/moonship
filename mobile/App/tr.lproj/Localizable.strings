@@ -1864,7 +1864,10 @@
 "This code has run out: it is good for two minutes. Take a new one on the computer." = "Bu kodun süresi doldu: iki dakika geçerlidir. Bilgisayarda yeni bir kod alın.";
 "Use Another Code" = "Başka Kod Kullan";
 "Review Computer" = "Bilgisayarı İncele";
-"Connect only if this code is from your own computer." = "Yalnızca bu kod kendi bilgisayarınızdansa bağlanın.";
+"Connect only if this code is from your own computer: what you write goes there." = "Yalnızca bu kod kendi bilgisayarınızdansa bağlanın: yazdıklarınız oraya gider.";
+"It was sent to this phone. Connect only if it is yours: what you write goes there." = "Bu telefona gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.";
+"“%@” was sent to this phone" = "“%@” bu telefona gönderildi";
+"Don’t Add" = "Ekleme";
 "Both then show six digits to compare." = "Sonra ikisi de karşılaştırmanız için altı rakam gösterir.";
 "You then sign in with its password or a key." = "Sonra parolasıyla ya da bir anahtarla giriş yaparsınız.";
 "%@ is saved at this address with another identity. Nothing is changed. If it was set up anew, remove it on its page, then use its code again." = "%@ bu adreste başka bir kimlikle kayıtlı. Hiçbir şey değiştirilmedi. Bilgisayar baştan kurulduysa onu kendi sayfasından kaldırın, sonra kodunu yeniden kullanın.";

@@ -624,10 +624,12 @@ struct WorkspaceList: View {
         return Text(verbatim: "")
     }
 
-    /// The list's foot: what was done last, with Undo; where the one
-    /// computer is not reached, the way to reach it.
+    /// The list's foot: a computer that was sent to this phone; what was done
+    /// last, with Undo; where the one computer is not reached, the way to
+    /// reach it.
     private var foot: some View {
         VStack(spacing: 0) {
+            DeliveredLine().padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
             ListSaid(marking: marking).padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
             if let host = lone, !host.online {
                 MainAction("Connect", busy: host.state == .dialing) { fleet.connect(host) }

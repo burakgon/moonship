@@ -14,14 +14,16 @@ import Testing
     private static let other = "SHA256:" + String(repeating: "B", count: 42) + "A"
     private static let device = Data(repeating: 7, count: 16)
 
-    private func window() -> Fleet {
-        let fleet = Fleet(windows: ProfileWindows())
+    private func window(_ windows: ProfileWindows = ProfileWindows()) -> Fleet {
+        let fleet = Fleet(windows: windows)
         fleet.started = true
         fleet.locked = false
         return fleet
     }
 
-    private func card(host: String = "studio.invalid", pin: String = Self.pin, alternate: String? = nil) throws -> Data {
+    private func card(host: String = "studio.invalid", pin: String = Self.pin, alternate: String? = nil) throws
+        -> Data
+    {
         try JSONEncoder().encode(
             Pairing(
                 name: "Studio", endpoint: Endpoint(host: host, user: "sam", fingerprints: [pin]), alternate: alternate))
@@ -252,6 +254,114 @@ import Testing
         #expect(match === direct)
         direct.profile.endpoint.fingerprints = [Self.other]
         #expect(throws: BridgeFailure.self) { try fleet.invitationTarget(offer) }
+    }
+
+    // MARK: A computer that was sent to this phone
+
+    @Test func aComputerThatWasSentIsAddedByThePersonAlone() throws {
+        let delivery = Delivery(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let fleet = window(ProfileWindows(delivery: delivery))
+        defer {
+            fleet.shutdown()
+            try? FileManager.default.removeItem(at: delivery.file)
+        }
+        let adding = fleet.adding
+        var waits: Bool { FileManager.default.fileExists(atPath: delivery.file.path) }
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.panel == nil && fleet.delivered == nil)
+        // On a new phone it is looked at right away, and nothing is taken of it.
+        try card(alternate: "192.0.2.4").write(to: delivery.file)
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.stands(.add(.code)) && adding.sent && adding.found?.name == "Studio" && adding.path.isEmpty)
+        #expect(fleet.computers.isEmpty && waits)
+        // Closed it waits, and does not come again by itself.
+        fleet.panel = nil
+        fleet.lookForDelivered()
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.panel == nil && fleet.delivered != nil && fleet.computers.isEmpty && waits)
+        // Another way that is taken meanwhile is its own.
+        fleet.addComputer(by: .address)
+        #expect(!adding.sent && adding.found == nil)
+        fleet.panel = nil
+        fleet.reviewDelivered()
+        adding.agree(in: fleet)
+        let host = try #require(fleet.computers.first)
+        #expect(fleet.computers.count == 1 && host.state == .login && adding.path == [.signIn(host.id)])
+        #expect(host.profile.mode == .moonship && host.profile.alternate == "192.0.2.4")
+        #expect(host.profile.endpoint.fingerprints == [Self.pin])
+        #expect(fleet.delivered == nil && !waits)
+        // Sent once more there is nothing to ask: it is brought in front.
+        fleet.panel = nil
+        host.profile.name = "My desk"
+        try card().write(to: delivery.file)
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.panel == nil && fleet.delivered == nil && !waits && fleet.current === host)
+        #expect(fleet.computers.count == 1 && host.profile.name == "My desk")
+    }
+
+    @Test func aComputerThatWasSentDoesNotComeOverWhatIsWritten() throws {
+        let delivery = Delivery(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let fleet = window(ProfileWindows(delivery: delivery))
+        defer {
+            fleet.shutdown()
+            try? FileManager.default.removeItem(at: delivery.file)
+        }
+        // A shell at the same address is another computer.
+        fleet.add(Profile(name: "Shell", endpoint: Endpoint(host: "studio.invalid", user: "sam"), mode: .shell))
+        let before = fleet.computers.map(\.profile)
+        fleet.compactColumn = .sidebar
+        #expect(!fleet.welcomes)
+        try card().write(to: delivery.file)
+        // The app came to the front again: it waits in the list.
+        fleet.lookForDelivered()
+        #expect(fleet.panel == nil && fleet.delivered?.name == "Studio")
+        // A session is in front as the app starts, or a sheet is.
+        fleet.compactColumn = .detail
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.panel == nil)
+        fleet.compactColumn = .sidebar
+        fleet.panel = .add(.address)
+        fleet.adding.profile.endpoint.host = "atlas.local"
+        fleet.lookForDelivered(starting: true)
+        #expect(!fleet.adding.sent && fleet.adding.profile.endpoint.host == "atlas.local")
+        fleet.panel = nil
+        // On the list, before anything was done there, it is shown.
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.stands(.add(.code)) && fleet.adding.sent)
+        // Not wanted, it is not asked about again.
+        fleet.refuseDelivered()
+        #expect(fleet.panel == nil && fleet.delivered == nil)
+        #expect(!FileManager.default.fileExists(atPath: delivery.file.path))
+        #expect(fleet.computers.map(\.profile) == before)
+    }
+
+    @Test func aComputerThatWasSentTakesNoOtherOnesPlace() throws {
+        let delivery = Delivery(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let fleet = window(ProfileWindows(delivery: delivery))
+        defer {
+            fleet.shutdown()
+            try? FileManager.default.removeItem(at: delivery.file)
+        }
+        let saved = fleet.add(
+            Profile(name: "Work", endpoint: Endpoint(host: "studio.invalid", user: "sam", fingerprints: [Self.other])))
+        let before = saved.profile
+        try card().write(to: delivery.file)
+        fleet.lookForDelivered(starting: true)
+        fleet.adding.agree(in: fleet)
+        #expect(fleet.adding.problem != nil && fleet.delivered != nil)
+        #expect(saved.profile == before && fleet.computers.count == 1)
+        // Another one is sent before that is answered: it is not lost with it.
+        try card(host: "atlas.invalid").write(to: delivery.file)
+        fleet.refuseDelivered()
+        fleet.lookForDelivered()
+        #expect(fleet.delivered?.endpoint.host == "atlas.invalid" && fleet.panel == nil)
+        // What is no computer is said as the app starts, and stays.
+        try Data("{}".utf8).write(to: delivery.file)
+        fleet.lookForDelivered()
+        #expect(fleet.notice == nil)
+        fleet.lookForDelivered(starting: true)
+        #expect(fleet.notice != nil && FileManager.default.fileExists(atPath: delivery.file.path))
+        #expect(saved.profile == before && fleet.computers.count == 1)
     }
 
     // MARK: The six digits

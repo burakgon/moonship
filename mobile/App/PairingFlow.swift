@@ -454,6 +454,13 @@ struct ReviewStep: View {
                     Text(verbatim: problem).foregroundStyle(Ink.failedText).accessibilityIdentifier("pair-error")
                 }
             }
+            if adding.sent, asks(match) {
+                // Closed, it only waits: this is how it is not asked about again.
+                Section {
+                    Button("Don’t Add", systemImage: "xmark", action: fleet.refuseDelivered)
+                        .foregroundStyle(Color.primary).accessibilityIdentifier("delivered-refuse")
+                }
+            }
         }
         // It was chosen of what was saved then.
         .onChange(of: route) { adding.alternate = nil }
@@ -472,7 +479,13 @@ struct ReviewStep: View {
                 Text(verbatim: Adding.runOut).foregroundStyle(Ink.waitingText).accessibilityIdentifier("pair-spent")
             } else {
                 if case .saved(let host) = match { Text("Already saved as \(host.profile.name).") }
-                if first(match) { Text("Connect only if this code is from your own computer.") }
+                if first(match) {
+                    if adding.sent {
+                        Text("It was sent to this phone. Connect only if it is yours: what you write goes there.")
+                    } else {
+                        Text("Connect only if this code is from your own computer: what you write goes there.")
+                    }
+                }
                 switch code {
                 case .offer: Text("Both then show six digits to compare.")
                 case .card: if first(match) { Text("You then sign in with its password or a key.") }
@@ -480,6 +493,12 @@ struct ReviewStep: View {
             }
         }
         .foregroundStyle(Ink.secondary)
+    }
+
+    /// One that was sent waits for an answer still: it is not saved with
+    /// these keys.
+    private func asks(_ match: Fleet.PairingMatch) -> Bool {
+        if case .differentIdentity = match { true } else { first(match) }
     }
 
     /// Its identity is taken from the code: no saved computer has one yet

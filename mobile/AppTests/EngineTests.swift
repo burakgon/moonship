@@ -31,32 +31,6 @@ struct EngineTests {
         }
     }
 
-    @Test func deliveredCardTargetsTheRightComputerOnce() throws {
-        let fleet = Fleet(windows: ProfileWindows())
-        let location = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        defer {
-            fleet.shutdown()
-            try? FileManager.default.removeItem(at: location)
-        }
-        let fingerprint = "SHA256:" + Data(repeating: 51, count: 32).base64EncodedString().dropLast()
-        let address = Endpoint(host: "desk.invalid", user: "person", fingerprints: [fingerprint])
-        let shell = fleet.add(Profile(name: "Local shell", endpoint: address, mode: .shell))
-        let card = Pairing(name: "Desk", endpoint: address, alternate: "desk.local")
-        let bytes = try JSONEncoder().encode(card)
-        try bytes.write(to: location)
-        let paired = try #require(try fleet.importCard(at: location))
-        #expect(paired !== shell && paired.profile.mode == .moonship && paired.state == .login)
-        #expect(paired.profile.alternate == "desk.local" && fleet.computers.count == 2)
-        #expect(try fleet.importCard(at: location) == nil)
-        paired.profile.name = "My desk"
-        try bytes.write(to: location)
-        let duplicate = try fleet.importCard(at: location)
-        #expect(duplicate === paired && paired.profile.name == "My desk" && fleet.computers.count == 2)
-        try Data("{}".utf8).write(to: location)
-        #expect(throws: (any Error).self) { try fleet.importCard(at: location) }
-        #expect(FileManager.default.fileExists(atPath: location.path) && fleet.computers.count == 2)
-    }
-
     @Test func anAccountIsNamedByWhatTellsItFromOthers() {
         var profile = Profile(name: "İstanbul", endpoint: .init(host: "atlas.local", port: 2244, user: "build"))
         profile.alternate = "100.64.0.4"

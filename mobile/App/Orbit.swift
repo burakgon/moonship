@@ -30,6 +30,20 @@ struct Horizon: View {
     }
 }
 
+extension Fleet {
+    /// The one computer there is, where it needs its person before it has
+    /// anything to show.
+    var unopened: Computer? {
+        guard computers.count == 1, let current, current.state == .login, current.layout.rows.isEmpty else {
+            return nil
+        }
+        return current
+    }
+
+    /// The page that welcomes is in front: there is nothing to write on it.
+    var welcomes: Bool { computers.isEmpty || unopened != nil }
+}
+
 /// The page of a window that has nothing to show yet. On a new phone: what
 /// this is, and the four ways to add a computer. With one computer that needs
 /// its person before its work can be shown: that computer, and what it needs.
@@ -117,12 +131,16 @@ struct Welcome: View {
         }
         .listStyle(.insetGrouped).scrollBounceBehavior(.basedOnSize)
         .pageFoot(cards: true) {
-            if let computer {
-                if expired {
-                    MainAction(AddWay.scan.title) { fleet.addComputer(by: .scan) }
-                        .accessibilityIdentifier(AddWay.scan.row)
-                } else {
-                    MainAction("Sign In") { fleet.panel = .login(computer.id) }.accessibilityIdentifier("sign-in-ssh")
+            VStack(spacing: 0) {
+                DeliveredLine().padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+                if let computer {
+                    if expired {
+                        MainAction(AddWay.scan.title) { fleet.addComputer(by: .scan) }
+                            .accessibilityIdentifier(AddWay.scan.row)
+                    } else {
+                        MainAction("Sign In") { fleet.panel = .login(computer.id) }
+                            .accessibilityIdentifier("sign-in-ssh")
+                    }
                 }
             }
         }
