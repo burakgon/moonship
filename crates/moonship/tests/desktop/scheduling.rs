@@ -584,7 +584,7 @@ fn a_right_press_on_a_tasks_row_in_the_sidebar_offers_its_last_run_and_all_its_p
     let mut app = window(&host);
     row_says(&mut app, &review, " Not run yet");
     let row = format!("task {review}");
-    let own = ["Turn Off", "Run Now", "Edit", "Duplicate", "Delete…"];
+    let own = ["Turn Off", "Run Now", "Edit…", "Duplicate", "Delete…"];
     let menu = app.menu_of(&row);
     assert_eq!(menu, [&["Show in Scheduled Tasks"][..], &own].concat());
     app.choose("Turn Off");
@@ -602,14 +602,14 @@ fn a_right_press_on_a_tasks_row_in_the_sidebar_offers_its_last_run_and_all_its_p
     app.ask("focus in");
     row_says(&mut app, &review, " | 1 run | ");
     let menu = app.menu_of(&row);
-    assert_eq!(menu, ["Open Last Run", "Show in Scheduled Tasks", "Turn On", "Run Now", "Edit", "Duplicate", "Delete…"]);
+    assert_eq!(menu, ["Open Last Run", "Show in Scheduled Tasks", "Turn On", "Run Now", "Edit…", "Duplicate", "Delete…"]);
     // Turned on elsewhere while the menu stood open, it stays on.
     host.ok(&["tasks", "resume", &review]);
     app.choose("Turn On");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks switch Nightly review ") && line.ends_with(" on")));
     until(|| !host.ok(&["tasks", "list"]).contains(r#""on":false"#));
     app.menu_of(&row);
-    app.choose("Edit");
+    app.choose("Edit…");
     see(&mut app, "\ntasks title Edit Task ");
     assert!(app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Nightly review")), "{}", app.scene());
     // Another choice while the page stands open is that task's too.
@@ -668,7 +668,7 @@ fn a_right_press_on_a_tasks_row_offers_all_that_can_be_done_with_it() {
     let mut app = window(&host);
     tasks_on(&mut app, "Backup");
     let menu = app.menu_of("tasks row Nightly review");
-    assert_eq!(menu, ["Turn Off", "Run Now", "Edit", "Duplicate", "Delete…"]);
+    assert_eq!(menu, ["Turn Off", "Run Now", "Edit…", "Duplicate", "Delete…"]);
     see(&mut app, "\ntasks title Nightly review ");
     app.choose("Turn Off");
     let off = |host: &Client| host.ok(&["tasks", "list"]).split(r#""id":"#).filter(|task| task.contains(r#""on":false"#)).map(|task| task.contains(r#""name":"Nightly review""#)).collect::<Vec<_>>();
@@ -699,13 +699,13 @@ fn a_right_press_on_an_issues_row_offers_what_can_be_done_also_before_it_is_read
     app.click("issues row #41");
     see(&mut app, "#41 · Orbit · opened");
     let menu = app.menu_of("issues row #38");
-    assert_eq!(menu, ["Start a Workspace", "Ask the Agent to Look Into It", "Edit", "Close as Done", "Close as Not Planned", "Open on GitHub"]);
-    app.choose("Edit");
+    assert_eq!(menu, ["Start a Workspace", "Ask the Agent to Look Into It", "Edit…", "Close as Done", "Close as Not Planned", "Open on GitHub"]);
+    app.choose("Edit…");
     // Another one chosen meanwhile is not the one to be edited.
     app.click("issues row #41");
     see(&mut app, "#41 · Orbit · opened");
     app.menu_of("issues row #35");
-    app.choose("Edit");
+    app.choose("Edit…");
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(!app.scene().contains("\nissues title Edit Issue "), "{}", app.scene());
     std::fs::remove_file(host.0.join("held")).unwrap();
@@ -1033,7 +1033,7 @@ fn an_issues_edit_is_saved_to_it_alone_and_goes_once_another_is_made_and_read() 
     // Edit, from the issue's "…".
     let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
     app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-    app.choose("Edit");
+    app.choose("Edit…");
     see(&mut app, "\nissues title Edit Issue ");
     // A new issue over it, made: the page reads it, and #41's edit is not
     // over it to be saved there.
@@ -1163,7 +1163,7 @@ fn an_edit_left_half_done_undoes_nothing_that_others_wrote_meanwhile() {
     let edit = |app: &mut App| {
         let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
         app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-        app.choose("Edit");
+        app.choose("Edit…");
         see(app, "\nissues title Edit Issue ");
     };
     let says = |app: &mut App, field: &str, words: &str| app.scene().lines().any(|line| line.starts_with(&format!("issues field {field} ")) && line.ends_with(words));
@@ -1579,7 +1579,7 @@ fn every_field_of_issues_and_scheduled_tasks_is_written_in_and_copied_from() {
     write(&mut app, "issues field Comment", "Comment");
     let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
     app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
-    app.choose("Edit");
+    app.choose("Edit…");
     see(&mut app, "\nissues title Edit Issue ");
     write(&mut app, "issues field EditTitle", "Its title");
     write(&mut app, "issues field EditBody", "Its words");

@@ -423,7 +423,7 @@ impl Notices {
             list.pop_front();
         }
         let next = list.iter().map(|notice| notice.number).max().unwrap_or(0).max(next);
-        // Which the person marked unread: said since 0.34.
+        // Which the person marked unread: said since 0.33.1.
         let held = (0..r.u32().unwrap_or(0)).map_while(|_| r.u64()).filter(|held| list.iter().any(|notice| notice.number == *held)).collect();
         Some((Notices { list, held, next, revision: 0, stale: false }, owner))
     }
@@ -925,7 +925,7 @@ mod tests {
         let done = notices.post(New::new(Kind::Done, "Claude Code finished").terminal(3), String::new(), false, 1);
         notices.post(New::new(Kind::Done, "Codex finished").terminal(4), String::new(), false, 2);
         let owner = (5, 6);
-        // A file of before 0.34 ends with its last notification.
+        // A file of before 0.33.1 ends with its last notification.
         let mut older = notices.encode(owner);
         older.truncate(older.len() - 4);
         let len = older.len() as u32 - 4;

@@ -645,7 +645,7 @@ pub fn row_offers(on: bool, running: bool) -> [(&'static str, &'static str); 5] 
     [
         if on { ("Turn Off", "off") } else { ("Turn On", "on") },
         if running { ("Stop Run", "stop") } else { ("Run Now", "run") },
-        ("Edit", "edit"),
+        ("Edit…", "edit"),
         ("Duplicate", "duplicate"),
         ("Delete…", "delete"),
     ]
@@ -1596,7 +1596,7 @@ impl TasksPage {
                 Spot::Switch(..) => ("Turn On", "on"),
                 Spot::RunNow => ("Run Now", "run"),
                 Spot::Stop => ("Stop Run", "stop"),
-                Spot::Edit => ("Edit", "edit"),
+                Spot::Edit => ("Edit…", "edit"),
                 Spot::New => (NEW, "new"),
                 Spot::Search => ("Search Tasks", "search"),
                 _ => return None,

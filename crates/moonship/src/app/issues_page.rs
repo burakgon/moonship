@@ -1705,7 +1705,7 @@ impl IssuesPage {
                     if !lines.is_empty() {
                         lines.push(Line::Rule);
                     }
-                    lines.push(choice("Edit", "edit", false));
+                    lines.push(choice("Edit…", "edit", false));
                     if issue.str("state") == Some("open") {
                         lines.push(choice("Close as Done", "close", false));
                         lines.push(choice("Close as Not Planned", "close-not-planned", false));
@@ -3710,13 +3710,13 @@ mod tests {
     fn the_issues_more_offers_edit_its_closing_and_github_after_what_its_head_had_no_room_for() {
         let mut page = page();
         let rule = Line::Rule;
-        assert_eq!(page.choices(Which::Actions), [choice("Edit", "edit", false), choice("Close as Done", "close", false), choice("Close as Not Planned", "close-not-planned", false), rule.clone(), choice("Open on GitHub", "web", false)]);
+        assert_eq!(page.choices(Which::Actions), [choice("Edit…", "edit", false), choice("Close as Done", "close", false), choice("Close as Not Planned", "close-not-planned", false), rule.clone(), choice("Open on GitHub", "web", false)]);
         // Narrow, Ask folds first, and is offered first.
         let l = page.lay_out(room(760.), SCALE);
         let (laid, inner) = l.inner.as_ref().unwrap();
         assert!(laid.folded.contains(&page::Part::Plain(0)), "{:?}", laid.folded);
         page.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
-        assert_eq!(page.choices(Which::Actions)[..3], [choice("Ask the Agent to Look Into It", "ask", false), rule.clone(), choice("Edit", "edit", false)]);
+        assert_eq!(page.choices(Which::Actions)[..3], [choice("Ask the Agent to Look Into It", "ask", false), rule.clone(), choice("Edit…", "edit", false)]);
         // Its agent named where the window knows it.
         page.agent = Some("Claude Code".into());
         assert_eq!(page.choices(Which::Actions)[0], choice("Ask Claude Code to Look Into It", "ask", false));
