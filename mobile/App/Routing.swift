@@ -213,7 +213,7 @@ struct RouteEditor: View {
             case .jump(let hop):
                 Picker("Jump Host", selection: Binding(get: { hop }, set: { profile.route = .jump($0) })) {
                     if !hosts.contains(where: { $0.id == hop }) { Text("Unavailable").tag(hop) }
-                    ForEach(hosts) { host in Text(verbatim: host.profile.name).tag(host.id) }
+                    ForEach(hosts) { host in Text(verbatim: fleet.computerName(host)).tag(host.id) }
                 }
             case .proxy:
                 ProxyForm(

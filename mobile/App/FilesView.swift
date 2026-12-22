@@ -547,7 +547,7 @@ struct FolderPage: View {
                 case .offline where host.state == .dialing || host.canInteract: ProgressView()
                 case .offline:
                     ContentUnavailableView {
-                        Label("\(host.profile.name) is offline", systemImage: "wifi.slash")
+                        Label("\(fleet.computerName(host)) is offline", systemImage: "wifi.slash")
                     } actions: {
                         Button("Connect") { fleet.connect(host) }.quietWay()
                             .accessibilityIdentifier("file-connect")
@@ -700,12 +700,13 @@ private struct UploadQuestions: ViewModifier {
     let asks: Bool
     let beside: Bool
     let insert: (String) -> Void
+    @Environment(Fleet.self) private var fleet
 
     private var files: FilesModel { terminal.files }
 
     func body(content: Content) -> some View {
         let upload = Text("Upload “\(files.pending?.name ?? "")”?")
-        let about = files.pending.map { Text(verbatim: FileWords.size($0.size) + " · " + host.profile.name) }
+        let about = files.pending.map { Text(verbatim: FileWords.size($0.size) + " · " + fleet.computerName(host)) }
         let path = files.uploaded.map { Text(verbatim: $0) }
         if beside {
             content.askBeside(upload, item: asked(\.pending), message: about, answers: places)

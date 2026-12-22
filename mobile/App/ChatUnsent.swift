@@ -149,7 +149,7 @@ struct UnsentQuestion: ViewModifier {
             Button("Not Now", role: .cancel) { unsent.keep(asked.chats) }
                 .accessibilityIdentifier("unsent-keep")
         } message: { asked in
-            let name = asked.host.profile.name
+            let name = fleet.computerName(asked.host)
             Text(
                 verbatim: String(localized: "The conversation on \(name) ended before Moonship reached it.") + "\n\n"
                     + asked.words)

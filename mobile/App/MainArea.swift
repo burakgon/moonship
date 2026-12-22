@@ -434,7 +434,7 @@ struct ComputerState: View {
             ScrollView {
                 VStack(spacing: 14) {
                     MoonMark().frame(width: 116)
-                    Text(verbatim: host.profile.name).font(.title2.weight(.bold))
+                    Text(verbatim: fleet.computerName(host)).font(.title2.weight(.bold))
                         .multilineTextAlignment(.center).lineLimit(2)
                     StandLine(
                         dot: stand.dot, words: stand.words, ink: stand.asks ? Ink.waitingText : Ink.secondary
@@ -464,7 +464,7 @@ struct ComputerState: View {
                                     }
                                 }
                                 .accessibilityIdentifier("empty-projects")
-                                .accessibilityValue(Text(verbatim: host.profile.name))
+                                .accessibilityValue(Text(verbatim: fleet.computerName(host)))
                             }
                         } else {
                             Button("New Terminal", systemImage: "apple.terminal") { host.openDefault() }

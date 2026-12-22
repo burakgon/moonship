@@ -133,7 +133,7 @@ struct ComputerPage: View {
         Button("Remove Computer…", role: .destructive) { removing = true }
             .accessibilityIdentifier("computer-remove")
             .askBeside(
-                Text("Remove \(host.profile.name)?"), isPresented: $removing, message: Text(verbatim: leaves)
+                Text("Remove \(fleet.computerName(host))?"), isPresented: $removing, message: Text(verbatim: leaves)
             ) {
                 Button("Remove", role: .destructive) { fleet.remove(host) }
                     .accessibilityIdentifier("computer-remove-now")

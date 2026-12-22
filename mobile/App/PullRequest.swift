@@ -466,6 +466,7 @@ struct PullRequestPage: View {
 struct PullWaiting: View {
     let host: Computer
     let book: PullBook
+    @Environment(Fleet.self) private var fleet
     /// It has been asked for some seconds: GitHub answers through the computer.
     @State private var slow = false
 
@@ -478,7 +479,7 @@ struct PullWaiting: View {
             VStack(spacing: 10) {
                 ProgressView()
                 Group {
-                    if slow { Text("Still reading from GitHub…") } else { Text("Asking \(host.profile.name)…") }
+                    if slow { Text("Still reading from GitHub…") } else { Text("Asking \(fleet.computerName(host))…") }
                 }
                 .font(.subheadline).foregroundStyle(Ink.secondary)
             }

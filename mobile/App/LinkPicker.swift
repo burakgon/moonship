@@ -121,7 +121,7 @@ private struct LinkPresentation: ViewModifier {
                 Button("Open on This Phone") { openHere(item) }
                     .accessibilityIdentifier("link-here")
                 if item.available {
-                    Button("Open on \(item.host.profile.name)") { openThere(item) }
+                    Button("Open on \(fleet.computerName(item.host))") { openThere(item) }
                         .accessibilityIdentifier("link-computer")
                 }
                 Button("Copy Link") { UIPasteboard.general.string = item.address.url.absoluteString }
@@ -168,7 +168,7 @@ private struct LinkPresentation: ViewModifier {
             let words: String
             do {
                 try await item.openOnComputer()
-                words = String(localized: "Opened on \(item.host.profile.name)")
+                words = String(localized: "Opened on \(fleet.computerName(item.host))")
             } catch {
                 words =
                     (error as? LinkFailure) == .rejected
