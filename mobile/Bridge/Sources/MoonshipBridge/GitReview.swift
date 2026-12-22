@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-public struct ReviewRevision: Sendable, Identifiable, Hashable {
+public struct ReviewRevision: Sendable, Identifiable, Hashable, Codable {
     public let id: Data
     public let name: String
     public let detail: String

@@ -58,6 +58,8 @@ final class Projects {
     @ObservationIgnored private var missed = [Data: String]()
     /// The workspaces GitHub is being asked about now, each by its look.
     private var asking = [Data: UUID]()
+    /// What was written on the workspaces and is not sent yet.
+    @ObservationIgnored var shelf = WorkShelf.shared
     /// What is done with each workspace's changes: the step at work, the
     /// commit being written. It outlives the page and the connection.
     @ObservationIgnored private var books = [Data: ChangesBook]()
@@ -98,6 +100,7 @@ final class Projects {
     /// Another account's work is not this one's.
     func forget() {
         (rows, groups, told, labels, ungrouped, known) = ([], [], [], [:], [], [])
+        (books, pulls, homes) = ([:], [:], [:])
     }
 
     func retry(on host: Computer) {
@@ -213,20 +216,25 @@ final class Projects {
     /// the computer names no workspace.
     func changes(of terminal: Terminal, on host: Computer) -> ChangesBook {
         let folder = Data(terminal.changesFolder.utf8)
-        let key = home(of: terminal) ?? folder
+        let home = home(of: terminal)
+        let key = home ?? folder
         if let book = books[key] { return book }
         // Opened before the computer had named the workspace: the page goes
-        // on with what it read, and the notes written on it stay.
-        let book = books.removeValue(forKey: folder) ?? ChangesBook(key: key, host: host)
-        book.moves(to: key)
+        // on with what it read, and the notes written on it stay. Those of a
+        // folder elsewhere, where the tab only is by now, are not its own.
+        let own = home == nil || row(for: terminal.id)?.workspace.map { terminal.reads(in: $0.folder) } == true
+        let book = (own ? books.removeValue(forKey: folder) : nil) ?? ChangesBook(key: key, host: host)
+        book.moves(to: key, with: words(of: home, in: own ? folder : nil, on: host))
         books[key] = book
         return book
     }
 
     /// The pull request of the workspace `terminal` works in.
     func pull(of terminal: Terminal, on host: Computer) -> PullBook {
-        let key = home(of: terminal) ?? Data()
-        let book = pulls[key] ?? PullBook(key: key, host: host)
+        let home = home(of: terminal)
+        let key = home ?? Data()
+        if let book = pulls[key] { return book }
+        let book = PullBook(key: key, host: host, words: words(of: home, in: nil, on: host))
         pulls[key] = book
         return book
     }

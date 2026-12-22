@@ -68,14 +68,18 @@ actor DraftArchive {
         self.keyName = keyName
     }
 
-    private nonisolated static var folder: URL {
+    /// A flow begins with empty fields, unless it looks at what is kept.
+    nonisolated static var forgets: Bool {
         #if DEBUG && targetEnvironment(simulator)
-            // A flow begins with empty fields, unless it looks at what is kept.
             let arguments = ProcessInfo.processInfo.arguments
-            if arguments.contains("-MoonshipTestHost"), !arguments.contains("-MoonshipTestDrafts") {
-                return .temporaryDirectory.appending(path: "Drafts-\(launch)", directoryHint: .isDirectory)
-            }
+            return arguments.contains("-MoonshipTestHost") && !arguments.contains("-MoonshipTestDrafts")
+        #else
+            return false
         #endif
+    }
+
+    private nonisolated static var folder: URL {
+        if forgets { return .temporaryDirectory.appending(path: "Drafts-\(launch)", directoryHint: .isDirectory) }
         return .applicationSupportDirectory.appending(path: "LocalDrafts", directoryHint: .isDirectory)
     }
 

@@ -40,7 +40,7 @@ extension ChangedFile {
 }
 
 /// A commit's message, or an amended one's, while it is written.
-struct CommitWords: Equatable {
+struct CommitWords: Codable, Equatable {
     var text: String
     /// What the computer proposed, or the last commit's own message.
     let proposed: String
@@ -65,21 +65,21 @@ struct PullDraft: Equatable {
     var title, text: String
     var draft: Bool
 
-    init(_ preview: PullRequestPreview) {
+    /// `words` as they were written over an earlier look at the branch; what
+    /// nobody changed is proposed anew.
+    init(_ preview: PullRequestPreview, _ words: RequestWords? = nil) {
         self.preview = preview
-        title = preview.title
-        text = preview.body
-        draft = preview.draft
+        title = words?.title ?? preview.title
+        text = words?.text ?? preview.body
+        draft = words?.draft ?? preview.draft
     }
 
-    /// The same words for a newer look at the branch; what nobody changed
-    /// is proposed anew.
-    func on(_ newer: PullRequestPreview) -> PullDraft {
-        var next = PullDraft(newer)
-        if title != preview.title { next.title = title }
-        if text != preview.body { next.text = text }
-        if draft != preview.draft { next.draft = draft }
-        return next
+    /// What of it is not as the computer proposed it.
+    var words: RequestWords? {
+        let words = RequestWords(
+            title: title == preview.title ? nil : title, text: text == preview.body ? nil : text,
+            draft: draft == preview.draft ? nil : draft)
+        return words == RequestWords() ? nil : words
     }
 }
 
@@ -212,18 +212,29 @@ final class ChangesBook {
     var refused = false
     var question: ChangesQuestion?
     /// The pull request being written, and whether its form is open.
-    var proposal: PullDraft?
+    var proposal: PullDraft? {
+        didSet { if let proposal { words.requests[proposal.preview.branch] = proposal.words } }
+    }
     var proposing = false
-    /// Those written for the workspace's other branches.
-    @ObservationIgnored private var proposals = [String: PullDraft]()
+
+    /// What is written here and not sent yet, kept on this device.
+    private(set) var words = WorkWords()
+    /// The notes written on the changes, to send to the agent.
+    var notes: ReviewBook { words.notes }
 
     // MARK: The next commit
 
     private(set) var writing: Writing?
     /// Counts up each time the message field is to take the keyboard.
     private(set) var focusRequests = 0
-    var message = CommitWords(text: "", proposed: "")
-    var amended = CommitWords(text: "", proposed: "")
+    var message: CommitWords {
+        get { words.message }
+        set { words.message = newValue }
+    }
+    var amended: CommitWords {
+        get { words.amended }
+        set { words.amended = newValue }
+    }
     private(set) var amending: AmendDraft?
     /// The commit that is amended: the last one as the field was opened.
     @ObservationIgnored private var amendOf: String?
@@ -240,16 +251,17 @@ final class ChangesBook {
     @ObservationIgnored private var staging: Task<Void, Never>?
     @ObservationIgnored private var stagings = 0
 
-    /// The notes written on the changes, to send to the agent.
-    let notes = ReviewBook()
-
     init(key: Data, host: Computer) {
         self.key = key
         self.host = host
     }
 
     /// The computer has named the workspace that its folder stood for.
-    func moves(to key: Data) { self.key = key }
+    func moves(to key: Data, with words: WorkWords) {
+        self.key = key
+        words.notes.take(notes)
+        self.words = words
+    }
 
     var item: ProjectWorkspace? { host?.projects.rows.first { $0.workspace?.id.key == key }?.workspace }
     var ship: ShipStatus? { host?.projects.ships[key] ?? last }
@@ -550,7 +562,8 @@ final class ChangesBook {
                 return
             }
             result = try await bridge.commit(item.id, preview, message: text, paths: paths).message
-            message = CommitWords(text: "", proposed: "")
+            // What was written on meanwhile, as in another window, stays.
+            if message.text == text { message = CommitWords(text: "", proposed: "") }
             writing = nil
             none = false
             refusal = nil
@@ -603,7 +616,7 @@ final class ChangesBook {
                 return
             }
             guard await finish(["amend", item.id.word, last.key, text], on: host) == .done else { return }
-            amended = CommitWords(text: "", proposed: "")
+            if amended.text == text { amended = CommitWords(text: "", proposed: "") }
             amending = nil
             writing = nil
             refusal = nil
@@ -677,8 +690,7 @@ final class ChangesBook {
     /// The form for the branch as it is now. The words written for another
     /// branch wait until that one is in front again.
     func propose(_ preview: PullRequestPreview) {
-        if let proposal { proposals[proposal.preview.branch] = proposal }
-        proposal = proposals.removeValue(forKey: preview.branch)?.on(preview) ?? PullDraft(preview)
+        proposal = PullDraft(preview, words.requests[preview.branch])
         proposing = true
     }
 
@@ -694,6 +706,8 @@ final class ChangesBook {
                 item.id, draft.preview, title: title, body: draft.text, draft: draft.draft)
             result = String(localized: "Opened #\(made.pr.number).")
             proposal = nil
+            let branch = draft.preview.branch
+            if words.requests[branch] == draft.words { words.requests[branch] = nil }
         }
     }
 
@@ -978,13 +992,9 @@ final class ChangesBook {
     /// of the workspace where this one's folder is elsewhere by now.
     var reader: Terminal? {
         guard let terminal, let host, host.terminals[terminal.id] === terminal else { return nil }
-        guard let folder = item?.folder else { return terminal }
-        func within(_ terminal: Terminal) -> Bool {
-            terminal.changesFolder == folder || terminal.changesFolder.hasPrefix(folder + "/")
-        }
-        if within(terminal) { return terminal }
+        guard let folder = item?.folder, !terminal.reads(in: folder) else { return terminal }
         let others = host.projects.row(for: terminal.id)?.terminals ?? []
-        return others.compactMap { host.terminals[$0] }.first(where: within) ?? terminal
+        return others.compactMap { host.terminals[$0] }.first { $0.reads(in: folder) } ?? terminal
     }
 
     /// Git's list of the changes, over whichever connection reads it here.
@@ -1056,4 +1066,6 @@ final class ChangesBook {
 extension Terminal {
     /// The folder whose changes the computer reads for this Terminal.
     var changesFolder: String { facts.folder.isEmpty ? workspaceFolder : facts.folder }
+    /// It is `folder`, or one inside it.
+    func reads(in folder: String) -> Bool { changesFolder == folder || changesFolder.hasPrefix(folder + "/") }
 }

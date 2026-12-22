@@ -4,7 +4,7 @@ import MoonshipBridge
 /// A diff as it came, read into the lines it shows: what is drawn, what is
 /// quoted to an agent and what a note stands on are read from the same text.
 struct ReviewPatch: Sendable {
-    enum Kind: Sendable { case header, range, context, addition, deletion, note }
+    enum Kind: String, Codable, Sendable { case header, range, context, addition, deletion, note }
     struct Line: Identifiable, Sendable {
         let id: Int
         let text: String
@@ -174,8 +174,8 @@ struct ReviewPatch: Sendable {
 
 /// The lines something was written about, as they read then, with what stood
 /// around them: by these they are found again in a diff read later.
-struct ReviewAnchor: Equatable, Sendable {
-    struct Row: Equatable, Sendable {
+struct ReviewAnchor: Codable, Equatable, Sendable {
+    struct Row: Codable, Equatable, Sendable {
         let text: String
         let kind: ReviewPatch.Kind
         let number: Int

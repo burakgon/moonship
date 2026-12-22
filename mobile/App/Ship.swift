@@ -65,8 +65,7 @@ struct DeletionQuestion: ViewModifier {
         }
         Task {
             do {
-                let done = try await bridge.delete(plan)
-                host.projects.refresh(on: host)
+                let done = try await host.projects.delete(plan, on: host, over: bridge)
                 // What it kept, where it kept something.
                 let kept = [done.stash, done.branch].filter { !$0.isEmpty }
                 if !kept.isEmpty {
@@ -74,7 +73,6 @@ struct DeletionQuestion: ViewModifier {
                 }
             } catch {
                 // Never again by itself: the list says what happened.
-                host.projects.refresh(on: host)
                 fleet.notice = error.localizedDescription
             }
         }
@@ -116,6 +114,9 @@ struct WorkspaceDeletion: View {
         let unsaved = place.map { FileShelf.of(host).drafts(under: $0).count } ?? 0
         if unsaved > 0, plan.folder == "deleted" {
             lines.append((.lost, String(localized: "\(unsaved) open files with changes you did not save.")))
+        }
+        if plan.takesWords, host.projects.shelf.holds(plan.workspace, on: host.profile) {
+            lines.append((.lost, String(localized: "Notes and messages you wrote there and did not send go too.")))
         }
         let working = plan.terminals.filter { host.state(of: $0) == .working }
         if working.count == 1, let name = host.facts[working[0]]?.displayName {
@@ -203,8 +204,7 @@ struct WorkspaceDeletion: View {
         Task {
             defer { busy = false }
             do {
-                let done = try await bridge.delete(preview)
-                host.projects.refresh(on: host)
+                let done = try await host.projects.delete(preview, on: host, over: bridge)
                 if done.stash.isEmpty && done.branch.isEmpty {
                     if case .delete = fleet.panel { fleet.panel = nil }
                 } else {
@@ -212,9 +212,26 @@ struct WorkspaceDeletion: View {
                 }
             } catch {
                 // Never again by itself: the list says what happened.
-                host.projects.refresh(on: host)
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+extension DeletionPreview {
+    /// What was written there goes with it. A folder that is only taken off
+    /// the list stays as it is, and is found with its words when it is added.
+    fileprivate var takesWords: Bool { folder != "kept" }
+}
+
+extension Projects {
+    /// Deletes a workspace as `plan` told it, and what was written there and
+    /// not sent, once the computer says that it did.
+    func delete(_ plan: DeletionPreview, on host: Computer, over bridge: Bridge) async throws -> DeletedWorkspace {
+        defer { refresh(on: host) }
+        let profile = host.profile
+        let done = try await bridge.delete(plan)
+        if plan.takesWords { shelf.forget(plan.workspace, on: profile) }
+        return done
     }
 }

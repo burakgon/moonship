@@ -392,7 +392,7 @@ private func commit(_ name: String, pushed: Bool?) -> [String: Any] {
         var draft = PullDraft(try proposal("Draw less", "One commit."))
         draft.text = "Only the rows that changed."
         // The title nobody touched is proposed anew; the words typed stay.
-        let next = draft.on(try proposal("Draw less, and later", "Two commits.", draft: true))
+        let next = PullDraft(try proposal("Draw less, and later", "Two commits.", draft: true), draft.words)
         #expect(next.title == "Draw less, and later" && next.text == "Only the rows that changed." && next.draft)
     }
 

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// What a note is written on: a file's changes that are staged, or those
 /// that are not, or its changes in a commit.
-struct ReviewSource: Hashable, Sendable {
+struct ReviewSource: Hashable, Codable, Sendable {
     let file: Data
     let staged: Bool
     let version: Data?
@@ -51,7 +51,7 @@ struct ReviewSource: Hashable, Sendable {
 /// A note on some lines of a diff, for the agent. It keeps the lines as they
 /// were read, so that it says what it is about after the file is rewritten,
 /// and finds them again in a diff read later.
-struct ReviewComment: Identifiable, Equatable, Sendable {
+struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var source: ReviewSource
     /// The commit it was read in; none for the folder as it is.
@@ -96,11 +96,35 @@ struct ReviewComment: Identifiable, Equatable, Sendable {
 /// agent, and the one being written on each file.
 @MainActor @Observable
 final class ReviewBook {
-    private(set) var notes = [ReviewComment]()
+    private(set) var notes = [ReviewComment]() { didSet { changed?() } }
     private var removed: (at: Int, note: ReviewComment)?
     /// What is in the field of each file's page, kept while the page is away.
-    private var drafts = [ReviewSource: ReviewComment]()
+    private var drafts = [ReviewSource: ReviewComment]() { didSet { changed?() } }
     var canUndo: Bool { removed != nil }
+    /// Runs after each change to a note or to what is in a field.
+    @ObservationIgnored var changed: (() -> Void)?
+
+    init(_ notes: [ReviewComment] = [], writing: [ReviewComment] = []) {
+        self.notes = notes
+        drafts = Dictionary(writing.map { ($0.source.page, $0) }) { $1 }
+    }
+
+    /// Those in a field that say something.
+    var writing: [ReviewComment] { drafts.values.filter(\.written) }
+
+    /// The notes of another book are this one's from now on. Where both have
+    /// one in the field of a page, the other's stays in it.
+    func take(_ other: ReviewBook) {
+        guard other !== self, !other.notes.isEmpty || !other.drafts.isEmpty else { return }
+        var drafts = drafts
+        var notes = notes + other.notes.filter { note in !notes.contains { $0.id == note.id } }
+        for (page, draft) in other.drafts where draft.written || drafts[page] == nil {
+            guard let own = drafts.updateValue(draft, forKey: page), own.written, own.id != draft.id else { continue }
+            if let at = notes.firstIndex(where: { $0.id == own.id }) { notes[at] = own } else { notes.append(own) }
+        }
+        (self.notes, self.drafts) = (notes, drafts)
+        (other.notes, other.drafts, other.removed) = ([], [:], nil)
+    }
 
     func notes(on page: ReviewSource) -> [ReviewComment] { notes.filter { $0.source.page == page.page } }
 
@@ -123,7 +147,7 @@ final class ReviewBook {
         guard !value.text.isEmpty else { throw BridgeFailure.malformed }
         var next = notes
         if let index = next.firstIndex(where: { $0.id == value.id }) { next[index] = value } else { next.append(value) }
-        guard Self.message(next).utf8.count <= 16_384 else {
+        guard Self.message(next).utf8.count <= Self.limit else {
             throw BridgeFailure.remote(
                 String(localized: "These notes won’t fit in one draft. Shorten them or start a second review."))
         }
@@ -167,6 +191,8 @@ final class ReviewBook {
         removed = nil
     }
 
+    /// As many bytes go to an agent at once.
+    private static let limit = 16_384
     static func message(_ notes: [ReviewComment]) -> String { notes.map(\.message).joined(separator: "\n\n") }
 }
 

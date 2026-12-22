@@ -130,7 +130,7 @@ struct PullDiff: Sendable {
 
 /// A comment on a line of a pull request while it is written: the line as it
 /// was read, by which it is found again where the branch moved meanwhile.
-struct PullLineDraft: Equatable {
+struct PullLineDraft: Codable, Equatable {
     var anchor: ReviewAnchor
     var text = ""
     var line: Int { anchor.rows.last?.number ?? 0 }
@@ -200,20 +200,38 @@ final class PullBook {
     private(set) var writing: Writing?
     /// Counts up each time the field is to take the keyboard.
     private(set) var focusRequests = 0
-    var comment = ""
+    /// The request the words are about: those written for others the
+    /// workspace had wait for them.
+    private var number: Int?
+    /// This device keeps them.
+    @ObservationIgnored private let words: WorkWords
+    private var talk: PullTalk {
+        get { number.flatMap { words.pulls[$0] } ?? PullTalk() }
+        set { if let number { words.pulls[number] = newValue == PullTalk() ? nil : newValue } }
+    }
+    var comment: String {
+        get { talk.comment }
+        set { talk.comment = newValue }
+    }
     /// What a review that asks for changes says.
-    var changes = ""
-    var replies = [String: String]()
+    var changes: String {
+        get { talk.changes }
+        set { talk.changes = newValue }
+    }
+    var replies: [String: String] {
+        get { talk.replies }
+        set { talk.replies = newValue }
+    }
     /// The comment being written on a line of each file.
-    var lines = [String: PullLineDraft]()
-    /// The request these words are about.
-    @ObservationIgnored private var number: Int?
-    /// Those written for others the workspace had.
-    @ObservationIgnored private var kept = [Int: (comment: String, changes: String, lines: [String: PullLineDraft])]()
+    var lines: [String: PullLineDraft] {
+        get { talk.lines }
+        set { talk.lines = newValue }
+    }
 
-    init(key: Data, host: Computer) {
+    init(key: Data, host: Computer, words: WorkWords) {
         self.key = key
         self.host = host
+        self.words = words
     }
 
     var item: ProjectWorkspace? { host?.projects.rows.first { $0.workspace?.id.key == key }?.workspace }
@@ -300,9 +318,7 @@ final class PullBook {
     /// another one by now, what was written stays with the one it is about.
     func show(_ page: PullPage?) {
         if let page, page.number != number {
-            if let number {
-                kept[number] = (comment, changes, lines)
-                (comment, changes, lines) = kept.removeValue(forKey: page.number) ?? ("", "", [:])
+            if number != nil {
                 writing = nil
                 result = nil
                 written = nil
@@ -380,8 +396,8 @@ final class PullBook {
         switch await host.projectAnswer(["pull-do", item.id.word, String(page.number)] + words) {
         case .success(let answer):
             // The answer has only the request: what the watcher said stays
-            // until the next look.
-            if let next = PullPage(answer: answer) { self.page = next.keeping(page) }
+            // until the next look. Another one may be shown by now.
+            if number == page.number, let next = PullPage(answer: answer) { self.page = next.keeping(page) }
             if reading != nil { outdated = true }
             return true
         case .failure(let refusal):
@@ -421,9 +437,16 @@ final class PullBook {
 
     func reply(to thread: String) {
         guard let text = replies[thread] else { return }
-        act(.reply(thread), ["reply", thread, text]) { [self] in
-            replies[thread] = Self.left(in: replies[thread] ?? "", after: text).nilIfEmpty
-        }
+        let about = number
+        act(.reply(thread), ["reply", thread, text]) { [self] in take(text, from: \.[reply: thread], of: about) }
+    }
+
+    /// What GitHub has goes from the field it was sent from: that of the
+    /// request `number`, though the workspace may have another one by now.
+    private func take(_ sent: String, from field: WritableKeyPath<PullTalk, String>, of number: Int?) {
+        guard let number, var talk = words.pulls[number] else { return }
+        talk[keyPath: field] = Self.left(in: talk[keyPath: field], after: sent)
+        words.pulls[number] = talk == PullTalk() ? nil : talk
     }
 
     /// What stays in a field once `sent` went from it: what was written on
@@ -519,18 +542,19 @@ final class PullBook {
 
     /// Sends what is in the field, which goes once nothing is left in it.
     func send() {
+        let about = number
         switch writing {
         case .comment:
             let text = comment
             act(.comment, ["comment", text]) { [self] in
-                comment = Self.left(in: comment, after: text)
+                take(text, from: \.comment, of: about)
                 if comment.isEmpty { writing = nil }
                 result = String(localized: "Commented.")
             }
         case .changes:
             let text = changes
             act(.askChanges, ["review", "request-changes", text]) { [self] in
-                changes = Self.left(in: changes, after: text)
+                take(text, from: \.changes, of: about)
                 if changes.isEmpty { writing = nil }
                 refresh()
             }
@@ -591,8 +615,10 @@ final class PullBook {
             }
             guard await tell(["line", path, String(line.line), line.old ? "left" : "right", now ? "now" : "add", line.text], on: host)
             else { return }
-            let left = Self.left(in: lines[path]?.text ?? "", after: draft.text)
-            if left.isEmpty { lines[path] = nil } else { lines[path]?.text = left }
+            if let about, let written = words.pulls[about]?.lines[path] {
+                let left = Self.left(in: written.text, after: draft.text)
+                words.pulls[about]?.lines[path] = left.isEmpty ? nil : PullLineDraft(anchor: written.anchor, text: left)
+            }
             result = now ? String(localized: "Commented.") : String(localized: "Added to your review.")
             refresh()
         }

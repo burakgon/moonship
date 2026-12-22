@@ -2081,3 +2081,6 @@
 "%lld messages were not sent" = "%lld mesaj gönderilmedi";
 "The conversation on %@ ended before Moonship reached it." = "%@ üzerindeki konuşma, Moonship ona ulaşmadan sona erdi.";
 "Not Now" = "Şimdi Değil";
+
+/* deleting a workspace: what was written there and not sent */
+"Notes and messages you wrote there and did not send go too." = "Orada yazıp göndermediğiniz notlar ve mesajlar da silinir.";
