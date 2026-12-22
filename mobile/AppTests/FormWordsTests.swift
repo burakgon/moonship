@@ -100,9 +100,26 @@ final class FormWordsTests: XCTestCase {
             return try XCTUnwrap(fields.first { $0.placeholder == prompt })
         }
 
+        /// The field of several lines that holds `words`.
+        func area(_ words: String) -> UITextView? {
+            func find(_ view: UIView) -> UITextView? {
+                if let area = view as? UITextView, area.isEditable { return area.text == words ? area : nil }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return find(window)
+        }
+
+        /// What the page in front of the sheet is called.
+        var title: String? {
+            func find(_ page: UIViewController) -> UINavigationController? {
+                page as? UINavigationController ?? page.children.lazy.compactMap(find).first
+            }
+            return over.flatMap(find)?.topViewController?.navigationItem.title
+        }
+
         /// Writes in a field, in place of what stands in it, once the page
         /// knows that it has the keys.
-        func write(_ words: String, in field: UITextField) async throws {
+        func write(_ words: String, in field: UIView & UITextInput) async throws {
             XCTAssertTrue(field.becomeFirstResponder())
             try await Task.sleep(for: .milliseconds(100))
             field.selectAll(nil)
@@ -141,7 +158,67 @@ final class FormWordsTests: XCTestCase {
         try await stage.until("The other form shows it") {
             stage.fields.contains { $0.placeholder == "mac.local" && $0.text == "host.invalid" }
         }
-        XCTAssertEqual(fleet.forms.computer?.profile.endpoint.host, "studio.local")
+        XCTAssertEqual(fleet.adding.profile.endpoint.host, "studio.local")
+    }
+
+    /// A computer's code is often copied in another app, and pasted here.
+    func testACodeAndWhatItSaysOutliveTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .add(.code)
+        try await stage.until("There is no field for a code") { stage.area("") != nil }
+        try await stage.write("moon", in: XCTUnwrap(stage.area("")))
+        try await stage.until("It is not the window's") { fleet.adding.code == "moon" }
+        try await stage.leave()
+        stage.enter()
+        try await stage.until("The code is not in its field again") { stage.area("moon") != nil }
+
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        let card = Pairing(name: "Studio", endpoint: Endpoint(host: "studio.invalid", user: "sam", fingerprints: [key]))
+        fleet.adding.paste(String(decoding: try JSONEncoder().encode(card), as: UTF8.self))
+        let review = String(localized: "Review Computer")
+        try await stage.until("It is not reviewed") { stage.title == review }
+        try await stage.leave()
+        stage.enter()
+        try await stage.until("The review is not there again") { stage.title == review }
+        XCTAssertEqual(fleet.adding.path, [.review])
+        XCTAssertEqual(fleet.adding.found, .card(card))
+        // Nobody agreed to it meanwhile.
+        XCTAssertEqual(fleet.computers.count, 1)
+        fleet.adding.path = []
+        try await stage.until("The code is gone from its field") { stage.area(fleet.adding.code) != nil }
+    }
+
+    /// The sign-in of a computer that was just added is there again; its
+    /// password is written anew.
+    func testANewComputersSignInComesBackWithoutItsPassword() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .add(.address)
+        try await stage.write("studio.invalid", in: stage.field("mac.local"))
+        try await stage.write("sam", in: stage.field("sam"))
+        try await stage.until("It is not the window's") { fleet.adding.profile.endpoint.user == "sam" }
+        XCTAssertNil(fleet.adding.add(in: fleet))
+        let added = try XCTUnwrap(fleet.computers.last)
+        XCTAssertEqual(fleet.adding.path, [.signIn(added.id)])
+        let prompt = String(localized: "Password")
+        try await stage.write("secret", in: stage.field(prompt))
+
+        try await stage.leave()
+        stage.enter()
+        let password = try await stage.field(prompt)
+        XCTAssertEqual(password.text, "")
+        XCTAssertEqual(fleet.adding.path, [.signIn(added.id)])
+        // The way back leads to the address as it was written, and on again to
+        // the same computer.
+        fleet.adding.path = []
+        let address = try await stage.field("mac.local")
+        XCTAssertEqual(address.text, "studio.invalid")
+        XCTAssertNil(fleet.adding.add(in: fleet))
+        XCTAssertEqual(fleet.adding.path, [.signIn(added.id)])
+        XCTAssertEqual(fleet.computers.count, 2)
     }
 
     func testAFoldersPathOutlivesTheAppLockAndAnAlert() async throws {
