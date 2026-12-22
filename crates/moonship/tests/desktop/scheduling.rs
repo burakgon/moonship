@@ -335,6 +335,56 @@ fn row_says(app: &mut App, id: &str, words: &str) {
     }
 }
 
+/// A task has its row in the Sidebar whether the window has a bar at its
+/// foot or not, and a press on that of one that never ran shows that task
+/// on its page, not the first there.
+#[test]
+fn a_task_has_its_row_with_no_bar_at_the_foot_and_the_row_opens_that_task() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "bar = off\n").unwrap();
+    task(&host, "Backup", "daily 09:00");
+    let review = task(&host, "Nightly review", "daily 22:00");
+    let mut app = window(&host);
+    row_says(&mut app, &review, " Nightly review | No runs yet | Not run yet");
+    assert!(!app.scene().contains("\nfoot bar "), "{}", app.scene());
+    app.click(&format!("task {review}"));
+    see(&mut app, "\ntasks title Nightly review ");
+    assert!(app.scene().lines().any(|line| line.starts_with("tasks row Nightly review ") && line.contains(" chosen ")), "{}", app.scene());
+}
+
+/// The rows of another computer's tasks stand as it comes in front again,
+/// until it has told them anew. They went for that while, and the rows under
+/// them moved up and down again under the pointer.
+#[test]
+fn the_rows_of_a_computers_tasks_stay_as_it_comes_in_front_again() {
+    let pair = Pair::new();
+    for host in [&pair.here, &pair.there] {
+        terminal_in(host, "Orbit", "Orbit shell");
+    }
+    let review = task(&pair.there, "Nightly review", "daily 22:00");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| app.row("studio.Orbit").is_some() && app.row("local.Orbit").is_some());
+    app.click("workspace studio.Orbit");
+    row_says(&mut app, &review, " Nightly review | ");
+    for _ in 0..3 {
+        app.click("workspace local.Orbit");
+        see(&mut app, "active-computer local ");
+        // Long enough for this computer to be asked for its own.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.click("workspace studio.Orbit");
+        see(&mut app, "active-computer studio ");
+        let back = std::time::Instant::now();
+        while back.elapsed() < std::time::Duration::from_millis(500) {
+            assert!(task_row(&mut app, &review).is_some(), "{:?} after it was gone to: {}", back.elapsed(), app.scene());
+        }
+    }
+}
+
 /// A run of task `id` that ended an hour ago, as its computer keeps it: it
 /// went on in the conversation `KEPT`, in Terminal `terminal`.
 fn ran(host: &Client, id: &str, terminal: u32) {

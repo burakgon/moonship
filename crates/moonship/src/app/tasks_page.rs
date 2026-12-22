@@ -1439,6 +1439,18 @@ impl TasksPage {
         form.send(section.connection.clone(), Some(self.tell.clone()), waker);
     }
 
+    /// Goes to a task of `computer`, from its row in the Sidebar.
+    pub fn go_to(&mut self, waker: &Waker, computer: &str, id: String) {
+        let Some(at) = self.sections.iter().position(|section| section.computer == computer) else { return };
+        if self.let_go() {
+            self.say(KEPT, Tone::Plain);
+        }
+        self.deleting = None;
+        self.chosen = Some((at, id));
+        (self.detail_scroll, self.seek) = (0, true);
+        self.ask_history(waker);
+    }
+
     /// What a menu of the form chose, as `kind:value`.
     pub fn pick(&mut self, waker: &Waker, which: S, value: &str) {
         if matches!(which, S::Actions | S::Page) {

@@ -1203,7 +1203,7 @@ impl Viewer {
 impl Viewer {
     /// A scheduled task's row: its last run's conversation, in its
     /// Terminal where that is open, else as Resume a Conversation opens it
-    /// (0.31). A task that never ran opens Scheduled tasks at it.
+    /// (0.31). A task that never ran opens Scheduled Tasks at it.
     fn open_task_row(&mut self, view: View, index: usize) {
         let Some(task) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)).cloned() else { return };
         let computer = self.connection.name().to_owned();
@@ -1211,8 +1211,7 @@ impl Viewer {
             return;
         }
         if task.session.is_empty() {
-            self.open_tasks_page(view, None);
-            return;
+            return self.open_task(view, task.id);
         }
         let conversation = crate::app::conversations::Conversation {
             agent: task.agent.clone(),

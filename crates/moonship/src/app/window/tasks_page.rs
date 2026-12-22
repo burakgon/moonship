@@ -47,6 +47,18 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the page on a task of the computer in front, as from its row
+    /// in the Sidebar.
+    pub(super) fn open_task(&mut self, view: View, id: String) {
+        if self.tasks_page.is_none() {
+            self.handle(view, Event::Command(Command::ScheduledTasks as isize));
+        }
+        if let Some(page) = &mut self.tasks_page {
+            page.go_to(&view.waker(), self.connection.name(), id);
+        }
+        view.request_frame();
+    }
+
     /// "Repeat This…" of a message the person said in a chat: the form of
     /// a new task with its words and profile, going on in the conversation
     /// of the chat's Terminal (`window/of_message.rs`).

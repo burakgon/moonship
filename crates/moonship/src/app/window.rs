@@ -1608,8 +1608,9 @@ impl Viewer {
         }
         let here = !self.connection.remote();
         // The tasks of the computer in front, asked as often as the
-        // servers are looked for (0.31).
-        if on && (found.is_some() || became_key) {
+        // servers are looked for (0.31), whether the window has a bar at
+        // its foot or not: their rows are the list's.
+        if self.key && !self.connection.stale() {
             self.task_rows.tend(&self.connection, &view.waker(), became_key);
         }
         let told = self.task_rows.poll();
@@ -1628,14 +1629,16 @@ impl Viewer {
         // (0.31): from the tasks of the computer in front as its Core tells
         // them (the tasks part's `TaskRows`), "1 failed" in trouble's
         // colour; the rows drawn as the frame draws them.
-        if told || found.is_some() || became_key {
+        // Until it has told them, its list stays as it was when it was in
+        // front before.
+        if told || self.task_rows.rows().is_some() && (found.is_some() || became_key) {
             use super::sidebar::named::{Page, Tone};
             let next = if here { super::sidebar::named::tasks_words().0 } else { String::new() };
-            let (words, failed) = super::task_rows::words(self.task_rows.rows(), next);
+            let (words, failed) = super::task_rows::words(self.task_rows.rows().unwrap_or_default(), next);
             changed |= bar.named.tell_in(Page::Tasks, words, if failed { Tone::Failed } else { Tone::Plain });
-            let tasks = self
-                .task_rows
-                .rows()
+        }
+        if let Some(rows) = self.task_rows.rows().filter(|_| told || found.is_some() || became_key) {
+            let tasks = rows
                 .iter()
                 .map(|row| super::sidebar::task_lines::TaskLine {
                     id: row.id.clone(),

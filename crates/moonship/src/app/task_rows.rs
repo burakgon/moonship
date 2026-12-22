@@ -139,24 +139,25 @@ pub fn words(rows: &[TaskRow], next: String) -> (String, bool) {
 #[derive(Default)]
 pub struct TaskRows {
     computer: String,
-    rows: Vec<TaskRow>,
+    /// None until that computer has told its tasks.
+    rows: Option<Vec<TaskRow>>,
     asked: Option<Instant>,
     waiting: Option<mpsc::Receiver<Result<String, String>>>,
 }
 
 impl TaskRows {
-    pub fn rows(&self) -> &[TaskRow] {
-        &self.rows
+    pub fn rows(&self) -> Option<&[TaskRow]> {
+        self.rows.as_deref()
     }
 
     /// Asks the computer in front, where it is time: at once where it is
     /// another computer than the rows are of, or `now` says so (the window
-    /// became the key window); else every half a minute. Never twice at
-    /// once.
+    /// became the key window); else every half a minute, for which the
+    /// window is woken. Never twice at once.
     pub fn tend(&mut self, connection: &Connection, waker: &Waker, now: bool) {
         if self.computer != connection.name() {
             self.computer = connection.name().to_owned();
-            self.rows.clear();
+            self.rows = None;
             self.asked = None;
             self.waiting = None;
         }
@@ -164,6 +165,7 @@ impl TaskRows {
             return;
         }
         self.asked = Some(Instant::now());
+        waker.wake_after(AGAIN + Duration::from_millis(5));
         let (tell, heard) = mpsc::channel();
         self.waiting = Some(heard);
         let (connection, waker) = (connection.clone(), waker.clone());
@@ -173,18 +175,17 @@ impl TaskRows {
         });
     }
 
-    /// Takes what the computer answered: whether the rows changed. One
-    /// that could not be asked keeps the rows it had.
+    /// Takes what the computer answered: whether it did. One that could
+    /// not be asked keeps the rows it had.
     pub fn poll(&mut self) -> bool {
         let Some(heard) = &self.waiting else { return false };
         match heard.try_recv() {
             Ok(answer) => {
                 self.waiting = None;
-                let Ok(answer) = answer else { return false };
-                let rows = read(&answer);
-                let changed = rows != self.rows;
-                self.rows = rows;
-                changed
+                if let Ok(answer) = answer {
+                    self.rows = Some(read(&answer));
+                }
+                true
             }
             Err(mpsc::TryRecvError::Empty) => false,
             Err(mpsc::TryRecvError::Disconnected) => {
