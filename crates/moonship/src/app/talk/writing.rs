@@ -982,7 +982,7 @@ impl Talk {
 
     /// Esc while a waiting message is changed: it goes back as it was, and
     /// what stood in the field before is there again.
-    fn put_back(&mut self) {
+    pub(super) fn put_back(&mut self) {
         let Some(editing) = self.composer.editing.take() else { return };
         if let (None, Some(was)) = (&editing.id, &editing.was) {
             let files: Vec<J> = was.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();

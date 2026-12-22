@@ -342,10 +342,11 @@ impl Talk {
         if !its_own {
             self.no_answer();
         }
-        if self.composer.empty() {
+        let changing = self.composer.editing.is_some();
+        if self.composer.empty() && !changing {
             self.composer.set(words);
             self.composer.keep();
-        } else if !its_own || self.composer.text().trim() != words.trim() {
+        } else if changing || !its_own || self.composer.text().trim() != words.trim() {
             let _ = self.words_to_field(words);
         } else if let Some(asking) = &mut self.asking {
             // The chat's program told them as the draft they were before.
@@ -965,6 +966,7 @@ pub(super) mod tests {
     #[cfg(target_os = "linux")]
     pub(in crate::app::talk) mod heard {
         use super::super::super::answers::MOVED;
+        use super::super::super::composer::Editing;
         use super::super::super::line::Heard;
         use super::*;
 
@@ -1129,6 +1131,50 @@ pub(super) mod tests {
                 assert_eq!(talk.composer.warning.as_deref(), Some("phone answered it already. What you wrote for it is in the field."));
                 assert!(talk.asking.is_none() && talk.answering.is_empty() && talk.left.is_empty());
             }
+        }
+
+        /// A waiting message is being changed in the field as a question goes:
+        /// what was written for the question stays out of that message, and is
+        /// in the field once the change is sent or left.
+        #[test]
+        fn words_for_a_question_that_went_stay_out_of_the_message_being_changed() {
+            for sends in [true, false] {
+                for before in ["", "and the tests"] {
+                    let (talk, card) = (&mut chat(), question(1));
+                    hears(talk, &tells("a", &card, "open"));
+                    let key = answers(talk, "a little of both");
+                    talk.composer.set("Then the docs, too");
+                    talk.composer.editing = Some(Editing { id: None, place: 0, before: J::obj().with("text", before), dropping: None, was: Some(J::obj().with("text", "Then the docs")) });
+                    hears(talk, &[tells("a", &card, "answered"), vec![refused(&key, "phone answered it already.")]].concat());
+                    assert_eq!(talk.composer.text(), "Then the docs, too");
+                    assert_eq!(talk.composer.warning.as_deref(), Some("phone answered it already. What you wrote for it is in the field once this change is done."));
+                    if sends { assert!(talk.send(true)) } else { talk.put_back() }
+                    let (_, request) = talk.asked.last().unwrap();
+                    assert_eq!((request.str("do"), request.str("text")), (Some("send"), Some(if sends { "Then the docs, too" } else { "Then the docs" })));
+                    assert_eq!(talk.composer.text(), if before.is_empty() { "a little of both" } else { "and the tests\n\na little of both" });
+                }
+            }
+        }
+
+        /// Asked again meanwhile, the question has them back on its card, and
+        /// the field has what it had.
+        #[test]
+        fn a_question_asked_again_has_its_words_back_from_behind_the_message_being_changed() {
+            let (talk, card) = (&mut chat(), question(1));
+            hears(talk, &tells("a", &card, "open"));
+            talk.write_own();
+            assert!(talk.field().insert("a little of both"));
+            talk.composer.set("Then the docs, too");
+            talk.composer.editing = Some(Editing { id: None, place: 0, before: J::obj().with("text", "and the tests"), dropping: None, was: None });
+            hears(talk, &tells("a", &card, "gone"));
+            talk.lingering.as_mut().unwrap().1 = Instant::now();
+            talk.follow_ask();
+            assert!(talk.asking.is_none());
+            assert_eq!(talk.composer.warning.as_deref(), Some("The question went before it was answered: what you wrote for it is in the field once this change is done."));
+            hears(talk, &tells("b", &card, "open"));
+            assert_eq!((holds(talk), talk.composer.text(), talk.composer.warning.as_deref()), (("b", 0, vec![""], vec!["a little of both"]), "Then the docs, too", None));
+            assert!(talk.send(true));
+            assert_eq!(talk.composer.text(), "and the tests");
         }
 
         /// Where nobody can say for long what became of the answer, the card

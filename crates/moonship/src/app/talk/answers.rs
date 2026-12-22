@@ -23,6 +23,8 @@ pub const LINGER: Duration = Duration::from_secs(3);
 const LEFT_MOST: usize = 8;
 /// What the field says of words it was given from a question that went.
 pub const MOVED: &str = "The question went before it was answered: what you wrote for it is in the field.";
+/// The same while a waiting message is being changed in it.
+const MOVED_LATER: &str = "The question went before it was answered: what you wrote for it is in the field once this change is done.";
 
 /// What a question says that is answered while the agent does not ask it.
 pub const LINGERS: &str = "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.";
@@ -264,7 +266,8 @@ impl Talk {
         }
         if answered {
             let moved = self.keep_own(&over).is_some();
-            self.composer.warning = Some(if moved { format!("{why} What you wrote for it is in the field.") } else { why });
+            let when = if self.composer.editing.is_some() { " once this change is done" } else { "" };
+            self.composer.warning = Some(if moved { format!("{why} What you wrote for it is in the field{when}.") } else { why });
         } else if !self.went(over) {
             self.composer.warning = Some(why);
         }
@@ -283,10 +286,9 @@ impl Talk {
             left.asking.chosen.iter_mut().for_each(Vec::clear);
         }
         if let Some((before, after)) = &left.moved {
-            if self.composer.text() == after && self.composer.editing.is_none() {
-                self.composer.set(before);
-                self.composer.keep();
-                if self.composer.warning.as_deref() == Some(MOVED) {
+            if self.own_text() == after {
+                self.set_own_text(before);
+                if self.composer.warning.as_deref().is_some_and(|said| said == MOVED || said == MOVED_LATER) {
                     self.composer.warning = None;
                 }
             } else {
@@ -312,15 +314,29 @@ impl Talk {
         let words = words.trim();
         // Never twice: words the field holds already (put there before a
         // window ended) are not added again.
-        if words.is_empty() || holds(self.composer.text(), words) {
+        if words.is_empty() || holds(self.own_text(), words) {
             return None;
         }
-        let before = self.composer.text().to_owned();
+        let before = self.own_text().to_owned();
         let after = if before.trim().is_empty() { words.to_owned() } else { format!("{}\n\n{words}", before.trim_end()) };
-        self.composer.set(&after);
-        self.composer.keep();
-        self.composer.say(MOVED.to_owned());
+        self.set_own_text(&after);
+        self.composer.say(if self.composer.editing.is_some() { MOVED_LATER } else { MOVED }.to_owned());
         Some((before, after))
+    }
+
+    /// The field's own words. While a waiting message is being changed in it
+    /// they are what it holds again after that: nothing put there meanwhile
+    /// goes with that message.
+    fn own_text(&self) -> &str {
+        self.composer.editing.as_ref().map_or(self.composer.text(), |editing| editing.before.str("text").unwrap_or_default())
+    }
+
+    fn set_own_text(&mut self, text: &str) {
+        match &mut self.composer.editing {
+            Some(editing) => editing.before.set("text", text),
+            None => self.composer.set(text),
+        }
+        self.composer.keep();
     }
 
     /// Lets go of the chat: what was written for its questions is in its

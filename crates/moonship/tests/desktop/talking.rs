@@ -4859,6 +4859,35 @@ fn what_is_open_in_the_field_has_its_keys_before_a_question() {
     asks(&host, &id, &mut app, "Esc gave the empty field back");
 }
 
+/// A waiting message is taken up and emptied, to be written anew, and the
+/// agent asks something just then: what is typed answers that. Answered on
+/// another device before that went, it is in the field once the change is
+/// left, and the message waits as it was. It went into the message being
+/// changed, and was gone with the change.
+#[test]
+fn what_was_written_for_a_question_stays_out_of_the_waiting_message_being_changed() {
+    let host = Client::new();
+    let (mut app, id) = asked_over(&host, |app, id| {
+        host.ok(&["chat", "give", id, "Then the changelog"]);
+        until(|| waiting(app).len() == 1);
+        let first = waiting(app)[0].0.clone();
+        app.click(&format!("talk-dock edit-{first}"));
+        until(|| composer(app) == "Then the changelog");
+        app.ask("select-all");
+        press(app, 0x33, 0, ["\u{7f}"; 3]);
+        until(|| composer(app).is_empty());
+    });
+    type_keys(&mut app, "a little of both", std::time::Duration::from_millis(10));
+    see(&mut app, " written a little of both");
+    host.ok(&["chat", "answer", &id, "i3", "red"]);
+    see(&mut app, "what you wrote for it is in the field once this change is done.");
+    assert_eq!(composer(&mut app), "");
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| waiting(&mut app).len() == 1 && composer(&mut app) == "a little of both");
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(read.contains(r#""text":"Then the changelog""#) && !read.contains("a little of both"), "{read}");
+}
+
 /// Words begun before a question came are gone on with under it, their spaces
 /// and numbers too: a space chose the answer at hand and was missing in the
 /// words, and a number answered.
