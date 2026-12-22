@@ -220,8 +220,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
             : $menu ne ''
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
             : ($stash ne '' ? "\e[2mdraft stashed\e[0m" : '', $upper, '❯ ' . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, "  \e[2m? for shortcuts\e[0m");
-        # Of a dialog higher than the screen it shows the end.
-        if (@rows > $rows) { my $n = @rows - $rows + 1; my $keys = pop @rows; @rows = (@rows[$n .. $#rows], "\e[93m ↑ $n more lines\e[0m", $keys) }
+        # Of a dialog higher than the screen it shows the end, and its keys
+        # whole, over as many rows as they need.
+        if (@rows > $rows) {
+            my ($n, @keys) = @rows - $rows + 1;
+            unshift @keys, pop @rows while @rows && $rows[-1] ne '';
+            @rows = (@rows[$n .. $#rows], "\e[93m ↑ $n more lines\e[0m", @keys);
+        }
         my $now = @rows > 12 ? @rows : 12;
         unshift @rows, '' while @rows < $high || @rows < 12;
         $high = $now;
