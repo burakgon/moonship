@@ -158,3 +158,61 @@ fn each_projects_setup_is_its_own_as_another_is_chosen_and_it_is_again() {
     choose(&mut app, "Orbit", "setup");
     until(|| field(&mut app, "setup").as_deref() == Some("make deps"));
 }
+
+/// New workspaces of the project in `folder`, one for each of `names`, each
+/// in a folder of its own: what nothing keeps from being deleted.
+fn workspaces(host: &Client, folder: &str, names: &[&str]) {
+    let at = Path::new(folder);
+    git_in(at, &host.0, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "Start"]);
+    let list = host.ok(&["projects", "list"]);
+    let own = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""folder":"{folder}""#))).unwrap_or_else(|| panic!("no {folder} in {list}"));
+    let id = own.split('"').next().unwrap();
+    for name in names {
+        host.ok(&["projects", "create", id, name]);
+    }
+}
+
+/// The folder of the workspace called `name`.
+fn folder_of(host: &Client, name: &str) -> PathBuf {
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split_once(&format!(r#""name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {list}")).1;
+    PathBuf::from(row.split_once(r#""folder":""#).unwrap().1.split('"').next().unwrap())
+}
+
+#[test]
+fn the_workspaces_ticked_are_deleted_to_the_last_as_the_page_goes_and_one_that_stays_is_named() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    workspaces(&host, &orbit, &["Search", "Draw", "Paint", "Notes"]);
+    std::fs::write(Path::new(&orbit).join(".git/info/exclude"), "keys.txt\n").unwrap();
+    let folders = ["Search", "Draw", "Paint", "Notes"].map(|name| folder_of(&host, name));
+    let mut app = page(&host, &["local.Orbit", "local.Notes"]);
+    let tick = |app: &mut App, name: &str| {
+        let tick = format!("projects-tick {name}");
+        see(app, &format!("\n{tick} "));
+        app.click(&tick);
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{tick} ")) && line.contains(" on")));
+    };
+    app.click("projects-row cleanup");
+    for name in ["Search", "Draw", "Paint"] {
+        tick(&mut app, name);
+    }
+    // A file Git ignores is new in Draw: it would be lost with it, so its
+    // computer deletes Draw no more unasked. Settings is closed while the
+    // first one goes.
+    std::fs::write(folders[1].join("keys.txt"), "one of its own\n").unwrap();
+    app.click("button projects-delete");
+    app.ask("command 1");
+    until(|| !app.scene().contains("\nsetting card "));
+    until(|| !folders[0].exists() && !folders[2].exists());
+    said(&mut app, "Draw was not deleted. ");
+    assert!(folders[1].join("keys.txt").exists() && folders[3].exists());
+    // The same where the page shows something else before it is said.
+    app.ask("settings projects");
+    app.click("projects-row cleanup");
+    tick(&mut app, "Notes");
+    std::fs::write(folders[3].join("keys.txt"), "one of its own\n").unwrap();
+    app.at_once(&["click-on button projects-delete".into(), "click-on projects-row all".into()]);
+    said(&mut app, "Notes was not deleted. ");
+    assert!(folders[3].join("keys.txt").exists());
+}

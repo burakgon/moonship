@@ -270,6 +270,16 @@ pub struct Cloning {
     pub left: bool,
 }
 
+/// The ticked workspaces of a computer as they are deleted, one after the
+/// other: how many of them are done, of how many, and the name of each that
+/// stayed with why.
+#[derive(Debug)]
+struct Deleting {
+    done: usize,
+    all: usize,
+    stayed: Vec<(String, String)>,
+}
+
 /// A repository of the person's on GitHub.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Repo {
@@ -383,7 +393,8 @@ enum Asked {
     Value(String, String),
     About(String),
     Cleanup,
-    Deleted(String),
+    /// A ticked workspace deleted, or refused: its id and its name.
+    Deleted(String, String),
     DeletedAll,
     Clones,
     Clone,
@@ -496,10 +507,10 @@ pub struct ProjectsPage {
     publishing: Option<bool>,
     pub adding: Adding,
     ticks: HashSet<String>,
-    /// How many of the ticked are deleted, of how many, while it goes on;
-    /// and what each said.
-    deleting: Option<(usize, usize)>,
-    deleted: HashMap<String, Result<(), String>>,
+    /// The ticked as they are deleted, while it goes on; and why each that
+    /// stayed did, for its row.
+    deleting: Option<Deleting>,
+    deleted: HashMap<String, String>,
     /// The failed clones whose Git text is open under Details.
     details: HashSet<String>,
     /// What the allowed Git settings run, open under What runs….
@@ -744,9 +755,10 @@ impl ProjectsPage {
         self.say_refused(self.tab, &Asked::Change(self.root().map(str::to_owned), String::new()));
     }
 
-    /// Whether what was asked for is still to be answered.
+    /// Whether what was asked for is still to be answered, or still goes on:
+    /// the workspaces ticked are deleted to the last one.
     pub fn unanswered(&self) -> bool {
-        !self.on_way.is_empty()
+        !self.on_way.is_empty() || self.deleting.is_some()
     }
 
     /// What was refused with the page no longer there to say it, once.
@@ -885,38 +897,47 @@ impl ProjectsPage {
                     section.cleanup = Some(cleanup);
                 }
             }
-            Asked::Deleted(id) => {
+            Asked::Deleted(id, name) => {
                 // What can go is counted again.
                 if let Some(section) = self.sections.get_mut(at) {
                     section.can_go = None;
                 }
-                if let Some((done, _)) = &mut self.deleting {
-                    *done += 1;
-                }
-                if said.is_ok() {
+                let shown = self.cleans(at);
+                if shown && said.is_ok() {
                     self.ticks.remove(&id);
                 }
-                self.deleted.insert(id, said.map(|_| ()));
+                let Some(going) = &mut self.deleting else { return };
+                going.done += 1;
+                if let Err(why) = said {
+                    going.stayed.push((name, why.clone()));
+                    if shown {
+                        self.deleted.insert(id, why);
+                    }
+                }
             }
             Asked::DeletedAll => {
                 // What can go is counted again.
                 if let Some(section) = self.sections.get_mut(at) {
                     section.can_go = None;
                 }
-                self.deleting = None;
-                let failed = self.deleted.values().filter(|said| said.is_err()).count();
-                let gone = self.deleted.len() - failed;
+                let Some(Deleting { done, stayed, .. }) = self.deleting.take() else { return };
+                // The list it was asked for on is not looked at any more:
+                // what stayed is the window's to say.
+                if !self.cleans(at) {
+                    self.unsaid.extend(stayed.into_iter().map(|(name, why)| format!("{name} was not deleted. {why}")));
+                    return;
+                }
+                let failed = stayed.len();
+                let gone = done - failed;
                 self.note = Some(match (gone, failed) {
                     (_, 0) => (if gone == 1 { "Deleted 1 workspace.".into() } else { format!("Deleted {gone} workspaces.") }, Ink::Done),
                     (0, _) => ("Nothing was deleted: each says why.".into(), Ink::Blocked),
                     _ => (format!("Deleted {gone}; {failed} stayed, each says why."), Ink::Blocked),
                 });
                 // What the computer says now; what each said stays in sight.
-                let deleted = std::mem::take(&mut self.deleted);
                 if let Pick::Cleanup(of) = self.chosen.clone() {
                     self.ask(at, Asked::Cleanup, words(&["cleanup", of.as_deref().unwrap_or("all")]), waker);
                 }
-                self.deleted = deleted.into_iter().filter(|(_, said)| said.is_err()).collect();
             }
             Asked::Clones => {
                 let polling = match said.ok().as_deref().and_then(read_clones) {
@@ -1540,24 +1561,30 @@ impl ProjectsPage {
         self.ask(self.tab, Asked::New, args, waker);
     }
 
+    /// Whether the workspaces that can go of the computer of section `at`
+    /// are what the page shows.
+    fn cleans(&self, at: usize) -> bool {
+        !self.gone && at == self.tab && matches!(self.chosen, Pick::Cleanup(_))
+    }
+
     /// Deletes the ticked workspaces, one after the other, each by the key
     /// of what it was found to hold: one that changed since is refused by
     /// its computer and stays.
     fn delete_ticked(&mut self, waker: &Waker) {
         let Some(Ok(cleanup)) = self.section().and_then(|section| section.cleanup.clone()) else { return };
-        let chosen: Vec<(String, String)> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).map(|gone| (gone.id.clone(), gone.key.clone())).collect();
+        let chosen: Vec<(String, String, String)> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).map(|gone| (gone.id.clone(), gone.name.clone(), gone.key.clone())).collect();
         if chosen.is_empty() || self.deleting.is_some() {
             return;
         }
-        self.deleting = Some((0, chosen.len()));
+        self.deleting = Some(Deleting { done: 0, all: chosen.len(), stayed: Vec::new() });
         self.deleted.clear();
         self.note = None;
         let Some(connection) = self.section().map(|section| section.connection.clone()) else { return };
         let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
         let _ = std::thread::Builder::new().name("projects-cleanup".into()).spawn(move || {
-            for (id, key) in chosen {
+            for (id, name, key) in chosen {
                 let said = super::projects::request(&connection, &["delete", &id, &key]);
-                if tx.send(Answer { section: at, asked: Asked::Deleted(id), said }).is_err() {
+                if tx.send(Answer { section: at, asked: Asked::Deleted(id, name), said }).is_err() {
                     return;
                 }
                 waker.wake();

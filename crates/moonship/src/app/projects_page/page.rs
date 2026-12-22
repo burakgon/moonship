@@ -1422,7 +1422,7 @@ impl ProjectsPage {
         if gone.fate == "kept" {
             lines.push(("Its folder stays: Moonship did not make it. Only its row goes.".into(), Ink::Secondary));
         }
-        if let Some(Err(why)) = self.deleted.get(&gone.id) {
+        if let Some(why) = self.deleted.get(&gone.id) {
             lines.push((why.clone(), Ink::Blocked));
         }
         let mut ly = y + form.px(22.);
@@ -1442,8 +1442,8 @@ impl ProjectsPage {
         let ticked: Vec<&super::Gone> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).collect();
         let mut foot = vec![(Part::Rule, Rect { x: r.x - px(28.), y: r.y, width: r.width + px(56.), height: px(1.).max(1) })];
         let mid = r.y + (r.height - px(CONTROL)) / 2;
-        let (words, look) = match self.deleting {
-            Some((done, all)) => (format!("Deleting {} of {all}…", (done + 1).min(all)), Look::Quiet),
+        let (words, look) = match &self.deleting {
+            Some(super::Deleting { done, all, .. }) => (format!("Deleting {} of {all}…", (done + 1).min(*all)), Look::Quiet),
             None if ticked.is_empty() => ("Delete".to_owned(), Look::Plain),
             None if ticked.len() == 1 => ("Delete 1 Workspace".to_owned(), Look::Danger),
             None => (format!("Delete {} Workspaces", ticked.len()), Look::Danger),
