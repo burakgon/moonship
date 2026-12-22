@@ -124,8 +124,9 @@ final class Nearby: NSObject, @preconcurrency NetServiceBrowserDelegate, @precon
                 return
             }
         #endif
-        let service = NetService(
-            domain: offer.domain, type: (offer.direct ? Offer.Kind.moonship : .ssh).rawValue, name: offer.name)
+        // The address is what SSH is for: where that is announced, so is its port.
+        let kind: Offer.Kind = offer.kinds.contains(.ssh) ? .ssh : .moonship
+        let service = NetService(domain: offer.domain, type: kind.rawValue, name: offer.name)
         (self.service, resolving, onSelect) = (service, offer.id, select)
         service.delegate = self
         service.resolve(withTimeout: 4)
@@ -170,16 +171,17 @@ final class Nearby: NSObject, @preconcurrency NetServiceBrowserDelegate, @precon
 
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard sender === service, let kind = Offer.Kind(sender) else { return }
-        let selected = onSelect
-        let port = kind == .moonship ? 22 : sender.port
+        let (selected, offer) = (onSelect, offers.first { $0.id == resolving })
+        let port = kind == .ssh ? sender.port : 22
         let (name, host) = (sender.name, sender.hostName)
-        let coded = offers.first { $0.id == resolving }?.coded == true
         leave()
         guard var address = host, address.lowercased().hasSuffix(".local."),
             Endpoint(host: address, port: port, user: "local").valid
         else { return unresolved() }
         address.removeLast()
-        selected?(ComputerHint(name: name, address: address, port: port, shell: kind != .moonship, coded: coded))
+        selected?(
+            ComputerHint(
+                name: name, address: address, port: port, shell: offer?.direct != true, coded: offer?.coded == true))
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
