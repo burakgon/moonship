@@ -28,12 +28,6 @@ struct ChatView: View {
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
-    /// The agent's question asked now, a choose card that is open.
-    private var askedQuestion: ChatItem? {
-        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
-            .first { $0["of"]?.string == "choose" }
-    }
-
     private var asked: ChatItem? { feed.asked }
 
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
@@ -92,9 +86,6 @@ struct ChatView: View {
             height = $0.height
         }
         .background(Color(rgb: theme.background))
-        .onChange(of: askedQuestion, initial: true) { was, now in
-            if let now { feed.asking(now) } else if let was { feed.notAsking(was) }
-        }
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed, notice: $notice))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))

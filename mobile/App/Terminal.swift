@@ -233,6 +233,7 @@ final class Terminal: Identifiable {
         ended.end()
         let feed = ChatFeed(terminal: id, home: host?.id)
         feed.writing = ended.writing
+        feed.fieldNote = ended.fieldNote
         feed.goOn(with: conversation)
         chat = feed
     }

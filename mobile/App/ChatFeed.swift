@@ -79,7 +79,9 @@ final class ChatFeed {
     var questions = QuestionBook() { didSet { keepQuestions() } }
     /// A question the agent no longer tells, in sight for a moment.
     var lingering: ChatItem?
-    @ObservationIgnored var lingerEnd: Task<Void, Never>?
+    @ObservationIgnored private var lingerEnd: Task<Void, Never>?
+    /// The one it asked last, as it was told.
+    @ObservationIgnored private var askedLast: ChatItem?
     /// What the field says of words that were put in it: a question that
     /// went left them, or a conversation its Terminal showed before.
     var fieldNote: String?
@@ -268,6 +270,7 @@ final class ChatFeed {
         more = session.more
         if ready { denied = false }
         if let told = session.draft { draftArrived(told) }
+        if ready { followQuestion() }
         if met {
             draftsMet()
             takeOut()
@@ -282,6 +285,7 @@ final class ChatFeed {
         if let named = followed(), !named || none && denied {
             problem = ChatFailure.none.localizedDescription
             gone = true
+            questionsEnd()
             return
         }
         denied = none
@@ -754,6 +758,8 @@ extension ChatFeed {
         let before = questionsKey, key = "questions-" + chat
         guard key != before else { return }
         questionsKey = key
+        stopLingering()
+        askedLast = nil
         let kept = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(QuestionBook.self, from: $0) }
         // Those of the conversation before are not asked in this one.
         if kept != nil || before != nil { questions = kept ?? QuestionBook() }
@@ -768,13 +774,27 @@ extension ChatFeed {
         }
     }
 
+    /// What the chat said may have brought a question, or ended the one that
+    /// was asked. That is so whether or not a view of the chat is in sight.
+    private func followQuestion() {
+        let asked = state?.asks.lazy.compactMap { id in self.items.first { $0.id == id && $0.state == "open" } }
+            .first { $0["of"]?.string == "choose" }
+        if let asked {
+            if asked.id != questions.ask || lingerEnd != nil { asking(asked) }
+            askedLast = asked
+        } else if questions.ask != nil {
+            notAsking()
+        }
+    }
+
     /// The question the agent asks now: what was chosen and written for it
-    /// comes with it, whatever its id.
+    /// comes with it, whatever its id. Another that was asked makes way.
     func asking(_ item: ChatItem) {
-        lingerEnd?.cancel()
-        lingering = nil
         guard let print = QuestionBook.print(item) else { return }
-        if questions.ask != item.id { answered(questions.ask) }
+        stopLingering()
+        if questions.ask != item.id, !answered(questions.ask), questions.print != print {
+            put(questions.leave(field: draft))
+        }
         let field = questions.asked(id: item.id, print: print, field: draft)
         if field != draft {
             draft = field
@@ -786,26 +806,37 @@ extension ChatFeed {
     /// The question followed is no longer asked: answered, or with an answer
     /// on its way, it goes; else it stays in sight for a moment, and if it
     /// does not come back its words go into the field.
-    func notAsking(_ item: ChatItem) {
-        if answered(item.id) { return }
-        guard questions.ask == item.id else { return }
-        if questions.sent {
-            questions.leave(field: draft)
-            return
-        }
-        lingering = item
-        lingerEnd?.cancel()
+    private func notAsking() {
+        if questions.sent || answered(questions.ask) { return questionWent() }
+        guard lingerEnd == nil else { return }
+        lingering = askedLast.flatMap { $0.id == questions.ask ? $0 : nil }
         lingerEnd = Task { [weak self] in
             try? await Task.sleep(for: .seconds(QuestionBook.linger))
-            guard !Task.isCancelled, let self else { return }
-            self.lingering = nil
-            self.put(self.questions.leave(field: self.draft))
+            if !Task.isCancelled { self?.questionWent() }
         }
+    }
+
+    /// The one that was asked will not come back: the book is done with it,
+    /// and what was written for it is in the field.
+    private func questionWent() {
+        stopLingering()
+        put(questions.leave(field: draft))
+    }
+
+    /// The conversation is over, or its Terminal gone, and no question of it
+    /// comes back. One whose answer is on its way keeps it: that may be given
+    /// up yet.
+    func questionsEnd() { if !questions.sent { questionWent() } }
+
+    private func stopLingering() {
+        lingerEnd?.cancel()
+        lingerEnd = nil
+        lingering = nil
     }
 
     /// Whether the chat told this question as answered: then the book is
     /// done with it.
-    @discardableResult private func answered(_ id: String?) -> Bool {
+    private func answered(_ id: String?) -> Bool {
         guard let item = items.first(where: { $0.id == id }), item.state == "answered" else { return false }
         put(questions.answered(item, field: draft))
         return true

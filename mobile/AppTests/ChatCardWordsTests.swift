@@ -225,6 +225,97 @@ import Testing
         #expect(talk.kept == "The one on the left" && talk.feed.fieldNote == QuestionBook.moved)
     }
 
+    // MARK: It went
+
+    /// A card of two questions, the first of them answered in one's own words.
+    private func halfAnswered(follows: Bool = false) async throws -> ScriptedChat {
+        let talk = try await ScriptedChat(follows: follows)
+        try await talk.appear()
+        _ = try await talk.ask(question(then: true))
+        talk.feed.write("The one on the left")
+        try await talk.press("chat-send")
+        #expect(talk.feed.draft.isEmpty && talk.asked("answer").isEmpty)
+        return talk
+    }
+
+    private func saysItWent(_ talk: ScriptedChat, _ place: SourceLocation = #_sourceLocation) async throws {
+        try await talk.until({ talk.feed.draft == "The one on the left" }, place)
+        #expect(
+            talk.kept == "The one on the left" && talk.feed.fieldNote == QuestionBook.moved, sourceLocation: place)
+    }
+
+    /// Another tab is in front as it is answered at the desk, or withdrawn.
+    @Test(arguments: ["answered", "gone"])
+    func wordsForAQuestionThatWentWhileItsChatWasOutOfSightAreInTheField(told: String) async throws {
+        let talk = try await halfAnswered()
+        defer { talk.end() }
+        try await talk.leave()
+        talk.withdraw("q1", as: told)
+        try await saysItWent(talk)
+        try await talk.appear()
+        try await saysItWent(talk)
+    }
+
+    @Test func wordsForAQuestionThatWentWhileTheAppWasClosedAreInTheField() async throws {
+        let talk = try await halfAnswered()
+        defer { talk.end() }
+        talk.startAnew()
+        talk.withdraw("q1")
+        try await talk.reach()
+        try await saysItWent(talk)
+    }
+
+    @Test func wordsForAQuestionAreInTheFieldAsItsConversationEnds() async throws {
+        let talk = try await halfAnswered(follows: true)
+        defer { talk.end() }
+        talk.feed.followed = { false }
+        talk.feed.session.onFailure?(ChatFailure.none)
+        try await saysItWent(talk)
+        // The Terminal shows, then its chat again, made anew.
+        let ended = talk.feed
+        talk.host.endTalk(5)
+        talk.host.showTalk(5, as: .chat)
+        #expect(talk.feed !== ended)
+        try await saysItWent(talk)
+    }
+
+    @Test func wordsForAQuestionAreInTheFieldAsItsTabIsClosed() async throws {
+        let talk = try await halfAnswered()
+        defer { talk.end() }
+        try await talk.leave()
+        try await talk.back(closed: true)
+        #expect(talk.host.terminals[5] == nil)
+        try await saysItWent(talk)
+    }
+
+    /// As where the list of its computer is read from its start, whether or
+    /// not its answer was on its way.
+    @Test(arguments: [false, true])
+    func aQuestionStillAskedIsAsItWasLeftWhereItsChatIsMadeAnew(answering: Bool) async throws {
+        let talk = try await halfAnswered()
+        defer { talk.end() }
+        try await talk.press("ask-choice-2")
+        if answering {
+            talk.holds = ["answer"]
+            try await talk.press("ask-answer")
+            try await talk.until { !talk.asked("answer").isEmpty }
+        }
+        let left = talk.feed.questions.draft
+        #expect(left.own == ["a": "The one on the left"] && left.chosen["b"] == ["2"])
+        talk.feed.end()
+        talk.startAnew()
+        try await talk.reach()
+        #expect(talk.feed.questions.ask == "q1" && talk.feed.questions.draft == left)
+        #expect(talk.feed.draft.isEmpty && talk.kept.isEmpty && talk.feed.fieldNote == nil)
+    }
+
+    @Test func wordsForAQuestionThatMadeWayForTheNextAreInTheFieldWhichSaysSo() async throws {
+        let talk = try await halfAnswered()
+        defer { talk.end() }
+        _ = try await talk.ask(question("q2", title: "Which lid?"), over: "q1", now: "gone")
+        try await saysItWent(talk)
+    }
+
     // MARK: No words of its own
 
     @Test func notesPutInTheFieldUnderAQuestionAreAMessage() async throws {

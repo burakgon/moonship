@@ -207,7 +207,10 @@ import Testing
     }
 
     /// It asks that no more: withdrawn, or answered elsewhere.
-    func withdraw(_ id: String, as state: String = "gone") { say(unask(id, as: state)) }
+    func withdraw(_ id: String, as state: String = "gone") {
+        let told = unask(id, as: state)
+        if reached { say(told) }
+    }
 
     /// The chat's word to the last of what it was asked and has not
     /// answered (`holds`): taken, or why not.
@@ -296,8 +299,9 @@ import Testing
     func startAnew() {
         shown.terminal = nil
         lose()
-        // What was under way ended with the app.
-        feed.end()
+        // What was under way ended with the app, which did nothing more.
+        feed.ended = true
+        feed.session.giveUp(CancellationError())
         ChatWriting.read[chat] = nil
         ChatOutbox.held = [:]
         start()

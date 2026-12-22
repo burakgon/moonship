@@ -67,26 +67,6 @@ import Testing
         #expect(talk.feed.draft == "Draw the ring\n\nTwice")
     }
 
-    @Test func whatWasWrittenForAQuestionThatWentIsKeptInTheFieldOutOfSight() async throws {
-        let talk = try await ScriptedChat()
-        defer { talk.end() }
-        try await talk.appear()
-        let item = try #require(
-            ChatItem(json: [
-                "id": "q1", "kind": "ask", "of": "choose", "state": "open", "at": 1,
-                "questions": [
-                    ["id": "a", "title": "Which one?", "own": true, "choices": [["id": "1", "name": "The first"]]]
-                ],
-            ]))
-        talk.feed.asking(item)
-        talk.feed.questions.draft = QuestionDraft(own: ["a": "The one on the left"])
-        talk.feed.notAsking(item)
-        try await talk.leave()
-        try await talk.until { talk.kept == "The one on the left" }
-        try await talk.appear()
-        #expect(talk.feed.draft == "The one on the left")
-    }
-
     @Test func whatIsWrittenAtTheDeskMeanwhileStandsInTheField() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }

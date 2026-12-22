@@ -273,10 +273,11 @@ extension ChatFeed {
     }
 
     /// Its Terminal is gone: nothing goes from here any more, and what did
-    /// not go stays kept.
+    /// not go stays kept, what was written for its question with it.
     func end() {
         ended = true
         detach()
+        questionsEnd()
         session.giveUp(CancellationError())
     }
 
