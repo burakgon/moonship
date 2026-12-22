@@ -711,17 +711,25 @@ impl ProjectsPage {
         self.ask(self.tab, Asked::Cleanup(of), args, waker);
     }
 
+    /// What was said and asked of what the page shows goes with it, as
+    /// something else is shown in its place.
+    fn turn(&mut self) {
+        self.detail_top = 0.;
+        self.publishing = None;
+        self.refused = None;
+        self.saved = None;
+        self.note = None;
+        self.differs = None;
+        // A folder typed for one project is none of another's.
+        self.fields.remove(&Control::Moved);
+        self.env_removing = None;
+        self.deleted.clear();
+    }
+
     /// Shows `pick` on the computer in front.
     pub fn choose(&mut self, pick: Pick, waker: &Waker) {
         if self.chosen != pick {
-            self.detail_top = 0.;
-            self.publishing = None;
-            self.refused = None;
-            self.note = None;
-            self.differs = None;
-            // A folder typed for one project is none of another's.
-            self.fields.remove(&Control::Moved);
-            self.env_removing = None;
+            self.turn();
             if matches!(pick, Pick::Cleanup(_))
                 && let Some(section) = self.section_mut()
             {
@@ -740,6 +748,8 @@ impl ProjectsPage {
         if at == self.tab || at >= self.sections.len() {
             return;
         }
+        self.turn();
+        self.adding.made = None;
         self.tab = at;
         self.list_top = 0.;
         let pick = match &self.chosen {

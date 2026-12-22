@@ -386,3 +386,33 @@ fn what_is_typed_as_a_clone_or_a_new_project_begins_stays_in_its_field() {
     done(&mut app, "Made", "Lantern");
     assert_eq!(field(&mut app, "new-name").as_deref(), Some(""), "{}", app.scene());
 }
+
+#[test]
+fn what_was_said_of_one_computer_goes_as_another_ones_tab_is_shown() {
+    let pair = Pair::new();
+    project(&pair.here, "Orbit");
+    project(&pair.there, "Lantern");
+    let mut app = page(&pair.here, &["local.Orbit", "studio.Lantern"]);
+    // A branch that all projects of this computer cannot have.
+    let refused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.contains(" warning"));
+    app.click("projects-field all-branch");
+    type_keys(&mut app, "my branch");
+    send_key(&mut app, 0x24, 0);
+    until(|| refused(&mut app));
+    app.click("projects-tab studio");
+    see(&mut app, "\nprojects-row Lantern ");
+    assert!(!refused(&mut app), "{}", app.scene());
+    app.click("projects-tab local");
+    see(&mut app, "\nprojects-row Orbit ");
+    // A project made on this computer is shown on its own tab.
+    app.click("button projects-add");
+    app.click("projects-choice mode-new");
+    app.click("projects-field new-name");
+    type_keys(&mut app, "Atlas");
+    app.click("button projects-make");
+    see(&mut app, "\nbutton projects-show-project ");
+    app.click("projects-tab studio");
+    see(&mut app, "\nprojects-row Lantern ");
+    let scene = app.scene();
+    assert!(scene.contains("\nprojects-field new-name ") && !scene.contains("projects-show-project") && !scene.contains(" | Made "), "{scene}");
+}
