@@ -93,6 +93,37 @@ fn in_a_split_a_chats_head_is_its_panes_line() {
     assert!(menu.contains(&"Move Back to Tabs".to_owned()) && menu.last().map(String::as_str) == Some("Close"), "{menu:?}");
 }
 
+/// A chat zoomed out of a split keeps its head, under the line that says so
+/// and leads back to both Panes; the find's card stands under that head.
+#[test]
+fn a_chat_zoomed_out_of_a_split_has_its_head_under_the_line_that_leads_back() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let beside = terminal_in(&host, "Orbit", "Shell");
+    host.ok(&["join", &beside, &id, "right"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    see(&mut app, &format!("\nheader {beside} "));
+    assert!(!app.scene().contains("\nzoomed "));
+    app.ask("command 40");
+    see(&mut app, &format!("\nzoomed {id} "));
+    until(|| app.scene().contains(&format!("\ntalk-head {id} ")));
+    let scene = app.scene();
+    assert!(scene.contains(" Zoomed · 1 of 2 panes\n") && !scene.contains("\nheader "), "{scene}");
+    let (line, head, feed) = (rect_of(&scene, &format!("zoomed {id} ")), rect_of(&scene, &format!("talk-head {id} ")), rect_of(&scene, &format!("talk-feed {id} ")));
+    assert!(head[1] >= line[1] + line[3] && feed[1] >= head[1] + head[3], "{scene}");
+    app.ask("command 8");
+    see(&mut app, "\nfind bar ");
+    let card = rect_of(&app.scene(), "find bar ");
+    assert!(card[1] >= head[1] + head[3] && card[0] >= line[0] && card[0] + card[2] <= line[0] + line[2], "{card:?} {scene}");
+    send_key(&mut app, 0x35, 0);
+    app.click("button unzoom");
+    see(&mut app, &format!("\nheader {beside} "));
+    let scene = app.scene();
+    assert!(!scene.contains("\nzoomed ") && scene.contains(&format!("\nheader {id} ")), "{scene}");
+}
+
 /// A picture large in a Pane of a split has a head of its own on the Pane's
 /// line, whose cross closes the picture and not the Pane; what has no room
 /// there is under its "…".

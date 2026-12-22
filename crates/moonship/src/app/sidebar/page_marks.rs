@@ -39,10 +39,10 @@ impl Bar {
         marks
     }
 
-    /// The page in front that is a tab of its own: it has no line over it,
-    /// so that its menu is in the strip.
+    /// The page in front that is a tab of its own, or zoomed: it has no line
+    /// of its own over it, so that its menu is in the strip.
     pub(super) fn page_alone(&self) -> Option<u32> {
-        self.browsers.selection().filter(|&key| self.browsers.host(key).is_none() && !self.file_replaces_terminal())
+        self.browsers.selection().filter(|&key| (self.browsers.host(key).is_none() || self.zoomed_page() == Some(key)) && !self.file_replaces_terminal())
     }
 
     /// The room a page's marks take on its tab, with the gap before them.
@@ -116,11 +116,15 @@ impl Bar {
     /// Every mark pressed on the pages' tabs and on the lines over pages.
     fn marks_shown(&self) -> Vec<(Button, Rect)> {
         let on_tabs = self.page_tabs().into_iter().map(|(key, r)| (key, r, self.tab_marks_end(r)));
-        let on_lines = self.pages_in_sight().iter().filter_map(|slot| {
-            let line = slot.header()?;
-            Some((slot.key, line, self.page_buttons(line).0.x - self.px(4.)))
-        });
-        on_tabs.chain(on_lines).flat_map(|(key, r, end)| self.page_marks(key, r, end)).collect()
+        on_tabs.chain(self.page_lines()).flat_map(|(key, r, end)| self.page_marks(key, r, end)).collect()
+    }
+
+    /// The lines over pages that stand beside Terminals, or over the one
+    /// zoomed, and where each page's marks stop on its own.
+    fn page_lines(&self) -> Vec<(u32, Rect, i32)> {
+        let beside = self.pages_in_sight().iter().filter_map(|slot| slot.header().map(|line| (slot.key, line, self.page_buttons(line).0.x - self.px(4.))));
+        let zoomed = self.zoomed_page().and_then(|key| Some((key, self.zoom_line()?.1, self.unzoom_button()?.0.x - self.px(8.))));
+        beside.chain(zoomed).collect()
     }
 
     /// Where a page's mark is, for its menu to stand under: the one under
@@ -206,17 +210,10 @@ impl Bar {
                 flag(*pointing, "pointing"),
             );
         }
-        for (key, tab) in self.page_tabs() {
-            for (button, r) in self.page_marks(key, tab, self.tab_marks_end(tab)) {
-                let _ = writeln!(text, "button {} {r}", button.name());
-            }
+        for (button, r) in self.marks_shown() {
+            let _ = writeln!(text, "button {} {r}", button.name());
         }
         for slot in &self.browsers.slots {
-            if let Some(line) = slot.header() {
-                for (button, r) in self.page_marks(slot.key, line, self.page_buttons(line).0.x - self.px(4.)) {
-                    let _ = writeln!(text, "button {} {r}", button.name());
-                }
-            }
             // `pointing KEY RECT N kept`, and its buttons.
             if let Some(line) = slot.notice_line() {
                 let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);

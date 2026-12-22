@@ -14,6 +14,7 @@ mod moves;
 pub use moves::{THERE, To};
 mod actions;
 mod page_marks;
+mod zoomed;
 mod frame;
 pub use frame::{Control, Frame};
 
@@ -106,6 +107,8 @@ pub enum Button {
     /// pointed at goes to an agent, or pointing ends.
     PageSend(u32),
     PageDone(u32),
+    /// Shows all Panes of a split again, one of which is zoomed.
+    Unzoom,
     /// Where the strip is the window's top (Linux): the primary menu's
     /// button, and the window's own.
     MainMenu,
@@ -133,7 +136,7 @@ impl Button {
             Button::PageSound(_) => Icon::Speaker,
             Button::PageErrors(_) => Icon::Warn,
             // Buttons of words.
-            Button::PageSend(_) | Button::PageDone(_) => Icon::Check,
+            Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
             Button::MainMenu => Icon::Menu,
             Button::Window(Control::Minimize) => Icon::Minimize,
             Button::Window(Control::Maximize) => Icon::Maximize,
@@ -164,6 +167,7 @@ impl Button {
             Button::PageErrors(id) => format!("{id}.page-errors"),
             Button::PageSend(id) => format!("{id}.pointing-send"),
             Button::PageDone(id) => format!("{id}.pointing-done"),
+            Button::Unzoom => "unzoom".into(),
             Button::MainMenu => "main-menu".into(),
             Button::Window(Control::Minimize) => "minimize".into(),
             Button::Window(Control::Maximize) => "maximize".into(),
@@ -196,6 +200,7 @@ impl Button {
             Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
             Button::PageSend(_) => "Stop pointing, and send what was pointed at to an agent",
             Button::PageDone(_) => "Stop pointing at elements",
+            Button::Unzoom => return hint("Show all of its panes again", Command::ZoomPane).into(),
             Button::MainMenu => "Main menu (F10)",
             Button::Window(Control::Minimize) => "Minimize",
             Button::Window(Control::Maximize) => "Maximize or restore",
@@ -534,6 +539,10 @@ pub struct Bar {
     /// it was zoomed: App state alone, cleared when focus or that Split
     /// changes.
     zoomed: Option<(u32, Vec<u32>)>,
+    /// The line over it, while one is; and whether what is under the line
+    /// says its name already, as the head of a chat does.
+    zoom_line: Rect,
+    pub zoom_named: Cell<bool>,
     /// The window's size and pixels to a point, as last laid out.
     size: (usize, usize),
     scale: f64,
@@ -628,6 +637,8 @@ impl Bar {
             shown: Vec::new(),
             dividers: Vec::new(),
             zoomed: None,
+            zoom_line: Rect::default(),
+            zoom_named: Cell::new(false),
             size: (0, 0),
             scale: 1.0,
             drag: None,
@@ -904,6 +915,7 @@ impl Bar {
             .or_else(|| self.page_mark_at(x, y))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
+            .or_else(|| self.unzoom_button().filter(|(rect, _)| rect.contains(x, y)).map(|_| Button::Unzoom))
             .or_else(|| self.panes_in_sight().iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
             .or_else(|| {
                 self.pages_in_sight().iter().find_map(|slot| {
@@ -1083,6 +1095,9 @@ impl Bar {
             return None;
         }
         let page = || self.browsers.slots.iter().find(|slot| slot.header().is_some_and(|line| line.contains(x, y))).map(|slot| slot.key);
+        if let Some((id, _)) = self.zoom_line().filter(|(_, line)| line.contains(x, y)) {
+            return Some(id);
+        }
         self.shown.iter().find(|shown| self.line_of(shown).contains(x, y)).map(|shown| shown.id).or_else(page)
     }
 
@@ -1744,23 +1759,6 @@ impl Bar {
         self.selection().map(|focus| self.split_of(focus)).unwrap_or_default()
     }
 
-    /// Zooms the focused Pane of a Split to fill the Main area, or puts it
-    /// back. Whether the zoom state changed.
-    pub fn toggle_zoom(&mut self) -> bool {
-        if self.zoomed.take().is_some() {
-            self.lay_out_main();
-            return true;
-        }
-        let Some(focus) = self.focus() else { return false };
-        let members = self.split_ids();
-        if members.len() < 2 {
-            return false;
-        }
-        self.zoomed = Some((focus, members));
-        self.lay_out_main();
-        true
-    }
-
     /// What to ask the Core to move a divider of the focused Pane toward
     /// `side` by a twentieth of the row or column it divides, as Rex's
     /// Resize Pane moves it 5%; Ghostty's keys. The divider is that of the
@@ -1790,9 +1788,13 @@ impl Bar {
         let focus = self.selection()?;
         let gap = px(1.0).max(1);
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
-        if self.browsers.slots.is_empty() {
-            let row = self.sidebar.rows.iter().find(|row| row.contains(focus))?;
-            divide(row, self.main_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
+        if self.zoomed.is_some() {
+            // Where they stand once all of them show again.
+            let terminal = self.browsers.host(focus).unwrap_or(focus);
+            let row = self.sidebar.rows.iter().find(|row| row.contains(terminal))?;
+            divide(row, self.panes_area(), gap, px(size::LEAST), &mut parts, &mut dividers);
+            let pages: Vec<_> = parts.iter_mut().filter_map(|(id, part)| self.browsers.beside_in(*id, part, self.scale, gap, px(size::HEADER))).collect();
+            parts.extend(pages.into_iter().map(|slot| (slot.key, slot.frame)));
         } else {
             parts.extend(self.shown.iter().map(|s| (s.id, s.part)));
             parts.extend(self.browsers.slots.iter().map(|s| (s.key, s.frame)));
@@ -1821,34 +1823,32 @@ impl Bar {
             .map(|(id, _, _)| id)
     }
 
+    /// What the Main area shows Panes in: all of it, but for a file docked
+    /// beside them.
+    fn panes_area(&self) -> Rect {
+        let area = self.main_area();
+        match self.file_dock() {
+            Some(file) => Rect { width: file.x - area.x - self.px(1.0).max(1), ..area },
+            None => area,
+        }
+    }
+
     /// Lays out the Main area: the focused tab's Panes divided as its shares
     /// say, the zoomed Pane alone, or the Helper in front.
     fn lay_out_main(&mut self) {
         let scale = self.scale;
         let px = |points: f64| (points * scale).round() as i32;
-        let mut area = self.main_area();
+        let mut area = self.panes_area();
         let line = px(1.0).max(1);
-        if let Some(file) = self.file_dock() {
-            area.width = file.x - area.x - line;
-        }
+        self.settle_zoom(&mut area);
         let (mut parts, mut dividers) = (Vec::new(), Vec::new());
         let selected = self.focus();
         let root = selected.map(|id| self.sidebar.helpers.root(id));
         let row = self.sidebar.rows.iter().find(|row| root.is_some_and(|id| row.contains(id)));
         // A page that is a tab, in front, takes all of the area.
         let alone = self.browsers.selection().filter(|&key| self.browsers.host(key).is_none()).and_then(|key| self.browsers.page(key));
-        if let Some((id, members)) = &self.zoomed {
-            let mut now = Vec::new();
-            if let Some(row) = row {
-                row.terminals(&mut now);
-            }
-            self.browsers.in_order(&mut now);
-            if alone.is_some() || selected != Some(*id) || now != *members || now.len() < 2 {
-                self.zoomed = None;
-            }
-        }
         self.browsers.slots.clear();
-        if let Some(page) = alone {
+        if let Some(page) = alone.or_else(|| self.zoomed_page().and_then(|key| self.browsers.page(key))) {
             self.browsers.alone(page, area);
         } else if let Some(id) = selected.filter(|&id| self.parent(id).is_some() || self.zoomed.is_some()) {
             parts.push((id, area));
@@ -2352,6 +2352,7 @@ impl Bar {
             let over = self.file_divider().is_some_and(|grip| self.pointer.is_some_and(|(x, y)| grip.contains(x, y)));
             line(Rect { x: file.x - width, width, ..file }, true, over, &mut marks);
         }
+        self.zoom_marks(theme, &mut marks);
         self.empty_marks(theme, &mut marks);
         marks
     }
@@ -2580,6 +2581,7 @@ impl Bar {
             let who = self.page_agents(key);
             let _ = writeln!(text, "page {key} {page} {place}{mark} |{}{who}", if who.is_empty() { "" } else { " " });
         }
+        self.describe_zoom(&mut text);
         for shown in self.shown.iter().filter(|shown| shown.header.height > 0) {
             let _ = writeln!(text, "header {} {}", shown.id, self.line_of(shown));
             if let Some(rect) = self.pane_close(shown) {
@@ -2688,24 +2690,24 @@ mod tests {
     use super::*;
     use desktop::font::Font;
 
-    fn glyphs(scale: f64) -> Glyphs {
+    pub(super) fn glyphs(scale: f64) -> Glyphs {
         Glyphs::new(Font::monospaced(13.0).expect("monospaced font"), scale)
     }
 
     /// The rectangle a line of the scene starting with `words` gives.
-    fn place(bar: &Bar, words: &str) -> Option<Rect> {
+    pub(super) fn place(bar: &Bar, words: &str) -> Option<Rect> {
         let scene = bar.describe();
         let line = scene.lines().find_map(|line| line.strip_prefix(words)?.strip_prefix(' '))?;
         let n: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).take(4).collect();
         Some(Rect { x: n[0], y: n[1], width: n[2], height: n[3] })
     }
 
-    fn middle(rect: Rect) -> (f64, f64) {
+    pub(super) fn middle(rect: Rect) -> (f64, f64) {
         (f64::from(rect.x) + f64::from(rect.width) / 2., f64::from(rect.y) + f64::from(rect.height) / 2.)
     }
 
     /// A window with these Terminals, all in one folder, each its own tab.
-    fn window(ids: &[u32], size: (usize, usize)) -> Bar {
+    pub(super) fn window(ids: &[u32], size: (usize, usize)) -> Bar {
         let mut bar = Bar::new(Shared::default());
         bar.sidebar.rows = ids.iter().map(|&id| Node::Terminal(id)).collect();
         bar.projects.preview(ids.iter().map(|&id| (id, id, "/Code/orbit".into())));

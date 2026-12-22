@@ -415,6 +415,28 @@ pub fn small(p: &mut Paint<'_, '_>, r: Rect, words: &str, state: State, theme: &
     p.text(r, words, scale::DIM, Align::Center, ink_of(theme.chrome.label, state, theme));
 }
 
+/// How wide a small button is with `words` and their keys after them.
+pub fn small_keyed_wide(words: &str, key: &str, scale_: f64) -> i32 {
+    small_wide(words, scale_) + key_wide(key, scale_)
+}
+
+/// A small button with its keys after its words, in their ink a quarter
+/// faded into its face, where it has room for them.
+pub fn small_keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, key: &str, state: State, theme: &Theme) {
+    if key.is_empty() || small_keyed_wide(words, key, p.scale) > r.width {
+        return small(p, r, words, state, theme);
+    }
+    let (state, under) = (met(r, state), theme.plane(2));
+    face(p, r, scale::HIGHLIGHT, under, state, theme);
+    let ink = ink_of(theme.chrome.label, state, theme);
+    let (wide, keys) = ((scale::DIM.wide(words) * p.scale).ceil() as i32, key_wide(key, p.scale));
+    let x = r.x + (r.width - wide - keys) / 2;
+    p.text(Rect { x, width: wide + 1, ..r }, words, scale::DIM, Align::Start, ink);
+    let faded: Rgb = std::array::from_fn(|i| ((u16::from(ink[i]) * 3 + u16::from(under[i])) / 4) as u8);
+    let gap = p.px(7.);
+    p.text(Rect { x: x + wide + gap, width: keys - gap + 1, ..r }, key, Style::Message, Align::Start, faded);
+}
+
 /// The keys of Return and of ⌘Return as a button shows them after its
 /// words, as this computer writes them.
 pub const RETURN_KEY: &str = "⏎";

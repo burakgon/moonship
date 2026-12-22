@@ -8,11 +8,15 @@ use crate::app::talk::Read;
 impl Viewer {
     /// The heads of the chats in a split, which stand as their Panes'
     /// lines: told to the Bar before it draws, so it leaves those lines to
-    /// the chats and finds their crosses there.
+    /// the chats and finds their crosses there. And whether the chat zoomed
+    /// has a head, which says its name.
     pub(super) fn tell_chat_lines(&self, waiting: bool) {
         let Some(bar) = &self.bar else { return };
-        let lines = if waiting { Vec::new() } else { self.talks.lines(&self.connection, bar, self.glyphs.scale) };
+        let (talks, route, scale) = (&self.talks, &self.connection, self.glyphs.scale);
+        let lines = if waiting { Vec::new() } else { talks.lines(route, bar, scale) };
         *bar.chat_lines.borrow_mut() = lines;
+        let headed = |id: u32| talks.covers(route, bar, id) && talks.head_foot(route, bar, id, scale).is_some();
+        bar.zoom_named.set(!waiting && bar.zoomed_pane().is_some_and(headed));
     }
 
     pub(super) fn reading_asks(&mut self, view: View, read: Read) {

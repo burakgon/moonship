@@ -508,10 +508,14 @@ impl Browsers {
 
     /// Takes the room of the page beside Terminal `id` out of its part.
     pub fn split(&mut self, id: u32, part: &mut Rect, scale: f64, gap: i32, line: i32) {
-        if let Some(page) = self.pages.iter().find(|p| p.dock == Dock::Beside(id)) {
-            let slot = cut(page, part, scale, gap, line);
-            self.slots.push(slot);
-        }
+        let slot = self.beside_in(id, part, scale, gap, line);
+        self.slots.extend(slot);
+    }
+
+    /// Where the page beside Terminal `id` stands in its part, of which that
+    /// room is taken.
+    pub fn beside_in(&self, id: u32, part: &mut Rect, scale: f64, gap: i32, line: i32) -> Option<Slot> {
+        self.pages.iter().find(|page| page.dock == Dock::Beside(id)).map(|page| cut(page, part, scale, gap, line))
     }
 
     // No messages, string formatting or allocations on ordinary keystrokes.
