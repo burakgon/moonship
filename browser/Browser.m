@@ -3,6 +3,7 @@
 // where the window lays it out: a tab, or beside a Terminal. The Metal
 // view, its PTY and scrollback stay intact.
 #import "Capture.h"
+#include "Zone.h"
 #include "include/cef_application_mac.h"
 #include "include/cef_id_mappers.h"
 #include "include/capi/views/cef_browser_view_delegate_capi.h"
@@ -861,6 +862,26 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
   return 1;
 }
 
+// For tests: threads that allocate and free all the while Chromium starts,
+// as the App's own do now and then. Without a Chromium they end by themselves.
+static atomic_bool allocating;
+static void allocateMeanwhile(void) {
+  atomic_store(&allocating, true);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    atomic_store(&allocating, false);
+  });
+  for (unsigned i = 0; i < 6; i++)
+    [NSThread detachNewThreadWithBlock:^{
+      char *volatile blocks[64] = {0};
+      for (unsigned n = i; atomic_load(&allocating); n++) {
+        free(blocks[n % 64]);
+        blocks[n % 64] = malloc(16 + n * 7 % 1024);
+      }
+      for (unsigned n = 0; n < 64; n++)
+        free(blocks[n]);
+    }];
+}
+
 static NSString *startChromium(void) {
   if (started)
     return nil;
@@ -870,6 +891,7 @@ static NSString *startChromium(void) {
   NSString *path =
       [frameworks stringByAppendingPathComponent:
                       @"Chromium Embedded Framework.framework/Chromium Embedded Framework"];
+  standInForSystemZone();
   library = dlopen(path.fileSystemRepresentation, RTLD_LOCAL | RTLD_FIRST | RTLD_LAZY);
   if (!library)
     return [NSString stringWithUTF8String:dlerror()];
@@ -969,6 +991,7 @@ static NSString *startChromium(void) {
       stringByAppendingPathComponent:@"Moonship Helper.app/Contents/MacOS/Moonship Helper"]);
   retainCEF(&application.value);
   started = fn_cef_initialize(&argv, &options, &application.value, NULL);
+  atomic_store(&allocating, false);
   free(options.root_cache_path.str);
   free(options.cache_path.str);
   free(options.browser_subprocess_path.str);
@@ -1940,7 +1963,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   // by "testing-state", or with a click. "state" with a page in front is
   // that page's own, above.
   BOOL clicked = NO;
-  if ([op hasPrefix:@"click-"]) {
+  if ([op isEqual:@"click-allocate"]) {
+    allocateMeanwhile();
+  } else if ([op hasPrefix:@"click-"]) {
     clicked = [page testClick:[op substringFromIndex:6]];
     if (!clicked && ![op hasPrefix:@"click-chrome-"])
       return NULL;

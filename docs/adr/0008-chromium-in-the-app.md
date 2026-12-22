@@ -61,6 +61,13 @@ readings exclude the Core, Keeper and terminal programs. CEF shuts down once,
 after the last browser and window close at App termination. Browser
 tabs and their state are outside terminal Handoff.
 
+On macOS Chromium's framework brings an allocator that takes malloc's
+first place for the whole App as it is loaded. For a moment the system's
+zone is out of the list then, and a block freed on another thread ends the
+process. `Zone.h` puts a stand-in in the first place before, with the name
+Chromium's own programs use, and the system's zone stays in the list. The
+native integration test loads Chromium while other threads allocate.
+
 The Metal view accepts the first mouse press when a Chromium child
 is attached and Moonship is active. This delivers the press to a terminal,
 its header or a Sidebar row without requiring a second click. The native

@@ -516,7 +516,10 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert ask("link") == url, (x, y, ask("link"))
         ask(f"click {x} {y} 0 command+shift")
         assert ask("links") == url and not state()["started"]
-        # ⌘-click: beside its Terminal, in front.
+        # ⌘-click: beside its Terminal, in front. Chromium brings an allocator
+        # of its own: what the App's threads free meanwhile must not end it.
+        if not LINUX:
+            state("click-allocate")
         ask(f"click {x} {y} 0 command")
         retry(lambda: state()["attached"])
         first = state()

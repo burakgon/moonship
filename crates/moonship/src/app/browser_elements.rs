@@ -848,26 +848,38 @@ mod tests {
         }
     }
 
-    /// The browser's own reading of what a page answers for an element is
-    /// Objective-C: built with the system's compiler and run, its test of
-    /// a hostile page's answers in `browser/tests/values.m`.
+    /// The browser's own code is Objective-C on macOS: a test of it is built
+    /// with the system's compiler and run.
     #[cfg(target_os = "macos")]
-    #[test]
-    fn the_browser_reads_what_a_page_sends_without_raising() {
+    fn native_test(name: &str, sources: &[&str]) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../browser");
-        let out = std::env::temp_dir().join(format!("ms-values-{}", std::process::id()));
+        let out = std::env::temp_dir().join(format!("ms-{name}-{}", std::process::id()));
         let built = std::process::Command::new("xcrun")
             .args(["clang", "-fobjc-arc", "-Wall", "-Werror", "-O1", "-framework", "Foundation"])
-            .arg(root.join("Values.m"))
-            .arg(root.join("tests/values.m"))
+            .args(sources.iter().map(|source| root.join(source)))
             .arg("-o")
             .arg(&out)
             .status()
             .expect("xcrun runs");
-        assert!(built.success(), "the test of browser/Values.m builds");
+        assert!(built.success(), "browser/tests/{name}.m builds");
         let ran = std::process::Command::new(&out).output().expect("the test runs");
         let _ = std::fs::remove_file(&out);
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success(), "{}: {}", ran.status, String::from_utf8_lossy(&ran.stderr));
+    }
+
+    /// What a hostile page answers for an element, as the browser reads it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_browser_reads_what_a_page_sends_without_raising() {
+        native_test("values", &["Values.m", "tests/values.m"]);
+    }
+
+    /// What makes room for Chromium's allocator, while other threads
+    /// allocate, and again where Chromium could not be loaded.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn memory_stays_in_order_as_chromium_is_loaded() {
+        native_test("zone", &["tests/zone.m"]);
     }
 
     #[test]
