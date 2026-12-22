@@ -854,10 +854,13 @@ internal class FootTest : Tour() {
     /** "+", and from it [agent] in a chat or in its Terminal. */
     private fun start(agent: String, chat: Boolean) {
         tap("workspace-new-tab")
-        seen("launch-shell")
+        // The agents, and how they open, stand there once the computer has told of them.
+        seen("new-tab-form")
         click("new-tab-form-" + if (chat) "chat" else "terminal")
         val own = "new-tab-profile-$agent"
-        click(if (exists(own)) own else "new-tab-agent-$agent")
+        val plain = "new-tab-agent-$agent"
+        ui.waitUntil(12_000) { exists(own) || exists(plain) }
+        click(if (exists(own)) own else plain)
     }
 
     /** Claude Code's own questions, asked in a Terminal one after another, and what to change in its plan: answered from the chat, which says why an
