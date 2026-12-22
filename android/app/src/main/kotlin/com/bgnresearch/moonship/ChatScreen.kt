@@ -150,7 +150,7 @@ private fun ChatRowView(
 ) {
     when (row) {
         is ChatRow.Said -> Said(room, row.item) { state.fleet.repeatAsTask(room, row.item.text) }
-        is ChatRow.Words -> Words(row.item, link)
+        is ChatRow.Words -> Words(row.item, row.apart, link)
         is ChatRow.Fold -> Fold(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
@@ -238,10 +238,11 @@ private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
 }
 
 @Composable
-private fun Words(item: ChatItem, link: (String) -> Unit) {
+private fun Words(item: ChatItem, apart: Boolean, link: (String) -> Unit) {
     val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
     SelectionContainer {
-        ChatMarkdownView(blocks, link, Modifier.fillMaxWidth().padding(top = 8.dp).testTag("words-${item.id}"))
+        // Where work between two texts is out of sight the second stands further down than a paragraph does.
+        ChatMarkdownView(blocks, link, Modifier.fillMaxWidth().padding(top = if (apart) 24.dp else 8.dp).testTag("words-${item.id}"))
     }
     if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, fontSize = 13.5.sp)
 }

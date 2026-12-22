@@ -674,7 +674,8 @@ internal sealed interface ChatRow {
     val key: String
 
     data class Said(val item: ChatItem) : ChatRow { override val key get() = "u" + item.id }
-    data class Words(val item: ChatItem) : ChatRow { override val key get() = "t" + item.id }
+    /** [apart]: between it and the words over it work was done that is out of sight. */
+    data class Words(val item: ChatItem, val apart: Boolean = false) : ChatRow { override val key get() = "t" + item.id }
     data class Thought(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "h" + item.id }
     data class Step(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "s" + item.id }
     /** Steps in a row beyond the last three of a running turn; or, where what worked is hidden, a run of it, [open] by a press. */
@@ -780,8 +781,15 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                         // Folded: what the person said and decided, what it was answered, its notes and its last words stay, and a
                         // failure of the turn itself; where what worked is hidden, what went wrong before its last words too.
                         val answers = answers(own)
-                        for ((at, member) in own.withIndex()) if (member === last || member.kind == "user" || member in answers || decided(member) ||
-                            (wrong && wentWrong(member) && at < lastAt)) row(member, 0, agents, opened)?.let(rows::add)
+                        var leftOut = false
+                        for ((at, member) in own.withIndex()) {
+                            val stays = member === last || member.kind == "user" || member in answers || decided(member) || (wrong && wentWrong(member) && at < lastAt)
+                            val row = if (stays) row(member, 0, agents, opened) else null
+                            // What it said before the work left out here and what it said after are not one text.
+                            if (row is ChatRow.Words && leftOut && rows.lastOrNull() is ChatRow.Words) rows.add(row.copy(apart = true)) else row?.let(rows::add)
+                            // A note is not left out: it stands under the words.
+                            if (member.kind != "note") leftOut = row == null
+                        }
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
                         // What the turn left running in the background is in sight until it ends (where only messages show, once
                         // opened from the strip), and what went wrong after its last words.

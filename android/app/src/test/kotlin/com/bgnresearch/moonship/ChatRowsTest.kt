@@ -140,13 +140,24 @@ class ChatRowsTest {
                 else -> row.javaClass.simpleName
             }
         }
-        assertEquals(listOf("u", "t", "q1", "b", "q2", "q3", "d", "e", "foot of e"), shown(said("u"), turn, words("a"), done("s1"), said("q1"), done("s2"),
-            words("b"), words("c"), done("s3"), said("q2"), said("q3"), words("d"), done("s4"), words("e")))
+        val whole = arrayOf(said("u"), turn, words("a"), done("s1"), said("q1"), done("s2"), words("b"), words("c"), done("s3"), said("q2"), said("q3"),
+            words("d"), done("s4"), words("e"))
+        assertEquals(listOf("u", "t", "q1", "b", "q2", "q3", "d", "e", "foot of e"), shown(*whole))
         // Neither what a sub-agent says nor empty words are an answer, and what still waits over the composer has none.
         assertEquals(listOf("t", "q1", "b", "e", "foot of e"), shown(turn, done("s1"), said("q1"), words("x", ""","in":"s1""""),
             words("y").replace(""""text":"y"""", """"text":" """"), words("b"), said("q2", "waiting"), words("c"), words("e")))
         // The last words can be the answer: they are there once.
         assertEquals(listOf("t", "q1", "b", "foot of b"), shown(turn, done("s1"), said("q1"), words("b")))
+
+        fun apart(vararg set: String, open: Boolean = false) = chatRows(items(set.joinToString(",")), mapOf("t" to open), working = false)
+            .filterIsInstance<ChatRow.Words>().filter { it.apart }.map { it.item.id }
+        // The last words would read as a part of the answer over them: what was done between them is out of sight.
+        assertEquals(listOf("e"), apart(*whole))
+        assertEquals(emptyList<String>(), apart(*whole, open = true))
+        // Nothing was left out between them; a note stands under the words.
+        val note = """{"id":"n","kind":"note","at":1,"text":"Set the model to Opus","turn":"t"}"""
+        assertEquals(emptyList<String>(), apart(turn, done("s1"), said("q1"), words("b"), note, words("e")))
+        assertEquals(listOf("e"), apart(turn, done("s1"), said("q1"), words("b"), done("s2"), note, words("e")))
     }
 
     @Test fun aQuestionIsShownWithItsAnswer() {
