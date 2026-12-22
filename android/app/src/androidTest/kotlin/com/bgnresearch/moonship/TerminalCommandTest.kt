@@ -90,6 +90,10 @@ internal class TerminalCommandTest : ShellTour() {
         node("draft").performTextReplacement("echo first\$((1+1))\n")
         ui.waitForIdle()
         node("compose-insert").assertIsEnabled()
+        // Alone it is only a Return, and there is nothing to leave in the line.
+        node("draft").performTextReplacement("\n")
+        ui.waitForIdle()
+        node("compose-insert").assertIsNotEnabled()
         node("draft").performTextReplacement(lines)
         ui.pressOnceSettled("compose-send")
         waitFor("both ran") { owner.screen?.text?.let { "first2" in it && "second2" in it } == true }

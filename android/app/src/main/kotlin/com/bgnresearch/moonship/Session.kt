@@ -686,8 +686,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (takesLines != now) takesLines = now
     }
 
-    /** What is written can stand in the program's line without Return: several lines only where the program takes them as one text. */
-    val canInsert get() = acceptsInput && command.text.isNotEmpty() && (takesLines || !command.text.hasSeveralLines())
+    /** What is written can stand in the program's line without Return: several lines only where the program takes them as one text, and a
+     * break alone nowhere. */
+    val canInsert get() = acceptsInput && command.text.any { it != '\n' && it != '\r' } && (takesLines || !command.text.hasSeveralLines())
 
     /** Gives what is written to the program, with Return after it ([enter]) or as it stands. The field goes once the program has it, and
      * stays with all of it where it was not taken. */

@@ -21,11 +21,14 @@ class CommandTest {
 
     @Test fun everyBreakIsOneThatIsSeen() {
         assertEquals("a\nb\nc\n\nd", "a\rb\r\nc\r\rd".withPlainBreaks())
+        assertEquals("a\n\nb", "a\r\r\nb".withPlainBreaks())
         assertEquals("a\nb", "a\nb".withPlainBreaks())
         val field = TextFieldState("a\rb\r\nc\r", TextRange(5))
         field.edit { plainBreaks() }
         assertEquals("a\nb\nc\n", field.text.toString())
         assertEquals(TextRange(4), field.selection)
+        // Of two breaks beside each other none is lost.
+        assertEquals("a\n\nb", TextFieldState("a\r\r\nb").also { it.edit { plainBreaks() } }.text.toString())
     }
 
     @Test fun aPasteTakesTheWayThatIsRightForIt() {

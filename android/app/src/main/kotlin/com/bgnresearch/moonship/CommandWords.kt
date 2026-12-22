@@ -11,7 +11,12 @@ internal fun String.withPlainBreaks(): String = if ('\r' in this) replace("\r\n"
 
 /** The same in a field, with its caret where it was among the words. */
 internal fun TextFieldBuffer.plainBreaks() {
-    for (at in length - 1 downTo 0) if (charAt(at) == '\r') replace(at, at + 1, if (at + 1 < length && charAt(at + 1) == '\n') "" else "\n")
+    var after = ' '
+    for (at in length - 1 downTo 0) {
+        val here = charAt(at)
+        if (here == '\r') replace(at, at + 1, if (after == '\n') "" else "\n")
+        after = here
+    }
 }
 
 /** Whether a second line follows. A break at the very end begins none. */
