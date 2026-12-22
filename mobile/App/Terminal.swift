@@ -976,13 +976,15 @@ final class Terminal: Identifiable {
     /// in as it is, and several do where the program takes them as one paste.
     /// Several from the clipboard, or where each line break would be a
     /// Return, wait in the field over the keys: nothing runs until they are
-    /// sent. `written` is called once the computer has the words: until then
-    /// they are kept, as those of the field are.
+    /// sent. So does one from the clipboard with characters in it that do not
+    /// show: the field says how many. `written` is called once the computer
+    /// has the words: until then they are kept, as those of the field are.
     @discardableResult
     func paste(_ text: String, source: PasteSource = .terminal, written: (() -> Void)? = nil) -> Bool {
         guard let live, canType, !text.isEmpty else { return false }
         let whole = live.frame.bracketedPaste != 0
-        if text.hasSeveralLines && (source == .clipboard || !whole) {
+        let asks = text.hasSeveralLines || source == .clipboard && HiddenCharacters.count(in: text) > 0
+        if asks && (source == .clipboard || !whole) {
             compose(adding: text, written: written)
             return true
         }

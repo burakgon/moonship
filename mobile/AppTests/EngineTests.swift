@@ -655,6 +655,14 @@ struct EngineTests {
         // One copied line leaves the Return at its end to the person.
         #expect(terminal.paste("git status\n", source: .clipboard))
         #expect(pipe.received.last == Data("git status".utf8) && !terminal.composing)
+        // One with something in it that does not show waits as several do.
+        let given = pipe.received.count
+        #expect(terminal.paste("git \u{202E}status", source: .clipboard))
+        #expect(terminal.composing && terminal.draft == "git \u{202E}status" && pipe.received.count == given)
+        terminal.draft = ""
+        terminal.closeCompose()
+        #expect(terminal.paste("git \u{202E}status") && !terminal.composing)
+        #expect(pipe.received.count == given + 1)
         #expect(!terminal.paste("\n", source: .clipboard))
         pipe.received.removeAll()
 
