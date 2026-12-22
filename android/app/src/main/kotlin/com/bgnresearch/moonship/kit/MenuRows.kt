@@ -8,7 +8,7 @@ import com.bgnresearch.moonship.G
  *
  *     PageMenu("page-more") {
  *         trio { item(t(R.string.done), G.CircleCheck) { … } }
- *         group { item(t(R.string.rename), G.Pencil) { … } }
+ *         group { item(t(R.string.session_rename), G.Pencil) { … } }
  *         group { item(t(R.string.delete), G.Trash, danger = true) { … } }
  *     }
  */
