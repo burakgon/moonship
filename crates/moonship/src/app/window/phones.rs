@@ -73,16 +73,6 @@ impl Viewer {
             self.close_projects_page(view);
         }
         self.open_over_settings(setting_card::Over::Actions);
-        if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
-            page.choose(Some(chosen));
-            return self.page_asks(view, crate::app::actions::page::Outcome::Stay);
-        }
-        self.agents_card = None;
-        self.usage_popover = None;
-        self.finding = None;
-        self.desk.page = Some(crate::app::actions::page::Page::new(root, project, workspace, Some(chosen)));
-        self.pressed = None;
-        self.forget_pointer(view);
-        self.page_asks(view, crate::app::actions::page::Outcome::Ask(vec![vec![]]));
+        self.show_actions_page(view, root, project, workspace, Some(chosen));
     }
 }

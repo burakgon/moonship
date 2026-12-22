@@ -48,8 +48,9 @@ enum Done {
     /// The address a server said, once.
     Address { terminal: u32, url: String },
     /// What a computer answered for the Edit Actions page; after a
-    /// refusal, what it says now.
-    Page { root: String, answer: Result<String, String>, now: Option<String> },
+    /// refusal, what it says now. `changes` where more than the list was
+    /// asked for.
+    Page { root: String, answer: Result<String, String>, now: Option<String>, changes: bool },
     /// What went wrong, in words for the person.
     Said(String),
 }
@@ -73,6 +74,12 @@ pub(super) struct Desk {
     addresses: HashMap<u32, String>,
     /// The Edit Actions page, while it shows.
     pub(super) page: Option<crate::app::actions::page::Page>,
+    /// The end of the page's last request: the next one is worked out from
+    /// what it left, and waits for it.
+    asking: Option<mpsc::Receiver<()>>,
+    /// The name and command of a new action typed in a project's page that
+    /// closed before it was added, by the project's root.
+    unadded: HashMap<String, (String, String)>,
 }
 
 impl Viewer {
@@ -139,22 +146,40 @@ impl Viewer {
                 self.desk.addresses.insert(terminal, url.clone());
                 self.open_address(view, terminal, &url);
             }
-            Done::Page { root, answer, now } => {
+            Done::Page { root, answer, now, changes } => {
+                if let Ok(body) = &answer
+                    && self.desk.unadded.get(&root).is_some_and(|words| Page::holds(body, words))
+                {
+                    self.desk.unadded.remove(&root);
+                }
                 if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
-                    match answer {
+                    let next = match answer {
                         Ok(body) => {
                             page.told(&body);
                             view.waker().wake_after(crate::app::card::SAVED_FOR + Duration::from_millis(5));
+                            page.goes_on(self.size, self.glyphs.scale)
                         }
-                        Err(message) => page.refused(message, now.as_deref()),
+                        Err(message) => {
+                            page.refused(message, now.as_deref());
+                            Outcome::Stay
+                        }
+                    };
+                    let menu = matches!(next, Outcome::Menu(..));
+                    self.page_asks(view, next);
+                    if menu {
+                        self.page_asks(view, Outcome::Stay);
                     }
-                    self.page_asks(view, Outcome::Stay);
-                    // What the list of projects says changed with it.
-                    if let Some(bar) = &mut self.bar {
-                        bar.projects.refresh();
-                    }
-                    view.request_frame();
+                } else if let Err(message) = answer
+                    && changes
+                {
+                    // The page closed while its last change was on its way.
+                    self.tell_failure(view, &message);
                 }
+                // What the list of projects says changed with it.
+                if let Some(bar) = self.bar.as_mut().filter(|_| changes) {
+                    bar.projects.refresh();
+                }
+                view.request_frame();
             }
             Done::Said(message) => self.opening_failed(view, &message),
         }
@@ -760,25 +785,46 @@ impl Viewer {
         let (root, project, workspace) = (ws.root.clone(), ws.project.clone(), ws.id.clone());
         view.request_frame();
         let chosen = id.map(crate::app::actions::page::Chosen::Action);
+        self.show_actions_page(view, root, project, workspace, chosen);
+    }
+
+    /// The page of a project, on what is `chosen`: opened, or turned to it
+    /// where it shows.
+    pub(super) fn show_actions_page(&mut self, view: View, root: String, project: String, workspace: String, chosen: Option<crate::app::actions::page::Chosen>) {
         if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
-            page.choose(chosen);
-            return self.page_asks(view, Outcome::Stay);
+            let next = page.choose(chosen);
+            return self.page_asks(view, next);
         }
+        self.take_actions_page(view);
         self.agents_card = None;
         self.usage_popover = None;
         self.finding = None;
-        self.desk.page = Some(Page::new(root, project, workspace, chosen));
+        let unadded = self.desk.unadded.get(&root).cloned();
+        self.desk.page = Some(Page::new(root, project, workspace, chosen, unadded));
         self.pressed = None;
         self.forget_pointer(view);
         self.page_asks(view, Outcome::Ask(vec![vec![]]));
     }
 
+    /// The page goes, whatever comes in front: what a field says is kept,
+    /// and a new action not added yet is there when the page opens again.
+    pub(super) fn take_actions_page(&mut self, view: View) -> Option<Page> {
+        let kept = self.desk.page.as_mut()?.goes();
+        self.page_asks(view, kept);
+        let page = self.desk.page.take()?;
+        match page.unadded() {
+            Some(words) => self.desk.unadded.insert(page.root.clone(), words),
+            None => self.desk.unadded.remove(&page.root),
+        };
+        if page.tipped {
+            view.tool_tip(None);
+        }
+        Some(page)
+    }
+
     pub(super) fn close_actions_page(&mut self, view: View) {
         let over = self.over_settings() == Some(setting_card::Over::Actions);
-        if let Some(page) = self.desk.page.take() {
-            if page.tipped {
-                view.tool_tip(None);
-            }
+        if self.take_actions_page(view).is_some() {
             native::set_pointer(Pointer::Arrow);
             view.request_frame();
         }
@@ -800,12 +846,21 @@ impl Viewer {
             }
             Outcome::Close => self.close_actions_page(view),
             Outcome::Ask(asks) => {
-                let Some(page) = &self.desk.page else { return };
+                let Some(page) = &mut self.desk.page else { return };
+                page.asked();
                 let root = page.root.clone();
+                let changes = asks.iter().any(|ask| !ask.is_empty());
                 let route = self.connection.clone();
                 let (tx, rx) = mpsc::channel();
                 let waker = view.waker();
+                let (ends, end) = mpsc::channel();
+                let before = self.desk.asking.replace(end);
                 let spawned = std::thread::Builder::new().name("actions-page".into()).spawn(move || {
+                    // Dropped with this thread: the next request goes then.
+                    let _ends: mpsc::Sender<()> = ends;
+                    if let Some(before) = before {
+                        let _ = before.recv();
+                    }
                     let mut answer = Err("Nothing was asked.".to_owned());
                     for ask in asks {
                         let mut args = vec!["actions", root.as_str()];
@@ -817,12 +872,14 @@ impl Viewer {
                     }
                     // A refusal shows what the project says now.
                     let now = answer.is_err().then(|| crate::app::projects::request(&route, &["actions", root.as_str()]).ok()).flatten();
-                    if tx.send(Done::Page { root, answer, now }).is_ok() {
+                    if tx.send(Done::Page { root, answer, now, changes }).is_ok() {
                         waker.wake();
                     }
                 });
                 if spawned.is_ok() {
                     self.desk.jobs.push(rx);
+                } else {
+                    page.refused("Could not ask this computer: try again.".into(), None);
                 }
             }
             Outcome::Menu(choice, items, under) => {
@@ -853,10 +910,7 @@ impl Viewer {
                 if self.over_settings() == Some(setting_card::Over::Actions) {
                     self.close_settings(view, true);
                 }
-                let Some(page) = self.desk.page.take() else { return };
-                if page.tipped {
-                    view.tool_tip(None);
-                }
+                let Some(page) = self.take_actions_page(view) else { return };
                 self.setup_command(view, &page.workspace);
             }
         }
@@ -878,7 +932,8 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::CloseTerminal) => {
-                    self.close_actions_page(view);
+                    let outcome = page.close();
+                    self.page_asks(view, outcome);
                     return true;
                 }
                 Some(Command::EditActions) => return true,

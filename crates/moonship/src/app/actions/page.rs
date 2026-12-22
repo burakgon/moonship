@@ -107,12 +107,25 @@ pub struct Page {
     pub workspace: String,
     told: Option<Told>,
     says: Option<String>,
-    /// A request is on its way: what it changes shows once it is back.
-    waiting: bool,
+    /// Requests on their way, answered in turn: what they change shows once
+    /// they are back.
+    flying: usize,
     chosen: Option<Chosen>,
     name: TextField,
     command: TextField,
+    /// What the fields said as they were last filled, to know what the
+    /// person changed in them since.
+    filled: [String; 2],
     focus: Option<Field>,
+    /// A new action's name and command, not added yet, while another row is
+    /// chosen: New Action has them again.
+    aside: Option<(String, String)>,
+    /// What was pressed as a field was left, done once its computer has kept
+    /// what the field says.
+    then: Option<Spot>,
+    /// What the fields said as their computer refused it: left again as it
+    /// is, it is given up.
+    refused: Option<(String, String)>,
     ticks: BTreeSet<String>,
     /// What was kept last, and when: it says Saved for a moment.
     saved: Option<(Spot, Instant)>,
@@ -155,20 +168,26 @@ enum Ink {
 
 impl Page {
     /// The sheet of a project, on what is `chosen`: an action, or a new
-    /// one with its name to type; else on the first there is.
-    pub fn new(root: String, project: String, workspace: String, chosen: Option<Chosen>) -> Page {
-        let focus = (chosen == Some(Chosen::New)).then_some(Field::Name);
-        Page {
+    /// one with its name to type; else on the first there is. `unadded` are
+    /// the name and command of a new action left in it before: with nothing
+    /// chosen, it opens on them.
+    pub fn new(root: String, project: String, workspace: String, chosen: Option<Chosen>, unadded: Option<(String, String)>) -> Page {
+        let first = chosen.or_else(|| unadded.is_some().then_some(Chosen::New));
+        let mut page = Page {
             root,
             project,
             workspace,
             told: None,
             says: None,
-            waiting: true,
-            chosen,
+            flying: 0,
+            chosen: None,
             name: TextField::default(),
             command: TextField::default(),
-            focus,
+            filled: Default::default(),
+            focus: None,
+            aside: unadded,
+            then: None,
+            refused: None,
             ticks: BTreeSet::new(),
             saved: None,
             keeping: None,
@@ -178,22 +197,59 @@ impl Page {
             removing: false,
             seen: BTreeSet::new(),
             tipped: false,
+        };
+        if let Some(first) = first {
+            page.turn_to(first);
         }
+        page
+    }
+
+    /// A request of the sheet is on its way.
+    pub fn asked(&mut self) {
+        self.flying += 1;
     }
 
     /// What its computer answered: the list as it is now.
     pub fn told(&mut self, body: &str) {
-        self.waiting = false;
+        self.flying = self.flying.saturating_sub(1);
+        self.shows(body);
+    }
+
+    /// The list and the form say what `body` does. What the person changed
+    /// in a field meanwhile stays in it.
+    fn shows(&mut self, body: &str) {
         let Some(told) = Told::of(body) else {
             self.says = Some("Update Moonship on this computer to keep actions.".into());
+            self.then = None;
             return;
         };
         self.says = None;
-        let before = self.chosen.clone();
-        if let Some(name) = self.choose_name.take()
+        let unadded = self.unadded();
+        // An id follows its name, and one that is renamed may leave its own
+        // to another: what is chosen, and what was pressed meanwhile, are
+        // known again by their names.
+        let before = match &self.chosen {
+            Some(Chosen::Action(id)) => Some(Chosen::Action(self.again(&told, id).unwrap_or_else(|| id.clone()))),
+            chosen => chosen.clone(),
+        };
+        if let Some(Spot::Row(id)) = &self.then {
+            self.then = self.again(&told, id).map(Spot::Row);
+        }
+        self.chosen.clone_from(&before);
+        // What the last request changed; those before it say nothing of it.
+        let settled = self.flying == 0;
+        let mut renamed = false;
+        if settled
+            && let Some(name) = self.choose_name.take()
             && let Some(action) = told.actions.list.iter().find(|a| a.name.eq_ignore_ascii_case(&name))
         {
+            renamed = matches!(self.keeping, Some(Spot::Field(_)));
             self.chosen = Some(Chosen::Action(action.id.clone()));
+        }
+        // A new action that is in the list was added.
+        let added = unadded.as_ref().and_then(|words| told.actions.list.iter().find(|a| says(a, words))).map(|a| a.id.clone());
+        if let Some(id) = added.as_ref().filter(|_| self.chosen == Some(Chosen::New)) {
+            self.chosen = Some(Chosen::Action(id.clone()));
         }
         // Ticks of what is no longer proposed go.
         self.ticks.retain(|id| told.proposed.iter().any(|p| &p.id == id));
@@ -213,42 +269,131 @@ impl Page {
         }
         // Remove's question is of the action chosen when it was asked: it
         // goes once the list chooses another, and is never answered for it.
-        if self.chosen != before {
+        let turned = self.chosen != before;
+        if turned {
             self.removing = false;
         }
-        if let Some(spot) = self.keeping.take() {
+        if settled && let Some(spot) = self.keeping.take() {
             self.saved = Some((spot, Instant::now()));
+            self.refused = None;
         }
         self.told = Some(told);
-        self.fill();
+        if self.chosen != Some(Chosen::New) {
+            self.aside = unadded.filter(|_| added.is_none());
+        }
+        if turned && !renamed {
+            self.focus = None;
+        }
+        self.fill(!turned || renamed);
+    }
+
+    /// The id that the action `id` of the list shown has in `told`.
+    fn again(&self, told: &Told, id: &str) -> Option<String> {
+        let list = &told.actions.list;
+        let was = self.told.as_ref().and_then(|t| t.actions.by_id(id));
+        let named = was.and_then(|was| list.iter().find(|a| a.name.eq_ignore_ascii_case(&was.name)));
+        named.or_else(|| list.iter().find(|a| a.id == id)).map(|a| a.id.clone())
     }
 
     /// Opened again, on what is `chosen`: as a press on its row does.
-    pub fn choose(&mut self, chosen: Option<Chosen>) {
+    pub fn choose(&mut self, chosen: Option<Chosen>) -> Outcome {
         match chosen {
-            Some(Chosen::New) => {
-                let _ = self.press(Spot::New);
-            }
-            Some(chosen) => {
-                self.removing = false;
-                self.focus = None;
-                self.chosen = Some(chosen);
-                self.fill();
-            }
-            None => {}
+            Some(Chosen::New) => self.press(Spot::New),
+            Some(Chosen::Action(id)) => self.press(Spot::Row(id)),
+            Some(Chosen::Proposal(id)) => self.press(Spot::Proposal(id)),
+            None => Outcome::Stay,
         }
     }
 
     /// A change its computer refused, with what it says now where it could
     /// be read again: a press on what the file no longer says shows what
-    /// it says now.
+    /// it says now. What was typed stays in its field, to be put right or
+    /// sent again.
     pub fn refused(&mut self, message: String, now: Option<&str>) {
+        self.flying = self.flying.saturating_sub(1);
+        // It is said of the last request alone; those before it change
+        // nothing of what waits for that one.
+        let kept = if self.flying == 0 {
+            self.choose_name = None;
+            self.then = None;
+            self.keeping.take()
+        } else {
+            None
+        };
+        if let Some(body) = now {
+            self.shows(body);
+        }
+        self.says = Some(message);
+        if let Some(Spot::Field(field)) = kept
+            && self.action().is_some()
+        {
+            self.refused = Some(self.words());
+            self.focus = self.focus.or(Some(field));
+        }
+    }
+
+    /// What was pressed as a field was left, now that its computer has kept
+    /// what the field says.
+    pub fn goes_on(&mut self, size: (usize, usize), scale: f64) -> Outcome {
+        if self.flying > 0 {
+            return Outcome::Stay;
+        }
+        match self.then.take() {
+            None => Outcome::Stay,
+            // The other field, left while the first was on its way: the one
+            // that has the keys now is still written.
+            Some(Spot::Field(_)) => self.change(self.focus, true).unwrap_or(Outcome::Stay),
+            Some(spot @ (Spot::Select(_) | Spot::More)) => self.menu_under(&spot, &self.lay_out(size, scale)),
+            Some(spot) => self.press(spot),
+        }
+    }
+
+    /// The sheet goes, whatever is in front next: what a field says is kept
+    /// all the same.
+    pub fn goes(&mut self) -> Outcome {
+        self.focus = None;
+        self.change(None, false).unwrap_or(Outcome::Stay)
+    }
+
+    /// A new action's name and command, where some were typed and it is not
+    /// added yet.
+    pub fn unadded(&self) -> Option<(String, String)> {
+        let words = if self.chosen == Some(Chosen::New) { self.words() } else { self.aside.clone()? };
+        (!words.0.trim().is_empty() || !words.1.trim().is_empty()).then_some(words)
+    }
+
+    /// Whether a project's list, as its computer tells it, holds the new
+    /// action of these words.
+    pub fn holds(body: &str, words: &(String, String)) -> bool {
+        Told::of(body).is_some_and(|told| told.actions.list.iter().any(|a| says(a, words)))
+    }
+
+    fn words(&self) -> (String, String) {
+        (self.name.value.clone(), self.command.value.clone())
+    }
+
+    /// The form turns to what is `chosen`. A new action's words are set
+    /// aside as it turns from them, and are there again as it comes back.
+    fn turn_to(&mut self, chosen: Chosen) {
+        self.aside = self.unadded();
+        self.removing = false;
+        self.says = None;
+        self.saved = None;
         self.keeping = None;
         self.choose_name = None;
-        if let Some(body) = now {
-            self.told(body);
+        self.refused = None;
+        self.focus = None;
+        self.chosen = Some(chosen);
+        if self.chosen == Some(Chosen::New) {
+            let (name, command) = self.aside.take().unwrap_or_default();
+            // On what is still to type.
+            self.focus = Some(if command.is_empty() && !name.is_empty() { Field::Command } else { Field::Name });
+            self.name = TextField::new(name, false);
+            self.command = TextField::new(command, false);
+            self.filled = Default::default();
+        } else {
+            self.fill(false);
         }
-        self.failed(message);
     }
 
     /// A repository's key the form shows that the person had not seen: it
@@ -348,15 +493,6 @@ impl Page {
         l.spots.iter().any(|(spot, r)| matches!(spot, Spot::Tick(_)) && r.contains(x, y)).then(|| TICK_TIP.to_owned())
     }
 
-    /// What went wrong, said where the form is.
-    pub fn failed(&mut self, message: String) {
-        self.waiting = false;
-        self.keeping = None;
-        self.choose_name = None;
-        self.says = Some(message);
-        self.fill();
-    }
-
     fn action(&self) -> Option<&Action> {
         let Some(Chosen::Action(id)) = &self.chosen else { return None };
         self.told.as_ref()?.actions.by_id(id)
@@ -367,18 +503,22 @@ impl Page {
         self.told.as_ref()?.proposed.iter().find(|p| &p.id == id)
     }
 
-    /// The fields say what the chosen action is.
-    fn fill(&mut self) {
-        let (name, command) = match (self.action(), &self.chosen) {
-            (Some(action), _) => (action.name.clone(), action.command.clone()),
-            (None, Some(Chosen::New)) => (self.name.value.clone(), self.command.value.clone()),
-            _ => (String::new(), String::new()),
-        };
-        if self.focus != Some(Field::Name) || self.name.value.is_empty() {
-            self.name = TextField::new(name, false);
+    /// The fields say what the chosen action is; where `keep`, what the
+    /// person changed in one since it was filled stays in it. A new action's
+    /// are the person's own.
+    fn fill(&mut self, keep: bool) {
+        if self.chosen == Some(Chosen::New) {
+            return;
         }
-        if self.focus != Some(Field::Command) || self.command.value.is_empty() {
-            self.command = TextField::new(command, false);
+        let now = self.action().map(|a| [a.name.clone(), a.command.clone()]).unwrap_or_default();
+        for (field, now) in FIELDS.into_iter().zip(now) {
+            let was = std::mem::replace(&mut self.filled[field as usize], now.clone());
+            let text = self.field(field);
+            let changed = keep && text.value.trim() != was.trim();
+            // One that says it already keeps its caret and what is selected.
+            if !changed && (!keep || text.value != now) {
+                *text = TextField::new(now, false);
+            }
         }
     }
 
@@ -389,35 +529,77 @@ impl Page {
         }
     }
 
-    /// A field is left: what it says is kept, if it changed.
-    fn leave(&mut self) -> Outcome {
-        let Some(field) = self.focus.take() else { return Outcome::Stay };
-        let Some(action) = self.action().cloned() else { return Outcome::Stay };
-        if action.setup() {
+    /// The request that keeps what the person changed in the fields, but
+    /// for the one still written; none where nothing changed. A field left
+    /// empty says again what its action does. `again` sends also what was
+    /// refused before.
+    fn change(&mut self, but: Option<Field>, again: bool) -> Option<Outcome> {
+        let action = self.action().filter(|a| !a.setup()).cloned()?;
+        let given_up = !again && self.refused.take().is_some_and(|refused| refused == self.words());
+        if given_up {
+            self.says = None;
+        }
+        let mut words = vec![];
+        let mut kept = None;
+        for (field, old, flag) in [(Field::Command, &action.command, "--command"), (Field::Name, &action.name, "--name")] {
+            let value = self.field(field).value.trim().to_owned();
+            // Only what was typed over what the field was given.
+            if but == Some(field) || value == *old || value == self.filled[field as usize].trim() {
+                continue;
+            }
+            if value.is_empty() || given_up {
+                *self.field(field) = TextField::new(old.clone(), false);
+                if value.is_empty() {
+                    self.says = Some(if field == Field::Name { "An action needs a name." } else { "An action needs a command." }.into());
+                }
+                continue;
+            }
+            if field == Field::Name {
+                self.choose_name = Some(value.clone());
+            }
+            kept = Some(field);
+            words.extend([flag.to_owned(), value]);
+        }
+        let asks = vec![editing(&action, words)];
+        kept.map(|field| self.ask(Spot::Field(field), asks))
+    }
+
+    /// Whether what a field says is on its way to its computer.
+    fn keeping_words(&self) -> bool {
+        self.flying > 0 && matches!(self.keeping, Some(Spot::Field(_)))
+    }
+
+    /// The field with the keys is left, for `then`: what it says is kept
+    /// first, if it changed. None where nothing is in the way of it.
+    /// What a field said before may still be on its way: an action's id
+    /// follows its name, so all that comes after waits for it.
+    fn leaves_for(&mut self, then: Option<Spot>) -> Option<Outcome> {
+        if self.keeping_words() {
+            self.then = then;
+            return Some(Outcome::Stay);
+        }
+        self.then = None;
+        self.focus = None;
+        let kept = self.change(None, false)?;
+        self.then = then;
+        Some(kept)
+    }
+
+    /// The keys go to `field`: what the other one says is kept.
+    fn go_to(&mut self, field: Field) -> Outcome {
+        let left = self.focus.replace(field).filter(|left| *left != field);
+        let Some(left) = left.filter(|_| self.chosen != Some(Chosen::New)) else { return Outcome::Stay };
+        if self.keeping_words() {
+            self.then = Some(Spot::Field(left));
             return Outcome::Stay;
         }
-        let value = self.field(field).value.trim().to_owned();
-        let (old, flag) = match field {
-            Field::Name => (action.name.as_str(), "--name"),
-            Field::Command => (action.command.as_str(), "--command"),
-        };
-        if value == old {
-            return Outcome::Stay;
-        }
-        if value.is_empty() {
-            self.fill();
-            self.says = Some(if field == Field::Name { "An action needs a name." } else { "An action needs a command." }.into());
-            return Outcome::Stay;
-        }
-        if field == Field::Name {
-            self.choose_name = Some(value.clone());
-        }
-        self.ask(Spot::Field(field), vec![editing(&action, [flag.into(), value])])
+        self.then = None;
+        self.change(Some(field), false).unwrap_or(Outcome::Stay)
     }
 
     fn ask(&mut self, spot: Spot, asks: Vec<Vec<String>>) -> Outcome {
-        self.waiting = true;
         self.says = None;
+        self.saved = None;
         self.keeping = Some(spot);
         Outcome::Ask(asks)
     }
@@ -532,9 +714,12 @@ impl Page {
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
                 match key.code {
+                    // What was changed in the field is given up; a new
+                    // action's words stay.
                     ESCAPE if self.focus.is_some() => {
-                        self.focus = None;
-                        self.fill();
+                        if let Some(field) = self.focus.take().filter(|_| self.chosen != Some(Chosen::New)) {
+                            *self.field(field) = TextField::new(self.filled[field as usize].clone(), false);
+                        }
                         return Outcome::Stay;
                     }
                     ESCAPE if self.removing => {
@@ -543,12 +728,19 @@ impl Page {
                     }
                     ESCAPE => return Outcome::Close,
                     RETURN | ENTER if self.focus.is_some() => {
-                        return if self.chosen == Some(Chosen::New) { self.add() } else { self.leave() };
+                        if self.chosen == Some(Chosen::New) {
+                            return self.add();
+                        }
+                        let left = self.focus.take();
+                        if self.keeping_words() {
+                            self.then = left.map(Spot::Field);
+                            return Outcome::Stay;
+                        }
+                        return self.change(None, true).unwrap_or(Outcome::Stay);
                     }
                     TAB if self.focus.is_some() => {
                         let next = if self.focus == Some(Field::Name) { Field::Command } else { Field::Name };
-                        let outcome = if self.chosen == Some(Chosen::New) { Outcome::Stay } else { self.leave() };
-                        self.focus = Some(next);
+                        let outcome = self.go_to(next);
                         self.field(next).select_all();
                         return outcome;
                     }
@@ -620,15 +812,13 @@ impl Page {
         match mouse.kind {
             MouseKind::Down if mouse.button == 0 => {
                 if !layout.sheet.contains(mouse.x, mouse.y) {
-                    let left = self.leave();
-                    return if matches!(left, Outcome::Stay) { Outcome::Close } else { left };
+                    return self.press(Spot::Close);
                 }
                 if let Some(Spot::Field(field)) = spot {
-                    let left = if self.focus != Some(field) && self.chosen != Some(Chosen::New) { self.leave() } else { Outcome::Stay };
                     if !self.editable() {
-                        return left;
+                        return Outcome::Stay;
                     }
-                    self.focus = Some(field);
+                    let left = self.go_to(field);
                     let r = layout.spots.iter().find(|(s, _)| *s == Spot::Field(field)).map(|(_, r)| *r).unwrap_or_default();
                     let inner = Rect { x: r.x + px(10., scale), width: r.width - px(20., scale), ..r };
                     let extend = mouse.modifiers & modifiers::SHIFT != 0;
@@ -638,21 +828,11 @@ impl Page {
                     return left;
                 }
                 // A menu opens on the press, as everywhere.
-                if let Some(Spot::Select(choice)) = spot {
-                    let left = self.leave();
-                    if !matches!(left, Outcome::Stay) {
-                        return left;
-                    }
-                    let r = layout.spots.iter().find(|(s, _)| *s == Spot::Select(choice)).map(|(_, r)| *r).unwrap_or_default();
-                    return Outcome::Menu(choice, self.menu(choice), r);
-                }
-                if spot == Some(Spot::More) {
-                    let left = self.leave();
-                    if !matches!(left, Outcome::Stay) {
-                        return left;
-                    }
-                    let r = layout.spots.iter().find(|(s, _)| *s == Spot::More).map(|(_, r)| *r).unwrap_or_default();
-                    return Outcome::Menu(Choice::More, self.more_menu(layout), r);
+                if let Some(under @ (Spot::Select(_) | Spot::More)) = &spot {
+                    return match self.leaves_for(Some(under.clone())) {
+                        Some(kept) => kept,
+                        None => self.menu_under(under, layout),
+                    };
                 }
                 self.held = spot;
                 Outcome::Stay
@@ -683,31 +863,43 @@ impl Page {
         }
     }
 
+    /// The menu of a control of the form or of the head's "…", under it.
+    fn menu_under(&self, spot: &Spot, layout: &Layout) -> Outcome {
+        let Some(r) = layout.spots.iter().find(|(s, _)| s == spot).map(|(_, r)| *r) else { return Outcome::Stay };
+        match spot {
+            Spot::Select(choice) => Outcome::Menu(*choice, self.menu(*choice), r),
+            _ => Outcome::Menu(Choice::More, self.more_menu(layout), r),
+        }
+    }
+
+    /// × by its key.
+    pub fn close(&mut self) -> Outcome {
+        self.press(Spot::Close)
+    }
+
     fn press(&mut self, spot: Spot) -> Outcome {
-        let left = self.leave();
-        if !matches!(left, Outcome::Stay) {
-            return left;
+        // × again, while what a field says is still on its way: it closes.
+        if spot == Spot::Close && self.then == Some(Spot::Close) {
+            return Outcome::Close;
+        }
+        // A tick is of no action: it waits for nothing.
+        if let Spot::Tick(id) = &spot {
+            if !self.ticks.remove(id) {
+                self.ticks.insert(id.clone());
+            }
+            return self.leaves_for(None).unwrap_or(Outcome::Stay);
+        }
+        if let Some(kept) = self.leaves_for(Some(spot.clone())) {
+            return kept;
         }
         match spot {
             Spot::Close => Outcome::Close,
             Spot::Row(id) => {
-                self.removing = false;
-                self.chosen = Some(Chosen::Action(id));
-                self.says = None;
-                self.fill();
+                self.turn_to(Chosen::Action(id));
                 Outcome::Stay
             }
             Spot::Proposal(id) => {
-                self.removing = false;
-                self.chosen = Some(Chosen::Proposal(id));
-                self.says = None;
-                self.fill();
-                Outcome::Stay
-            }
-            Spot::Tick(id) => {
-                if !self.ticks.remove(&id) {
-                    self.ticks.insert(id);
-                }
+                self.turn_to(Chosen::Proposal(id));
                 Outcome::Stay
             }
             // Add Action, the head's blue, does what Return does: on the
@@ -715,12 +907,7 @@ impl Page {
             Spot::Main if self.told.is_none() => Outcome::Stay,
             Spot::Main if self.chosen == Some(Chosen::New) => self.add(),
             Spot::New | Spot::Main => {
-                self.removing = false;
-                self.chosen = Some(Chosen::New);
-                self.name = TextField::default();
-                self.command = TextField::default();
-                self.focus = Some(Field::Name);
-                self.says = None;
+                self.turn_to(Chosen::New);
                 Outcome::Stay
             }
             Spot::Keep => {
@@ -771,12 +958,11 @@ impl Page {
                 }
                 let Some(action) = self.action() else { return Outcome::Stay };
                 let words = vec!["remove".into(), action.id.clone()];
-                self.chosen = None;
                 self.ask(Spot::Remove, vec![words])
             }
             Spot::Setup => Outcome::Setup,
             Spot::Retry => self.ask(Spot::Retry, vec![vec![]]),
-            Spot::Field(_) | Spot::Select(_) | Spot::More => Outcome::Stay,
+            Spot::Field(_) | Spot::Select(_) | Spot::More | Spot::Tick(_) => Outcome::Stay,
         }
     }
 
@@ -787,10 +973,21 @@ impl Page {
             self.choose_name = Some(proposal.name.clone());
             return self.ask(Spot::Keep, vec![Self::adding(&proposal, key)]);
         }
+        // Pressed twice: it is on its way.
+        if self.flying > 0 && self.keeping == Some(Spot::Add) {
+            return Outcome::Stay;
+        }
         let (name, command) = (self.name.value.trim().to_owned(), self.command.value.trim().to_owned());
         if name.is_empty() || command.is_empty() {
             self.says = Some(if name.is_empty() { "Give it a name: what the button says." } else { "Give it a command: what it runs." }.into());
             self.focus = Some(if name.is_empty() { Field::Name } else { Field::Command });
+            return Outcome::Stay;
+        }
+        // Its computer would put it in the place of the one of that name.
+        let taken = self.told.as_ref().is_some_and(|t| t.actions.list.iter().any(|a| !a.setup() && a.name.eq_ignore_ascii_case(&name)));
+        if taken {
+            self.says = Some(format!("This project has an action called {name} already."));
+            self.focus = Some(Field::Name);
             return Outcome::Stay;
         }
         let (icon, opens) = crate::projects::actions::icon_of(&name);
@@ -913,7 +1110,7 @@ impl Page {
             }
         };
         if self.told.is_none() {
-            let words = if self.waiting { "Reading the project’s actions…" } else { "" };
+            let words = if self.flying > 0 { "Reading the project’s actions…" } else { "" };
             l.words.push((words.into(), Rect { x: r.x, y, width: r.width, height: p(20.) }, Style::Message, Ink::Secondary));
             if let Some(says) = &self.says {
                 l.words.push((says.clone(), Rect { x: r.x, y: y + p(24.), width: r.width, height: p(18.) }, Style::Note, Ink::Blocked));
@@ -1130,7 +1327,7 @@ impl Page {
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let l = self.lay_out(size, scale);
         let mut out = String::new();
-        let _ = writeln!(out, "actions-page sheet {}{}", l.sheet, if self.waiting { " waiting" } else { "" });
+        let _ = writeln!(out, "actions-page sheet {}{}", l.sheet, if self.flying > 0 { " waiting" } else { "" });
         for (spot, r) in &l.spots {
             let _ = match spot {
                 Spot::Close => writeln!(out, "actions-button close {r}"),
@@ -1217,6 +1414,14 @@ fn when_words(when: &str) -> &'static str {
     WHEN.iter().find(|(w, ..)| *w == when).map_or("", |(.., words)| words)
 }
 
+/// The form's fields, as `Page::filled` holds them.
+const FIELDS: [Field; 2] = [Field::Name, Field::Command];
+
+/// Whether `action` is the new one of this name and command.
+fn says(action: &Action, (name, command): &(String, String)) -> bool {
+    action.name.eq_ignore_ascii_case(name.trim()) && action.command == command.trim()
+}
+
 /// Whether `action` given `key` takes it from `other`: one's own key wins
 /// over a repository's anyway, and the repository keeps it for the team.
 fn takes(action: &Action, other: &Action, key: u8) -> bool {
@@ -1270,7 +1475,7 @@ mod tests {
     const TOLD: &str = r#"{"version":1,"root":"/w/orbit","actions":[{"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","key":1,"opens":true,"source":"own","on":true},{"id":"test","name":"Test","command":"pnpm test","icon":"test","key":2,"source":"repository","when":"made","on":false}],"last":"dev","proposed":[{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","from":"package.json"},{"id":"build","name":"Build","command":"pnpm build","icon":"build","from":"package.json"}],"file":".moonship/actions.json"}"#;
 
     fn page() -> Page {
-        let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), None);
+        let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), None, None);
         page.told(TOLD);
         page
     }
@@ -1310,7 +1515,7 @@ mod tests {
     #[test]
     fn add_action_opens_a_new_action_and_on_it_keeps_what_was_typed() {
         // Opened on a new action, it stays on it once the list is read.
-        let mut new = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), Some(Chosen::New));
+        let mut new = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), Some(Chosen::New), None);
         new.told(TOLD);
         assert_eq!((new.chosen.clone(), new.focus), (Some(Chosen::New), Some(Field::Name)));
         // On an action, Add Action opens a new one; on it, it keeps it.
@@ -1376,5 +1581,175 @@ mod tests {
         assert!(matches!(kept.press(Spot::Remove), Outcome::Stay));
         kept.told(TOLD);
         assert_eq!(kept.asks().as_deref(), Some("Remove Dev? Its key goes with it."));
+    }
+
+    /// The list of these actions, each its id, name and command.
+    fn list(actions: &[(&str, &str, &str)]) -> String {
+        let rows: Vec<String> = actions.iter().map(|(id, name, command)| format!(r#"{{"id":"{id}","name":"{name}","command":"{command}","source":"own","on":true}}"#)).collect();
+        format!(r#"{{"version":1,"root":"/w/orbit","actions":[{}],"proposed":[]}}"#, rows.join(","))
+    }
+
+    fn types(page: &mut Page, field: Field, words: &str) {
+        page.focus = Some(field);
+        *page.field(field) = TextField::new(words.into(), false);
+    }
+
+    #[track_caller]
+    fn asked(page: &mut Page, outcome: Outcome) -> Vec<Vec<String>> {
+        let Outcome::Ask(asks) = outcome else { panic!("nothing asked") };
+        page.asked();
+        asks
+    }
+
+    const SIZE: ((usize, usize), f64) = ((3472, 2200), 2.);
+
+    #[test]
+    fn what_is_pressed_as_a_field_is_left_is_done_once_its_computer_kept_what_it_says() {
+        let was = list(&[("dev", "Dev", "pnpm dev"), ("test", "Test", "pnpm test")]);
+        let now = list(&[("server", "Server", "pnpm dev"), ("test", "Test", "pnpm test")]);
+        let mut page = page();
+        page.told(&was);
+        types(&mut page, Field::Name, "Server");
+        let kept = page.press(Spot::Row("test".into()));
+        assert_eq!(asked(&mut page, kept), [["edit", "dev", "--name", "Server"]]);
+        assert_eq!(page.chosen, Some(Chosen::Action("dev".into())));
+        page.told(&now);
+        assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Stay));
+        assert_eq!((page.chosen.clone(), page.words()), (Some(Chosen::Action("test".into())), ("Test".into(), "pnpm test".into())));
+        // "Saved" is of the one that was left.
+        assert_eq!(page.saved, None);
+        // × closes it then; pressed again before the answer, at once.
+        for twice in [false, true] {
+            types(&mut page, Field::Command, if twice { "pnpm t" } else { "pnpm test --watch" });
+            let kept = page.press(Spot::Close);
+            assert_eq!(asked(&mut page, kept)[0][..3], ["edit", "test", "--command"]);
+            if twice {
+                assert!(matches!(page.press(Spot::Close), Outcome::Close));
+                break;
+            }
+            page.told(&now.replace("pnpm test", "pnpm test --watch"));
+            assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Close));
+        }
+    }
+
+    #[test]
+    fn a_menu_pressed_as_a_field_is_left_opens_once_it_is_kept() {
+        let mut page = page();
+        page.told(&list(&[("dev", "Dev", "pnpm dev")]));
+        types(&mut page, Field::Command, "pnpm dev --open");
+        let kept = page.leaves_for(Some(Spot::Select(Choice::Key))).unwrap();
+        assert_eq!(asked(&mut page, kept), [["edit", "dev", "--command", "pnpm dev --open"]]);
+        page.told(&list(&[("dev", "Dev", "pnpm dev --open")]));
+        assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Menu(Choice::Key, items, _) if items.len() == 10));
+        assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Stay));
+    }
+
+    /// The second field, left while the first is on its way, is asked for
+    /// under the id its action has then.
+    #[test]
+    fn a_field_left_while_the_one_before_is_on_its_way_waits_for_it() {
+        let mut page = page();
+        page.told(&list(&[("dev", "Dev", "pnpm dev")]));
+        types(&mut page, Field::Name, "Server");
+        let kept = page.go_to(Field::Command);
+        assert_eq!(asked(&mut page, kept), [["edit", "dev", "--name", "Server"]]);
+        types(&mut page, Field::Command, "pnpm serve");
+        assert!(matches!(page.press(Spot::New), Outcome::Stay));
+        assert_eq!(page.chosen, Some(Chosen::Action("dev".into())));
+        page.told(&list(&[("server", "Server", "pnpm dev")]));
+        assert_eq!(page.words(), ("Server".into(), "pnpm serve".into()));
+        let kept = page.goes_on(SIZE.0, SIZE.1);
+        assert_eq!(asked(&mut page, kept), [["edit", "server", "--command", "pnpm serve"]]);
+        page.told(&list(&[("server", "Server", "pnpm serve")]));
+        assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Stay));
+        assert_eq!((page.chosen.clone(), page.words()), (Some(Chosen::New), Default::default()));
+    }
+
+    #[test]
+    fn a_row_pressed_is_the_same_action_once_another_was_renamed() {
+        // The first's id is the second's name.
+        let mut page = page();
+        page.told(&list(&[("build", "Build!", "make all"), ("build-2", "build", "pnpm build")]));
+        assert_eq!(page.chosen, Some(Chosen::Action("build".into())));
+        types(&mut page, Field::Name, "Everything");
+        let kept = page.press(Spot::Row("build-2".into()));
+        asked(&mut page, kept);
+        page.told(&list(&[("everything", "Everything", "make all"), ("build", "build", "pnpm build")]));
+        let _ = page.goes_on(SIZE.0, SIZE.1);
+        assert_eq!((page.chosen.clone(), page.words()), (Some(Chosen::Action("build".into())), ("build".into(), "pnpm build".into())));
+    }
+
+    #[test]
+    fn a_name_its_computer_refuses_stays_in_its_field_and_is_given_up_as_it_is_left_again() {
+        let told = list(&[("dev", "Dev", "pnpm dev"), ("test", "Test", "pnpm test")]);
+        let mut page = page();
+        page.told(&told);
+        types(&mut page, Field::Name, "Test");
+        let kept = page.press(Spot::Close);
+        asked(&mut page, kept);
+        page.refused("This project has an action called Test already.".into(), Some(&told));
+        assert_eq!((page.words().0.as_str(), page.focus, page.says.as_deref()), ("Test", Some(Field::Name), Some("This project has an action called Test already.")));
+        assert!(matches!(page.goes_on(SIZE.0, SIZE.1), Outcome::Stay));
+        // Return asks again; left as it is, it says what it did.
+        let again = page.change(None, true).unwrap();
+        asked(&mut page, again);
+        page.refused("This project has an action called Test already.".into(), Some(&told));
+        assert!(matches!(page.press(Spot::Row("test".into())), Outcome::Stay));
+        assert_eq!((page.chosen.clone(), page.says.as_deref()), (Some(Chosen::Action("test".into())), None));
+        assert!(matches!(page.press(Spot::Row("dev".into())), Outcome::Stay));
+        assert_eq!(page.words().0, "Dev");
+    }
+
+    #[test]
+    fn a_new_actions_words_stay_until_it_is_added() {
+        let told = list(&[("dev", "Dev", "pnpm dev")]);
+        let mut page = page();
+        page.told(&told);
+        let _ = page.press(Spot::New);
+        types(&mut page, Field::Name, "Serve");
+        types(&mut page, Field::Command, "pnpm serve");
+        // Another row, and back.
+        let _ = page.press(Spot::Row("dev".into()));
+        assert_eq!(page.words(), ("Dev".into(), "pnpm dev".into()));
+        let _ = page.press(Spot::New);
+        assert_eq!(page.words(), ("Serve".into(), "pnpm serve".into()));
+        // Pressed again on it, and with the list read again.
+        let _ = page.press(Spot::New);
+        page.told(&told);
+        let words = page.unadded().unwrap();
+        assert_eq!(words, ("Serve".into(), "pnpm serve".into()));
+        // The sheet opened again: on them, or beside the action asked for.
+        let open = |chosen| {
+            let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), chosen, Some(words.clone()));
+            page.told(&told);
+            page
+        };
+        let mut again = open(None);
+        assert_eq!((again.chosen.clone(), again.words(), again.focus), (Some(Chosen::New), words.clone(), Some(Field::Name)));
+        let beside = open(Some(Chosen::Action("dev".into())));
+        assert_eq!((beside.words().0.as_str(), beside.unadded()), ("Dev", Some(words.clone())));
+        // Added, they are its own; a refusal leaves them.
+        let add = again.press(Spot::Main);
+        asked(&mut again, add);
+        assert!(matches!(again.press(Spot::Main), Outcome::Stay));
+        again.refused("This computer is offline.".into(), None);
+        assert_eq!((again.chosen.clone(), again.words()), (Some(Chosen::New), words.clone()));
+        let add = again.press(Spot::Main);
+        asked(&mut again, add);
+        let now = list(&[("dev", "Dev", "pnpm dev"), ("serve", "Serve", "pnpm serve")]);
+        assert!(Page::holds(&now, &words) && !Page::holds(&told, &words));
+        again.told(&now);
+        assert_eq!((again.chosen.clone(), again.unadded()), (Some(Chosen::Action("serve".into())), None));
+    }
+
+    #[test]
+    fn a_new_action_never_takes_the_place_of_one_of_its_name() {
+        let mut page = page();
+        let _ = page.press(Spot::New);
+        types(&mut page, Field::Name, "dev");
+        types(&mut page, Field::Command, "cargo run");
+        assert!(matches!(page.press(Spot::Main), Outcome::Stay));
+        assert_eq!((page.says.as_deref(), page.focus), (Some("This project has an action called dev already."), Some(Field::Name)));
+        assert_eq!(page.words().1, "cargo run");
     }
 }

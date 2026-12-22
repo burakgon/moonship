@@ -2932,7 +2932,7 @@ impl Viewer {
             self.finding = None;
             self.agent_picker = None;
             self.agents_card = None;
-            self.desk.page = None;
+            self.take_actions_page(view);
             self.projects_page = None;
             self.tasks_page = None;
             self.issues_page = None;

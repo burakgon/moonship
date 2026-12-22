@@ -147,6 +147,56 @@ fn the_actions_sheet_opened_from_the_window_closes_as_before() {
     assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
 }
 
+/// What is typed in the sheet is lost by no press: a new action's words are
+/// there again after another row and after ×, and a press as a field is left
+/// does what it says, once what the field says is kept.
+#[test]
+fn what_is_typed_in_the_actions_sheet_outlives_every_press_and_no_press_is_lost() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let folder = host.0.join("Orbit");
+    let folder = folder.to_str().unwrap();
+    host.ok(&["projects", "actions", folder, "add", "Test", "pnpm test", "--icon", "test"]);
+    let field = |app: &mut App, name: &str| {
+        let scene = app.scene();
+        let line = scene.lines().find(|line| line.starts_with(&format!("actions-field {name} "))).unwrap_or_else(|| panic!("{scene}")).to_owned();
+        line.rsplit(" | ").next().unwrap().to_owned()
+    };
+    let chosen = |app: &mut App, row: &str| until(|| app.scene().lines().any(|line| line.starts_with(row) && line.contains(" chosen")));
+    app.ask("command 212");
+    see(&mut app, "\nactions-page sheet ");
+    chosen(&mut app, "actions-row dev ");
+    app.click("actions-button new");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-field name ") && line.contains(" focused")));
+    app.ask("commit Serve");
+    app.click("actions-row test");
+    chosen(&mut app, "actions-row test ");
+    assert_eq!(field(&mut app, "name"), "Test");
+    app.click("actions-button new");
+    until(|| field(&mut app, "name") == "Serve");
+    // Closed and opened again, on them; its command is what is left to type.
+    app.click("actions-button close");
+    until(|| !app.scene().contains("\nactions-page sheet "));
+    app.ask("command 212");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-field command ") && line.contains(" focused")));
+    assert_eq!(field(&mut app, "name"), "Serve");
+    // A name changed, and another row pressed once: both are done.
+    app.click("actions-row dev");
+    chosen(&mut app, "actions-row dev ");
+    app.click("actions-field name");
+    app.ask("commit  Server");
+    app.click("actions-row test");
+    chosen(&mut app, "actions-row test ");
+    assert!(app.scene().lines().any(|line| line.starts_with("actions-row dev-server ") && line.ends_with("| Dev Server")), "{}", app.scene());
+    // And ×: it closes, and the command is kept.
+    app.click("actions-field command");
+    app.ask("commit  --watch");
+    app.click("actions-button close");
+    until(|| !app.scene().contains("\nactions-page sheet "));
+    let list = host.ok(&["projects", "actions", folder]);
+    assert!(list.contains("pnpm test --watch") && list.contains("Dev Server"), "{list}");
+}
+
 /// Remove from Moonship…, in a project's "…", is asked in a question over
 /// Settings: Esc and Cancel give Settings back as it was. Remove asks the
 /// computer, which refuses while the project's Terminal is open: said on
