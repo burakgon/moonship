@@ -62,35 +62,37 @@ below, with `allowed` true where a person allowed them as they are. A computer b
 
 ## In the window: Changes, the review and notes
 
-The Changes panel has **Staged** and **Changes**. A file is staged with its
-box, a change from the diff with **Stage this change**, and a line on its own;
-a commit takes what is staged, as Git does, and with nothing staged says
-"Stage at least one file, or Stage all." A commit's menu has **Copy Hash**,
-**Copy Message**, **Open on GitHub**, **Show Changes**, **Revert…**,
-**Cherry-pick onto…**, **Check Out This Commit…** and **Ask Claude Code to
-explain it**. Every dead end has its way on: a folder outside Git, **Make it a
-Git repository**; a repository only on this computer, **Publish to GitHub…**;
-the default branch, **Make a branch first**; a hook that stopped the commit,
-**Show output** and **Ask Claude Code to fix it**. A folder's first commit
-leaves out files that look like keys, such as `.env`, `*.pem` or an SSH key,
-and names them, and **Publish to GitHub…** says first which commits hold such
-files.
+The Changes panel lists every changed file once. A file's tick stages the
+whole of it, and is a dash while only a part is staged; a press on the file
+opens its diff, with **Stage File** and **Stage this change**. One blue
+button does the next step, such as **Commit 3 Files**, and its arrow has the
+others. A commit takes what is staged, as Git does, and the agent writes a
+message left empty. A commit's menu has **Show Changes**, **Ask Claude Code
+to Explain It**, **Copy Hash**, **Copy Message**, **Revert…**, **Cherry-Pick
+onto…**, **Check Out This Commit…** and **Open on GitHub**. Every dead end
+has its way on: a folder outside Git, **Make It a Git Repository**; a
+repository only on this computer, **Publish to GitHub…**; the default branch,
+**Make a branch first**; a hook that stopped the commit, **Show Output** and
+**Ask Claude Code to Fix It**. A folder's first commit leaves out files that
+look like keys, such as `.env`, `*.pem` or an SSH key, and names them, and
+**Publish to GitHub…** says first which such files its commits hold.
 
-A review shows every file of a diff on one page, with **Expand all**,
-**Collapse all**, **Filter files** and **Hide File List**; its **…** menu has
-**Word Wrap**, **Hide Whitespace**, **Whole File**, **Copy Patch**, **Copy
-Path** and **Find in All Files**, and a picture shows before and after. A
-conflict is settled block by block, **Take ours**, **Take theirs**, **Take
-both** and **Mark resolved**, each with Undo, then **Continue merge**; **Ask
-Claude Code to resolve the rest** hands over what is left.
+A review shows every file of a diff on one page, with a list of them and
+**Filter files**; its **…** menu has **Split**, **Word Wrap**, **Hide
+Whitespace**, **Whole File**, **Expand All**, **Collapse All**, **Hide File
+List**, **Find in All Files**, **Copy Patch** and **Copy Path**, and a
+picture shows before and after. A conflict is settled block by block, **Take
+Ours**, **Take Theirs**, **Take Both** or, by hand, **Mark Resolved**, each
+with Undo, then **Continue Merge**; **Ask Claude Code to Resolve the
+Conflicts** hands them over.
 
 A note on lines opens in the gap under them, "⌘⏎ adds it", and stands as a
-card with Edit, Delete and Resolve. **Notes (3)** in the head counts them, and
-**Send 3 to Claude Code** hands them to the agent, with **Copy Notes as
-Text**, **New Chat with** and **New Terminal with** in its menu. **Find in
-Files** (⇧⌘F) finds and replaces in the right panel, with **Match case**,
-**Whole word** and **Regular expression**; a pattern that takes too long says
-so rather than holding the window.
+card with Edit, Delete and Resolve. **Notes 3** in the head lists them, and
+**Send 3 Notes to Claude Code** hands them to the agent; its arrow has a new
+chat with each agent and **Copy Notes as Text**. **Find in Files** (⇧⌘F)
+finds and replaces in the right panel, with **Match case**, **Whole word**
+and **Regular expression**; a pattern that takes too long says so rather than
+holding the window.
 
 ## Commit and push
 
@@ -142,12 +144,12 @@ moonship projects push WORKSPACE KEY replace LEASE
 `fetch` looks at the branch's remote now. It never asks for a password:
 where the remote wants one, it says so and fetches nothing. It has 30
 seconds, or the number given, up to 180; one that takes longer says so,
-and the panel gives its next look twice the time. A look the remote did
-not answer, the second look in a row that took longer, one that had the
-whole 180 seconds, and a look refused for what the repository's own
-settings or its computer said, such as a `core.gitProxy` nobody allowed,
-stop the panel's own looks, said once, until a Fetch from the menu goes
-through. The pull and
+and the panel gives its next look twice the time. A look the remote refused
+without a password, the second look in a row that took longer, one that had
+the whole 180 seconds, and a look refused for what the repository's own
+settings or its computer said, such as a `core.gitProxy` nobody allowed, stop
+the panel's own looks, said once, until a Fetch from the menu goes through; a
+remote that cannot be reached is tried again after a while. The pull and
 update previews name the branch, where the commits come from (`from`),
 `incoming` and `outgoing` counts, `how` it goes (`fast-forward`, `merge`
 or `rebase`) and the changed files that the incoming commits touch too.
