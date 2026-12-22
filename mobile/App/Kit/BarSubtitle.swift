@@ -55,7 +55,8 @@ private struct BarSubtitle: ViewModifier {
 
     /// What the line leaves free at its two ends together. A list beside its
     /// page keeps its buttons on the title's own line, with the one that puts
-    /// it away after them, and has no way back before it.
+    /// it away after them, and has no way back before it. Words that come
+    /// nearer to those buttons have the system fold them into one.
     private var ends: CGFloat {
         let listed = ground == .column
         guard !aside || listed || sheet else { return 2 * Measure.margin }
@@ -63,7 +64,7 @@ private struct BarSubtitle: ViewModifier {
         // more room than alone.
         let one: CGFloat = aside ? 48 : Measure.target
         let signs = buttons > 1 ? CGFloat(buttons) * (aside ? 52 : 57) : one
-        return 2 * (Measure.margin + Measure.gap) + signs + one + (listed ? 2 * Measure.gap : 0)
+        return 2 * (Measure.margin + Measure.gap) + signs + one + (listed ? 4 * Measure.gap : 0)
     }
 
     private static func length(_ words: String, _ size: CGFloat) -> CGFloat {
