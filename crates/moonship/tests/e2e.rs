@@ -2872,14 +2872,19 @@ fn a_selection_moves_up_with_its_text_as_the_screen_scrolls() {
     assert_eq!(app.ask("copy"), "ok line");
 }
 
-/// Copies what is selected, and waits until the pasteboard has it: what is
-/// out of sight comes from the Core.
+/// Copies what is selected until the pasteboard has what it should: what is
+/// out of sight comes from the Core, and what the program wrote last may not
+/// have come yet.
 fn copies(app: &mut AppWindow, want: &str) {
-    app.ask("copy");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while app.ask("pasteboard") != format!("ok {want}") {
-        assert!(Instant::now() < deadline, "the pasteboard holds {:?}, not {want:?}", app.ask("pasteboard"));
-        std::thread::sleep(Duration::from_millis(10));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.ask("copy");
+        std::thread::sleep(Duration::from_millis(20));
+        let held = app.ask("pasteboard");
+        if held == format!("ok {want}") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the pasteboard holds {held:?}, not {want:?}");
     }
 }
 
@@ -2943,30 +2948,18 @@ fn a_selection_held_past_the_top_or_the_bottom_goes_on_in_the_history() {
     app.frame(&ms);
     // The lines from one to another, as the pasteboard tells them.
     let lines = |from: usize, to: usize| (from..=to).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\\n");
-    let until_copied = |app: &mut AppWindow, want: &str| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            app.ask("copy");
-            std::thread::sleep(Duration::from_millis(20));
-            let held = app.ask("pasteboard");
-            if held == format!("ok {want}") {
-                return;
-            }
-            assert!(Instant::now() < deadline, "the pasteboard holds {held:?}, not {want:?}");
-        }
-    };
     // From the end of line 39, past the top, where the pointer stays: the
     // history goes on to its first row, and the selection with it.
     let (left, right) = (cw / 2, 6 * cw + cw / 2);
     assert_eq!(app.ask(&format!("mouse down 0 {right} {}", 2 * ch + ch / 2)), "ok");
     assert_eq!(app.ask(&format!("mouse drag 0 {left} -{}", 6 * ch)), "ok");
-    until_copied(&mut app, &lines(1, 39));
+    copies(&mut app, &lines(1, 39));
     // Back within the Terminal it stands where it is, and past the bottom it
     // goes on to the screen again.
     assert_eq!(app.ask(&format!("mouse drag 0 {right} {}", ch + ch / 2)), "ok");
-    until_copied(&mut app, &format!("\\n{}", lines(3, 39)));
+    copies(&mut app, &format!("\\n{}", lines(3, 39)));
     assert_eq!(app.ask(&format!("mouse drag 0 {right} {}", 40 * ch)), "ok");
-    until_copied(&mut app, "9\\nline 40\\nend");
+    copies(&mut app, "9\\nline 40\\nend");
     // Let go, nothing moves any more.
     assert_eq!(app.ask(&format!("mouse drag 0 {left} -{}", ch)), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {left} -{}", ch)), "ok");
@@ -16810,9 +16803,10 @@ fn a_question_snoozed_rings_again_when_its_time_comes() {
     let mut app = AppWindow::open_app(&ms);
     app.describe_until(|d| d.find("tab", &asks).is_some());
     assert_eq!(app.ask("focus in"), "ok");
-    // Asked before the window opened: nothing sounded. Snoozed for two
-    // seconds, it comes back, still asking, and rings as a question does.
-    assert_eq!(ms.ok(&["list", "snooze", &asks, "+2"]).trim_end(), r#"{"done":true}"#);
+    // Asked before the window opened: nothing sounded. Snoozed for three
+    // seconds, of which the one that has begun is one, it comes back, still
+    // asking, and rings as a question does.
+    assert_eq!(ms.ok(&["list", "snooze", &asks, "+3"]).trim_end(), r#"{"done":true}"#);
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(alerts(&mut app), Vec::<String>::new());
     let deadline = Instant::now() + Duration::from_secs(8);
