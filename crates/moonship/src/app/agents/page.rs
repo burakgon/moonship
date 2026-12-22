@@ -2296,7 +2296,7 @@ impl Agents {
                         return Outcome::Close;
                     }
                     // No other button of the pointer presses anything here.
-                    MouseKind::Down if mouse.button != 0 => {}
+                    MouseKind::Down if mouse.button != 0 || mouse.second() => {}
                     MouseKind::Down => match spot {
                         Some(Spot::Field(control)) => {
                             if field != Some(control) {
