@@ -928,7 +928,7 @@ impl Talk {
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
-        let back = J::obj().with("text", item.str("text")).with("files", J::Arr(item.j.arr("files").to_vec()));
+        let back = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
         self.ask(J::obj().with("do", "drop").with("id", id).with("back", back));
     }
 
@@ -956,7 +956,7 @@ impl Talk {
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
-        let message = J::obj().with("text", item.str("text")).with("files", J::Arr(item.j.arr("files").to_vec()));
+        let message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
         let before = self.composer.draft();
         if self.can("move") {
             let place = self.queued().iter().position(|(q, _)| q == id).unwrap_or(0);
@@ -1339,9 +1339,9 @@ impl Talk {
         let since = self.composer.since.take();
         let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
         let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
-        for key in ["quotes", "files"] {
-            if !remote.arr(key).is_empty() {
-                theirs.set(key, J::Arr(remote.arr(key).to_vec()));
+        for (key, told) in [("quotes", remote.arr("quotes").to_vec()), ("files", chips::files_told(&remote))] {
+            if !told.is_empty() {
+                theirs.set(key, J::Arr(told));
             }
         }
         let text = theirs.text();

@@ -1252,6 +1252,62 @@ fn phone(host: &Client, terminal: &str, tells: Option<(&str, &str)>) -> (Option<
     (told, answer)
 }
 
+/// What another device leaves in the field of a chat names files on the
+/// chat's computer. One named by its place on this computer is neither shown
+/// nor read, and nothing of it goes to the chat's computer, nor once the
+/// draft was put aside and is taken up again: who can write a draft there
+/// could ask for any file of who opens the chat.
+#[test]
+fn a_draft_of_another_device_takes_no_file_of_this_computer() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let secret = host.0.join("secret.txt");
+    std::fs::write(&secret, "for nobody but me").unwrap();
+    let copies = |host: &Client| {
+        let (mut folders, mut found) = (vec![host.0.clone()], Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                    Ok(kind) if kind.is_file() && std::fs::read(entry.path()).is_ok_and(|bytes| bytes == b"for nobody but me") => found.push(entry.path()),
+                    _ => {}
+                }
+            }
+        }
+        found
+    };
+    let tells = |key: &str, words: &str| {
+        let file = format!(r#"{{"local":"{}","name":"secret.txt","type":"text/plain","bytes":17}}"#, secret.display());
+        let (_, answer) = phone(&host, &id, Some((key, &format!(r#"{words}","files":[{file}],"by":"phone"#))));
+        assert!(answer.as_deref().is_some_and(|answer| !answer.contains("error")), "{answer:?}");
+    };
+    // The words stand in the field, and nothing goes: long enough for a file
+    // so small to have gone.
+    let nothing_goes = |app: &mut App, words: &str| {
+        until(|| written(&app.scene()).is_some_and(|written| written.starts_with(words)));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(copies(&host), std::slice::from_ref(&secret));
+        assert_eq!(written(&app.scene()).as_deref(), Some(words), "{}", app.scene());
+    };
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    tells("phone-1", "look at this");
+    nothing_goes(&mut app, "look at this");
+    drop(app);
+    // Put aside for what 0.28 left later, and taken up again.
+    tells("phone-2", "and at that");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(host.0.join(format!("state/drafts/{}.txt", chat_of(&host, &id))), "written later in 0.28").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "Two versions of this draft differed: the newer stands here, the other was put aside (/drafts).");
+    assert_eq!(composer(&mut app), "written later in 0.28");
+    assert!(put_aside(&host).contains("and at that") && !put_aside(&host).contains("secret.txt"), "{}", put_aside(&host));
+    app.click("talk-dock parked");
+    see(&mut app, "\nwrite-draft-0 ");
+    app.click("write-draft-0");
+    nothing_goes(&mut app, "and at that");
+}
+
 /// Waits until a phone that reaches the chat of `terminal` is told a
 /// draft that says `words`, and tells what it was told instead.
 #[track_caller]

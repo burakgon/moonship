@@ -280,6 +280,15 @@ pub fn together(first: &J, then: &J) -> J {
     both
 }
 
+/// The files of a message or a draft as the chat's program tells them: those
+/// on the chat's computer. `local` is this window's own word for a file of
+/// this computer that is to go there. Told by another it is left out: who
+/// writes in the chat, there or on a phone, would have any file of this
+/// computer read and sent.
+pub fn files_told(told: &J) -> Vec<J> {
+    told.arr("files").iter().filter(|file| file.get("local").is_none()).cloned().collect()
+}
+
 /// Whether a draft says nothing: no words but spaces, no quote, no file.
 pub fn says_nothing(draft: &J) -> bool {
     draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
@@ -458,6 +467,17 @@ mod tests {
         // Nothing written since: as it was, to the letter.
         assert_eq!(together(&sent, &draft(" ", vec![], vec![])).text(), sent.text());
         assert_eq!(together(&draft("", vec![], vec![]), &since).text(), since.text());
+    }
+
+    #[test]
+    fn what_the_chats_program_tells_names_no_file_of_this_computer() {
+        let there = J::obj().with("path", "/up/f1-notes.txt").with("name", "notes.txt");
+        let asked = J::obj().with("local", "/Users/ada/.ssh/id_ed25519").with("name", "id_ed25519");
+        // Nor where it says both.
+        let both = there.clone().with("local", "/Users/ada/.ssh/id_ed25519");
+        let told = J::obj().with("text", "Look").with("files", J::Arr(vec![asked, there.clone(), both]));
+        assert_eq!(files_told(&told).iter().map(J::text).collect::<Vec<_>>(), [there.text()]);
+        assert!(files_told(&J::obj()).is_empty());
     }
 
     #[test]
