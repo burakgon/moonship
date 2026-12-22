@@ -615,6 +615,21 @@ impl PullPage {
         }
     }
 
+    /// A check that ran again and failed again has another log: where one
+    /// was left open, it is read as the one before was.
+    fn read_open_logs(&mut self, view: View) {
+        let Some(page) = &self.page else { return };
+        let unread: Vec<String> = page.checks.iter().filter(|check| self.shows_log(check) && !self.logs.contains_key(&check.job)).map(|check| check.job.clone()).collect();
+        for job in unread {
+            self.read_log(view, job);
+        }
+    }
+
+    /// Whether a check's log stands under its row: one that failed has it.
+    fn shows_log(&self, check: &crate::projects::host::Check) -> bool {
+        check.failed() && !check.job.is_empty() && self.open.contains(&check.name)
+    }
+
     fn act(&mut self, view: View, spot: Spot, words: Vec<String>) {
         self.act_sending(view, spot, words, Sent::Other);
     }
@@ -868,6 +883,7 @@ impl PullPage {
             files.page.wake(view);
         }
         self.tend_files(view);
+        self.read_open_logs(view);
         if self.armed.as_ref().is_some_and(|armed| armed.at.elapsed() >= ARMED) {
             self.armed = None;
             view.request_frame();
@@ -1820,7 +1836,7 @@ impl PullPage {
             };
             d.icon(Rect { x: at.x, width: d.px(16.), ..row }, icon, 14., ink);
             let x = at.x + d.px(28.);
-            let open = self.open.contains(&check.name);
+            let open = self.shows_log(check);
             // The end keeps the room of the chevron on every row, so that
             // the times stand in one column.
             let end = at.x + at.width;

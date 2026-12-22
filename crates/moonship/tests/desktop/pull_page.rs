@@ -18,7 +18,7 @@ case "$1 $2" in
             echo '{}'; exit 0
         fi
         case "$4" in
-            */logs) printf '2026-12-19T10:00:00.0000000Z test draw::rows ... FAILED\n' ;;
+            */logs) [ ! -f "$HOME/ran" ] || { cat "$HOME/ran"; exit 0; }; printf '2026-12-19T10:00:00.0000000Z test draw::rows ... FAILED\n' ;;
             */annotations*) echo '[]' ;;
             */actions/jobs/*) echo '{"steps":[{"name":"Run tests","conclusion":"failure"}]}' ;;
             *) echo '{}' ;;
@@ -162,6 +162,35 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     until(|| writes(&host).contains("mergePullRequest"));
     let sent = writes(&host);
     assert!(sent.contains(&format!(r#""expectedHeadOid":"{head}""#)) && sent.contains(r#""mergeMethod":"SQUASH""#), "{sent}");
+}
+
+/// A failed check's log left open: while the check runs again there is none
+/// under it, and once it failed again its new log is read and stands there.
+#[test]
+fn a_log_left_open_is_the_new_one_once_its_check_ran_again() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-checks");
+    app.click("pr check-0");
+    see(&mut app, "test draw::rows ... FAILED");
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let refresh = |app: &mut App, page: String| {
+        std::fs::write(host.0.join("page"), page).unwrap();
+        app.click("pr more");
+        app.ask("context-choose Refresh");
+    };
+    let again = page.replace("4711", "4712");
+    assert_ne!(again, page);
+    refresh(&mut app, again.replace(r#""status":"COMPLETED","conclusion":"FAILURE""#, r#""status":"IN_PROGRESS","conclusion":null"#));
+    until(|| app.scene().lines().any(|line| line.starts_with("pr check-0 ") && line.contains(" running ")));
+    assert!(!app.scene().contains("\npr log-0 "), "{}", app.scene());
+    std::fs::write(host.0.join("ran"), "test draw::columns ... FAILED\n").unwrap();
+    refresh(&mut app, again);
+    see(&mut app, "test draw::columns ... FAILED");
+    // Passed, it has none, and a press on it is for GitHub.
+    refresh(&mut app, page.replace(r#""conclusion":"FAILURE""#, r#""conclusion":"SUCCESS""#));
+    until(|| app.scene().lines().any(|line| line.starts_with("pr check-0 ") && line.contains(" passing ")));
+    assert!(!app.scene().contains("\npr log-0 "), "{}", app.scene());
 }
 
 /// Which tab of the strip is in front: its line's first words.
