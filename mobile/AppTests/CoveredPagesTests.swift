@@ -39,4 +39,37 @@ final class CoveredPagesTests: XCTestCase {
         host.state = .online
         try await stage.until("The sheet is still there though it was reached") { stage.over == nil }
     }
+
+    /// The pages over a pull request read it again, as its own does, once an
+    /// agent's turn has ended: it may have pushed.
+    func testThePagesOverAPullRequestReadItAgainAfterATurn() async throws {
+        let stage = try await Stage([
+            "pull-page": { _ in
+                #"{"version":1,"pull":{"number":7,"title":"Draw less","base":"main","state":"open","write":true,"files":1,"head":"abc","checks":[{"name":"build","state":"pending"}],"threads":[{"id":"t","path":"a.rs","line":10,"comments":[{"id":"c","author":"lee","body":"Why?"}]}]}}"#
+            },
+            "pull-more": { _ in
+                #"{"version":1,"files":[{"path":"a.rs"}],"commits":[{"oid":"abc","title":"Draw less"}]}"#
+            },
+            "pull-diff": { _ in #"{"version":1,"diff":""}"# },
+        ])
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        let book = host.projects.pull(of: stage.computer.terminal, on: host)
+        var reads: Int { stage.computer.asked("pull-page").count }
+        fleet.open(.pull, of: 1, on: host)
+        try await stage.until("The request is not read") { book.more != nil }
+        for page in [WorkPage.pull, .pullFiles, .pullCommits, .pullChecks, .pullThread("t")] {
+            if page != .pull { fleet.openPages.append(WorkRoute(page, 1, on: host)) }
+            // Until it covers the request altogether, and what that asked is told.
+            try await Task.sleep(for: .seconds(1))
+            await book.settled()
+            for status in ["working", "done"] {
+                let before = reads
+                host.facts[1]?.status = status
+                try await stage.until("\(page) does not read it again") { reads > before }
+                await book.settled()
+            }
+            if page != .pull { fleet.openPages.removeLast() }
+        }
+    }
 }

@@ -65,8 +65,7 @@ struct PullRequestPage: View {
         .onAppear {
             book.refresh()
         }
-        // The agent's turns push to it; a computer reached anew reads it again.
-        .onChange(of: ShipWatch(host: host, terminal: terminal.id)) { book.refresh() }
+        .followsPull(book, of: terminal, on: host)
     }
 
     private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host) }
@@ -504,6 +503,26 @@ struct PullIssue: ViewModifier {
         } message: {
             Text(verbatim: ChatWords.sentences(book.issue ?? ""))
         }
+    }
+}
+
+/// Reads a pull request again once an agent's turn has ended, which may have
+/// pushed to it, and once its computer is reached anew.
+private struct PullFollowing: ViewModifier {
+    let book: PullBook
+    let host: Computer
+    let terminal: Terminal
+
+    func body(content: Content) -> some View {
+        content.onChange(of: ShipWatch(host: host, terminal: terminal.id)) { book.refresh() }
+    }
+}
+
+extension View {
+    /// Said of each page that shows the state of a pull request, not of its
+    /// first alone: one that another page covers is told nothing.
+    func followsPull(_ book: PullBook, of terminal: Terminal, on host: Computer) -> some View {
+        modifier(PullFollowing(book: book, host: host, terminal: terminal))
     }
 }
 

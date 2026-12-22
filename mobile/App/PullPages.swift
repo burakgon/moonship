@@ -55,6 +55,7 @@ struct PullFilesPage: View {
             if book.more == nil { book.refresh() }
             book.needDiff()
         }
+        .followsPull(book, of: terminal, on: host)
     }
 
     private func row(_ file: PullMore.File, _ book: PullBook) -> some View {
@@ -365,6 +366,7 @@ struct PullCommitsPage: View {
             await book.settled()
         }
         .onAppear { if book.more == nil { book.refresh() } }
+        .followsPull(book, of: terminal, on: host)
     }
 }
 
@@ -398,6 +400,7 @@ struct PullChecksPage: View {
             await book.settled()
         }
         .onAppear { if book.page == nil { book.refresh() } }
+        .followsPull(book, of: terminal, on: host)
     }
 }
 
@@ -539,6 +542,7 @@ struct PullThreadPage: View {
         .modifier(PullIssue(book: book))
         .task(id: book.diff?.tip) { await look(thread, book) }
         .onAppear { if book.page == nil { book.refresh() } }
+        .followsPull(book, of: terminal, on: host)
         // Read by a person now: their agent may read it too.
         .onChange(of: thread?.comments, initial: true) { if let thread { book.shown(thread.comments) } }
     }
