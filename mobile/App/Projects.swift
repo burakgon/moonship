@@ -250,6 +250,12 @@ final class Projects {
         return catalog == nil ? homes[terminal.id] : nil
     }
 
+    /// Another Terminal, open now, of the workspace that a closed one was in.
+    func neighbour(of closed: TerminalID, on host: Computer) -> TerminalID? {
+        guard let key = homes[closed] else { return nil }
+        return rows.first { $0.workspace?.id.key == key }?.terminals.first { $0 != closed && host.terminals[$0] != nil }
+    }
+
     func receivedFolder(on host: Computer) {
         if catalog == nil && failure != nil { arrange(on: host) }
     }

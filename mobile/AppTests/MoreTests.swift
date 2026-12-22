@@ -71,6 +71,43 @@ import Testing
         #expect(place.pages.draft == nil && place.pull.pages.isEmpty)
     }
 
+    /// A pull request's pages stand on a Terminal of its workspace: closed,
+    /// another takes its place, and after the last one the list is in front.
+    @Test func aPullRequestStaysOpenAsLongAsItsWorkspaceHasATerminal() async throws {
+        let office = try await ScriptedComputer([:])
+        defer { office.stop() }
+        let (host, place) = (office.host, MorePlace())
+        func open(_ ids: [TerminalID]) async throws {
+            host.terminals = host.terminals.filter { ids.contains($0.key) }
+            for id in ids where host.terminals[id] == nil { host.terminals[id] = Terminal(id: id, host: host) }
+            host.layout.rows = ids.map { .terminal($0) }
+            let workspace: [String: Any] = [
+                "id": ScriptedComputer.id, "root": "/shop", "project": "shop", "name": "draw-less",
+                "folder": "/shop/draw-less", "branch": "topic", "terminals": ids.map { Int($0) }, "git": true,
+                "deletable": true,
+            ]
+            let whole: [String: Any] = ["version": 1, "workspaces": ids.isEmpty ? [] : [workspace], "agents": []]
+            let list = try ProjectCatalog(reading: JSONSerialization.data(withJSONObject: whole))
+            try await host.projects.update(on: host) { _ in list }
+        }
+        /// As its page does, which reads its workspace's pull request.
+        func shown(_ id: TerminalID) throws { _ = host.projects.pull(of: try #require(host.terminals[id]), on: host) }
+        try await open([1, 2])
+        try shown(1)
+        place.open(.pulls)
+        let first = WorkRoute(.pull, 1, on: host)
+        place.pull.pages = [first, WorkRoute(.pullFiles, 1, on: host)]
+        place.goOn(from: first, on: host)
+        #expect(place.pull.pages.map(\.terminal) == [1, 1], "It is open still")
+        try await open([2])
+        place.goOn(from: first, on: host)
+        #expect(place.pull.pages == [WorkRoute(.pull, 2, on: host), WorkRoute(.pullFiles, 2, on: host)])
+        try shown(2)
+        try await open([])
+        place.goOn(from: WorkRoute(.pull, 2, on: host), on: host)
+        #expect(place.pull.pages.isEmpty && place.chosen == .pulls && place.column == .detail)
+    }
+
     /// The first page after the last computer was removed is not about it.
     @Test func removingAComputerInAnotherWindowKeepsThePersonInMore() {
         let (fleet, hosts) = window("Studio", "Luna")

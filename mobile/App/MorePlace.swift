@@ -135,6 +135,17 @@ final class MorePlace {
         (pulls[computer], refused[computer], versions[computer]) = (nil, nil, nil)
     }
 
+    /// The Terminal that a pull request's pages stand on is closed: they go on
+    /// on another of its workspace. Where none is left the list is in front.
+    func goOn(from closed: WorkRoute, on host: Computer) {
+        guard pull.pages.first == closed, host.terminals[closed.terminal] == nil else { return }
+        if let next = host.projects.neighbour(of: closed.terminal, on: host) {
+            pull.pages = pull.pages.map { WorkRoute($0.page, next, on: host) }
+        } else {
+            pull.pages = []
+        }
+    }
+
     /// Reads what a computer's own notes say of its pull requests, never
     /// GitHub, and which Moonship it runs.
     func read(_ host: Computer) async {
@@ -219,6 +230,13 @@ struct MorePage: View {
         else { return false }
         return route.acts(on: host)
     }
+    /// The first page of a pull request, once the Terminal it stands on is closed.
+    private var closed: WorkRoute? {
+        guard let route = fleet.morePlace.pull.pages.first,
+            let host = fleet.computers.first(where: { $0.id == route.computer }), host.terminals[route.terminal] == nil
+        else { return nil }
+        return route
+    }
 
     var body: some View {
         @Bindable var place = fleet.morePlace
@@ -251,6 +269,11 @@ struct MorePage: View {
         .toolbarVisibility(alone && seen ? .hidden : .automatic, for: .tabBar)
         .onAppear { Task { seen = true } }
         .onDisappear { Task { seen = false } }
+        .onChange(of: closed) { _, route in
+            guard let route, let host = fleet.computers.first(where: { $0.id == route.computer }) else { return }
+            // Once the workspaces are arranged without it.
+            Task { fleet.morePlace.goOn(from: route, on: host) }
+        }
         // Read again while the place is seen: checks end by themselves.
         .task(id: Reading(seen: seen && phase == .active, hosts: hosts.map(\.id))) {
             guard seen && phase == .active else { return }
