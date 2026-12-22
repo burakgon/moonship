@@ -608,6 +608,9 @@ pub struct TasksPage {
     offered: Option<(usize, String)>,
     list_scroll: i32,
     detail_scroll: i32,
+    /// The task chosen is to be in sight in the list, until the wheel turns
+    /// it or a row is pressed.
+    seek: bool,
     pressed: Option<Spot>,
     /// The system's panel for files was asked for by the form.
     pub asked_files: bool,
@@ -646,7 +649,25 @@ struct Layout {
     notice: Option<(NoticeLaid, Tone, String)>,
     rows: Vec<(Spot, Rect)>,
     parts: Vec<(Part, Rect)>,
+    /// Where the list ends, and the row of the task chosen in it, in sight
+    /// or not.
+    end: i32,
+    chosen: Option<Rect>,
+    /// How far the list and what is beside it are scrolled in it.
+    scrolled: (i32, i32),
     scale: f64,
+}
+
+impl Layout {
+    /// How far the list, or what is beside it, scrolls: until its end shows.
+    fn most(&self, list: bool) -> i32 {
+        let (end, view, scrolled) = if list {
+            (self.end, self.list, self.scrolled.0)
+        } else {
+            (self.parts.iter().filter(|(_, r)| r.x >= self.pane.x).map(|(_, r)| r.y + r.height).max().unwrap_or(0), self.detail, self.scrolled.1)
+        };
+        (end + px(24., self.scale) - (view.y + view.height) + scrolled).max(0)
+    }
 }
 
 /// The page's head as it is now: its search where there is a list, and
@@ -904,6 +925,7 @@ impl TasksPage {
             offered: None,
             list_scroll: 0,
             detail_scroll: 0,
+            seek: false,
             pressed: None,
             asked_files: false,
             now: None,
@@ -1008,6 +1030,7 @@ impl TasksPage {
                                 && let Some((at, _)) = &self.chosen
                             {
                                 self.chosen = Some((*at, id));
+                                self.seek = true;
                             }
                             if verb == "run" {
                                 self.say("It starts in a moment.", Tone::Good);
@@ -1968,7 +1991,24 @@ impl TasksPage {
         Lit { hover: find(&self.hover), pressed: find(&self.pressed), keys: find(&self.focus) }
     }
 
+    /// The page as it is now, scrolled no further than what it shows by
+    /// now, with the task the keys went to in sight.
     fn lay_out(&self, room: Rect, scale: f64) -> Layout {
+        let detail = self.form.as_ref().map_or(self.detail_scroll, |form| form.scroll);
+        let l = self.lay_out_at(room, scale, (self.list_scroll, detail));
+        let mut list = l.scrolled.0;
+        if let Some(r) = l.chosen.filter(|_| self.seek) {
+            let (over, under) = (l.list.y + px(8., scale) - r.y, r.y + r.height + px(8., scale) - (l.list.y + l.list.height));
+            list += if over > 0 { -over } else { under.max(0) };
+        }
+        let scrolled = (list.clamp(0, l.most(true)), detail.min(l.most(false)));
+        if l.scrolled == scrolled {
+            return l;
+        }
+        self.lay_out_at(room, scale, scrolled)
+    }
+
+    fn lay_out_at(&self, room: Rect, scale: f64, scrolled: (i32, i32)) -> Layout {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
@@ -2009,8 +2049,9 @@ impl TasksPage {
         });
         let mut rows = Vec::new();
         let mut parts = Vec::new();
+        let mut y = list.y + p(8.) - scrolled.0;
+        let mut chosen = None;
         if !empty {
-            let mut y = list.y + p(8.) - self.list_scroll;
             let many = self.sections.len() > 1;
             for (at, section) in self.sections.iter().enumerate() {
                 if many {
@@ -2023,6 +2064,9 @@ impl TasksPage {
                         for task in section.tasks.iter().filter(|task| self.visible(section, task)) {
                             let id = task.str("id").unwrap_or_default().to_owned();
                             let r = Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) };
+                            if self.chosen.as_ref().is_some_and(|(s, i)| *s == at && *i == id) {
+                                chosen = Some(r);
+                            }
                             if r.y + r.height > list.y && r.y < list.y + list.height {
                                 rows.push((Spot::Row(at, id.clone()), r));
                                 parts.push((Part::Row { section: at, id }, r));
@@ -2057,7 +2101,7 @@ impl TasksPage {
                 }
             }
         }
-        let mut layout = Layout { sheet, top, head, tabs, list, pane, detail: pane, inner: None, notice, rows, parts, scale };
+        let mut layout = Layout { sheet, top, head, tabs, list, pane, detail: pane, inner: None, notice, rows, parts, end: y, chosen, scrolled, scale };
         match &self.form {
             Some(form) => self.lay_out_form(form, &mut layout),
             None if empty => self.lay_out_empty(&mut layout),
@@ -2103,7 +2147,7 @@ impl TasksPage {
         let p = |n: f64| px(n, scale);
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
-        let mut y = l.detail.y + p(16.) - self.detail_scroll;
+        let mut y = l.detail.y + p(16.) - l.scrolled.1;
         let Some((at, task)) = self.chosen_task() else {
             for warning in self.sections.iter().filter_map(|s| s.warning.as_ref()) {
                 for said in lines_of(warning, Style::Message, room, 4, scale) {
@@ -2213,7 +2257,7 @@ impl TasksPage {
         let head_end = top + p(page::HEAD + 6.);
         // The rest scrolls under it.
         l.detail = Rect { y: head_end, height: (l.detail.y + l.detail.height - head_end).max(0), ..l.detail };
-        let mut y = head_end + p(4.) - form.scroll;
+        let mut y = head_end + p(4.) - l.scrolled.1;
         let section = self.sections.get(form.section);
         // A field a row: its name at the left, as the drawing has it.
         let label_w = p(LABEL);
@@ -2602,20 +2646,12 @@ impl TasksPage {
             Event::Scroll(s) => {
                 let step = if s.precise { s.dy * scale } else { s.dy * 40. * scale };
                 // No further than the end of what is there shows.
-                let most = |within: Rect, list: bool| {
-                    let end = layout.parts.iter().filter(|(_, r)| (r.x < layout.list.x + layout.list.width) == list).map(|(_, r)| r.y + r.height).max().unwrap_or(0);
-                    let end = if list { end.max(layout.rows.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0)) } else { end };
-                    (end + px(24., scale) - (within.y + within.height)).max(0)
-                };
                 if layout.list.contains(s.x, s.y) {
-                    let most = most(layout.list, true) + self.list_scroll;
-                    self.list_scroll = (self.list_scroll - step as i32).clamp(0, most);
-                } else if let Some(form) = &mut self.form {
-                    let most = most(layout.detail, false) + form.scroll;
-                    form.scroll = (form.scroll - step as i32).clamp(0, most);
+                    self.list_scroll = (layout.scrolled.0 - step as i32).clamp(0, layout.most(true));
+                    self.seek = false;
                 } else {
-                    let most = most(layout.detail, false) + self.detail_scroll;
-                    self.detail_scroll = (self.detail_scroll - step as i32).clamp(0, most);
+                    let scroll = self.form.as_mut().map_or(&mut self.detail_scroll, |form| &mut form.scroll);
+                    *scroll = (layout.scrolled.1 - step as i32).clamp(0, layout.most(false));
                 }
                 Outcome::Stay
             }
@@ -2637,7 +2673,7 @@ impl TasksPage {
                         }
                     }
                     if !key.composing && matches!(key.code, 0x7e | 0x7d) && held == 0 {
-                        self.move_chosen(&waker, key.code == 0x7d);
+                        self.move_chosen(&waker, key.code == 0x7d, &layout);
                         return Outcome::Stay;
                     }
                     if !matches!(key.code, 0x30 | 0x35) {
@@ -2726,7 +2762,7 @@ impl TasksPage {
                     }
                     _ => {
                         if self.form.is_none() && held == 0 && matches!(key.code, 0x7e | 0x7d) {
-                            self.move_chosen(&waker, key.code == 0x7d);
+                            self.move_chosen(&waker, key.code == 0x7d, &layout);
                         } else if self.form.is_none() && held == 0 && matches!(key.code, 0x24 | 0x4c) {
                             return self.press(view, Spot::Edit, &layout);
                         }
@@ -2801,13 +2837,13 @@ impl TasksPage {
         let margin = px(16., layout.scale);
         let view = layout.detail;
         if r.y < view.y + margin {
-            form.scroll = (form.scroll - (view.y + margin - r.y)).max(0);
+            form.scroll = (layout.scrolled.1 - (view.y + margin - r.y)).max(0);
         } else if r.y + r.height > view.y + view.height - margin {
-            form.scroll += r.y + r.height - (view.y + view.height - margin);
+            form.scroll = layout.scrolled.1 + r.y + r.height - (view.y + view.height - margin);
         }
     }
 
-    fn move_chosen(&mut self, waker: &Waker, down: bool) {
+    fn move_chosen(&mut self, waker: &Waker, down: bool, layout: &Layout) {
         let mut all: Vec<(usize, String)> = Vec::new();
         for (at, section) in self.sections.iter().enumerate() {
             all.extend(section.tasks.iter().filter(|t| self.visible(section, t)).filter_map(|t| t.str("id").map(|id| (at, id.to_owned()))));
@@ -2824,6 +2860,7 @@ impl TasksPage {
         self.chosen = all.get(next).cloned();
         self.deleting = None;
         self.detail_scroll = 0;
+        (self.list_scroll, self.seek) = (layout.scrolled.0, true);
         self.ask_history(waker);
     }
 
@@ -2854,6 +2891,7 @@ impl TasksPage {
                 self.deleting = None;
                 self.chosen = Some((at, id));
                 self.detail_scroll = 0;
+                (self.list_scroll, self.seek) = (layout.scrolled.0, false);
                 self.ask_history(&waker);
             }
             Spot::Switch(at, id) => self.switch(&waker, at, id),

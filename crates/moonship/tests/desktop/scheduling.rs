@@ -320,6 +320,42 @@ fn what_a_tasks_menu_offers_is_never_done_to_the_task_that_took_its_place() {
     until(|| host.ok(&["tasks", "list"]).matches(r#""name":"Nightly review"#).count() == 2);
 }
 
+/// The task the arrow keys go to is always in sight in a list longer than
+/// the page, and as tasks are deleted elsewhere the ones left stand where
+/// one looks, not over it.
+#[test]
+fn the_tasks_shown_stay_in_sight_as_the_keys_go_down_and_as_the_list_gets_short() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let made: Vec<String> = (10..40).map(|n| task(&host, &format!("Job{n}"), "daily 09:00")).collect();
+    let mut app = window(&host);
+    app.click("button tasks");
+    let chosen = |app: &mut App| app.scene().lines().find(|line| line.starts_with("tasks row Job") && line.contains(" chosen ")).and_then(|line| line.split(' ').nth(2).map(str::to_owned));
+    until(|| chosen(&mut app).is_some());
+    let first = chosen(&mut app).unwrap();
+    let mut went = vec![first];
+    for _ in 1..made.len() {
+        send_key(&mut app, 0x7d, 0);
+        until(|| chosen(&mut app).is_some_and(|now| now != *went.last().unwrap()));
+        went.push(chosen(&mut app).unwrap());
+    }
+    went.pop();
+    while let Some(before) = went.pop() {
+        send_key(&mut app, 0x7e, 0);
+        until(|| chosen(&mut app).as_ref() == Some(&before));
+    }
+    // The wheel turns it, whatever the keys were on.
+    let row = app.scene().lines().find(|line| line.starts_with("tasks row Job")).unwrap().to_owned();
+    let r: Vec<i32> = row.split(' ').skip(3).take(2).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("wheel {} {} -5000", r[0] + 20, r[1] + 20));
+    until(|| chosen(&mut app).is_none() && app.scene().contains("\ntasks row Job"));
+    for id in &made[2..] {
+        host.ok(&["tasks", "remove", id]);
+    }
+    until(|| app.scene().contains("\ntasks row Job10 ") && app.scene().contains("\ntasks row Job11 "));
+}
+
 /// A right press on a task's row opens it, and offers where the pointer is
 /// all that can be done with that one.
 #[test]
