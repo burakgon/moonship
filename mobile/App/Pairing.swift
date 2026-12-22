@@ -175,10 +175,15 @@ struct SignIn: View {
             .accessibilityIdentifier("sign-in-account")
             switch stand {
             case .silent:
-                words(
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("It has not answered yet; Moonship keeps trying.").foregroundStyle(Ink.waitingText)
                     Text(
-                        "It has not answered yet; Moonship keeps trying. Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing."
-                    ), ink: Ink.waitingText, id: "sign-in-silent")
+                        "Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing."
+                    )
+                    .foregroundStyle(Ink.secondary)
+                }
+                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine).accessibilityIdentifier("sign-in-silent")
             case .stopped(let why):
                 words(Text(verbatim: why), ink: Ink.failedText, id: "sign-in-stopped")
                 if why == BridgeFailure.incompatible.localizedDescription {
