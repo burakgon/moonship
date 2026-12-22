@@ -81,8 +81,8 @@ first, with a search over it: a tap goes on with one, as a chat where its
 agent can be one, and a long press opens it in a terminal.
 
 **…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
-Screens and Full screen, or a chat's Actions and About, then Rename tab… and
-Close tab. Closing asks only when a program would be lost.
+Screens and Full Screen, or a chat's Actions and About, then Rename Tab… and
+Close Tab. Closing asks only when a program would be lost.
 
 ## Chat
 
@@ -190,7 +190,7 @@ Changes, ⇧⌘C copy mode.
 **Pull Requests** are those open in your workspaces. **Projects** opens a
 folder as one; a swipe renames it or takes it off the list, and its files
 stay. **Usage** shows what each plan has left: every limit with a bar, a
-mark where an even pace would stand, and when it starts anew.
+mark where an even pace would stand, and when it renews.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
 imported Ghostty or iTerm theme), the key bar, agent alerts, lock, and
@@ -229,6 +229,6 @@ The unit tests hold the list, names and settings to the desktop's rules
 and to settings saved by earlier versions. The flows open a workspace, go
 back with the edge swipe, start a workspace, commit from Changes and
 visit Inbox, Tasks, Issues and a wide screen. `MS_TEST_BIN` picks the
-Moonship serving the test computer; Changes and New workspace need one
+Moonship serving the test computer; Changes and New Workspace need one
 that knows `projects ship`. `verify.sh` checks a signed build, its
 Turkish strings and its licenses.
