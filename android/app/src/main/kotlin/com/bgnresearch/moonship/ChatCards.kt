@@ -1,263 +1,424 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.layout.positionInWindow
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
-import com.bgnresearch.moonship.kit.BodyAndFoot
-import com.bgnresearch.moonship.kit.Voice
-import com.bgnresearch.moonship.kit.scrolls
+import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.AskPlane
+import com.bgnresearch.moonship.kit.MainAnswer
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.PlainAnswer
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.fades
+import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tells
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal fun ChatItem.objects(name: String): List<JSONObject> =
     json.optJSONArray(name)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
-/** A card that appears while someone types takes no press for 1.5 seconds (CONTRACT §4, rule 6), and none while an answer to it is
- * on its way. */
+/** What a keyboard's Return does for the card over an empty field: with Ctrl or ⌘ it allows, alone it answers a question. The card in
+ * sight says so while it is there. */
+internal class CardKeys {
+    var enter: (() -> Unit)? = null
+    var command: (() -> Unit)? = null
+}
+
+/** A card that comes while words stand in the field takes no press for a moment and a half: whoever writes did not mean it. And none while
+ * an answer to it is on its way. */
 @Composable
-private fun settled(room: ChatRoom, card: ChatItem, same: String = card.id): Boolean {
-    var ready by remember(same) { mutableStateOf(room.draft.isBlank()) }
-    LaunchedEffect(same) {
+internal fun settled(room: ChatRoom, card: ChatItem): Boolean {
+    val asks = room.asks
+    var ready by remember { mutableStateOf(room.draft.isBlank() || asks.stood >= WRITING) }
+    LaunchedEffect(Unit) {
         if (!ready) {
-            delay(1_500)
+            delay((WRITING - asks.stood).coerceAtLeast(1))
             ready = true
         }
     }
-    return ready && card.id !in room.answering
+    return ready && card.id !in asks.answering
 }
 
+private const val WRITING = 1_500L
+
+/** How high what is asked may stand before it scrolls: [lines] at the size the person reads in, and never more than a third of the window, for
+ * its answers stand under it. */
 @Composable
-private fun CardFrame(tag: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
-        .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
-        .padding(start = 17.dp, end = 17.dp, top = 17.dp, bottom = 15.dp).testTag(tag), content = content)
+internal fun most(lines: Dp): Dp {
+    val density = LocalDensity.current
+    val window = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    return minOf(lines * density.fontScale, maxOf(96.dp, window / 3))
 }
 
-/** What a card asks, at its head. TalkBack says it once as the card comes, and again for each next question in it; [asked] is what
- * tells one card from another that asks in the same words. */
+/** Who asks. */
 @Composable
-private fun CardTitle(text: String, asked: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        // Beside the first line, however many there are.
-        Box(Modifier.heightIn(min = with(LocalDensity.current) { 22.sp.toDp() }), contentAlignment = Alignment.Center) { AskSign(size = 20.dp) }
-        Text(text, Modifier.semantics { heading() }.tells(text, voice = remember(asked) { Voice() }), color = ink.text, fontSize = 17.sp, lineHeight = 22.sp,
-            fontWeight = FontWeight.SemiBold)
-    }
-}
+internal fun asker(room: ChatRoom): String = room.hello?.name?.ifEmpty { null } ?: t(R.string.card_agent)
 
+/** What a card is called over what it is about. A [title] that is longer than the plane's head holds is read whole at the beginning of what
+ * scrolls under it, and the head says who asks. */
 @Composable
-private fun CardButton(text: String, main: Boolean, enabled: Boolean, modifier: Modifier = Modifier,
-    /** There is nothing to send yet. */
-    idle: Boolean = false, onClick: () -> Unit) {
-    // An agent's own answer can be long: its button grows, and shows all of it.
-    Box(modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(15.dp))
-        .background(if (main) ink.text.copy(alpha = if (idle) .35f else 1f) else ink.text.copy(alpha = .10f))
-        .clickable(enabled = enabled && !idle, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 11.dp), color = (if (main) ink.base else ink.text).copy(alpha = if (enabled || idle) 1f else .45f),
-            fontSize = 16.sp, lineHeight = 21.sp, fontWeight = if (main) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center)
-    }
-}
+internal fun headOf(agent: String, title: String, folded: Boolean): String =
+    if (folded || title.length <= LONG_TITLE) title else t(R.string.card_asks, agent)
 
-/** A card's two answers side by side, equally high whatever each of them says. */
-@Composable
-private fun CardPair(content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.padding(top = 10.dp).fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
-}
+private const val LONG_TITLE = 110
 
-/** An approval stands above the composer: what is asked, the command or file
- * itself, the agent's own answers. What is written under it in the composer
- * goes along as "don't, do this instead". */
+/** What an agent asks to be allowed, over the field: what it is about, whole, and the agent's own answers. What is written under it in the
+ * field goes along with its no as what to do instead.
+ *
+ * Nothing of what is asked is hidden: it wraps, never ends in an ellipsis, and shows its control and bidirectional characters as what they
+ * are. Allow counts once the end of it has been in view; until then a press brings that in. */
 @Composable
-internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, space: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
+    val asks = room.asks
     val card = ask.item
+    val json = card.json
     val ready = settled(room, card)
-    val main = ask.main
-    val no = ask.no
-    // Nothing of what is asked is hidden: it wraps, never ends in an ellipsis, and shows its control and bidirectional
-    // characters as what they are. Allowing waits until its end has been in view; a press first scrolls there.
-    // Two ends: the command's, inside its own box, and the card's, under the reason.
-    var codeSeen by remember(card.id) { mutableStateOf(!card.json.has("code")) }
-    var cardSeen by remember(card.id) { mutableStateOf(false) }
-    val codeEnd = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    val end = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val asked = remember(json) { Asked.of(json) }
+    LaunchedEffect(asks.cut) { if (asks.cut && !asks.missed) asks.fetch() }
+    val list = rememberLazyListState()
+    val end = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    DisposableEffect(card.id) {
-        room.showAskEnd = { scope.launch { codeEnd.bringIntoView() } }
-        onDispose { room.showAskEnd = null; room.hiddenLines = 0 }
+    suspend fun toItsEnd() {
+        list.animateScrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+        end.bringIntoView()
+        asks.saw(card)
     }
-    // Past 64 KB the card comes cut: fetched whole before Allow counts. Past 4 MB even that is cut, and says so.
-    val cut = card.json.optBoolean("cut") && room.fetched[card.id] != true
-    LaunchedEffect(card.id, cut) { if (cut) room.whole(card.id) }
-    fun allow(id: String) = when {
-        !room.takesPress -> Unit
-        cut -> room.whole(card.id)
-        !codeSeen -> { scope.launch { codeEnd.bringIntoView() }; Unit }
-        !cardSeen -> { scope.launch { end.bringIntoView() }; Unit }
-        else -> room.answer(card, id, null)
+    val agent = asker(room)
+    val title = visible(when {
+        asked.folder != null -> t(R.string.card_trust, agent, asked.folder)
+        asked.file != null -> t(R.string.card_edit, asked.file)
+        else -> said(card.title).ifEmpty { t(R.string.chat_allow_title) }
+    }, breaks = false)
+    val head = headOf(agent, title, folded)
+    val body = head != title && !folded || asked.any
+    fun allow(id: String) {
+        if (!ready || !asks.takesPress) return
+        when (asks.press(body)) {
+            AllowPress.Fetch -> asks.fetch()
+            AllowPress.Show -> scope.launch { toItsEnd() }
+            AllowPress.Send -> asks.answer(card, id)
+        }
     }
     // A no is one at once. Only words written for this card go with it: others stay in the field.
-    fun refuse(id: String) { if (room.takesPress) room.answer(card, id, room.instead) }
-    val foot = @Composable {
-        Column(Modifier.fillMaxWidth()) {
-            Refused(room, card)
-            if (no != null || main != null) CardPair {
-                if (no != null) CardButton(said(no.optString("name")), false, ready, Modifier.weight(1f).fillMaxHeight().testTag("deny-${card.id}")) {
-                    refuse(no.optString("id"))
+    fun refuse(id: String) { if (ready && asks.takesPress) asks.answer(card, id, room.instead) }
+    val main = ask.main
+    val no = ask.no
+    Keyed(keys, enter = null, command = main?.takeIf { !folded }?.let { { allow(it.optString("id")) } })
+    val plan = asked.plan
+    val steps = if (plan) room.stepsPlanned(json) else 0
+    val alone = main == null && no == null && ask.others.isEmpty()
+    // The rest of it is on its way.
+    val coming = asks.cut && !asks.missed
+    AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "allow-${card.id}",
+        trailing = when {
+            steps > 0 -> pluralStringResource(R.plurals.card_steps, steps, steps)
+            asked.change -> "+${asked.added} −${asked.removed}"
+            else -> null
+        }, folded = folded, unfold = unfold, spoken = if (head == title && asked.folder == null) t(R.string.card_asks_what, agent, title) else null, scrolls = false, answers = {
+            Refused(asks.notTaken[card.id], card.id)
+            if (asks.missed) CardNote(t(R.string.card_not_fetched), Modifier.testTag("allow-missed-${card.id}"))
+            else if (json.optBoolean("cut") && !asks.cut) CardNote(t(R.string.chat_cut_whole))
+            when {
+                // One press each way, one above the other: the blue one first, and to keep planning last.
+                plan -> {
+                    if (main != null) MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
+                    for (choice in ask.others) PlainAnswer(name(choice), tag = "standing-${choice.optString("id")}", enabled = ready) {
+                        if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
+                    }
+                    if (no != null) PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
                 }
-                if (main != null) CardButton(said(main.optString("name")), true, ready, Modifier.weight(1f).fillMaxHeight().testTag("allow-main-${card.id}")) {
-                    allow(main.optString("id"))
-                }
+                main != null && no != null -> AnswerPair(name(no), name(main), { refuse(no.optString("id")) }, { allow(main.optString("id")) },
+                    plainEnabled = ready, mainEnabled = ready, busy = coming, plainTag = "deny-${card.id}", mainTag = "allow-main-${card.id}")
+                main != null -> MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
+                no != null -> PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
             }
-            for (choice in ask.others) Row(Modifier.padding(top = 10.dp)) {
-                CardButton(visible(said(choice.optString("name")), breaks = false), false, ready, Modifier.weight(1f).testTag("standing-${choice.optString("id")}")) {
-                    if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
-                }
+            if (!plan) for (choice in ask.others) StandingAnswer(name(choice), "standing-${choice.optString("id")}", ready) {
+                if (choice.optBoolean("no")) refuse(choice.optString("id")) else allow(choice.optString("id"))
             }
-            // Some of what is asked in the agent's own Terminal is only answered there.
-            val there = main == null && no == null && ask.others.isEmpty()
-            if (there || room.notTaken[card.id] != null) ToTerminal(room, card, main = there)
+            // Some of what is asked in the agent's own Terminal is only answered there; and once an answer did not go, it can be.
+            if (alone || asks.notTaken[card.id] != null) ToTerminal(room, card, main = alone)
+        }, content = if (!body) null else ({
+            AskedBody(asked, title.takeIf { head != it }, list, end, card.id, { scope.launch { toItsEnd() } }) { asks.saw(card) }
+        }))
+}
+
+/** What Return does here for as long as this stands. */
+@Composable
+internal fun Keyed(keys: CardKeys, enter: (() -> Unit)?, command: (() -> Unit)?) {
+    val now by rememberUpdatedState(enter)
+    val held by rememberUpdatedState(command)
+    DisposableEffect(keys) {
+        val alone = { now?.invoke(); Unit }
+        val both = { held?.invoke(); Unit }
+        keys.enter = alone
+        keys.command = both
+        onDispose {
+            if (keys.enter === alone) keys.enter = null
+            if (keys.command === both) keys.command = null
         }
     }
-    CardFrame("allow-${card.id}", modifier) {
-        BodyAndFoot(Modifier.weight(1f, fill = false).fillMaxWidth(), own = true, beside = true, foot = foot) {
-            Box {
-                Column(Modifier.fillMaxWidth().scrolls()) {
-                    CardTitle(visible(said(card.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) }, card.id)
-                    card.json.optString("what").takeIf { it.isNotEmpty() }?.let {
-                        Text(visible(said(it), breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
-                    }
-                    // The box keeps to part of the room over the composer, so that what it says of its hidden lines stays near it.
-                    // An edit's change as a diff (a new file all its lines), else the command or a tool's input as it is given.
-                    val diff = card.json.optString("diff")
-                    val code = card.json.optString("code")
-                    if (diff.isNotEmpty() || code.isNotEmpty()) {
-                        val added = ink.good
-                        val removed = ink.danger
-                        val quiet = ink.quiet
-                        // A diff's lines are a file's lines: its breaks are plain; a command's show as ␊.
-                        val text = remember(diff, code, added) { if (diff.isNotEmpty()) diffText(visible(diff, breaks = false), added, removed, quiet)
-                            else androidx.compose.ui.text.AnnotatedString(given(card.json, code)) }
-                        AskedCode(room, card, text, codeEnd, (space * .45f).coerceIn(64.dp, 260.dp)) { codeSeen = true }
-                    }
-                    if (card.json.optBoolean("cut") && room.fetched[card.id] == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 8.dp),
-                        color = ink.muted, fontSize = 13.5.sp)
-                    card.json.optString("why").takeIf { it.isNotEmpty() }?.let {
-                        Text(visible(saidLines(it), breaks = false), Modifier.padding(top = 10.dp), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp)
-                    }
-                    card.json.optString("partial").takeIf { it.isNotEmpty() }?.let {
-                        Text(said(it), Modifier.padding(top = 8.dp), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
-                    }
-                    // The end of what is asked: once it has been on the screen, Allow counts.
-                    Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
-                        if (!cardSeen && it.boundsInWindow().height > 0f) cardSeen = true
-                    })
-                }
-                // Over the end of what scrolls, taking no room of its own: what of the asked command is out of sight.
-                if (room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
-            }
-        }
+}
+
+/** An answer's name in the phone's language; an agent's own as it words it. */
+@Composable
+private fun name(choice: JSONObject): String = visible(said(choice.optString("name")), breaks = false)
+
+/** An answer that holds from now on ("Always allow cargo bench"): words under the two that count once. */
+@Composable
+private fun StandingAnswer(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner))
+        .clickable(enabled, role = Role.Button, onClick = press).testTag(tag).padding(horizontal = Measure.gap, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        NameText(words, color = if (enabled) ink.muted else ink.quiet, style = Type.second, align = TextAlign.Center)
     }
 }
 
 /** Why an answer did not go, over the buttons it was given with. */
 @Composable
-private fun Refused(room: ChatRoom, card: ChatItem) {
-    room.notTaken[card.id]?.let {
-        Text(if (it == QuestionKeeper.LINGERS) t(R.string.chat_question_lingers) else said(it), Modifier.padding(top = 10.dp).testTag("refused-${card.id}"), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
-    }
+internal fun Refused(why: String?, card: String) {
+    if (why == null) return
+    CardNote(if (why == QuestionKeeper.LINGERS) t(R.string.chat_question_lingers) else said(why), Modifier.testTag("refused-$card"))
 }
+
+@Composable
+private fun CardNote(words: String, modifier: Modifier = Modifier) =
+    NameText(words, modifier.fillMaxWidth().tells(words), color = ink.warning, style = Type.second)
 
 /** The way to where a card can be answered, if its agent asks in a Terminal of its own. */
 @Composable
-private fun ToTerminal(room: ChatRoom, card: ChatItem, main: Boolean) {
-    val action = card.json.optJSONObject("action")?.takeIf { it.optString("id") == ChatRoom.TERMINAL } ?: return
-    Row(Modifier.padding(top = 10.dp)) {
-        CardButton(said(action.optString("name")), main, true, Modifier.weight(1f).testTag("ask-terminal-${card.id}")) { room.showTerminal() }
+internal fun ToTerminal(room: ChatRoom, card: ChatItem, main: Boolean) {
+    if (card.json.optJSONObject("action")?.optString("id") != ChatRoom.TERMINAL) return
+    if (main) MainAnswer(t(R.string.chat_show_terminal), tag = "ask-terminal-${card.id}", onClick = room::showTerminal)
+    else PlainAnswer(t(R.string.chat_show_terminal), tag = "ask-terminal-${card.id}", onClick = room::showTerminal)
+}
+
+/** What a line of a change is. */
+internal enum class Tone {
+    Same, Added, Removed,
+    /** Where the lines after it are: a file's name, a place in it. */
+    Place
+}
+
+/** A line of what is asked. One that is very long comes in pieces, the later ones [more] of it. */
+internal class AskedLine(val text: String, val tone: Tone = Tone.Same, val more: Boolean = false)
+
+/** The lines of a change, and the [file] it is made to where that is only one, which is there afterwards too. */
+internal class AskedChange(val lines: List<AskedLine>, val file: String?)
+
+/** What an approval is about, as it is drawn: read once from the card. */
+internal class Asked(
+    /** The one file a change is made to: the title names it. */
+    val file: String?,
+    /** The last part of the folder an agent asks to be trusted in. */
+    val folder: String?,
+    val what: String?, val lines: List<AskedLine>, val change: Boolean, val why: String?, val partial: String?,
+    /** It asks whether to start on a plan: its no keeps planning, as every agent calls it. */
+    val plan: Boolean) {
+    val added = lines.count { it.tone == Tone.Added && !it.more }
+    val removed = lines.count { it.tone == Tone.Removed && !it.more }
+    /** There is more to read than its title. */
+    val any get() = what != null || lines.isNotEmpty() || why != null || partial != null
+
+    companion object {
+        fun of(json: JSONObject): Asked {
+            fun words(name: String) = (json.opt(name) as? String)?.ifEmpty { null }
+            val change = words("diff")?.let { changeOf(visible(it, breaks = false)) }
+            val what = words("what")
+            val choices = json.optJSONArray("choices")
+            return Asked(change?.file, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
+                what?.takeUnless { change?.file != null && change.file in it },
+                inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
+                (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
+        }
     }
 }
 
-/** The command or arguments asked about, whole: in a box that scrolls in itself past 12 lines, saying how many lines are
- * out of sight below. */
-@Composable
-private fun AskedCode(
-    room: ChatRoom, card: ChatItem, text: androidx.compose.ui.text.AnnotatedString,
-    end: androidx.compose.foundation.relocation.BringIntoViewRequester, most: androidx.compose.ui.unit.Dp, seen: () -> Unit,
-) {
-    var laid by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    Box(Modifier.padding(top = 12.dp).onGloballyPositioned { box ->
-        // Whether the card cuts the box itself: then the line goes over the end of what scrolls in it.
-        room.codeBoxCut = box.boundsInWindow().bottom < box.positionInWindow().y + box.size.height - 1f
-    }) {
-    Column(Modifier.fillMaxWidth().heightIn(max = most).clip(RoundedCornerShape(13.dp))
-        .background(ink.text.copy(alpha = .06f)).verticalScroll(rememberScrollState()).padding(horizontal = 13.dp, vertical = 11.dp)) {
-        Text(text, Modifier.fillMaxWidth().testTag("allow-code-${card.id}").onGloballyPositioned { at ->
-            // Lines of the command, not of the screen, that start below what is on the screen: through the box's own
-            // scroll and the room's over the composer alike.
-            val layout = laid ?: return@onGloballyPositioned
-            val seenPart = at.boundsInWindow()
-            val shown = if (seenPart.height <= 0f) 0
-                else layout.getLineEnd(layout.getLineForVerticalPosition((seenPart.bottom - at.positionInWindow().y - 1f).coerceAtLeast(0f)))
-            room.hiddenLines = text.indices.count { text[it] == '\n' && it + 1 >= shown && it + 1 < text.length } +
-                (if (shown == 0) 1 else 0)
-        }, color = ink.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp, onTextLayout = { laid = it })
-        Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned {
-            if (it.boundsInWindow().height > 0f) seen()
-        })
+/** The lines of a command or of a tool's input. What ends with a break has no line after it. */
+private fun codeLines(code: String) = code.removeSuffix("\n").split('\n').map { AskedLine(it) }
+
+/** The change that [diff] tells, its lines without the signs they begin with. The name of a file stands over its lines, but where there is only
+ * one. A hunk says how many lines it has, and all of them are lines of the file: what is added there as "++i" and taken out as "-- so" look like
+ * the head of a file. */
+internal fun changeOf(diff: String): AskedChange {
+    val all = diff.removeSuffix("\n").split('\n')
+    val lines = ArrayList<AskedLine>()
+    val files = HashSet<String>()
+    val heads = HashSet<Int>()
+    var gone = false
+    var old = 0
+    var new = 0
+    var at = 0
+    while (at < all.size) {
+        val line = all[at++]
+        val outside = old <= 0 && new <= 0
+        val next = all.getOrNull(at)
+        if (outside && line.startsWith("--- ") && next?.startsWith("+++ ") == true) {
+            at++
+            val ends = next == "+++ /dev/null"
+            val name = if (ends) line.drop(4).removePrefix("a/") else next.drop(4).removePrefix("b/")
+            if (ends) gone = true
+            files += name
+            heads += lines.size
+            lines += AskedLine(name, Tone.Place)
+            continue
+        }
+        val hunk = if (outside) HUNK.find(line) else null
+        when {
+            hunk != null -> {
+                old = hunk.groupValues[1].toIntOrNull() ?: 1
+                new = hunk.groupValues[2].toIntOrNull() ?: 1
+                lines += AskedLine(line, Tone.Place)
+            }
+            line.startsWith("+") -> { new--; lines += AskedLine(line.drop(1), Tone.Added) }
+            line.startsWith("-") -> { old--; lines += AskedLine(line.drop(1), Tone.Removed) }
+            line.startsWith("\\") || outside && line.startsWith("@@") -> lines += AskedLine(line, Tone.Place)
+            else -> { old--; new--; lines += AskedLine(line.removePrefix(" ")) }
+        }
     }
-    if (!room.codeBoxCut) HiddenLines(room, card, Modifier.align(Alignment.BottomCenter))
+    val file = files.singleOrNull()?.takeUnless { gone } ?: return AskedChange(lines, null)
+    return AskedChange(lines.filterIndexed { index, _ -> index !in heads }, file)
+}
+
+private val HUNK = Regex("^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@")
+
+/** No line is laid out at more than so many letters at once: a tool's input may be one line of megabytes. */
+private const val LONG_LINE = 2_000
+
+private fun inPieces(lines: List<AskedLine>): List<AskedLine> = if (lines.none { it.text.length > LONG_LINE }) lines else lines.flatMap { line ->
+    val pieces = ArrayList<AskedLine>()
+    var from = 0
+    do {
+        var to = minOf(from + LONG_LINE, line.text.length)
+        if (to < line.text.length && line.text[to - 1].isHighSurrogate()) to--
+        pieces += AskedLine(line.text.substring(from, to), line.tone, more = from > 0)
+        from = to
+    } while (from < line.text.length)
+    pieces
+}
+
+/** The steps of the plan an approval asks about, as they are numbered in its words. */
+private fun ChatRoom.stepsPlanned(ask: JSONObject): Int {
+    val planned = ask.optString("step").ifEmpty { null }?.let { step -> items.firstOrNull { it.id == "planned-$step" } }
+        ?: items.lastOrNull { it.id.startsWith("planned-") }
+    return planned?.text.orEmpty().lineSequence().count { NUMBERED.containsMatchIn(it) }
+}
+
+private val NUMBERED = Regex("^ *\\d+[.)]")
+
+/** What is asked, whole, as high as it is up to some seven lines: then it scrolls, and says how many lines are out of sight below. A press on
+ * that goes [on] to its end. [seen] once that was in view. */
+@Composable
+private fun AskedBody(asked: Asked, title: String?, list: LazyListState, end: BringIntoViewRequester, card: String, on: () -> Unit, seen: () -> Unit) {
+    val before = (if (title != null) 1 else 0) + (if (asked.what != null) 1 else 0)
+    // How many lines begin from each one on.
+    val from = remember(asked) { IntArray(asked.lines.size + 1).also { all -> for (at in asked.lines.indices.reversed()) all[at] = all[at + 1] + if (asked.lines[at].more) 0 else 1 } }
+    val below by remember(asked, before, list) { derivedStateOf {
+        list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { from[(it.index + 1 - before).coerceIn(0, asked.lines.size)] } ?: 0
+    } }
+    // Another text may come in the place of this one, the whole of what was cut: its end is seen once it is laid out.
+    var ends by remember { mutableStateOf(false) }
+    val sees by rememberUpdatedState(seen)
+    LaunchedEffect(asked) {
+        repeat(2) { withFrameNanos {} }
+        snapshotFlow { ends }.first { it }
+        sees()
+    }
+    Box(Modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = most(160.dp)).fades(16.dp, vertical = true, { if (list.canScrollBackward) 0f else 1f },
+            { if (list.canScrollForward) 0f else 1f }).testTag("allow-code-$card"), list) {
+            if (title != null) item("title") { NameText(title, Modifier.padding(bottom = Measure.gap)) }
+            if (asked.what != null) item("what") {
+                NameText(visible(asked.what, breaks = false), Modifier.padding(bottom = if (asked.lines.isEmpty()) 0.dp else 6.dp), color = ink.muted, style = Type.code)
+            }
+            items(asked.lines.size) { at -> CodeLine(asked.lines[at], asked.change, first = at == 0, last = at == asked.lines.lastIndex) }
+            if (asked.why != null) item("why") {
+                NameText(visible(saidLines(asked.why), breaks = false), Modifier.padding(top = if (before + asked.lines.size > 0) Measure.gap else 0.dp), color = ink.muted, style = Type.second)
+            }
+            if (asked.partial != null) item("partial") { NameText(said(asked.partial), Modifier.padding(top = Measure.gap), color = ink.warning, style = Type.second) }
+            item("end") {
+                DisposableEffect(Unit) { onDispose { ends = false } }
+                Box(Modifier.fillMaxWidth().height(1.dp).bringIntoViewRequester(end).onGloballyPositioned { ends = it.boundsInWindow().height > 0f })
+            }
+        }
+        if (below > 0) Row(Modifier.align(Alignment.BottomCenter).minimumInteractiveComponentSize().clip(RoundedCornerShape(16.dp)).background(Plane.raised)
+            .border(1.dp, Plane.line, RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = on).testTag("allow-more-$card").padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(pluralStringResource(R.plurals.chat_more_lines, below, below), color = ink.text, style = Type.second)
+            Glyph(G.ChevronDown, tint = ink.muted, size = 14.dp.grown())
+        }
     }
 }
 
-/** How many lines of the asked command are out of sight, where that is always in sight. */
+/** A line of a command as it is given; one of a change with its sign in a column of its own, on the colour of what it adds or takes away. */
 @Composable
-private fun HiddenLines(room: ChatRoom, card: ChatItem, modifier: Modifier) {
-    val below = room.hiddenLines
-    if (below <= 0) return
-    Row(modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp))
-        .clickable(role = Role.Button) { room.showAskEnd?.invoke() }.padding(horizontal = 13.dp, vertical = 7.dp)
-        .testTag("allow-more-${card.id}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(pluralStringResource(R.plurals.chat_more_lines, below, below), color = ink.text, fontSize = 13.5.sp)
-        Glyph(G.ChevronDown, tint = ink.muted, size = 14.dp)
+private fun CodeLine(line: AskedLine, change: Boolean, first: Boolean, last: Boolean) {
+    val tint = when (line.tone) { Tone.Added -> ink.good; Tone.Removed -> ink.danger; else -> null }
+    val top = if (first) 10.dp else 0.dp
+    val low = if (last) 10.dp else 0.dp
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, low, low)).background(Plane.field).background(tint?.copy(alpha = .11f) ?: Color.Transparent)
+        .padding(start = if (change) 8.dp else 10.dp, end = 10.dp, top = if (first) 6.dp else 2.dp, bottom = if (last) 6.dp else 2.dp)
+        .semantics(mergeDescendants = true) {}) {
+        if (change) Text(if (line.more) "" else when (line.tone) { Tone.Added -> "+"; Tone.Removed -> "−"; else -> "" }, Modifier.width(14.dp.grown()), color = tint ?: ink.muted,
+            style = Type.code, maxLines = 1, softWrap = false)
+        Text(line.text.ifEmpty { " " }, Modifier.weight(1f), color = if (line.tone == Tone.Place) ink.muted else ink.text, style = Type.code)
     }
 }
 
 /** A diff with its added lines green, removed red and its hunks quiet. */
-internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = androidx.compose.ui.text.buildAnnotatedString {
+internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) = buildAnnotatedString {
     for ((index, line) in diff.split('\n').withIndex()) {
         if (index > 0) append('\n')
         val color = when {
@@ -266,13 +427,13 @@ internal fun diffText(diff: String, added: Color, removed: Color, quiet: Color) 
             line.startsWith("-") -> removed
             else -> null
         }
-        if (color == null) append(line) else { pushStyle(androidx.compose.ui.text.SpanStyle(color = color)); append(line); pop() }
+        if (color == null) append(line) else { pushStyle(SpanStyle(color = color)); append(line); pop() }
     }
 }
 
 /** What an approval is for, as it is: its own line breaks as ␊. Those of a tool's input as JSON are its layout, and
  * those of one read from the agent's screen (`"drawn":true`) are the screen's: neither is part of what is given. */
-internal fun given(card: org.json.JSONObject, code: String): String =
+internal fun given(card: JSONObject, code: String): String =
     visible(code, breaks = !card.optBoolean("drawn") && !code.trimStart().let { it.startsWith("{") || it.startsWith("[") })
 
 /** What a program will be given, as it is: line breaks as ␊ (and a break), other control characters as their pictures,
@@ -286,139 +447,6 @@ internal fun visible(text: String, breaks: Boolean): String = buildString {
         c.code in 0x80..0x9f || c in "\u061c\u200b\u200c\u200d\u200e\u200f\u2060\ufeff" || c.code in 0x202a..0x202e || c.code in 0x2066..0x2069 ->
             append("‹U+%04X›".format(c.code))
         else -> append(c)
-    }
-}
-
-/** What a question card asks now: of several, the one it stands at. */
-internal fun ChatRoom.questionTitle(card: ChatItem): String {
-    val questions = card.objects("questions")
-    return questions.getOrNull(questionDraft(card.id).at.coerceIn(0, maxOf(questions.lastIndex, 0)))?.optString("title").orEmpty().ifEmpty { card.title }
-}
-
-/** A question takes the composer's place: one question at a time, "1 of 2";
- * choices, "Something else…", Skip and Answer. */
-@Composable
-internal fun QuestionCard(room: ChatRoom, card: ChatItem, modifier: Modifier) {
-    // 0.31: the same question, shown again under a new id or after a moment, takes keys at once and keeps all that was chosen
-    // and written: it is kept with the conversation (ChatRoom.answers), by what it asks, not here by its id.
-    val print = remember(card.json) { questionPrint(card.json) } ?: card.id
-    val ready = settled(room, card, print)
-    val questions = card.objects("questions")
-    if (questions.isEmpty()) return
-    val draft = room.questionDraft(card.id)
-    fun change(next: QuestionDraft) = room.questionChanged(card.id, next)
-    val at = draft.at.coerceIn(0, questions.lastIndex)
-    val chosen = draft.chosen
-    val own = draft.own
-    val writing = draft.writing
-    val question = questions[at]
-    val id = question.optString("id")
-    val many = question.optBoolean("many")
-    val picked = chosen[id].orEmpty()
-    fun finish(skip: Boolean) {
-        if (!room.takesPress) return
-        val now = room.questionDraft(card.id)
-        val kept = if (skip) now.chosen - id else now.chosen
-        if (at < questions.lastIndex) {
-            change(now.copy(at = at + 1, chosen = kept, writing = false))
-            return
-        }
-        if (skip) change(now.copy(chosen = kept))
-        val answers = questions.associate { q ->
-            val qid = q.optString("id")
-            qid to (kept[qid].orEmpty() + listOfNotNull(now.own[qid]?.trim()?.ifEmpty { null }))
-        }
-        room.answer(card, answers)
-    }
-    // The next question shows from its title, where the foot had scrolled to the buttons.
-    val top = remember(card.id) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    LaunchedEffect(at) { if (at > 0) top.bringIntoView() }
-    val head = @Composable {
-        Row(Modifier.fillMaxWidth().bringIntoViewRequester(top), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).alignByBaseline()) { CardTitle(question.optString("title").ifEmpty { card.title }, print) }
-            place(card, at)?.let { (number, count) ->
-                Text(t(R.string.chat_plan_of, number, count), Modifier.alignByBaseline().testTag("question-place"), color = ink.muted, fontSize = 13.5.sp)
-            }
-        }
-    }
-    val foot = @Composable {
-        Column(Modifier.fillMaxWidth()) {
-            Refused(room, card)
-            CardPair {
-                // With nothing to go on to, passing it over stops the agent.
-                val stops = card.json.optString("skip") == "stop"
-                CardButton(t(if (stops) R.string.chat_stop else R.string.chat_skip), false, ready, Modifier.weight(1f).fillMaxHeight().testTag("question-skip")) { finish(skip = true) }
-                val can = picked.isNotEmpty() || !own[id].isNullOrBlank()
-                CardButton(t(if (at < questions.lastIndex) R.string.chat_next else R.string.chat_answer), true, ready,
-                    Modifier.weight(1f).fillMaxHeight().testTag("question-answer"), idle = !can) { finish(skip = false) }
-            }
-            ToTerminal(room, card, main = false)
-        }
-    }
-    CardFrame("question-${card.id}", modifier) {
-        val choicesScroll = remember(card.id, at) { androidx.compose.foundation.ScrollState(0) }
-        BodyAndFoot(Modifier.weight(1f, fill = false).fillMaxWidth(), own = true, beside = true, head = head, foot = foot) {
-            Column(Modifier.fillMaxWidth().scrolls(choicesScroll).padding(top = 10.dp)) {
-                val choices = question.optJSONArray("choices")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-                for ((index, choice) in choices.withIndex()) {
-                    val cid = choice.optString("id")
-                    val on = cid in picked
-                    Option(index + 1, choice.optString("name"), choice.optString("about").ifEmpty { null }, on, many, "choice-$cid") {
-                        if (!room.takesPress) return@Option
-                        // From what is chosen now: two presses within one frame both count.
-                        val d = room.questionDraft(card.id)
-                        val now = d.chosen[id].orEmpty()
-                        val next = d.chosen + (id to if (many) (if (cid in now) now - cid else now + cid) else listOf(cid))
-                        change(if (many) d.copy(chosen = next) else d.copy(chosen = next, own = d.own - id, writing = false))
-                    }
-                }
-                if (question.optBoolean("own")) {
-                    val words = own[id].orEmpty()
-                    val on = writing || words.isNotEmpty()
-                    val focus = remember(card.id, at) { androidx.compose.ui.focus.FocusRequester() }
-                    LaunchedEffect(writing, at) { if (writing) focus.requestFocus() }
-                    val write = {
-                        if (writing) focus.requestFocus()
-                        val d = room.questionDraft(card.id)
-                        change(d.copy(writing = true, chosen = if (many) d.chosen else d.chosen - id))
-                        Unit
-                    }
-                    Option(choices.size + 1, t(R.string.chat_something_else), null, on, many, "choice-own", if (!on) null else ({
-                        BasicTextField(words, { typed -> val d = room.questionDraft(card.id); change(d.copy(own = d.own + (id to typed))) }, Modifier.fillMaxWidth().focusRequester(focus).testTag("own-words"),
-                            textStyle = TextStyle(color = ink.text, fontSize = 16.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ink.tint),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
-                                imeAction = androidx.compose.ui.text.input.ImeAction.Done)) { inner ->
-                            Box { if (words.isEmpty()) Text(t(R.string.chat_something_else), color = ink.quiet, fontSize = 16.sp, lineHeight = 21.sp); inner() }
-                        }
-                    }), write)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Option(number: Int, name: String, about: String?, on: Boolean, many: Boolean, tag: String,
-    /** One's own words stand where the name of a choice does. */
-    field: (@Composable () -> Unit)? = null, choose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 0.dp).clip(RoundedCornerShape(15.dp))
-        .background(if (on) ink.text.copy(alpha = .08f) else Color.Transparent)
-        // TalkBack says a box as ticked or not, a round one as chosen or not.
-        .then(if (many) Modifier.toggleable(on, role = Role.Checkbox) { choose() } else Modifier.selectable(on, role = Role.RadioButton, onClick = choose))
-        .padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.padding(top = 0.dp).size(22.dp).clip(if (many) RoundedCornerShape(6.dp) else CircleShape)
-            .then(if (on) Modifier.background(ink.text) else Modifier.border(1.5.dp, ink.quiet, if (many) RoundedCornerShape(6.dp) else CircleShape)),
-            contentAlignment = Alignment.Center) {
-            if (on && many) Glyph(G.Check, tint = ink.base, size = 14.dp)
-            else if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(ink.base))
-        }
-        Column(Modifier.weight(1f)) {
-            if (field != null) field() else Text(name, color = ink.text, fontSize = 16.sp, lineHeight = 21.sp)
-            if (about != null) Text(about, color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
-        }
-        Text("$number", color = ink.quiet, fontSize = 13.sp)
     }
 }
 

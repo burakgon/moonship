@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.ChatChange
@@ -93,153 +92,40 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val writes get() = !follows || state?.can?.contains("queue") == true
 
     // Writing (CONTRACT §5, the composer).
+    private val keep = ChatKeep.of(host.app, host.id, chat, keeper?.keeper)
     /** What is written here until the chat has it: it outlives the screen, the connection and the app. */
-    val writing = ChatWriting(line, ChatKeep.of(host.app, host.id, chat, keeper?.keeper), by, follows, host.scope, { asked }, { it in answering }, { ours(it) != null || agents(it) }, ::answered,
+    val writing: ChatWriting = ChatWriting(line, keep, by, follows, host.scope, { asks.taking }, { asks.written() }, { ours(it) != null || agents(it) }, ::answered,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
+    /** What the agent asks, and what is given for an answer here. */
+    val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
     val draft: String get() = writing.draft
     val files get() = writing.files
     val outbox get() = writing.outbox
     /** The waiting message that is being changed in the field. */
     val editing get() = writing.editing
-    /** The field's words where they are the no to the card that stands. */
+    /** The field's words where they are for the card that stands. */
     val instead get() = writing.instead
 
     /** Puts words into the field that were not typed there: a message of their own, whatever card stands over it. */
     fun write(text: String) = writing.write(text)
-    /** What a person types in the field: begun under an approval, it is written for that card. */
+    /** What a person types in the field: begun under a card, it is written for that one. */
     fun type(text: String) = writing.type(text)
 
-    // 0.31, as the window's 0.30.2: what is chosen and written for a question is kept here, with the conversation, by what the
-    // question asks and not its id; it outlives the screen, a turn of the phone, the app away and a reconnect.
-    val answers = QuestionKeeper { android.os.SystemClock.elapsedRealtime() }
-    /** Something of [answers] changed that a card shows. */
-    var answersRevision by mutableStateOf(0)
-        private set
-    private var lingerCheck: Job? = null
-    private val answerField = object : AnswerField {
-        override var text by writing::sharedText
-        override var note by writing::note
-    }
-
-    /** The card at the chat's foot: what the agent asks now, else the question that stays in sight a moment longer. */
-    var asked by mutableStateOf<ChatAsk?>(null)
-        private set
-
-    fun questionDraft(id: String): QuestionDraft {
-        answersRevision
-        return answers.draft(id)
-    }
-
-    fun questionChanged(id: String, draft: QuestionDraft) {
-        answers.update(id, draft)
-        answersRevision = answers.revision
-    }
-
-    /** Follows what the chat asks now: the card in sight, and for the keeper the question among all that wait, also behind an
-     * approval; again when a question that is no longer told has lingered. */
-    private fun followAsks() {
-        val open = openAsks(state?.asks.orEmpty(), items)
-        val card = open.firstOrNull { it.json.optString("of") == "choose" }
-        val wait = answers.told(card?.id, card?.let { questionPrint(it.json) }, { id -> items.firstOrNull { it.id == id }?.state == "answered" }, answerField)
-        answersRevision = answers.revision
-        val was = asked?.item?.id
-        asked = askedCard(open, asked, answers.lingeringId())
-        if (asked?.item?.id != was) {
-            cameAt = android.os.SystemClock.elapsedRealtime()
-            cameAfter = answeredAt?.let { cameAt - it }
-        }
-        lingerCheck?.cancel()
-        lingerCheck = if (wait == null) null else host.scope.launch {
-            kotlinx.coroutines.delay(wait + 50)
-            followAsks()
-        }
-    }
-
-    /** All that was chosen and written for questions, from the chat of the same Terminal before this one; and from a conversation that
-     * went on in its Terminal and is [over], as "/clear" begins it anew there, what is being written too: nobody but this phone has that. */
+    /** The Terminal goes on with this conversation after [from]. Where that one is [over], nothing it asked comes back; and what was being written
+     * for one that went on in its Terminal, as "/clear" begins it anew there, goes on here: nobody but this phone has it. */
     fun takeOver(from: ChatRoom, over: Boolean) {
-        answers.takeFrom(from.answers)
-        answersRevision = answers.revision
-        if (from.follows && over) writing.takeFrom(from.writing)
+        if (!over) return
+        from.asks.end()
+        if (from.follows) writing.takeFrom(from.writing)
     }
 
-    /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. Said now, words begun under an
-     * approval are its "don't, do this instead"; put in the queue, they wait like any other. */
-    fun send(now: Boolean) {
-        val words = writing.instead
-        val card = asked
-        val no = card.noFor(writing.card)
-        if (now && words != null && card != null && no != null) answer(card.item, no.optString("id"), words) else writing.send(now)
-    }
-
-    /** Why an answer did not go, in the chat's words, by the card that still waits for one. */
-    val notTaken = mutableStateMapOf<String, String>()
-    /** Who was first, by a card that was answered meanwhile. */
-    val answeredFirst = mutableStateMapOf<String, String>()
-
-    /** The cards whose answer is on its way: a second press on one is not told that the first was quicker. */
-    val answering = mutableStateSetOf<String>()
-    /** When an answer was last given here; when the card in sight came, and how long after that answer. */
-    private var answeredAt: Long? = null
-    private var cameAt = 0L
-    private var cameAfter: Long? = null
-    /** Whether a press now is for the card in sight, and not the second tap of one on the card before it. */
-    val takesPress: Boolean get() = !forTheLast(cameAfter, android.os.SystemClock.elapsedRealtime() - cameAt)
-
-    private fun refuse(card: ChatItem, words: String) = refuse(card.id, words)
-    private fun refuse(card: String, words: String) {
-        (if (line.item(card)?.state == "open") notTaken else answeredFirst)[card] = words
-    }
-
-    /** The card's answer; [words] are the field's, begun under it, and go with its no. */
-    fun answer(card: ChatItem, choice: String, words: String?) {
-        if (!answering.add(card.id)) return
-        answeredAt = android.os.SystemClock.elapsedRealtime()
-        notTaken.remove(card.id)
-        if (words != null) {
-            writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", words), card.id)
-            return
-        }
-        host.scope.launch {
-            try { line.answer(card.id, choice) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
-            catch (_: Exception) {}
-            finally { answering.remove(card.id) }
-        }
-    }
+    /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
+    fun send(now: Boolean) = asks.send(now)
 
     /** What the chat said to words that went with a card's no, or with a request of their own: refused, they are in the field again. */
     private fun answered(away: ChatAway, why: String?) {
         val card = away.card
-        if (card == null) { problem = why; return }
-        if (why != null) refuse(card, why)
-        answering.remove(card)
-    }
-
-    fun answer(card: ChatItem, answers: Map<String, List<String>>) {
-        notTaken.remove(card.id)
-        // While it only stays in sight, the agent does not ask it: it takes no answer, and keeps all.
-        if (this.answers.lingers(card.id) || card.id !in state?.asks.orEmpty()) {
-            notTaken[card.id] = QuestionKeeper.LINGERS
-            return
-        }
-        if (!answering.add(card.id)) return
-        answeredAt = android.os.SystemClock.elapsedRealtime()
-        val given = this.answers.draft(card.id)
-        this.answers.sent(card.id)
-        host.scope.launch {
-            try { line.answer(card.id, answers) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { notGiven(card.id, given); refuse(card, refusal.words) }
-            catch (_: Exception) { notGiven(card.id, given) }
-            finally { answering.remove(card.id) }
-        }
-    }
-
-    private fun notGiven(card: String, given: QuestionDraft) {
-        answers.unsent(card, given, answerField)
-        answersRevision = answers.revision
+        if (card == null) problem = why else asks.answered(card, why)
     }
 
     /** What the agent said to an action of one of its notes, by the note's id. */
@@ -308,11 +194,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
     }
 
-    /** Lines of an asked command out of sight, and how to bring its end into view (the approval card sets both). */
-    var hiddenLines by mutableIntStateOf(0)
-    var codeBoxCut by mutableStateOf(false)
-    var showAskEnd: (() -> Unit)? = null
-
     /** The oldest card that waits for an answer. */
     val asking: ChatItem? get() = openAsks(state?.asks.orEmpty(), items).firstOrNull()
 
@@ -363,13 +244,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     }
 
     init {
-        answering.addAll(writing.cardsAway)
         writing.resume()
         line.onChange = ::changed
         line.onEnd = { error ->
             parted()
             ready = false
             refused = line.refused
+            if (over) asks.end()
             ended(error)
         }
     }
@@ -377,11 +258,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     private fun changed(change: ChatChange) {
         items = line.items.toList()
         state = line.state
-        followAsks()
         // The ids of another conversation may be those of this one, and its agent and its folder others.
         if (hello != null && line.hello?.chat != hello?.chat) {
             shelf.clear()
-            writing.anew()
+            asks.anew()
             offered.forget()
             named.forget()
         }
@@ -393,12 +273,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
         val now = android.os.SystemClock.elapsedRealtime()
         for (id in change.items) if (line.item(id)?.state == "doing") seen.putIfAbsent(id, now)
-        if (change.draft) line.draft?.let(writing::heard)
-        if (change.ready) {
-            writing.ready()
-            stops.ready()
-        }
-        writing.follow()
+        asks.told(change)
+        if (over) asks.end()
+        if (change.ready) stops.ready()
         if (state?.planStop == null) writing.over(GO_ON)
         revision++
     }
@@ -448,12 +325,16 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** The connection is no more. What was asked of the conversation as it stood is not asked of what goes on in it by the next. */
     private fun parted() {
         connected = false
+        asks.rest()
         stops.lost()
         if (rewinding == null) goingBack?.cancel()
     }
 
-    /** Its Terminal is gone: one's own words for what it asked are where this phone keeps what is written. */
-    fun left() = answers.end(answerField)
+    /** Its tab is gone. The words that nobody has, those for what it asked too, to be taken along. */
+    fun closed(): String? {
+        asks.end()
+        return writing.closed()
+    }
 
     fun older() {
         if (!more || loadingOlder || !ready) return
@@ -477,13 +358,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Goes on now after a stop of its plan: once for each. */
     fun goOnNow() = writing.say("continue", now = true, once = GO_ON)
 
-    /** Items asked for whole and given: what is still `cut` then was cut at 4 MB. */
-    val fetched = mutableStateMapOf<String, Boolean>()
-
-    /** The item whole: a long output or diff, or an approval past 64 KB. */
+    /** The item whole: a long output or diff. */
     fun whole(id: String) {
         host.scope.launch {
-            try { line.whole(id); fetched[id] = true } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+            try { line.whole(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
         }
     }
 

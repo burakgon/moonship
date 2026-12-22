@@ -195,13 +195,11 @@ internal class TourFoot : Tour() {
             shot("foot-question", 900)
             write(FIELD)
             shot("foot-question-keyboard", 400)
-            emptied(room)
+            type("Keep it for a minute, then drop it")
+            shot("foot-question-own")
             hide()
-            seen("choice-own")
-            scroll("choice-own")
-            tap("choice-own")
-            write("own-words")
-            shot("foot-question-own", 400)
+            shot("foot-question-own-resting", 300)
+            emptied(room)
         }
         part("trust") {
             val room = chat("Trust a folder")

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_agent">Ajan</string>
+    <string name="card_asks">%1$s soruyor</string>
+    <string name="card_asks_what">%1$s soruyor: %2$s</string>
+    <string name="card_trust">%1$s, %2$s içinde çalışıp çalışamayacağını soruyor.</string>
+    <string name="card_edit">%1$s düzenlensin mi?</string>
+    <plurals name="card_steps">
+        <item quantity="one">%d adım</item>
+        <item quantity="other">%d adım</item>
+    </plurals>
+    <string name="card_not_fetched">Kalanı gelmedi. Yeniden istemek için tekrar basın.</string>
+    <string name="card_skip">Geç</string>
+    <string name="card_answer">Yanıtla</string>
+    <string name="card_own">Ya da kendi sözlerinizle yanıtlayın</string>
+    <string name="card_own_short">Ya da kendiniz yazın</string>
+</resources>

@@ -231,7 +231,7 @@ internal class Computer(
         if (room.keeper != profile.greeting) return
         scope.launch {
             delay(NAMED)
-            if (!holds(room.chat)) tellUnsent(room.writing.closed())
+            if (!holds(room.chat)) tellUnsent(room.closed())
         }
     }
 
@@ -770,7 +770,6 @@ internal class Computer(
         // Once the computer was started anew the numbers of its Terminals are given again, to others.
         for ((id, room) in rooms.toList()) if (id !in ids || room.keeper != profile.greeting) {
             rooms.remove(id)
-            room.left()
             leave(room)
         }
         val known = selectedSession

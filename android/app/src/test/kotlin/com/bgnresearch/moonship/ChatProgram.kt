@@ -29,6 +29,13 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     val items = LinkedHashMap<String, JSONObject>()
     /** Those that came too long ago to be told to whoever connects. */
     val longAgo = HashSet<String>()
+    /** What it tells whole only to whoever asks for it: an item too long for a line comes cut. */
+    val wholes = HashMap<String, JSONObject>()
+    /** What it hears and does not answer until it is to ([reply]), by what is asked. */
+    val holds = HashSet<String>()
+    private val unanswered = ArrayDeque<JSONObject>()
+    /** Cards that are told as open still, though it asks them no more. */
+    private val passed = HashSet<String>()
     private val answers = HashMap<String, String>()
     private val waits = ArrayDeque<JSONObject>()
     private var tell: ((JSONObject) -> Unit)? = null
@@ -68,6 +75,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     /** The line is lost: nothing that was asked on it is answered on it. */
     fun lose() {
         waits.clear()
+        unanswered.clear()
         tell = null
         end?.invoke(LinkException(Failure.Offline))
     }
@@ -81,14 +89,28 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
 
     private fun say(json: JSONObject) { tell?.invoke(json) }
     private fun numbered() = JSONObject().put("n", ++n)
-    fun tellState() = say(numbered().put("state", JSONObject(tells.toString()).put("phase", phase).put("can", JSONArray(can)).put("queue", JSONArray(queue)).putOpt("held", held)
-        .put("asks", JSONArray(items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { it.getString("id") }))
-        .put("turn", JSONObject().put("began", began))))
+    fun tellState() = say(numbered().put("state", state()))
+    private fun state() = JSONObject(tells.toString()).put("phase", phase).put("can", JSONArray(can)).put("queue", JSONArray(queue)).putOpt("held", held)
+        .put("asks", JSONArray(items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { it.getString("id") }.filter { it !in passed }))
+        .put("turn", JSONObject().put("began", began))
 
     fun set(item: JSONObject) {
         items[item.getString("id")] = item
         say(numbered().put("set", JSONArray(listOf(item))))
         tellState()
+    }
+
+    /** It asks [id] no more: withdrawn, or answered elsewhere, with [answer] where that is known. */
+    fun over(id: String, state: String = "gone", answer: JSONObject? = null) =
+        set(JSONObject(items.getValue(id).toString()).put("state", state).putOpt("answer", answer))
+
+    /** It asks [next] in the place of [over], which it tells as [now] in the same line. Still "open", only its state no longer names that one. */
+    fun asks(next: JSONObject, over: String, now: String) {
+        val was = JSONObject(items.getValue(over).toString()).put("state", now)
+        if (now == "open") passed += over
+        items[over] = was
+        items[next.getString("id")] = next
+        say(numbered().put("set", JSONArray(listOf(was, next))).put("state", state()))
     }
 
     /** Another client wrote [text] into the field. */
@@ -120,6 +142,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
         val told = answers[key]
         if (told != null) return say(JSONObject(told))
         did += request
+        if (request.getString("do") in holds) return unanswered.addLast(request)
         val answer = JSONObject().put("re", key)
         try {
             refuses[request.getString("do")]?.let { throw Refused(it) }
@@ -131,6 +154,9 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
         answers[key] = answer.toString()
         say(answer)
     }
+
+    /** It answers the oldest of what it held back: done, or not and why. */
+    fun reply(refusing: String? = null) = say(JSONObject().put("re", unanswered.removeFirst().getString("key")).apply { if (refusing == null) put("ok", true) else put("error", refusing) })
 
     private class Refused(val words: String) : Exception()
 
@@ -163,9 +189,19 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 say(numbered().put("gone", JSONArray(listOf(id))))
                 tellState()
             }
-            "answer" -> set(JSONObject(items.getValue(request.getString("ask")).toString()).put("state", "answered"))
+            "answer" -> {
+                val ask = items.getValue(request.getString("ask"))
+                when (ask.getString("state")) {
+                    "open" -> Unit
+                    "answered" -> throw Refused("${ask.optJSONObject("answer")?.optString("by") ?: "someone"} answered it already.")
+                    else -> throw Refused("It was withdrawn.")
+                }
+                val given = JSONObject().put("by", "Ada's phone")
+                for (name in listOf("choice", "answers", "words")) given.putOpt(name, request.opt(name))
+                over(ask.getString("id"), "answered", given)
+            }
             "commands" -> answer.put("commands", JSONArray(listOf(JSONObject().put("name", "/review").put("about", "Reviews"))))
-            "item" -> answer.put("item", items[request.getString("id")] ?: throw Refused("There is no such item."))
+            "item" -> answer.put("item", request.getString("id").let { wholes[it] ?: items[it] } ?: throw Refused("There is no such item."))
             "stop" -> {
                 phase = "quiet"
                 tellState()

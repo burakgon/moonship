@@ -54,7 +54,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
-import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.TurningRing
@@ -66,39 +65,43 @@ import org.json.JSONObject
  * sends them or stops the agent. [says] is what becomes of the words now, and [over] what stands in the plane over them. */
 @Composable
 internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over, typing: Boolean, focus: FocusRequester,
-    does: ChatDoes, opens: (FootPage) -> Unit, modifier: Modifier = Modifier, focused: (Boolean) -> Unit) {
+    does: ChatDoes, opens: (FootPage) -> Unit, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val pickers = chatPickers(room)
-    // Words begun now are the card's no; ones begun before it are not, and the field says so to whoever hears it.
-    val answers = (room.asked as? ChatAsk.Allow)?.takeIf { it.takesWords && it.item.id !in room.answering } != null &&
-        if (writing.field.text.isEmpty()) writing.empty && writing.reading.isEmpty() && writing.editing == null else says.instead
-    val hint = t(if (answers) R.string.foot_instead else R.string.foot_message)
+    // Words begun now are for the card that stands: its no, or the answer of one's own. Ones begun before it are not, and the field says so to
+    // whoever hears it.
+    val card = room.asks.taking?.takeUnless { it.away }?.takeIf { if (writing.field.text.isEmpty()) writing.clear else says.instead }
+    val hints = when (card?.no) {
+        true -> listOf(t(R.string.foot_instead))
+        false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
+        null -> listOf(t(R.string.foot_message))
+    }
     KeyboardOnCall(writing, focus)
-    FootRow(state, session, modifier) { fills ->
-        ChatPill(writing.field, hint, typing, fills,
+    FootRow(state, session) { fills ->
+        ChatPill(writing.field, hints, typing, fills,
             files = { ChatEnclosed(room) },
             add = { AddMenu(room, pickers) },
             who = { WhoAnswers(room, opens = opens) },
             act = { RoundAct(says.act(over), !writing.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
-            ChatField(room, hint, focus, does, says, focused)
+            ChatField(room, hints, focus, does, says, focused)
         }
     }
 }
 
 /** The foot of a conversation that takes no words here: the way to its Terminal, and Stop while it works. */
 @Composable
-internal fun StopRow(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over) = FootRow(state, session, Modifier) { fills ->
+internal fun StopRow(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over) = FootRow(state, session) { fills ->
     Spacer(fills)
     if (says.act(over) == Act.Stop) RoundAct(Act.Stop, enabled = true, busy = false) { room.stop() }
 }
 
 /** The round switch, and beside it what the foot is for. The two stand in line at the last of the words, however many there are. */
 @Composable
-private fun FootRow(state: WorkspaceState, session: Session, modifier: Modifier, content: @Composable (Modifier) -> Unit) {
+private fun FootRow(state: WorkspaceState, session: Session, content: @Composable (Modifier) -> Unit) {
     val switch = state.otherForm(session) != null
     // One height at every session's foot, until the words need more lines.
     val around = (Measure.foot - Measure.target) / 2
-    Row(modifier.fillMaxWidth().padding(start = if (switch) 8.dp else FOOT_SIDE, end = FOOT_SIDE, top = around, bottom = around).testTag("chat-composer"),
+    Row(Modifier.fillMaxWidth().padding(start = if (switch) 8.dp else FOOT_SIDE, end = FOOT_SIDE, top = around, bottom = around).testTag("chat-composer"),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         FormSwitch(state, session, Modifier.alignBy { it.measuredHeight / 2 })
         content(Modifier.weight(1f).alignBy(PillMiddle))
@@ -106,7 +109,8 @@ private fun FootRow(state: WorkspaceState, session: Session, modifier: Modifier,
 }
 
 /** What can be done with the words in a chat's field: say them, or run what they name. */
-internal class ChatDoes(private val state: WorkspaceState, private val room: ChatRoom, private val says: Saying, private val opens: (FootPage) -> Unit) {
+internal class ChatDoes(private val state: WorkspaceState, private val room: ChatRoom, private val says: Saying, private val card: CardKeys,
+    private val opens: (FootPage) -> Unit) {
     private val writing = room.writing
 
     /** Says what is written: [now], or after the turn. Where it names one of Moonship's own commands that is run. */
@@ -157,16 +161,19 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
         writing.leaves(typed)
     }
 
-    /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line; ↑ in an empty field
-     * brings back what was said last; Esc leaves a message that is being changed, and in an empty field stops the agent. */
+    /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
+     * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows. ↑ in an empty field brings back what was said
+     * last; Esc leaves a message that is being changed, and in an empty field stops the agent. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
         when (event.key) {
             Key.Enter, Key.NumPadEnter -> {
                 if (event.isShiftPressed) return false
+                val more = event.isCtrlPressed || event.isMetaPressed
                 // Held down it goes once.
-                if (!held) send(now = says.now && !event.isCtrlPressed && !event.isMetaPressed)
+                if (held) return true
+                if (writing.clear) (if (more) card.command else card.enter)?.invoke() else send(now = says.now && !more)
             }
             Key.DirectionUp -> {
                 if (writing.draft.isNotEmpty() || writing.editing != null) return false
@@ -185,20 +192,20 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 }
 
 @Composable
-private fun ChatField(room: ChatRoom, hint: String, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
+private fun ChatField(room: ChatRoom, hints: List<String>, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val field = writing.field
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
     BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, focused).onPreviewKeyEvent { keys.key(it) }
-        .semantics { contentDescription = hint }.testTag("chat-field"),
+        .semantics { contentDescription = hints.first() }.testTag("chat-field"),
         inputTransformation = remember(writing) { InputTransformation { writing.typed(asCharSequence().toString()) } },
         textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         decorator = { words ->
             Box(Modifier.padding(vertical = AROUND)) {
-                if (field.text.isEmpty()) Hint(hint)
+                if (field.text.isEmpty()) PillHint(hints)
                 words()
             }
         })

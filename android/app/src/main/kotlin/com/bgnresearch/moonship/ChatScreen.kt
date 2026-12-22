@@ -635,7 +635,7 @@ private fun DecidedRow(room: ChatRoom, item: ChatItem) {
 /** Answered here too, at the same moment: the other answer counted, and this says whose. */
 @Composable
 private fun AnsweredFirst(room: ChatRoom, item: ChatItem) {
-    room.answeredFirst[item.id]?.let { Text(said(it), Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
+    room.asks.answeredFirst[item.id]?.let { Text(said(it), Modifier.padding(start = 26.dp, bottom = 4.dp).testTag("answered-elsewhere-${item.id}"),
         color = ink.warning, fontSize = 14.sp) }
 }
 

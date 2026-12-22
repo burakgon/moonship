@@ -116,49 +116,60 @@ class ChatAskTest {
 
     private var words = ""
     private var of: String? = null
-    private fun type(text: String) { of = wordsFor(of, words, text, card); words = text }
+    private fun type(text: String) { of = wordsFor(of, words, text, card?.takes(0)); words = text }
+    /** The words are for the card in sight. */
+    private val forIt get() = of != null && of == card?.takes(0)
 
     @Test fun wordsBegunUnderAnApprovalAreItsNoAndNoOthers() {
         told(approval("a1"), asks = listOf("a1"))
         type("U"); type("Use tabs")
-        assertEquals("deny", card.noFor(of).id())
+        assertTrue(forIt)
         // It was answered meanwhile, and another came: they were not written for that one, typed on or not.
         told(approval("a1", state = "answered"), approval("a2"), asks = listOf("a2"))
-        assertNull(card.noFor(of))
+        assertFalse(forIt)
         type("Use tabs there")
-        assertNull(card.noFor(of))
+        assertFalse(forIt)
         // From an empty field on, they are.
         type(""); type("Not yet")
-        assertEquals("deny", card.noFor(of).id())
-        assertNull("no card, no answer", told(approval("a2", state = "answered"), asks = emptyList()).noFor(of))
+        assertTrue(forIt)
+        told(approval("a2", state = "answered"), asks = emptyList())
+        assertFalse("no card, no answer", forIt)
     }
 
     @Test fun wordsBegunBeforeACardAreNeverItsAnswer() {
-        type("Also bump the version")
-        told(approval("a1"), asks = listOf("a1"))
-        assertNull(card.noFor(of))
-        type("Also bump the version and the notes")
-        assertNull(card.noFor(of))
-        // Blanks alone are an empty field.
-        type("  "); type("  No")
-        assertEquals("deny", card.noFor(of).id())
-    }
-
-    @Test fun onlyACardWithANoOfItsOwnTakesWords() {
-        for (asks in listOf(trust("a1"), there("a2"), question("q3"))) {
-            val id = JSONObject(asks).getString("id")
-            told(asks, asks = listOf(id))
-            type(""); type("Then the bench")
-            assertNull(id, of)
-            assertNull(id, card.noFor(of))
+        for (asks in listOf(approval("a1"), question("q2"))) {
+            card = null
+            type(""); type("Also bump the version")
+            told(asks, asks = listOf(JSONObject(asks).getString("id")))
+            assertFalse(forIt)
+            type("Also bump the version and the notes")
+            assertFalse(forIt)
+            // Blanks alone are an empty field.
+            type("  "); type("  No")
+            assertTrue(forIt)
         }
     }
 
-    @Test fun theSecondOfTwoTapsIsForTheCardTheFirstWasOn() {
-        assertTrue(forTheLast(after = 60, stood = 0))
-        assertTrue(forTheLast(after = 60, stood = 399))
-        assertFalse("it stands long enough", forTheLast(after = 60, stood = 400))
-        assertFalse("no answer was given here", forTheLast(after = null, stood = 0))
-        assertFalse("not the next one after it", forTheLast(after = 3_000, stood = 0))
+    @Test fun wordsUnderACardThatTakesNoneAreAMessage() {
+        for (asks in listOf(trust("a1"), there("a2"), question("q3").replace("\"own\":true", "\"own\":false"))) {
+            told(asks, asks = listOf(JSONObject(asks).getString("id")))
+            type(""); type("Then the bench")
+            assertNull(asks, of)
+            assertFalse(asks, forIt)
+        }
+    }
+
+    @Test fun wordsForAQuestionAreForThatOneOfItsQuestionsUnderWhateverId() {
+        fun two(id: String) = ask(id, """"of":"choose","title":"Two things","questions":[{"id":"q1","title":"Which way?","own":true},
+            {"id":"q2","title":"And then?","own":true},{"id":"q3","title":"Sure?","own":false}]""")
+        val asked = told(two("a1"), asks = listOf("a1"))!!
+        assertTrue(asked.takes(0) != null && asked.takes(1) != null && asked.takes(0) != asked.takes(1))
+        assertEquals(listOf(null, null), listOf(asked.takes(2), asked.takes(3)))
+        assertEquals(asked.takes(1), told(two("a1").replace("open", "gone"), two("a2"), asks = listOf("a2"))!!.takes(1))
+    }
+
+    @Test fun aPressOnACardThatOnlyJustCameIsForWhatStoodThereBefore() {
+        assertTrue(tooSoon(stood = 0) && tooSoon(stood = 399))
+        assertFalse(tooSoon(stood = 400))
     }
 }

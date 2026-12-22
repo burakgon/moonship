@@ -51,7 +51,7 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
 /** What stands in a chat's field: the words, the files chosen on this phone, and the quotes and files a window put beside them. */
 internal data class ChatWritten(val text: String, val files: List<ChatFile> = emptyList(), val quotes: List<JSONObject> = emptyList(),
     val kept: List<JSONObject> = emptyList(),
-    /** The approval the words were begun under. */
+    /** The card the words were begun under ([ChatAsk.takes]). */
     val card: String? = null) {
     val empty get() = text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
 
@@ -166,6 +166,10 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
             put("outbox", value.map { it.json() })
             store["run.$id"] = run.takeIf { value.isNotEmpty() }
         }
+    /** What was chosen and written for the questions of this chat ([QuestionKeeper]). */
+    var questions: JSONObject?
+        get() = one("questions") { it }
+        set(value) = put("questions", value)
     /** The file a picture is being taken into, until it is here: the camera may end the app, or turn the phone, meanwhile. */
     var shot: File?
         get() = store["shot.$id"]?.let(::File)

@@ -1,0 +1,342 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.ChatChange
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatRefusal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/** What a press on an approval's Allow does: only what was read to its end is allowed. */
+internal enum class AllowPress {
+    /** Asks for the rest of what came cut. */
+    Fetch,
+    /** Brings the end into view. */
+    Show,
+    Send
+}
+
+/** What the agent asks at a chat's foot and how it is answered from here, and which words of the field are for it. Those begun in the
+ * empty field under a card are its answer, and no other's. Those begun before it came, put in the field otherwise, or with a file or
+ * a quote beside them are a message of their own, which waits.
+ *
+ * It goes on while nobody looks at the chat: a question that goes meanwhile leaves in the field what was written for it. */
+@Stable
+internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private val writing: ChatWriting, private val scope: CoroutineScope,
+    /** What is said of an answer that did not go for no reason the chat gave. */
+    private val unsent: () -> String,
+    private val clock: () -> Long) {
+    private val keeper = QuestionKeeper(keep, clock)
+    private val field = object : AnswerField {
+        override var text by writing::sharedText
+        override var note by writing::note
+    }
+
+    /** The card in sight: the oldest that asks now, else the question that stays a moment longer. */
+    var card by mutableStateOf<ChatAsk?>(null)
+        private set
+    /** Goes up as another card comes, or the next question of the same one: not where a question goes on under another id. */
+    var turn by mutableIntStateOf(0)
+        private set
+    private var shown: String? = null
+    private var cameAt = Long.MIN_VALUE / 2
+    /** For how long it has stood there. */
+    val stood: Long get() = clock() - cameAt
+    /** Whether a press now is for what is in sight: a finger that was on its way as it came was for what stood there before. */
+    val takesPress: Boolean get() = !tooSoon(stood)
+
+    // An approval is read before it is allowed.
+
+    private var whole by mutableStateOf<JSONObject?>(null)
+    private var read by mutableStateOf<JSONObject?>(null)
+    private var fetching: Job? = null
+    /** The rest of what the approval in sight asks did not come. */
+    var missed by mutableStateOf(false)
+        private set
+    /** Not all of it is here yet: past 64 KB it comes cut. What is still cut in the whole of it was cut at 4 MB. */
+    val cut: Boolean get() = card.let { it is ChatAsk.Allow && it.item.json.optBoolean("cut") && it.item.json !== whole }
+
+    /** Asks for all of what the approval in sight asks. */
+    fun fetch() {
+        val id = card?.item?.id ?: return
+        if (fetching?.isActive == true) return
+        missed = false
+        fetching = scope.launch {
+            val given = try { line.whole(id).json } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            whole = given
+            missed = given == null
+        }
+    }
+
+    /** The end of [card] was in view. What comes in its place under the same id, as the whole of one that was cut, is read anew. */
+    fun saw(card: ChatItem) { read = card.json }
+
+    /** What a press on Allow does now, where there is more to read than its title ([body]). */
+    fun press(body: Boolean): AllowPress = when {
+        cut -> AllowPress.Fetch
+        body && card?.item?.json !== read -> AllowPress.Show
+        else -> AllowPress.Send
+    }
+
+    /** Why an answer did not go, in the chat's words, by the card that still waits for one. */
+    val notTaken = mutableStateMapOf<String, String>()
+    /** Who was first, by a card that was answered meanwhile. */
+    val answeredFirst = mutableStateMapOf<String, String>()
+    /** The cards whose answer is on its way: a second press on one is not told that the first was quicker. */
+    val answering = mutableStateSetOf<String>().apply { addAll(writing.cardsAway) }
+    private val giving = HashMap<String, Job>()
+    private var checking: Job? = null
+
+    /** The card that the words begun now are for. The answer to a question is all that was written for it: what is written while that is on its
+     * way is no part of it any more. */
+    val taking: Taking?
+        get() {
+            val card = card ?: return null
+            val away = card.item.id in answering
+            return when (card) {
+                is ChatAsk.Allow -> card.takes(0)?.let { Taking(it, no = true, away) }
+                is ChatAsk.Question -> card.takes(card.at(draft(card)))?.takeUnless { away }?.let { Taking(it, no = false) }
+            }
+        }
+
+    /** What was chosen and written for a question. */
+    fun draft(card: ChatAsk.Question): QuestionDraft = keeper.draft(card.item.id)
+
+    // What the chat tells.
+
+    /** What it told, taken in in this order: what others wrote in the field stands there before the words of a question that went. */
+    fun told(change: ChatChange) {
+        if (change.draft) line.draft?.let(writing::heard)
+        follow()
+        if (change.ready) writing.ready()
+        writing.follow()
+    }
+
+    /** Another conversation goes on here: its cards may be called as those of the one before, which asks nothing more. */
+    fun anew() {
+        end()
+        writing.anew()
+    }
+
+    /** Follows what the chat asks: the card in sight, and for what is kept the question among all that wait, also behind an approval; again
+     * once a question that is no longer told has lingered. A chat that is not there again yet has not told all it asks. */
+    private fun follow() {
+        if (!line.ready) return
+        val open = openAsks(line.state?.asks.orEmpty(), line.items)
+        val asked = open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Question }
+        val wait = keeper.told(asked?.item?.id, asked?.print, ::given, field)
+        card = askedCard(open, card, keeper.lingeringId())
+        turned()
+        showOwn()
+        checking?.cancel()
+        checking = wait?.let { scope.launch { delay(it + 50); follow() } }
+    }
+
+    /** What [id] was answered with, by each of its questions; none where it was not answered. In the agent's Terminal nobody tells with what. */
+    private fun given(id: String): Map<String, List<String>>? =
+        line.item(id)?.takeIf { it.state == "answered" }?.let { it.json.optJSONObject("answer")?.optJSONObject("answers").lists() }
+
+    private fun turned() {
+        val now = when (val card = card) {
+            is ChatAsk.Allow -> card.item.id
+            is ChatAsk.Question -> "${keeper.turn} ${card.at(draft(card))}"
+            null -> null
+        }
+        if (now == shown) return
+        shown = now
+        cameAt = clock()
+        turn++
+        fetching?.cancel()
+        fetching = null
+        missed = false
+    }
+
+    /** The connection is no more: whether a question that lingers is asked again shows once the chat is there again. */
+    fun rest() {
+        checking?.cancel()
+        checking = null
+    }
+
+    /** The conversation is over, or this phone leaves it, and no question of it comes back. One's own words for it are in the field, also those
+     * of an answer that nobody has heard of: it is given no more. */
+    fun end() {
+        rest()
+        for ((id, one) in giving.toList()) {
+            one.cancel()
+            answering.remove(id)
+        }
+        giving.clear()
+        keeper.end(field)
+        card = null
+        turned()
+    }
+
+    // What the person gives.
+
+    /** Says what stands in the field: [now], or after the turn. Now, words begun under a card are its answer; put in the queue they wait like
+     * any other message. */
+    fun send(now: Boolean) {
+        val words = if (now) writing.instead else null
+        when (val card = card.takeIf { words != null }) {
+            is ChatAsk.Allow -> card.no?.let { answer(card.item, it.optString("id"), words) }
+            is ChatAsk.Question -> finish(words = true)
+            null -> writing.send(now)
+        }
+    }
+
+    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. */
+    fun answer(card: ChatItem, choice: String, words: String? = null) {
+        if (!answering.add(card.id)) return
+        notTaken.remove(card.id)
+        if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", words), card.id)
+        scope.launch {
+            val why = ask { line.answer(card.id, choice) }
+            answering.remove(card.id)
+            if (why != null) refuse(card.id, why)
+        }
+    }
+
+    /** The chat answered to the no of [card] that went with words of the field: refused, they are there again. */
+    fun answered(card: String, why: String?) {
+        if (why != null) refuse(card, why)
+        answering.remove(card)
+    }
+
+    /** [choice] of the question in front is pressed. The only one of a question is its answer in place of words of one's own: those in the
+     * field stay there. */
+    fun choose(choice: String) {
+        val card = card as? ChatAsk.Question ?: return
+        if (card.item.id in answering) return
+        val draft = draft(card)
+        val front = card.front(draft)
+        val question = front.optString("id")
+        val chosen = draft.chosen[question].orEmpty()
+        if (front.optBoolean("many")) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to if (choice in chosen) chosen - choice else chosen + choice)))
+        else {
+            leaves(draft.own[question])
+            keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question))
+        }
+    }
+
+    /** Words of one's own that the question in front holds are a message again, in the field. */
+    fun takeBack() {
+        val card = card as? ChatAsk.Question ?: return
+        if (card.item.id in answering) return
+        val draft = draft(card)
+        val question = card.front(draft).optString("id")
+        leaves(draft.own[question])
+        keeper.update(card.item.id, draft.copy(own = draft.own - question))
+    }
+
+    /** What the person has written after a choice is the answer in its place, where there is only one. */
+    fun written() {
+        val card = card as? ChatAsk.Question ?: return
+        val draft = draft(card)
+        val front = card.front(draft)
+        val question = front.optString("id")
+        if (!front.optBoolean("many") && !draft.chosen[question].isNullOrEmpty() && writing.instead != null)
+            keeper.update(card.item.id, draft.copy(chosen = draft.chosen - question))
+    }
+
+    /** Whether there is something to give for the question in front. */
+    fun answers(card: ChatAsk.Question): Boolean {
+        val draft = draft(card)
+        val question = card.front(draft).optString("id")
+        return !draft.chosen[question].isNullOrEmpty() || !draft.own[question].isNullOrBlank() || writing.instead != null
+    }
+
+    /** The question in front is answered with its choice, or with what was written in the field for it; [skip] passes over it. Said from the
+     * field ([words]) the words are the answer, whatever is chosen. With the last of them all are given. While the agent does not ask it, it
+     * takes no answer and keeps all. */
+    fun finish(skip: Boolean = false, words: Boolean = false) {
+        val card = card as? ChatAsk.Question ?: return
+        val id = card.item.id
+        if (id in answering) return
+        var draft = draft(card)
+        val at = card.at(draft)
+        val last = at == card.all.lastIndex
+        if (last && (keeper.lingers(id) || id !in line.state?.asks.orEmpty())) {
+            notTaken[id] = QuestionKeeper.LINGERS
+            return
+        }
+        val many = card.all[at].optBoolean("many")
+        val question = card.all[at].optString("id")
+        val own = writing.instead
+        if (skip) {
+            leaves(draft.own[question])
+            draft = draft.copy(chosen = draft.chosen - question, own = draft.own - question)
+        } else if (own != null && (words || many || draft.chosen[question].isNullOrEmpty())) {
+            draft = draft.copy(own = draft.own + (question to joined(draft.own[question].orEmpty(), own)), chosen = if (many) draft.chosen else draft.chosen - question)
+            // They are kept with the question before they leave the field.
+            keeper.update(id, draft)
+            writing.write("")
+        }
+        if (last) {
+            keeper.update(id, draft)
+            return give(card, draft)
+        }
+        keeper.update(id, draft.copy(at = at + 1))
+        turned()
+    }
+
+    private fun give(card: ChatAsk.Question, draft: QuestionDraft) {
+        val id = card.item.id
+        val answers = card.all.associate { one ->
+            val question = one.optString("id")
+            question to draft.chosen[question].orEmpty() + listOfNotNull(draft.own[question]?.trim()?.ifEmpty { null })
+        }
+        answering.add(id)
+        notTaken.remove(id)
+        keeper.sent(id)
+        giving[id] = scope.launch {
+            val why = ask { line.answer(id, answers) }
+            giving.remove(id)
+            answering.remove(id)
+            if (why == null) return@launch keeper.accepted(id)
+            keeper.unsent(id, draft, field)
+            refuse(id, why)
+            showOwn()
+        }
+    }
+
+    /** Asks it of the chat; why it was not done, where it was not. */
+    private suspend fun ask(request: suspend () -> Unit): String? =
+        try { request(); null }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (refusal: ChatRefusal) { refusal.words }
+        catch (_: Exception) { unsent() }
+
+    /** An answer did not count: a card that still stands says why, one that was answered meanwhile says who was first. */
+    private fun refuse(card: String, why: String) {
+        (if (line.item(card)?.state == "open") notTaken else answeredFirst)[card] = why
+    }
+
+    /** One's own words for the question in front, of an answer that did not count or from before the app ended, stand where they can be read and
+     * changed: in the field, once nothing else is written there. */
+    private fun showOwn() {
+        val card = card as? ChatAsk.Question ?: return
+        val takes = taking ?: return
+        val draft = draft(card)
+        val question = card.front(draft).optString("id")
+        val words = draft.own[question]?.trim()?.ifEmpty { null } ?: return
+        if (!writing.clear) return
+        writing.again(words, takes.key)
+        keeper.update(card.item.id, draft.copy(own = draft.own - question))
+    }
+
+    /** [words] that are no answer any more are a message of their own, after what stands in the field. */
+    private fun leaves(words: String?) {
+        if (!words.isNullOrBlank()) field.text = joined(field.text, words.trim())
+    }
+}

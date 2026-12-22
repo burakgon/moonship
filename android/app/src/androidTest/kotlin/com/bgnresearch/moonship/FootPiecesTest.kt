@@ -113,7 +113,7 @@ internal class FootPiecesTest {
         var wide by mutableIntStateOf(300)
         var files by mutableStateOf(false)
         draw {
-            ChatPill(field, "Message", typing = true, Modifier.width(wide.dp).testTag("pill"), files = { if (files) Box(Modifier.fillMaxWidth().height(52.dp).testTag("files")) },
+            ChatPill(field, listOf("Message"), typing = true, Modifier.width(wide.dp).testTag("pill"), files = { if (files) Box(Modifier.fillMaxWidth().height(52.dp).testTag("files")) },
                 add = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("add")) }, who = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("who")) },
                 act = { Box(Modifier.width(Measure.target).height(Measure.target).testTag("act")) }) {
                 BasicTextField(field, Modifier.fillMaxWidth().testTag("words"), textStyle = Type.body, lineLimits = TextFieldLineLimits.MultiLine(1, LINES))

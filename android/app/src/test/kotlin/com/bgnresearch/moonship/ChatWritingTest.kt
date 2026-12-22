@@ -1,13 +1,8 @@
 package com.bgnresearch.moonship
 
-import com.bgnresearch.moonship.bridge.ChatLine
 import java.io.File
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,60 +18,9 @@ import org.junit.rules.TemporaryFolder
 class ChatWritingTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private class Store : ChatStore {
-        val held = HashMap<String, String>()
-        override fun get(name: String) = held[name]
-        override fun set(name: String, value: String?) { if (value.isNullOrEmpty()) held.remove(name) else held[name] = value }
-        override fun names(prefix: String) = held.keys.filter { it.startsWith(prefix) }
-    }
+    private fun test(vararg can: String = arrayOf("queue", "steer", "move", "draft", "rewind"), block: suspend ChatCase.() -> Unit) = played(folder.root, *can, block = block)
 
-    /** The phone's side of the chat. Another one with the same [store] is the app after it was ended and opened again. */
-    private inner class Phone(val scope: CoroutineScope, val store: Store = Store(), follows: Boolean = false) {
-        private val keep = ChatKeep(store, "ada", "9f", folder.root, "first run")
-        val line = ChatLine(1, "test", "Ada's phone")
-        var card: ChatAsk? = null
-        val answering = HashSet<String>()
-        val refused = ArrayList<String>()
-        val writing = ChatWriting(line, keep, "Ada's phone", follows, scope, { card }, { it in answering }, { it.startsWith("/bench") },
-            { away, why -> away.card?.let(answering::remove); if (why != null) refused += why }, { "It was not sent." }, { System.nanoTime() / 1_000_000 },
-            pause = PAUSE, lull = LULL)
-        init {
-            answering += writing.cardsAway
-            writing.resume()
-            line.onChange = { change ->
-                card = askedCard(openAsks(line.state?.asks.orEmpty(), line.items), card)
-                if (change.draft) line.draft?.let(writing::heard)
-                if (change.ready) writing.ready()
-                writing.follow()
-            }
-        }
-        val words get() = writing.draft
-        fun item(id: String) = line.item(id)!!
-        fun saysNo() {
-            val of = writing.card!!
-            val words = writing.instead!!
-            answering += of
-            writing.give(JSONObject().put("do", "answer").put("ask", of).put("choice", "deny").put("words", words), of)
-        }
-    }
-
-    private fun test(vararg can: String = arrayOf("queue", "steer", "move", "draft", "rewind"), block: suspend Case.() -> Unit) = runBlocking {
-        val job = Job(coroutineContext[Job])
-        val scope = CoroutineScope(coroutineContext + job)
-        Case(scope, ChatProgram(scope, *can)).block()
-        job.cancelChildren()
-        job.complete()
-        Unit
-    }
-
-    private inner class Case(val scope: CoroutineScope, val program: ChatProgram) {
-        fun phone(store: Store = Store()) = Phone(scope, store).also { program.connect(it.line) }
-        /** Everything under way has come through, and no pause is still running. */
-        suspend fun settled() = delay(PAUSE * 3)
-        suspend fun soon() = delay(PAUSE / 6)
-        fun file(name: String, words: String = name) = File(folder.root, name).apply { writeText(words) }.let { ChatFile(name, "text/plain", it.length(), it) }
-    }
-
+    private fun file(name: String, words: String = name) = File(folder.root, name).apply { writeText(words) }.let { ChatFile(name, "text/plain", it.length(), it) }
     private fun approval(id: String) = JSONObject("""{"id":"$id","kind":"ask","at":50,"of":"allow","title":"Run this command?","code":"cargo bench","state":"open",
         "choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}]}""")
     private fun onComputer(name: String) = JSONObject().put("path", "/orbit/$name").put("name", name).put("type", "image/png").put("bytes", 12)
@@ -264,7 +208,7 @@ class ChatWritingTest {
     }
 
     @Test fun whatTheAppAgreedOnBeforeItWasUpdatedIsNotWrittenAnew() = test {
-        val store = Store()
+        val store = KeptWords()
         store["draft.ada.9f"] = "Sent from the desk meanwhile"
         store["synced.ada.9f"] = "Sent from the desk meanwhile"
         program.drafted("")
@@ -277,7 +221,7 @@ class ChatWritingTest {
 
     @Test fun wordsPutThereWhileNobodyLooksAreThereWhenTheChatAppears() = test {
         // A computer that holds the words of before, and a chat not opened yet: the notes of a review are handed to it.
-        val phone = Phone(scope)
+        val phone = ChatPhone(scope, folder.root)
         program.drafted("What stood there", by = "Ada's phone")
         phone.writing.write("Three notes on the review")
         program.connect(phone.line)
@@ -431,7 +375,7 @@ class ChatWritingTest {
         assertEquals("Look at this\n\nAnd this", again.words)
         assertEquals("b.txt", again.writing.files.single().name)
         assertTrue(again.writing.outbox.isEmpty() && again.writing.files.single().file.isFile)
-        assertTrue(Phone(scope, again.store).writing.outbox.isEmpty())
+        assertTrue(ChatPhone(scope, folder.root, again.store).writing.outbox.isEmpty())
     }
 
     @Test fun aCommandTakesOnlyItsOwnWordsAndGivesThemBackWhereItIsRefused() = test {
@@ -796,7 +740,7 @@ class ChatWritingTest {
         phone.writing.type("Use tabs")
         assertEquals("Use tabs", phone.writing.instead)
         program.slow = true
-        phone.saysNo()
+        phone.sends()
         assertEquals("", phone.words)
         soon()
         // Written on meanwhile, both are there.
@@ -805,7 +749,7 @@ class ChatWritingTest {
         program.slow = false
         settled()
         assertEquals("Use tabs\n\nAnd no semicolons", phone.words)
-        assertEquals(listOf("Ada's Mac was first."), phone.refused)
+        assertEquals("Ada's Mac was first.", phone.asks.notTaken["a1"])
         assertEquals("a1", phone.writing.card)
     }
 
@@ -815,13 +759,13 @@ class ChatWritingTest {
         settled()
         program.lose()
         phone.writing.type("Use tabs")
-        phone.saysNo()
+        phone.sends()
         val again = phone(phone.store)
-        assertTrue("a1" in again.answering)
+        assertTrue("a1" in again.asks.answering)
         settled()
         assertEquals("Use tabs", program.did("answer").single().getString("words"))
         assertEquals("", again.words)
-        assertTrue(again.answering.isEmpty())
+        assertTrue(again.asks.answering.isEmpty())
         // And words begun under a card are still its no after that.
         program.set(approval("a2"))
         again.writing.type("Not yet")
@@ -834,7 +778,7 @@ class ChatWritingTest {
         program.set(approval("a1"))
         phone.writing.type("Use tabs")
         assertEquals("Use tabs", phone.writing.instead)
-        phone.writing.anew()
+        phone.asks.anew()
         assertNull(phone.writing.instead)
         assertEquals("Use tabs", phone.words)
         assertNull(phone(phone.store).writing.card)
@@ -954,7 +898,7 @@ class ChatWritingTest {
         phone.writing.take("shot.jpg", {}) { read.await() }
         program.set(approval("a1"))
         soon()
-        assertEquals("a1", phone.card?.item?.id)
+        assertEquals("a1", phone.asks.card?.item?.id)
         read.complete(file("shot.jpg"))
         soon()
         assertEquals("shot.jpg", phone.writing.files.single().name)
@@ -996,20 +940,20 @@ class ChatWritingTest {
     // The conversation of a Terminal, begun anew there.
 
     @Test fun whatWasBeingWrittenGoesOnInTheConversationThatComesNext() = test {
-        val store = Store()
-        val before = Phone(scope, store, follows = true)
+        val store = KeptWords()
+        val before = ChatPhone(scope, folder.root, store, follows = true)
         before.writing.type("Said and heard by nobody")
         before.writing.send(now = true)
         before.writing.say("", now = true, kept = listOf(onComputer("b.png")))
         before.writing.type("Half-written")
         before.writing.files.add(file("a.txt"))
-        val next = Phone(scope, Store(), follows = true)
+        val next = ChatPhone(scope, folder.root, follows = true)
         next.writing.takeFrom(before.writing)
         assertEquals("Said and heard by nobody\n\nHalf-written", next.words)
         assertEquals("a.txt", next.writing.files.single().name)
         assertEquals("b.png", next.writing.kept.single().getString("name"))
         assertEquals("the field says where they are from", FieldNote.Before, next.writing.note)
-        assertTrue("in one place, not in two", before.writing.empty && before.writing.outbox.isEmpty() && Phone(scope, store).writing.empty)
+        assertTrue("in one place, not in two", before.writing.empty && before.writing.outbox.isEmpty() && ChatPhone(scope, folder.root, store).writing.empty)
         // Never over what is being written there already.
         before.writing.type("Older")
         next.writing.takeFrom(before.writing)
@@ -1018,7 +962,7 @@ class ChatWritingTest {
     }
 
     private companion object {
-        const val PAUSE = 60L
-        const val LULL = 400L
+        const val PAUSE = ChatPhone.PAUSE
+        const val LULL = ChatPhone.LULL
     }
 }

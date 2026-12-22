@@ -122,6 +122,12 @@ class ChatFootTest {
         assertEquals(PillShape(under = false, who = false), shape(1_000, 1_000, 1_000))
     }
 
+    @Test fun anEmptyFieldSaysTheLongestOfItsHintsThatIsWholeThere() {
+        val widths = listOf(250, 140)
+        assertEquals(listOf(0, 0, 1, 1), listOf(400, 250, 249, 140).map { hintIn(widths, it) })
+        assertEquals("the last of them is made to fit", 1, hintIn(widths, 90))
+    }
+
     @Test fun aSlashBeginsACommandAndAnAtAFile() {
         assertEquals(Sought(false, 0, 4, "/pla"), sought("/pla", 4))
         assertEquals(Sought(false, 0, 5, "/plan"), sought("/plan split it", 3))

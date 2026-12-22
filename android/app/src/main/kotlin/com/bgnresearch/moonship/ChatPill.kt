@@ -10,9 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.Type
@@ -35,11 +38,33 @@ internal fun pillShape(across: Int, between: Int, besides: Int, most: Int, row: 
     return PillShape(under, who || under)
 }
 
+/** Which of a field's hints stands in a line as wide as [room]: from the longest on the first that is whole there. [widths] are theirs. */
+internal fun hintIn(widths: List<Int>, room: Int): Int = widths.indexOfFirst { it <= room }.let { if (it < 0) widths.lastIndex else it }
+
+/** How wide each of [hints] is in one line. At a large text size a hint is drawn smaller before it is cut: [least] is the smallest it gets. */
+private fun Density.widths(measurer: TextMeasurer, hints: List<String>, least: Boolean): List<Int> {
+    val size = Type.body.fontSize
+    val style = if (least) Type.body.copy(fontSize = minOf(size.toPx(), size.value.dp.toPx()).toSp()) else Type.body
+    return hints.map { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width }
+}
+
+/** What an empty field is for: the longest of [hints] that is whole in its line. */
+@Composable
+internal fun PillHint(hints: List<String>) {
+    if (hints.size == 1) return Hint(hints.first())
+    val measurer = rememberTextMeasurer()
+    Layout({ for (one in hints) Hint(one) }) { all, constraints ->
+        val placed = all[hintIn(widths(measurer, hints, least = true), constraints.maxWidth)].measure(constraints)
+        layout(placed.width, placed.height) { placed.placeRelative(0, 0) }
+    }
+}
+
 /** A chat's field: "+", the words, who answers and the one round button in one row, which grows to five lines of words, with the files
  * that go with them over it. Where each of them stands is found while measuring, so whatever comes and goes round the field, it stays
- * the same and keeps its keyboard. [typing] while that is up for it. */
+ * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [typing] while the keyboard is up
+ * for it. */
 @Composable
-internal fun ChatPill(field: TextFieldState, hint: String, typing: Boolean, modifier: Modifier, files: @Composable () -> Unit, add: @Composable () -> Unit,
+internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, files: @Composable () -> Unit, add: @Composable () -> Unit,
     who: @Composable () -> Unit, act: @Composable () -> Unit, words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
@@ -55,11 +80,10 @@ internal fun ChatPill(field: TextFieldState, hint: String, typing: Boolean, modi
         val text = field.text
         val line = Type.body.lineHeight.toPx()
         val around = AROUND.toPx() * 2
+        val hinted = if (text.isEmpty()) widths(measurer, hints, least = true) else emptyList()
         fun lines(room: Int): Int = when {
             room <= 0 -> MANY
-            // At a large text size the hint is drawn smaller before it is cut.
-            text.isEmpty() -> if (measurer.measure(hint, Type.body.copy(fontSize = minOf(Type.body.fontSize.toPx(), Type.body.fontSize.value.dp.toPx()).toSp()),
-                softWrap = false, maxLines = 1).size.width <= room) 1 else 2
+            text.isEmpty() -> if (hinted.any { it <= room }) 1 else 2
             text.length > LONG -> MANY
             else -> measurer.measure(text.toString(), Type.body, constraints = Constraints(maxWidth = room)).lineCount
         }
@@ -74,7 +98,7 @@ internal fun ChatPill(field: TextFieldState, hint: String, typing: Boolean, modi
             resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx())
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.
         val spare = if (shape.under) width - start - end else if (text.isEmpty() && !typing) {
-            val said = measurer.measure(hint, Type.body, softWrap = false, maxLines = 1).size.width
+            val said = widths(measurer, hints, least = false)[hintIn(hinted, between - mark)]
             maxOf(mark, between - said - Measure.gap.roundToPx())
         } else mark
         val sign = if (shape.who) whos.firstOrNull()?.measure(Constraints(maxWidth = spare)) else null

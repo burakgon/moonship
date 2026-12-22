@@ -567,7 +567,7 @@ internal class FootTest : Tour() {
         waitFor("the trust question", 30_000) { room.asking?.id == "trust-1" }
         seen("allow-trust-1")
         ui.onNodeWithText(if (turkish) "Güvenme" else "Don’t Trust").assertExists()
-        ui.onNodeWithText(if (turkish) "Bu klasöre güveniyor musunuz?" else "Do you trust this folder?").assertExists()
+        ui.onNodeWithText(context.getString(R.string.card_trust, "Claude Code", "orbit")).assertExists()
         // A pair, equally high also where one of them takes two lines (Turkish on a cover).
         val high = listOf("deny-trust-1", "allow-main-trust-1").map { node(it).fetchSemanticsNode().size.height }
         assertEquals(high.toString(), high[0], high[1])
@@ -593,9 +593,13 @@ internal class FootTest : Tour() {
         begin()
         val room = chat("Release with cards")
         fun told(tag: String) = node(tag).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        /** The lines of what is asked that are in sight, a change's with their signs. */
+        fun lines(tag: String) = ui.onAllNodes(hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { words -> words.text } }.joinToString("")
         waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
         seen("allow-a1")
-        val diff = told("allow-code-a1")
+        ui.onNodeWithText(context.getString(R.string.card_edit, "CHANGELOG.md")).assertExists()
+        val diff = lines("allow-code-a1")
         assertTrue(diff, "+# 0.18.0" in diff && "+- The direction key" in diff)
         // The step the approval is for is not in the conversation yet.
         assertFalse(exists("step-s1"))
@@ -610,10 +614,10 @@ internal class FootTest : Tour() {
         assertTrue(change, "+# 0.18.0" in change && "␊" !in change)
         waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
         seen("step-s1")
-        val tool = told("allow-code-a2")
+        val tool = lines("allow-code-a2")
         assertTrue(tool, "\"title\": \"Release 0.18.0\"" in tool)
         ui.onNodeWithText("Allow github › create_pull_request?").assertExists()
-        ui.onNodeWithText("Runs outside the sandbox.").assertExists()
+        node("allow-code-a2").performScrollToNode(hasText("Runs outside the sandbox."))
         room.press("allow-main-a2", "a2")
         // The turn is done; its last card stays and is answered. It has no turn and is no question of trust: words go along.
         waitFor("done with a card", 20_000) {
@@ -651,7 +655,7 @@ internal class FootTest : Tour() {
         unfold(951, 669)
         seen("question-i24")
         assertEquals("Also measure the visible panes", words())
-        assertEquals(listOf("keep"), ask { room.questionDraft("i24").chosen["q1"].orEmpty() })
+        assertEquals(listOf("keep"), ask { room.asks.draft(room.asks.card as ChatAsk.Question).chosen["q1"].orEmpty() })
         refolded()
         room.emptied()
     }
@@ -892,14 +896,13 @@ internal class FootTest : Tour() {
         fun asked(title: String, place: String?) {
             waitFor(title, 20_000) { room.asking?.title == title }
             card = ask { room.asking!!.id }
-            if (place != null) { seen("question-place"); node("question-place").assertTextEquals(place) }
-            else ui.onNodeWithTag("question-place").assertDoesNotExist()
+            if (place != null) ui.waitUntil(10_000) { ui.onAllNodesWithText(place).fetchSemanticsNodes().isNotEmpty() }
             // A card answers nothing in its first half second.
             settle(16)
         }
         asked("Which database should the project use?", context.getString(R.string.chat_plan_of, 1, 3))
         ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
-        node("question-skip").assertTextEquals(context.getString(R.string.chat_skip))
+        node("question-skip").assertTextEquals(context.getString(R.string.card_skip))
         tap("choice-choice-2")
         tap("question-answer")
         // It did not go: why, what was chosen still is, and the way there.
@@ -917,10 +920,11 @@ internal class FootTest : Tour() {
         ui.onNodeWithTag("refused-$card").assertDoesNotExist()
         tap("choice-choice-1")
         tap("choice-choice-3")
-        tap("choice-own")
-        node("own-words").performTextInput("and lint")
-        // The keyboard comes up meanwhile. The field is drawn with its words first, or the keyboard would begin with an empty one.
+        // In the field, which says so, and beside what is chosen.
+        hints(R.string.card_own)
+        node(FIELD).performTextInput("and lint")
         settle()
+        if (exists("card-folded")) { tap("card-folded"); settle() }
         tap("question-answer")
         asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
         tap("choice-choice-1")
@@ -928,7 +932,7 @@ internal class FootTest : Tour() {
         // One was answered there: all are shown before they go.
         asked("Send these answers?", null)
         ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
-        tap("allow-main-$card")
+        room.press("allow-main-$card", card)
         fun told(words: String) = waitFor(words, 20_000) { room.items.any { it.kind == "text" && words in it.text } }
         told("Told: Which database should the project use? = half")
         for (words in listOf("Which database should the project use?  half", "Where does it go out?  GitHub",

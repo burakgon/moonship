@@ -50,8 +50,12 @@ internal enum class FieldNote(@param:StringRes val words: Int) {
  * again. A late answer changes what it was asked for ([shared]), never a message that is being changed in the field meanwhile. */
 @Stable
 internal class ChatWriting(private val line: ChatLine, private val keep: ChatKeep, private val by: String, private val follows: Boolean,
-    private val scope: CoroutineScope, private val asked: () -> ChatAsk?, private val answering: (String) -> Boolean,
-    /** Whether words are a command, one of Moonship's or of the agent's own: those are no answer to a card. */
+    private val scope: CoroutineScope,
+    /** The card over the field that takes words, if any stands there. */
+    private val taking: () -> Taking?,
+    /** The person changed the field's words. */
+    private val onTyped: () -> Unit,
+    /** Whether words are a command, one of Moonship's or of the agent's own: those are no reason for a no. */
     private val command: (String) -> Boolean,
     /** An answer came to words that went with something else than a message; with why, where it was refused. */
     private val answered: (ChatAway, String?) -> Unit,
@@ -67,7 +71,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     val draft: String get() = this.field.text.toString()
     /** The field's words as they were last told of: it says a change before it holds it. */
     private var known = keep.draft
-    /** The approval the field's words were begun under: they are its "don't, do this instead", and answer no other card. */
+    /** The card the field's words were begun under ([ChatAsk.takes]): they are its "don't, do this instead", or the answer to its question,
+     * and answer no other. */
     var card by mutableStateOf<String?>(null)
         private set
     /** Files chosen for the next message. */
@@ -103,6 +108,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     val empty get() = this.field.text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
     /** The field holds words and nothing beside them, and they are no waiting message: they may name a command. */
     val alone get() = files.isEmpty() && reading.isEmpty() && quotes.isEmpty() && kept.isEmpty() && editing == null
+    /** Nothing stands in the field, and nothing is on its way there. */
+    val clear get() = alone && this.field.text.isBlank()
     /** Something is written here that nobody has yet. */
     val unsaid get() = !empty || editing != null || outbox.isNotEmpty()
     /** Something said here is on its way, or goes as soon as the chat is there. */
@@ -129,16 +136,16 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     // The field's words.
 
-    /** What a person types: begun under an approval, it is written for that card ([wordsFor]). */
+    /** What a person types: begun under a card, it is written for that one ([wordsFor]). */
     fun type(text: String) {
-        val of = wordsFor(card, known, text, asked())
+        val of = wordsFor(card, known, text, taking()?.key)
         show(text)
         typed(text, of)
     }
 
     /** The person's own hand changes the field to [now]. */
     fun typed(now: String) {
-        if (now != known) typed(now, wordsFor(card, known, now, asked()))
+        if (now != known) typed(now, wordsFor(card, known, now, taking()?.key))
     }
 
     /** The person puts [words] in where the caret is: what was copied. */
@@ -183,12 +190,19 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         problem = null
         unqueued()
         changed(now, of)
+        onTyped()
     }
 
     /** Puts words into the field that were not typed there: a message of their own, whatever card stands over it. */
     fun write(text: String) {
         show(text)
         changed(text, null)
+    }
+
+    /** [words] are in the empty field again as what was written for card [of]: the answer they went with did not count. */
+    fun again(words: String, of: String) {
+        show(words)
+        changed(words, of)
     }
 
     private fun show(text: String) {
@@ -216,11 +230,13 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (shared.card != null) share(shared.copy(card = null))
     }
 
-    /** The field's words where they are the no to the card that stands: not once its answer is on its way, never those of a waiting
-     * message being changed, not with a file or a quote, for an answer takes none and words with one are a message, and no command. */
+    /** The field's words where they are for the card that stands: its no with what to do instead, or the answer to its question. Not once an
+     * answer to it is on its way, never those of a waiting message being changed, not with a file or a quote, for an answer takes none and
+     * words with one are a message; and a command is no reason for a no. */
     val instead: String?
-        get() = draft.trim().takeIf { it.isNotEmpty() && files.isEmpty() && reading.isEmpty() && quotes.isEmpty() && kept.isEmpty() && editing == null &&
-            card?.let(answering) != true && asked().noFor(card) != null && !command(it) }
+        get() = draft.trim().takeIf { words ->
+            words.isNotEmpty() && alone && taking()?.let { it.key == card && !it.away && !(it.no && command(words)) } == true
+        }
 
     private fun written() = ChatWritten(known, files.toList(), quotes, kept, card)
 
@@ -256,7 +272,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private val telling = DraftTelling(keep.agreed, keep.told)
     private var typedAt = Long.MIN_VALUE / 2
     private var pausing: Job? = null
-    private var taking: Job? = null
+    private var later: Job? = null
     private val told get() = shared.let { ChatField(it.text, it.quotes, it.kept) }
     private val tells get() = !follows && line.ready && line.state?.can?.contains("draft") == true
     /** The chat takes a message at a place of its queue, and files with a change to one. */
@@ -305,8 +321,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** What another client wrote while somebody wrote here is looked at again once they stopped. */
     private fun takeLater() {
-        taking?.cancel()
-        taking = scope.launch {
+        later?.cancel()
+        later = scope.launch {
             while (writing) delay((typedAt + lull - clock()).coerceAtLeast(1))
             telling.late(told)?.let { take(it); remember() }
         }
@@ -681,7 +697,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 /** A file that is being read for a message; [of] is the waiting message being changed as it was chosen, by its key. */
 internal class ChatReadingFile(val name: String?, var of: String?)
 
-private fun joined(first: String, then: String) = when {
+/** Two pieces of words as they stand in one field. */
+internal fun joined(first: String, then: String) = when {
     first.isBlank() -> then
     then.isBlank() -> first
     else -> first.trimEnd() + "\n\n" + then

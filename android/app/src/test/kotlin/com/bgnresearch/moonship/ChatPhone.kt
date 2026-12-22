@@ -1,0 +1,72 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.ChatLine
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+
+/** What is written in chats, kept for as long as a test goes on: what the phone has of it while the app is not there. */
+internal class KeptWords : ChatStore {
+    val held = HashMap<String, String>()
+    override fun get(name: String) = held[name]
+    override fun set(name: String, value: String?) { if (value.isNullOrEmpty()) held.remove(name) else held[name] = value }
+    override fun names(prefix: String) = held.keys.filter { it.startsWith(prefix) }
+}
+
+/** The phone's side of a chat, put together as [ChatRoom] does: what is written there, and what the agent asks. Another one with the same
+ * [store] is the app after it was ended and opened again. */
+internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWords = KeptWords(), follows: Boolean = false) {
+    private val keep = ChatKeep(store, "ada", "9f", files, "first run")
+    /** How much later it is than the clock of this machine says. */
+    var later = 0L
+    private val clock = { System.nanoTime() / 1_000_000 + later }
+    val line = ChatLine(1, "test", "Ada's phone")
+    /** Why requests that were neither a message nor an answer did not go. */
+    val refused = ArrayList<String>()
+    val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { it.startsWith("/bench") },
+        { away, why -> val card = away.card; if (card != null) asks.answered(card, why) else if (why != null) refused += why }, { "It was not sent." }, clock,
+        pause = PAUSE, lull = LULL)
+    val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)
+
+    init {
+        writing.resume()
+        line.onChange = { change ->
+            asks.told(change)
+            // Nothing that is told of a conversation that is over brings back what it asked.
+            if (line.state?.phase == "ended") asks.end()
+        }
+        line.onEnd = { asks.rest() }
+    }
+
+    val words get() = writing.draft
+    fun item(id: String) = line.item(id)!!
+    /** Return, or the round button: what was written for the card over the field goes at once, and so does anything where none stands there. */
+    fun sends() = asks.send(now = writing.instead != null || asks.card == null)
+    /** The no of the approval in sight is pressed. */
+    fun refuses() = asks.answer(asks.card!!.item, "deny", writing.instead)
+
+    companion object {
+        const val PAUSE = 60L
+        const val LULL = 400L
+    }
+}
+
+/** A chat in a test: its [program], and the phones that open it. */
+internal class ChatCase(val scope: CoroutineScope, val program: ChatProgram, private val files: File) {
+    fun phone(store: KeptWords = KeptWords()) = ChatPhone(scope, files, store).also { program.connect(it.line) }
+    /** Everything under way has come through, and no pause is still running. */
+    suspend fun settled() = delay(ChatPhone.PAUSE * 3)
+    suspend fun soon() = delay(ChatPhone.PAUSE / 6)
+}
+
+/** Plays a chat whose program [can] do these. Nothing that was begun in it goes on afterwards. */
+internal fun played(files: File, vararg can: String = arrayOf("queue", "steer", "move", "draft", "rewind"), block: suspend ChatCase.() -> Unit) = runBlocking<Unit> {
+    val job = Job(coroutineContext[Job])
+    val scope = CoroutineScope(coroutineContext + job)
+    ChatCase(scope, ChatProgram(scope, *can), files).block()
+    job.cancelChildren()
+    job.complete()
+}

@@ -118,8 +118,8 @@ internal sealed interface FootCard {
     /** Tells one card from the next. */
     val key: String
 
-    /** An approval, or a question. */
-    data class Asks(val ask: ChatAsk) : FootCard { override val key get() = ask.item.id }
+    /** An approval, or a question: [turn] tells each from the one before it, and each question of a card that asks several. */
+    data class Asks(val ask: ChatAsk, val turn: Int) : FootCard { override val key get() = "ask $turn" }
     /** Its plan stopped it. */
     data object PlanStopped : FootCard { override val key get() = "plan" }
     /** It is not signed in, or a limit is reached. */
@@ -128,7 +128,7 @@ internal sealed interface FootCard {
 
 /** Of all that waits what the person is asked comes first. */
 private val ChatRoom.card: FootCard?
-    get() = asked?.let(FootCard::Asks) ?: FootCard.PlanStopped.takeIf { stopsAtPlan } ?: FootCard.Blocked.takeIf { blocked != null }
+    get() = asks.card?.let { FootCard.Asks(it, asks.turn) } ?: FootCard.PlanStopped.takeIf { stopsAtPlan } ?: FootCard.Blocked.takeIf { blocked != null }
 
 /** What stands under a conversation: one plane, which shows one thing at a time, and under it the one row with the field. That row is
  * never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
@@ -162,7 +162,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         keyboard?.hide()
         if (next == FootPage.Context) room.panel = "context" else page = next
     }
-    val does = ChatDoes(state, room, saying, opens)
+    val keys = remember(room) { CardKeys() }
+    val does = ChatDoes(state, room, saying, keys, opens)
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
     Column(Modifier.fillMaxWidth()) {
@@ -174,16 +175,14 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         when (over) {
             Over.Net -> FootNet(state, session, room, ended, line)
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
-            Over.Card -> if (card != null) CardSlot(room, card, typing, line, slot) { focuses.clearFocus() }
+            Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins), slot) { focuses.clearFocus() }
             Over.Ways -> TwoWays(room, does, line)
             Over.Step -> WorkLine(room, saying.working, going, line.yields()) { page = it }
             Over.Nothing -> Unit
         }
         FootNotes(room, margins)
         // What is written stays in sight also where the conversation takes no words any more.
-        if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens,
-            // A question's own words have the keyboard: the room is theirs until it goes down.
-            Modifier.awayWhile { up && !focused && (card as? FootCard.Asks)?.ask is ChatAsk.Question && over == Over.Card }) { focused = it }
+        if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
         else StopRow(state, session, room, saying, over)
     }
     when (page) {
@@ -278,12 +277,6 @@ private fun Modifier.orAway(scrolls: Boolean = false) = layout { measurable, con
     layout(placed.width, if (fits) placed.height else 0) { if (fits) placed.place(0, 0) }
 }
 
-/** Gives its room up while it is [away], and is there again after it as it was: its field is not made anew. */
-private fun Modifier.awayWhile(away: () -> Boolean) = layout { measurable, constraints ->
-    val placed = measurable.measure(constraints)
-    if (away()) layout(placed.width, 0) {} else layout(placed.width, placed.height) { placed.place(0, 0) }
-}
-
 /** The way to the computer, to the chat on it, and to a conversation that ended in its Terminal while something was still written for it. */
 @Composable
 private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, ended: Boolean, modifier: Modifier) {
@@ -299,23 +292,15 @@ private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, end
 }
 
 /** What the agent waits on, in the plane's place. While one types in the field it is [folded] to its title, so that the words have the
- * room, and a press on that puts the keyboard down and has all of it back. An open one has margins of its own and is given the [slot]
- * alone: it is as high as that lets it, its answers are always in sight, and what they answer scrolls. */
+ * room, and a press on that puts the keyboard down and has all of it back. */
 @Composable
-private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, modifier: Modifier, slot: Modifier, unfold: () -> Unit) {
-    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: CardKeys, modifier: Modifier, slot: Modifier, unfold: () -> Unit) {
     when (card) {
-        is FootCard.Asks -> when (val ask = card.ask) {
-            is ChatAsk.Allow -> if (folded) FoldedCard(visible(said(ask.item.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) }, Status.Question, modifier, unfold)
-            // Each card is met at its beginning, wherever the one before it was scrolled to.
-            else key(ask.item.id) { AllowCard(room, ask, window * .6f, slot.atMost(.62f)) }
-            is ChatAsk.Question -> if (folded) FoldedCard(visible(room.questionTitle(ask.item), breaks = false), Status.Question, modifier, unfold)
-            else {
-                val density = LocalDensity.current
-                val keys = WindowInsets.ime
-                // Nearly all the room while one's own words are written for it.
-                val own by remember(density, keys) { derivedStateOf { keys.getBottom(density) > 0 } }
-                QuestionCard(room, ask.item, slot.atMost(if (own) .92f else .74f))
+        // Each card, and each question of one, is met at its beginning and told anew, wherever the one before it was scrolled to.
+        is FootCard.Asks -> key(card.turn) {
+            when (val ask = card.ask) {
+                is ChatAsk.Allow -> AllowCard(room, ask, folded, keys, modifier, unfold)
+                is ChatAsk.Question -> QuestionCard(room, ask, folded, keys, modifier, unfold)
             }
         }
         FootCard.PlanStopped -> if (folded) FoldedCard(planStopTitle(room), Status.Limit, modifier.yields(), unfold)
