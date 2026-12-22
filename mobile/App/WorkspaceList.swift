@@ -631,26 +631,42 @@ struct WorkspaceList: View {
             typing = false
             fleet.resume(talk, on: host) { fleet.notice = $0 }
         } label: {
-            HStack(spacing: 0) {
-                ListMark(program: talk.agent, size: size.mark).foregroundStyle(Ink.secondary).frame(width: size.column)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: talk.title).font(.system(size: size.name, weight: .medium))
-                        .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
-                    Text(verbatim: detail).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
+            let mark = ListMark(program: talk.agent, size: size.mark).foregroundStyle(Ink.secondary)
+            let words = VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: talk.title).font(.system(size: size.name, weight: .medium))
+                    .foregroundStyle(talk.elsewhere ? Ink.secondary : .primary)
+                Text(verbatim: detail).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
+            }
+            .lineLimit(type.isAccessibilitySize ? 2 : 1)
+            let stands = Group {
+                if talk.terminal != nil {
+                    Text(String(localized: "conversation.open", defaultValue: "Open"))
+                } else if talk.running {
+                    Text("Running")
+                } else {
+                    Text(verbatim: ConversationAge.words(used: talk.used)).monospacedDigit()
                 }
-                .lineLimit(type.isAccessibilitySize ? 2 : 1)
-                .padding(.leading, size.gap)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Group {
-                    if talk.terminal != nil {
-                        Text(String(localized: "conversation.open", defaultValue: "Open"))
-                    } else if talk.running {
-                        Text("Running")
-                    } else {
-                        Text(verbatim: ConversationAge.words(used: talk.used)).monospacedDigit()
+            }
+            .font(.system(size: size.line)).foregroundStyle(Ink.secondary)
+            Group {
+                if type.isAccessibilitySize {
+                    // As the rows over it: the words under the signs.
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: size.gap) {
+                            mark
+                            stands
+                        }
+                        words
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                } else {
+                    HStack(spacing: 0) {
+                        mark.frame(width: size.column)
+                        words.padding(.leading, size.gap).frame(maxWidth: .infinity, alignment: .leading)
+                        stands.fixedSize()
                     }
                 }
-                .font(.system(size: size.line)).foregroundStyle(Ink.secondary).fixedSize()
             }
             .padding(.horizontal, size.inside).frame(minHeight: size.tall).contentShape(.rect)
         }
@@ -896,10 +912,12 @@ struct WorkspaceList: View {
             ? .middle : .tail
     }
 
-    /// The room a row's name has before its state and age, `deep` steps in.
+    /// The room a row's name has before its state and age, `deep` steps in;
+    /// at the largest text sizes, on the two lines it has there.
     private func room(_ deep: Int) -> CGFloat {
-        width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step - size.column - size.gap
-            - max(size.sign, size.ageColumn) - size.aside
+        let row = width - 2 * (size.outside + size.inside) - CGFloat(deep) * size.step
+        if type.isAccessibilitySize { return row * 2 }
+        return row - size.column - size.gap - max(size.sign, size.ageColumn) - size.aside
     }
 
     /// `stopped`: its agent's shell holds it stopped with Ctrl-Z, more than
@@ -1017,48 +1035,64 @@ struct WorkspaceList: View {
 
     /// A row under a project: at the left who, at the right how it goes. One
     /// at rest steps back behind those with news; one snoozed is quiet until
-    /// its time, its line saying until when, with no sign.
+    /// its time, its line saying until when, with no sign. Words at the
+    /// largest text sizes have the row's whole width, under its signs, which
+    /// stand nearer to them than to the row above.
     private func lines(
         mark: ListMark, name: String, shared: Int, apart: Bool, line: String, age: Int?, state: WorkspaceState,
         ink: Color, deep: Int, online: Bool, snoozed: Bool = false, pull: PullNote? = nil
     ) -> some View {
         let rests = state == .quiet || snoozed
+        let large = type.isAccessibilitySize
         let room = room(deep) - (apart ? 18 : 0)
         let mode = cut(name, shared: shared, room: room, size: size.name, weight: .medium)
-        let limit = type.isAccessibilitySize ? 2 : 1
-        return HStack(spacing: 0) {
-            mark.foregroundStyle(Ink.secondary).frame(width: size.column)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(verbatim: name).font(.system(size: size.name, weight: .medium))
-                        .foregroundStyle(rests ? Ink.secondary : .primary).truncationMode(mode)
-                    if apart {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 12 * size.signs))
-                            .foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
-                }
-                .lineLimit(limit)
-                if !line.isEmpty {
-                    Text(verbatim: line).font(.system(size: size.line)).foregroundStyle(snoozed ? Ink.secondary : ink)
-                        .lineLimit(limit)
+        let words = VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(verbatim: name).font(.system(size: size.name, weight: .medium))
+                    .foregroundStyle(rests ? Ink.secondary : .primary).truncationMode(mode)
+                if apart {
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 12 * size.signs))
+                        .foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
             }
-            .padding(.leading, size.gap)
-            // Words on several lines fill the row: they keep clear of the next one's.
-            .padding(.vertical, type.isAccessibilitySize ? 8 : 0)
-            Spacer(minLength: size.aside)
-            // How it goes over since when, a column of their own at the end,
-            // so that every row's words end at the same place.
-            VStack(alignment: .trailing, spacing: 3) {
-                if pull != nil || (online && !snoozed) {
-                    HStack(spacing: 6) {
+            if !line.isEmpty {
+                Text(verbatim: line).font(.system(size: size.line)).foregroundStyle(snoozed ? Ink.secondary : ink)
+            }
+        }
+        .lineLimit(large ? 2 : 1)
+        let since = age.map {
+            Text(verbatim: ConversationAge.words(seconds: $0)).font(.system(size: size.age))
+                .monospacedDigit().foregroundStyle(Ink.tertiary)
+        }
+        return Group {
+            if large {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: size.gap) {
+                        mark.foregroundStyle(Ink.secondary)
                         if let pull { PullMark(note: pull, size: size.signs) }
                         if online && !snoozed { StatusGlyph(state: .init(state), size: size.sign) }
+                        since
                     }
+                    words
                 }
-                if let age {
-                    Text(verbatim: ConversationAge.words(seconds: age)).font(.system(size: size.age))
-                        .monospacedDigit().foregroundStyle(Ink.tertiary).fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            } else {
+                HStack(spacing: 0) {
+                    mark.foregroundStyle(Ink.secondary).frame(width: size.column)
+                    words.padding(.leading, size.gap)
+                    Spacer(minLength: size.aside)
+                    // How it goes over since when, a column of their own at the
+                    // end, so that every row's words end at the same place.
+                    VStack(alignment: .trailing, spacing: 3) {
+                        if pull != nil || (online && !snoozed) {
+                            HStack(spacing: 6) {
+                                if let pull { PullMark(note: pull, size: size.signs) }
+                                if online && !snoozed { StatusGlyph(state: .init(state), size: size.sign) }
+                            }
+                        }
+                        since?.fixedSize()
+                    }
                 }
             }
         }
@@ -1188,24 +1222,43 @@ struct WorkspaceList: View {
     /// A Helper, one line under the agent that opened it.
     private func helper(_ helper: ListHelper, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let deep = CGFloat(row.deep)
+        let large = type.isAccessibilitySize
         return Button {
             if host.online { fleet.select(host, helper.id) } else { fleet.connect(host) }
         } label: {
-            HStack(spacing: 0) {
-                ListMark(program: helper.mark, size: size.helperMark).foregroundStyle(Ink.secondary)
-                    .frame(width: size.helperMark).padding(.leading, (size.column - size.helperMark) / 2)
-                HelperLine(gap: 8) {
-                    Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
-                    if !helper.line.isEmpty {
-                        Text(verbatim: helper.line).foregroundStyle(
-                            helper.state == .waiting || helper.state == .planNeedsYou
-                                ? Ink.waitingText : helper.state == .failed ? Ink.failedText : Ink.secondary)
-                    }
+            let mark = ListMark(program: helper.mark, size: size.helperMark).foregroundStyle(Ink.secondary)
+            let layout =
+                large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HelperLine(gap: 8))
+            let words = layout {
+                Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
+                if !helper.line.isEmpty {
+                    Text(verbatim: helper.line).foregroundStyle(
+                        helper.state == .waiting || helper.state == .planNeedsYou
+                            ? Ink.waitingText : helper.state == .failed ? Ink.failedText : Ink.secondary)
                 }
-                .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
-                Spacer(minLength: 8)
-                if host.online {
-                    StatusGlyph(state: .init(helper.state), size: size.helperSign).frame(width: size.sign)
+            }
+            .font(.system(size: size.helperWords)).lineLimit(large ? 2 : 1)
+            Group {
+                if large {
+                    // As the rows over it: the words under the signs.
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: size.gap) {
+                            mark
+                            if host.online { StatusGlyph(state: .init(helper.state), size: size.helperSign) }
+                        }
+                        words
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                } else {
+                    HStack(spacing: 0) {
+                        mark.frame(width: size.helperMark).padding(.leading, (size.column - size.helperMark) / 2)
+                        words.padding(.leading, size.gap)
+                        Spacer(minLength: 8)
+                        if host.online {
+                            StatusGlyph(state: .init(helper.state), size: size.helperSign).frame(width: size.sign)
+                        }
+                    }
                 }
             }
             .padding(.leading, size.inside + deep * size.step).padding(.trailing, size.inside)
@@ -1214,7 +1267,8 @@ struct WorkspaceList: View {
             // all its Helpers.
             .background(alignment: .leading) {
                 Rectangle().fill(Ink.edge).frame(width: 1.5)
-                    .padding(.leading, size.inside + (deep - 1) * size.step + size.column / 2 - 0.75)
+                    .padding(
+                        .leading, size.inside + (deep - 1) * size.step + (large ? size.mark : size.column) / 2 - 0.75)
             }
             .face(inFront(row, of: page, on: host))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
@@ -1239,7 +1293,7 @@ struct WorkspaceList: View {
             HStack(spacing: 0) {
                 Image(systemName: "apple.terminal").font(.system(size: size.mark * 0.85)).foregroundStyle(Ink.secondary)
                     .frame(width: size.column)
-                Text(verbatim: name).font(.system(size: size.name)).lineLimit(1)
+                Text(verbatim: name).font(.system(size: size.name)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     .padding(.leading, size.gap)
                 Spacer(minLength: 8)
                 if host.online { StatusGlyph(state: .init(state), size: size.sign) }
