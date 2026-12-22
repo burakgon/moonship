@@ -4911,8 +4911,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
         photo.tap()
         // In its bar, or on a cover in the column at the side; the field's own "+" is behind it.
-        let chosen = app.buttons.matching(NSPredicate(format: "label == 'Add' AND identifier != 'chat-attach'"))
-            .firstMatch
+        // The system names it Add, and says Done or Add.
+        let chosen = app.buttons.matching(
+            NSPredicate(format: "(identifier == 'Add' OR label == 'Add') AND identifier != 'chat-attach'")
+        ).firstMatch
         XCTAssertTrue(chosen.waitForExistence(timeout: 5), app.debugDescription)
         chosen.tap()
         let message = element("chat-field")
