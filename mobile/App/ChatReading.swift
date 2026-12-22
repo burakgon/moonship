@@ -213,7 +213,7 @@ struct ChatAboutPage: View {
     var body: some View {
         ScrollViewReader { reader in
             List {
-                Section { facts }.id(ChatAboutPart.top)
+                Section { facts }.listSectionSeparator(.hidden, edges: .top).id(ChatAboutPart.top)
                 if feed.state?.context != nil || feed.state?.usage != nil {
                     Section {
                         context
@@ -274,6 +274,10 @@ struct ChatAboutPage: View {
                         }
                         .accessibilityIdentifier("chat-about-changes")
                     }
+                } header: {
+                    // No name over these: the room alone parts them from the
+                    // group before.
+                    Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).accessibilityHidden(true)
                 }
                 .id(ChatAboutPart.mcp)
             }
