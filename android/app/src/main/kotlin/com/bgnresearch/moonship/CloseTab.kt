@@ -1,31 +1,23 @@
 package com.bgnresearch.moonship
 
 import android.view.accessibility.AccessibilityManager
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.QUIET
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Capture on the user's tap. Another helper can appear before the
  * confirmation window gets its first frame, even on a healthy link. */
@@ -41,6 +33,8 @@ private fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
     fileDraft?.let { if (it.changed || it.uncertain) add(it.name.ifBlank { untitled }) }
 }
 
+/** Closes a tab that was asked to close. Where nothing would be lost with it that Undo does not bring back it goes at once; one in which
+ * a program runs, whose helpers are open or that holds what is not saved is asked about first, with all of that by name. */
 @Composable
 internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -> Unit) {
     val context = LocalContext.current
@@ -48,26 +42,11 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
     val host = target.host
     val helpers = intent.helpers
     val originals = intent.originals
-    var include by remember(intent) { mutableStateOf(false) }
-    var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
-    LaunchedEffect(intent) {
-        if (!target.valid || !host.profile.isBridge) return@LaunchedEffect
-        try {
-            val status = host.request(Request.foreground(target.id)) as? Reply.Foreground
-            if (target.valid) foreground = status
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Keep the conservative warning when a process name is unavailable.
-        }
-    }
-    val label = t(R.string.list_label, "#${target.id} " + intent.name, host.profile.name)
     val untitled = t(R.string.file_new)
-    val sessions = if (include) listOf(target.session) + originals.filterNotNull() else listOf(target.session)
-    val drafts = sessions.flatMap { session ->
-        session.unwrittenFiles(untitled).map { name -> "#${session.id} · " + visibleText(name) }
-    }
-    fun confirm() {
+    val files = target.session.unwrittenFiles(untitled)
+    var foreground by remember(intent) { mutableStateOf<Reply.Foreground?>(null) }
+    var asks by remember(intent) { mutableStateOf(false) }
+    fun close(include: Boolean) {
         val accessible = context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
         cancel()
         if (!target.valid || fleet.lookup(host.id) !== host || fleet.locked || helpers != host.sidebar.helpers(target.id) ||
@@ -81,40 +60,57 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             if (!scheduled) fleet.notice = R.string.target_changed
         }
     }
-    AlertDialog(
-        onDismissRequest = cancel,
-        title = { Text(t(R.string.terminal_close)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t(R.string.terminal_close_question, label), fontWeight = FontWeight.SemiBold)
-                foreground?.program?.filterNot(Char::isISOControl)?.take(160)?.takeIf(String::isNotBlank)?.let {
-                    CopyText(t(R.string.close_program, it), Modifier.testTag("close-program"))
-                }
-                if (foreground?.running != false && !target.session.ended) {
-                    CopyText(t(R.string.close_busy), color = ink.warning)
-                }
-                if (drafts.isNotEmpty()) {
-                    CopyText(t(R.string.close_unsaved_files, drafts.joinToString("\n")),
-                        Modifier.testTag("close-unsaved-files"), color = ink.warning)
-                }
-                Text(if (include) pluralStringResource(R.plurals.terminal_close_helpers, helpers.size, helpers.size)
-                    else t(R.string.terminal_close_warn))
-                if (helpers.isNotEmpty()) {
-                    Toggle(t(R.string.close_helpers, helpers.size), include, Modifier.testTag("close-helpers"),
-                        subtitle = if (!include) t(R.string.close_keep_helpers) else null) { include = it }
-                    if (include) originals.filterNotNull().forEach { helper ->
-                        CopyText(visibleText(helper.tabTitle), Modifier.testTag("close-helper-${helper.id}"))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = ::confirm, modifier = Modifier.testTag("confirm-action")) {
-                Text(t(if (include) R.string.close_group else R.string.close),
-                    color = ink.danger, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = { TextButton(onClick = cancel) { Text(t(R.string.cancel)) } },
-        containerColor = ink.layer,
-    )
+    LaunchedEffect(intent) {
+        if (!target.valid) {
+            cancel()
+            fleet.notice = if (host.interactive) R.string.target_changed else R.string.project_offline
+            return@LaunchedEffect
+        }
+        // The question comes with what it has to say; a computer that takes its time to answer is not waited for longer than this.
+        val late = launch {
+            if (host.profile.isBridge) delay(QUIET)
+            asks = true
+        }
+        val answer = if (!host.profile.isBridge) null else try {
+            host.request(Request.foreground(target.id)) as? Reply.Foreground
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // What runs there is not known: the question says so.
+            null
+        }
+        late.cancel()
+        if (!asks && closesAtOnce(answer?.running, helpers.size, files.size)) close(include = false)
+        else {
+            if (target.valid) foreground = answer
+            asks = true
+        }
+    }
+    if (!asks) return
+    val answers = buildList {
+        add(Answer(t(R.string.session_close_tab), "confirm-action") { close(include = false) })
+        if (helpers.isNotEmpty()) add(Answer(t(R.string.session_close_helpers), "close-helpers") { close(include = true) })
+    }
+    AskBeside(t(R.string.session_close_title, intent.name), answers, cancel, "close-tab", closeLines(target.session, foreground, files, originals.filterNotNull(), untitled))
+}
+
+/** Whether a tab goes without a question. [running] is what its computer says of it, and nothing where it does not say. */
+internal fun closesAtOnce(running: Boolean?, helpers: Int, files: Int) = running == false && helpers == 0 && files == 0
+
+/** What closing a tab ends or loses, each in a line of its own. */
+@Composable
+private fun closeLines(session: Session, foreground: Reply.Foreground?, files: Set<String>, helpers: List<Session>, untitled: String): List<String> = buildList {
+    val facts = session.facts
+    val agent = if (facts.status.isEmpty() && !facts.conversation && session.id !in session.host.sidebar.chats) null else AgentProgram.told(facts.app, facts.program)?.label
+    val program = agent ?: foreground?.program?.let { visibleText(it.take(80)).agentTitle() }.orEmpty()
+    when {
+        session.ended || foreground?.running == false -> Unit
+        session.raw && session.shellMode.multiplexer -> add(t(R.string.session_close_detaches))
+        foreground == null || program.isEmpty() -> add(t(R.string.session_close_may_run))
+        else -> add(t(R.string.session_close_runs, program))
+    }
+    if (files.isNotEmpty()) add(t(R.string.session_close_files, files.joinToString(transform = ::visibleText)))
+    if (helpers.isNotEmpty()) add(pluralStringResource(R.plurals.session_helpers, helpers.size, helpers.size, helpers.joinToString { visibleText(it.tabTitle) }))
+    val theirs = helpers.flatMap { it.unwrittenFiles(untitled) }
+    if (theirs.isNotEmpty()) add(t(R.string.session_close_helper_files, theirs.joinToString(transform = ::visibleText)))
 }

@@ -100,9 +100,13 @@ internal fun WorkspaceEditor(fleet: Fleet, tab: WorkspaceFile) {
     }
     BackHandler { back() }
     if (editor != null) {
+        // Both are read here, as this is composed: what only an effect reads does not run it again. So the tab says from the first letter
+        // on that something in it is not saved, and is asked about before it closes.
+        val dirty = remember(editor) { derivedStateOf { editor.dirty } }.value
+        val saving = page.operation == DocumentJob.Save
         SideEffect {
-            tab.dirty = editor.dirty
-            tab.saving = page.operation == DocumentJob.Save
+            tab.dirty = dirty
+            tab.saving = saving
         }
         ProjectEditorScreen(fleet, page, editor, true, ::back)
         if (tab.leaving && !page.busy) {

@@ -7,6 +7,8 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.test.*
 import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -62,11 +64,13 @@ internal class WorktreeSessionTest : ProjectClient() {
         waitFor("selected tab") { fleet.panel == null && host.selected == id }
     }
 
-    @Test fun longPressActionsBelongToTheTouchedTabAndCloseStillRequiresConfirmation() {
+    @Test fun longPressActionsBelongToTheTouchedTabWhichIsAskedAboutWhileSomethingRunsInIt() {
         assumeTrue(options.getString("projects") == "yes")
         loginDirect()
         assumeTrue(project.isNotEmpty())
         val first = terminal(project, "Build")
+        submit("sleep 600")
+        ui.waitUntil(5_000) { runBlocking(Dispatchers.Main) { (host.request(Request.foreground(first)) as Reply.Foreground).running } }
         val next = terminal(project, "Checks")
         ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
         ui.onNodeWithTag("tab-rename").assertIsDisplayed()
@@ -74,22 +78,24 @@ internal class WorktreeSessionTest : ProjectClient() {
         // The menu belongs to the touched tab; the chosen one stays chosen.
         assertEquals(next, ui.runOnUiThread { host.selected })
         click("tab-rename")
-        ui.onNodeWithTag("terminal-name").performTextReplacement("Payments")
+        ui.onNodeWithTag("terminal-name-field").performTextReplacement("Payments")
         press("terminal-name-save")
         waitFor("the same tab was renamed") { host.sessions[first]?.facts?.name == "Payments" }
         ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
         click("tab-close")
-        ui.onNodeWithTag("confirm-action").assertIsDisplayed()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("confirm-action").fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(hasText("Payments", substring = true) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         assertEquals(2, ui.runOnUiThread { host.sessions.size })
         ui.onNode(hasText(context.getString(R.string.cancel)) and hasAnyAncestor(isDialog())).performClick()
         assertEquals(2, ui.runOnUiThread { host.sessions.size })
         ui.onNodeWithTag("workspace-tab-$first").performTouchInput { longClick() }
         click("tab-close")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("confirm-action").fetchSemanticsNodes().isNotEmpty() }
         press("confirm-action")
-        if (ui.onAllNodesWithTag("finish-close-$first").fetchSemanticsNodes().isNotEmpty()) press("finish-close-$first")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("undo-close-$first").fetchSemanticsNodes().isNotEmpty() }
+        ui.runOnUiThread { host.finishClose(first) }
+        waitFor("the closed one is gone") { host.sessions.keys.toList() == listOf(next) }
         waitFor("neighbor remains usable") { host.selected == next && session.view?.inputEnabled == true }
-        assertEquals(listOf(next), ui.runOnUiThread { host.sessions.keys.toList() })
     }
 
 }

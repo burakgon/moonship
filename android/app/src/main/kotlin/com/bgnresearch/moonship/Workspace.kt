@@ -4,8 +4,6 @@ import android.os.SystemClock
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,11 +12,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.LocalFootEdge
 import com.bgnresearch.moonship.kit.RoundControl
 import com.bgnresearch.moonship.kit.overFoot
-import com.bgnresearch.moonship.kit.tells
 import com.bgnresearch.moonship.kit.yields
 import kotlinx.coroutines.delay
 import androidx.lifecycle.repeatOnLifecycle
@@ -47,8 +43,7 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
         // One surface with the terminal, as in the mock-up: no band around it.
         Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt()))) {
             // On a phone held sideways the keyboard leaves the work a strip: the head waits until it goes down.
-            if (!host.fullScreen) Column(Modifier.yields()) { WorkspaceHeader(state, back) }
-            Status(fleet, host)
+            if (!host.fullScreen) Box(Modifier.yields()) { SessionTop(state, back) }
             val tree = host.group
             // A tab whose Terminal holds a chat opens as the chat, in place of the terminal.
             val live = active?.takeIf { it.document == null && !it.ended }
@@ -73,16 +68,11 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
                     key(room) { ChatScreen(state, active, room) }
                 } else if (active != null && tree != null) {
                     TerminalCanvas(state, tree, Modifier.fillMaxSize())
-                } else NoTerminal(fleet, host)
-                if (host.openingTerminal) {
-                    val opening = t(R.string.terminal_opening)
-                    Row(Modifier.align(Alignment.BottomCenter).padding(8.dp)
-                        .background(ink.raised, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        CircularProgressIndicator(Modifier.size(16.dp), color = ink.tint, strokeWidth = 2.dp)
-                        Text(opening, Modifier.tells(opening), fontSize = 14.sp, lineHeight = 18.sp)
-                    }
-                }
+                } else NoTab(state)
+                // What stands between the person and the computer lies over the session and moves nothing in it: a line that came into the
+                // column would give a program another size, and take the words from under the eyes of who reads.
+                // A file has its own tools at the top: there it lies at the bottom.
+                if (active != null) Box(Modifier.align(if (document == null) Alignment.TopCenter else Alignment.BottomCenter)) { Status(fleet, host) }
             }
             if (active != null && active.document == null && room == null) SessionFoot(state, active)
         }
@@ -145,15 +135,6 @@ internal fun ShipWatch(host: Computer) {
                 delay(4_000)
                 host.ships.read(row.id)
             }
-        }
-    }
-}
-
-@Composable
-private fun NoTerminal(fleet: Fleet, host: Computer) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (host.interactive) Action(t(R.string.new_terminal), icon = G.Plus) {
-            if (host.profile.isBridge) host.projects.newTerminal(fleet) else host.openShell()
         }
     }
 }

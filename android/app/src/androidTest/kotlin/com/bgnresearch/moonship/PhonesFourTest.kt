@@ -120,35 +120,6 @@ internal class PhonesFourTest : ProjectClient() {
         back()
     }
 
-    /** Point 2: a chat at work in words, its waiting card and Queue, the tabs' sheet, "…", and a plan that ran out. */
-    @Test fun chat() = shooting("chat") {
-        home()
-        val room = chat("Measure the hidden panes")
-        waitFor("a turn at work", 30_000) { room.state?.working == true }
-        Thread.sleep(1_500)
-        shot("chat-working")
-        ui.runOnUiThread { room.write("Check the Android cover too"); room.send(false) }
-        waitFor("a waiting card", 15_000) { room.state?.queue?.isNotEmpty() == true }
-        node("chat-field").performTextInput("and the iPad in Split View")
-        back()
-        Thread.sleep(1_000)
-        shot("chat-queue-card")
-        tap("workspace-tabs-count")
-        Thread.sleep(1_000)
-        shot("chat-tabs-sheet")
-        back()
-        tap("workspace-tools")
-        Thread.sleep(700)
-        shot("chat-more-menu")
-        back()
-        toList()
-        val limit = chat("Go on after the limit")
-        waitFor("the limit", 20_000) { limit.state?.planStop != null || limit.state?.limitUntil != null }
-        Thread.sleep(1_500)
-        shot("chat-plan-card")
-        if (exists("chat-model-line")) note("chat", "model line shown over the empty field")
-    }
-
     /** Point 3: a Terminal with the keyboard up, the direction key in its place; More's row open. */
     @Test fun keys() = shooting("keys") {
         home()

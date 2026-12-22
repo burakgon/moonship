@@ -183,6 +183,32 @@ internal class KitTest {
         assertEquals(listOf("60"), said)
     }
 
+    @Test fun theMenuOfAHeadStandsUnderItHoweverLongItIsAndDoesNotMoveOnTheWayIntoARow() {
+        draw {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                PageMenu("page-more") {
+                    group {
+                        more("Actions", tag = "row-more") { group { item("Bench", tag = "row-bench") { said += "bench" } } }
+                        for (n in 1..60) item("Row $n", tag = "row-$n") { said += "$n" }
+                    }
+                }
+            }
+        }
+        fun top(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().positionOnScreen.y
+        ui.onNodeWithTag("page-more").performClick()
+        settle()
+        val under = top("page-more") + ui.onNodeWithTag("page-more").fetchSemanticsNode().size.height
+        val first = top("row-more")
+        assertTrue("$first is not under $under", first >= under)
+        ui.onNodeWithTag("row-more").performClick()
+        settle()
+        assertEquals(first, top("menu-back"), 1f)
+        ui.onNodeWithTag("menu-back").performClick()
+        settle()
+        ui.onNodeWithTag("row-60").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("60"), said)
+    }
+
     // The tabs
 
     private val tabs = (1..12).map { TabChip(it, "Terminal $it", if (it == 9) Status.Question else Status.Idle, value = if (it == 9) "Allow edit?" else "", tag = "tab-$it") }
@@ -207,6 +233,34 @@ internal class KitTest {
         ui.onNodeWithTag("tab-11").performClick()
         settle()
         assertEquals(11, open)
+    }
+
+    @Test fun aLongOpenTabLeavesTheSignOfTheNextInSightOnANarrowLineAndHasTheLineWhereItIsAlone() {
+        var many by mutableStateOf(true)
+        val long = (1..3).map { TabChip(it, "Fix the list of projects once it is folded", Status.Working, tag = "tab-$it") }
+        draw(width = 216.dp) { TabChips(if (many) long else long.take(1), 1, {}, tag = "strip") }
+        settle()
+        val strip = bounds("strip")
+        // Its padding and its sign, before the line fades out.
+        assertTrue("${bounds("tab-2")} in $strip", bounds("tab-2").left + 26 * density <= strip.right - 20 * density)
+        val wide = bounds("tab-1").width
+        ui.runOnUiThread { many = false }
+        settle()
+        assertTrue(bounds("tab-1").width > wide && bounds("tab-1").right <= strip.right)
+    }
+
+    @Test fun theOpenTabStaysWholeAsItGrowsAndIsNotFetchedBackFromWhereAFingerMovedIt() {
+        var unsaved by mutableStateOf(false)
+        draw(width = 320.dp) { TabChips(tabs.map { if (it.id == 12) it.copy(unsaved = unsaved) else it }, 12, {}, tag = "strip") }
+        settle()
+        val before = bounds("tab-12").width
+        ui.runOnUiThread { unsaved = true }
+        settle()
+        assertTrue(bounds("tab-12").width > before)
+        assertEquals(bounds("strip").right, bounds("tab-12").right, 1f)
+        ui.onNodeWithTag("strip").performScrollToIndex(0)
+        settle()
+        assertEquals(bounds("strip").left, bounds("tab-1").left, 1f)
     }
 
     @Test fun aLongPressOpensTheMenuOfTheTouchedTabAndNotOfTheOpenOne() {

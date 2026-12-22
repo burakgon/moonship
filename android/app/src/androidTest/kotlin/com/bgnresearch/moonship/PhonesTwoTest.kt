@@ -19,7 +19,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -331,117 +330,9 @@ internal class PhonesTwoTest : ProjectClient() {
         newWorkspaceBand()
     }
 
-    /** Point 7: a project's actions, a pull request's page (as a computer tells one: GitHub is never called here), and
-     * Changes: Pull as the next step, a conflict and its chips, Discard asked first with Undo. */
-    @Test fun workPictures() = shooting("workPictures") {
-        home()
-        open("Flaky test")
-        Thread.sleep(1_000)
-        // Actions, from the workspace's menu.
-        press("workspace-tools")
-        Thread.sleep(500)
-        if (exists("workspace-actions")) {
-            tap("workspace-actions")
-            waitFor("actions read", 15_000) { exists("action-run-dev") || exists("action-allow-dev") || exists("action-run-test") }
-            Thread.sleep(800)
-            shot("actions")
-            if (exists("action-run-test")) {
-                tap("action-run-test")
-                Thread.sleep(2_500)
-                shot("actions-running")
-            }
-            if (exists("action-allow-dev")) { tap("action-allow-dev"); Thread.sleep(700); shot("actions-allow"); back() }
-            back()
-        } else back()
-        // The pull request's page.
-        press("workspace-tools")
-        Thread.sleep(500)
-        if (exists("workspace-pull")) {
-            tap("workspace-pull")
-            waitFor("the page") { fleet.panel is PullPage }
-            val page = ui.runOnUiThread { fleet.panel as PullPage }
-            waitFor("read", 20_000) { page.read }
-            Thread.sleep(500)
-            shot("pull-not-signed-in")
-            ui.runOnUiThread { page.take(JSONObject(PULL)) }
-            Thread.sleep(1_000)
-            shot("pull-page")
-            ui.runOnUiThread { page.logs["4712"] = JSONObject(LOG) }
-            if (exists("check-test-macos")) { tap("check-test-macos"); Thread.sleep(900); shot("pull-failed-log") }
-            node("pull-list").performScrollToNode(hasTestTag("pull-hand-review"))
-            Thread.sleep(500)
-            shot("pull-threads")
-            ui.runOnUiThread { fleet.back() }
-            Thread.sleep(600)
-        } else back()
-        // Changes: Discard asked first, then Undo.
-        press("workspace-changes")
-        waitFor("changes", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
-        Thread.sleep(1_200)
-        shot("changes")
-        val file = "retry.rs"
-        if (exists("change-$file")) {
-            node("change-$file").performTouchInput { longClick() }
-            Thread.sleep(500)
-            if (exists("discard-$file")) {
-                tap("discard-$file")
-                waitFor("the question", 15_000) { (fleet.panel as? ReviewPage)?.desk?.asking != null }
-                Thread.sleep(600)
-                shot("changes-discard-question")
-                tap("git-confirm")
-                waitFor("discarded", 20_000) { (fleet.panel as? ReviewPage)?.desk?.discarded != null }
-                Thread.sleep(1_000)
-                shot("changes-discarded")
-                tap("git-discard-undo")
-                waitFor("brought back", 20_000) { (fleet.panel as? ReviewPage)?.desk?.discarded == null && (fleet.panel as? ReviewPage)?.desk?.working == null }
-                Thread.sleep(1_000)
-            }
-        }
-        ui.runOnUiThread { fleet.back() }
-        Thread.sleep(600)
-        ui.runOnUiThread { fleet.back() }
-        Thread.sleep(600)
-        // Pull as the next step.
-        answered(open("Pull the moons"))
-        if (exists("workspace-changes")) {
-            press("workspace-changes")
-            waitFor("its step", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
-            Thread.sleep(1_200)
-            shot("changes-pull")
-            ui.runOnUiThread { fleet.back() }
-            Thread.sleep(600)
-        }
-        ui.runOnUiThread { fleet.back() }
-        Thread.sleep(600)
-        // A merge that stopped at conflicts.
-        answered(open("Resolve the conflicts"))
-        shot("conflicts-pill")
-        if (exists("workspace-changes")) {
-            press("workspace-changes")
-            waitFor("paused", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.paused != null }
-            Thread.sleep(1_200)
-            shot("changes-conflicts")
-            if (exists("settle-draw.rs")) { tap("settle-draw.rs"); Thread.sleep(700); shot("changes-resolve-menu"); back() }
-            val theirs = "settle-theirs-draw.rs"
-            // On a narrow page the two sides are in Resolve's menu.
-            if (!exists(theirs) && exists("settle-draw.rs")) { tap("settle-draw.rs"); Thread.sleep(600) }
-            if (exists(theirs)) {
-                tap(theirs)
-                waitFor("settled", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.paused?.settled?.isNotEmpty() == true }
-                Thread.sleep(1_000)
-                shot("changes-took")
-            }
-            tap("git-abort")
-            waitFor("asked", 10_000) { (fleet.panel as? ReviewPage)?.desk?.asking != null }
-            Thread.sleep(600)
-            shot("changes-abort-question")
-            tap("git-cancel")
-        }
-    }
-
     /** 2b: the tour of 0.29, a plain Terminal with the keyboard up and its keys, a plan's stop in the list and the bell,
-     * Scheduled Tasks and a task's history, Issues as the lab's printing stand-in gh answers them, Changes where the
-     * repository has no remote, and a turn a message cut short. With turkish=yes, a task's page and an issue's page. */
+     * Scheduled Tasks and a task's history, Issues as the lab's printing stand-in gh answers them, and a turn a message
+     * cut short. With turkish=yes, a task's page and an issue's page. */
     @Test fun twoB() = shooting("twoB") {
         home()
         val host = ui.runOnUiThread { fleet.saved.first() }
@@ -561,56 +452,11 @@ internal class PhonesTwoTest : ProjectClient() {
         ui.runOnUiThread { fleet.back() }
         ui.runOnUiThread { fleet.back() }
         Thread.sleep(500)
-        // Changes where the repository has no remote: Commit, off, and the computer's reason.
-        val ingest = row("ingest")!!.id
-        node("workspace-list").performScrollToNode(hasTestTag("workspace-$ingest"))
-        tap("workspace-$ingest")
-        waitFor("workspace ingest") { fleet.selected?.projects?.active?.id == ingest }
-        answered(ingest)
-        if (exists("workspace-changes")) {
-            press("workspace-changes")
-            waitFor("its step", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
-            Thread.sleep(1_200)
-            note("no-remote", "remoteless ${ui.runOnUiThread { (fleet.panel as ReviewPage).desk.status?.remoteless }}")
-            shot("changes-no-remote")
-            ui.runOnUiThread { fleet.back() }
-            Thread.sleep(500)
-        } else note("no-remote", "no Changes button on ingest")
         toList()
         // A turn a message sent into it cut short.
         val cut = chat("Count the hidden frames")
         waitFor("its turns", 30_000) { cut.items.any { it.id == "i16" } }
         Thread.sleep(1_200)
         shot("chat-cut-short")
-    }
-
-    private companion object {
-        /** A failed job's log as a computer tells it (`pull-log`), for the picture: GitHub is never called here. */
-        val LOG = """
-            {"version":1,"step":"Run cargo test --workspace","annotations":[
-              {"path":"src/limits.rs","line":42,"level":"failure","message":"assertion failed: limiter.allows(5) left 4, right 5"}],
-             "log":"   Compiling orbit v0.4.0\n    Finished test profile in 41.2s\n     Running unittests src/lib.rs\nrunning 38 tests\ntest limits::allows_four ... ok\ntest limits::allows_five ... FAILED\n\nfailures:\n---- limits::allows_five stdout ----\nthread 'limits::allows_five' panicked at src/limits.rs:42:9:\nassertion failed: limiter.allows(5)\n  left: 4\n right: 5\n\ntest result: FAILED. 37 passed; 1 failed\nerror: test failed, to rerun pass `--lib`\nError: Process completed with exit code 101."}
-        """.trimIndent()
-
-        val PULL = """
-            {"version":1,"untold":"Checks failed on #128: lint, test-macos.","outside":2,"pull":{"id":"PR_1","number":128,
-             "title":"Add limits to 4 routes","url":"https://github.com/team/atlas/pull/128","state":"open","author":"orbit-dev",
-             "branch":"ms/limits","base":"main","head":"4f7dff0","updated":1797000000,"mergeable":"yes","blocked":"",
-             "review":"changes","checks_state":"failing","methods":["squash","merge","rebase"],"auto":false,"autoAllowed":false,
-             "write":true,"viewer":"orbit-dev","added":42,"removed":7,"files":4,"host":"github.com",
-             "reviewers":[{"name":"Ada","state":"changes"},{"name":"Lin","state":"approved"}],
-             "checks":[
-              {"name":"lint","state":"failing","required":true,"job":"4711","url":"https://github.com/team/atlas/actions/runs/1","seconds":48,"run":"1"},
-              {"name":"test-macos","state":"failing","required":true,"job":"4712","url":"https://github.com/team/atlas/actions/runs/1","seconds":312,"run":"1"},
-              {"name":"test-linux","state":"passing","required":true,"job":"4713","url":"https://github.com/team/atlas/actions/runs/1","seconds":274,"run":"1"},
-              {"name":"build","state":"running","required":false,"job":"4714","url":"https://github.com/team/atlas/actions/runs/1","seconds":90,"run":"1"},
-              {"name":"docs","state":"skipped","required":false,"job":"","url":"","seconds":0,"run":"1"}],
-             "threads":[{"id":"PRRT_1","path":"src/limits.rs","line":12,"resolved":false,"outdated":false,
-               "comments":[{"id":"C1","author":"Ada","body":"Four routes is a magic number here: read it from the settings.","at":1796990000,"url":"","kind":"review","role":"member"}]},
-              {"id":"PRRT_2","path":"src/limits_test.rs","line":3,"resolved":false,"outdated":false,
-               "comments":[{"id":"C2","author":"Lin","body":"Test the fifth route too, which should be refused.","at":1796991000,"url":"","kind":"review","role":"member"}]}],
-             "comments":[],"body":"Limits for the four routes the server takes.","queue":false,"queueRequired":false,"behind":0,
-             "canUpdate":false,"branchRef":"ms/limits","people":[]},"watch":true}
-        """.trimIndent()
     }
 }

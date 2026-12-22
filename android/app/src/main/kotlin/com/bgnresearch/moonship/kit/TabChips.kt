@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,13 +109,23 @@ internal fun <T : Any> TabChips(tabs: List<TabChip<T>>, open: T?, choose: (T) ->
         // It glides only from one tab to another; a strip that comes, or gets another width, has the open tab in its middle at once.
         state.bringToMiddle(at, still || stood == null || stood == open)
         stood = open
+        // While it is open its name can change, or it gets the dot of what is not saved: grown, it would stand half under the edge. One
+        // that a finger has moved out of sight stays there.
+        var size = state.placed(at)?.size
+        snapshotFlow { state.placed(at)?.size }.collect { now ->
+            if (now == null || now == size) return@collect
+            size = now
+            state.bringToMiddle(at, still)
+        }
     }
     val before by animateFloatAsState(if (state.canScrollBackward) 0f else 1f, if (still) snap() else tween(150), label = "before")
     val after by animateFloatAsState(if (state.canScrollForward) 0f else 1f, if (still) snap() else tween(150), label = "after")
-    // A long name keeps both its ends and is cut between them; the open tab is never wider than the line.
+    // A long name keeps both its ends and is cut between them. The open tab is never wider than the line, and where there are more it
+    // leaves the beginning of the next in sight, with the sign of how that one goes: on a narrow screen it would look like the only one.
     val most = with(LocalDensity.current) {
         val name = 160.dp * fontScale.coerceIn(1f, 1.5f)
-        if (width == 0) name else minOf(name, (width.toDp() - edge * 2 - 20.dp - CHIP * 2 - 6.dp - SIGN.grown()).coerceAtLeast(48.dp))
+        val beside = if (tabs.size > 1) BESIDE else 20.dp
+        if (width == 0) name else minOf(name, (width.toDp() - edge * 2 - beside - CHIP * 2 - 6.dp - SIGN.grown()).coerceAtLeast(48.dp))
     }
     LazyRow(modifier.fillMaxWidth().tagged(tag).selectableGroup().onSizeChanged { width = it.width }.fades(20.dp, vertical = false, { before }, { after }),
         state, PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -125,11 +136,14 @@ internal fun <T : Any> TabChips(tabs: List<TabChip<T>>, open: T?, choose: (T) ->
 /** On both sides of a chip's words. */
 private val CHIP = 12.dp
 private val SIGN = 14.dp
+/** What the open tab leaves of a narrow line to those on both sides of it. */
+private val BESIDE = 72.dp
+
+private fun LazyListState.placed(at: Int) = layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
 
 private suspend fun LazyListState.bringToMiddle(at: Int, still: Boolean) {
-    fun placed() = layoutInfo.visibleItemsInfo.firstOrNull { it.index == at }
-    if (placed() == null) if (still) scrollToItem(at) else animateScrollToItem(at)
-    val chip = placed() ?: return
+    if (placed(at) == null) if (still) scrollToItem(at) else animateScrollToItem(at)
+    val chip = placed(at) ?: return
     val by = toMiddle(chip.offset, chip.size, layoutInfo.viewportStartOffset, layoutInfo.viewportEndOffset)
     if (still) scrollBy(by) else animateScrollBy(by, tween(260))
 }

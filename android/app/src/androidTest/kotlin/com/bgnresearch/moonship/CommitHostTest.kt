@@ -29,7 +29,7 @@ internal class CommitHostTest : ProjectClient() {
         ui.waitUntil(5_000) { ui.runOnUiThread { host.ships.supported != null } }
         if (ui.runOnUiThread { host.ships.supported == true }) ui.runOnUiThread { host.ships.older() }
         press("workspace-tools")
-        click("workspace-review")
+        click("workspace-changes")
         waitFor("working repository") { (fleet.panel as? ReviewPage)?.repo?.root == project }
         val review = ui.runOnUiThread { fleet.panel as ReviewPage }
         ui.onNodeWithTag("review-commit").assertDoesNotExist()
@@ -104,9 +104,8 @@ internal class CommitHostTest : ProjectClient() {
         ui.waitUntil(8_000) { ui.runOnUiThread { host.ships.supported != true } }
         Thread.sleep(2_000)
         assertTrue(ui.runOnUiThread { host.ships.supported != true })
-        ui.onNodeWithTag("workspace-changes").assertDoesNotExist()
         press("workspace-tools")
-        click("workspace-review")
+        click("workspace-changes")
         waitFor("the review as it is") { (fleet.panel as? ReviewPage)?.repo?.root == project }
         ui.onNodeWithTag("next-step").assertDoesNotExist()
         capture("older-changes")

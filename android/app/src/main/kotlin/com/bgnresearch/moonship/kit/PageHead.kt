@@ -63,7 +63,7 @@ internal fun PageHead(title: String, modifier: Modifier = Modifier, subtitle: St
                     Name(title, subtitle, Modifier.weight(1f, fill = false))
                     Glyph(G.ChevronDown, Modifier.padding(start = 6.dp), tint = ink.muted, size = 18.dp)
                 }
-                MenuPopup(open, { open = false }, rows = menu)
+                MenuPopup(open, { open = false }, head = true, rows = menu)
             }
         }
         tools()

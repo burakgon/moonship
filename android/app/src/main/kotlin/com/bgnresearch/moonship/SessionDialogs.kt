@@ -1,22 +1,24 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.kit.NameAlert
 
 @Composable
 internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
     val context = LocalContext.current
+    // A fold and a turn make the window anew, and this state with it: a name that was being typed is there again as it was left.
+    var renaming by rememberSaveable { mutableStateOf<Int?>(null) }
+    val left = remember { renaming }
+    LaunchedEffect(Unit) { if (state.rename == null) left?.let(host.sessions::get)?.let { state.rename = Target(it) } }
+    val named = state.rename?.id
+    SideEffect { renaming = named }
     state.rename?.let { RenameTab(it) { state.rename = null } }
-    state.actions?.let { ws -> ActionsSheet(state.fleet, host, ws) { state.actions = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     state.asChat?.let { intent ->
         val facts = intent.target.session.facts
@@ -57,32 +59,18 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     }
 }
 
-/** A tab's new name, asked for from its own menu: on its tab, or on its row in the list. */
+/** A tab's new name, asked for from its own menu: on its tab, or on its row in the list. Left empty the tab takes its program's again,
+ * which the field shows meanwhile. */
 @Composable
 internal fun RenameTab(target: Target, done: () -> Unit) {
-    val host = target.host
-    var text by remember(target) { mutableStateOf(target.session.facts.name) }
-    val name = text.trim()
-    val valid = name.none(Char::isISOControl) && name.codePointCount(0, name.length) <= 256 &&
-        name.toByteArray().decodeToString() == name
-    AlertDialog(
-        onDismissRequest = done, title = { Text(t(R.string.rename)) },
-        text = {
-            Column {
-                Field(text, t(R.string.terminal_name), Modifier.testTag("terminal-name"), focus = true,
-                    invalid = !valid) { text = it }
-                if (!valid) ErrorNote(t(R.string.terminal_name_limit))
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                // A tab's own menu renames it without choosing it first.
-                if (target.valid && valid) host.perform(Request.rename(target.id, name))
-                done()
-            }, modifier = Modifier.testTag("terminal-name-save"), enabled = target.valid && valid) {
-                Text(t(R.string.save))
-            }
-        },
-        dismissButton = { TextButton(onClick = done) { Text(t(R.string.cancel)) } },
-    )
+    NameAlert(t(R.string.session_rename_title), target.session.facts.name, visibleText(target.session.ownTitle), {
+        // A tab's own menu renames it without choosing it first.
+        if (target.valid) target.host.perform(Request.rename(target.id, it))
+    }, done, "terminal-name", confirm = t(R.string.session_rename_now)) { name ->
+        when {
+            !target.valid -> t(if (target.host.interactive) R.string.target_changed else R.string.project_offline)
+            name.any(Char::isISOControl) || name.codePointCount(0, name.length) > 256 || name.toByteArray().decodeToString() != name -> t(R.string.terminal_name_limit)
+            else -> null
+        }
+    }
 }

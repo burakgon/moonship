@@ -9,18 +9,26 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.DropdownMenuPopupPositionProvider
+import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,6 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -38,7 +50,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.G
@@ -58,15 +75,22 @@ internal fun PageMenu(tag: String, modifier: Modifier = Modifier, name: String =
             opening()
             open = true
         }
-        MenuPopup(open, { open = false }, rows = rows)
+        MenuPopup(open, { open = false }, head = true, rows = rows)
     }
 }
 
 /** A menu at what it is about: put it into the same box as that control or row. A press on a row puts the menu away and then does
- * what the row says; the menu still holds the window's focus at that moment. */
+ * what the row says; the menu still holds the window's focus at that moment. It stands where it has room; the one of a page's [head]
+ * stands under it whatever its length, and what has no room down to the system's bar or the keyboard scrolls. */
 @Composable
-internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = Modifier, rows: MenuRows.() -> Unit) {
-    DropdownMenuPopup(open, dismiss, modifier) {
+internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = Modifier, head: Boolean = false, rows: MenuRows.() -> Unit) {
+    val whole = LocalWindowInfo.current
+    val taken = WindowInsets.navigationBars.union(WindowInsets.ime)
+    val edge = with(LocalDensity.current) { Measure.gap.roundToPx() }
+    var under by remember { mutableIntStateOf(0) }
+    if (head) Spacer(Modifier.onGloballyPositioned { under = it.parentLayoutCoordinates?.boundsInWindow()?.bottom?.toInt() ?: 0 })
+    DropdownMenuPopup(open, dismiss, modifier, if (head) remember(whole, edge) { UnderHead({ whole.containerSize.width }, edge) }
+        else MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)) {
         val resources = LocalResources.current
         // Lives as long as the menu is up: the next one begins at its first rows again.
         var way by remember { mutableStateOf(emptyList<String>()) }
@@ -76,7 +100,9 @@ internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = 
         val shown = groups.size + if (opened != null) 1 else 0
         // Wide enough for three words beside each other, and no wider than a phone's window at the largest text.
         val widest = (MENU * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)).coerceAtMost(window.first - Measure.margin * 2)
-        Column(Modifier.heightIn(max = window.second - Measure.target).widthIn(if (groups.any(MenuGroup::beside)) widest else 200.dp, widest)
+        Column(Modifier.heightIn(max = window.second - Measure.target)
+            .then(if (head) Modifier.noHigher { whole.containerSize.height - under - taken.getBottom(this) - edge } else Modifier)
+            .widthIn(if (groups.any(MenuGroup::beside)) widest else 200.dp, widest)
             .width(IntrinsicSize.Max).scrolls(),
             verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing)) {
             if (opened != null) Plate(0, shown) {
@@ -112,6 +138,30 @@ internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = 
             }
         }
     }
+}
+
+/** Under what opened it, from its start or else up to its end, and never at the window's [edge]. The library counts a target's height as
+ * taken at both ends of the window and puts a menu that is higher than the rest to the top: over its own button, so that a second tap
+ * meets a row, and elsewhere again once a row was opened that has fewer. Beside a camera it also takes the window as narrower than it is. */
+private class UnderHead(private val window: () -> Int, private val edge: Int) : DropdownMenuPopupPositionProvider {
+    override var transformOrigin by mutableStateOf(TransformOrigin(0f, 0f))
+        private set
+
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val width = popupContentSize.width
+        val last = (window() - edge - width).coerceAtLeast(edge)
+        val sides = listOf(anchorBounds.left, anchorBounds.right - width).let { if (layoutDirection == LayoutDirection.Ltr) it else it.reversed() }
+        val left = sides.firstOrNull { it in edge..last } ?: sides.last().coerceIn(edge, last)
+        transformOrigin = TransformOrigin(if (left < anchorBounds.left) 1f else 0f, 0f)
+        return IntOffset(left, anchorBounds.bottom)
+    }
+}
+
+/** No higher than [most] says while it is measured, and never less than two rows. */
+private fun Modifier.noHigher(most: Density.() -> Int) = layout { content, limits ->
+    val high = minOf(limits.maxHeight, most().coerceAtLeast((Measure.target * 2).roundToPx()))
+    val placed = content.measure(limits.copy(minHeight = minOf(limits.minHeight, high), maxHeight = high))
+    layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
 /** From one side of a menu to the other, where it holds a trio. */

@@ -7,6 +7,7 @@ import com.bgnresearch.moonship.bridge.AgentAttempt
 import com.bgnresearch.moonship.bridge.AgentMessage
 import com.bgnresearch.moonship.bridge.AgentModel
 import com.bgnresearch.moonship.bridge.Consultations
+import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Turn
@@ -217,13 +218,20 @@ internal val Session.latestTurn: Turn?
 /** The names a shell goes by alone: a tab of one is called by its folder too (0.31), "orbit · zsh", never "sh" twice. */
 private val SHELLS = setOf("sh", "zsh", "bash", "fish", "dash", "ksh", "tcsh", "nu", "pwsh", "-sh", "-zsh", "-bash")
 
-internal val Session.tabTitle: String
-    get() = facts.name.ifBlank {
-        if (!facts.conversation) facts.label.let { label ->
-            val folder = facts.folder.trimEnd('/').substringAfterLast('/')
-            if (label.trim() in SHELLS && folder.isNotEmpty()) "$folder · ${label.trim().removePrefix("-")}" else label
-        }
-        else conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty().ifBlank { facts.label } }
+/** What a tab is called: as the person named it, else [ownTitle]. */
+internal val Session.tabTitle: String get() = facts.name.ifBlank { ownTitle }
+
+/** What it is called while nobody gave it a name: by its conversation, or by its program. */
+internal val Session.ownTitle: String
+    get() = if (!facts.conversation) facts.programTitle
+        else conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty().ifBlank { facts.copy(name = "").label } }
+
+/** What its program calls it, and a shell its folder too, whatever name a person gave it. */
+internal val Facts.programTitle: String
+    get() {
+        val label = copy(name = "").label
+        val place = folder.trimEnd('/').substringAfterLast('/')
+        return if (label.trim() in SHELLS && place.isNotEmpty()) "$place · ${label.trim().removePrefix("-")}" else label
     }
 
 internal val Turn.statusLabel: Int

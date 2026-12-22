@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The row at the top of a session: its tabs, what "…" offers, a tab's name, what closing it ends, and the project's actions. -->
+    <string name="session_new_tab">Yeni Sekme</string>
+    <string name="session_new_terminal">Yeni Terminal</string>
+    <string name="session_no_tab">Açık sekme yok</string>
+    <string name="session_review">Yeni Terminalleri İncele</string>
+    <string name="session_sign_in">Giriş Yap</string>
+    <string name="session_full">Tam Ekran</string>
+    <string name="session_about">Hakkında</string>
+    <string name="session_show_side">Yan Bölmeyi Göster</string>
+    <string name="session_hide_side">Yan Bölmeyi Gizle</string>
+    <string name="session_shows">Sohbetlerde Görünen</string>
+    <string name="session_unsaved">Kaydedilmedi</string>
+    <string name="session_rename">Yeniden Adlandır…</string>
+    <string name="session_rename_title">Sekmeyi Yeniden Adlandır</string>
+    <string name="session_rename_now">Adlandır</string>
+    <string name="session_close_tab">Sekmeyi Kapat</string>
+    <string name="session_close_file">Dosyayı Kapat</string>
+    <string name="session_close_title">“%1$s” kapatılsın mı?</string>
+    <string name="session_close_helpers">Yardımcılarıyla Birlikte Kapat</string>
+    <string name="session_close_runs">%1$s çalışıyor.</string>
+    <string name="session_close_may_run">Terminali kapatırsanız çalışan işlemler sona erebilir.</string>
+    <string name="session_close_detaches">İstemci bağlantısı kesilir. Oturum bilgisayarda açık kalır.</string>
+    <string name="session_close_files">%1$s içinde yazdıklarınız kaydedilmedi. Sekmeyle birlikte gider.</string>
+    <string name="session_close_helper_files">Yardımcılarla birlikte %1$s içinde yazıp kaydetmedikleriniz de gider.</string>
+    <plurals name="session_helpers">
+        <item quantity="one">%1$d yardımcısı var: %2$s.</item>
+        <item quantity="other">%1$d yardımcısı var: %2$s.</item>
+    </plurals>
+    <string name="session_action_show">Terminalini Göster</string>
+    <string name="session_action_now">Şimdi Çalıştır</string>
+    <string name="session_action_again">Yeniden Çalıştır</string>
+    <string name="session_action_allow">İzin Ver…</string>
+    <string name="session_action_asks">Kendiliğinden çalışmak istiyor</string>
+    <string name="session_action_question">“%1$s” Kendiliğinden Çalışsın mı?</string>
+</resources>

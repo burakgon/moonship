@@ -558,7 +558,7 @@ internal class FrameTest : Tour() {
                     if (width > 600) continue
                     // What is open has a head in the bar's place, and no line of that is cut either.
                     open("Flaky test")
-                    val head = words("workspace-heading")
+                    val head = words("session-top")
                     assertTrue(head.isNotEmpty())
                     for (line in head) assertTrue("${line.layoutInput.text} in $language", line.asHighAsItsWords)
                     back()
@@ -586,13 +586,13 @@ internal class FrameTest : Tour() {
         ui.waitForIdle()
         assertTrue(chosen("panel-files"))
         shot("frame-third-files", 2_000)
-        tap("panel-toggle")
+        press("panel-toggle")
         ui.waitForIdle()
         assertFalse(exists("side-panel"))
         open("Flaky test")
         main { fleet.panelOf = "changes" }
         assertFalse(exists("side-panel"))
-        tap("panel-toggle")
+        press("panel-toggle")
         wait("next-step")
         shot("frame-third-changes", 600)
         tap("next-step")
