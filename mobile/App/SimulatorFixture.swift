@@ -211,7 +211,10 @@
         ///   field: `-MoonshipTestDraft WORDS`, an empty string for none);
         ///   `nokeyboard` puts it away (`list` and `place` do so too).
         /// - `page:changes|files|project|pull|sessions|compose|send|rename|close|copy`:
-        ///   that page of the Terminal in front.
+        ///   that page of the Terminal in front. Of a chat in front also
+        ///   `about`, at a part of it `context`, `running`, `todos` or `mcp`;
+        ///   the sheets `continue`, `access` and `shows`; and `edit`, the
+        ///   question before its last message that can be is written anew.
         /// - `folder:PATH`, `file:PATH`: that folder, or that file, in Files,
         ///   by its path from the Terminal's folder; `search:WORDS`: what is
         ///   looked for there.
@@ -367,10 +370,19 @@
                 case "rename": rename(id, on: host)
                 case "close": panel = .close(host.id, id)
                 case "copy": panel = .copyMode(host.id, id)
-                case "about":
-                    // A chat's About, pushed over it.
+                case "about", "context", "running", "todos", "mcp", "continue", "access", "shows":
+                    // A chat's About, pushed over it, at its top or at one of
+                    // its parts; or a sheet over the chat.
                     guard let terminal = host.terminals[id], terminal.showsChatView else { return "no chat in front" }
-                    terminal.chatFeed().sheet = .about
+                    let sheets: [String: ChatSheet] = [
+                        "running": .running, "continue": .continueWith, "access": .access, "shows": .shows,
+                    ]
+                    terminal.chatFeed().sheet = sheets[value] ?? ChatPanel(rawValue: value).map { .panel($0) } ?? .about
+                case "edit":
+                    // The question before the last message that can be is written anew.
+                    guard let feed = host.terminals[id]?.chatFeed(), let item = feed.items.last(where: feed.editable)
+                    else { return "no message to write anew" }
+                    feed.rewinding = item
                 default: return "no page \(value)"
                 }
             case "folder", "file", "search":
