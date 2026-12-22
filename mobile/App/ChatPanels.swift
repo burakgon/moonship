@@ -49,6 +49,8 @@ struct ChatPanelLook: View {
     @State private var told: ChatValue?
     @State private var problem: String?
     @State private var busy: Set<String> = []
+    /// The servers whose tools are open.
+    @State private var shown: Set<String> = []
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
@@ -255,7 +257,11 @@ struct ChatPanelLook: View {
                 }
                 let tools = (server["tools"]?.array ?? []).prefix(80)
                 if !tools.isEmpty {
-                    DisclosureGroup(tools.count == 1 ? "1 tool" : "\(tools.count) tools") {
+                    let open = shown.contains(name)
+                    let opens = Binding(
+                        get: { open }, set: { if $0 { shown.insert(name) } else { shown.remove(name) } })
+                    FoldRow(open: opens) { Text(tools.count == 1 ? "1 tool" : "\(tools.count) tools") }
+                    if open {
                         ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: tool["name"]?.string ?? "").font(.callout.monospaced())

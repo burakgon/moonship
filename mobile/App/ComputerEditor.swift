@@ -221,9 +221,11 @@ struct AddressRows: View {
 /// The keys a computer is known by over SSH, behind a row.
 struct SSHFingerprints: View {
     let keys: [String]
+    @State private var open = false
 
     var body: some View {
-        DisclosureGroup("SSH Fingerprints") {
+        FoldRow(open: $open) { Text("SSH Fingerprints") }
+        if open {
             ForEach(keys, id: \.self) { key in
                 Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
                     .textSelection(.enabled)

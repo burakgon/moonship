@@ -87,6 +87,28 @@ struct ValueRow: LabeledContentStyle {
     }
 }
 
+/// A row that opens what stands under it in its own place: its sign turns as
+/// it does. The system's own takes the page's ink for that sign.
+struct FoldRow<Name: View>: View {
+    @Binding var open: Bool
+    @ViewBuilder let name: Name
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
+            HStack(spacing: Measure.gap) {
+                name
+                Spacer(minLength: 0)
+                WaySign(name: "chevron.down").rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+    }
+}
+
 /// A name and what it is, to be read: one line, or `lines`, the second cut in
 /// its middle where it is longer. At the largest sizes it stands under the
 /// name, with the row's width and more than one line.

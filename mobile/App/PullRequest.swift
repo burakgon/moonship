@@ -220,18 +220,9 @@ struct PullRequestPage: View {
         let done = page.threads.filter(\.resolved)
         if !done.isEmpty {
             Section {
-                Button {
-                    withAnimation(.snappy) { resolved.toggle() }
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(Ink.secondary)
-                        Spacer(minLength: 8)
-                        WaySign(name: "chevron.down").rotationEffect(.degrees(resolved ? 180 : 0))
-                    }
-                    .contentShape(.rect)
+                FoldRow(open: $resolved) {
+                    Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(Ink.secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(resolved ? Text("Expanded") : Text("Collapsed"))
                 .accessibilityIdentifier("pull-resolved")
                 if resolved { ForEach(done) { thread($0, page) } }
             }
