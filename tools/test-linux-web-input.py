@@ -202,13 +202,14 @@ def exercise(cli, home, server, listener):
             if len(sys.argv) == 3:
                 out("magick", "import", "-window", win, str(Path(sys.argv[2]).absolute()))
             # GTK draws a frame and a title bar outside the content. The
-            # card lies one margin inside the content on every side, as the
-            # right panel is closed.
+            # card lies one margin inside the content at its sides, as the
+            # right panel is closed, and the bar at the foot ends it.
             x, y, w, h = rect("browser-pane", page)
             tx, ty, tw, th = rect("pane")
             assert x >= tx + tw, ("the page stands beside its Terminal", (x, y, w, h), (tx, ty, tw, th))
             cx, cy, cw, ch = rect("card", "window")
-            content_width, content_height = cx + cw + cy, ch + 2 * cy
+            _, foot, _, foot_height = rect("foot", "bar")
+            content_width, content_height = cx + cw + cy, foot + foot_height
             geometry = dict(line.split("=") for line in xdo("getwindowgeometry", "--shell", win).splitlines())
             height = int(geometry["HEIGHT"])
             border = max(0, (int(geometry["WIDTH"]) - content_width) // 2)
