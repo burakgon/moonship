@@ -84,6 +84,9 @@ final class Computer: Identifiable {
     var notice: String?
     var keeperLoss: (since: Date, mac: Bool)?
     var detail: String?
+    /// The kind of the key it showed last, where it is known by none or by
+    /// another: SSH's own name for it, as "ssh-ed25519".
+    var offeredKind = ""
     var latency: Double?
     var address = ""
     var layout = Sidebar()
@@ -310,6 +313,18 @@ final class Computer: Identifiable {
             // main actor. SSHSession connects on a concurrent executor.
             link = Task.immediate { [weak self] in await self?.run(login, token: token) }
         } catch { state = .stopped(error.localizedDescription) }
+    }
+
+    /// The person says that this key is the computer's: from now on it is
+    /// known by it, and it is connected. Only the key it shows now can be
+    /// meant, and only while it is known by none.
+    func trust(_ key: String) {
+        guard case .verify(let shown) = state, shown == key, profile.endpoint.fingerprints.isEmpty else { return }
+        profile.endpoint.fingerprints = [key]
+        // That it was asked is no failure of what comes now.
+        detail = nil
+        changed?()
+        connect()
     }
 
     func connectionRoute() async throws -> SSHRoute {
@@ -808,7 +823,8 @@ final class Computer: Identifiable {
                     }
                 }
                 switch error as? BridgeFailure {
-                case .hostKey(let key):
+                case .hostKey(let key, let kind):
+                    offeredKind = kind
                     state =
                         profile.endpoint.fingerprints.isEmpty
                         ? .verify(key)

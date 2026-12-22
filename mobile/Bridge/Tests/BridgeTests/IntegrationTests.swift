@@ -289,7 +289,8 @@ private func credentials() throws -> (Endpoint, Credential) {
             unexpected.close()
             Issue.record("Connected with a different host key")
         } catch {
-            #expect(error as? BridgeFailure == .hostKey(pinned))
+            // It says which key it was shown, and of what kind.
+            #expect(error as? BridgeFailure == .hostKey(pinned, kind: "ssh-ed25519"))
         }
     }
 
@@ -1382,7 +1383,7 @@ private func credentials() throws -> (Endpoint, Credential) {
         defer { hop.close() }
         var unexpected = endpoint
         unexpected.fingerprints = ["SHA256:wrong"]
-        await #expect(throws: BridgeFailure.hostKey(endpoint.fingerprints[0])) {
+        await #expect(throws: BridgeFailure.hostKey(endpoint.fingerprints[0], kind: "ssh-ed25519")) {
             try await SSHSession.connect(to: unexpected, using: login, via: .jump(hop))
         }
         let inner = try await SSHSession.connect(to: endpoint, using: login, via: .jump(hop))

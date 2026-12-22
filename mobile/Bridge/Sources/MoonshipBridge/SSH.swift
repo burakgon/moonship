@@ -180,8 +180,9 @@ private final class Login: NIOSSHClientUserAuthenticationDelegate, NIOSSHClientS
         let fingerprint =
             "SHA256:" + Data(SHA256.hash(data: raw)).base64EncodedString().replacingOccurrences(of: "=", with: "")
         guard endpoint.fingerprints.contains(fingerprint) else {
-            failure = .hostKey(fingerprint)
-            promise.fail(BridgeFailure.hostKey(fingerprint))
+            let unknown = BridgeFailure.hostKey(fingerprint, kind: String(fields[0]))
+            failure = unknown
+            promise.fail(unknown)
             return
         }
         verifiedKey = fingerprint

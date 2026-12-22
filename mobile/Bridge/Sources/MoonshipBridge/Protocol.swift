@@ -4,7 +4,9 @@ public typealias TerminalID = UInt32
 
 public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
     case malformed, incompatible
-    case hostKey(String)
+    /// The key a computer shows is not one it is known by: its fingerprint,
+    /// and its kind by the name SSH gives it.
+    case hostKey(String, kind: String = "")
     case authentication, changedDevice, changedKeeper
     case ended, timeout, overflow, disconnected
     case remote(String)
@@ -14,7 +16,7 @@ public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
         case .malformed: String(localized: "Invalid data from the computer.")
         case .incompatible:
             String(localized: "Couldn’t start Moonship Bridge. Check the installation and shell startup output.")
-        case .hostKey(let key): String(localized: "Verify the computer’s SSH fingerprint.\n\(key)")
+        case .hostKey(let key, _): String(localized: "Verify the computer’s SSH fingerprint.\n\(key)")
         case .authentication: String(localized: "SSH sign-in failed. Check the account and its login method.")
         case .changedDevice:
             String(localized: "The Moonship identity has changed. Verify this computer and pair it again.")
