@@ -5518,6 +5518,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("Studio is offline").waitForExistence(timeout: 30), app.debugDescription)
         let field = element("chat-field")
         XCTAssertTrue(holds(field, "Draw"), app.debugDescription)
+        // A test's own tap on a field lands on its first letter: this one is behind the last.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(typeInChat(" the ring"), app.debugDescription)
         sleep(2)
         field.typeText(" in blue")
