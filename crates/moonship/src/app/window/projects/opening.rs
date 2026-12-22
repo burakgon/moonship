@@ -684,6 +684,16 @@ impl Viewer {
                 }
             },
         };
+        // Its program is over already, as an action's that fails at once:
+        // nothing is waited for, and nothing takes what was typed.
+        if self.panes.get(self.focused).is_some_and(|p| p.id == target && lock(&p.live).over()) {
+            if job.held.is_empty() {
+                view.request_frame();
+            } else {
+                self.opening_failed(view, "Program ended · input discarded");
+            }
+            return;
+        }
         if self
             .panes
             .get(self.focused)

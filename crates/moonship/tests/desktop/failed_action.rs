@@ -71,3 +71,13 @@ fn a_press_on_a_page_over_the_bar_runs_nothing_again() {
         assert_eq!(runs(&host), 1, "{page}: {}", app.scene());
     }
 }
+
+/// An action that fails at once is over before the window can type to it:
+/// the window waits for nothing then. It said "Opening Test…" over the bar
+/// for a quarter of a minute, and after that that it had timed out.
+#[test]
+fn an_action_that_fails_at_once_is_not_still_being_opened() {
+    let host = Client::new();
+    let mut app = failed(&host);
+    until(|| !app.scene().contains("\nopening "));
+}
