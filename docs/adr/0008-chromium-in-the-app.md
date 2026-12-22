@@ -16,6 +16,12 @@ CEF needs for event dispatch. The first page loads the framework, starts
 the message pump and launches sandboxed helper processes. CEF runs on
 the AppKit main thread. The Core and Keeper never load it.
 
+A call to CEF's pump ends after ten milliseconds. CEF does not say that
+it left some work, and until that is done it asks for no other call,
+whatever a page or the network sends it. So a call that took that long is
+followed by another. Before, once a page had written 5,000 lines to its
+console, no page loaded any further until a command or a press came.
+
 CEF's Chrome style on macOS requires a CEF Views window. Each page
 has a frameless child window. Chrome owns its toolbar and content.
 Chromium's BridgedContentView intercepted mouse presses on AppKit

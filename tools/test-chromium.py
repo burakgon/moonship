@@ -1174,6 +1174,12 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("scroll", popup, "0", "40")
         retry(lambda: run("eval", popup, "scrollY") > 0)
         print("A page behind another takes the click, the key and the scroll an agent sends it", flush=True)
+        # Chromium works for ten milliseconds at a time and does not say when it
+        # left some. On macOS no page then went on until something else woke it:
+        # here nothing does.
+        run("eval", popup, "setTimeout(()=>{for(let i=0;i<5000;i++)console.log(i);document.title='said'},2000)")
+        retry(lambda: "said" in [p["title"] for p in run("list")])
+        print("A page says much at once, and Chromium goes on with it by itself", flush=True)
         run("close", popup)
         retry(lambda: state()["pages"] == 1)
         second = str(run("open", url))

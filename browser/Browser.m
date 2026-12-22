@@ -498,11 +498,15 @@ static void schedule(cef_browser_process_handler_t *p, int64_t delay) {
         return;
       }
       working = YES;
+      uint64_t from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
       @try {
         fn_cef_do_message_loop_work();
       } @finally {
         working = NO;
-        if (runAgain) {
+        // Chromium stops after ten milliseconds. It does not say that it left
+        // some work, and until that is done it asks for no other call: no page
+        // would load any further.
+        if (runAgain || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from >= 10 * NSEC_PER_MSEC) {
           runAgain = NO;
           schedule(NULL, 0);
         }
