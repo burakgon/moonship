@@ -24,6 +24,8 @@ struct MainArea: View {
     private var keyboardUp: Bool { keyboardHeld ?? keyboardShown }
     /// What the system keeps free under the work: the home bar's room, or the keyboard.
     @State private var below: CGFloat = 0
+    /// The page's width: the bar has no more room than that for the tabs.
+    @State private var width: CGFloat?
     /// The project's actions of the workspace in front, for "…".
     @State private var work = WorkspaceWork()
 
@@ -163,6 +165,11 @@ struct MainArea: View {
         } action: {
             below = $0
         }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
         .fullScreenSurface(immersive)
         // Several panes stand on one ground with the tabs over them.
         .background(several ? theme.backdrop : Color(rgb: theme.background))
@@ -224,7 +231,9 @@ struct MainArea: View {
         if let terminal = host.selectedTerminal, !immersive {
             if !firstRow {
                 // Beside back on an iPhone; level with the list's head beside it.
-                ToolbarItem(placement: .principal) { TabStrip(host: host) }
+                // As a Duo opens, the bar would lay the tabs out at the width
+                // of all their names, past its end, and leave them so.
+                ToolbarItem(placement: .principal) { TabStrip(host: host).frame(maxWidth: width) }
                     .axisBehavior(.horizontalOnly)
             }
             if firstRow && typing && FormSwitch(host: host, terminal: terminal) != nil {
