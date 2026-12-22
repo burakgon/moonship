@@ -14,4 +14,7 @@
     <string name="kit_busy">Sürüyor</string>
     <string name="kit_discard_title">Düzenlemeleriniz silinsin mi?</string>
     <string name="kit_discard">Sil</string>
+    <string name="kit_undo">Geri Al</string>
+    <string name="kit_next">Sonraki</string>
+    <string name="kit_match">%1$d. eşleşme, toplam %2$d</string>
 </resources>

@@ -427,8 +427,11 @@ internal class ShotsTest : ProjectClient() {
         click("workspace-$id")
         waitFor("the question in front", 20_000) { fleet.selected?.selected == room.terminal && room.asking != null }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-i22").fetchSemanticsNodes().isNotEmpty() }
-        // TalkBack: the card is said as it comes, buttons have names, a step says whether it is open.
-        ui.onNodeWithTag("allow-i22").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion))
+        // TalkBack: what is asked is said as the card comes, buttons have names, a step says whether it is open.
+        ui.waitUntil(5_000) {
+            ui.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("allow-i22")) and
+                androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion)).fetchSemanticsNodes().isNotEmpty()
+        }
         ui.onNodeWithTag("chat-field").assert(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription))
         Thread.sleep(1_000)
         capture("chat-way-in-$theme")

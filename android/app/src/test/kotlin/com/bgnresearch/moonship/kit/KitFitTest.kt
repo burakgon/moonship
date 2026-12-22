@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship.kit
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Signal
@@ -50,6 +52,44 @@ class KitFitTest {
         // The foot alone nearly fills the room: what is over it keeps a few lines, and both scroll together.
         assertEquals(72, roomOver(foot = 160, room = 200, least = 72))
         assertEquals(Constraints.Infinity, roomOver(foot = 160, room = Constraints.Infinity, least = 72))
+    }
+
+    @Test fun theOtherWaysStandOverTheFieldAndInALowWindowBesideItOrWait() {
+        fun place(ways: Int, room: Int, low: Boolean) = waysPlace(ways, room, gap = 8, least = 240, low = low)
+        assertEquals(Ways.Over, place(ways = 200, room = 328, low = false))
+        // However wide the page is: over the keyboard of a phone held upright they have their row.
+        assertEquals(Ways.Over, place(ways = 200, room = 620, low = false))
+        assertEquals(Ways.Beside, place(ways = 372, room = 620, low = true))
+        assertEquals(Ways.Waiting, place(ways = 373, room = 620, low = true))
+    }
+
+    @Test fun aFieldTakesWholeLinesAndAlwaysOne() {
+        assertEquals(144f, wholeLines(room = 144f, line = 24f, around = 24f))
+        assertEquals(120f, wholeLines(room = 143.9f, line = 24f, around = 24f))
+        assertEquals(48f, wholeLines(room = 71f, line = 24f, around = 24f))
+        assertEquals(48f, wholeLines(room = 20f, line = 24f, around = 24f))
+    }
+
+    @Test fun whatWasSentGoesFromTheFieldAndWhatWasTypedSinceStays() {
+        assertEquals("", afterSent("Yes, they are skipped.", "Yes, they are skipped."))
+        // It goes trimmed; the space round it goes with it.
+        assertEquals("", afterSent("  Yes, they are skipped.\n", "Yes, they are skipped."))
+        assertEquals("Or are they?", afterSent("Yes, they are skipped.\nOr are they?", "Yes, they are skipped."))
+        // Written anew meanwhile: the words that went are no longer in it.
+        assertEquals("No, they are drawn.", afterSent("No, they are drawn.", "Yes, they are skipped."))
+        assertEquals(" kept as it is ", afterSent(" kept as it is ", "  "))
+        assertEquals("", afterSent("", "Yes"))
+    }
+
+    @Test fun aFieldLosesOnlyWhatWasSentAndKeepsItsCaretInTheRest() {
+        val field = TextFieldState("Yes.\nOr are they?", TextRange(8))
+        field.sent("Yes.")
+        assertEquals("Or are they?", field.text.toString())
+        assertEquals(TextRange(3), field.selection)
+        field.sent("Yes.")
+        assertEquals("Or are they?", field.text.toString())
+        field.sent("Or are they?")
+        assertEquals("", field.text.toString())
     }
 
     @Test fun aWordIsWholeWhereItsLineEndsAtASpaceAHyphenOrASlash() {

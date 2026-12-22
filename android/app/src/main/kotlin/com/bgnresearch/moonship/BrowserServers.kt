@@ -73,7 +73,7 @@ internal fun BrowserServers(page: BrowserPage, several: Boolean = false) {
     }
     for (port in browser.ports) {
         Detail(port.label, icon = G.Cable, end = {
-            androidx.compose.material3.TextButton({ browser.closePort(port) }) { Text(t(R.string.stop)) }
+            TextButton({ browser.closePort(port) }) { Text(t(R.string.stop)) }
         })
     }
 }

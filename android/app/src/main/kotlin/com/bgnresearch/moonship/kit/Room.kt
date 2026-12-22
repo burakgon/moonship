@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
@@ -168,7 +170,19 @@ internal fun AtFirstLine(style: TextStyle, modifier: Modifier = Modifier, width:
 
 /** The size of a sign that stands in a line of words: it grows with them, but less, so the words keep the room. */
 @Composable
-internal fun Dp.grown(): Dp = this * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+internal fun Dp.grown(): Dp = this * LocalDensity.current.fontScale.coerceIn(1f, MOST)
+
+/** What has one row and no other, however large the words: they grow in it as far as a sign beside them does ([grown]) and no
+ * further. Two chips side by side, Find with its count and its arrows; what is written over them needs the room more. */
+@Composable
+internal fun OneRow(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val held = if (density.fontScale <= MOST) density else Density(density.density, MOST)
+    CompositionLocalProvider(LocalDensity provides held, content)
+}
+
+/** How much larger than usual a sign in a line of words becomes. */
+private const val MOST = 1.4f
 
 /** Lets what scrolls fade out where it goes on: [before] and [after] are how much of the edge is still seen there, from 1 (it ends
  * here) to 0. They are read while drawing. */

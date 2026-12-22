@@ -7,9 +7,11 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -30,10 +33,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
@@ -43,6 +50,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -375,6 +383,394 @@ internal class KitTest {
         ui.waitForIdle()
     }
 
+    // The field at a page's foot
+
+    private val written = TextFieldState()
+    private fun type(words: String) = ui.runOnUiThread { written.setTextAndPlaceCursorAtEnd(words) }.also { ui.waitForIdle() }
+    private fun name(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.single()
+    private fun state(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+    private val underWay get() = ui.activity.getString(com.bgnresearch.moonship.R.string.kit_busy)
+
+    @Test fun whatIsWrittenGoesByTheButtonAndOnlyWhereThereIsSomethingToTake() {
+        var ready by mutableStateOf(true)
+        var busy by mutableStateOf(false)
+        draw { PageFoot(holds = true) { FootField(written, "Message", G.Check, "Commit 2 Files", { said += written.text.toString() }, ready = ready, busy = busy) } }
+        // It is called by what stands in it while it is empty, and says that once.
+        assertEquals("Message", name("foot-field"))
+        ui.onNodeWithText("Message", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals("Commit 2 Files", name("foot-send"))
+        ui.onNodeWithTag("foot-send").assertIsNotEnabled()
+        type(" \n ")
+        ui.onNodeWithTag("foot-send").assertIsNotEnabled()
+        type("")
+        ui.onNodeWithTag("foot-field").performClick().performTextInput("Draw the rows")
+        ready = false
+        ui.onNodeWithTag("foot-send").assertIsNotEnabled()
+        ready = true
+        ui.onNodeWithTag("foot-send").assertIsEnabled().performClick()
+        // The press puts the keyboard down; the words are the page's, and only the page takes them out.
+        ui.onNodeWithTag("foot-field").assertIsNotFocused()
+        assertEquals(listOf("Draw the rows"), said)
+        assertEquals("Draw the rows", written.text.toString())
+        val button = ui.onNodeWithTag("foot-send").fetchSemanticsNode().id
+        busy = true
+        // The same button, so TalkBack stays on it and says what became of the press.
+        ui.onNodeWithTag("foot-send").assertIsNotEnabled()
+        assertEquals("Commit 2 Files", name("foot-send"))
+        assertEquals(underWay, state("foot-send"))
+        assertEquals(button, ui.onNodeWithTag("foot-send").fetchSemanticsNode().id)
+        // It is on its way, and the next words can be written.
+        ui.onNodeWithTag("foot-field").performClick().performTextInput(" again")
+        assertEquals("Draw the rows again", written.text.toString())
+        assertEquals(1, said.size)
+    }
+
+    @Test fun ctrlOrCommandWithReturnDoesWhatTheButtonDoesAndReturnAloneBeginsALine() {
+        var ready by mutableStateOf(false)
+        draw { PageFoot(holds = true) { FootField(written, "Reply", G.ArrowUp, "Reply", { said += written.text.toString() }, ready = ready, keyboard = true) } }
+        settle()
+        val field = ui.onNodeWithTag("foot-field").assertIsFocused()
+        field.performTextInput("one")
+        field.performKeyInput { pressKey(Key.Enter) }
+        assertEquals("one\n", written.text.toString())
+        field.performTextInput("two")
+        // While it cannot be taken the keys do nothing, and begin no line either.
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        assertEquals("one\ntwo", written.text.toString())
+        assertTrue(said.isEmpty())
+        ready = true
+        ui.waitForIdle()
+        for (key in listOf(Key.CtrlLeft, Key.MetaLeft)) {
+            field.performClick().performKeyInput { withKeyDown(key) { pressKey(Key.Enter) } }
+            ui.waitForIdle()
+        }
+        assertEquals(listOf("one\ntwo", "one\ntwo"), said)
+        assertEquals("one\ntwo", written.text.toString())
+    }
+
+    @Test fun aFieldGrowsToFiveLinesAndLeavesThePageItsRoomOverTheKeyboard() {
+        draw {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().testTag("page"))
+                PageFoot(Modifier.testTag("whole"), holds = true) { FootField(written, "Message", G.Check, "Commit", {}) }
+            }
+        }
+        assertEquals(48 * density, bounds("foot-field").height, 1f)
+        val foot = bounds("whole").height
+        for (lines in 2..9) {
+            type((1..lines).joinToString("\n"))
+            assertEquals("$lines lines", (24 + 24 * lines.coerceAtMost(5)) * density, bounds("foot-field").height, 2f)
+            // The button stays where the thumb had it.
+            assertEquals(bounds("foot-field").bottom, bounds("foot-send").bottom, 1f)
+        }
+        assertEquals(foot + 96 * density, bounds("whole").height, 2f)
+        // Of what the keyboard leaves it takes at most two fifths, in whole lines.
+        keyboard(ui.activity.window.decorView.height - (250 * density).toInt())
+        assertEquals(96 * density, bounds("foot-field").height, 2f)
+        // There is always one line of it, as long as there is room for one between the head of the window and the keyboard.
+        val head = bounds("page").top
+        assertTrue("the head takes $head", (head / density + 62) * .4f < 48)
+        keyboard((ui.activity.window.decorView.height - head - 63 * density).toInt())
+        assertEquals(48 * density, bounds("foot-field").height, 2f)
+        keyboard(0)
+        assertEquals(144 * density, bounds("foot-field").height, 2f)
+        // On a phone on its side there can be less: then what is round the line gives way, and no word is cut.
+        fun seen() = ui.onNodeWithTag("foot-field").captureToImage().toPixelMap().let { image ->
+            (0 until image.height).count { y -> (0 until image.width * 3 / 4).any { x -> image[x, y].luminance() > .5f } }
+        }
+        type("Ég")
+        val whole = seen()
+        assertTrue("$whole", whole > 12 * density)
+        keyboard((ui.activity.window.decorView.height - head - (14 + 34) * density).toInt())
+        assertEquals(34 * density, bounds("foot-field").height, 2f)
+        assertEquals(whole.toFloat(), seen().toFloat(), 1f)
+    }
+
+    @Test fun inALowWindowTheOtherWaysStandBesideTheFieldOrWaitAndItKeepsTheKeyboard() {
+        var width by mutableStateOf(620.dp)
+        draw(width = 620.dp) {
+            Box(Modifier.width(width)) {
+                PageFoot(Modifier.testTag("whole"), holds = true) { FootField(written, "Comment on line 128", G.ArrowUp, "Comment Now", { said += "now" }, keyboard = true) {
+                    FootChip("Add to Review", G.MessageSquarePlus, tag = "add") { said += "add" }
+                    FootChip("Cancel", G.X, tag = "cancel") { said += "cancel" }
+                } }
+            }
+        }
+        settle()
+        val window = ui.activity.window.decorView.height
+        keyboard(0)
+        ui.onNodeWithTag("foot-field").assertIsFocused()
+        assertEquals(bounds("add").bottom, bounds("foot-field").top, 1f)
+        val high = bounds("whole").height
+        keyboard(window - (250 * density).toInt())
+        val beside = bounds("foot-field").width >= 240 * density
+        // A window that is narrower than the page asks for leaves them no room beside it.
+        if (bounds("whole").width >= 600 * density) {
+            assertTrue(beside)
+            assertEquals(bounds("add").bottom, bounds("foot-field").bottom, 1f)
+            assertTrue(bounds("cancel").right <= bounds("foot-field").left)
+            ui.onNodeWithTag("add").performClick()
+            assertEquals(listOf("add"), said)
+        }
+        assertEquals(high - 48 * density, bounds("whole").height, 1f)
+        ui.onNodeWithTag("foot-field").assertIsFocused()
+        // With more lines they stand beside the last one, where the button is, and with less room than a line in its middle.
+        if (beside && bounds("whole").width >= 600 * density) {
+            type("one\ntwo\nthree")
+            assertEquals(bounds("foot-send").center.y, bounds("add").center.y, 1f)
+            type("")
+            keyboard((window - bounds("whole").top - (14 + 34) * density).toInt())
+            assertEquals(34 * density, bounds("foot-field").height, 2f)
+            assertEquals(bounds("foot-field").center.y, bounds("add").center.y, 1f)
+            keyboard(window - (250 * density).toInt())
+        }
+        width = 340.dp
+        ui.waitForIdle()
+        assertFalse(ui.onNodeWithTag("add").fetchSemanticsNode().layoutInfo.isPlaced)
+        assertEquals(high - 48 * density, bounds("whole").height, 1f)
+        ui.onNodeWithTag("foot-field").assertIsFocused().performTextInput("Skip it")
+        keyboard(0)
+        assertEquals(high, bounds("whole").height, 1f)
+        ui.onNodeWithTag("cancel").performClick()
+        assertEquals("cancel", said.last())
+        assertEquals("Skip it", written.text.toString())
+    }
+
+    @Test fun chipsThatHaveNoRoomAreScrolledToAndStayInOneRow() {
+        var busy by mutableStateOf(false)
+        draw(width = 300.dp) {
+            PageFoot(Modifier.testTag("whole"), holds = true) { FootField(written, "Reply", G.ArrowUp, "Reply", {}) {
+                FootChip("Hand to the Agent", G.Sparkles, tag = "hand", busy = busy) { said += "hand" }
+                FootChip("Resolved", G.Check, tag = "resolve", name = "Mark as Resolved", enabled = !busy) { said += "resolve" }
+                FootChip("Open on GitHub", G.ExternalLink, tag = "open") { said += "open" }
+            } }
+        }
+        assertEquals((6 + 48 + 48 + 8) * density, bounds("whole").height, 1.5f)
+        for (tag in listOf("open", "hand", "resolve")) {
+            ui.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
+            assertEquals(48 * density, bounds(tag).height, 1f)
+        }
+        assertEquals(listOf("open", "hand", "resolve"), said)
+        // Heard by what it does, and by its words where they say that.
+        assertEquals("Mark as Resolved", name("resolve"))
+        ui.onNodeWithTag("resolve").assertTextEquals()
+        assertEquals(null, name("hand"))
+        ui.onNodeWithTag("hand").assertTextEquals("Hand to the Agent")
+        busy = true
+        ui.waitForIdle()
+        for (tag in listOf("hand", "resolve")) ui.onNodeWithTag(tag).assertIsNotEnabled()
+        assertEquals(underWay, state("hand"))
+    }
+
+    /** A fold, a turn, another theme: the window goes and another one comes, and on the unfolded phone the page lies elsewhere in it. */
+    @Test fun afterTheAppIsMadeAnewTheWordsTheChoiceInThemAndTheKeyboardAreAsTheyWere() {
+        written.edit { replace(0, length, "Draw only the rows"); selection = TextRange(5, 9) }
+        var beside = false
+        var opens = true
+        var there by mutableStateOf(true)
+        fun fill() {
+            ui.activityRule.scenario.onActivity { activity ->
+                val settings = Preferences(activity)
+                activity.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    val page: @Composable () -> Unit = { if (there) PageFoot(holds = true) { FootField(written, "Message", G.Check, "Commit", {}, keyboard = opens) } }
+                    if (beside) Row { Box(Modifier.weight(1f)); Column(Modifier.weight(2f)) { page() } } else page()
+                } } }
+            }
+            settle()
+        }
+        fun anew(wide: Boolean = beside) {
+            ui.activityRule.scenario.recreate()
+            beside = wide
+            fill()
+        }
+        fill()
+        ui.onNodeWithTag("foot-field").assertIsFocused()
+        opens = false
+        for (wide in listOf(false, true, false)) {
+            anew(wide)
+            ui.onNodeWithTag("foot-field").assertIsFocused()
+            assertEquals("Draw only the rows", written.text.toString())
+            assertEquals(TextRange(5, 9), written.selection)
+        }
+        ui.onNodeWithTag("foot-field").performTextInput("each")
+        assertEquals("Draw each the rows", written.text.toString())
+        // Put away it stays away, also where the field came with it at first.
+        opens = true
+        ui.runOnUiThread { ui.activity.currentFocus?.clearFocus() }
+        settle()
+        ui.onNodeWithTag("foot-field").assertIsNotFocused()
+        anew()
+        ui.onNodeWithTag("foot-field").assertIsNotFocused()
+        // A page that is left and opened again is a new beginning.
+        opens = false
+        ui.onNodeWithTag("foot-field").performClick().assertIsFocused()
+        for (now in listOf(false, true)) {
+            ui.runOnUiThread { there = now }
+            settle()
+        }
+        ui.onNodeWithTag("foot-field").assertIsNotFocused()
+        assertEquals("Draw each the rows", written.text.toString())
+    }
+
+    @Test fun anEmptyFieldGoesWithItsKeyboardAndOneWithWordsStays() {
+        draw {
+            Column {
+                PageFoot(holds = true) { FootField(written, "Note on line 128", G.Check, "Save Note", {}, keyboard = true, leave = { said += "leave" }) }
+                BasicTextField(remember { TextFieldState() }, Modifier.fillMaxWidth().height(48.dp).testTag("other"))
+            }
+        }
+        settle()
+        ui.onNodeWithTag("foot-field").assertIsFocused()
+        // It is still written in, whatever the keyboard's height does.
+        keyboard((300 * density).toInt())
+        keyboard((260 * density).toInt())
+        rest()
+        assertEquals(emptyList<String>(), said)
+        type("Skip")
+        keyboard(0)
+        rest()
+        assertEquals(emptyList<String>(), said)
+        keyboard((300 * density).toInt())
+        type("")
+        keyboard(0)
+        // Another keyboard in its place, a fold: it is there again at once.
+        ui.mainClock.advanceTimeBy(100)
+        keyboard((300 * density).toInt())
+        rest()
+        assertEquals(emptyList<String>(), said)
+        keyboard(0)
+        rest()
+        assertEquals(listOf("leave"), said)
+        // The keys of a keyboard on the table: nothing of it is ever on the screen, and the field was only left.
+        ui.onNodeWithTag("other").performClick()
+        ui.onNodeWithTag("foot-field").performClick()
+        keyboard(0)
+        said.clear()
+        ui.onNodeWithTag("other").performClick()
+        rest()
+        assertEquals(listOf("leave"), said.distinct())
+    }
+
+    @Test fun aLineThatCanBeTakenBackTakesLittleMoreRoomAndIsToldOnce() {
+        var line by mutableStateOf<String?>(null)
+        var undo by mutableStateOf<(() -> Unit)?>(null)
+        draw { PageFoot(Modifier.testTag("whole"), line = line, tag = "foot", undo = undo) { MainAction("Give 1 Note to the Agent", tag = "main") {} } }
+        val alone = bounds("whole").height
+        assertEquals(listOf("Choose at least one file."), told { line = "Choose at least one file."; settle() })
+        assertEquals(alone + 26 * density, bounds("whole").height, 1f)
+        assertFalse(there("foot-undo"))
+        rest()
+        assertEquals(listOf("The note was removed."), told {
+            line = "The note was removed."
+            undo = { said += "undo" }
+            settle()
+        })
+        assertEquals(alone + 42 * density, bounds("whole").height, 1.5f)
+        assertEquals(bounds("foot-line").center.y, bounds("foot-undo").center.y, 1f)
+        assertEquals(48 * density, bounds("foot-undo").height, 1f)
+        assertTrue(bounds("foot-undo").top >= bounds("whole").top && bounds("foot-undo").bottom <= bounds("main").top + 1)
+        // Also at its edges, where the foot's own free room is.
+        ui.onNodeWithTag("foot-undo").performTouchInput { click(topCenter + androidx.compose.ui.geometry.Offset(0f, 3f)) }
+        ui.onNodeWithTag("foot-undo").performTouchInput { click(bottomCenter - androidx.compose.ui.geometry.Offset(0f, 3f)) }
+        assertEquals(listOf("undo", "undo"), said)
+    }
+
+    // Find
+
+    private var found by mutableStateOf<Found?>(Found(1, 12))
+    private var finding by mutableStateOf(true)
+    private fun find(upwards: Boolean = false, width: Dp = 360.dp) = draw(width = width) {
+        if (finding) PageFoot(Modifier.testTag("whole"), holds = true) { FindField(written, "Find in Diff", found, { said += "$it" }, { finding = false }, upwards = upwards) }
+    }
+
+    @Test fun returnGoesToTheNextMatchWithShiftToTheOneBeforeAndTheKeyboardStays() {
+        find()
+        settle()
+        val field = ui.onNodeWithTag("find-field").assertIsFocused()
+        field.performTextInput("rows")
+        field.performKeyInput { pressKey(Key.Enter) }
+        field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        field.performImeAction()
+        assertEquals(listOf("1", "-1", "1"), said)
+        ui.onNodeWithTag("find-previous").performClick()
+        ui.onNodeWithTag("find-next").performClick()
+        assertEquals(listOf("-1", "1"), said.drop(3))
+        field.assertIsFocused()
+        assertEquals("rows", written.text.toString())
+        // None, or not known yet: there is nowhere to go.
+        said.clear()
+        for (at in listOf(Found(0, 0), null)) {
+            found = at
+            ui.waitForIdle()
+            for (tag in listOf("find-previous", "find-next")) ui.onNodeWithTag(tag).assertIsNotEnabled()
+            field.performKeyInput { pressKey(Key.Enter) }
+            field.performImeAction()
+        }
+        assertTrue(said.isEmpty())
+        assertEquals("rows", written.text.toString())
+    }
+
+    @Test fun aTerminalIsSearchedUpwards() {
+        find(upwards = true)
+        settle()
+        val field = ui.onNodeWithTag("find-field")
+        field.performImeAction()
+        field.performKeyInput { pressKey(Key.Enter) }
+        field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        ui.onNodeWithTag("find-previous").performClick()
+        ui.onNodeWithTag("find-next").performClick()
+        assertEquals(listOf("-1", "-1", "1", "-1", "1"), said)
+    }
+
+    @Test fun findEndsByItsCrossByBackAndByEscapeAndItsWordsStay() {
+        find()
+        settle()
+        type("rows")
+        fun open() {
+            ui.runOnUiThread { finding = true }
+            settle()
+        }
+        ui.onNodeWithTag("find-done").performClick()
+        assertFalse(finding)
+        open()
+        ui.onNodeWithTag("find-field").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        settle()
+        assertFalse(finding)
+        open()
+        // The first Back puts a keyboard away that is up.
+        back()
+        if (finding) back()
+        assertFalse(finding)
+        assertEquals("rows", written.text.toString())
+        assertTrue(said.isEmpty())
+    }
+
+    @Test fun whichMatchOfHowManyIsSeenAndHeard() {
+        find()
+        settle()
+        assertEquals("Find in Diff", name("find-field"))
+        ui.onNodeWithText("Find in Diff", useUnmergedTree = true).assertDoesNotExist()
+        assertFalse(there("find-count"))
+        val high = bounds("whole").height
+        assertEquals(listOf("Match 1 of 12"), told { type("rows"); settle() })
+        ui.onNodeWithTag("find-count").assertTextEquals("1/12").assertContentDescriptionEquals("Match 1 of 12")
+        rest()
+        assertEquals(listOf("Match 2 of 12"), told { found = Found(2, 12); settle() })
+        rest()
+        found = null
+        ui.waitForIdle()
+        assertFalse(there("find-count"))
+        assertEquals(listOf("No results"), told { found = Found(0, 0); settle() })
+        // One height, whatever stands in it, and its icons end where the words of a page do.
+        type("rows ".repeat(60))
+        found = Found(1204, 12040)
+        ui.waitForIdle()
+        assertEquals(high, bounds("whole").height, 1f)
+        assertEquals((6 + 48 + 8) * density, high, 1.5f)
+        assertTrue(bounds("find-field").width > 100 * density)
+        assertEquals(bounds("whole").right - 4 * density, bounds("find-done").right, 1f)
+    }
+
     @Test fun aStepIsShortenedAndItsCountAndTimeAreNot() {
         var width by mutableStateOf(620.dp)
         draw(width = 620.dp) {
@@ -633,9 +1029,10 @@ internal class KitTest {
     private val words = TextFieldState()
     private var made by mutableStateOf(true)
 
-    private fun make(busy: Boolean = false) {
+    private var making by mutableStateOf(false)
+    private fun make() {
         draw {
-            if (made) MakeSheet("New Task", "Make Task", { said += "make" }, { made = false }, busy = busy, unsaved = words.text.isNotEmpty(),
+            if (made) MakeSheet("New Task", "Make Task", { said += "make" }, { made = false }, busy = making, unsaved = words.text.isNotEmpty(),
                 foot = { Text("Runs every day", Modifier.testTag("foot")) }) {
                 BasicTextField(words, Modifier.fillMaxWidth().height(48.dp).testTag("words"))
                 Spacer(Modifier.height(1_200.dp))
@@ -705,8 +1102,13 @@ internal class KitTest {
     private fun shortWindow() = ui.activity.resources.configuration.screenHeightDp < 500
 
     @Test fun whileItIsMadeTheSheetTakesNoSecondPress() {
-        make(busy = true)
-        ui.onNodeWithTag("make-done").assertHasNoClickAction()
+        make()
+        val button = ui.onNodeWithTag("make-done").assertIsEnabled().fetchSemanticsNode().id
+        making = true
+        settle()
+        ui.onNodeWithTag("make-done").assertIsNotEnabled()
+        assertEquals(underWay, state("make-done"))
+        assertEquals(button, ui.onNodeWithTag("make-done").fetchSemanticsNode().id)
         ui.onNodeWithTag("make-close").assertIsEnabled()
     }
 
@@ -741,7 +1143,8 @@ internal class KitTest {
         // Compose tells changes to a service that is on; in a test that has to be asked for.
         checkNotNull(ui.onRoot().fetchSemanticsNode().root).forceAccessibilityForTesting(true)
         settle()
-        fun words(one: AccessibilityNodeInfo): List<String> = listOfNotNull(one.contentDescription?.toString(), one.text?.toString()) +
+        // As TalkBack says it: by its spoken name, and by its words where it has none.
+        fun words(one: AccessibilityNodeInfo): List<String> = listOfNotNull((one.contentDescription ?: one.text)?.toString()) +
             (0 until one.childCount).mapNotNull(one::getChild).flatMap(::words)
         automation.setOnAccessibilityEventListener { event ->
             val node = event.takeIf { it.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED }?.source

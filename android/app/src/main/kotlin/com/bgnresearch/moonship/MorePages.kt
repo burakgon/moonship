@@ -55,7 +55,7 @@ internal fun ProjectsScreen(fleet: Fleet, page: ProjectsPage) {
                             Text(androidx.compose.ui.res.pluralStringResource(R.plurals.projects_workspaces, count, count), color = ink.quiet,
                                 fontSize = 13.5.sp, maxLines = 1)
                         }
-                        androidx.compose.material3.TextButton({ fleet.newWorkspace(host, root) }, Modifier.testTag("projects-new-${root.id}")) {
+                        TextButton({ fleet.newWorkspace(host, root) }, Modifier.testTag("projects-new-${root.id}")) {
                             Glyph(G.Plus, tint = ink.tint, size = 16.dp)
                             Text(t(R.string.projects_new), Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 15.sp)
                         }

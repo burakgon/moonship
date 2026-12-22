@@ -159,7 +159,9 @@ class ChatLineTest {
         line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs", "min")))
         until(line, "the limit") { line.state?.limitName == "5-hour limit" }
         assertEquals("warn", line.item("i26")!!.json.getString("tone"))
-        assertEquals("failed", line.items.last { it.kind == "turn" }.json.optString("end"))
+        // The end is told after the limit, in words of its own.
+        until(line, "the end of the turn") { line.items.last { it.kind == "turn" }.json.has("end") }
+        assertEquals("failed", line.items.last { it.kind == "turn" }.json.getString("end"))
         other.close()
         second.close()
     }

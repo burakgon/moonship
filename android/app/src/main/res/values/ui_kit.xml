@@ -14,4 +14,7 @@
     <string name="kit_busy">In progress</string>
     <string name="kit_discard_title">Discard your edits?</string>
     <string name="kit_discard">Discard</string>
+    <string name="kit_undo">Undo</string>
+    <string name="kit_next">Next</string>
+    <string name="kit_match">Match %1$d of %2$d</string>
 </resources>

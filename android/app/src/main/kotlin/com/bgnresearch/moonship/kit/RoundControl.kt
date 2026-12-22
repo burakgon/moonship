@@ -19,10 +19,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Glyph
+import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.t
 
 /** The name a test finds a piece by, where the caller gave it one. */
 internal fun Modifier.tagged(tag: String): Modifier = if (tag.isEmpty()) this else testTag(tag)
@@ -31,24 +34,28 @@ internal fun Modifier.tagged(tag: String): Modifier = if (tag.isEmpty()) this el
  * so it always brings the name that TalkBack says. 40 dp of it are seen, the finger has 48. */
 @Composable
 internal fun RoundControl(icon: G, name: String, modifier: Modifier = Modifier, tag: String = "", enabled: Boolean = true, onClick: () -> Unit) =
-    RoundTarget(icon, name, Plane.raised, ink.text, modifier, tag, enabled, chosen = null, onClick)
+    RoundTarget(icon, name, Plane.raised, ink.text, modifier, tag, enabled, chosen = null, onClick = onClick)
 
 /** An icon at a page's head, on no ground of its own. While what it stands for is [on] (a filter), it is filled with the blue. */
 @Composable
 internal fun HeadControl(icon: G, name: String, modifier: Modifier = Modifier, tag: String = "", enabled: Boolean = true, on: Boolean? = null,
     onClick: () -> Unit) = RoundTarget(icon, name, if (on == true) Brand.blue else Color.Transparent, if (on == true) Brand.onBlue else ink.text,
-    modifier, tag, enabled, on, onClick)
+    modifier, tag, enabled, on, onClick = onClick)
 
+/** What the round controls are made of. While what was pressed is on its way ([busy]) a ring turns in the button's place and it takes no
+ * second press; to TalkBack it stays the button it is on, and says so. */
 @Composable
 internal fun RoundTarget(icon: G, name: String, ground: Color, sign: Color, modifier: Modifier, tag: String, enabled: Boolean, chosen: Boolean?,
-    onClick: () -> Unit) {
+    busy: Boolean = false, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    Box(modifier.size(Measure.target).clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+    val under = t(R.string.kit_busy)
+    Box(modifier.size(Measure.target).clickable(press, indication = null, enabled = enabled && !busy, role = Role.Button, onClick = onClick)
         .semantics {
             contentDescription = name
             if (chosen != null) selected = chosen
+            if (busy) stateDescription = under
         }.tagged(tag), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(Measure.line).clip(CircleShape).background(ground).indication(press, LocalIndication.current),
+        if (busy) TurningRing(size = 22.dp) else Box(Modifier.size(Measure.line).clip(CircleShape).background(ground).indication(press, LocalIndication.current),
             contentAlignment = Alignment.Center) {
             Glyph(icon, tint = if (enabled) sign else sign.copy(alpha = .35f), size = 22.dp)
         }

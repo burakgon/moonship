@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship.kit
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,13 +75,8 @@ internal fun MakeSheet(title: String, done: String, onDone: () -> Unit, leave: (
                 verticalAlignment = Alignment.CenterVertically) {
                 HeadControl(G.X, t(R.string.close), tag = "$tag-close") { if (unsaved) asking = true else go() }
                 NameText(title, Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = Type.title, maxLines = 2)
-                if (busy) {
-                    val under = t(R.string.kit_busy)
-                    Box(Modifier.size(Measure.target).tagged("$tag-done").semantics { contentDescription = "$done, $under" }, contentAlignment = Alignment.Center) {
-                        TurningRing(size = 22.dp)
-                    }
-                } else RoundTarget(G.Check, done, if (ready) Brand.blue else Plane.field, if (ready) Brand.onBlue else ink.text, Modifier, "$tag-done", ready,
-                    chosen = null, onDone)
+                RoundTarget(G.Check, done, if (ready) Brand.blue else Plane.field, if (ready) Brand.onBlue else ink.text, Modifier, "$tag-done", ready,
+                    chosen = null, busy, onDone)
             }
             BodyAndFoot(Modifier.weight(1f).fillMaxWidth(), fill = true, foot = foot?.let { {
                 Column(Modifier.fillMaxWidth().footGround(ink.sheet).windowInsetsPadding(below).padding(horizontal = Measure.margin, vertical = Measure.gap), content = it)

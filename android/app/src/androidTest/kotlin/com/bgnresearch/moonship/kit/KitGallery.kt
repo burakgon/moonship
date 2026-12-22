@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Glyph
@@ -35,7 +37,7 @@ import com.bgnresearch.moonship.ink
 /** Every piece of the kit in its states, a page for each kind of piece. Its words are samples, in the two languages of the app. */
 internal object KitGallery {
     /** What may be cut, for it is longer than its place on purpose: a tab's name, a step, a folded question, a page named by the person. */
-    val long = setOf(LONG_TAB, TAB, LONG_STEP, LONG_ASK, LONG_NAME, LONG_PLACE)
+    val long = setOf(LONG_TAB, TAB, LONG_STEP, LONG_ASK, LONG_NAME, LONG_PLACE, LONG_HINT, LONG_HINT_TR)
 
     /** The pages that are drawn in the window itself, by name. */
     val pages: Map<String, @Composable ColumnScope.() -> Unit> = mapOf(
@@ -45,6 +47,8 @@ internal object KitGallery {
         "asks" to { Asks() },
         "lines" to { Lines() },
         "answers" to { Answers() },
+        "feet" to { Feet() },
+        "find" to { Find() },
         "places" to { Places() },
     )
 
@@ -78,6 +82,9 @@ internal object KitGallery {
     /** Typed over a name, it cannot be taken. */
     val TOO_LONG = "Release notes for everything since the last time ".repeat(6)
     private const val LONG_PLACE = "orbit · ms/navigation-and-list-rework-for-phones"
+    /** What a field is for stays one line, at any length. */
+    private const val LONG_HINT = "What should change before “Draw only the rows that changed” can be merged?"
+    private const val LONG_HINT_TR = "“Yalnızca değişen satırları çiz” birleştirilmeden önce ne değişmeli?"
 
     @Composable fun say(english: String, turkish: String) = if (LocalConfiguration.current.locales[0].language == "tr") turkish else english
 
@@ -283,13 +290,78 @@ internal object KitGallery {
             }
         }
         Part("PageFoot") {
-            Box(Modifier.fillMaxWidth()) {
-                val row = say("Each row keeps a revision now.", "Her satır artık bir sürüm tutar.")
-                Text(List(40) { row }.joinToString(" "), Modifier.height(220.dp).clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).padding(horizontal = 16.dp),
-                    color = ink.text, style = Type.row)
-                PageFoot(Modifier.align(Alignment.BottomCenter), line = say("Choose at least one file.", "En az bir dosya seçin.")) {
-                    MainAction(say("Commit…", "Commit Et…"), enabled = false) {}
-                }
+            OverAPage {
+                PageFoot(line = say("Choose at least one file.", "En az bir dosya seçin.")) { MainAction(say("Commit…", "Commit Et…"), enabled = false) {} }
+            }
+            PageFoot(line = say("The note was removed.", "Not kaldırıldı."), undo = {}) { MainAction(say("Give 2 Notes to the Agent", "2 Notu Ajana Ver")) {} }
+            PageFoot(line = say("Pushed 2 commits to origin/topic. GitHub opens a pull request from it.", "2 commit origin/topic dalına gönderildi. GitHub ondan bir pull request açar."),
+                undo = {}) { MainAction(say("Open Pull Request…", "Pull Request Aç…")) {} }
+        }
+    }
+
+    /** What a page's foot looks like over the page. */
+    @Composable private fun OverAPage(high: Dp = 220.dp, foot: @Composable () -> Unit) = Box(Modifier.fillMaxWidth()) {
+        val row = say("Each row keeps a revision now.", "Her satır artık bir sürüm tutar.")
+        Text(List(40) { row }.joinToString(" "), Modifier.height(high).clipToBounds().wrapContentHeight(Alignment.Top, unbounded = true).padding(horizontal = 16.dp),
+            color = ink.text, style = Type.row)
+        Box(Modifier.align(Alignment.BottomCenter)) { foot() }
+    }
+
+    @Composable private fun Feet() {
+        val message = say("Message", "Mesaj")
+        val commit = say("Commit 3 Files", "3 Dosyayı Commit Et")
+        val reply = say("Reply", "Yanıtla")
+        val short = say("Draw only the rows that changed", "Yalnızca değişen satırları çiz")
+        val long = say("Draw only the rows that changed\n\nEach row keeps the revision it was drawn at. A row whose revision is older than the list’s is drawn again, " +
+            "and every other one is left as it is. A row that is hidden keeps its revision too.", "Yalnızca değişen satırları çiz\n\nHer satır çizildiği sürümü tutar. Sürümü " +
+            "listeninkinden eski olan satır yeniden çizilir, öbürleri olduğu gibi kalır. Gizli bir satır da sürümünü tutar.")
+        Part("FootField") {
+            OverAPage { PageFoot(holds = true) { FootField(rememberTextFieldState(), message, G.Check, commit, {}) } }
+            PageFoot(holds = true) { FootField(rememberTextFieldState(short), message, G.Check, commit, {}) }
+            PageFoot(holds = true) { FootField(rememberTextFieldState(long), message, G.Check, commit, {}) }
+        }
+        Part("FootField, " + say("on its way, and refused", "yolda ve geri çevrildi")) {
+            PageFoot(holds = true) { FootField(rememberTextFieldState(short), message, G.Check, commit, {}, busy = true) }
+            PageFoot(holds = true, line = say("Choose at least one file.", "En az bir dosya seçin.")) {
+                FootField(rememberTextFieldState(short), message, G.Check, commit, {}, ready = false)
+            }
+            PageFoot(holds = true, line = say("GitHub did not take it: the branch moved on meanwhile. Nothing of what you wrote is lost.",
+                "GitHub kabul etmedi: dal bu arada ilerledi. Yazdıklarınızdan hiçbir şey kaybolmadı.")) {
+                FootField(rememberTextFieldState(short), message, G.Check, commit, {})
+            }
+        }
+        Part("FootField · FootChip") {
+            OverAPage {
+                PageFoot(holds = true) { FootField(rememberTextFieldState(), reply, G.ArrowUp, reply, {}) {
+                    FootChip(say("Hand to the Agent", "Ajana Ver"), G.Sparkles) {}
+                    FootChip(say("Resolved", "Çözüldü"), G.Check, name = say("Mark as Resolved", "Çözüldü İşaretle")) {}
+                } }
+            }
+            // Which line is told whole at any size of the words, and the row of chips goes on beyond its end where it has to.
+            PageFoot(holds = true) { FootField(rememberTextFieldState(), say("Comment on original line 1284", "1284. özgün satıra yorum"), G.ArrowUp, say("Comment Now", "Şimdi Yorum Yap"), {}) {
+                FootChip(say("Add to Review", "İncelemeye Ekle"), G.MessageSquarePlus, enabled = false) {}
+                FootChip(say("Cancel", "Vazgeç"), G.X) {}
+            } }
+            PageFoot(holds = true) { FootField(rememberTextFieldState(short), reply, G.ArrowUp, reply, {}, ready = false) {
+                FootChip(say("Hand to the Agent", "Ajana Ver"), G.Sparkles, busy = true) {}
+                FootChip(say("Unresolve", "Çözülmedi İşaretle"), G.Undo2, enabled = false) {}
+            } }
+            PageFoot(holds = true) { FootField(rememberTextFieldState(), say(LONG_HINT, LONG_HINT_TR), G.ArrowUp, say("Request Changes", "Değişiklik İste"), {}) }
+        }
+    }
+
+    @Composable private fun Find() {
+        val hint = say("Find in Diff", "Farkta Bul")
+        Part("FindField") {
+            OverAPage(150.dp) { PageFoot(holds = true) { FindField(rememberTextFieldState(), hint, null, {}, {}) } }
+            PageFoot(holds = true) { FindField(rememberTextFieldState("rows"), hint, Found(3, 12), {}, {}) }
+            PageFoot(holds = true) { FindField(rememberTextFieldState("rows"), hint, null, {}, {}) }
+            PageFoot(holds = true) { FindField(rememberTextFieldState("columns"), hint, Found(0, 0), {}, {}) }
+            PageFoot(holds = true) { FindField(rememberTextFieldState("self.rows.iter().filter(|r| self.dirty.has(r.id))"), hint, Found(128, 1204), {}, {}) }
+        }
+        Part("FindField, " + say("alone in a Terminal’s foot", "Terminal’in ayağında tek başına")) {
+            Box(Modifier.fillMaxWidth().height(Measure.foot).padding(start = 8.dp, end = 12.dp), contentAlignment = Alignment.Center) {
+                FindField(rememberTextFieldState("cargo"), say("Find in the Terminal", "Terminal’de Bul"), Found(1, 7), {}, {}, Modifier.fillMaxWidth(), upwards = true)
             }
         }
     }

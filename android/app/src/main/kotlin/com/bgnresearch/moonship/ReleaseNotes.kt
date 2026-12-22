@@ -8,20 +8,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import com.bgnresearch.moonship.kit.tells
 
 internal val installedRelease = "Moonship ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
@@ -114,31 +112,33 @@ private fun GitHubNotes(load: suspend () -> PublicRelease?, open: () -> Unit, ba
     }
     val release = notes
     Page(t(R.string.release_github), back) {
-        Column(
-            Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (loading) {
                 Row(Modifier.testTag("preview-loading"), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp), color = ink.tint, strokeWidth = 2.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(t(R.string.release_loading))
+                    val words = t(R.string.release_loading)
+                    Text(words, Modifier.tells(words))
                 }
             } else if (release == null) {
-                ErrorNote(t(R.string.release_failed))
+                val words = t(R.string.release_failed)
+                Box(Modifier.tells(words)) { ErrorNote(words) }
                 Action(t(R.string.retry), Modifier.testTag("preview-retry"), icon = G.RefreshCw,
                     secondary = true) { loading = true }
             } else {
-                Text("Moonship " + release.version, Modifier.testTag("preview-version").semantics { heading() },
-                    fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
-                CopyText(release.date)
+                val name = "Moonship " + release.version
                 val order = release.comparedTo(BuildConfig.VERSION_NAME)
                 val comparison = when {
                     order > 0 -> R.string.release_ahead
                     order < 0 -> R.string.release_behind
                     else -> R.string.release_equal
                 }
-                Text(t(comparison, BuildConfig.VERSION_NAME), Modifier.testTag("preview-comparison"))
+                Column(Modifier.tells(name), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(name, Modifier.testTag("preview-version").semantics { heading() },
+                        fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+                    CopyText(release.date)
+                    Text(t(comparison, BuildConfig.VERSION_NAME), Modifier.testTag("preview-comparison"))
+                }
             }
             CopyText(t(R.string.release_source))
             TextButton(onClick = open, modifier = Modifier.testTag("release-github")) {

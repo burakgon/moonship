@@ -71,14 +71,25 @@ internal class RecreateTest : ProjectClient() {
         recreate("terminal-$terminal")
     }
 
-    @Test fun aChatComesBackAfterTheActivityIsMadeAnew() {
-        val host = computer()
-        val id = ui.runOnUiThread { host.projects.listing.workspaces.first { ws -> ws.terminals.any { host.sidebar.chats[it] != null } }.id }
+    /** The sample's conversation in the workspace [name], on screen. */
+    private fun chat(host: Computer, name: String) {
+        val id = ui.runOnUiThread { host.projects.listing.workspaces.first { it.name == name }.id }
         ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-$id"))
         click("workspace-$id")
         waitFor("its chat", 20_000) { host.selected?.let(host::chat) != null }
+    }
+
+    @Test fun aChatComesBackAfterTheActivityIsMadeAnew() {
+        chat(computer(), "Read a table")
         shown("chat-field")
         recreate("chat-field")
+    }
+
+    /** Where the agent asks something, its question stands in the field's place. */
+    @Test fun aQuestionComesBackAfterTheActivityIsMadeAnew() {
+        chat(computer(), "Skip idle frames")
+        shown("question-i24", 40_000)
+        recreate("question-i24")
     }
 
     @Test fun theNewTabSheetComesBackAfterTheActivityIsMadeAnew() {

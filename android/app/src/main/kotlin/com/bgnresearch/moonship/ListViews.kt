@@ -252,8 +252,8 @@ private fun UntilATime(now: Long, dismiss: () -> Unit, snooze: (Long) -> Unit) {
                 Text(ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false), color = ink.muted, fontSize = 15.sp)
             }
         },
-        confirmButton = { androidx.compose.material3.TextButton({ snooze(until) }, Modifier.testTag("snooze-at")) { Text(t(R.string.snooze_at)) } },
-        dismissButton = { androidx.compose.material3.TextButton(dismiss) { Text(t(R.string.cancel)) } })
+        confirmButton = { TextButton({ snooze(until) }, Modifier.testTag("snooze-at")) { Text(t(R.string.snooze_at)) } },
+        dismissButton = { TextButton(dismiss) { Text(t(R.string.cancel)) } })
 }
 
 /** A struck bell after a row's name where its notifications are muted. */

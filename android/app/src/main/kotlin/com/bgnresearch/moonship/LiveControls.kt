@@ -18,6 +18,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.bgnresearch.moonship.bridge.ControlKey
 import com.bgnresearch.moonship.bridge.ControlKind
 import com.bgnresearch.moonship.bridge.ControlPacket
+import com.bgnresearch.moonship.kit.tells
 
 @Composable
 internal fun LiveButtons(playback: LivePlayback, tools: LiveTools, pad: Boolean) {
@@ -26,17 +27,16 @@ internal fun LiveButtons(playback: LivePlayback, tools: LiveTools, pad: Boolean)
         Column(Modifier.widthIn(max = 450.dp).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             playback.notice?.let { issue ->
-                val label = when (issue) {
+                val label = t(when (issue) {
                     InputNotice.Stopped -> R.string.live_control_stopped
                     InputNotice.Window -> R.string.live_control_window
                     InputNotice.Unconfirmed -> R.string.live_control_lost
-                }
+                })
                 Row(Modifier.testTag("live-notice").clip(RoundedCornerShape(16.dp)).background(ink.raised)
                     .padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (issue == InputNotice.Stopped) Glyph(G.Eye) else Glyph(G.TriangleExclamationPoint, tint = ink.warning)
-                    Text(t(label), Modifier.weight(1f).padding(vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodySmall)
+                    Text(label, Modifier.weight(1f).padding(vertical = 10.dp).tells(label), style = MaterialTheme.typography.bodySmall)
                     Tool(G.X, t(R.string.close), Modifier.testTag("live-notice-close")) { playback.notice = null }
                 }
             }

@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.Voice
+import com.bgnresearch.moonship.kit.tells
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -62,16 +64,18 @@ private fun settled(room: ChatRoom, card: ChatItem, same: String = card.id): Boo
 private fun CardFrame(tag: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
         .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
-        .padding(start = 17.dp, end = 17.dp, top = 17.dp, bottom = 15.dp).testTag(tag)
-        .semantics { liveRegion = LiveRegionMode.Polite }, content = content)
+        .padding(start = 17.dp, end = 17.dp, top = 17.dp, bottom = 15.dp).testTag(tag), content = content)
 }
 
+/** What a card asks, at its head. TalkBack says it once as the card comes, and again for each next question in it; [asked] is what
+ * tells one card from another that asks in the same words. */
 @Composable
-private fun CardTitle(text: String) {
+private fun CardTitle(text: String, asked: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         // Beside the first line, however many there are.
         Box(Modifier.heightIn(min = with(LocalDensity.current) { 22.sp.toDp() }), contentAlignment = Alignment.Center) { AskSign(size = 20.dp) }
-        Text(text, Modifier.semantics { heading() }, color = ink.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, Modifier.semantics { heading() }.tells(text, voice = remember(asked) { Voice() }), color = ink.text, fontSize = 17.sp, lineHeight = 22.sp,
+            fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -128,7 +132,7 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, space: androidx.compo
     // A no is one at once. Only words written for this card go with it: others stay in the field.
     fun refuse(id: String) { if (room.takesPress) room.answer(card, id, room.instead) }
     CardFrame("allow-${card.id}") {
-        CardTitle(visible(said(card.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) })
+        CardTitle(visible(said(card.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) }, card.id)
         card.json.optString("what").takeIf { it.isNotEmpty() }?.let {
             Text(visible(said(it), breaks = false), Modifier.padding(top = 4.dp, start = 29.dp), color = ink.muted, fontSize = 14.sp)
         }
@@ -312,7 +316,7 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
     LaunchedEffect(at) { if (at > 0) top.bringIntoView() }
     CardFrame("question-${card.id}") {
         Row(Modifier.bringIntoViewRequester(top), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).alignByBaseline()) { CardTitle(question.optString("title").ifEmpty { card.title }) }
+            Box(Modifier.weight(1f).alignByBaseline()) { CardTitle(question.optString("title").ifEmpty { card.title }, print) }
             place(card, at)?.let { (number, count) ->
                 Text(t(R.string.chat_plan_of, number, count), Modifier.alignByBaseline().testTag("question-place"), color = ink.muted, fontSize = 13.5.sp)
             }
@@ -444,10 +448,10 @@ internal fun FormQuestion(form: String, stops: String, problem: String?, stoppin
         title = { Text(t(if (goesOn) R.string.chat_continue_chat_title else if (terminal) R.string.chat_show_terminal_title else R.string.chat_show_title)) },
         text = { Text(problem?.let { said(it) } ?: stops, color = if (problem != null) ink.danger else ink.muted) },
         confirmButton = {
-            androidx.compose.material3.TextButton(go, Modifier.testTag("form-confirm"), enabled = !stopping) {
+            TextButton(go, Modifier.testTag("form-confirm"), enabled = !stopping) {
                 Text(t(if (goesOn) R.string.chat_continue_chat else if (terminal) R.string.chat_stop_show_terminal else R.string.chat_stop_show), color = ink.danger)
             }
         },
-        dismissButton = { androidx.compose.material3.TextButton(cancel, Modifier.testTag("form-cancel")) { Text(t(R.string.cancel), color = ink.text) } },
+        dismissButton = { TextButton(cancel, Modifier.testTag("form-cancel")) { Text(t(R.string.cancel), color = ink.text) } },
     )
 }
