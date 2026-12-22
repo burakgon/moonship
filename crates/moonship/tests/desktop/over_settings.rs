@@ -49,6 +49,58 @@ fn searched(app: &mut App) -> String {
     words.strip_prefix("focus").unwrap_or(words).trim_start().to_owned()
 }
 
+/// A project can have more actions, and its files propose more, than the
+/// sheet has room for: its list is scrolled, no row stands out of it, and
+/// what is chosen comes into sight.
+#[test]
+fn the_sheets_list_is_scrolled_to_every_action_and_to_all_that_was_found() {
+    let host = Client::new();
+    github_fixture(&host);
+    let folder = host.0.join("Orbit");
+    for n in 1..=13 {
+        host.ok(&["projects", "actions", folder.to_str().unwrap(), "add", &format!("Step {n}"), &format!("echo {n}")]);
+    }
+    let scripts: Vec<String> = (1..=20).map(|n| format!(r#""task:{n}": "node task-{n}.js""#)).collect();
+    std::fs::write(folder.join("package.json"), format!(r#"{{"name":"orbit","scripts":{{{}}}}}"#, scripts.join(","))).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1736 1100");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.ask("command 212");
+    see(&mut app, "\nactions-row step-1 ");
+    let inside = |app: &mut App| {
+        let scene = app.scene();
+        let sheet = rect_of(&scene, "actions-page sheet ");
+        let rows: Vec<&str> = scene.lines().filter(|line| ["actions-row ", "actions-proposal ", "actions-button new "].iter().any(|start| line.starts_with(start))).collect();
+        assert!(!rows.is_empty(), "{scene}");
+        for row in rows {
+            let [_, y, _, height] = rect_of(&scene, &row.split(' ').take(2).map(|word| format!("{word} ")).collect::<String>());
+            assert!(y >= sheet[1] && y + height <= sheet[1] + sheet[3], "{row} is out of the sheet {sheet:?}");
+        }
+    };
+    inside(&mut app);
+    // Down to the last thing found, which is ticked and kept: it is among
+    // the actions then, and in sight as the one chosen.
+    let (x, y) = app.center_of("actions-row step-5");
+    app.ask(&format!("wheel {x} {y} -400"));
+    see(&mut app, "\nactions-proposal task-20 ");
+    inside(&mut app);
+    app.click("actions-tick task-20");
+    see(&mut app, "\nactions-button keep-1-ticked ");
+    // The row above it, whose tick comes to nothing under the button.
+    inside(&mut app);
+    app.click("actions-button keep-1-ticked");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-row task-20 ") && line.contains(" chosen")));
+    inside(&mut app);
+    assert!(host.ok(&["projects", "actions", folder.to_str().unwrap()]).contains(r#""name":"Task:20","command":"npm run task:20""#));
+    // Back up; then Add Action shows the row it is written for.
+    app.ask(&format!("wheel {x} {y} 400"));
+    see(&mut app, "\nactions-row step-1 ");
+    assert!(!app.scene().contains("\nactions-button new "), "{}", app.scene());
+    app.click("actions-button add-action");
+    see(&mut app, "\nactions-button new ");
+    inside(&mut app);
+}
+
 /// The setup of a project is changed from the New Workspace page in Settings,
 /// which stands over the page and has the commands that are its own: Select
 /// All is of its field, Find of its search, Close closes Settings, and what

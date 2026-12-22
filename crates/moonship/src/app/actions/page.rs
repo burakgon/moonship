@@ -160,6 +160,10 @@ pub struct Page {
     held: Option<Spot>,
     /// Remove was chosen: the head asks before it goes.
     removing: bool,
+    /// How far the list is scrolled, in points; and whether what is chosen
+    /// is to be in sight, as it is until the wheel goes elsewhere.
+    top: f64,
+    follows: bool,
     /// The repository's keys this sheet showed, told to its computer.
     seen: BTreeSet<String>,
     /// A tip of the sheet is shown.
@@ -173,10 +177,20 @@ struct Layout {
     /// The repository's file that cannot be read, said under the head.
     notice: Option<shared::NoticeLaid>,
     list: Rect,
+    /// Where the list's rows are in sight, how far they are scrolled there
+    /// and how far they can be.
+    view: Rect,
+    top: i32,
+    end: i32,
+    /// The rows in sight, whole: one that the view cuts is pressed only
+    /// where it is seen, as `spots` has it.
+    rows: Vec<(Spot, Rect)>,
     spots: Vec<(Spot, Rect)>,
-    /// Words, each with its place, style and ink.
+    /// Words, each with its place, style and ink; and how many of them, and
+    /// of the icons, are the list's own.
     words: Vec<(String, Rect, Style, Ink)>,
     icons: Vec<(Icon, Rect, Ink)>,
+    listed: (usize, usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +231,8 @@ impl Page {
             pointer: None,
             held: None,
             removing: false,
+            top: 0.,
+            follows: true,
             seen: BTreeSet::new(),
             tipped: false,
         };
@@ -294,6 +310,7 @@ impl Page {
         let turned = self.chosen != before;
         if turned {
             self.removing = false;
+            self.follows = true;
         }
         if settled && let Some(spot) = self.keeping.take() {
             self.saved = Some((spot, Instant::now()));
@@ -410,6 +427,7 @@ impl Page {
         self.choose_name = None;
         self.refused = None;
         self.focus = None;
+        self.follows = true;
         self.chosen = Some(chosen);
         if self.chosen == Some(Chosen::New) {
             let (name, command) = self.aside.take().unwrap_or_default();
@@ -811,6 +829,14 @@ impl Page {
                 }
                 Outcome::Stay
             }
+            Event::Scroll(scroll) => {
+                if layout.view.contains(scroll.x, scroll.y) {
+                    let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                    self.top = (f64::from(layout.top) / scale - by).clamp(0., f64::from(layout.end) / scale);
+                    self.follows = false;
+                }
+                Outcome::Stay
+            }
             Event::Left => {
                 self.pointer = None;
                 Outcome::Stay
@@ -1040,7 +1066,7 @@ impl Page {
         let sheet_h = p(HIGH).min(h - p(32.)).max(p(300.).min(h));
         let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
         let head = self.with_head(|head| shared::head_at(Rect { height: p(head.high()), ..sheet }, head, scale));
-        let mut l = Layout { sheet, head, notice: None, list: Rect::default(), spots: vec![], words: vec![], icons: vec![] };
+        let mut l = Layout { sheet, head, notice: None, list: Rect::default(), view: Rect::default(), top: 0, end: 0, rows: vec![], spots: vec![], words: vec![], icons: vec![], listed: (0, 0) };
         for &(part, r) in &l.head.spots.parts {
             if let Some(spot) = self.head_spot(part) {
                 l.spots.push((spot, r));
@@ -1057,64 +1083,90 @@ impl Page {
         let list_w = (sheet.width * 34 / 100).clamp(p(180.), p(280.));
         let list = Rect { x: sheet.x + p(12.), y: top, width: list_w - p(12.), height: sheet.y + sheet.height - top - p(12.) };
         l.list = list;
-        let mut y = list.y;
-        let row = p(ROW);
         if let Some(told) = &self.told {
-            for action in &told.actions.list {
-                let r = Rect { x: list.x, y, width: list.width, height: row };
-                l.spots.push((Spot::Row(action.id.clone()), r));
-                l.icons.push((action.glyph(), Rect { x: r.x + p(10.), y: r.y, width: p(18.), height: row }, Ink::Secondary));
-                let x = r.x + p(36.);
-                let room = r.x + r.width - p(8.) - x;
-                l.words.push((action.name.clone(), Rect { x, y: r.y + p(6.), width: room, height: p(18.) }, Style::Message, Ink::Label));
-                let mut second = first_line(&action.command);
-                let where_ = match action.source.as_str() {
-                    "setup" => " · setup",
-                    "repository" => " · repository",
-                    _ => "",
-                };
-                second.push_str(where_);
-                l.words.push((second, Rect { x, y: r.y + p(24.), width: room, height: p(16.) }, Style::Note, Ink::Tertiary));
-                y += row;
-            }
-            let r = Rect { x: list.x, y, width: list.width, height: p(34.) };
-            l.spots.push((Spot::New, r));
-            l.icons.push((Icon::Plus, Rect { x: r.x + p(10.), width: p(18.), ..r }, Ink::Secondary));
-            l.words.push(("New Action".into(), Rect { x: r.x + p(36.), width: r.width - p(44.), ..r }, Style::Message, Ink::Secondary));
-            y += p(34.);
-            if !told.proposed.is_empty() {
-                y += p(12.);
-                l.words.push(("Found in the project".into(), Rect { x: list.x + p(10.), y, width: list.width - p(10.), height: p(14.) }, Style::Caption, Ink::Tertiary));
-                y += p(18.);
-                let keep_h = if self.ticks.is_empty() { 0 } else { p(40.) };
-                let bottom = list.y + list.height - keep_h;
-                for proposal in &told.proposed {
-                    if y + row > bottom {
-                        break;
-                    }
-                    let r = Rect { x: list.x, y, width: list.width, height: row };
-                    l.spots.push((Spot::Proposal(proposal.id.clone()), r));
-                    let tick = Rect { x: r.x + p(6.), y: r.y + p(11.), width: p(24.), height: p(24.) };
-                    l.spots.push((Spot::Tick(proposal.id.clone()), tick));
-                    let on = self.ticks.contains(&proposal.id);
-                    l.icons.push((if on { Icon::Check } else { Icon::Unchecked }, tick, if on { Ink::Ticked } else { Ink::Secondary }));
-                    let x = r.x + p(36.);
-                    let room = r.x + r.width - p(8.) - x;
-                    l.words.push((proposal.name.clone(), Rect { x, y: r.y + p(6.), width: room, height: p(18.) }, Style::Message, Ink::Label));
-                    l.words.push((format!("{} · {}", first_line(&proposal.command), proposal.from), Rect { x, y: r.y + p(24.), width: room, height: p(16.) }, Style::Note, Ink::Tertiary));
-                    y += row;
-                }
-                if !self.ticks.is_empty() {
-                    let r = Rect { x: list.x + p(6.), y: list.y + list.height - p(32.), width: list.width - p(12.), height: p(30.) };
-                    l.spots.push((Spot::Keep, r));
-                }
-            }
+            self.lay_out_list(&mut l, told, scale);
         }
+        l.listed = (l.words.len(), l.icons.len());
         // The form.
         let x = list.x + list.width + p(MARGIN);
         let detail = Rect { x, y: top, width: sheet.x + sheet.width - p(MARGIN) - x, height: list.height };
         self.lay_out_form(&mut l, detail, scale);
         l
+    }
+
+    /// The rows of the list: the actions, New Action, and under them what
+    /// the project's files propose. There can be more of them than the list
+    /// has room for: it is scrolled then, and what is chosen is in sight.
+    fn lay_out_list(&self, l: &mut Layout, told: &Told, scale: f64) {
+        let p = |n: f64| px(n, scale);
+        let (list, row, new_h) = (l.list, p(ROW), p(34.));
+        // Over the names of what was found, and under their caption.
+        let (over, caption) = (p(12.), p(18.));
+        let keep_h = if self.ticks.is_empty() { 0 } else { p(40.) };
+        let view = Rect { height: (list.height - keep_h).max(0), ..list };
+        let own = told.actions.list.len() as i32 * row;
+        let found = own + new_h + over + caption;
+        let full = if told.proposed.is_empty() { own + new_h } else { found + told.proposed.len() as i32 * row };
+        let end = (full - view.height).max(0);
+        let nth = |list: &[Action], id: &str| list.iter().position(|a| a.id == id).map(|at| at as i32 * row);
+        let chosen = match &self.chosen {
+            Some(Chosen::Action(id)) => nth(&told.actions.list, id).map(|y| (y, row)),
+            Some(Chosen::Proposal(id)) => nth(&told.proposed, id).map(|y| (found + y, row)),
+            Some(Chosen::New) => Some((own, new_h)),
+            None => None,
+        };
+        let mut top = p(self.top).clamp(0, end);
+        if let Some((y, high)) = chosen.filter(|_| self.follows) {
+            top = top.min(y).max(y + high - view.height);
+        }
+        (l.view, l.top, l.end) = (view, top, end);
+        let at = |y: i32, height: i32| Some(Rect { x: list.x, y: view.y - top + y, width: list.width, height }).filter(|r| r.y < view.y + view.height && r.y + r.height > view.y);
+        // Its part in sight, where a press finds it.
+        let seen = |r: Rect| {
+            let (y, bottom) = (r.y.max(view.y), (r.y + r.height).min(view.y + view.height));
+            Rect { y, height: (bottom - y).max(0), ..r }
+        };
+        let two = |l: &mut Layout, r: Rect, name: &str, second: String| {
+            let x = r.x + p(36.);
+            let room = r.x + r.width - p(8.) - x;
+            l.words.push((name.to_owned(), Rect { x, y: r.y + p(6.), width: room, height: p(18.) }, Style::Message, Ink::Label));
+            l.words.push((second, Rect { x, y: r.y + p(24.), width: room, height: p(16.) }, Style::Note, Ink::Tertiary));
+        };
+        for (n, action) in told.actions.list.iter().enumerate() {
+            let Some(r) = at(n as i32 * row, row) else { continue };
+            l.rows.push((Spot::Row(action.id.clone()), r));
+            l.spots.push((Spot::Row(action.id.clone()), seen(r)));
+            l.icons.push((action.glyph(), Rect { x: r.x + p(10.), width: p(18.), ..r }, Ink::Secondary));
+            let mut second = first_line(&action.command);
+            second.push_str(match action.source.as_str() {
+                "setup" => " · setup",
+                "repository" => " · repository",
+                _ => "",
+            });
+            two(l, r, &action.name, second);
+        }
+        if let Some(r) = at(own, new_h) {
+            l.rows.push((Spot::New, r));
+            l.spots.push((Spot::New, seen(r)));
+            l.icons.push((Icon::Plus, Rect { x: r.x + p(10.), width: p(18.), ..r }, Ink::Secondary));
+            l.words.push(("New Action".into(), Rect { x: r.x + p(36.), width: r.width - p(44.), ..r }, Style::Message, Ink::Secondary));
+        }
+        if let Some(r) = at(own + new_h + over, p(14.)).filter(|_| !told.proposed.is_empty()) {
+            l.words.push(("Found in the project".into(), Rect { x: r.x + p(10.), width: r.width - p(10.), ..r }, Style::Caption, Ink::Tertiary));
+        }
+        for (n, proposal) in told.proposed.iter().enumerate() {
+            let Some(r) = at(found + n as i32 * row, row) else { continue };
+            l.rows.push((Spot::Proposal(proposal.id.clone()), r));
+            l.spots.push((Spot::Proposal(proposal.id.clone()), seen(r)));
+            let tick = Rect { x: r.x + p(6.), y: r.y + p(11.), width: p(24.), height: p(24.) };
+            l.spots.push((Spot::Tick(proposal.id.clone()), seen(tick)));
+            let on = self.ticks.contains(&proposal.id);
+            l.icons.push((if on { Icon::Check } else { Icon::Unchecked }, tick, if on { Ink::Ticked } else { Ink::Secondary }));
+            two(l, r, &proposal.name, format!("{} · {}", first_line(&proposal.command), proposal.from));
+        }
+        if !self.ticks.is_empty() {
+            l.spots.push((Spot::Keep, Rect { x: list.x + p(6.), y: list.y + list.height - p(32.), width: list.width - p(12.), height: p(30.) }));
+        }
     }
 
     fn lay_out_form(&self, l: &mut Layout, r: Rect, scale: f64) {
@@ -1282,18 +1334,22 @@ impl Page {
         if let (Some(laid), Some(words)) = (&l.notice, self.broken()) {
             shared::notice(&mut p, laid, &shared::Notice { tone: Tone::Bad, words: &words, ..shared::Notice::default() }, shared::Lit::default(), theme, &mut shared::quiet);
         }
-        // Rows chosen and under the pointer, under their words.
-        for (spot, r) in &l.spots {
+        // The list, within its view: rows chosen and under the pointer, under
+        // their words.
+        let (words, icons) = (l.words.split_at(l.listed.0), l.icons.split_at(l.listed.1));
+        p.marks.push(Mark::Clip(Some(l.view)));
+        for (spot, r) in &l.rows {
             let chosen = match spot {
                 Spot::Row(id) => self.chosen == Some(Chosen::Action(id.clone())),
                 Spot::Proposal(id) => self.chosen == Some(Chosen::Proposal(id.clone())),
-                Spot::New => self.chosen == Some(Chosen::New),
-                _ => continue,
+                _ => self.chosen == Some(Chosen::New),
             };
-            if chosen || over(r) {
+            if chosen || (over(r) && over(&l.view)) {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
         }
+        draw_words(&mut p, words.0, icons.0, theme);
+        p.marks.push(Mark::Clip(None));
         let mut caret = None;
         for (spot, r) in &l.spots {
             match spot {
@@ -1329,19 +1385,7 @@ impl Page {
                 _ => {}
             }
         }
-        for (icon, r, ink) in &l.icons {
-            // A tick is the window's check box.
-            if matches!(icon, Icon::Check | Icon::Unchecked) {
-                let side = p.px(scale::CHECK);
-                let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
-                the::check(&mut p, square, *ink == Ink::Ticked, State::REST, theme);
-            } else {
-                p.sized(*r, *icon, 15., ink_of(*ink, theme));
-            }
-        }
-        for (words, r, style, ink) in &l.words {
-            p.text(*r, &visible(words), *style, Align::Start, ink_of(*ink, theme));
-        }
+        draw_words(&mut p, words.1, icons.1, theme);
         // Saved, beside what was kept, for a moment.
         if let Some((spot, at)) = &self.saved
             && at.elapsed() < card::SAVED_FOR
@@ -1451,6 +1495,23 @@ fn when_words(when: &str) -> &'static str {
 
 /// The form's fields, as `Page::filled` holds them.
 const FIELDS: [Field; 2] = [Field::Name, Field::Command];
+
+/// Draws words and icons of the sheet, each in its place.
+fn draw_words(p: &mut Paint<'_, '_>, words: &[(String, Rect, Style, Ink)], icons: &[(Icon, Rect, Ink)], theme: &Theme) {
+    for (icon, r, ink) in icons {
+        // A tick is the window's check box.
+        if matches!(icon, Icon::Check | Icon::Unchecked) {
+            let side = p.px(scale::CHECK);
+            let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+            the::check(p, square, *ink == Ink::Ticked, State::REST, theme);
+        } else {
+            p.sized(*r, *icon, 15., ink_of(*ink, theme));
+        }
+    }
+    for (words, r, style, ink) in words {
+        p.text(*r, &visible(words), *style, Align::Start, ink_of(*ink, theme));
+    }
+}
 
 /// Whether `action` is the new one of this name and command.
 fn says(action: &Action, (name, command): &(String, String)) -> bool {
