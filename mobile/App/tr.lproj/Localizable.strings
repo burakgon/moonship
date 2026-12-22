@@ -792,7 +792,6 @@
 "Stop All" = "Tümünü Durdur";
 "1 file changed" = "1 dosya değişti";
 "%lld files changed" = "%lld dosya değişti";
-"Review Changes" = "Değişiklikleri İncele";
 
 /* 0.29: chat: Edit from Here, Continue with Another Agent */
 "Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
@@ -1082,7 +1081,6 @@
 "%@ tells nothing of itself here." = "%@ burada kendisi hakkında bir şey söylemiyor.";
 "%lld of %lld viewed" = "%lld / %lld görüldü";
 "About" = "Hakkında";
-"Add a Computer…" = "Bilgisayar Ekle…";
 "Added to your review." = "İncelemenize eklendi.";
 "Amend Last Commit" = "Son Commit’i Düzelt";
 "Amend Last Commit…" = "Son Commit’i Düzelt…";

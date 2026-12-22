@@ -771,7 +771,7 @@ struct WorkspaceList: View {
                 ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(host.id) }
             }
             Divider()
-            Menu("Add a Computer…", systemImage: "plus") { AddWays() }
+            AddComputer()
         }
     }
 

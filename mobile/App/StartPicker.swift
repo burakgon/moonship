@@ -156,7 +156,7 @@ struct StartPicker: View {
 
     private func check(_ chosen: Bool) -> some View {
         Image(systemName: "checkmark").font(.system(size: 16 * min(scale, 1.5), weight: .semibold))
-            .foregroundStyle(Ink.working).opacity(chosen ? 1 : 0).frame(width: 22)
+            .foregroundStyle(Brand.blue).opacity(chosen ? 1 : 0).frame(width: 22)
             .accessibilityHidden(true)
     }
 

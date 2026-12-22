@@ -223,7 +223,7 @@ struct ChatChoiceRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if chosen { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Ink.working) }
+            if chosen { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Brand.blue) }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)
