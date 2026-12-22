@@ -532,7 +532,7 @@ private struct StartPlane: View {
         switch claim {
         case .net: net
         case .sent: started
-        case .waits: NetLine(.dialing, text: Text("Waiting for the computer…"))
+        case .waits: NetLine(.dialing, text: Text("Waiting for the computer"))
         case .unread(let why):
             NetLine(
                 .failed, text: Text(verbatim: why), actionTitle: Text("Try Again"), actionID: "new-workspace-read"
@@ -552,7 +552,7 @@ private struct StartPlane: View {
             TimelineView(.periodic(from: start.began, by: 1)) { tick in
                 let since = Int(tick.date.timeIntervalSince(start.began))
                 StepLine(
-                    step: Text("Starting…"),
+                    step: Text("Starting"),
                     detail: since < 3 ? nil : ChatTime.duration(since * 1000).map { Text(verbatim: $0) })
             }
             .accessibilityIdentifier("new-workspace-starting")

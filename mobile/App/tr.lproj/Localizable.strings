@@ -740,7 +740,7 @@
 "MCP Servers" = "MCP Sunucuları";
 "To-dos" = "Yapılacaklar";
 "Try Again" = "Tekrar Dene";
-"Asking %@…" = "%@ yanıtı bekleniyor…";
+"Asking %@" = "%@ yanıtı bekleniyor";
 "%@ did not answer. Try again." = "%@ yanıt vermedi. Tekrar deneyin.";
 "Version %@" = "Sürüm %@";
 "on %@" = "%@ dalında";
@@ -1144,7 +1144,7 @@
 "Address" = "Adres";
 "Pays per use (API key)" = "Kullandıkça öder (API anahtarı)";
 "Way" = "Yol";
-"Still reading from GitHub…" = "Hâlâ GitHub’dan okunuyor…";
+"Still reading from GitHub" = "Hâlâ GitHub’dan okunuyor";
 "Still working on the computer…" = "Bilgisayarda hâlâ çalışılıyor…";
 "The question went before it was answered: what you wrote for it is in the field." = "Soru yanıtlanmadan gitti: onun için yazdıklarınız alanda.";
 "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays." = "Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.";
@@ -1600,7 +1600,7 @@
 "Terminal Only" = "Yalnızca Terminal";
 "No project yet" = "Henüz proje yok";
 "Open a folder on %@ to work in." = "Çalışmak için %@ üzerinde bir klasör açın.";
-"Waiting for the computer…" = "Bilgisayar bekleniyor…";
+"Waiting for the computer" = "Bilgisayar bekleniyor";
 "%@ is used up until %@. %@ starts instead." = "%1$@ doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
 "%@ is used up. %@ starts instead." = "%1$@ doldu. Yerine %2$@ başlar.";
 "Remove %@" = "Kaldır: %@";

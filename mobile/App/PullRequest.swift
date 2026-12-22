@@ -479,7 +479,7 @@ struct PullWaiting: View {
             VStack(spacing: 10) {
                 ProgressView()
                 Group {
-                    if slow { Text("Still reading from GitHub…") } else { Text("Asking \(fleet.computerName(host))…") }
+                    if slow { Text("Still reading from GitHub") } else { Text("Asking \(fleet.computerName(host))") }
                 }
                 .font(.subheadline).foregroundStyle(Ink.secondary)
             }

@@ -176,7 +176,7 @@ struct PullFileView: View {
         } else {
             VStack(spacing: 10) {
                 ProgressView()
-                if slow { Text("Still reading from GitHub…").font(.subheadline).foregroundStyle(Ink.secondary) }
+                if slow { Text("Still reading from GitHub").font(.subheadline).foregroundStyle(Ink.secondary) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {

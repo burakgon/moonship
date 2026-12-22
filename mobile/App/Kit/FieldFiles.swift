@@ -152,7 +152,7 @@ struct FieldFiles: View {
                 if let stop {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.mini)
-                        Text("Reading…").font(.footnote).foregroundStyle(Ink.secondary)
+                        Text("Reading").font(.footnote).foregroundStyle(Ink.secondary)
                         Button("Remove", systemImage: "xmark", action: stop)
                             .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
                     }

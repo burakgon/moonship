@@ -68,7 +68,7 @@ struct ChatPanelLook: View {
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Asking \(feed.agentName)…").foregroundStyle(Ink.secondary)
+                    Text("Asking \(feed.agentName)").foregroundStyle(Ink.secondary)
                 }
             }
         }
