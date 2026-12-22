@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -409,6 +410,21 @@ internal class FrameTest : Tour() {
         main { fleet.notice = R.string.copied }
         val again = told()
         assertTrue("$again over ${bounds("project-find")}", bounds("project-find").top - again.bottom in 0f..dp(16))
+    }
+
+    /** What waits at a computer is known also while it is away. */
+    @Test fun inboxKeepsItsNumberWhileTheComputerIsAway() {
+        begin()
+        waitFor("what nobody has read", 20_000) { host.board.noticeBook.unread > 0 }
+        val named = context.getString(R.string.frame_unread, context.getString(R.string.tab_inbox), ui.runOnUiThread { host.board.noticeBook.unread })
+        ui.waitForIdle()
+        ui.onNode(hasTestTag("tab-inbox")).assertContentDescriptionEquals(named)
+        main { host.disconnect() }
+        waitFor("that it is away", 8_000) { !host.interactive }
+        ui.waitForIdle()
+        ui.onNode(hasTestTag("tab-inbox")).assertContentDescriptionEquals(named)
+        main { fleet.connect(host) }
+        waitFor("the computer again", 30_000) { host.interactive }
     }
 
     /** For a window that says nothing of a keyboard the system puts it away as the window comes to the front, now and then after its field

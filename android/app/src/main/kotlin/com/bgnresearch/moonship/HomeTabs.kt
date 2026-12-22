@@ -93,8 +93,8 @@ internal fun PlacesRail(fleet: Fleet, modifier: Modifier = Modifier) {
     }
 }
 
-/** How many of the bell's notifications nobody has read yet, on all computers. */
-private fun Fleet.unread(place: HomeTab) = if (place != HomeTab.Inbox) 0 else saved.filter { it.board.able }.sumOf { it.board.noticeBook.unread }
+/** How many of the bell's notifications nobody has read yet, on all computers. One that is away is counted with what is known of it. */
+private fun Fleet.unread(place: HomeTab) = if (place != HomeTab.Inbox) 0 else saved.sumOf { it.board.noticeBook.unread }
 
 /** Reads each computer's notifications again whenever they moved there, for the number on Inbox. */
 @Composable
