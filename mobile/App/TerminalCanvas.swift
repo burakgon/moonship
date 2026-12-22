@@ -210,23 +210,25 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         super.pressesEnded(presses, with: event)
     }
 
+    /// Whether a key is meant for the program: one with ⌘ is the window's, and
+    /// ⌃, ⇧, ⌥ or ⌘ pressed first says nothing yet.
+    static func types(_ key: UIKeyboardHIDUsage, _ flags: UIKeyModifierFlags) -> Bool {
+        !flags.contains(.command)
+            && !(UIKeyboardHIDUsage.keyboardLeftControl.rawValue...UIKeyboardHIDUsage.keyboardRightGUI.rawValue)
+                .contains(key.rawValue)
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if presses.contains(where: { $0.key?.keyCode == .keyboardDeleteOrBackspace }) {
             deletion = .hardware
         }
         guard enabledForInput, terminal?.canType == true else {
-            // Keep window shortcuts such as ⌘1 available while Open is
-            // pending. Consuming Command here also swallows the chord.
-            if terminal?.pendingOpen != nil {
-                let shortcuts = presses.filter { press in
-                    guard let key = press.key else { return false }
-                    return key.modifierFlags.contains(.command) || key.keyCode == .keyboardLeftGUI
-                        || key.keyCode == .keyboardRightGUI
-                }
-                if !shortcuts.isEmpty { super.pressesBegan(shortcuts, with: event) }
-                if shortcuts.count == presses.count { return }
-            }
-            terminal?.rejectInput()
+            // The window's shortcuts, such as ⌘1, go on where nothing can be
+            // typed: while another tab opens, this one comes, or its computer
+            // is away. Consuming Command here also swallows the chord.
+            let typed = presses.filter { $0.key.map { Self.types($0.keyCode, $0.modifierFlags) } ?? true }
+            if typed.count < presses.count { super.pressesBegan(presses.subtracting(typed), with: event) }
+            if !typed.isEmpty { terminal?.rejectInput() }
             return
         }
         guard markedTextRange == nil, let terminal else {

@@ -762,6 +762,54 @@ struct EngineTests {
         #expect(marked().isEmpty)
     }
 
+    /// ⌘3 chooses a tab also while the one in front is still coming, or keeps
+    /// a key back that was not sent: its field takes what would be typed.
+    @Test func theWindowsShortcutsPassATerminalThatCannotBeTypedIn() {
+        final class Key: UIKey {
+            let code: UIKeyboardHIDUsage, flags: UIKeyModifierFlags
+            init(_ code: UIKeyboardHIDUsage, _ flags: UIKeyModifierFlags) {
+                (self.code, self.flags) = (code, flags)
+                super.init()
+            }
+            required init?(coder: NSCoder) { nil }
+            override var keyCode: UIKeyboardHIDUsage { code }
+            override var modifierFlags: UIKeyModifierFlags { flags }
+            override var characters: String { "" }
+            override var charactersIgnoringModifiers: String { "" }
+        }
+        final class Press: UIPress {
+            let made: UIKey
+            init(_ key: UIKey) {
+                made = key
+                super.init()
+            }
+            override var key: UIKey? { made }
+        }
+        final class Window: UIView {
+            var reached = 0
+            override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { reached += presses.count }
+        }
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
+        let terminal = Terminal(id: 1, host: host)
+        terminal.keyboard = true
+        let input = TerminalInput(), window = Window()
+        input.terminal = terminal
+        window.addSubview(input)
+        func press(_ code: UIKeyboardHIDUsage, _ flags: UIKeyModifierFlags = []) {
+            input.pressesBegan([Press(Key(code, flags))], with: nil)
+        }
+        #expect(!terminal.canType && terminal.pendingOpen == nil)
+        press(.keyboardLeftGUI, .command)
+        press(.keyboard3, .command)
+        press(.keyboardLeftShift, .shift)
+        press(.keyboardCloseBracket, [.command, .shift])
+        #expect(window.reached == 4 && terminal.inputIssue == nil)
+        press(.keyboardA)
+        #expect(window.reached == 4 && terminal.inputIssue == .unsent)
+        press(.keyboard1, .command)
+        #expect(window.reached == 5)
+    }
+
     @Test func backspaceKeepsRepeatingWithoutHoldingTheUsersText() throws {
         let host = Computer(Profile(name: "Shell", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
         host.state = .online
