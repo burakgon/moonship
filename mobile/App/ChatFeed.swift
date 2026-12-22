@@ -210,11 +210,14 @@ final class ChatFeed {
 
     /// Where a file picked for the field goes, once it was read.
     func target() -> FileTarget {
-        let id = reads
+        let id = reads, writing = writing
         return FileTarget { [weak self] more in
             if self?.reads == id { self?.reading += more }
         } add: { [weak self] file in
-            if self?.reads == id { self?.attached.append(file) }
+            // What followed the conversation may have ended meanwhile, and
+            // the chat with it: the words it was picked for are there still.
+            guard let self else { return writing.attached.append(file) }
+            if reads == id { attached.append(file) }
         } failed: { [weak self] why in
             if self?.reads == id { self?.problemWithSend = why }
         }

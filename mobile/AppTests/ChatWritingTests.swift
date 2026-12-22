@@ -237,4 +237,22 @@ import Testing
         talk.host.layout.talks = [9: talk.chat]
         #expect(anew.chatFeed().draft == "Look at this" && anew.chatFeed().attached.map(\.name) == ["a.png"])
     }
+
+    /// A picker is open meanwhile: what is picked in it goes with the words
+    /// it was opened for.
+    @Test func whatIsPickedAsItsConversationIsShownAnewGoesWithTheWords() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        try await talk.reach()
+        talk.feed.write("Look at this")
+        let picked = talk.feed.target()
+        weak let first = talk.feed
+        first?.followed = { false }
+        first?.session.onFailure?(ChatFailure.none)
+        talk.host.endTalk(5)
+        talk.host.showTalk(5, as: .chat)
+        try await talk.until { first == nil }
+        picked.add(Attachment(bytes: Data([1]), name: "a.png"))
+        #expect(talk.feed.draft == "Look at this" && talk.feed.attached.map(\.name) == ["a.png"])
+    }
 }
