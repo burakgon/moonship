@@ -381,7 +381,7 @@ struct ChatAboutPage: View {
             }
         }
         if let usage = feed.state?.usage {
-            fact(Text(String(localized: "about.used", defaultValue: "Used")), ChatCount.used(usage))
+            FactRow(name: Text(String(localized: "about.used", defaultValue: "Used")), value: ChatCount.used(usage))
             if let cost = usage.cost { fact("Cost", ChatCount.cost(cost)) }
         }
     }
@@ -442,17 +442,7 @@ struct ChatAboutPage: View {
     }
 
     private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
-        fact(Text(name), value)
-    }
-
-    private func fact(_ name: Text, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            name
-            Spacer(minLength: 12)
-            Text(verbatim: value).foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
-                .textSelection(.enabled)
-        }
-        .accessibilityElement(children: .combine)
+        FactRow(name: Text(name), value: value)
     }
 }
 

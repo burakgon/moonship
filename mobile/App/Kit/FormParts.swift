@@ -87,6 +87,30 @@ struct ValueRow: LabeledContentStyle {
     }
 }
 
+/// A name and what it is, to be read: one line, the second cut in its middle
+/// where it is long. At the largest sizes it stands under the name, with the
+/// row's width and more than one line.
+struct FactRow: View {
+    let name: Text
+    let value: String
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let under = type.isAccessibilitySize
+        let layout =
+            under
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            name
+            if !under { Spacer(minLength: 0) }
+            Text(verbatim: value).foregroundStyle(Ink.secondary).lineLimit(under ? 3 : 1).truncationMode(.middle)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A field's name, and the field at the row's end; at the largest sizes
 /// under its name, as wide as the row.
 struct FieldRow: LabeledContentStyle {
