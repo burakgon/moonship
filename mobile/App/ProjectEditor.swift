@@ -38,7 +38,7 @@ struct ProjectEditor: View {
             } else {
                 source
                     .navigationTitle(ReviewSource.visible(draft.name))
-                    .barSubtitle(subtitle)
+                    .barSubtitle(subtitle, beside: draft.changed || draft.saving ? 2 : 1)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         if draft.changed || draft.saving { ToolbarItem(placement: .confirmationAction) { save } }

@@ -431,7 +431,7 @@ struct WorkspaceList: View {
         // The title is the computer's name, a menu of the computers; of
         // several, the place's name, each computer named by its heading.
         .navigationTitle(Text(verbatim: lone.map { fleet.computerName($0) } ?? String(localized: "Agents")))
-        .barSubtitle(subtitle)
+        .barSubtitle(subtitle, beside: 2)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

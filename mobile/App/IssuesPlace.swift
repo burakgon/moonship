@@ -277,7 +277,7 @@ private struct IssuesList: View {
         .pageFoot { PlaceFoot(lone: host, said: said) }
         .clearTop()
         .navigationTitle("Issues").navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(subtitle)
+        .barSubtitle(subtitle, beside: 2)
         .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .onSubmit(of: .search) { find() }
         .background { SearchFieldName(id: "issues-search").frame(width: 0, height: 0) }

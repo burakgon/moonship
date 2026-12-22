@@ -34,7 +34,7 @@ struct ResumeSheet: View {
             .literalInput()
             .background { SearchFieldName(id: "resume-search").frame(width: 0, height: 0) }
             .sheetTitle("Resume a Conversation")
-            .barSubtitle(fleet.computers.count > 1 ? fleet.computerName(host) : nil)
+            .barSubtitle(fleet.computers.count > 1 ? fleet.computerName(host) : nil, sheet: true)
             // Read anew each time it opens, what was read before standing
             // meanwhile; and again where nothing is there once the computer
             // can be asked, as after a lost connection or a new bridge.

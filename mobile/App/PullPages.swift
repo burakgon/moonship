@@ -127,7 +127,7 @@ struct PullFileView: View {
                 .onChange(of: diff == nil) { if diff != nil, let line { show(line, reader) } }
         }
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
-        .barSubtitle(PatchWords.subtitle(path, diff))
+        .barSubtitle(PatchWords.subtitle(path, diff), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PullIssue(book: book))
         .task(id: reading) { await read(book) }

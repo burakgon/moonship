@@ -352,7 +352,7 @@ struct PatchView: View {
                 .task(id: query) { await search(reader) }
         }
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
-        .barSubtitle(PatchWords.subtitle(path, diff))
+        .barSubtitle(PatchWords.subtitle(path, diff), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened { ProjectPicker(host: host, terminal: terminal, initial: opened) }
