@@ -352,6 +352,10 @@ internal object KitGallery {
 
     @Composable private fun Find() {
         val hint = say("Find in Diff", "Farkta Bul")
+        Part("SearchField") {
+            SearchField(rememberTextFieldState(), say("Search", "Ara"))
+            SearchField(rememberTextFieldState("render"), say("Search", "Ara"))
+        }
         Part("FindField") {
             OverAPage(150.dp) { PageFoot(holds = true) { FindField(rememberTextFieldState(), hint, null, {}, {}) } }
             PageFoot(holds = true) { FindField(rememberTextFieldState("rows"), hint, Found(3, 12), {}, {}) }

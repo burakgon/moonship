@@ -841,6 +841,41 @@ internal class KitTest {
         assertTrue(said.isEmpty())
     }
 
+    // The search of a page
+
+    @Test fun aSearchWaitsForAFingerAndIsEmptiedByItsCrossAndByEscape() {
+        var typing by mutableStateOf(false)
+        draw { SearchField(written, "Search", most = 12) { typing = it } }
+        settle()
+        val field = ui.onNodeWithTag("search").assertIsNotFocused()
+        assertFalse(there("search-clear"))
+        field.performClick()
+        ui.waitForIdle()
+        field.assertIsFocused()
+        assertTrue(typing)
+        field.performTextInput("rows")
+        ui.onNodeWithTag("search-clear").performClick()
+        ui.waitForIdle()
+        assertEquals("", written.text.toString())
+        assertFalse(there("search-clear"))
+        field.assertIsFocused()
+        // What would be too long does not come in, and what is there stays.
+        field.performTextInput("rows")
+        field.performTextInput(" and columns")
+        assertEquals("rows", written.text.toString())
+        // Return leaves what was found.
+        field.performImeAction()
+        field.assertIsNotFocused()
+        assertFalse(typing)
+        assertEquals("rows", written.text.toString())
+        field.performClick()
+        field.performKeyInput { pressKey(Key.Escape) }
+        assertEquals("", written.text.toString())
+        field.assertIsFocused()
+        field.performKeyInput { pressKey(Key.Escape) }
+        field.assertIsNotFocused()
+    }
+
     @Test fun whichMatchOfHowManyIsSeenAndHeard() {
         find()
         settle()
