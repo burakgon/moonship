@@ -956,6 +956,19 @@ mod tests {
         folder
     }
 
+    /// Lets go of the books under `at`, also after another test fell with
+    /// them in its hands.
+    fn forget(at: &Path) {
+        BOOKS.lock().unwrap_or_else(PoisonError::into_inner).retain(|(p, _)| !p.starts_with(at));
+    }
+
+    /// For the tests that leave a change waiting: what is done at quit goes
+    /// through every book of the process, those of a test beside it too.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static WAITING: Mutex<()> = Mutex::new(());
+        WAITING.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn file_note(start: usize, body: &str) -> Note {
         Note::new(At::File(FileAt { path: "src/a b.rs".into(), start, end: start + 1, lines: vec!["one".into(), "two ✓".into()], changed: false }), body.into())
     }
@@ -1015,7 +1028,7 @@ mod tests {
         LOOKED.lock().unwrap().clear();
         bring_in(&place, &old_diff, Old::Diff);
         assert_eq!(std::fs::read(&old_diff).unwrap(), b"not notes");
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1044,7 +1057,7 @@ mod tests {
             });
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
         }
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1069,13 +1082,14 @@ mod tests {
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Mine", "Theirs", "Mine too"]);
         // Each process knows a note by the same id.
         assert_eq!(notes[0].id, first);
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn a_change_while_another_process_holds_the_lock_returns_at_once_and_is_saved_once_it_is_let_go() {
         use std::io::BufRead;
+        let _alone = alone();
         let folder = own("held");
         let place = folder.join("store");
         let lock = folder.with_extension("lock");
@@ -1110,7 +1124,7 @@ mod tests {
         release.join().unwrap();
         let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Typed while it was held"]);
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
         let _ = std::fs::remove_file(&lock);
     }
@@ -1159,14 +1173,14 @@ mod tests {
         let before = load(&place);
         assert_eq!((before.notes[0].body.as_str(), before.notes[0].sent), ("later edit still unsent", 0));
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 1);
-        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        forget(&place);
         // Reopen for reading. No new edit was requested.
         with(&place, |_| ());
         let after = load(&place);
         assert!(after.drafts.is_empty());
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
         assert_eq!((after.notes[0].body.as_str(), after.notes[0].sent), ("later edit still unsent", 0));
-        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        forget(&place);
         let _ = std::fs::remove_file(folder.with_extension("lock"));
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -1220,12 +1234,13 @@ mod tests {
         assert!(notes.is_empty());
         for text in ["first edit", "second edit"] { assert!(drafts.iter().any(|d| d.body == text)); }
         assert_ne!(drafts[0].id, drafts[1].id);
-        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        forget(&place);
         let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
     fn a_waiting_edit_survives_quit_and_incompatible_stores_without_undoing_a_deletion() {
+        let _alone = alone();
         let folder = own("waiting-edit");
         let place = folder.join("store");
         let original = file_note(1, "before");
@@ -1236,7 +1251,7 @@ mod tests {
         book.notes[0].body = "last edit".into();
         book.notes.push(file_note(3, "new note"));
         book.note_changes(&before, &[]);
-        BOOKS.lock().unwrap().push((place.clone(), book));
+        BOOKS.lock().unwrap_or_else(PoisonError::into_inner).push((place.clone(), book));
         for bytes in [vec![0], vec![1, 0, 0, 0, VERSION + 1]] {
             kept::put(&place, &bytes).unwrap();
             with(&place, |b| {
@@ -1246,14 +1261,14 @@ mod tests {
             assert_eq!(std::fs::read(&place).unwrap(), bytes);
         }
         flush_waiting();
-        BOOKS.lock().unwrap().retain(|(p, _)| p != &place);
+        forget(&place);
         kept::put(&place, &[]).unwrap();
         with(&place, |_| ());
         let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["new note"]);
         assert_eq!(drafts.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["last edit"]);
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1277,7 +1292,7 @@ mod tests {
         assert_eq!(open(&place), ["Two, changed", "Three"]);
         assert_eq!(bring_back(&place), 1);
         assert_eq!(open(&place), ["One", "Two, changed", "Three"]);
-        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        forget(&folder);
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
