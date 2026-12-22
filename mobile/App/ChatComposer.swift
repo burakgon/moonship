@@ -126,7 +126,7 @@ struct ChatComposer<Over: View>: View {
     }
 
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
-    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
+    private var empty: Bool { ChatAsk.words(text) == nil && attached.isEmpty && feed.extras.empty }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.
     private var agent: String {
@@ -257,6 +257,7 @@ struct ChatComposer<Over: View>: View {
     /// go with the words over its row.
     private var fieldRow: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !feed.extras.empty { ChatBeside(feed: feed) }
             if !attached.isEmpty || feed.reading > 0 {
                 FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil)
             }

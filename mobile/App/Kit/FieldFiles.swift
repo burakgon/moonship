@@ -113,6 +113,26 @@ struct AddFiles<More: View>: View {
     }
 }
 
+/// One thing that goes with a field's words, over its row, to be taken off
+/// again.
+struct AttachedChip: View {
+    let symbol: String
+    let name: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.caption)
+            Text(verbatim: name).font(.footnote).lineLimit(1)
+            Button("Remove", systemImage: "xmark", action: remove)
+                .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
+                .accessibilityLabel(Text("Remove \(name)"))
+        }
+        .padding(.horizontal, 10).frame(minHeight: 30)
+        .background(Plane.field, in: .capsule)
+    }
+}
+
 /// The pictures and files that go with a field's words, in one line over
 /// its row, each to be taken off again; last, while more are read, a sign
 /// that says so, to go on without them.
@@ -125,15 +145,9 @@ struct FieldFiles: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(files) { file in
-                    HStack(spacing: 6) {
-                        Image(systemName: Self.symbol(file.name)).font(.caption)
-                        Text(verbatim: file.name).font(.footnote).lineLimit(1)
-                        Button("Remove", systemImage: "xmark") { files.removeAll { $0.id == file.id } }
-                            .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
-                            .accessibilityLabel(Text("Remove \(file.name)"))
+                    AttachedChip(symbol: Self.symbol(file.name), name: file.name) {
+                        files.removeAll { $0.id == file.id }
                     }
-                    .padding(.horizontal, 10).frame(minHeight: 30)
-                    .background(Plane.field, in: .capsule)
                 }
                 if let stop {
                     HStack(spacing: 6) {

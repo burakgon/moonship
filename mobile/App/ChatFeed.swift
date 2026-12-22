@@ -60,8 +60,8 @@ final class ChatFeed {
     @ObservationIgnored var heard: ChatDraft?
     /// Full Access was asked once in this chat: asked no more while it is open.
     @ObservationIgnored var fullAccessAsked = false
-    /// The words a going back put in the field, which Undo takes away.
-    @ObservationIgnored var rewound: String?
+    /// What a going back put in the field, which Undo takes away.
+    @ObservationIgnored var rewound: ChatShared?
     /// A sheet of the chat the phone opens: a panel, the card about it,
     /// what runs, another agent to go on with.
     var sheet: ChatSheet?
@@ -746,15 +746,14 @@ enum ChatSheet: Identifiable, Equatable {
 }
 
 extension ChatFeed {
-    /// The conversation's kept questions, read once its chat is known.
+    /// The conversation's kept questions, read once its computer names it.
     func takeUpQuestions(chat: String) {
-        guard !chat.isEmpty, questionsKey == nil || questionsKey != "questions-" + chat else { return }
-        questionsKey = "questions-" + chat
-        if let data = UserDefaults.standard.data(forKey: "questions-" + chat),
-            let kept = try? JSONDecoder().decode(QuestionBook.self, from: data)
-        {
-            questions = kept
-        }
+        let before = questionsKey, key = "questions-" + chat
+        guard key != before else { return }
+        questionsKey = key
+        let kept = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(QuestionBook.self, from: $0) }
+        // Those of the conversation before are not asked in this one.
+        if kept != nil || before != nil { questions = kept ?? QuestionBook() }
     }
 
     fileprivate func keepQuestions() {

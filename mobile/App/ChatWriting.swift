@@ -219,14 +219,18 @@ extension ChatFeed {
     /// is not sent to this one: its words, and those that stood in the field
     /// before it, are words here.
     func goOn(with chat: String?) {
-        guard let chat, chat != writing.chat else { return }
+        guard let chat else { return }
+        guard chat != writing.chat else { return takeUpQuestions(chat: chat) }
         let before = writing
         var words = [before.text]
-        if before.chat != nil, let editing {
-            words.append(editing.before)
-            self.editing = nil
+        if before.chat != nil {
+            // What was written for a question asked there, too.
+            words.append(questions.leave(field: "").field)
+            if let editing { words.append(editing.before) }
+            editing = nil
         }
         writing = .of(chat)
+        takeUpQuestions(chat: chat)
         attached += before.attached
         extras = ChatShared("", extras).with(ChatShared("", before.extras)).extras
         before.attached = []
@@ -247,6 +251,41 @@ extension ChatFeed {
         draft = ChatWriting.joined([draft, words])
         typed()
         return true
+    }
+}
+
+/// What a window put in the field beside its words, over its row: quotes, by
+/// where they are from, and files, each to be taken off again.
+struct ChatBeside: View {
+    let feed: ChatFeed
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(feed.extras.quotes.enumerated()), id: \.offset) { _, quote in
+                    AttachedChip(symbol: "text.quote", name: Self.name(quote)) {
+                        feed.extras.quotes.removeAll { $0 == quote }
+                        feed.typed()
+                    }
+                }
+                ForEach(Array(feed.extras.files.enumerated()), id: \.offset) { _, file in
+                    let name = file["name"]?.string ?? ((file["path"]?.string ?? "") as NSString).lastPathComponent
+                    AttachedChip(symbol: FieldFiles.symbol(name), name: name) {
+                        feed.extras.files.removeAll { $0 == file }
+                        feed.typed()
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.top, 8)
+        .accessibilityIdentifier("chat-beside")
+    }
+
+    /// Where a quote is from, else how it begins.
+    static func name(_ quote: ChatValue) -> String {
+        if let from = quote["from"]?.string, !from.isEmpty { return ChatWords.local(from) }
+        return (quote["text"]?.string ?? "").split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
     }
 }
 

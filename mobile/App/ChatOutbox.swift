@@ -230,7 +230,9 @@ extension ChatFeed {
 
     /// What is done for a message, and what the chat said where it did not
     /// take it: then it is where it was written, whole.
-    private func heard(_ entry: ChatOutbox.Entry, _ writing: ChatWriting, _ work: () async throws -> Void) async {
+    private func heard(
+        _ entry: ChatOutbox.Entry, _ writing: ChatWriting, _ work: @MainActor () async throws -> Void
+    ) async {
         do {
             try await work()
         } catch ChatFailure.refused(let why) {

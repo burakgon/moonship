@@ -64,28 +64,41 @@ extension ChatFeed {
         return nil
     }
 
-    /// Back to before `item`: its words return to the field, what stood
-    /// there kept after them.
+    /// Back to before `item`: its words and files return to the field, what
+    /// stood there kept after them.
     func rewind(_ item: ChatItem, files: Bool) {
         var line: [String: Any] = ["do": "rewind", "id": item.id]
         if files { line["files"] = true }
         Task {
             do {
                 let answer = try await session.request(line)
-                let text = answer["text"]?.string ?? item.text
-                let before = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                draft = before.isEmpty || before == text ? text : text + "\n\n" + draft
-                rewound = text
-                extras.files = answer["files"]?.array ?? []
-                typed()
+                let back = ChatShared(
+                    answer["text"]?.string ?? item.text, ChatDraftExtras(files: answer["files"]?.array ?? []))
+                // Once, where the field holds those very words.
+                if ChatAsk.words(draft) == ChatAsk.words(back.text) { draft = "" }
+                giveBack(back)
+                rewound = back
             } catch ChatFailure.refused(let why) {
                 problemWithSend = why
             } catch {}
         }
     }
 
+    /// What a going back put in the field leaves it, where it still stands
+    /// as it was put; changed since, it is the person's own, and stays.
+    private func takeOut(_ put: ChatShared) {
+        if ChatAsk.words(draft) == ChatAsk.words(put.text) {
+            draft = ""
+        } else if ChatAsk.words(put.text) != nil {
+            guard draft.hasPrefix(put.text + "\n\n") else { return }
+            draft = String(draft.dropFirst(put.text.count + 2))
+        }
+        extras.files.removeAll(where: put.extras.files.contains)
+        typed()
+    }
+
     /// The last going back undone: the message is back where it was, and
-    /// its words leave the field where they still stand as they were put.
+    /// what it put in the field leaves it.
     func undoRewind(note: String? = nil) {
         Task {
             do {
@@ -94,13 +107,7 @@ extension ChatFeed {
                 } else {
                     try await session.request(["do": "undo"])
                 }
-                if let words = rewound,
-                    draft.trimmingCharacters(in: .whitespacesAndNewlines) == words.trimmingCharacters(in: .whitespacesAndNewlines)
-                {
-                    draft = ""
-                    extras = ChatDraftExtras()
-                    typed()
-                }
+                if let rewound { takeOut(rewound) }
                 rewound = nil
             } catch ChatFailure.refused(let why) {
                 problemWithSend = why

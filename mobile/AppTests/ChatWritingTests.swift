@@ -157,6 +157,66 @@ import Testing
         #expect(talk.feed.draft == "Draw the ring in blue\n\nHalf a thought" && talk.kept.isEmpty)
     }
 
+    // MARK: Beside the words
+
+    /// Quotes and files a window put in the field are in sight over it, go
+    /// with no words at all, and can be taken off.
+    @Test func whatAWindowPutBesideTheWordsIsSeenAndGoes() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let file: [String: Any] = ["name": "ring.png", "path": "/shop/ring.png", "type": "image/png"]
+        let other: [String: Any] = ["name": "notes.txt", "path": "/shop/notes.txt", "type": "text/plain"]
+        talk.desk("", ["quotes": [["from": "src/ring.rs:12-30", "text": "let ring"]], "files": [file, other]])
+        try await talk.until { !talk.feed.extras.empty }
+        try await talk.press(label: String(localized: "Remove \("notes.txt")"))
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("send").isEmpty }
+        let sent = try #require(talk.asked("send").first)
+        #expect((sent["text"] as? String)?.contains("let ring") == true)
+        #expect((sent["files"] as? [[String: Any]])?.map { $0["name"] as? String } == ["ring.png"])
+        #expect(talk.feed.extras.empty)
+    }
+
+    @Test func goingBackKeepsWhatStoodBesideTheWordsAndUndoTakesItsOwn() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let file: [String: Any] = ["name": "ring.png", "path": "/shop/ring.png"]
+        talk.desk(
+            "Twice", ["quotes": [["from": "src/ring.rs", "text": "let ring"]], "files": [["path": "/shop/a.txt"]]])
+        try await talk.until { talk.feed.draft == "Twice" }
+        talk.answers["rewind"] = #""text":"Draw the ring","files":[{"name":"ring.png","path":"/shop/ring.png"}]"#
+        let item = try #require(
+            ChatItem(json: ["id": "u1", "kind": "user", "at": 1, "text": "Draw the ring", "files": [file]]))
+        let before = talk.feed.extras
+        talk.feed.rewind(item, files: false)
+        try await talk.until { talk.feed.draft != "Twice" }
+        #expect(talk.feed.draft == "Draw the ring\n\nTwice" && talk.feed.extras.quotes == before.quotes)
+        #expect(talk.feed.extras.files.compactMap { $0["path"]?.string } == ["/shop/ring.png", "/shop/a.txt"])
+        talk.feed.undoRewind()
+        try await talk.until { talk.feed.draft == "Twice" }
+        #expect(talk.feed.extras == before)
+    }
+
+    /// The program that follows it is another each time it starts, and the
+    /// conversation the same.
+    @Test func whatIsWrittenForAQuestionIsKeptThoughWhatFollowsItsConversationStartsAnew() async throws {
+        let talk = try await ScriptedChat(follows: true)
+        defer { talk.end() }
+        try await talk.appear()
+        let choices = [["id": "1", "name": "The first"], ["id": "2", "name": "The second"]]
+        let asked: [String: Any] = ["id": "a", "title": "Which ones?", "own": true, "many": true, "choices": choices]
+        _ = try await talk.ask(["id": "q1", "of": "choose", "questions": [asked]])
+        try await talk.press("ask-choice-2")
+        #expect(talk.feed.questions.draft.chosen == ["a": ["2"]])
+        talk.startAnew()
+        try await talk.reach()
+        try await talk.appear()
+        try await talk.until { talk.feed.questions.ask == "q1" }
+        #expect(talk.feed.questions.draft.chosen == ["a": ["2"]])
+    }
+
     /// A followed conversation ended and is shown anew, or its computer
     /// started its Terminals anew: what was chosen for it is still there.
     @Test func whatWasChosenForAMessageOutlivesItsTerminal() async throws {

@@ -92,7 +92,6 @@ struct ChatView: View {
             height = $0.height
         }
         .background(Color(rgb: theme.background))
-        .onChange(of: feed.hello?.chat ?? "", initial: true) { _, chat in feed.takeUpQuestions(chat: chat) }
         .onChange(of: askedQuestion, initial: true) { was, now in
             if let now { feed.asking(now) } else if let was { feed.notAsking(was) }
         }

@@ -334,6 +334,6 @@ struct ChatSlash: Identifiable, Equatable {
         guard trimmed.hasPrefix("/") else { return nil }
         let word = String(trimmed.prefix { !$0.isWhitespace })
         guard let command = own(feed).first(where: { $0.name == word }) else { return nil }
-        return (command, trimmed.dropFirst(word.count).trimmingCharacters(in: .whitespaces))
+        return (command, trimmed.dropFirst(word.count).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

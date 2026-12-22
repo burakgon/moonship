@@ -12,6 +12,10 @@ import Testing
     let host: Computer
     private(set) var terminal: Terminal
     let chat = UUID().uuidString.replacing("-", with: "").lowercased()
+    /// What its program says hello as. One that follows a conversation has a
+    /// name of its own each time it starts.
+    private var program = ""
+    private let follows: Bool
     private(set) var computer: ScriptedComputer
     /// What the chat was asked, in order.
     private(set) var asked = [[String: Any]]()
@@ -46,6 +50,7 @@ import Testing
 
     /// `follows`: the conversation goes on in the Terminal's own program.
     init(follows: Bool = false) async throws {
+        self.follows = follows
         computer = try await ScriptedComputer([:])
         host = computer.host
         terminal = Terminal(id: 5, host: host)
@@ -56,12 +61,20 @@ import Testing
         fleet.focused = host.id
         fleet.compactColumn = .detail
         host.select(5)
+        start()
         open()
     }
 
+    private func start() { program = follows ? UUID().uuidString : chat }
+
     private func open() {
         computer.chats[5] =
-            [#"{"hello":1,"chat":"\#(chat)","epoch":"\#(chat)","agent":"claude","name":"Claude Code","folder":"/shop"}"#]
+            [
+                line([
+                    "hello": 1, "chat": program, "epoch": program, "agent": "claude", "name": "Claude Code",
+                    "folder": "/shop",
+                ])
+            ]
             + (items.isEmpty ? [] : [line(["n": 0, "set": items])])
             + (draft.map { [line(["n": 0, "draft": $0])] } ?? [])
             + [line(["n": 0, "state": state]), #"{"ready":true,"n":0}"#]
@@ -276,6 +289,7 @@ import Testing
         feed.end()
         ChatWriting.read[chat] = nil
         ChatOutbox.held = [:]
+        start()
         terminal = Terminal(id: 5, host: host)
         host.terminals[5] = terminal
     }
@@ -302,13 +316,25 @@ import Testing
     /// Presses a control of the chat in sight, as VoiceOver does, once it
     /// takes a press.
     func press(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws {
+        try await press(place) { Self.name(of: $0) == id }
+    }
+
+    /// The same for one that has only what VoiceOver says of it.
+    func press(label: String, _ place: SourceLocation = #_sourceLocation) async throws {
+        try await press(place) { $0.isAccessibilityElement && $0.accessibilityLabel == label }
+    }
+
+    private func press(_ place: SourceLocation, _ meant: (NSObject) -> Bool) async throws {
         Self.heard
         var control: NSObject?
-        try await until({
-            control = element(id, in: window)
-            return control?.accessibilityTraits.contains(.notEnabled) == false
-        }, place)
-        _ = control?.accessibilityActivate()
+        for _ in 0..<1_000 {
+            control = element(in: window, meant)
+            if control?.accessibilityTraits.contains(.notEnabled) == false { break }
+            control = nil
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        let found = try #require(control, "\(names)", sourceLocation: place)
+        _ = found.accessibilityActivate()
         try await Task.sleep(for: .milliseconds(60))
     }
 
@@ -328,12 +354,20 @@ import Testing
         return inside + ((element as? UIView)?.subviews ?? [])
     }
 
-    private func element(_ id: String, in element: NSObject?) -> NSObject? {
+    private func element(in element: NSObject?, _ meant: (NSObject) -> Bool) -> NSObject? {
         guard let element else { return nil }
-        if (element as? UIAccessibilityIdentification)?.accessibilityIdentifier == id { return element }
-        let told = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }
-        let inside = told + ((element as? UIView)?.subviews ?? [])
-        return inside.lazy.compactMap { self.element(id, in: $0) }.first
+        if meant(element) { return element }
+        for inner in Self.inside(element) { if let found = self.element(in: inner, meant) { return found } }
+        return nil
+    }
+
+    private var names: String {
+        var found = [String]()
+        _ = element(in: window) {
+            found.append("\(type(of: $0))" + (Self.name(of: $0).map { " " + $0 } ?? ""))
+            return false
+        }
+        return "\(found.count): " + found.suffix(120).joined(separator: ", ")
     }
 
     /// SwiftUI says what its views are only while something listens for it.
