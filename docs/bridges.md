@@ -20,14 +20,14 @@ unknown host key for you, so set up a key or an SSH agent.
 ssh dev@studio.example.net
 ```
 
-Then press the name of the computer in front at the foot of the Sidebar, which
-opens **Computers and Phones** in Settings, and **Add a Computer…**. Under
-**SSH address** enter the address, such as `dev@studio.local`, or a name from
-`~/.ssh/config`. **Name in the list** follows it, and you can write another.
-Moonship signs in with your own SSH; your keys stay where they are. If the
-connection fails, the card tells you why and keeps what you typed. The address
-also takes `--port`, `--identity`, `--host-key-alias` and `--bin`, for a
-Moonship that is not where its installer puts it.
+Then press the name of the computer in front at the foot of the Sidebar and
+choose **Add a Computer…**. Under **SSH address** enter the address, such as
+`dev@studio.local`, or a name from `~/.ssh/config`. **Name in the list**
+follows it, and you can write another. Moonship signs in with your own SSH;
+your keys stay where they are. If the connection fails, the card tells you
+why and keeps what you typed. The address also takes `--port`, `--identity`,
+`--host-key-alias` and `--bin`, for a Moonship that is not where its
+installer puts it.
 
 A computer without Moonship is no obstacle. The card says so, and
 **Install and Connect** puts it there and goes on: one program of 8 MB, in
@@ -56,8 +56,9 @@ Each computer has a heading in the list. A green dot means it is connected.
   Moonship never dials an address by itself just because you opened the list.
 - Choose the heading to fold its workspaces away. An agent that waits there
   still counts, and **⌘J** still finds it.
-- Right-click the heading to open a folder, disconnect, or change the
-  address. Disconnecting closes nothing: the programs go on over there.
+- Right-click the heading to open a folder, disconnect, or change the address
+  in **Computer Settings…**. Disconnecting closes nothing: the programs go on
+  over there.
 
 Drop files on a terminal over there, or paste them or a picture with ⌘V: they go
 over first, with a line in the terminal while they go, and then their paths
@@ -69,40 +70,39 @@ grey. Moonship connects again by itself, or with the **Connect** button at
 the foot of the screen. Nothing you type in between is sent. If a command was
 on its way when it broke, look whether it ran before you repeat it.
 
-The card shows what each computer is doing and, if it can’t connect, what to
-do about it. A computer with an older Moonship shows its version and
-**Update** beside it: that takes a second or two, and the programs in its
-terminals run on. Remove a computer there once you no longer need it. Its
-terminals keep running. Another computer that works on this one has a row too, with
-**Disconnect**.
+**Computers and Phones** in Settings shows what each computer is doing and,
+if it can’t connect, what to do about it. A computer with an older Moonship
+shows its version and **Update** beside it: that takes a second or two, and
+the programs in its terminals run on. Remove a computer there once you no
+longer need it. Its terminals keep running. Another computer that works on
+this one has a row too, with **Disconnect**.
 
 ## Find something there
 
 Press **⌘P** on Mac or **Ctrl+Shift+O** on Linux. Search looks through the
-workspaces and tabs of every connected computer, and the files of the workspace
-in front. Type the computer, agent, branch, folder or name, and another word to
-narrow the list.
+workspaces, tabs and conversations of every connected computer, and the files
+of the workspace in front. Type the computer, agent, branch, folder or name,
+and another word to narrow the list.
 
 | Try | What it finds |
 | --- | --- |
-| `studio codex waiting` | Codex terminals waiting on a computer named Studio |
-| `question` or `soru` | Agents asking a question |
-| `permission` or `izin` | Requests for approval |
-| `#7` | Terminal 7 on each computer, not 70 or 71 |
+| `studio codex waiting` | Codex agents waiting on a computer named Studio |
+| `question` or `soru` | Agents waiting for your answer or approval |
+| `#7` | Tab 7 on each computer, not 70 or 71 |
 
-Search uses what the window knows already. It doesn’t read what scrolled by,
-and it doesn’t connect to anything.
+A conversation is found by its title or by what was said in it. Search
+doesn’t read what scrolled by in a terminal, and it doesn’t connect to
+anything.
 
 ## Open its development servers
 
 Hold **⌘** on Mac or **Ctrl** on Linux and click a link such as
-`http://localhost:5173/dashboard` in a terminal there. The page opens in
-Moonship’s browser through an address on this computer. Hold **Shift** as well to
-send it to your own browser.
+`http://localhost:5173/dashboard` in a terminal there. The page opens in your
+default browser through an address on this computer.
 
-To choose from all servers, type `localhost` in Search or choose **View → Open
-Development Server…**. Right-click one to copy its address, to use HTTPS or to
-stop forwarding. The other computer needs `lsof` for this list.
+To choose from all its servers, type `localhost` in Search or choose **View →
+Open Development Server…**. Right-click one to copy its address, to use HTTPS
+or to stop forwarding. The other computer needs `lsof` for this list.
 
 The forwarded port listens on 127.0.0.1, so other programs here can use it
 while it is open. It leads to the server that was chosen and to nothing else. It
@@ -113,7 +113,7 @@ the window. A development server may need to be told to accept the address.
 
 Your words can be heard by another of your computers, with the Whisper models
 downloaded there and the keys of the services kept there. Choose **Another
-computer** under **Who hears your words** in Settings › Voice, then the
+computer** under **Who Hears Your Words** in Settings › Voice, then the
 computer and one of its models or services. **Download a Model on studio**
 downloads one there, with how far it has come, and a key that computer lacks
 can be given to it from here; it is kept there as its own keys are.
@@ -134,34 +134,35 @@ AVX2 says so.
 
 ## Connect a phone or iPad
 
-Choose **Connect a Phone…** in Settings › Computers and Phones.
+Choose **Connect a Phone…** in the computer’s menu at the foot of the
+Sidebar, or in Settings › Computers and Phones.
 
-**On a Mac** this opens Moonship Direct. Scan the code with
-[the mobile app](../mobile/README.md#moonship-direct-on-a-mac), check that both
-show the same six digits, and only then click **Allow terminal access**. The
-code works once, for two minutes. The phone can then use this computer’s
-terminals and files while Moonship is open. In the same window you choose the
-networks, take the access back from one phone, stop Direct, and decide whether a
-phone may see screens, control them or open links.
+**On a Mac** this opens Moonship Direct. Scan the code with [the mobile
+app](../mobile/README.md#moonship-direct-on-a-mac), check that both show the
+same six digits, and only then click **Allow terminal access**. The code
+works once, for two minutes. The phone can then use this computer’s terminals
+and files while Moonship is open. **Done** leads to Direct’s own settings:
+there you choose the networks, take the access back from one phone, stop
+Direct, and decide whether a phone may see screens, control them or open
+links.
 
-**On Linux** the card shows a code to scan for SSH. It holds the address, your
-user name and the public host keys, and gives no access by itself: you sign in
-on the phone. Under **The phone reaches this computer over** choose the network
-the phone can reach, or the local network and Tailscale together; the line under
-it says what each takes, such as being on the same network. For another port, a DNS name or a jump host, choose **Add a
-computer** [on the phone](../mobile/README.md#connect-a-computer).
+**On Linux** the card shows a code to scan for SSH. It holds the address,
+your user name and the public host keys, and gives no access by itself: you
+sign in on the phone. Under **The phone reaches this computer over** choose
+the network the phone can reach, or the local network and Tailscale together;
+the line under it says what each takes, such as being on the same network.
+For another port, a DNS name or a jump host, enter the address [on the
+phone](../mobile/README.md#connect-a-computer).
 
-On the phone, the iPhone, iPad and Android apps have five tabs: **Agents**,
-**Inbox**, **Tasks**, **Issues** and **More**, where the computers stand with
-their Moonship's version, beside what each account has left. A chat has its
-buttons by name, its plan card and its waiting messages; Changes stages and
-commits; a pull request has its Conversation, Files, Checks and Commits with a
-review and Merge; and a task is made and changed there. A wide screen, an iPad
-or a folding phone open, has a third column with Changes, the pull request and
-the agent's panels. The phones get no notification while their app is closed,
-and have no notes on lines, Find in Files, talking or pictures an agent made
-yet. Settings › Computers and Phones lists each phone that may open terminals
-and files here, until the date it shows; **Revoke** takes that back at once.
+The iPhone, iPad and Android apps have five tabs: **Agents**, **Inbox**,
+**Tasks**, **Issues** and **More**, where the computers stand with their
+Moonship’s version, beside what each account has left. A wide screen, an iPad
+or a folding phone open, has a third column with Changes, the pull request,
+the agent’s panels and files. The phones get no notification while their app
+is closed, and have no Find in Files, talking or pictures an agent made yet.
+
+Settings › Computers and Phones lists each phone that may open terminals and
+files here, until the date it shows; **Revoke** takes that back at once.
 
 ## One terminal, two windows
 
