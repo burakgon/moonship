@@ -384,14 +384,24 @@ pub static PLACES: [Place; 37] = [
         name: "Copy Mode",
         source: Source::Copied("app/pane/copy_mode.rs (key), app/pane/copy_mode.rs (typed)"),
         rows: &[
-            row(&[k("h", 0), k("j", 0), k("k", 0), k("l", 0)], "Go left, down, up, right; the arrows too"),
+            row(&[k("h", 0), k("j", 0), k("k", 0), k("l", 0)], "Go left, down, up, right; the arrows too").when("a number typed first goes as many"),
             row(&[k("w", 0), k("b", 0), k("e", 0)], "Go a word on, back, to its end"),
+            row(&[k("w", SHIFT), k("b", SHIFT), k("e", SHIFT)], "The same, by what stands between blanks"),
             row(&[k("0", 0), k("^", 0), k("$", 0)], "Go to the line's start, its first letter, its end"),
+            row(&[k("f", 0), k("f", SHIFT)], "Go to the letter typed next, on the line or back"),
+            row(&[k("t", 0), k("t", SHIFT)], "Go right before the letter typed next, or right after it"),
+            row(&[k(";", 0), k(",", 0)], "Go to that letter again, or the other way"),
+            row(&[k("{", 0), k("}", 0)], "Go a paragraph back, or on"),
+            row(&[k("h", SHIFT), k("m", SHIFT), k("l", SHIFT)], "Go to the top, the middle, the foot of what shows"),
             row(&[k("g", 0), k("g", SHIFT)], "Go to the top of what was kept, or its end"),
             row(&[k("u", CONTROL), k("d", CONTROL)], "Go half a page up, or down"),
             row(&[k("b", CONTROL), k("f", CONTROL)], "Go a page up, or down"),
-            row(&[k("v", 0), k("v", SHIFT)], "Choose letters, or whole lines"),
+            row(&[k("y", CONTROL), k("e", CONTROL)], "Scroll a line up, or down"),
+            row(&[k("v", 0), k("v", SHIFT), k("v", CONTROL)], "Choose letters, whole lines, or a block"),
+            row(&[k(LEFT, SHIFT), k(RIGHT, SHIFT)], "Choose letters as the arrows go"),
+            row(&[k("o", 0)], "Go to the other end of what is chosen"),
             row(&[k("y", 0), RET], "Copy what is chosen"),
+            row(&[k("d", SHIFT)], "Copy from the caret to the line's end"),
             row(&[k("/", 0), k("?", 0)], "Find forward, or back"),
             row(&[k("n", 0), k("n", SHIFT)], "Go to the next match, or the one before"),
             row(&[k("q", 0), ESC], "Leave Copy Mode"),
@@ -752,6 +762,22 @@ pub static PLACES: [Place; 37] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card of copy mode leads to this list: a key that is not in it is
+    /// one nobody comes to know, as the one that chooses a block was.
+    #[test]
+    fn the_list_of_copy_mode_has_each_of_its_keys() {
+        let rows = PLACES.iter().find(|place| place.word == "copy-mode").unwrap().rows;
+        let has = |key: K| rows.iter().any(|row| row.mac.contains(&key));
+        for c in "hjklwbeWBE0^$gG{}HMLfFtT;,vVoyD/?nNq".chars() {
+            let held = if c.is_ascii_uppercase() { SHIFT } else { 0 };
+            assert!(rows.iter().any(|row| row.mac.iter().any(|k| k.0 == c.to_ascii_lowercase().to_string() && k.1 == held)), "{c}");
+        }
+        for held in ["v", "b", "f", "u", "d", "y", "e"] {
+            assert!(rows.iter().any(|row| row.mac.iter().any(|k| k.0 == held && k.1 == CONTROL)), "Control and {held}");
+        }
+        assert!(has(RET) && has(ESC));
+    }
 
     #[test]
     fn every_place_has_a_word_of_its_own_and_says_where_its_keys_are() {
