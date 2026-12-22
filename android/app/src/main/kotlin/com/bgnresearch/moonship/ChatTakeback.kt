@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatOption
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.PlanReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -196,13 +198,31 @@ internal fun Computer.goOnFrom(room: ChatRoom, at: String?, way: GoOn, with: Age
     }
 }
 
-/** A profile's plan is used up now: a window of its reading has nothing left. When it starts anew, in seconds; 0 unknown. */
-internal fun Computer.usedUp(profile: AgentProfile): Long? {
-    val reading = reading(profile) ?: return null
-    val gone = reading.windows.filter { it.usedUp }
-    if (gone.isEmpty()) return null
-    return gone.mapNotNull { it.resets }.maxOrNull() ?: 0
+/** Whether a profile's plan is used up [now], for the [model] of a chat or for its next start ([usedUp]). */
+internal fun Computer.usedUp(profile: AgentProfile, model: ChatOption? = null, now: Long = clockNow): Long? =
+    reading(profile)?.usedUp(now, model?.let { "${it.shown} ${it.value}" }.orEmpty())
+
+/** When a plan that is used up at [now] for [model] starts anew, in seconds by its computer's clock; 0 where that is not told, and none where
+ * something is left. What counts is what holds for every model and what holds for this one: another may have nothing left while this one goes
+ * on. Where no model is named yet, that is the window its computer shows beside a start. One that started anew since it was read holds
+ * nothing back. */
+internal fun PlanReading.usedUp(now: Long, model: String = ""): Long? {
+    val name = wordsOf(model) - "default"
+    val gone = windows.filterIndexed { at, window ->
+        window.usedUp && (window.resets ?: Long.MAX_VALUE) > now &&
+            (window.scope.isEmpty() || if (name.isEmpty()) at == show else holdsFor(window.scope, name))
+    }
+    return if (gone.isEmpty()) null else gone.mapNotNull { it.resets }.maxOrNull() ?: 0
 }
+
+/** Whether a window of this [scope] holds for the model whose [name] has these words: "Fable", "GPT-6 Spark", or one of "Claude and GPT models". */
+private fun holdsFor(scope: String, name: Set<String>): Boolean = scope.split(" and ", ",", "&", "/").any { part ->
+    val words = wordsOf(part) - setOf("model", "models")
+    words.isNotEmpty() && name.containsAll(words)
+}
+
+private fun wordsOf(name: String): Set<String> = name.lowercase().split(NO_WORD).filterTo(HashSet()) { it.isNotEmpty() }
+private val NO_WORD = Regex("[^\\p{L}\\p{N}]+")
 
 /** What starts in a used-up profile's place: its fallback, and past one used up or signed out too the next along, never one
  * already passed; none where it names none. */
@@ -211,7 +231,7 @@ internal fun Computer.startsInstead(profile: AgentProfile): AgentProfile? {
     val passed = hashSetOf(profile.id)
     var next = profiles.firstOrNull { it.id == profile.fallback }
     while (next != null && passed.add(next.id)) {
-        val out = reading(next)?.problem == com.bgnresearch.moonship.bridge.PlanReading.Problem.SignedOut
+        val out = reading(next)?.problem == PlanReading.Problem.SignedOut
         if (usedUp(next) == null && !out) return next
         val after = next.fallback
         next = profiles.firstOrNull { it.id == after }

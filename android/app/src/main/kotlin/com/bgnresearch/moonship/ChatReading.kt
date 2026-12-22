@@ -50,12 +50,12 @@ internal fun ChatRoom.plan(): ChatItem? {
 
 internal fun planSteps(plan: ChatItem) = plan.json.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
-/** The clock of [host], once a second: what it tells began by that one, and this phone's may be minutes off. */
+/** The clock of [host], read once a second or as seldom as [every] says: what it tells began by that one, and this phone's may be minutes off. */
 @Composable
-internal fun clockOf(host: Computer): Long {
+internal fun clockOf(host: Computer, every: Long = 1_000): Long {
     fun read() = System.currentTimeMillis() + (host.clockOffset ?: 0) * 1_000
     var now by remember(host) { mutableLongStateOf(read()) }
-    LaunchedEffect(host) { while (true) { delay(1_000); now = read() } }
+    LaunchedEffect(host, every) { while (true) { delay(every); now = read() } }
     return now
 }
 

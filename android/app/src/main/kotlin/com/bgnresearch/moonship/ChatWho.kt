@@ -91,7 +91,8 @@ internal fun WhoAnswers(room: ChatRoom, modifier: Modifier = Modifier, opens: (F
         val id = profile?.usageOf ?: return@LaunchedEffect
         if (host.plans[id] == null) host.readPlan(id)
     }
-    val gone = profile != null && host.usedUp(profile) != null
+    val now = clockOf(host, 15_000) / 1_000
+    val gone = profile != null && host.usedUp(profile, chat.option("model"), now) != null
     val full = nearlyFull(chat)
     val (key, own) = modeWord(chat)
     val word = key?.let { t(it) } ?: said(own)

@@ -4,6 +4,8 @@ import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.PlanReading
+import com.bgnresearch.moonship.bridge.PlanWindow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -291,6 +293,34 @@ class ChatFootTest {
         assertEquals(R.string.chat_mode_ask to "Ask before edits", plain("Ask before edits"))
         assertEquals(null to "Read only", plain("Read only"))
         assertEquals(null to "", modeWord(state(JSONObject())))
+    }
+
+    @Test fun anAgentIsUsedUpByWhatHoldsForItsOwnModelAlone() {
+        fun week(scope: String, used: Double, resets: Long? = 900) = PlanWindow(PlanWindow.Kind.Week, scope, used, resets, false)
+        fun plan(vararg windows: PlanWindow, show: Int? = null) = PlanReading("Max", windows.toList(), show)
+        val opus = plan(week("", 40.0), week("Opus", 100.0), show = 1)
+        assertNull("another model goes on", opus.usedUp(100, "Sonnet 5.6 sonnet"))
+        // Also where nobody chose it: a chat names the model that answers.
+        for (name in listOf("Opus 5.6 opus", "Opus 5.6 default", "claude-opus-5-6")) assertEquals(name, 900L, opus.usedUp(100, name))
+        assertNull("a word is a whole word", opus.usedUp(100, "Opusculum 1"))
+        // What holds for every model holds for each of them, and the last of what holds one back says when it goes on.
+        val both = plan(week("", 100.0, 500), week("Opus", 100.0))
+        assertEquals(500L, both.usedUp(100, "Sonnet 5.6 sonnet"))
+        assertEquals(900L, both.usedUp(100, "Opus 5.6 opus"))
+        // One that started anew since it was read holds nothing back.
+        assertNull(both.usedUp(500, "Sonnet 5.6 sonnet"))
+        assertEquals(900L, both.usedUp(500, "Opus 5.6 opus"))
+        assertNull(both.usedUp(900, "Opus 5.6 opus"))
+        // One window may be for several models.
+        val several = plan(week("Gemini Models", 3.0), week("Claude and GPT models", 100.0, null), show = 0)
+        assertNull(several.usedUp(100, "Gemini 4 Neon gemini-4-neon"))
+        for (name in listOf("GPT-6 gpt-6", "Claude Sonnet 5 claude-sonnet-5")) assertEquals(name, 0L, several.usedUp(100, name))
+        // Of a start, or of a chat that names no model, the window counts that its computer shows for it.
+        for (name in listOf("", "Default default")) {
+            assertNull(several.usedUp(100, name))
+            assertEquals(0L, several.copy(show = 1).usedUp(100, name))
+        }
+        assertNull(PlanReading(problem = PlanReading.Problem.SignedOut).usedUp(100, "Opus 5.6 opus"))
     }
 
     @Test fun aConversationIsNearlyFullFromFourFifthsOn() {
