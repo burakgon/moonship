@@ -1215,7 +1215,7 @@ extension Fleet {
         startDraft.settle()
         startDraft.dropKeyboard()
         newWork = false
-        if case .branches = panel { panel = nil }
+        close(.branches)
     }
 
     /// Back to where the page was opened from.

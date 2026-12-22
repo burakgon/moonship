@@ -146,9 +146,36 @@ extension Computer {
     }
 }
 
-/// Whether a sheet still stands as an answer comes that it asked for, and not
-/// another one like it.
-final class SheetSight { var lost = false }
+/// What is chosen in "Open with Options…". It is the window's, so that it
+/// stays over the app lock, and each sheet that is opened has one of its own:
+/// by it an answer that comes late knows the sheet that asked.
+@MainActor @Observable
+final class TabChoice {
+    /// The agent, a profile's id where the computer has them; nil until one
+    /// is chosen: the project's last, else the first.
+    var agent: String?
+    var model: ModelSelection?
+    var chat: Bool?
+    /// The computer was asked and has not answered.
+    var sending = false
+    /// Why it did not open, in the computer's words.
+    var refusal: String?
+}
+
+extension Fleet {
+    /// The sheet with this choice stands, or waits behind the app lock.
+    func stands(_ choice: TabChoice, on host: Computer) -> Bool {
+        choice === forms.tab && stands(.options(host.id))
+    }
+
+    /// The tab asked for there is open: it comes in front, and the sheet
+    /// closes. Put away meanwhile, it opens beside the tab in front.
+    func opened(_ reply: Reply, by choice: TabChoice, on host: Computer) {
+        guard stands(choice, on: host) else { return }
+        if case .opened(let id) = reply { host.selectOpened(id) }
+        close(.options(host.id))
+    }
+}
 
 /// "Open with Options…": one new tab, with who works in it, on which model
 /// and at what effort, as a chat or in a Terminal, and what the plan of the
@@ -159,21 +186,10 @@ struct OptionsSheet: View {
     @Environment(Fleet.self) private var fleet
     /// How agents open from here, remembered on this phone.
     @AppStorage("new-tab-chat") private var chats = true
-    /// The agent chosen, a profile's id where the computer has them; nil
-    /// until one is: the project's last, else the first.
-    @State private var picked: String?
-    @State private var chosen: ModelSelection?
-    @State private var chat: Bool?
-    @State private var sending = false
-    @State private var refusal: String?
-    @State private var sight = SheetSight()
-    private var stands: Bool {
-        guard case .options(host.id)? = fleet.panel else { return false }
-        return !sight.lost
-    }
+    private var choice: TabChoice { fleet.forms.tab }
 
     private var profiles: [AgentProfile] {
-        (host.agentProfiles ?? []).filter { !$0.hidden || $0.id == picked }
+        (host.agentProfiles ?? []).filter { !$0.hidden || $0.id == choice.agent }
     }
     private var agents: [MenuChoice] {
         host.agentProfiles == nil
@@ -182,16 +198,16 @@ struct OptionsSheet: View {
     }
     private var agent: String {
         let last = host.lastStarted(in: host.selectedTerminal?.workspaceFolder).profile
-        return [picked, last].compactMap { $0 }.first { id in agents.contains { $0.id == id } } ?? agents.first?.id
-            ?? ""
+        let wanted = [choice.agent, last].compactMap { $0 }
+        return wanted.first { id in agents.contains { $0.id == id } } ?? agents.first?.id ?? ""
     }
     private var profile: AgentProfile? { profiles.first { $0.id == agent } }
     private var program: String { profile?.agent ?? agent }
-    private var asChat: Bool { host.canChat(program) && (chat ?? chats) }
+    private var asChat: Bool { host.canChat(program) && (choice.chat ?? chats) }
 
     var body: some View {
         Form {
-            if let refusal {
+            if let refusal = choice.refusal {
                 // The computer's refusal, in its words: the sheet stays.
                 Section {
                     Label {
@@ -209,7 +225,7 @@ struct OptionsSheet: View {
                 .accessibilityIdentifier("new-tab-agent")
                 if let profile { starts(profile) }
                 if host.canChat(program) {
-                    Picker("Form", selection: Binding(get: { asChat }, set: { chat = $0 })) {
+                    Picker("Form", selection: Binding(get: { asChat }, set: { choice.chat = $0 })) {
                         Text("Chat").tag(true)
                         Text("Terminal").tag(false)
                     }
@@ -226,7 +242,7 @@ struct OptionsSheet: View {
         .modifier(ChoiceStyle())
         .labeledContentStyle(ValueRow())
         .tint(.primary)
-        .disabled(sending)
+        .disabled(choice.sending)
         .navigationTitle("New Tab").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -235,10 +251,10 @@ struct OptionsSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(action: open) {
-                    if sending { ProgressView() } else { Label("Open", systemImage: "checkmark") }
+                    if choice.sending { ProgressView() } else { Label("Open", systemImage: "checkmark") }
                 }
                 .tint(Brand.blue).keyboardShortcut(.defaultAction)
-                .disabled(sending || !host.canInteract || agent.isEmpty)
+                .disabled(choice.sending || !host.canInteract || agent.isEmpty)
                 .accessibilityIdentifier("new-tab-start")
             }
         }
@@ -249,18 +265,16 @@ struct OptionsSheet: View {
             _ = await (profiles, plans)
         }
         .task(id: program) { if profile != nil { await host.readModels(program) } }
-        .onAppear { sight.lost = false }
-        .onDisappear { sight.lost = true }
         // What is started elsewhere meanwhile chooses nothing here.
-        .onChange(of: agent, initial: true) { if picked == nil, !agent.isEmpty { picked = agent } }
+        .onChange(of: agent, initial: true) { if choice.agent == nil, !agent.isEmpty { choice.agent = agent } }
     }
 
     /// Another agent starts with its own model, and a refusal was of the one before.
     private func pick(_ id: String) {
         guard id != agent else { return }
-        picked = id
-        chosen = nil
-        refusal = nil
+        choice.agent = id
+        choice.model = nil
+        choice.refusal = nil
     }
 
     private func arguments(_ profile: AgentProfile) -> String {
@@ -271,15 +285,15 @@ struct OptionsSheet: View {
     /// the profile's own arguments, which go with every start.
     @ViewBuilder private func starts(_ profile: AgentProfile) -> some View {
         let choices = ProfileChoices(profile: profile, list: host.models(of: profile.agent))
-        let now = chosen ?? AgentStarts.own(profile, models: true)
+        let now = choice.model ?? AgentStarts.own(profile, models: true)
         if choices.hasModels || !profile.model.isEmpty {
             Picker(
                 "Model",
                 selection: Binding(
                     get: { now.id },
                     set: {
-                        chosen = choices.choosing($0, after: now)
-                        refusal = nil
+                        choice.model = choices.choosing($0, after: now)
+                        choice.refusal = nil
                     })
             ) {
                 ForEach(choices.modelItems(now)) { Text(verbatim: $0.title).tag($0.id) }
@@ -292,8 +306,8 @@ struct OptionsSheet: View {
                     selection: Binding(
                         get: { now.effort },
                         set: {
-                            chosen = ModelSelection(id: now.id, effort: $0)
-                            refusal = nil
+                            choice.model = ModelSelection(id: now.id, effort: $0)
+                            choice.refusal = nil
                         })
                 ) {
                     ForEach(efforts) { Text(verbatim: $0.title).tag($0.id) }
@@ -341,32 +355,31 @@ struct OptionsSheet: View {
     }
 
     private func open() {
-        guard !sending, host.canInteract, !agent.isEmpty else { return }
+        let choice = self.choice
+        guard !choice.sending, host.canInteract, !agent.isEmpty else { return }
         let words =
             profile.map { profile in
                 let models = ProfileChoices(profile: profile, list: host.models(of: profile.agent)).hasModels
                 return AgentStarts.options(
-                    profile, chat: asChat, chosen: chosen ?? AgentStarts.own(profile, models: models), models: models)
+                    profile, chat: asChat, chosen: choice.model ?? AgentStarts.own(profile, models: models),
+                    models: models)
             } ?? AgentStarts.earlier(agent, chat: asChat, canChat: host.canChat(agent))
-        if let chat, host.canChat(program) { chats = chat }
+        if let chat = choice.chat, host.canChat(program) { chats = chat }
         let folder = host.selectedTerminal?.workspaceFolder ?? ""
-        sending = true
-        refusal = nil
+        choice.sending = true
+        choice.refusal = nil
         Task {
             do {
                 let reply = try await host.request(.open(words, folder))
                 host.projects.refresh(on: host)
                 await host.awaitOpened(reply, of: words)
-                // Put away meanwhile, it opens beside the tab in front.
-                guard stands else { return }
-                if case .opened(let id) = reply { host.selectOpened(id) }
-                fleet.panel = nil
+                fleet.opened(reply, by: choice, on: host)
             } catch {
                 let said = ChatWords.local((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-                refusal = said
-                sending = false
+                choice.refusal = said
+                choice.sending = false
                 // Put away meanwhile, the window says it.
-                if !stands, host.online { host.notice = said }
+                if !fleet.stands(choice, on: host), host.online { host.notice = said }
             }
         }
     }

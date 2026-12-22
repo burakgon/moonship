@@ -27,6 +27,8 @@ final class FormWords {
     @ObservationIgnored var computer: MorePages.Draft?
     /// The pages that one of More's opens over itself in a sheet.
     let pages = MorePages()
+    /// What is chosen for a new tab, in the sheet that was opened for it last.
+    var tab = TabChoice()
 
     /// What stands in a field; nil where nothing was written in it.
     subscript(field: Field) -> String? {

@@ -80,6 +80,10 @@ final class FormWordsTests: XCTestCase {
         }
 
         var over: UIViewController? { window.rootViewController?.presentedViewController }
+        /// The sheet that is opened, or comes back, is there.
+        func sheet(line: UInt = #line) async throws {
+            try await until("No sheet stands there", line: line) { self.over?.isBeingPresented == false }
+        }
         /// Every field that is in the window, whatever it stands in.
         var fields: [UITextField] {
             func all(_ view: UIView) -> [UITextField] {
@@ -311,5 +315,57 @@ final class FormWordsTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNotNil(fleet.panel)
         XCTAssertNotEqual(stage.host.profile.direct?.preferred, "100.64.0")
+    }
+
+    /// An agent chosen for a new tab is not another one after the lock, and
+    /// the sheet does not come back over the tab that was asked for in it.
+    func testWhatIsChosenForANewTabOutlivesTheAppLockAndGoesWithItsTab() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        fleet.panel = .options(host.id)
+        let choice = fleet.forms.tab
+        (choice.agent, choice.chat) = ("codex", false)
+        choice.model = ModelSelection(id: "astra", effort: "high")
+        try await stage.sheet()
+        try await stage.leave()
+        stage.enter()
+        try await stage.sheet()
+        XCTAssertEqual(fleet.panel?.id, Panel.options(host.id).id)
+        XCTAssertTrue(fleet.forms.tab === choice)
+        XCTAssertEqual(choice.agent, "codex")
+        XCTAssertEqual(choice.chat, false)
+        XCTAssertEqual(choice.model, ModelSelection(id: "astra", effort: "high"))
+
+        // Asked for, and the app is left before the computer answers.
+        choice.sending = true
+        try await stage.leave()
+        fleet.opened(.opened(7), by: choice, on: host)
+        stage.enter()
+        XCTAssertNil(fleet.panel)
+        XCTAssertEqual(host.selected, 7)
+
+        // Another sheet begins with nothing chosen, and that answer is not for it.
+        fleet.panel = .options(host.id)
+        XCTAssertNil(fleet.forms.tab.agent)
+        XCTAssertFalse(fleet.forms.tab.sending)
+        fleet.opened(.opened(1), by: choice, on: host)
+        XCTAssertNotNil(fleet.panel)
+        XCTAssertEqual(host.selected, 7)
+    }
+
+    /// New work that is over takes its sheet of branches along, also where
+    /// that waits behind the lock.
+    func testTheBranchesOfNewWorkGoWithItBehindTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.startWork(on: stage.host)
+        fleet.panel = .branches
+        try await stage.sheet()
+        try await stage.leave()
+        fleet.leaveNewWork()
+        stage.enter()
+        XCTAssertNil(fleet.panel)
     }
 }

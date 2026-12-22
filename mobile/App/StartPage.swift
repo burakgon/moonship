@@ -79,7 +79,7 @@ struct StartPage: View {
             Text(verbatim: refusal ?? "")
         }
         // Others stand in the field: a branch would be chosen for them.
-        .onChange(of: draft.id) { if case .branches = fleet.panel { fleet.panel = nil } }
+        .onChange(of: draft.id) { fleet.close(.branches) }
         .onChange(of: typing) { _, on in if on || !covered { draft.types(on) } }
         .onChange(of: covered) { _, covered in
             guard !covered else { return draft.acted() }

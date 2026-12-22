@@ -134,8 +134,11 @@ final class Fleet {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
-            // One that is opened begins at its first page.
-            if !locked, let panel, panel.id != oldValue?.id { forms.pages.path = [] }
+            // One that is opened begins at its first page, with nothing chosen.
+            if !locked, let panel, panel.id != oldValue?.id {
+                forms.pages.path = []
+                if case .options = panel { forms.tab = TabChoice() }
+            }
             if locked { behindLock = nil }
         }
     }
