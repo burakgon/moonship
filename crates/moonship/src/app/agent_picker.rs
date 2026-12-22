@@ -963,6 +963,15 @@ impl AgentPicker {
         let held = self.id_of(self.at);
         let untouched = self.opens() && self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
         let places = self.places();
+        // What typing found and the keys stand on, by its profile: its
+        // place in the list told now can be another.
+        let lit = self.found.get(self.found_at).cloned().map(|found| {
+            let row = match &found {
+                Found::Row(row) => *row,
+                Found::Model(at, _) => Row::Account(*at),
+            };
+            (self.id_of(row), row, found)
+        });
         self.offers = offers;
         if self.places() != places {
             self.moved = Some(Instant::now());
@@ -983,6 +992,15 @@ impl AgentPicker {
         self.narrow_off_profiles();
         self.keep_column();
         self.refind();
+        if let Some((id, row, found)) = lit
+            && let Some(row) = id.map_or(Some(row), |id| self.row_of(&id))
+        {
+            let now = match (found, row) {
+                (Found::Model(_, model), Row::Account(at)) => Found::Model(at, model),
+                _ => Found::Row(row),
+            };
+            self.found_at = self.found.iter().position(|found| *found == now).unwrap_or(0);
+        }
         new
     }
 
@@ -3198,6 +3216,36 @@ mod tests {
         picker.go_to(Row::Shell);
         picker.take_listed(offers(vec![work("claude-haiku-5-5")]));
         assert!(picker.at == Row::Shell);
+    }
+
+    #[test]
+    fn what_typing_found_and_the_arrows_went_to_stays_lit_as_the_profiles_are_told_anew() {
+        let offers = |told: &[(&str, &str)]| {
+            let profile = |(id, name): &(&str, &str)| Profile { id: (*id).into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: (*name).into(), ..Profile::default() };
+            Offers { profiles: Some(told.iter().map(profile).collect()), ..Offers::default() }
+        };
+        let connection = Connection::default();
+        connection.listed("claude", vec![model("claude-opus-5-5", "Opus 5.5", &["low", "high"], "")]);
+        let mut picker = AgentPicker::new(connection, offers(&[("claude@home", "Home"), ("claude@work", "Work")]), Use::Choose, Rect::default());
+        let find = |picker: &mut AgentPicker, words: &str, to: Found| {
+            picker.find.value = words.into();
+            picker.refind();
+            picker.found_at = picker.found.iter().position(|found| *found == to).unwrap();
+        };
+        let lit = |picker: &AgentPicker| picker.found[picker.found_at].clone();
+        // Another profile is listed before it, and gone again.
+        find(&mut picker, "claude", Found::Row(Row::Account(1)));
+        picker.take_listed(offers(&[("claude", ""), ("claude@home", "Home"), ("claude@work", "Work")]));
+        assert_eq!(lit(&picker), Found::Row(Row::Account(2)));
+        // A model stays with its profile.
+        find(&mut picker, "opus", Found::Model(2, "claude-opus-5-5".into()));
+        picker.take_listed(offers(&[("claude@home", "Home"), ("claude@work", "Work")]));
+        assert_eq!(lit(&picker), Found::Model(1, "claude-opus-5-5".into()));
+        // It is gone itself: the first found is lit, never one that took
+        // its place.
+        find(&mut picker, "claude", Found::Row(Row::Account(0)));
+        picker.take_listed(offers(&[("claude", ""), ("claude@work", "Work")]));
+        assert_eq!(picker.found_at, 0);
     }
 
     #[test]
