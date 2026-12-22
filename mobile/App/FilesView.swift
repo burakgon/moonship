@@ -625,10 +625,7 @@ struct FolderRowLabel: View {
                         .foregroundStyle(new ? Ink.added : letter == "D" ? Ink.removed : Ink.secondary)
                         .accessibilityLabel(new ? Text("New") : Text("Changed"))
                 }
-                if opens {
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
+                if opens { WaySign() }
             }
         }
         // A folder's row is as tall as a touch asks, with nothing under its name.

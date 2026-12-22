@@ -782,9 +782,7 @@ private struct RunLine: View {
                         .foregroundStyle(run.byPlan ? Ink.waitingText : Ink.secondary)
                 }
             }
-            if opens {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
+            if opens { WaySign() }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)

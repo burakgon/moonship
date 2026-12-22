@@ -664,8 +664,7 @@ private struct PullElsewhere: View {
             HStack(spacing: 8) {
                 Text(words).foregroundStyle(Ink.secondary)
                 Spacer(minLength: 8)
-                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                WaySign(name: "arrow.up.right")
             }
             .frame(minHeight: Measure.target).contentShape(.rect)
         }

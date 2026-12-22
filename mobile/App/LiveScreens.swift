@@ -381,10 +381,7 @@ struct LiveRow: View {
                     words(over: true)
                 }
             }
-            if opens {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
+            if opens { WaySign() }
         }
         .frame(minHeight: 36).contentShape(.rect)
     }

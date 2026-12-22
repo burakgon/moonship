@@ -269,8 +269,7 @@ private struct RequestRow: View {
                 }
             }
             if size.isAccessibilitySize { Spacer(minLength: 8) }
-            Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            WaySign(name: symbol)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

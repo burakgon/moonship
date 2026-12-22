@@ -227,8 +227,7 @@ struct PullRequestPage: View {
                     HStack(spacing: 12) {
                         Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(Ink.secondary)
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(resolved ? 180 : 0)).accessibilityHidden(true)
+                        WaySign(name: "chevron.down").rotationEffect(.degrees(resolved ? 180 : 0))
                     }
                     .contentShape(.rect)
                 }
@@ -253,8 +252,7 @@ struct PullRequestPage: View {
                     Text(verbatim: PullLook.preview(first?.body ?? "")).lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                WaySign()
             }
             .contentShape(.rect)
             .accessibilityElement(children: .combine)
@@ -526,10 +524,7 @@ struct PullFact<Words: View>: View {
             if let sign { StatusGlyph(state: sign, size: 18).accessibilityHidden(true) }
             words
             Spacer(minLength: 8)
-            if link {
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
+            if link { WaySign() }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -575,10 +570,7 @@ struct CheckRow: View {
                     .lineLimit(1).fixedSize()
             }
             if size.isAccessibilitySize { Spacer(minLength: 4) }
-            if let symbol {
-                Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
+            if let symbol { WaySign(name: symbol) }
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
