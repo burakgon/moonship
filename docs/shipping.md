@@ -328,17 +328,17 @@ end, its `key` the hook's name and its `value` `sha256` and its digest; and
 
 Only the Moonship window allows them and stops allowing them, through
 `allow-programs WORKSPACE HASH` and `forget-programs WORKSPACE`, which the
-Core takes from the App's own connection alone; from the command line, or
-a program, they answer "Only the Moonship window allows a repository’s own
-Git hooks, or asks again before running them: Allow for This Repository, or
-Ask Again, in the Changes panel of its project." A window that shows
-another computer's project sends them through that computer's Bridge once
-its own Core knew it as the App. Reads of the panel run meanwhile with each
-such setting turned off and hooks off, through Git's environment. While a
-local `core.gitProxy` is not allowed, `fetch` is refused with words that
-name it. Where a repository's settings cannot be read, or put its work tree
-in another folder (`core.worktree`), no Git runs there: `ship` answers why
-in `reason`, naming both folders for the second.
+Core takes from the App's own connection alone; from the command line, or a
+program, they answer "Only the Moonship window allows a repository’s own Git
+hooks, or asks again before running them: Allow and Ask Again are in the
+Changes panel of its project." A window that shows another computer's project
+sends them through that computer's Bridge once its own Core knew it as the
+App. Reads of the panel run meanwhile with each such setting turned off and
+hooks off, through Git's environment. While a local `core.gitProxy` is not
+allowed, `fetch` is refused with words that name it. Where a repository's
+settings cannot be read, or put its work tree in another folder
+(`core.worktree`), no Git runs there: `ship` answers why in `reason`, naming
+both folders for the second.
 
 ## Open or view a pull request
 
@@ -387,43 +387,48 @@ Moonship before 0.29 says that it does not know the command.
 
 **Pull requests** under the list in the Sidebar, or **Go ▸ Pull Requests…**
 (⌥⌘P), opens in the window's middle a page of the pull requests of every
-project on the computer in front, as GitHub has them: **Needs you**, for yours
-with a failed check or changes asked for and those that ask your review, then
-**Yours** and **Others**, and the filters **Open**, **Mine**, **Review
-requested**, **Drafts**, **Closed** and **Merged**. A row has its title,
-number, branch into base, project, author and age, and at its right its
-checks and its review in words: "Checks failing", "Changes asked for", "Your
-review is asked", "Approved". Type to filter; ↑ and ↓ choose, Return or a
-press opens one, **Load more** reads further, and **Start a workspace on this
-branch** opens one whose branch has no workspace. The row in the Sidebar says
-"2 need you", else how many are open. A project with no GitHub remote, or one
-gh cannot read, says so, with **Sign in to GitHub…**.
+project on the computer in front, as GitHub has them: **Needs you**, for
+yours with a failed check or changes asked for and those that ask your
+review, then **Yours** and **Others**. Its tabs are **Needs You**, **Open**,
+**Mine**, **Review Requested**, **Drafts**, **Closed** and **Merged**; choose
+a project, a label or an author, and **Save This View** keeps the choice as a
+tab of your own. A row has its title, labels, number, branch into base,
+project, author and age, and at its right its checks and its review in words:
+"Checks failing", "Changes asked for", "Your review is asked", "Approved".
+Type to filter; ↑ and ↓ choose, Return or a second press opens one, **Start a
+Workspace on This Branch** (⌘⏎) begins from it, and **Show More** reads
+further. The row in the Sidebar says "2 need you", else how many are open. A
+project with no GitHub remote, or one gh cannot read, says so, with **Sign In
+to GitHub…**.
 
 A pull request opens as a tab of its workspace, "#128 Title", with
-**Conversation**, **Commits**, **Checks** and **Files**. It comes back after a
-restart; ⌘D, or **Move to Right Split** in its tab's menu, puts it beside the
-chat. With a failed check or changes asked for, its strip offers **Ask Claude
-Code to fix the checks** or **Ask Claude Code to answer the review**, and
-merging is only **Merge Anyway…** in the arrow's menu, whose question says in
-red what it passes over. **Close Pull Request…** is only under **⋯**, and asks
+**Conversation**, **Checks**, **Files** and **Commits**. It comes back after
+a restart; ⌘D, or **Move to Right Split** in its tab's menu, puts it beside
+the chat. One blue button in its head does what it needs next, such as **Ask
+Claude Code to Fix the Checks**, **Ask Claude Code to Answer the Review**,
+**Update Branch** or **Squash and Merge**. Merging past a failed check or a
+review is only **Merge Anyway…** in the arrow's menu, whose question says
+what it passes over. **Close Pull Request…** is only under **…**, and asks
 first.
 
-A review is sent from the page: **Submit review** or **Request changes**, and
-your own says "You can't approve your own pull request." In **Files**, tick a
-file as viewed ("2 of 9 viewed"; one pushed since says "Changed since you
-viewed it"), and leave a comment on a line with **Add to review** or **Comment
-now**. **+ Label** and **+ Reviewer** stand in the head, and your own comments
-have Edit and Delete. A review thread's buttons are words: **Ask Claude Code**,
-**Open on GitHub** and **Resolve**. Where Tell the agent could not tell, two
-plain lines say why, with **Hand to Claude Code**, and **Read Them** for
-comments from outside the repository, each tagged "Outside the repository".
-What the agent is told is chosen in the head: **Failures only**, **As in
-Settings**, or everything, passed checks, approvals and the merge queue too.
+**Review** opens a card for what you think of it, with **Comment**,
+**Approve** and **Request Changes**, and **Submit Review** sends it; your own
+says "You can't approve your own pull request." In **Files**, tick a file as
+viewed ("2 of 9 viewed"; one pushed since says "Changed since you viewed
+it"), and leave a comment on a line with **Add to Review** or **Comment
+Now**. **+ Reviewer** and **+ Label** stand over the conversation, and your
+own comments have Edit and Delete. A review thread's buttons are words: **Ask
+Claude Code**, **Open on GitHub** and **Resolve**. Where Moonship could not
+tell the agent, a line says why, with **Hand to Claude Code**, and another
+has **Read Them** for comments from outside the repository, each tagged
+"Outside the repository". What the agent is told is chosen in **… ▸ Tell the
+Agent**: **Failures Only**, **Everything** (passed checks, approvals and the
+merge queue too), **Off**, or **As in Settings**.
 
 The form of a new pull request writes title and description with **Write both
 with Claude Code**, chooses reviewers, labels and the issue it closes, says
 "Stacked on #12: it merges after it." where it is, and ends with **Push and
-open pull request**. A computer with an older Moonship says to update it to
+Open Pull Request**. A computer with an older Moonship says to update it to
 choose reviewers, labels and an issue.
 
 From a shell, `moonship projects issues pulls FOLDER` lists the first 50 open
@@ -472,11 +477,11 @@ the person's alone: from the App, or a shell outside Moonship. So are
 opening a pull request with `pr WORKSPACE KEY …`, `pull-watch` and
 `pull-shown`. Reading is anyone's.
 
-`pull-watch` opens or closes the workspace's eye: every two minutes the
-computer looks at its pull request, and tells the workspace's first agent
-of failed checks, a conflict and new comments, once per change and only
-while the agent is free. After five tells of comments alone in a row the
-eye closes by itself.
+`pull-watch` says what the workspace's agent is told: `on` for what Settings
+say, `failures`, `everything` or `off`. Every two minutes the computer looks
+at its pull request, and tells the workspace's first agent of failed checks,
+a conflict and new comments, once per change and only while the agent is
+free. After five tells of comments alone in a row it stops by itself.
 
 What it tells by itself goes only through `moonship chat give`, under
 the name "Pull requests", to a Terminal that holds a chat, or an agent
@@ -512,12 +517,13 @@ comment is quoted up to about 4 KB, with a line that says how many KB more
 are on the pull request; what is told stays within about 24 KB, and the
 threads and comments left out are counted in it. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
-`news`, the last thing that changed. The watcher looks only at
-workspaces with a terminal open, and the token stays with GitHub CLI.
-Each look runs as a process of its own that the Core starts and ends, so
-an answer it cannot read never stops the Core. `pull-watch = off` in the
-settings of that computer, or **Watch pull requests** in Settings, stops
-the looking; a pull request's page still reads it when it is opened.
+`news`, the last thing that changed. The watcher looks at every workspace
+whose branch goes to GitHub, its terminals open or not, and the token stays
+with GitHub CLI. Each look runs as a process of its own that the Core starts
+and ends, so an answer it cannot read never stops the Core.
+`pull-watch = off` in the settings of that computer, or **Watch pull
+requests** in Settings, stops the looking; a pull request's page still reads
+it when it is opened.
 
 ## After a merge
 
