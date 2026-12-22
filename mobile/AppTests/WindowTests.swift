@@ -635,6 +635,49 @@ final class WindowTests: XCTestCase {
         try await measured([0, 0])
     }
 
+    /// The words of a question's blue answer were written in the tint of the
+    /// page that asks, the page's ink: black on blue in the light look.
+    func testTheAnswerOfAQuestionIsReadOnItsBlue() async throws {
+        let scene = try await windowScene()
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+        }
+        func label(in view: UIView) -> UILabel? {
+            if let found = view as? UILabel, found.text == "Answer" { return found }
+            return view.subviews.lazy.compactMap { label(in: $0) }.first
+        }
+        let words = Text(verbatim: "Words")
+        let answer = Text(verbatim: "Answer")
+        let named = words.nameAlert(
+            words, isPresented: .constant(true), text: .constant(""), prompt: words, confirm: answer
+        ) { _ in }
+        let asked = words.askInMiddle(words, isPresented: .constant(true)) {
+            Button(action: {}, label: { answer }).keyboardShortcut(.defaultAction)
+        }
+        for page in [AnyView(named), AnyView(asked)] {
+            let root = UIHostingController(rootView: page.tint(Color.primary))
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            for _ in 0..<80 where root.presentedViewController?.view.flatMap({ label(in: $0) }) == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let shown = try XCTUnwrap(root.presentedViewController?.view.flatMap { label(in: $0) })
+            func rgb(_ color: UIColor) -> UInt32 {
+                var (red, green, blue) = (CGFloat.zero, CGFloat.zero, CGFloat.zero)
+                color.resolvedColor(with: shown.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: nil)
+                return [red, green, blue].reduce(0) { $0 << 8 | UInt32((min(max($1, 0), 1) * 255).rounded()) }
+            }
+            let ground = try XCTUnwrap(UIColor(named: "AccentColor"))
+            XCTAssertGreaterThan(Theme.contrast(rgb(shown.textColor), rgb(ground)), 4.5)
+            root.dismiss(animated: false)
+        }
+    }
+
     func testChangingWindowKeepsTheSelectionAndBothDrafts() async throws {
         let scene = try await windowScene()
         let fleet = Fleet()

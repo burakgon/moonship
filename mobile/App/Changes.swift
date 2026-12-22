@@ -818,26 +818,30 @@ private struct ChangesAsking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Changes", isPresented: $book.refused) {
-                Button("Show Output") { stack.open(output) }.keyboardShortcut(.defaultAction)
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("A hook of this repository refused the commit.")
-            }
-            .alert(
-                Text(verbatim: book.question?.title ?? ""),
-                isPresented: Binding(get: { book.question != nil }, set: { if !$0 { book.question = nil } }),
-                presenting: book.question
-            ) { question in
-                Button(role: question.destructive ? .destructive : nil) {
-                    question.yes()
-                } label: {
-                    Text(verbatim: question.button)
+            .inSystemInk {
+                $0.alert("Changes", isPresented: $book.refused) {
+                    Button("Show Output") { stack.open(output) }.keyboardShortcut(.defaultAction)
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("A hook of this repository refused the commit.")
                 }
-                .keyboardShortcut(question.destructive ? nil : .defaultAction)
-                Button("Cancel", role: .cancel) {}
-            } message: { question in
-                Text(verbatim: question.message)
+            }
+            .inSystemInk {
+                $0.alert(
+                    Text(verbatim: book.question?.title ?? ""),
+                    isPresented: Binding(get: { book.question != nil }, set: { if !$0 { book.question = nil } }),
+                    presenting: book.question
+                ) { question in
+                    Button(role: question.destructive ? .destructive : nil) {
+                        question.yes()
+                    } label: {
+                        Text(verbatim: question.button)
+                    }
+                    .keyboardShortcut(question.destructive ? nil : .defaultAction)
+                    Button("Cancel", role: .cancel) {}
+                } message: { question in
+                    Text(verbatim: question.message)
+                }
             }
             .alert(
                 "Changes", isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })

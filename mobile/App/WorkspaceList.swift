@@ -520,19 +520,21 @@ struct WorkspaceList: View {
         }
         // A session by its name: attached to where it is on the computer,
         // made where it is not.
-        .alert(
-            Text("Open Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
-            presenting: naming
-        ) { id in
-            TextField("Session name", text: $sessionName).literalInput()
-            Button("Cancel", role: .cancel) {}
-            Button("Open") {
-                guard let host = fleet.computers.first(where: { $0.id == id }) else { return }
-                host.newShell(.init(program: tool(of: host), session: sessionName), create: true)
+        .inSystemInk {
+            $0.alert(
+                Text("Open Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+                presenting: naming
+            ) { id in
+                TextField("Session name", text: $sessionName).literalInput()
+                Button("Cancel", role: .cancel) {}
+                Button("Open") {
+                    guard let host = fleet.computers.first(where: { $0.id == id }) else { return }
+                    host.newShell(.init(program: tool(of: host), session: sessionName), create: true)
+                }
+                // The question's own answer, once the name can be a session's.
+                .keyboardShortcut(.defaultAction)
+                .disabled(!Multiplexer.valid(sessionName))
             }
-            // The question's own answer, once the name can be a session's.
-            .keyboardShortcut(.defaultAction)
-            .disabled(!Multiplexer.valid(sessionName))
         }
     }
 

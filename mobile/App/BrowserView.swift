@@ -58,15 +58,17 @@ struct BrowserView: View {
         .toolbarVisibility(column ? .automatic : .hidden, for: .navigationBar)
         .toolbar { bar }
         .tint(.primary)
-        .alert(
-            "Open tunnel?",
-            isPresented: Binding(get: { browser.pending != nil }, set: { if !$0 { browser.pending = nil } }),
-            presenting: browser.pending
-        ) { asked in
-            Button("Open Tunnel") { open(asked) }.keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) {}
-        } message: { asked in
-            Text("\(Site.place(asked.site.url)) is on \(fleet.computerName(host)).")
+        .inSystemInk {
+            $0.alert(
+                "Open tunnel?",
+                isPresented: Binding(get: { browser.pending != nil }, set: { if !$0 { browser.pending = nil } }),
+                presenting: browser.pending
+            ) { asked in
+                Button("Open Tunnel") { open(asked) }.keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) {}
+            } message: { asked in
+                Text("\(Site.place(asked.site.url)) is on \(fleet.computerName(host)).")
+            }
         }
         .fullScreenCover(item: $browser.capture) { capture in
             MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)

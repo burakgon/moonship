@@ -22,14 +22,16 @@ struct NameAlert<Item>: ViewModifier {
         // The system's alert with an item has no form with both a `Text`
         // title and a message: present it from the item instead.
         let shown = Binding<Bool>(get: { item != nil }, set: { if !$0 { item = nil } })
-        return content.alert(title, isPresented: shown, presenting: item) { item in
-            TextField(text: $text, prompt: prompt) { prompt }
-            Button(role: .cancel) {} label: { Text("Cancel") }
-            Button { onConfirm(item, text) } label: { confirm }
-                .keyboardShortcut(.defaultAction)
-                .identified(confirmID)
-        } message: { _ in
-            if let message { message }
+        return content.inSystemInk {
+            $0.alert(title, isPresented: shown, presenting: item) { item in
+                TextField(text: $text, prompt: prompt) { prompt }
+                Button(role: .cancel) {} label: { Text("Cancel") }
+                Button { onConfirm(item, text) } label: { confirm }
+                    .keyboardShortcut(.defaultAction)
+                    .identified(confirmID)
+            } message: { _ in
+                if let message { message }
+            }
         }
     }
 }
@@ -63,16 +65,25 @@ struct AskInMiddle<Item, Answers: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let shown = Binding<Bool>(get: { item != nil }, set: { if !$0 { item = nil } })
-        content.alert(title, isPresented: shown, presenting: item) { item in
-            answers(item)
-            Button(role: .cancel) {} label: { Text("Cancel") }
-        } message: { _ in
-            if let message { message }
+        content.inSystemInk {
+            $0.alert(title, isPresented: shown, presenting: item) { item in
+                answers(item)
+                Button(role: .cancel) {} label: { Text("Cancel") }
+            } message: { _ in
+                if let message { message }
+            }
         }
     }
 }
 
 extension View {
+    /// Asks in the system's alert outside this view's tint, which the alert
+    /// writes the words of its blue answer in: the page's ink, black in the
+    /// light look.
+    func inSystemInk(@ViewBuilder _ ask: (Color) -> some View) -> some View {
+        background { ask(.clear).tint(nil) }
+    }
+
     /// Asks for a name while `item` holds what is named; gives it back with the name typed.
     func nameAlert<Item>(
         _ title: Text, item: Binding<Item?>, text: Binding<String>, prompt: Text, confirm: Text,
