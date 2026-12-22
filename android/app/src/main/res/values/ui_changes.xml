@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The next step at the foot of Changes. -->
+    <string name="changes_commit_none">Commit</string>
+    <plurals name="changes_commit">
+        <item quantity="one">Commit %1$d File…</item>
+        <item quantity="other">Commit %1$d Files…</item>
+    </plurals>
+    <plurals name="changes_push">
+        <item quantity="one">Push %1$d Commit</item>
+        <item quantity="other">Push %1$d Commits</item>
+    </plurals>
+    <string name="changes_push_branch">Push Branch</string>
+    <string name="changes_open">Open Pull Request…</string>
+    <string name="changes_view">View #%1$s</string>
+    <string name="changes_view_pull">View Pull Request</string>
+    <string name="changes_delete">Delete Workspace…</string>
+    <string name="changes_pull_bare">Pull</string>
+    <plurals name="changes_pull">
+        <item quantity="one">Pull %1$d Commit</item>
+        <item quantity="other">Pull %1$d Commits</item>
+    </plurals>
+    <string name="changes_update">Update from %1$s</string>
+    <string name="changes_replace">Push and Replace Remote Branch…</string>
+    <string name="changes_hand">Ask an Agent to Resolve the Conflicts</string>
+    <string name="changes_go_on_merge">Continue Merge</string>
+    <string name="changes_go_on_rebase">Continue Rebase</string>
+    <string name="changes_go_on_pick">Continue Cherry-Pick</string>
+    <string name="changes_go_on_revert">Continue Revert</string>
+    <!-- The other steps, in the menu. -->
+    <string name="changes_fetch">Fetch from %1$s</string>
+    <string name="changes_rebase">Rebase onto %1$s…</string>
+    <string name="changes_commit_push">Commit and Push…</string>
+    <string name="changes_commit_push_open">Commit, Push and Open Pull Request…</string>
+    <string name="changes_stage_all">Stage All</string>
+    <string name="changes_unstage_all">Unstage All</string>
+    <string name="changes_amend">Amend Last Commit…</string>
+    <string name="changes_restore_kept">Restore What You Kept</string>
+    <string name="changes_discard_all">Discard All Changes…</string>
+    <string name="changes_abort_merge_step">Abort Merge…</string>
+    <string name="changes_abort_rebase_step">Abort Rebase…</string>
+    <string name="changes_abort_pick_step">Abort Cherry-Pick…</string>
+    <string name="changes_abort_revert_step">Abort Revert…</string>
+    <string name="changes_notes">Review Notes · %1$d</string>
+    <string name="changes_folder">Choose Git Folder…</string>
+    <!-- What the step at work is called meanwhile. -->
+    <string name="changes_committing">Committing…</string>
+    <string name="changes_amending">Amending…</string>
+    <string name="changes_pushing">Pushing…</string>
+    <string name="changes_opening">Opening the Pull Request…</string>
+    <string name="changes_pulling">Pulling…</string>
+    <string name="changes_updating">Updating…</string>
+    <string name="changes_rebasing">Rebasing…</string>
+    <string name="changes_continuing">Continuing…</string>
+    <string name="changes_aborting">Aborting…</string>
+    <string name="changes_discarding">Discarding…</string>
+    <string name="changes_bringing_back">Bringing Back…</string>
+    <string name="changes_switching">Switching…</string>
+    <string name="changes_fetching">Fetching from %1$s…</string>
+    <!-- The line at the foot. -->
+    <string name="changes_still">Still working on the computer…</string>
+    <string name="changes_choose">Choose at least one file.</string>
+    <string name="changes_asks_github">Checking GitHub…</string>
+    <string name="changes_hooks_run">Hooks run on the computer before the commit.</string>
+    <string name="changes_signed">The commit is signed on the computer.</string>
+    <string name="changes_amend_there">%1$s has this commit already: the next push replaces it there.</string>
+    <string name="changes_amend_words">Only its message changes: nothing is staged.</string>
+    <plurals name="changes_amend_files">
+        <item quantity="one">The %1$d staged file goes into it too.</item>
+        <item quantity="other">The %1$d staged files go into it too.</item>
+    </plurals>
+    <string name="changes_staged_moved">The staged files changed. Look at them, then commit.</string>
+    <string name="changes_amend_moved">The last commit or the staged files changed. Look at them, then amend.</string>
+    <string name="changes_amend_closed">The last commit is another one now: the amend was closed.</string>
+    <string name="changes_open_already">#%1$s is open already.</string>
+    <string name="changes_opened">Opened #%1$s.</string>
+    <!-- What the check at the message does. -->
+    <plurals name="changes_commit_now">
+        <item quantity="one">Commit %1$d File</item>
+        <item quantity="other">Commit %1$d Files</item>
+    </plurals>
+    <string name="changes_commit_push_now">Commit and Push</string>
+    <string name="changes_commit_push_open_now">Commit, Push and Open Pull Request</string>
+    <string name="changes_amend_now">Amend Last Commit</string>
+    <!-- What is asked before a step. -->
+    <string name="changes_push_ask">Push %1$s to %2$s?</string>
+    <string name="changes_push_hooks">Hooks run on %1$s before it goes to %2$s.</string>
+    <string name="changes_push_signed">The commits are signed there.</string>
+    <string name="changes_push_yes">Push</string>
+    <string name="changes_rebase_ask">Rebase onto %1$s?</string>
+    <string name="changes_rebase_line">This branch’s commits are made again on top of %1$s. Where they conflict, it pauses and says so.</string>
+    <string name="changes_rebase_yes">Rebase</string>
+    <string name="changes_replace_ask">Replace %1$s?</string>
+    <plurals name="changes_replace_line">
+        <item quantity="one">The push takes the place of %1$d commit on %2$s that this branch no longer has. It stays only where someone else has it.</item>
+        <item quantity="other">The push takes the place of %1$d commits on %2$s that this branch no longer has. They stay only where someone else has them.</item>
+    </plurals>
+    <string name="changes_replace_yes">Push and Replace</string>
+    <string name="changes_go_on_merge_ask">Continue the merge?</string>
+    <string name="changes_go_on_rebase_ask">Continue the rebase?</string>
+    <string name="changes_go_on_pick_ask">Continue the cherry-pick?</string>
+    <string name="changes_go_on_revert_ask">Continue the revert?</string>
+    <string name="changes_go_on_hooks">The repository’s hooks run on %1$s as it commits.</string>
+    <string name="changes_go_on_yes">Continue</string>
+    <string name="changes_abort_merge_ask">Abort the merge?</string>
+    <string name="changes_abort_rebase_ask">Abort the rebase?</string>
+    <string name="changes_abort_pick_ask">Abort the cherry-pick?</string>
+    <string name="changes_abort_revert_ask">Abort the revert?</string>
+    <string name="changes_abort_line">The branch goes back to before it began. The files settled meanwhile go back with it.</string>
+    <string name="changes_abort_merge">Abort Merge</string>
+    <string name="changes_abort_rebase">Abort Rebase</string>
+    <string name="changes_abort_pick">Abort Cherry-Pick</string>
+    <string name="changes_abort_revert">Abort Revert</string>
+    <plurals name="changes_discard_ask">
+        <item quantity="one">Discard %1$d file?</item>
+        <item quantity="other">Discard %1$d files?</item>
+    </plurals>
+    <string name="changes_discard_line">They are kept in Git’s stash first, and Undo brings them back.</string>
+    <string name="changes_discard_yes">Discard</string>
+    <plurals name="changes_restore_ask">
+        <item quantity="one">Restore %1$d file?</item>
+        <item quantity="other">Restore %1$d files?</item>
+    </plurals>
+    <string name="changes_restore_line">It comes back as the last commit has it.</string>
+    <string name="changes_restore_yes">Restore</string>
+    <!-- What did not go. -->
+    <string name="changes_failed">That did not work</string>
+    <string name="changes_push_stopped">The push did not go.</string>
+    <string name="changes_refused">A hook refused the commit</string>
+    <string name="changes_refused_line">Read what it said, or hand it to the agent.</string>
+    <string name="changes_output_show">Show Output</string>
+    <string name="changes_output">What the Hook Printed</string>
+    <string name="changes_output_empty">Its log is empty</string>
+    <string name="changes_copy_log">Copy Log</string>
+    <string name="changes_hand_hook">Ask an Agent to Fix It</string>
+    <!-- The branch, its pull request and what stands in the way. -->
+    <string name="changes_no_branch">No branch</string>
+    <string name="changes_detached">Detached at %1$s</string>
+    <string name="changes_from">from %1$s</string>
+    <string name="changes_pull_open">Open</string>
+    <string name="changes_pull_draft">Draft</string>
+    <string name="changes_pull_merged">Merged</string>
+    <string name="changes_pull_closed">Closed</string>
+    <string name="changes_checks_failing">Checks failing</string>
+    <string name="changes_checks_running">Checks running</string>
+    <string name="changes_checks_passed">Checks passed</string>
+    <string name="changes_hooks_wait">This repository’s own Git hooks run programs.</string>
+    <string name="changes_settings_wait">This repository’s own Git settings run programs.</string>
+    <string name="changes_allow_there">Allow them first in Changes in the Moonship window on the computer.</string>
+    <!-- What Git does while it waits, and what settles a file in conflict. -->
+    <string name="changes_merging">Merging %1$s</string>
+    <string name="changes_merging_bare">Merging</string>
+    <string name="changes_rebasing_onto">Rebasing onto %1$s</string>
+    <string name="changes_rebasing_at">Rebasing onto %1$s (%2$d of %3$d)</string>
+    <string name="changes_rebasing_bare">Rebasing</string>
+    <string name="changes_picking">Cherry-picking “%1$s”</string>
+    <string name="changes_picking_bare">Cherry-picking</string>
+    <string name="changes_reverting">Reverting “%1$s”</string>
+    <string name="changes_reverting_bare">Reverting</string>
+    <plurals name="changes_conflicts">
+        <item quantity="one">%1$d file is in conflict</item>
+        <item quantity="other">%1$d files are in conflict</item>
+    </plurals>
+    <string name="changes_settled_all">Nothing is in conflict</string>
+    <string name="changes_settled" tools:ignore="PluralsCandidate">%1$d settled</string>
+    <string name="changes_incoming">Incoming</string>
+    <string name="changes_picked">Picked</string>
+    <string name="changes_revert_side">Revert</string>
+    <string name="changes_take">Take %1$s</string>
+    <string name="changes_keep_file">Keep the File</string>
+    <string name="changes_delete_it">Delete It</string>
+    <string name="changes_took">Took %1$s</string>
+    <string name="changes_kept_file">Kept the file</string>
+    <string name="changes_deleted">Deleted</string>
+    <string name="changes_resolved">Resolved</string>
+    <!-- The files and the commits. -->
+    <string name="changes_stage">Stage %1$s</string>
+    <string name="changes_unstage">Unstage %1$s</string>
+    <string name="changes_lines" tools:ignore="PluralsCandidate">%1$d added, %2$d removed</string>
+    <string name="changes_file_new">New</string>
+    <string name="changes_file_deleted">Deleted</string>
+    <string name="changes_file_renamed">Renamed</string>
+    <string name="changes_file_conflict">In conflict</string>
+    <string name="changes_file_changed">Changed</string>
+    <string name="changes_discard_file">Discard Changes…</string>
+    <string name="changes_restore_file">Restore…</string>
+    <string name="changes_commits_unpushed">Unpushed commits · %1$s</string>
+    <string name="changes_commits_pushed">Pushed commits · %1$s</string>
+    <string name="changes_commits">Commits · %1$s</string>
+    <string name="changes_more">Show More</string>
+    <string name="changes_nothing">No changes since the last commit</string>
+    <string name="changes_not_git">This folder is not a Git repository yet</string>
+    <string name="changes_file_same">This file has no change any more</string>
+    <string name="changes_commit_empty">This commit changes no file</string>
+    <string name="changes_turn_empty">This turn changed no file</string>
+    <!-- Switch Branch. -->
+    <string name="changes_switch">Switch Branch</string>
+    <string name="changes_switch_search">Switch to a branch, or name a new one</string>
+    <string name="changes_switch_waits">An agent is working in this folder. Wait for it to finish before switching branches.</string>
+    <string name="changes_switch_refused">No branch of that name. Git does not take it as a new one.</string>
+    <string name="changes_keep_aside">Keep My Changes Aside</string>
+    <plurals name="changes_files_along">
+        <item quantity="one">%1$d changed file comes along to the branch you choose.</item>
+        <item quantity="other">%1$d changed files come along to the branch you choose.</item>
+    </plurals>
+    <plurals name="changes_files_wait">
+        <item quantity="one">%1$d changed file waits in Git’s stash until you come back.</item>
+        <item quantity="other">%1$d changed files wait in Git’s stash until you come back.</item>
+    </plurals>
+    <string name="changes_branch_current">Current</string>
+    <string name="changes_branch_held">in %1$s</string>
+    <string name="changes_branch_new">New Branch “%1$s”</string>
+    <string name="changes_branches_here">On this computer</string>
+    <string name="changes_branches_remotes">On its remotes</string>
+    <string name="changes_branches_folders">In other folders</string>
+    <string name="changes_branches_new">New</string>
+    <string name="changes_no_workspace">This tab is in no workspace of a project.</string>
+    <!-- What goes with a workspace that is deleted. -->
+    <string name="changes_words_go">Notes and messages you wrote there and did not send go too.</string>
+    <!-- The form of a pull request. -->
+    <string name="changes_pull_form">Open Pull Request</string>
+    <string name="changes_pull_title">Title</string>
+    <string name="changes_pull_text">Description</string>
+    <string name="changes_pull_too_long">The description is too long. Shorten it to open the pull request.</string>
+    <string name="changes_pull_repository">Repository</string>
+    <string name="changes_pull_branch">Branch</string>
+    <!-- The commit of a computer that takes no step of Changes. -->
+    <string name="changes_commit_staged">Commit Staged Files</string>
+    <string name="changes_commit_review">Review Commit</string>
+    <string name="changes_commit_create">Create Commit</string>
+</resources>

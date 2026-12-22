@@ -5,32 +5,52 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Change
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.PageHead
+import com.bgnresearch.moonship.kit.PlaceState
+import com.bgnresearch.moonship.kit.PlaceWords
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.tagged
 
 @Composable
 internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
+    val host = page.host
     val back = { page.back(fleet) }
-    BackHandler(onBack = back)
+    BackHandler(page.inside, back)
+    // What was read over another connection can be acted on no more: it is read again.
+    LaunchedEffect(page, host.connectionId, host.interactive) { if (host.interactive && (!page.anchor.valid || page.repo == null)) page.refresh() }
     val viewed = page.detail
     val edit = page.comment
     when {
         edit != null -> ReviewEditor(page, edit)
-        page.notesVisible -> ReviewNotes(page, back)
+        page.bare || page.notesVisible -> ReviewNotes(page, back)
+        page.focus != null -> if (viewed != null) PatchScreen(fleet, page, viewed, expanded = false, back) else {
+            val path = visibleText(page.focus)
+            Column(Modifier.fillMaxSize()) {
+                PageHead(path.substringAfterLast('/'), subtitle = path.substringBeforeLast('/', "").ifEmpty { null }, back = back)
+                ReviewPlace(fleet, page, Modifier.weight(1f))
+            }
+        }
         else -> TwoPanes(
             showDetail = viewed != null,
-            master = { if (page.source == null) ChangesList(fleet, page) else ChangeList(fleet, page) },
+            master = { ChangeList(fleet, page) },
             detail = { expanded ->
                 if (viewed != null) PatchScreen(fleet, page, viewed, expanded, back)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -49,10 +69,32 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
             fleet.composeFor(page.terminal)
         }
     }
-    if (page.choosingFolder) Sheet(t(R.string.review_change_directory), { page.choosingFolder = false }) {
-        var path by remember { mutableStateOf(page.folder()) }
-        Field(path, t(R.string.review_folder), mono = true, focus = true) { path = it }
-        Action(t(R.string.open), enabled = path.isNotBlank()) { page.folder(path) }
+}
+
+/** What stands where a file's changes are not there yet, could not be read, or are not there any more. */
+@Composable
+private fun ReviewPlace(fleet: Fleet, page: ReviewPage, modifier: Modifier = Modifier) {
+    val host = page.host
+    val connect = connecting(fleet)
+    PlaceState(PlaceState.of(host.interactive, host.connecting, able = true, read = page.repo != null, failed = page.problem != null, empty = true),
+        visibleText(host.profile.name), modifier, "review-place", { connect(host) }, page::refresh, failed = page.status?.let { t(it) }.orEmpty(),
+        empty = PlaceWords(t(page.same), icon = G.FileText))
+}
+
+/** A file that is staged in part has two diffs: what is not staged of it, and what is. */
+@Composable
+internal fun Halves(page: ReviewPage) {
+    val halves = page.halves
+    if (halves.size < 2) return
+    Row(Modifier.fillMaxWidth().padding(horizontal = Measure.margin).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+        for (half in halves) {
+            val shown = page.detail?.file?.staged == half.staged
+            Box(Modifier.heightIn(min = Measure.target).clip(CircleShape).selectable(shown, page.ready, Role.Tab) { page.preview(half) }
+                .tagged(if (half.staged) "diff-staged" else "diff-unstaged"), contentAlignment = Alignment.Center) {
+                NameText(t(if (half.staged) R.string.review_staged else R.string.review_working), Modifier.background(if (shown) Plane.field else Plane.ground, CircleShape)
+                    .padding(horizontal = Measure.inset, vertical = 7.dp), if (shown) ink.text else ink.muted, ChangesRow.name)
+            }
+        }
     }
 }
 
@@ -72,19 +114,19 @@ internal fun NotesTool(page: ReviewPage) {
     }
 }
 
-/** The files of one commit of the branch, opened from Changes. */
+/** The files of a commit of the branch, or of one turn of a chat. */
 @Composable
 private fun ChangeList(fleet: Fleet, page: ReviewPage) {
-    val repo = page.repo
-    val commit = page.source
+    val files = page.repo?.changes.orEmpty()
     Column(Modifier.fillMaxSize()) {
-        Top(visibleText(commit?.name.orEmpty()), commit?.short, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
+        Top(visibleText(page.name), page.about, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
             NotesTool(page)
         }
+        if (files.isEmpty()) return@Column ReviewPlace(fleet, page, Modifier.weight(1f))
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         ErrorNote(page.status?.let { t(it) }) { page.refresh() }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp)) {
-            items(repo?.changes.orEmpty(), key = { it.key }) { change ->
+            items(files, key = { it.key }) { change ->
                 ChangeRow(page, change)
                 Rule(17.dp)
             }

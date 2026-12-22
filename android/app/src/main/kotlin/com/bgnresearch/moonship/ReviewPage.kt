@@ -12,9 +12,7 @@ import com.bgnresearch.moonship.bridge.ProjectIssue
 import com.bgnresearch.moonship.bridge.Repository
 import com.bgnresearch.moonship.bridge.ReviewRevision
 import com.bgnresearch.moonship.bridge.ReviewedChange
-import com.bgnresearch.moonship.bridge.ShellReview
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
@@ -23,19 +21,37 @@ internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPat
     val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
 }
 
-/** One turn of a chat to open Changes on (0.29): the trees its checkpoints kept, which turn it is, and its files' line. */
+/** One turn of a chat, to see what it changed (0.29): the trees its checkpoints kept, which turn it is, and its files' line. */
 internal data class ChatTurn(val began: String, val ended: String, val number: Int, val files: String)
 
+/** What changed in one file ([focus]), in a commit of the branch, or in one turn of a chat; without any of these the notes that were written on
+ * such lines. [chosen] is the folder the person named, over SSH alone. */
 internal class ReviewPage(
-    val terminal: Session, private val focus: String? = null, start: ReviewRevision? = null, turn: ChatTurn? = null,
+    val terminal: Session, val focus: String? = null, private val commit: ChangesBook.Commits.Row? = null, private val turn: ChatTurn? = null,
+    private val chosen: String? = null,
 ) : TaskPanel() {
     val host = terminal.host
-    /** Changes of the workspace itself is one page; a file, a commit and a turn of a chat are opened on their own. */
-    override val subject = if (focus == null && start == null && turn == null) listOf("changes", terminal) else null
-    override val unsent get() = desk.message.isNotBlank()
-    override fun comesBack() = refresh()
+    override val subject get() = when {
+        focus != null -> listOf("diff", terminal, focus)
+        commit != null -> listOf("commit", terminal, commit.key)
+        turn != null -> listOf("turn", terminal, turn.number)
+        else -> listOf("notes", terminal)
+    }
+
+    /** The commit or the turn by its name; empty for a file as it is now. */
+    val name get() = commit?.subject ?: turn?.let { host.app.getString(R.string.review_turn, it.number) }.orEmpty()
+    val about get() = turn?.files
+
+    /** What there is to say where nothing changed. */
+    val same get() = when {
+        focus != null -> R.string.changes_file_same
+        turn != null -> R.string.changes_turn_empty
+        else -> R.string.changes_commit_empty
+    }
+
+    /** Nothing but the notes was asked for. */
+    val bare get() = focus == null && commit == null && turn == null
     private val projectFolder = terminal.facts.folder
-    private var rawFolder by mutableStateOf(projectFolder.ifEmpty { "." })
     var anchor by mutableStateOf(ProjectAnchor(terminal))
         private set
     val connected get() = anchor.valid && (terminal.raw || anchor.folder == projectFolder)
@@ -52,21 +68,10 @@ internal class ReviewPage(
     var editing by mutableStateOf("")
     var notesVisible by mutableStateOf(false)
     var composing by mutableStateOf(false)
-    var choosingFolder by mutableStateOf(false)
-    var query by mutableStateOf("")
-    /** Older computers: the staged commit and staging of a file, as before shipping. */
+
+    /** A computer that takes no step of Changes here stages a file from its diff, after a question. */
     var confirming by mutableStateOf(false)
-    var commitMessage by mutableStateOf("")
-    val older get() = !desk.supported && !terminal.raw
-    val canCommit get() = older && host.profile.greeting != null && source == null &&
-        repo?.let { !it.readOnly && it.changes.any(Change::staged) } == true
-
-    fun openCommit(fleet: Fleet) {
-        if (!ready || !canCommit || !anchor.selected || fleet.panel !== this ||
-            fleet.selected !== host || fleet.locked || terminal.ended) return
-        fleet.open(CommitPage(this))
-    }
-
+    val older get() = commit == null && turn == null && host.ships.takesNone(terminal)
     var uncertain by mutableStateOf(false)
         private set
     val status get() = when {
@@ -76,135 +81,99 @@ internal class ReviewPage(
         else -> problem
     }
 
+    /** A file that is staged in part has two diffs: what is staged of it, and what is not. */
+    val halves: List<Change> get() = focus?.let { path -> repo?.of(path) }.orEmpty()
+
     private var client: GitReview? = null
-    /** The next step: commit, push, pull request, delete. */
-    val desk = ShipDesk(this)
-    /** The last write's answer, said once under the button. */
-    var done by mutableStateOf<String?>(null)
 
-    /** What the page was opened on and goes back from: a commit, or one turn of a chat, which only a computer of 0.29 with
-     * that turn's checkpoints reads; else the workspace's Changes as before. */
-    private val start: ReviewRevision? = start ?: turn?.let {
-        runCatching { api().turn(it.began, it.ended, host.app.getString(R.string.review_turn, it.number), it.files) }.getOrNull()
-    }
+    init { refresh() }
 
-    init {
-        refresh(start)
-        desk.read()
-    }
-
-    fun folder() = rawFolder
-
-    fun folder(path: String) {
-        if (!terminal.raw || path.isBlank() || busy) return
-        rawFolder = path
-        choosingFolder = false
-        client = null
-        refresh()
-    }
-
-    internal fun api(): GitReview {
-        val origin = anchor
-        origin.check()
+    private fun api(): GitReview {
+        anchor.check()
         if (!terminal.raw && terminal.facts.folder != projectFolder) throw ProjectException(ProjectIssue.FolderChanged)
-        client?.let { return it }
-        val fresh = if (terminal.raw) {
-            ShellReview(rawFolder) { command, bytes, limit ->
-                origin.check()
-                val ssh = host.service()
-                origin.check()
-                val result = ssh.run(command, bytes, limit)
-                origin.check()
-                result
-            }
-        } else origin.project.review
-        client = fresh
-        return fresh
+        return client ?: anchor.review(chosen ?: projectFolder.ifEmpty { "." }).also { client = it }
     }
 
-    /** Reads the list again without a spinner, when the computer says the files changed. */
-    fun reread() {
-        val before = repo ?: return
-        if (busy || source != null || detail != null || !anchor.valid) return
-        scope.launch {
-            try {
-                val list = api().list(null)
-                anchor.check()
-                if (repo === before && source == null && detail == null && !busy) {
-                    repo = list
-                    desk.details(files(list.changes))
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // The list on screen stays; a pull or the next change reads again.
-            }
+    /** A commit or a turn is named to the computer by the connection it is asked over, so it is made anew with that. */
+    private fun revision(git: GitReview): ReviewRevision? {
+        val made = when {
+            commit != null -> git.commit(commit.key, commit.subject)
+            turn != null -> git.turn(turn.began, turn.ended, name, turn.files)
+            else -> return null
         }
+        return made ?: throw ProjectException(ProjectIssue.Old)
     }
 
-    fun refresh(revision: ReviewRevision? = source) {
+    /** The changes of the file at [path]: as the repository names it, or as a chat does, from its folder or whole. */
+    private fun Repository.of(path: String): List<Change> {
+        val whole = if (path.startsWith('/')) path else projectFolder.trimEnd('/') + "/" + path
+        return listOf(path, whole.removePrefix(root.trimEnd('/') + "/")).firstNotNullOfOrNull { way -> changes.filter { it.path == way }.ifEmpty { null } }.orEmpty()
+    }
+
+    /** Reads what changed. What is in sight stays until it is there anew. */
+    fun refresh() {
         if (busy) return
-        var selection = revision
         if (!anchor.valid) {
             anchor = ProjectAnchor(terminal)
             client = null
-            selection = null
         }
-        if (source !== selection) query = ""
-        detail = null
-        source = selection
-        repo = null
+        if (bare) return
         uncertain = false
+        val seen = detail?.file
         run(onError = { problem = it.projectMessage() }) {
-            val list = api().list(selection)
+            val git = api()
+            val revision = revision(git)
+            val list = git.list(revision)
             anchor.check()
+            val files = if (focus != null) list.of(focus) else seen?.let { list.of(it.path) }.orEmpty()
+            val file = files.firstOrNull { it.staged == seen?.staged } ?: files.firstOrNull { !it.staged } ?: files.firstOrNull()
+            val view = file?.let { read(list, it) }
+            source = revision
             repo = list
-            if (selection == null) desk.details(files(list.changes))
-            // Opened at a file from the panel of a wide screen.
-            list.changes.firstOrNull { it.path == focus && !it.staged }?.let { preview(it) }
-                ?: list.changes.firstOrNull { it.path == focus }?.let { preview(it) }
+            detail = view
         }
+    }
+
+    private suspend fun read(list: Repository, file: Change): PatchView {
+        val reviewed = api().preview(list, file)
+        val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
+        anchor.check()
+        return PatchView(reviewed, patch)
     }
 
     fun preview(file: Change) {
         if (!ready) return
-        val value = repo ?: return
-        detail = null
-        run(onError = { problem = it.projectMessage() }) {
-            val reviewed = api().preview(value, file)
-            val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
-            anchor.check()
-            detail = PatchView(reviewed, patch)
-        }
+        val list = repo ?: return
+        run(onError = { problem = it.projectMessage() }) { detail = read(list, file) }
     }
 
-    fun apply(value: PatchView) {
+    fun apply(fleet: Fleet, value: PatchView) {
         confirming = false
         if (!ready || !older || detail !== value || !value.reviewed.editable) return
         run(onError = {
             uncertain = true
             problem = it.projectMessage()
         }) {
-            val service = api()
-            service.apply(value.reviewed)
+            api().apply(value.reviewed)
             host.notice = if (value.file.staged) R.string.review_unstaged_done else R.string.review_staged_done
-            detail = null
-            repo = null
-            val updated = service.list()
-            anchor.check()
-            repo = updated
+            // Changes shows it, and what comes next.
+            fleet.close(this)
         }
     }
 
+    /** Something is open inside the page, which Back closes first. */
+    val inside get() = notesVisible || detail != null && focus == null
+
     fun back(fleet: Fleet) {
         when {
-            notesVisible -> { notesVisible = false; problem = null }
-            detail != null -> if (!busy) {
+            notesVisible -> {
+                notesVisible = false
+                problem = null
+            }
+            detail != null && focus == null -> if (!busy) {
                 detail = null
                 problem = null
-                if (uncertain) refresh()
             }
-            source != null && start == null -> if (!busy) refresh(null)
             else -> fleet.back()
         }
     }

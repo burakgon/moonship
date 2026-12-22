@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.launch
 import androidx.compose.ui.test.performScrollToKey
@@ -132,42 +135,34 @@ internal class ShotsTest : ProjectClient() {
     @Test fun changes() {
         home()
         val id = open("Flaky test")
-        waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
+        waitFor("its next step") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
         press("workspace-changes")
-        waitFor("files and commits", 20_000) {
-            val page = fleet.panel as? ReviewPage
-            page?.repo != null && page.desk.commits?.isNotEmpty() == true && page.desk.counts.size >= 2
-        }
+        val book = changes("files and commits") { it.files.size >= 2 && it.files.all { file -> file.added != null } && !it.commits.none }
         Thread.sleep(800)
         capture("changes-$theme")
-        press("change-retry.rs")
+        click("change-retry.rs")
         waitFor("diff") { (fleet.panel as? ReviewPage)?.detail != null }
         Thread.sleep(1_500)
         ui.onNodeWithTag("diff-list").assertExists()
         capture("diff-$theme")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        waitFor("back to changes") { (fleet.panel as? ReviewPage)?.detail == null }
-        press("next-more")
+        waitFor("back to changes") { fleet.panel is ChangesPage }
+        press("changes-more")
         Thread.sleep(500)
         capture("changes-menu-$theme")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        ui.waitForIdle()
         press("next-step")
-        waitFor("commit sheet") { (fleet.panel as? ReviewPage)?.desk?.committing != null }
-        ui.onNodeWithTag("commit-message").performTextInput("Wait for the server in the retry test")
+        waitFor("the message's field", 15_000) { book.field == ChangesBook.Writing.Commit && book.step == null }
+        ui.onNodeWithTag("commit-field").performTextReplacement("Wait for the server in the retry test")
         Thread.sleep(700)
         capture("commit-$theme")
-        press("commit-confirm")
-        waitFor("committed", 20_000) {
-            val desk = (fleet.panel as? ReviewPage)?.desk
-            desk?.committing == null && desk?.working == null && desk?.status?.files == 0 && desk.status?.next == "push"
-        }
-        Thread.sleep(1_200)
+        press("commit-send")
+        // The next step takes a press once its words have stood there for a moment.
+        changes("committed") { it.step == null && it.field == null && it.ship?.files == 0 && it.ship?.step == "push" }
         capture("committed-$theme")
         press("next-step")
-        waitFor("pushed", 30_000) {
-            val desk = (fleet.panel as? ReviewPage)?.desk
-            desk?.working == null && desk?.status?.ahead == 0 && desk.status?.published == true
-        }
+        waitFor("pushed", 30_000) { book.step == null && book.ship?.ahead == 0 && book.ship?.published == true }
         Thread.sleep(1_200)
         capture("pushed-$theme")
         press("changes-more")
@@ -179,57 +174,51 @@ internal class ShotsTest : ProjectClient() {
         capture("delete-$theme")
     }
 
-    /** A computer that takes chosen files commits only those and leaves the rest as it was. */
+    /** Only the files that are marked are committed, and the rest is left as it was. */
     @Test fun commitChosenFiles() {
         home()
         val id = open("Flaky test")
-        waitFor("changes pill") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
+        waitFor("its next step") { fleet.selected?.ships?.answers?.get(id)?.files?.let { it > 0 } == true }
         press("workspace-changes")
-        waitFor("files", 20_000) { (fleet.panel as? ReviewPage)?.desk?.counts?.size?.let { it >= 2 } == true }
-        press("next-step")
-        waitFor("commit sheet") { (fleet.panel as? ReviewPage)?.desk?.committing != null }
-        val choice = ui.runOnUiThread { (fleet.panel as ReviewPage).desk.committing!! }
-        assumeTrue("This computer commits only what is staged", choice.choosable)
-        ui.onNodeWithTag("commit-message").performTextInput("Wait for the server in the retry test")
-        click("commit-file-CHANGELOG.md")
+        val book = changes("files") { it.files.size == 2 && it.ship?.step != null }
+        val choice = ui.runOnUiThread { book.choice }
+        // The sample has staged both.
+        assertTrue("both go in: $choice", choice.whole && choice.taken.size == 2)
+        click("mark-CHANGELOG.md")
+        waitFor("one of them is staged", 15_000) { book.files.count { it.staged } == 1 && !book.choice.all }
         Thread.sleep(500)
         capture("commit-chosen-$theme")
-        press("commit-confirm")
-        waitFor("committed one file", 20_000) {
-            val desk = (fleet.panel as? ReviewPage)?.desk
-            desk?.committing == null && desk?.working == null && desk?.status?.files == 1 && (desk.status?.ahead ?: 0) >= 1
-        }
-        val left = ui.runOnUiThread { (fleet.panel as ReviewPage).repo?.changes?.map { it.path } }
-        assertEquals(listOf("CHANGELOG.md"), left)
+        press("next-step")
+        waitFor("the message's field", 15_000) { book.field == ChangesBook.Writing.Commit && book.step == null }
+        ui.onNodeWithTag("commit-field").performTextReplacement("Wait for the server in the retry test")
+        press("commit-send")
+        waitFor("committed one file", 20_000) { book.step == null && book.field == null && book.ship?.files == 1 && (book.ship?.ahead ?: 0) >= 1 }
+        assertEquals(listOf("CHANGELOG.md"), ui.runOnUiThread { book.files.map { it.path } })
         Thread.sleep(800)
         // No read begun before the commit answers after it.
-        assertEquals(1, ui.runOnUiThread { (fleet.panel as ReviewPage).desk.status?.files })
+        assertEquals(1, ui.runOnUiThread { book.ship?.files })
         capture("committed-chosen-$theme")
     }
 
     @Test fun pullRequest() {
         home()
         val id = open("atlas")
-        waitFor("pull request on the pill", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr != null }
+        waitFor("its pull request", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr != null }
         press("workspace-changes")
-        waitFor("pull request read", 30_000) {
-            val desk = (fleet.panel as? ReviewPage)?.desk
-            desk?.status?.pr?.number == 128 && desk.commits?.isNotEmpty() == true
-        }
+        val book = changes("pull request read") { it.ship?.pr?.number == 128 && !it.commits.none }
         Thread.sleep(800)
         capture("view-$theme")
         remoteFiles { it.upload(byteArrayOf(1), "no-pr", it.list().path) }
         // Pulling the list down reads the next step again.
         ui.onNodeWithTag("changes-list").performTouchInput { swipeDown(startY = top + 10f, endY = bottom * .6f) }
-        waitFor("open pull request", 30_000) { (fleet.panel as? ReviewPage)?.desk?.status?.next == "open" }
-        Thread.sleep(600)
+        changes("open pull request") { it.ship?.step == "open" && it.step == null }
         capture("open-$theme")
         press("next-step")
-        waitFor("pull request form", 30_000) { (fleet.panel as? ReviewPage)?.desk?.pulling != null }
+        waitFor("pull request form", 30_000) { book.proposing && book.step == null }
         Thread.sleep(900)
         capture("pull-$theme")
-        press("pull-draft")
-        press("pull-confirm")
+        click("pull-draft")
+        press("pull-done")
         waitFor("opened", 30_000) { fleet.selected?.ships?.answers?.get(id)?.pr?.number == 129 }
         Thread.sleep(900)
         capture("opened-$theme")
@@ -778,7 +767,10 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(800)
         capture("every-codex-trust-$theme")
         val trust = ui.runOnUiThread { room.asking!!.id }
-        ui.onNodeWithTag("allow-main-$trust").performClick()
+        // While one types a card is its title alone.
+        ui.runOnUiThread { WindowCompat.getInsetsController(ui.activity.window, ui.activity.window.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        ui.waitUntil(8_000) { ui.onAllNodesWithTag("allow-main-$trust").fetchSemanticsNodes().isNotEmpty() }
+        ui.pressOnceSettled("allow-main-$trust")
         said("You said: begun from the phone")
         called(codex, "begun from the phone")
         waitFor("its turn over") { room.state?.working == false }
@@ -811,8 +803,8 @@ internal class ShotsTest : ProjectClient() {
         val other = ui.runOnUiThread { host.sessions[agy]!! }
         waitFor("Antigravity", 30_000) { other.screen?.text?.contains("Stand-in Antigravity in a terminal") == true }
         called(agy, "Antigravity")
-        ui.runOnUiThread { other.write("draw the rows again\r".toByteArray()) }
-        called(agy, "draw the rows again")
+        ui.runOnUiThread { other.write("count the rows again\r".toByteArray()) }
+        called(agy, "count the rows again")
         Thread.sleep(800)
         capture("every-agy-$theme")
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
@@ -925,15 +917,15 @@ internal class ShotsTest : ProjectClient() {
 
     @Test fun settings() {
         home()
-        press("settings")
+        press(HomeTab.More.tag)
+        Thread.sleep(800)
+        capture("more-$theme")
+        fromMore("more-settings")
         Thread.sleep(800)
         capture("settings-$theme")
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        press("computers")
-        Thread.sleep(800)
-        capture("computers-$theme")
-        val first = ui.runOnUiThread { fleet.saved.first().id }
-        click("options-$first")
+        waitFor("More again") { fleet.panel == null }
+        manage(ui.runOnUiThread { fleet.saved.first() })
         Thread.sleep(800)
         capture("computer-$theme")
     }

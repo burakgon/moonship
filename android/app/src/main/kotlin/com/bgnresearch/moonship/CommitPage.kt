@@ -8,18 +8,21 @@ import com.bgnresearch.moonship.bridge.CommitIssue
 import com.bgnresearch.moonship.bridge.CommitPreview
 import com.bgnresearch.moonship.bridge.ProjectCommits
 
-/** Computers before shipping (0.16 and older) commit what is staged here, as before.
- * The review, terminal, checkout, connection and staged index are one decision.
- * Returning to Changes can retain the text but never the approval. */
-internal class CommitPage(val review: ReviewPage) : TaskPanel() {
-    private val origin = review.anchor
-    private val host = review.host
+/** A computer that takes no step of Changes (0.16 and older) commits what is staged there, as before: what is staged, then a look at all of it
+ * and the yes. The Terminal, its folder, the connection and the staged index are one decision; going back to Changes keeps the words and never
+ * the approval. */
+internal class CommitPage(private val from: ChangesPage, private val reading: FolderReading) : TaskPanel() {
+    private val origin = reading.anchor
+    private val session = reading.session
+    val host = session.host
     private val greeting = host.profile.greeting
-    private val repo = requireNotNull(review.repo)
+    private val repo = requireNotNull(reading.repo)
     private val client = origin.project.commits(requireNotNull(greeting))
     val folder = repo.root
-    private val current get() = review.anchor === origin && origin.selected && host.profile.greeting == greeting &&
-        review.repo === repo && !repo.readOnly && !review.terminal.ended
+
+    /** The workspace's own: what is written stays when the page is left. */
+    val message get() = from.book.message
+    private val current get() = reading.anchor === origin && origin.selected && host.profile.greeting == greeting && reading.repo === repo && !repo.readOnly && !session.ended
     var preview by mutableStateOf<CommitPreview?>(null)
         private set
     var approval by mutableStateOf<String?>(null)
@@ -32,8 +35,7 @@ internal class CommitPage(val review: ReviewPage) : TaskPanel() {
         else -> null
     }
     val ready get() = current && !busy && problem == null && preview != null && !sending
-    val checkHistory get() = current && problem == R.string.commit_unknown && !busy
-    val validMessage get() = ProjectCommits.validMessage(review.commitMessage)
+    val validMessage get() = ProjectCommits.validMessage(message.text)
 
     init {
         run(onError = { problem = it.commitMessage() }) {
@@ -44,43 +46,37 @@ internal class CommitPage(val review: ReviewPage) : TaskPanel() {
                     if (file.status == 'R') file.from?.let(::add)
                 }
             }
-            if (!current || snapshot.branch != repo.branch || snapshot.paths.toSet() != staged)
-                throw CommitException(CommitIssue.Changed)
+            if (!current || snapshot.branch != repo.branch || snapshot.paths.toSet() != staged) throw CommitException(CommitIssue.Changed)
             preview = snapshot
         }
     }
 
     fun reviewMessage() {
-        if (ready && validMessage && approval == null) approval = review.commitMessage.trim()
+        if (ready && validMessage && approval == null) approval = message.text.trim()
     }
 
     fun back(fleet: Fleet) {
         if (sending || fleet.panel !== this) return
-        if (approval != null && issue == null) approval = null
-        else {
-            fleet.back()
-            if (fleet.panel === review && issue != null && origin.selected) {
-                review.refresh()
-            }
-        }
+        if (approval != null && issue == null) approval = null else fleet.close(this)
     }
 
     fun confirm(fleet: Fleet) {
         val text = approval ?: return
         val snapshot = preview ?: return
         if (!ready || fleet.panel !== this || fleet.selected !== host || fleet.locked) return
+        val words = message
+        val written = words.text
         sending = true
         run(onError = {
             sending = false
             problem = it.commitMessage()
+            // The words stay either way: whether the commit was made is seen in Changes.
             if (problem != R.string.commit_unknown) approval = null
-            else review.commitMessage = ""
         }) {
             client.confirm(snapshot, text)
-            review.commitMessage = ""
-            host.notice = R.string.commit_done
+            words.sent(written)
+            from.book.say(Say.of(R.string.commit_done))
             fleet.close(this)
-            if (current) review.refresh()
         }
     }
 }

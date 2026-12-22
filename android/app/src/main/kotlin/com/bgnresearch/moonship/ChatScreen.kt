@@ -330,7 +330,10 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
         if (files > 0) {
             val words = pluralStringResource(R.plurals.chat_files, files, files)
             // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
-            FilesButton(row.turn, words) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
+            FilesButton(row.turn, words) {
+                val turn = room.turnOf(row.turn, words)
+                if (turn != null) state.fleet.open(ReviewPage(session, turn = turn)) else state.openChanges()
+            }
         }
     }, {
         row.words?.let {

@@ -440,11 +440,12 @@ internal class FrameTest : Tour() {
         main { fleet.panel?.let(fleet::close) }
         ui.waitUntil(8_000) { !exists("new-workspace-sheet") }
         open("Flaky test")
-        main { fleet.open(ReviewPage(session)) }
-        waitFor("what there is to commit", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+        main { fleet.open(ChangesPage(session)) }
+        changes("what there is to commit")
         tap("next-step")
-        wait("commit-message")
-        ui.waitUntil(5_000) { comes() == true }
+        wait("commit-field")
+        // This one stands on the page itself: no window comes with it, but the keyboard does.
+        ui.waitUntil(5_000) { ime() > 0 }
         leaveCommit()
     }
 
@@ -657,8 +658,8 @@ internal class FrameTest : Tour() {
         wait("next-step")
         shot("frame-third-changes", 600)
         tap("next-step")
-        wait("commit-message")
-        node("commit-message").performTextReplacement("Wait for the socket before a retry")
+        wait("commit-field")
+        node("commit-field").performTextReplacement("Wait for the socket before a retry")
         leaveCommit()
         val work = "terminal-${ui.runOnUiThread { session.id }}"
         unfold(800, 1_280)
@@ -669,16 +670,16 @@ internal class FrameTest : Tour() {
         wait("next-step")
         node(work).assertIsDisplayed()
         tap("next-step")
-        wait("commit-message")
-        node("commit-message").assertTextContains("Wait for the socket before a retry")
+        wait("commit-field")
+        node("commit-field").assertTextContains("Wait for the socket before a retry")
         leaveCommit()
         folded()
     }
 
-    /** Back puts the keyboard away first where it is up, and then the sheet. */
+    /** Back puts the keyboard away first where it is up, and then the field: the next step stands in its place again. */
     private fun leaveCommit() {
         back()
-        if (runCatching { ui.waitUntil(2_000) { !exists("commit-sheet") } }.isFailure) back()
-        ui.waitUntil(8_000) { !exists("commit-sheet") }
+        if (runCatching { ui.waitUntil(2_000) { !exists("commit-field") } }.isFailure) back()
+        ui.waitUntil(8_000) { !exists("commit-field") }
     }
 }

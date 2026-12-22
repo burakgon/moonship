@@ -110,5 +110,5 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
 
 internal fun WorkspaceState.openChanges() {
     val current = host.selectedSession ?: return
-    if (current.raw || !fleet.beside("changes")) fleet.open(ReviewPage(current))
+    if (current.raw || !fleet.beside("changes")) fleet.open(ChangesPage(current))
 }

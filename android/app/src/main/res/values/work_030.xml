@@ -9,9 +9,4 @@
     <string name="pull_said">On the Whole</string>
     <string name="pull_you">%1$s (you)</string>
     <string name="pull_handed">Handed to the agent.</string>
-    <!-- Changes (0.30): what the iPhone's has beside the steps of 0.29. -->
-    <string name="ship_checks_passing">Checks passing</string>
-    <string name="git_fetching">Fetching…</string>
-    <string name="git_fetch_step">Fetch from %1$s</string>
-    <string name="git_restore_kept">Restore what you kept</string>
 </resources>

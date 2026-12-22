@@ -38,28 +38,10 @@
     <string name="terminal_backtab">Shift-Tab</string>
     <string name="panel_about">About</string>
     <!-- Changes on the phone (0.31). -->
-    <string name="git_commit_push">Commit and Push</string>
-    <string name="git_amend">Amend Last Commit…</string>
-    <string name="git_amend_now">Amend</string>
-    <string name="git_rebase_onto">Rebase onto %1$s…</string>
-    <string name="git_switch">Switch Branch…</string>
-    <string name="git_commit_push_open">Commit, Push and Open Pull Request…</string>
-    <string name="git_switch_title">Switch Branch</string>
-    <string name="git_switch_keep">Keep my changes aside in Git\'s stash; else they go along to the branch</string>
-    <string name="git_switch_held">Checked out in %1$s</string>
-    <string name="git_switch_new">New branch from here</string>
-    <string name="git_switch_create">Create</string>
-    <string name="git_staged">Staged · %1$d</string>
-    <string name="git_unstaged">Changes · %1$d</string>
-    <string name="git_stage_all">Stage all</string>
-    <string name="git_unstage_all">Unstage all</string>
     <string name="git_file_new">New</string>
     <string name="git_file_deleted">Deleted</string>
     <string name="git_file_renamed">Renamed</string>
-    <string name="git_file_conflict">In conflict</string>
     <string name="git_file_changed">Changed</string>
-    <string name="git_commits_here">Commits on this branch · %1$d</string>
-    <string name="git_show_more">Show more</string>
     <string name="git_update_there">Update Moonship on that computer to do this here.</string>
     <!-- A pull request on the phone (0.31). -->
     <string name="pull_the_agent">the agent</string>
@@ -127,7 +109,6 @@
     <string name="more_version_before">Moonship before 0.29 · Update it there</string>
     <string name="slash_on_computer">On your computer</string>
     <string name="pull_still_reading">Still reading from GitHub…</string>
-    <string name="git_still_working">Still working on the computer…</string>
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->
     <string name="chat_question_moved">The question went before it was answered: what you wrote for it is in the field.</string>
     <string name="chat_question_lingers">The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.</string>

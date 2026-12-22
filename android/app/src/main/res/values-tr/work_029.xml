@@ -21,7 +21,6 @@
         <item quantity="one">1 yorum depo dışından: ajanınızdan önce siz okuyun.</item>
         <item quantity="other">%d yorum depo dışından: ajanınızdan önce siz okuyun.</item>
     </plurals>
-    <string name="pull_hand">Ajana Ver</string>
     <string name="pull_checks">Denetimler</string>
     <string name="pull_rerun_failed">Başarısızları Yeniden Çalıştır</string>
     <string name="pull_rerun_all">Tümünü Yeniden Çalıştır</string>

@@ -11,6 +11,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.LocalFootEdge
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.RoundControl
@@ -118,12 +119,13 @@ private fun KeyboardWatch(host: Computer) {
  * [lost] is the Terminal that lost it last, at [at]. */
 private class SeenKeyboard { var up: Boolean? = null; var since = 0L; var own = false; var lost: Session? = null; var at = 0L }
 
-/** Read what comes next for the workspace in front: when it comes to the
- * front, when one of its agents changes, and every 4 seconds while an agent
- * works there and the screen shows. Nothing reads while nobody looks. */
+/** Read what comes next for a [workspace], the one in front unless a page
+ * looks at another: when it comes to the front, when one of its agents
+ * changes, and every 4 seconds while an agent works there and the screen
+ * shows. Nothing reads while nobody looks. */
 @Composable
-internal fun ShipWatch(host: Computer) {
-    val row = host.projects.active ?: return
+internal fun ShipWatch(host: Computer, workspace: WorkspaceInfo? = host.projects.active) {
+    val row = workspace ?: return
     if (row.id.isEmpty() || !host.interactive) return
     val signals = row.terminals.mapNotNull(host.sessions::get).map { it.signal }
     val working = Signal.Working in signals

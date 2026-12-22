@@ -22,7 +22,6 @@
         <item quantity="one">1 comment is from outside the repository: read it before your agent does.</item>
         <item quantity="other">%d comments are from outside the repository: read them before your agent does.</item>
     </plurals>
-    <string name="pull_hand">Hand to the Agent</string>
     <string name="pull_checks">Checks</string>
     <string name="pull_rerun_failed">Rerun Failed</string>
     <string name="pull_rerun_all">Rerun All</string>

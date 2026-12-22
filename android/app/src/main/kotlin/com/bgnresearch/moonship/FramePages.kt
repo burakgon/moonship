@@ -25,6 +25,9 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is FileBrowser -> FilesScreen(fleet, page)
         is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
         is AboutPage -> AboutScreen(fleet, page)
+        is ChangesPage -> ChangesScreen(fleet, page)
+        is BranchesPage -> BranchesScreen(fleet, page)
+        is HookPage -> HookScreen(fleet, page)
         is ReviewPage -> ReviewScreen(fleet, page)
         is CommitPage -> CommitScreen(fleet, page)
         is BrowserPage -> BrowserScreen(fleet, page)
@@ -96,8 +99,11 @@ internal val Panel.computer: Computer? get() = when (this) {
     is FileBrowser -> host
     is ProjectFilesPage -> host
     is AboutPage -> host
+    is ChangesPage -> host
+    is BranchesPage -> host
+    is HookPage -> host
     is ReviewPage -> host
-    is CommitPage -> review.host
+    is CommitPage -> host
     is BrowserPage -> host
     is LivePage -> host
     is MarkupPage -> destination.host

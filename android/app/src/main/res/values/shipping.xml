@@ -1,50 +1,8 @@
 <resources>
-    <string name="ship_none">No changes</string>
-    <string name="ship_from">from %1$s</string>
     <string name="ship_open_state">Open</string>
     <string name="ship_merged">Merged</string>
     <string name="ship_closed">Closed</string>
     <string name="ship_draft">Draft</string>
     <string name="ship_checks_failing">Checks failing</string>
     <string name="ship_checks_running">Checks running</string>
-    <plurals name="ship_commit">
-        <item quantity="one">Commit %1$d file…</item>
-        <item quantity="other">Commit %1$d files…</item>
-    </plurals>
-    <plurals name="ship_push">
-        <item quantity="one">Push %1$d commit</item>
-        <item quantity="other">Push %1$d commits</item>
-    </plurals>
-    <string name="ship_push_branch">Push branch</string>
-    <string name="ship_open">Open pull request…</string>
-    <string name="ship_view">View #%1$d</string>
-    <string name="ship_delete">Delete workspace…</string>
-    <string name="ship_more">Other steps</string>
-    <string name="ship_reading">Reading…</string>
-    <string name="ship_committing">Committing…</string>
-    <string name="ship_pushing">Pushing…</string>
-    <string name="ship_opening">Opening…</string>
-    <string name="ship_pull_exists">#%1$d is already open for this branch.</string>
-    <string name="ship_push_title">Push %1$s?</string>
-    <string name="ship_push_to">to %1$s</string>
-    <string name="ship_hooks">Runs this repository’s hooks</string>
-    <string name="ship_upstream">Sets the branch’s upstream.</string>
-    <string name="ship_push">Push</string>
-    <string name="ship_message">Commit message</string>
-    <plurals name="ship_chosen">
-        <item quantity="one">%1$d of %2$d file</item>
-        <item quantity="other">%1$d of %2$d files</item>
-    </plurals>
-    <plurals name="ship_commit_now">
-        <item quantity="one">Commit %1$d file</item>
-        <item quantity="other">Commit %1$d files</item>
-    </plurals>
-    <string name="ship_title">Title</string>
-    <string name="ship_body">Description</string>
-    <string name="ship_into">into %1$s</string>
-    <string name="ship_open_now">Open pull request</string>
-    <string name="ship_today">today</string>
-    <string name="ship_days">%1$dd</string>
-    <string name="ship_weeks">%1$dw</string>
-    <string name="ship_months">%1$dmo</string>
 </resources>

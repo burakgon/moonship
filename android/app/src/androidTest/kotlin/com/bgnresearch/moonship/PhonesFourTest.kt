@@ -145,14 +145,14 @@ internal class PhonesFourTest : ProjectClient() {
         home()
         open("Flaky test")
         Thread.sleep(1_000)
-        ui.runOnUiThread { fleet.selected!!.selectedSession?.let { fleet.open(ReviewPage(it)) } }
-        waitFor("changes", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+        ui.runOnUiThread { fleet.selected!!.selectedSession?.let { fleet.open(ChangesPage(it)) } }
+        changes()
         Thread.sleep(1_500)
         shot("changes")
-        if (exists("next-more")) { tap("next-more"); Thread.sleep(700); shot("changes-steps"); back() }
+        if (exists("changes-more")) { tap("changes-more"); Thread.sleep(700); shot("changes-steps"); back() }
         if (exists("changes-switch")) {
             tap("changes-switch")
-            val listed = try { waitFor("branches", 15_000) { (fleet.panel as? ReviewPage)?.desk?.branches != null }; true } catch (_: Throwable) { false }
+            val listed = try { waitFor("branches", 15_000) { (fleet.panel as? BranchesPage)?.branches != null }; true } catch (_: Throwable) { false }
             Thread.sleep(800)
             shot(if (listed) "changes-switch" else "changes-switch-refused")
             if (listed) back()

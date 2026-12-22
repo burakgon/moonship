@@ -71,9 +71,9 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                 }
                 "about" -> if (room != null) AboutColumn(fleet, session, room)
                 else -> if (!session.raw) {
-                    val page = remember(session) { fleet.take(ReviewPage(session)) }
+                    val page = remember(session) { fleet.take(ChangesPage(session)) }
                     DisposableEffect(page) { onDispose { fleet.putAside(page) } }
-                    ChangesList(fleet, page, panel = true)
+                    ChangesScreen(fleet, page, aside = true)
                 }
             }
         }

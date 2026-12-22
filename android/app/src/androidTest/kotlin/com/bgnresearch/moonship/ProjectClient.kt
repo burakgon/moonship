@@ -31,6 +31,16 @@ internal abstract class ProjectClient : EmulatorClient() {
         ui.waitForIdle()
     }
 
+    /** What is done with the changes on the page in front, or in the column beside the workspace, once the computer has told what comes next for them. */
+    protected fun changes(what: String = "its next step", done: (ChangesBook) -> Boolean = { it.ship?.step != null }): ChangesBook {
+        fun book() = (fleet.panel as? ChangesPage)?.book ?: if (fleet.panel == null && fleet.panelOpen && fleet.panelOf == "changes") host.ships.changes(session) else null
+        waitFor(what, 30_000) { book()?.let(done) == true }
+        // What stands at the page's foot takes no press in its first moment.
+        ui.waitForIdle()
+        Thread.sleep(500)
+        return ui.runOnUiThread { checkNotNull(book()) }
+    }
+
     /** Closes [tab] as its own menu does, and says yes where it is asked: a tab in which nothing runs is not asked about. */
     protected fun close(tab: Session) {
         ui.runOnUiThread { fleet.closeAsked = Target(tab) }

@@ -38,28 +38,10 @@
     <string name="terminal_backtab">Shift-Tab</string>
     <string name="panel_about">Hakkında</string>
     <!-- Changes on the phone (0.31). -->
-    <string name="git_commit_push">Commit Et ve Gönder</string>
-    <string name="git_amend">Son Commit’i Düzelt…</string>
-    <string name="git_amend_now">Düzelt</string>
-    <string name="git_rebase_onto">%1$s üzerine rebase et…</string>
-    <string name="git_switch">Dal Değiştir…</string>
-    <string name="git_commit_push_open">Commit Et, Gönder ve Pull Request Aç…</string>
-    <string name="git_switch_title">Dal Değiştir</string>
-    <string name="git_switch_keep">Değişikliklerimi Git’in stash’inde bir kenarda tut; yoksa dala birlikte giderler</string>
-    <string name="git_switch_held">%1$s içinde açık</string>
-    <string name="git_switch_new">Buradan yeni dal</string>
-    <string name="git_switch_create">Oluştur</string>
-    <string name="git_staged">Hazırlanan · %1$d</string>
-    <string name="git_unstaged">Değişiklikler · %1$d</string>
-    <string name="git_stage_all">Tümünü hazırla</string>
-    <string name="git_unstage_all">Tümünü hazırdan çıkar</string>
     <string name="git_file_new">Yeni</string>
     <string name="git_file_deleted">Silindi</string>
     <string name="git_file_renamed">Yeniden adlandırıldı</string>
-    <string name="git_file_conflict">Çakışmada</string>
     <string name="git_file_changed">Değişti</string>
-    <string name="git_commits_here">Bu daldaki commit’ler · %1$d</string>
-    <string name="git_show_more">Daha fazla göster</string>
     <string name="git_update_there">Bunu burada yapmak için o bilgisayardaki Moonship’i güncelleyin.</string>
     <!-- A pull request on the phone (0.31). -->
     <string name="pull_the_agent">ajan</string>
@@ -127,7 +109,6 @@
     <string name="more_version_before">0.29’dan eski Moonship · Orada güncelleyin</string>
     <string name="slash_on_computer">Bilgisayarınızda</string>
     <string name="pull_still_reading">Hâlâ GitHub’dan okunuyor…</string>
-    <string name="git_still_working">Bilgisayarda hâlâ çalışılıyor…</string>
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->
     <string name="chat_question_moved">Soru yanıtlanmadan gitti: onun için yazdıklarınız alanda.</string>
     <string name="chat_question_lingers">Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.</string>

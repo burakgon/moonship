@@ -331,7 +331,7 @@ internal class PhonesTwoTest : ProjectClient() {
         toList()
         answered(open("Flaky test"))
         press("workspace-changes")
-        waitFor("changes", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+        changes()
         Thread.sleep(1_200)
         shot("tour-3-changes")
         ui.runOnUiThread { fleet.back() }

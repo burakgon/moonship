@@ -301,7 +301,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             val review = t(R.string.about_review)
             // What is not on this phone yet may have changed more of them.
             FactRow(if (room.more) review else pluralStringResource(R.plurals.about_files, files, files), if (room.more) "" else review, "about-changes") {
-                if (session.raw || !session.active || !fleet.beside("changes")) fleet.open(ReviewPage(session))
+                if (session.raw || !session.active || !fleet.beside("changes")) fleet.open(ChangesPage(session))
             }
         }
     }

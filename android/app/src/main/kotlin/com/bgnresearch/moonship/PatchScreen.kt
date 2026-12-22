@@ -104,6 +104,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
             Tool(G.TextWrap, t(R.string.review_wrap), active = wrap) { wrap = !wrap }
             Tool(G.Search, t(R.string.review_find), active = searching) { searching = !searching }
         }
+        Halves(page)
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         ErrorNote((issue ?: page.status)?.let { t(it) }, if (page.uncertain) ({ page.refresh() }) else null)
         if (searching) {
@@ -165,7 +166,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         t(if (file.staged) R.string.review_unstage_body else R.string.review_stage_body,
             visibleText(file.path), page.host.profile.name),
         t(if (file.staged) R.string.review_unstage else R.string.review_stage), { page.confirming = false },
-    ) { page.apply(view) }
+    ) { page.apply(fleet, view) }
 
     range?.let { span ->
         val start = patch.lines[span.first]

@@ -9,62 +9,63 @@ import org.junit.Test
  * a folder with no remote, a pull request; and a chat at work with what waits for it. Run with the sample work, `sample twob`. */
 internal class SessionWaysTest : Tour() {
     /** Opens [name] and its Changes from "…", once the computer has told the next step there. */
-    private fun changes(name: String): ShipDesk {
+    private fun ways(name: String): ChangesBook {
         open(name)
         waitFor("its Git state", 20_000) { host.ships.answers[host.projects.active!!.id] != null }
         press("workspace-changes")
-        waitFor("its next step", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
-        ui.waitForIdle()
-        Thread.sleep(1_000)
-        return ui.runOnUiThread { (fleet.panel as ReviewPage).desk }
+        return changes().also {
+            ui.waitForIdle()
+            Thread.sleep(1_000)
+        }
     }
 
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
 
     @Test fun whatIsDiscardedIsAskedAboutFirstAndComesBack() {
         begin()
-        val desk = changes("Flaky test")
+        val book = ways("Orbit")
         shot("ways-changes")
-        hold("change-retry.rs")
-        wait("discard-retry.rs")
-        tap("discard-retry.rs")
-        waitFor("the question", 15_000) { desk.asking != null }
+        val file = ui.runOnUiThread { book.files.first { it.name == "dirty.rs" }.path }
+        hold("change-$file")
+        wait("discard-$file")
+        shot("ways-discard-menu", 350)
+        tap("discard-$file")
+        waitFor("the question", 15_000) { book.question != null }
         shot("ways-discard-question", 500)
         tap("git-confirm")
-        waitFor("discarded", 20_000) { desk.discarded != null }
+        waitFor("discarded", 20_000) { book.stash != null && book.step == null }
+        assertTrue(ui.runOnUiThread { book.files.none { it.path == file } })
         shot("ways-discarded", 900)
-        tap("git-discard-undo")
-        waitFor("brought back", 20_000) { desk.discarded == null && desk.working == null }
+        tap("changes-undo")
+        waitFor("brought back", 20_000) { book.stash == null && book.step == null && book.files.any { it.path == file } }
     }
 
     @Test fun aPullIsTheNextStepAndAMergeThatStoppedIsSettledOrGivenUp() {
         begin()
-        val behind = changes("Pull the moons")
-        assertEquals("pull", ui.runOnUiThread { behind.status?.step })
+        val behind = ways("Pull the moons")
+        assertEquals("pull", ui.runOnUiThread { behind.ship?.step })
         shot("ways-pull")
-        val torn = changes("Resolve the conflicts")
-        waitFor("paused", 20_000) { torn.status?.paused != null }
+        val torn = ways("Resolve the conflicts")
+        waitFor("paused", 20_000) { torn.ship?.paused != null }
         shot("ways-conflicts", 600)
-        val theirs = "settle-theirs-draw.rs"
-        // On a narrow page the two sides are in Resolve's menu.
-        if (!exists(theirs)) {
-            tap("settle-draw.rs")
-            wait(theirs)
-            shot("ways-resolve-menu", 350)
-        }
-        tap(theirs)
-        waitFor("settled", 20_000) { torn.status?.paused?.settled?.isNotEmpty() == true }
+        val file = ui.runOnUiThread { torn.ship!!.paused!!.unresolved.first { it.endsWith("draw.rs") } }
+        scroll("settle-theirs-$file")
+        tap("settle-theirs-$file")
+        waitFor("settled", 20_000) { torn.ship?.paused?.settled?.isNotEmpty() == true && torn.step == null }
         shot("ways-took", 900)
-        tap("git-abort")
-        waitFor("asked", 10_000) { torn.asking != null }
+        tap("changes-more")
+        wait("step-abort")
+        tap("step-abort")
+        waitFor("asked", 10_000) { torn.question != null }
         shot("ways-abort-question", 500)
         tap("git-cancel")
+        waitFor("as it was", 10_000) { torn.question == null && torn.ship?.paused != null }
     }
 
     @Test fun aFolderWithNoRemoteAndAPullRequestAreReachedToo() {
         begin()
-        val alone = changes("ingest")
-        assertTrue(ui.runOnUiThread { alone.status?.remoteless == true })
+        val alone = ways("ingest")
+        assertTrue(ui.runOnUiThread { alone.ship?.remoteless == true })
         shot("ways-no-remote")
         open("atlas")
         waitFor("its pull request", 20_000) { host.projects.active!!.id.let { host.board.pulls[it] != null || host.ships.answers[it]?.pr != null } }

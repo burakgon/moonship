@@ -8,8 +8,4 @@
     <string name="pull_said">Genel</string>
     <string name="pull_you">%1$s (siz)</string>
     <string name="pull_handed">Ajana verildi.</string>
-    <string name="ship_checks_passing">Denetimler geçti</string>
-    <string name="git_fetching">Fetch ediliyor…</string>
-    <string name="git_fetch_step">%1$s uzak deposundan fetch et</string>
-    <string name="git_restore_kept">Saklananları geri getir</string>
 </resources>

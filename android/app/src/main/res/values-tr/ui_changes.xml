@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The next step at the foot of Changes. -->
+    <string name="changes_commit_none">Commit</string>
+    <plurals name="changes_commit">
+        <item quantity="one">%1$d Dosyayı Commit Et…</item>
+        <item quantity="other">%1$d Dosyayı Commit Et…</item>
+    </plurals>
+    <plurals name="changes_push">
+        <item quantity="one">%1$d Commit’i Gönder</item>
+        <item quantity="other">%1$d Commit’i Gönder</item>
+    </plurals>
+    <string name="changes_push_branch">Dalı Gönder</string>
+    <string name="changes_open">Pull Request Aç…</string>
+    <string name="changes_view">Görüntüle: #%1$s</string>
+    <string name="changes_view_pull">Pull Request’i Görüntüle</string>
+    <string name="changes_delete">Çalışma Alanını Sil…</string>
+    <string name="changes_pull_bare">Çek</string>
+    <plurals name="changes_pull">
+        <item quantity="one">%1$d Commit Çek</item>
+        <item quantity="other">%1$d Commit Çek</item>
+    </plurals>
+    <string name="changes_update">%1$s Dalından Güncelle</string>
+    <string name="changes_replace">Gönder ve Uzak Dalın Üzerine Yaz…</string>
+    <string name="changes_hand">Çakışmaları Ajana Ver</string>
+    <string name="changes_go_on_merge">Birleştirmeyi Sürdür</string>
+    <string name="changes_go_on_rebase">Rebase’i Sürdür</string>
+    <string name="changes_go_on_pick">Cherry-Pick’i Sürdür</string>
+    <string name="changes_go_on_revert">Revert’ü Sürdür</string>
+    <!-- The other steps, in the menu. -->
+    <string name="changes_fetch">%1$s Uzak Deposundan Fetch Et</string>
+    <string name="changes_rebase">%1$s Üzerine Rebase Et…</string>
+    <string name="changes_commit_push">Commit Et ve Gönder…</string>
+    <string name="changes_commit_push_open">Commit Et, Gönder ve Pull Request Aç…</string>
+    <string name="changes_stage_all">Tümünü Hazırla</string>
+    <string name="changes_unstage_all">Tümünü Hazırdan Çıkar</string>
+    <string name="changes_amend">Son Commit’i Düzelt…</string>
+    <string name="changes_restore_kept">Saklananları Geri Getir</string>
+    <string name="changes_discard_all">Tüm Değişiklikleri Sil…</string>
+    <string name="changes_abort_merge_step">Birleştirmeyi İptal Et…</string>
+    <string name="changes_abort_rebase_step">Rebase’i İptal Et…</string>
+    <string name="changes_abort_pick_step">Cherry-Pick’i İptal Et…</string>
+    <string name="changes_abort_revert_step">Revert’ü İptal Et…</string>
+    <string name="changes_notes">İnceleme Notları · %1$d</string>
+    <string name="changes_folder">Git Klasörünü Seç…</string>
+    <!-- What the step at work is called meanwhile. -->
+    <string name="changes_committing">Commit Ediliyor…</string>
+    <string name="changes_amending">Düzeltiliyor…</string>
+    <string name="changes_pushing">Gönderiliyor…</string>
+    <string name="changes_opening">Pull Request Açılıyor…</string>
+    <string name="changes_pulling">Çekiliyor…</string>
+    <string name="changes_updating">Güncelleniyor…</string>
+    <string name="changes_rebasing">Rebase Ediliyor…</string>
+    <string name="changes_continuing">Sürdürülüyor…</string>
+    <string name="changes_aborting">İptal Ediliyor…</string>
+    <string name="changes_discarding">Siliniyor…</string>
+    <string name="changes_bringing_back">Geri Getiriliyor…</string>
+    <string name="changes_switching">Dal Değiştiriliyor…</string>
+    <string name="changes_fetching">%1$s Uzak Deposundan Fetch Ediliyor…</string>
+    <!-- The line at the foot. -->
+    <string name="changes_still">Bilgisayarda hâlâ çalışılıyor…</string>
+    <string name="changes_choose">En az bir dosya seçin.</string>
+    <string name="changes_asks_github">GitHub’a bakılıyor…</string>
+    <string name="changes_hooks_run">Kancalar commit’ten önce bilgisayarda çalışır.</string>
+    <string name="changes_signed">Commit bilgisayarda imzalanır.</string>
+    <string name="changes_amend_there">Bu commit %1$s üzerinde zaten var: sonraki gönderme oradakinin yerini alır.</string>
+    <string name="changes_amend_words">Yalnızca mesajı değişir: hazırda bir şey yok.</string>
+    <plurals name="changes_amend_files">
+        <item quantity="one">Hazırdaki %1$d dosya da ona girer.</item>
+        <item quantity="other">Hazırdaki %1$d dosya da ona girer.</item>
+    </plurals>
+    <string name="changes_staged_moved">Hazırdaki dosyalar değişti. Onlara bakın, sonra commit edin.</string>
+    <string name="changes_amend_moved">Son commit ya da hazırlanan dosyalar değişti. Onlara bakın, sonra düzeltin.</string>
+    <string name="changes_amend_closed">Son commit artık başka bir commit: düzeltme kapatıldı.</string>
+    <string name="changes_open_already">#%1$s zaten açık.</string>
+    <string name="changes_opened">#%1$s açıldı.</string>
+    <!-- What the check at the message does. -->
+    <plurals name="changes_commit_now">
+        <item quantity="one">%1$d Dosyayı Commit Et</item>
+        <item quantity="other">%1$d Dosyayı Commit Et</item>
+    </plurals>
+    <string name="changes_commit_push_now">Commit Et ve Gönder</string>
+    <string name="changes_commit_push_open_now">Commit Et, Gönder ve Pull Request Aç</string>
+    <string name="changes_amend_now">Son Commit’i Düzelt</string>
+    <!-- What is asked before a step. -->
+    <string name="changes_push_ask">%1$s, %2$s hedefine gönderilsin mi?</string>
+    <string name="changes_push_hooks">Kancalar %1$s üzerinde, %2$s hedefine gitmeden önce çalışır.</string>
+    <string name="changes_push_signed">Commit’ler orada imzalanır.</string>
+    <string name="changes_push_yes">Gönder</string>
+    <string name="changes_rebase_ask">%1$s üzerine rebase edilsin mi?</string>
+    <string name="changes_rebase_line">Bu dalın commit’leri %1$s üzerinde yeniden yapılır. Çakıştıkları yerde durur ve söyler.</string>
+    <string name="changes_rebase_yes">Rebase Et</string>
+    <string name="changes_replace_ask">%1$s üzerine yazılsın mı?</string>
+    <plurals name="changes_replace_line">
+        <item quantity="one">Gönderme, %2$s üzerindeki ve bu dalda artık olmayan %1$d commit’in yerini alır. O commit yalnızca başka birinde varsa kalır.</item>
+        <item quantity="other">Gönderme, %2$s üzerindeki ve bu dalda artık olmayan %1$d commit’in yerini alır. Bu commit’ler yalnızca başka birinde varsa kalır.</item>
+    </plurals>
+    <string name="changes_replace_yes">Gönder ve Üzerine Yaz</string>
+    <string name="changes_go_on_merge_ask">Birleştirme sürdürülsün mü?</string>
+    <string name="changes_go_on_rebase_ask">Rebase sürdürülsün mü?</string>
+    <string name="changes_go_on_pick_ask">Cherry-pick sürdürülsün mü?</string>
+    <string name="changes_go_on_revert_ask">Revert sürdürülsün mü?</string>
+    <string name="changes_go_on_hooks">Commit sırasında deponun kancaları %1$s üzerinde çalışır.</string>
+    <string name="changes_go_on_yes">Sürdür</string>
+    <string name="changes_abort_merge_ask">Birleştirme iptal edilsin mi?</string>
+    <string name="changes_abort_rebase_ask">Rebase iptal edilsin mi?</string>
+    <string name="changes_abort_pick_ask">Cherry-pick iptal edilsin mi?</string>
+    <string name="changes_abort_revert_ask">Revert iptal edilsin mi?</string>
+    <string name="changes_abort_line">Dal, işlem başlamadan önceki hâline döner. Bu arada çözülen dosyalar da onunla birlikte döner.</string>
+    <string name="changes_abort_merge">Birleştirmeyi İptal Et</string>
+    <string name="changes_abort_rebase">Rebase’i İptal Et</string>
+    <string name="changes_abort_pick">Cherry-Pick’i İptal Et</string>
+    <string name="changes_abort_revert">Revert’ü İptal Et</string>
+    <plurals name="changes_discard_ask">
+        <item quantity="one">%1$d dosyadaki değişiklikler silinsin mi?</item>
+        <item quantity="other">%1$d dosyadaki değişiklikler silinsin mi?</item>
+    </plurals>
+    <string name="changes_discard_line">Önce Git’in stash’ine konur; Geri Al onları geri getirir.</string>
+    <string name="changes_discard_yes">Sil</string>
+    <plurals name="changes_restore_ask">
+        <item quantity="one">%1$d dosya geri getirilsin mi?</item>
+        <item quantity="other">%1$d dosya geri getirilsin mi?</item>
+    </plurals>
+    <string name="changes_restore_line">Son commit’teki hâliyle geri gelir.</string>
+    <string name="changes_restore_yes">Geri Getir</string>
+    <!-- What did not go. -->
+    <string name="changes_failed">İşlem yapılamadı</string>
+    <string name="changes_push_stopped">Gönderilemedi.</string>
+    <string name="changes_refused">Bir kanca commit’i reddetti</string>
+    <string name="changes_refused_line">Ne dediğini okuyun ya da ajana verin.</string>
+    <string name="changes_output_show">Çıktıyı Göster</string>
+    <string name="changes_output">Kancanın Çıktısı</string>
+    <string name="changes_output_empty">Günlüğü boş</string>
+    <string name="changes_copy_log">Günlüğü Kopyala</string>
+    <string name="changes_hand_hook">Düzeltmesi İçin Ajana Ver</string>
+    <!-- The branch, its pull request and what stands in the way. -->
+    <string name="changes_no_branch">Dal yok</string>
+    <string name="changes_detached">Dal yok · %1$s</string>
+    <string name="changes_from">%1$s dalından</string>
+    <string name="changes_pull_open">Açık</string>
+    <string name="changes_pull_draft">Taslak</string>
+    <string name="changes_pull_merged">Birleştirildi</string>
+    <string name="changes_pull_closed">Kapalı</string>
+    <string name="changes_checks_failing">Denetimler başarısız</string>
+    <string name="changes_checks_running">Denetimler sürüyor</string>
+    <string name="changes_checks_passed">Denetimler geçti</string>
+    <string name="changes_hooks_wait">Bu deponun kendi Git kancaları program çalıştırıyor.</string>
+    <string name="changes_settings_wait">Bu deponun kendi Git ayarları program çalıştırıyor.</string>
+    <string name="changes_allow_there">Önce bilgisayardaki Moonship penceresinde, Değişiklikler’de izin verin.</string>
+    <!-- What Git does while it waits, and what settles a file in conflict. -->
+    <string name="changes_merging">%1$s birleştiriliyor</string>
+    <string name="changes_merging_bare">Birleştiriliyor</string>
+    <string name="changes_rebasing_onto">%1$s üzerine rebase ediliyor</string>
+    <string name="changes_rebasing_at">%1$s üzerine rebase ediliyor (%2$d / %3$d)</string>
+    <string name="changes_rebasing_bare">Rebase ediliyor</string>
+    <string name="changes_picking">“%1$s” cherry-pick ediliyor</string>
+    <string name="changes_picking_bare">Cherry-pick ediliyor</string>
+    <string name="changes_reverting">“%1$s” revert ediliyor</string>
+    <string name="changes_reverting_bare">Revert ediliyor</string>
+    <plurals name="changes_conflicts">
+        <item quantity="one">%1$d dosya çakışıyor</item>
+        <item quantity="other">%1$d dosya çakışıyor</item>
+    </plurals>
+    <string name="changes_settled_all">Çakışma yok</string>
+    <string name="changes_settled">%1$d seçildi</string>
+    <string name="changes_incoming">Gelen</string>
+    <string name="changes_picked">Cherry-pick edilen</string>
+    <string name="changes_revert_side">Revert</string>
+    <string name="changes_take">%1$s Kalsın</string>
+    <string name="changes_keep_file">Dosya Kalsın</string>
+    <string name="changes_delete_it">Dosya Silinsin</string>
+    <string name="changes_took">%1$s kalıyor</string>
+    <string name="changes_kept_file">Dosya kalıyor</string>
+    <string name="changes_deleted">Silindi</string>
+    <string name="changes_resolved">Çözüldü</string>
+    <!-- The files and the commits. -->
+    <string name="changes_stage">%1$s dosyasını hazırla</string>
+    <string name="changes_unstage">%1$s dosyasını hazırdan çıkar</string>
+    <string name="changes_lines">%1$d eklendi, %2$d silindi</string>
+    <string name="changes_file_new">Yeni</string>
+    <string name="changes_file_deleted">Silindi</string>
+    <string name="changes_file_renamed">Yeniden adlandırıldı</string>
+    <string name="changes_file_conflict">Çakışıyor</string>
+    <string name="changes_file_changed">Değişti</string>
+    <string name="changes_discard_file">Değişiklikleri Sil…</string>
+    <string name="changes_restore_file">Geri Getir…</string>
+    <string name="changes_commits_unpushed">Gönderilmemiş commit’ler · %1$s</string>
+    <string name="changes_commits_pushed">Gönderilen commit’ler · %1$s</string>
+    <string name="changes_commits">Commit’ler · %1$s</string>
+    <string name="changes_more">Daha Fazla Göster</string>
+    <string name="changes_nothing">Son commit’ten beri değişiklik yok</string>
+    <string name="changes_not_git">Bu klasör henüz bir Git deposu değil</string>
+    <string name="changes_file_same">Bu dosyada artık değişiklik yok</string>
+    <string name="changes_commit_empty">Bu commit hiçbir dosyayı değiştirmiyor</string>
+    <string name="changes_turn_empty">Bu tur hiçbir dosyayı değiştirmedi</string>
+    <!-- Switch Branch. -->
+    <string name="changes_switch">Dal Değiştir</string>
+    <string name="changes_switch_search">Bir dal seçin ya da yeni bir ad yazın</string>
+    <string name="changes_switch_waits">Bu klasörde bir ajan çalışıyor. Dal değiştirmeden önce bitirmesini bekleyin.</string>
+    <string name="changes_switch_refused">Bu adda bir dal yok. Git bunu yeni bir dalın adı olarak da kabul etmez.</string>
+    <string name="changes_keep_aside">Değişikliklerimi Kenarda Tut</string>
+    <plurals name="changes_files_along">
+        <item quantity="one">Değişen %1$d dosya seçtiğiniz dala birlikte gelir.</item>
+        <item quantity="other">Değişen %1$d dosya seçtiğiniz dala birlikte gelir.</item>
+    </plurals>
+    <plurals name="changes_files_wait">
+        <item quantity="one">Değişen %1$d dosya siz dönene kadar Git’in stash’inde bekler.</item>
+        <item quantity="other">Değişen %1$d dosya siz dönene kadar Git’in stash’inde bekler.</item>
+    </plurals>
+    <string name="changes_branch_current">Geçerli</string>
+    <string name="changes_branch_held">%1$s içinde</string>
+    <string name="changes_branch_new">Yeni Dal “%1$s”</string>
+    <string name="changes_branches_here">Bu bilgisayarda</string>
+    <string name="changes_branches_remotes">Uzak depolarında</string>
+    <string name="changes_branches_folders">Başka klasörlerde</string>
+    <string name="changes_branches_new">Yeni</string>
+    <string name="changes_no_workspace">Bu sekme bir projenin çalışma alanında değil.</string>
+    <!-- What goes with a workspace that is deleted. -->
+    <string name="changes_words_go">Orada yazıp göndermediğiniz notlar ve mesajlar da silinir.</string>
+    <!-- The form of a pull request. -->
+    <string name="changes_pull_form">Pull Request Aç</string>
+    <string name="changes_pull_title">Başlık</string>
+    <string name="changes_pull_text">Açıklama</string>
+    <string name="changes_pull_too_long">Açıklama çok uzun. Pull request’i açmak için kısaltın.</string>
+    <string name="changes_pull_repository">Depo</string>
+    <string name="changes_pull_branch">Dal</string>
+    <!-- The commit of a computer that takes no step of Changes. -->
+    <string name="changes_commit_staged">Hazırlananları Commit Et</string>
+    <string name="changes_commit_review">Commit’i İncele</string>
+    <string name="changes_commit_create">Commit Oluştur</string>
+</resources>
