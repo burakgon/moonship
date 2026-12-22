@@ -45,7 +45,8 @@ impl Ink {
 }
 
 /// A run of one style on a line: where it starts, in points from the
-/// line's start, its words, and where they were written.
+/// line's start, its words, and where they were written: byte for byte from
+/// `src` on, but a tab of a block of code, which is shown as four blanks.
 #[derive(Debug, Clone)]
 pub struct Run {
     pub x: f64,
@@ -508,12 +509,10 @@ fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, styl
     };
     *at += pad;
     let width = wide(style, text);
-    // The source of a character of a span: as many characters on from its
-    // start.
-    let src = span.src + span.text[..from].chars().count();
+    let src = span.src + from;
     match line.runs.last_mut() {
         Some(last)
-            if last.style == style && last.code == code && last.strike == strike && last.link == span.link && last.ink == ink && pad == 0. =>
+            if last.style == style && last.code == code && last.strike == strike && last.link == span.link && last.ink == ink && pad == 0. && last.src + last.text.len() == src =>
         {
             last.text.push_str(text);
             last.width += width;
@@ -634,8 +633,15 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
     // the whole line gives them.
     let indent = 2. * cell;
     for (k, source) in text.split('\n').enumerate() {
-        let src = starts.get(k).copied().unwrap_or(0);
         let shown = source.replace('\t', "    ");
+        // Where the blanks of each tab begin in what is shown, and where in
+        // the source what is shown from a byte on was written.
+        let tabs: Vec<usize> = source.match_indices('\t').enumerate().map(|(n, (at, _))| at + 3 * n).collect();
+        let written = |at: usize| {
+            let past = tabs.partition_point(|&tab| tab < at);
+            let at = if past > 0 { at.max(tabs[past - 1] + 4) - 3 * past } else { at };
+            starts.get(k).map_or(0, |start| start + at)
+        };
         let ascii = shown.is_ascii();
         let measure = |s: &str| if ascii { cell * s.len() as f64 } else { wide(Style::Diff, s) };
         let mut line = Line { x: x + 14., y: *y, height: 19., ..Line::default() };
@@ -648,7 +654,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                 let room = inner - at;
                 let width = measure(word);
                 if width <= room {
-                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: src + offset });
+                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset) });
                     at += width;
                     break;
                 }
@@ -666,7 +672,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                 if fits > 0 {
                     let piece = &word[..fits];
                     let w = measure(piece);
-                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: src + offset });
+                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset) });
                     offset += fits;
                     word = &word[fits..];
                 }

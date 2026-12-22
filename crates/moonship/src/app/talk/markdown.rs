@@ -38,7 +38,9 @@ pub enum Align {
 }
 
 /// A run of text in one style, from one stretch of the source: its text
-/// is the source's from byte `src` on, character for character.
+/// is the source's from byte `src` on, byte for byte. Only its last
+/// character may be written longer, as a line's end is with the marks of a
+/// quote on the next line.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Span {
     pub text: String,
@@ -48,6 +50,13 @@ pub struct Span {
     pub src: usize,
     /// Where the source of its last character ends.
     pub end: usize,
+}
+
+impl Span {
+    /// Whether what is written at `src` goes on in it.
+    fn goes_on(&self, src: usize) -> bool {
+        self.end == src && self.src + self.text.len() == src
+    }
 }
 
 pub const BOLD: u8 = 1;
@@ -117,7 +126,8 @@ fn dedent(line: &Line, n: usize) -> Line {
             _ => return Line { text: line.text[i..].to_owned(), at: line.at + i },
         };
         if next > n {
-            return Line { text: format!("{}{}", " ".repeat(next - n), &line.text[i + 1..]), at: line.at + i };
+            // What follows the blanks a tab leaves is where it was written.
+            return Line { text: format!("{}{}", " ".repeat(next - n), &line.text[i + 1..]), at: (line.at + i + 1).saturating_sub(next - n) };
         }
         col = next;
         if col == n {
@@ -694,7 +704,7 @@ impl Reader<'_> {
         let (ch, src) = (self.c[k], self.at[k]);
         let end = self.at[k + 1].max(src);
         match self.out.last_mut() {
-            Some(last) if last.style == style && last.link.as_deref() == link && last.end == src => {
+            Some(last) if last.style == style && last.link.as_deref() == link && last.goes_on(src) => {
                 last.text.push(ch);
                 last.end = end;
             }
@@ -898,7 +908,7 @@ impl Reader<'_> {
                                     let at = self.at[k];
                                     let end = self.at[k + 1].max(at);
                                     match self.out.last_mut() {
-                                        Some(last) if last.style == style | CODE && last.link.as_deref() == link && last.end == at => {
+                                        Some(last) if last.style == style | CODE && last.link.as_deref() == link && last.goes_on(at) => {
                                             last.text.push(' ');
                                             last.end = end;
                                         }

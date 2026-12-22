@@ -1177,10 +1177,9 @@ impl Talk {
             let source = item.map(|i| i.str("text")).filter(|_| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }));
             match (laid_of(row), source) {
                 (Some(laid), Some(source)) => {
-                    let start = from.map_or(0, |(l, c)| src_at(laid, l, c, source));
+                    let start = from.map_or(0, |from| src_from(laid, from, to, source));
                     let end = to.map_or(source.len(), |(l, c)| src_at(laid, l, c, source));
-                    let (start, end) = (start.min(source.len()), end.clamp(start.min(source.len()), source.len()));
-                    out.push(source[start..end].to_owned());
+                    out.push(source[start..end.max(start)].to_owned());
                 }
                 (Some(laid), None) => {
                     let lines: Vec<String> = laid
@@ -1589,20 +1588,64 @@ fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
     Point { row, line, char }
 }
 
-/// The byte of `source` where the `char`th character of a line was
-/// written.
+/// Where in `source` what is chosen from a place of laid out text on
+/// begins: with the marks before the words there, but those alone where no
+/// more than they, or a part of them, is chosen.
+fn src_from(laid: &text::Laid, (line, char): (usize, usize), to: Option<(usize, usize)>, source: &str) -> usize {
+    let Some(l) = laid.lines.get(line) else { return source.len() };
+    if l.runs.is_empty() {
+        // From a line with nothing in it on: from the next with words.
+        return laid.lines.iter().skip(line).find_map(|l| l.runs.first()).map_or(source.len(), |run| written(run, 0, source));
+    }
+    let mut before = 0;
+    for run in &l.runs {
+        let count = run.text.chars().count();
+        if before == char && char > 0 && to.is_some_and(|to| to.0 == line && to.1 <= char + count) {
+            return written(run, 0, source);
+        }
+        before += count;
+    }
+    src_at(laid, line, char, source)
+}
+
+/// The byte of `source` where the `char`th character of a line was written,
+/// or where the words before it end.
 fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
     let Some(l) = laid.lines.get(line) else { return source.len() };
     let mut left = char;
     for run in &l.runs {
         let count = run.text.chars().count();
         if left <= count {
-            let bytes: usize = run.text.chars().take(left).map(char::len_utf8).sum();
-            return (run.src + bytes).min(source.len());
+            return written(run, left, source);
         }
         left -= count;
     }
-    l.runs.last().map_or(source.len(), |r| (r.src + r.text.len()).min(source.len()))
+    // A line with nothing in it is where the words before it end.
+    let last = laid.lines.iter().take(line + 1).rev().find_map(|l| l.runs.last());
+    last.map_or(0, |run| written(run, usize::MAX, source))
+}
+
+/// The byte of `source` where the `count`th character of a run was written.
+fn written(run: &text::Run, count: usize, source: &str) -> usize {
+    let mut at = run.src.min(source.len());
+    while !source.is_char_boundary(at) {
+        at += 1;
+    }
+    let mut shown = run.text.chars().take(count);
+    while let Some(c) = shown.next() {
+        match source[at..].chars().next() {
+            // A tab in code is shown as four blanks, of which the first may
+            // be on the line before.
+            Some('\t') if c == ' ' => {
+                at += 1;
+                shown.nth(2);
+            }
+            Some(s) if s == c || c != ' ' => at += s.len_utf8(),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    at
 }
 
 /// How far a line's table was moved sideways.
@@ -2296,6 +2339,38 @@ mod tests {
         }
         assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
+
+    /// Every letter of an answer is copied from where it was written, in a
+    /// column of any width: after letters of more than one byte, on a line of
+    /// a quote or a list that goes on, beside marks and after a tab.
+    #[test]
+    fn every_letter_of_an_answer_knows_where_it_was_written() {
+        let texts = [
+            "Boştaki kareler artık hiçbir şeye mal olmuyor — her bölme “kendi” değişikliğini tutuyor. **Değişmeyen bölme** `önceki.rs` çizimini geri veriyor 👩‍💻 ve [şu notlara](https://example.com/ş) bakılıyor.",
+            "> ilk satır — uzun\n> ikinci satır\n>> üçüncü\n\nson",
+            "1. birinci öğe\n   devamı şöyle\n2. ikinci\n\t- çocuk öğe\n\t  onun devamı\n- [x] öğle\n\n\tşu da onun",
+            "Bir \\*yıldız\\* ve \\_çizgi\\_ böyle,\r\nyeni satırda ğ",
+            "```go\nfunc çiz() {\n\tfmt.Println(\"ığüşöç\")\t// ş\n\n\t\tdönüş := 1\n}\n```\n\nson ş",
+            "- şu:\n\t```\n\tığ\tüş\n\t\töç\n\t```",
+            "| Ağaç | Yük |\n|---|---|\n| ş\\|ğ | `ö ü` |\n| ı | **ç** ş |",
+        ];
+        for source in texts {
+            for width in [90., 260., 720.] {
+                let laid = text::markdown(source, false, width, text::Ink::Label);
+                for (n, line) in laid.lines.iter().enumerate() {
+                    let letters: Vec<char> = feed::line_text(line).chars().collect();
+                    let mut left = 0;
+                    for (k, letter) in letters.iter().enumerate() {
+                        let (from, to) = (src_from(&laid, (n, k), Some((n, k + 1)), source), src_at(&laid, n, k + 1, source));
+                        let copied = &source[from..to.max(from)];
+                        // A tab stands for four blanks, taken with the first.
+                        left = if copied == "\t" { 3 } else { usize::saturating_sub(left, 1) };
+                        assert!(copied == letter.to_string() || *letter == ' ' && (copied == "\t" || copied.is_empty() && left < 3), "{letter:?} of {letters:?} at {n} {k} is {copied:?}, {width} wide");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

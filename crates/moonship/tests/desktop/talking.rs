@@ -412,6 +412,39 @@ fn a_double_click_selects_a_word_of_an_answer_and_a_triple_click_its_line() {
     assert_eq!(app.ask("copy").trim(), "ok Idle");
 }
 
+/// Every word of an answer is copied as it is written, on every line the
+/// column breaks and whatever letters stand before it: the window cut a
+/// letter of two bytes in half there and was gone.
+#[test]
+fn a_word_of_an_answer_is_copied_whole_whatever_letters_stand_before_it() {
+    const TEXT: &str = "Boştaki kareler artık hiçbir şeye mal olmuyor — her bölme kendi değişikliğini tutuyor ve değişmeyen bölme önceki çizimini geri veriyor. **Değişmeyen** bölme `önceki` çizimini geri veriyor, ötekiler olduğu gibi kalıyor.";
+    const CODE: &str = "```go\\nfunc main() {\\n\\tfmt.Println(ığüşöç, değişmeyen)\\n\\tşu := ığüşöç\\n}\\n```";
+    let host = Client::new();
+    play(&host, &DONE.replace("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.", &format!("{TEXT}\\n\\n{CODE}")));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-text i5 ");
+    let shown = format!("{TEXT} func main fmt.Println ığüşöç değişmeyen şu See the notes");
+    let words: Vec<&str> = shown.split(|c: char| !c.is_alphanumeric() && c != '.').map(|word| word.trim_matches('.')).collect();
+    let mut taken = std::collections::BTreeSet::new();
+    for down in (12..h).step_by(22) {
+        for along in (8..w).step_by(60) {
+            let (x, y) = (x + along, y + down);
+            app.at_once(&[1, 2].map(|n| [format!("mouse down 0 {x} {y} {n}"), format!("mouse up 0 {x} {y} {n}")]).concat());
+            let copied = app.ask("copy").trim().trim_start_matches("ok").trim().to_owned();
+            if copied.contains(char::is_alphanumeric) {
+                taken.insert(copied);
+            }
+        }
+    }
+    let others: Vec<&String> = taken.iter().filter(|word| !words.contains(&word.as_str())).collect();
+    assert!(others.is_empty(), "{others:?} of {words:?}");
+    for word in ["değişikliğini", "Değişmeyen", "önceki", "ığüşöç", "şu"] {
+        assert!(taken.contains(word), "{word} of {taken:?}");
+    }
+}
+
 /// A pointer held from the middle of a chat is followed where it leaves it,
 /// over the Sidebar, the panel and the message's field, and what is pressed
 /// after it was let go there is pressed.
