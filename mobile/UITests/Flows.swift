@@ -6009,18 +6009,7 @@ final class Flows: XCTestCase {
 
     /// Types a command into the Terminal in front, and waits until it ran.
     private func run(_ command: String) {
-        if !app.keyboards.firstMatch.exists {
-            // In a Duo cover's side controls, else in the key bar's menu.
-            let more = app.buttons["key-bar-more"].firstMatch
-            XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
-            let key = app.buttons["bar-keyboard"].firstMatch
-            if key.exists, key.isHittable {
-                key.tap()
-            } else {
-                more.tap()
-                menuButton("Show Keyboard").tap()
-            }
-        }
+        if !app.keyboards.firstMatch.exists { button("keyboard").tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
         let done = "done-" + String(UUID().uuidString.prefix(6))
         app.typeText("clear; \(command); echo \"\(done.prefix(5))\"\"\(done.dropFirst(5))\"\n")

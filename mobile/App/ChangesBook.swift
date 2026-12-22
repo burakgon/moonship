@@ -225,6 +225,8 @@ final class ChangesBook {
     var message = CommitWords(text: "", proposed: "")
     var amended = CommitWords(text: "", proposed: "")
     private(set) var amending: AmendDraft?
+    /// The commit that is amended: the last one as the field was opened.
+    @ObservationIgnored private var amendOf: String?
     /// The commit runs the repository's hooks, or is signed there.
     private(set) var hooks = false
     private(set) var signed = false
@@ -473,6 +475,8 @@ final class ChangesBook {
     func writeAmend() {
         run(.preparing) { [self] item, host in
             await staging?.value
+            await look(item, on: host)
+            amendOf = ship?.head
             guard let last = await lastCommit(item, on: host) else { return }
             // Words left for another commit are not this one's.
             if !amended.written || amended.proposed != last.draft.message {
@@ -481,6 +485,22 @@ final class ChangesBook {
             amending = last.draft
             begin(.amend)
         }
+    }
+
+    /// The workspace as it is now, once the computer has told it.
+    private func look(_ item: ProjectWorkspace, on host: Computer) async {
+        host.projects.ship(item, on: host)
+        await host.projects.looked(key)
+    }
+
+    /// Puts an amend away once another commit is the last: neither the
+    /// words in its field nor what is staged are that one's.
+    private func endsAmend() -> Bool {
+        guard writing == .amend, let ship, ship.head != amendOf else { return false }
+        writing = nil
+        amending = nil
+        if result == nil { result = String(localized: "The last commit is another one now: the amend was closed.") }
+        return true
     }
 
     /// The last commit as the computer tells it now, with the key that
@@ -567,6 +587,8 @@ final class ChangesBook {
         run(.amending) { [self] item, host in
             await staging?.value
             guard let last = await lastCommit(item, on: host) else { return }
+            await look(item, on: host)
+            guard !endsAmend() else { return }
             guard last.draft == draft, !stages || Self.shows(choice, last.staged) else {
                 amending = last.draft
                 result = String(localized: "The last commit or the staged files changed. Look at them, then amend.")
@@ -587,7 +609,9 @@ final class ChangesBook {
             case .success(let answer) = await host.projectAnswer(["refused", item.id.word]),
             let output = answer["output"]?.string?.nilIfEmpty
         else {
-            issue = words
+            // What there is to look at says first what it is about.
+            let bare = step == .pushing && words.hasPrefix("Check ")
+            issue = bare ? String(localized: "The push did not go.") + " " + words : words
             return
         }
         switch step {
@@ -931,8 +955,9 @@ final class ChangesBook {
         reading?.cancel()
         reading = Task {
             await read()
+            guard !Task.isCancelled, step == nil, !endsAmend() else { return }
             // Committed by someone else: what was written waits for the next.
-            if !Task.isCancelled, step == nil, writing == .commit, ship?.paused == nil, files.isEmpty { writing = nil }
+            if writing == .commit, ship?.paused == nil, files.isEmpty { writing = nil }
         }
     }
 

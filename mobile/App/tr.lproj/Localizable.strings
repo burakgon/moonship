@@ -1356,7 +1356,6 @@
 "No issue fits these filters." = "Bu süzgeçlere uyan issue yok.";
 "1 comment" = "1 yorum";
 "%lld comments" = "%lld yorum";
-"in %@" = "%@ içinde";
 "New Issue" = "Yeni Issue";
 "Reading…" = "Okunuyor…";
 "Closed as not planned" = "Planlanmadığı için kapatıldı";
@@ -1901,6 +1900,9 @@
 "1 more file on GitHub" = "GitHub’da 1 dosya daha";
 "%lld more files on GitHub" = "GitHub’da %lld dosya daha";
 "Older commits on GitHub" = "Eski commit’ler GitHub’da";
+"The last commit is another one now: the amend was closed." = "Son commit artık başka bir commit: düzeltme kapatıldı.";
+"The push did not go." = "Gönderilemedi.";
+"in %@" = "%@ içinde";
 "That line is no longer in the diff. Press the line you mean now." = "O satır artık farkta yok. Şimdi hangi satırsa ona basın.";
 
 /* the Inbox, Tasks and Issues as places of their own, with their pages and forms */

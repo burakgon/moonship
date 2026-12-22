@@ -798,6 +798,63 @@ struct DiffLandingTests {
         #expect(there.asked("amend").last == ["amend", id, key(), "Draw even less"] && book.result == "Amended.")
     }
 
+    @Test func anAmendClosesWhereAnotherCommitCame() async throws {
+        var head = "a"
+        let there = try await ScriptedComputer([
+            "ship": { _ in
+                status([("a.rs", true)])
+                    .replacingOccurrences(of: String(repeating: "a", count: 40), with: String(repeating: head, count: 40))
+            },
+            "amend": { _ in
+                #"{"version":1,"key":"\#(ScriptedComputer.key)","message":"Draw","on":"","paths":["a.rs"]}"#
+            },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.changes(of: there.terminal, on: there.host)
+        book.refresh()
+        await book.settled()
+        let closed = String(localized: "The last commit is another one now: the amend was closed.")
+        // Seen as the page is read again.
+        book.writeAmend()
+        try await there.until { book.field == .amend && book.step == nil }
+        book.refresh()
+        await book.settled()
+        #expect(book.field == .amend && book.result == nil)
+        head = "b"
+        book.refresh()
+        await book.settled()
+        #expect(book.field == nil && book.result == closed)
+        // Not seen before the press, and with the same words as the one before.
+        book.writeAmend()
+        try await there.until { book.field == .amend && book.step == nil }
+        book.amended.text = "Draw less"
+        head = "c"
+        book.amend()
+        try await there.until { book.step == nil }
+        #expect(there.asked("amend").allSatisfy { $0.count == 2 })
+        #expect(book.field == nil && book.result == closed && book.issue == nil)
+    }
+
+    @Test func whatStoppedAPushSaysWhatItIsAbout() async throws {
+        let reason = "Check push access, hooks and passwordless Git sign-in in a Terminal on this computer."
+        let there = try await ScriptedComputer([
+            "ship": { _ in status([]) },
+            "push": { words in
+                words.count > 2
+                    ? reason
+                    : #"{"version":1,"key":"\#(ScriptedComputer.key)","branch":"topic","head":"1","remote":"origin","target":"topic","destination":"origin/topic","setUpstream":false,"hooks":false,"signed":false}"#
+            },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.changes(of: there.terminal, on: there.host)
+        book.refresh()
+        await book.settled()
+        book.push()
+        try await there.until { book.step == nil }
+        #expect(there.asked("push").count == 2)
+        #expect(book.issue == String(localized: "The push did not go.") + " " + reason)
+    }
+
     @Test func filesInConflictAreSettledInTheOrderTheyArePressed() async throws {
         var settled = [String]()
         let there = try await ScriptedComputer([

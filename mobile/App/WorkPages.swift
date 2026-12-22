@@ -173,6 +173,9 @@ struct WorkPageView: View {
             }
         }
         .environment(\.onSystemGround, true)
+        // A small screen gives a page the title's room as it is scrolled. On a
+        // large one the title stays, also when the device opens meanwhile.
+        .toolbarMinimizationBehavior(fleet.expanded ? .never : .automatic, for: .navigationBar)
         .hidesPlaces()
     }
 }

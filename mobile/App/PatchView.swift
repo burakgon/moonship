@@ -345,8 +345,7 @@ struct PatchView: View {
                 .pageFoot { foot(book, reader) }
                 .toolbar {
                     DiffJumps(diff: diff, place: place, reader: reader)
-                    // A picture or a file of another kind has nothing in it.
-                    if diff.map({ !$0.isEmpty || opens($0, book) }) ?? true { menu(book) }
+                    if hasMenu(book) { menu(book) }
                 }
                 .onChange(of: typing) { if typing { reveal(book, reader) } }
                 .task(id: query) { await search(reader) }
@@ -541,6 +540,12 @@ struct PatchView: View {
     }
 
     // MARK: The menu
+
+    /// It would be empty over a picture, or where there is no diff to show.
+    private func hasMenu(_ book: ChangesBook) -> Bool {
+        if let diff { return !diff.isEmpty || opens(diff, book) }
+        return !gone && !large && failure == nil
+    }
 
     private func menu(_ book: ChangesBook) -> some ToolbarContent {
         PageMenu {
