@@ -63,8 +63,8 @@ internal class Tab(
     val id get() = facts.id
     val maker get() = AgentProgram.told(facts.app, facts.program)
 
-    /** Its agent has told how it goes, or holds a conversation. */
-    private val reports get() = facts.status.isNotEmpty() || facts.conversation
+    /** Its agent has told how it goes or asked something, or holds a conversation. */
+    private val reports get() = facts.status.isNotEmpty() || facts.openAsyncQuestions > 0 || facts.conversation
 
     /** Followed in the list: an agent from the moment it is opened until its tab is closed, any other program while it
      * wants the person. */

@@ -46,7 +46,7 @@
     <string name="home_remove">Listeden Kaldır…</string>
     <string name="home_again">Tekrar Dene…</string>
     <string name="home_resume_chat">Sohbet Olarak Sürdür</string>
-    <string name="home_resume_terminal">Terminalde Sürdür</string>
+    <string name="home_resume_terminal">Terminal’de Sürdür</string>
     <string name="home_merged">Pull request birleştirilince bitti</string>
     <string name="home_untouched">Dokunulmadan kalınca bitti</string>
     <!-- What was done -->
@@ -77,6 +77,6 @@
         <item quantity="other">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
     </plurals>
     <string name="home_kept">Bilgisayarda kaldı: %1$s</string>
-    <string name="home_questions">Size sorular var</string>
+    <string name="home_questions">Size soruları var</string>
     <string name="home_trust">Bu klasöre güvenip güvenmediğinizi soruyor</string>
 </resources>

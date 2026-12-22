@@ -114,6 +114,9 @@ class HomeListTest {
         // It asked and went on.
         assertEquals(Said(word = R.string.space_question) to Signal.Waiting, tab("working", questions = 1).let { it.says to it.signal })
         assertEquals(Said(word = R.string.home_questions), tab("working", questions = 3).says)
+        // It asked before it told how it goes.
+        assertEquals(Said(word = R.string.home_questions) to Signal.Waiting, tab("", message = "", questions = 2).let { it.says to it.signal })
+        assertEquals(Said() to Signal.None, tab("", message = "").let { it.says to it.signal })
         // What it cannot go on without comes first.
         assertEquals(Said("Allow edit to render.rs?"), tab("blocked", "permission", "allow edit to render.rs?", questions = 1).says)
         assertEquals(Said(word = R.string.list_sign_in), tab("blocked", "auth", "", questions = 1).says)
