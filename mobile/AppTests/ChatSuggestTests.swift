@@ -34,6 +34,14 @@ import Testing
         #expect(files.named("", most: 2) == ["ring.ml", "a/string.c"] && files.named("box").isEmpty)
     }
 
+    /// A Mac may keep the syllables of a name in several pieces.
+    @Test func aFileIsFoundHoweverItsNameIsKept() async {
+        let path = "docs/한글.md".decomposedStringWithCanonicalMapping
+        let files = await ChatFiles.of(["한.md", path])
+        #expect(files.named("한글") == [path] && files.named("글".decomposedStringWithCanonicalMapping) == [path])
+        #expect(files.named("한").count == 2 && files.named("docs/한글.md") == [path] && files.named("하").isEmpty)
+    }
+
     /// "+" begins one there too.
     @Test func aFileIsOfferedOnALineOfItsOwn() async throws {
         let talk = try await chat(["docs/ring.md", "ring.ml"])
