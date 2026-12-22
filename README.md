@@ -167,7 +167,7 @@ moonship browser open http://localhost:3000
 
 ## A browser beside the terminal
 
-Chromium is part of Moonship. ⌘-click a link, or open a development server of any connected computer. Point at an element or mark up a screenshot, and your agent gets it. On a Mac, browser profiles keep sign-ins apart, a private page keeps nothing, and Import Cookies… brings your sign-ins from Chrome, Safari, Firefox and others, for the sites you tick. [More about the browser](docs/browser.md).
+Chromium is part of Moonship. ⌘-click a link, or open a development server from Search. Point at an element or mark up a screenshot, and your agent gets it. On a Mac, browser profiles keep sign-ins apart, a private page keeps nothing, and Import Cookies… brings your sign-ins from Chrome, Safari, Firefox and others, for the sites you tick. [More about the browser](docs/browser.md).
 
 ## Fast and small
 
