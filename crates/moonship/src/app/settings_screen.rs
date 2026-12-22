@@ -491,6 +491,7 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Profiles, "Colour", "each profile, under Where It Is Named", "colour color mark tab picker"),
     (Row::Profiles, "In pickers", "each profile, under Where It Is Named", "picker hide hidden offer show"),
     (Row::Profiles, "When Its Plan Is Used Up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
+    (Row::Profiles, "Limits show", "each profile, under Limits: Left or Used, for every profile, in the bar and its card too", "usage-shows usage limits plan left used percent bar"),
     (Row::Profiles, "New profile", "in the head of the page", "add new profile account second"),
     (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
@@ -1722,6 +1723,11 @@ impl SettingsScreen {
         }
         self.refused = Some((Row::named(name), capitalized(&why)));
         self.saved = None;
+    }
+
+    /// Why the last setting could not be written.
+    pub fn refusal(&self) -> Option<&str> {
+        self.refused.as_ref().map(|(_, why)| why.as_str())
     }
 
     /// What a menu of the card offers: each choice, whether it holds, and

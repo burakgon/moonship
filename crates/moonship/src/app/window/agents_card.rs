@@ -74,10 +74,21 @@ impl Viewer {
         others.sort_by_key(|section| section.computer != "local");
         sections.extend(others);
         let mut page = Agents::new(sections, show);
+        page.used = self.settings.usage_used;
         page.ask(&view.waker(), false);
         self.agents_card = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
+    }
+
+    /// Left or Used, pressed on the page: kept, and the bar and its card say
+    /// the same; said on the page where it could not be.
+    fn show_limits(&mut self, view: View, used: bool) {
+        let written = self.write_setting(view, "usage-shows", if used { "used" } else { "left" });
+        if let Some(page) = &mut self.agents_card {
+            page.used = self.settings.usage_used;
+            page.shows_refused = written.err().and_then(|()| self.screen.as_ref()?.refusal().map(str::to_owned));
+        }
     }
 
     pub(super) fn close_agents_card(&mut self, view: View) {
@@ -175,6 +186,7 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.close_agents_card(view),
             Outcome::Refresh => card.ask(&view.waker(), true),
+            Outcome::Shows(used) => self.show_limits(view, used),
             Outcome::More(under) => {
                 let mut menu = Menu::new();
                 // What the head had no room for, first.

@@ -43,6 +43,9 @@ const LIMIT: f64 = 30.;
 const CONTROL: f64 = 28.;
 const FIELD: f64 = 260.;
 
+/// What a limit can be said by: what is left of it, or what is used.
+const SHOWS: [&str; 2] = ["Left", "Used"];
+
 /// What can be pressed, or hold the keys, on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -95,6 +98,9 @@ pub enum Spot {
     /// the switch that shows it in pickers.
     Colour(Option<usize>),
     Pickers,
+    /// What is said of a limit everywhere: what is left of it, or what is
+    /// used.
+    Shows(bool),
     /// Since 0.29, with no agent on the computer: Welcome's install rows,
     /// an agent's Install in a Terminal and the Copy after its line.
     Install(Agent),
@@ -144,6 +150,8 @@ impl Spot {
             Spot::ChooseFolder => "choose-folder",
             Spot::Colour(_) => "colour",
             Spot::Pickers => "pickers",
+            Spot::Shows(false) => "shows-left",
+            Spot::Shows(true) => "shows-used",
         }
     }
 
@@ -171,6 +179,8 @@ pub enum Outcome {
     Fallback(Rect),
     /// Install in a Terminal, of an agent this computer has not.
     Install(Agent),
+    /// Limits are to be said by what is used of them, or by what is left.
+    Shows(bool),
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -248,6 +258,10 @@ enum Part {
     Swatch(Option<usize>, bool),
     /// A switch, on or off.
     Switch(Spot, bool),
+    /// The ground of Left and Used, and each of the two: what is used, and
+    /// whether it is the one said now.
+    ShowsGround,
+    Shows(bool, bool),
     /// The window's one empty state's icon and sentence, laid from the top
     /// of its rect.
     Empty(String),
@@ -270,6 +284,7 @@ impl Part {
             Part::Choice(who, ..) => Some(Spot::FormSignIn(who.clone())),
             Part::Swatch(hue, _) => Some(Spot::Colour(*hue)),
             Part::Switch(spot, _) => Some(spot.clone()),
+            Part::Shows(used, _) => Some(Spot::Shows(*used)),
             Part::CopyLine(agent) => Some(Spot::CopyLine(*agent)),
             _ => None,
         }
@@ -635,11 +650,13 @@ impl Agents {
     }
 
     /// What stands at a row's end: what is left of the window its computer
-    /// shows, in its tone; the track alone while it is asked.
-    fn row_left(&self, section: &Section, id: &str) -> Option<(f32, Tone)> {
+    /// shows, in its tone, and the words of it, by what is used where the
+    /// person chose that; the track alone while it is asked.
+    fn row_left(&self, section: &Section, id: &str) -> Option<(f32, Tone, String)> {
         let told = section.connection.reading(id)?;
         let window = new_tab::shown_window(&told)?;
-        Some(new_tab::left_of(window))
+        let (left, tone) = new_tab::left_of(window);
+        Some((left, tone, limits::said(window, self.used).0))
     }
 
     /// Whether a row's agent can be brought up to date.
@@ -1400,6 +1417,21 @@ impl Agents {
                 y += px(LIMIT);
             }
         }
+        // How limits are said, here and wherever else they are.
+        let row = set(&mut parts, &mut y, "Limits show");
+        let (whole, each) = the::segments(&SHOWS, 0, row.y + row.height / 2, scale);
+        parts.push((Part::ShowsGround, Rect { x: row.x, ..whole }));
+        for (used, at) in [false, true].into_iter().zip(each) {
+            parts.push((Part::Shows(used, used == self.used), Rect { x: at.x - whole.x + row.x, ..at }));
+        }
+        let (words, ink) = match &self.shows_refused {
+            Some(why) => (why.as_str(), Ink::Blocked),
+            None => ("For every profile, in the bar and its card too.", Ink::Tertiary),
+        };
+        for line in lines_of(words, Style::Note, value_w, 2, scale) {
+            parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y, width: value_w, height: px(16.) }));
+            y += px(16.);
+        }
         // The profile: its name, how it signs in and what it runs.
         caption(&mut parts, &mut y, "Profile".to_owned());
         if !own {
@@ -1817,12 +1849,17 @@ impl Agents {
         // from a name to its value and to the next row's name.
         let mut controls: Vec<Spot> = layout.top.iter().chain(&layout.parts).chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_) | Spot::Lock(_))).collect();
         controls.dedup();
-        // A profile's Duplicate… and Remove… stand in its head but come
-        // last, Remove… the very last: Tab from the list reaches its name
-        // first, and Shift-Tab from the name goes round to Remove….
-        let (mut jobs, mut controls): (Vec<Spot>, Vec<Spot>) = controls.into_iter().partition(|spot| matches!(spot, Spot::Duplicate(_) | Spot::Remove(_)));
-        jobs.sort_by_key(|spot| matches!(spot, Spot::Remove(_)));
-        controls.extend(jobs);
+        // What stands over a profile's name comes after all under it: how
+        // every limit is said, then its head's Duplicate… and Remove…, the
+        // very last. Tab from the list reaches its name first, and Shift-Tab
+        // from the name goes round to Remove….
+        let last = |spot: &Spot| match spot {
+            Spot::Shows(_) => 1,
+            Spot::Duplicate(_) => 2,
+            Spot::Remove(_) => 3,
+            _ => 0,
+        };
+        controls.sort_by_key(last);
         controls
     }
 
@@ -1944,6 +1981,11 @@ impl Agents {
                 if let Some(id) = self.chosen_id().map(str::to_owned) {
                     let shown = self.shown_in_pickers();
                     self.change(self.tab, &id, super::Change::Shown(!shown), waker);
+                }
+            }
+            Spot::Shows(used) => {
+                if used != self.used {
+                    return Outcome::Shows(used);
                 }
             }
             Spot::Select(_) => return Outcome::Efforts(layout.rect(self, &spot).unwrap_or_default()),
@@ -2497,10 +2539,9 @@ impl Agents {
                 if let Some(b) = layout.row_sign_in(self, &profile.id, *r) {
                     draw_button(&mut p, b, "Sign In…", Look::Plain, lit(&Spot::RowSignIn(profile.id.clone())), false, theme);
                     end = b.x - p.px(6.);
-                } else if let Some((left, tone)) = self.row_left(section, &profile.id) {
+                } else if let Some((left, tone, words)) = self.row_left(section, &profile.id) {
                     // As every place says it; a plan used up in the waiting
                     // colour, which is no failure.
-                    let words = if tone == Tone::Error { "used up".to_owned() } else { format!("{left}% left") };
                     let tone = if tone == Tone::Error { Tone::Warning } else { tone };
                     let w = wide(Style::Figure, &words, scale);
                     let ink = if tone == Tone::Plain { c.secondary } else { new_tab::ink(tone, theme) };
@@ -2593,7 +2634,7 @@ impl Agents {
                     if let Some(Told::Left(usage, _)) = &told
                         && let Some(window) = usage.windows.get(*at)
                     {
-                        limits::draw(&mut p, *r, window, limits::PAGE, clock, theme);
+                        limits::draw(&mut p, *r, window, limits::PAGE, clock, self.used, theme);
                     }
                 }
                 Part::Label(words) => p.text(*r, words, Style::Quiet, Align::Start, c.secondary),
@@ -2780,6 +2821,21 @@ impl Agents {
                         }
                     }
                 }
+                Part::ShowsGround => {
+                    the::segment_ground(&mut p, *r, theme);
+                    if focused(&Spot::Shows(false)) || focused(&Spot::Shows(true)) {
+                        the::ring(&mut p, *r, 8., theme);
+                    }
+                }
+                Part::Shows(used, on) => {
+                    let hover = lit(&Spot::Shows(*used));
+                    if *on {
+                        the::segment_chosen(&mut p, *r, theme);
+                    } else if hover || focused(&Spot::Shows(*used)) {
+                        p.fill(*r, the_scale::HIGHLIGHT, theme.over());
+                    }
+                    p.text(*r, SHOWS[usize::from(*used)], Style::Quiet, Align::Center, if *on || hover { c.label } else { c.secondary });
+                }
                 Part::Switch(spot, on) => the::switch(&mut p, *r, *on, Face_::hover(lit(spot)).focused(focused(spot)).off(self.held(spot)), theme),
                 Part::Empty(words) => {
                     let at = the::empty_at(*r, words, None, scale);
@@ -2832,13 +2888,13 @@ impl Agents {
             return out;
         }
         let ends = |profile: &Profile| -> String {
-            if let Some((left, tone)) = self.row_left(section, &profile.id) {
+            if let Some((_, tone, words)) = self.row_left(section, &profile.id) {
                 let tone = match tone {
                     Tone::Warning => "low",
                     Tone::Error => "out",
                     _ => "plain",
                 };
-                return if tone == "out" { "out used up".to_owned() } else { format!("{tone} {left}% left") };
+                return format!("{tone} {words}");
             }
             match section.connection.reading(&profile.id) {
                 Some(Told::Problem(Problem::SignedOut)) => "sign-in".to_owned(),
@@ -2919,7 +2975,7 @@ impl Agents {
                     if let Some(Told::Left(usage, _)) = &told
                         && let Some(window) = usage.windows.get(*at)
                     {
-                        let _ = writeln!(out, "agents-window {name} {r} {}", limits::describe(window, clock));
+                        let _ = writeln!(out, "agents-window {name} {r} {}", limits::describe(window, clock, self.used));
                     }
                 }
                 Part::Words(words, ink, _) => {
@@ -2929,7 +2985,7 @@ impl Agents {
                     };
                     let _ = writeln!(out, "agents-{kind} {name} | {words}");
                 }
-                Part::Label(_) | Part::Rule | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
+                Part::Label(_) | Part::Rule | Part::ShowsGround | Part::Tile(..) | Part::Name(..) | Part::Version(_) | Part::State(..) => {}
                 // A variable of a computer that changes none, by its name; its
                 // value, dotted.
                 Part::Variable(variable) if variable.is_empty() => {}
@@ -2982,6 +3038,10 @@ impl Agents {
                     let spot = Spot::CopyLine(*agent);
                     let copied = if self.was_copied(&spot) { " copied" } else { "" };
                     let _ = writeln!(out, "button agents-copy-line {name} {} {r}{copied}{} | {}", agent.name(), focused(&spot), if copied.is_empty() { "Copy" } else { "Copied" });
+                }
+                Part::Shows(used, on) => {
+                    let spot = Spot::Shows(*used);
+                    let _ = writeln!(out, "button agents-{} {name} {r}{}{} | {}", spot.word(), if *on { " chosen" } else { "" }, focused(&spot), SHOWS[usize::from(*used)]);
                 }
                 Part::Switch(spot, on) => {
                     let held = if self.held(spot) { " held" } else { "" };
@@ -3188,7 +3248,7 @@ mod tests {
                     // profile's head and over the foot.
                     let view = layout.detail_view;
                     let seen = |r: &Rect| r.y >= view.y && r.y + r.height <= view.y + view.height;
-                    let parts: Vec<(&Part, Rect)> = layout.top.iter().chain(layout.parts.iter().filter(|(_, r)| seen(r))).chain(&layout.foot).filter(|(part, r)| r.width > 0 && !matches!(part, Part::Rule)).map(|(part, r)| (part, *r)).collect();
+                    let parts: Vec<(&Part, Rect)> = layout.top.iter().chain(layout.parts.iter().filter(|(_, r)| seen(r))).chain(&layout.foot).filter(|(part, r)| r.width > 0 && !matches!(part, Part::Rule | Part::ShowsGround)).map(|(part, r)| (part, *r)).collect();
                     for (n, (part, r)) in parts.iter().enumerate() {
                         assert!(r.x >= layout.detail.x && r.x + r.width <= layout.detail.x + layout.detail.width, "{said}: {part:?} {r:?}");
                         for (other, o) in &parts[n + 1..] {
@@ -3199,6 +3259,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_limit_is_said_on_the_page_as_it_was_chosen_and_the_page_chooses_it_for_every_profile() {
+        let mut page = lab();
+        let size = (2720, 1700);
+        page.choose(Pick::Profile("claude@work".into()));
+        let described = page.describe(size, 2.);
+        assert!(described.contains(" chosen | Left\n") && !described.contains(" chosen | Used\n"), "{described}");
+        // Tab from the list still reaches the profile's name first; the two
+        // come before the head's own, last.
+        let controls = page.controls(&page.lay_out(size, 2.));
+        assert_eq!(controls[0], Spot::Field(Control::Name));
+        assert_eq!(controls[controls.len() - 3..], [Spot::Shows(false), Spot::Shows(true), Spot::Remove("claude@work".into())]);
+        // Chosen elsewhere, the list and the profile's windows say it so.
+        page.used = true;
+        let described = page.describe(size, 2.);
+        for said in ["agents-account local.claude@work ", "agents-account local.codex "] {
+            let line = described.lines().find(|line| line.starts_with(said)).unwrap_or_default();
+            assert!(line.ends_with(if said.contains("codex") { " | plain 41% used" } else { " | plain 19% used" }), "{line}");
+        }
+        assert!(described.contains(" | Week | 19% used | resets ") && described.contains(" | Opus week | 6% used | resets ") && !described.contains("% left"), "{described}");
+        assert!(described.contains(" chosen | Used\n") && !described.contains(" chosen | Left\n"), "{described}");
+        // One used up is said so either way.
+        page.sections[0].connection.keep("claude", Some(Told::Left(Usage { plan: "Max".into(), windows: vec![Window { kind: Kind::Week, scope: String::new(), used: 100., resets: None, binds: false }], ..Default::default() }, Some(0))), None);
+        let described = page.describe(size, 2.);
+        assert!(described.contains(" | out used up\n"), "{described}");
+        // It is there whatever is known of the profile's own limits, and
+        // says why it could not be kept.
+        for id in ["codex", "pi", "agy"] {
+            page.choose(Pick::Profile(id.into()));
+            assert!(page.describe(size, 2.).contains(&format!("\nbutton agents-shows-left local.{id} ")), "{id}");
+        }
+        assert!(page.describe(size, 2.).contains(" | For every profile, in the bar and its card too.\n"));
+        page.shows_refused = Some("The settings file could not be written.".into());
+        let described = page.describe(size, 2.);
+        assert!(described.contains("agents-refused local.agy | The settings file could not be written.\n") && !described.contains("For every profile"), "{described}");
     }
 
     #[test]

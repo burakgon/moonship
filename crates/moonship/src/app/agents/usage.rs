@@ -628,7 +628,7 @@ impl Popover {
             for line in lines(usage, now) {
                 let row = Rect { x: inner.x, y, width: inner.width, height: p.px(LIMIT) };
                 match line {
-                    Line::Limit(at) => limits::draw_as(&mut p, row, &usage.windows[at], columns, clock, self.used, theme),
+                    Line::Limit(at) => limits::draw(&mut p, row, &usage.windows[at], columns, clock, self.used, theme),
                     _ => {
                         let (name, said, end, tone) = words(usage, &line, now, self.used);
                         let [name_at, left_at, _, end_at] = limits::lay_out(row, columns, scale);
@@ -733,7 +733,7 @@ impl Popover {
             for line in lines(usage, now) {
                 match line {
                     Line::Limit(at) => {
-                        let _ = writeln!(out, "usage-window {computer}.{id} {}", limits::describe_as(&usage.windows[at], clock, self.used));
+                        let _ = writeln!(out, "usage-window {computer}.{id} {}", limits::describe(&usage.windows[at], clock, self.used));
                     }
                     _ => {
                         let (name, said, end, tone) = words(usage, &line, now, self.used);

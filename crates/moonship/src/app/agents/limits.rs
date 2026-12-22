@@ -174,11 +174,6 @@ pub fn lay_out(r: Rect, columns: Columns, scale: f64) -> [Option<Rect>; 4] {
     [Some(name), Some(left), bar, Some(resets)]
 }
 
-/// Draws a window as a row in `r`.
-pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, clock: (u64, i64), theme: &Theme) {
-    draw_as(p, r, window, columns, clock, false, theme);
-}
-
 /// What is left of it, or with `used` what is used, in words, and its
 /// tone: `30% used`; used up is said so either way (0.31).
 pub fn said(window: &Window, used: bool) -> (String, Tone) {
@@ -190,7 +185,7 @@ pub fn said(window: &Window, used: bool) -> (String, Tone) {
 }
 
 /// Draws a window as a row in `r`, saying what is used where `used`.
-pub fn draw_as(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), used: bool, theme: &Theme) {
+pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), used: bool, theme: &Theme) {
     let c = &theme.chrome;
     let [name_at, left_at, bar_at, resets_at] = lay_out(r, columns, p.scale);
     let (words, tone) = said(window, used);
@@ -222,13 +217,9 @@ pub fn draw_as(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns
 }
 
 /// A window as the seam says it: its tone, the pace where it has one, its
-/// name, what is left and when it starts anew.
-pub fn describe(window: &Window, clock: (u64, i64)) -> String {
-    describe_as(window, clock, false)
-}
-
-/// The same, saying what is used where `used`.
-pub fn describe_as(window: &Window, (now, offset): (u64, i64), used: bool) -> String {
+/// name, what is left, or what is used where `used`, and when it starts
+/// anew.
+pub fn describe(window: &Window, (now, offset): (u64, i64), used: bool) -> String {
     let (words, tone) = said(window, used);
     let tone = match tone {
         _ if window.used >= 100.0 => "out",
@@ -294,8 +285,8 @@ mod tests {
         assert_eq!(pace(&window(Kind::Other, "", 10., Some(now + 60)), now), None);
         assert_eq!(pace(&window(Kind::Week, "", 10., None), now), None);
         assert_eq!(pace(&window(Kind::Week, "", 10., Some(now - 60)), now), Some(0.));
-        assert_eq!(describe(&window(Kind::FiveHours, "", 10., Some(now + 9000)), (now, 0)), "plain pace 0.50 | 5 hours | 90% left | resets 14:30");
-        assert_eq!(describe(&window(Kind::Other, "Gemini", 90., None), (now, 0)), "low | Gemini limit | 10% left");
+        assert_eq!(describe(&window(Kind::FiveHours, "", 10., Some(now + 9000)), (now, 0), false), "plain pace 0.50 | 5 hours | 90% left | resets 14:30");
+        assert_eq!(describe(&window(Kind::Other, "Gemini", 90., None), (now, 0), false), "low | Gemini limit | 10% left");
     }
 
     #[test]

@@ -102,6 +102,33 @@ fn the_card_shows_another_computers_accounts_as_its_core_reads_them() {
     until(|| std::fs::read_to_string(pair.here.0.join("config/settings")).unwrap_or_default().contains("usage-shows = used"));
 }
 
+/// Left or Used is one choice of the person's: made on the card, the
+/// Agents page says its limits so too, and made in the page's row, the bar
+/// and the card do.
+#[test]
+fn what_a_limit_is_said_by_is_chosen_on_the_card_or_the_agents_page_and_holds_everywhere() {
+    let pair = Pair::new();
+    lab_in(&pair.here, PROFILES);
+    std::fs::write(pair.here.0.join("config/settings"), QUIET).unwrap();
+    let mut app = window(&pair.here, (1280, 900));
+    open_card(&mut app);
+    holds(&mut app, "usage-window local.claude@third ", "% left");
+    app.click("button usage-shows-used");
+    holds(&mut app, "usage-window local.claude@third ", "% used");
+    app.click("button usage-agents");
+    holds(&mut app, "agents-window local.claude ", "% used");
+    holds(&mut app, "agents-account local.claude@third ", "% used");
+    holds(&mut app, "button agents-shows-used local.claude ", " chosen | Used");
+    app.click("button agents-shows-left local.claude");
+    holds(&mut app, "button agents-shows-left local.claude ", " chosen | Left");
+    holds(&mut app, "agents-window local.claude ", "% left");
+    holds(&mut app, "agents-account local.claude@third ", "% left");
+    until(|| std::fs::read_to_string(pair.here.0.join("config/settings")).unwrap_or_default().contains("usage-shows = left"));
+    app.ask("key down 35 0 1b 1b 1b");
+    open_card(&mut app);
+    holds(&mut app, "usage-window local.claude@third ", "% left");
+}
+
 /// Saves a frame and what the seam said of it, as `name`.
 fn picture(app: &mut App, dir: &Path, name: &str) {
     std::thread::sleep(std::time::Duration::from_millis(400));

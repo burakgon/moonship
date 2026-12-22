@@ -713,6 +713,11 @@ pub struct Agents {
     /// Where Settings shows it, in its place for rows (0.30): no sheet,
     /// title or Esc of its own there.
     pub inside: Option<crate::app::settings_screen::Place>,
+    /// Whether limits are said by what is used of them, not by what is
+    /// left, as the settings have it; and why the settings could not be
+    /// changed to it.
+    pub used: bool,
+    pub shows_refused: Option<String>,
     pub sections: Vec<Section>,
     /// The computer whose tab is chosen.
     pub tab: usize,
@@ -798,6 +803,8 @@ impl Agents {
     pub fn new(sections: Vec<Section>, show: Show) -> Self {
         let mut page = Agents {
             inside: None,
+            used: false,
+            shows_refused: None,
             sections,
             tab: 0,
             chosen: None,
