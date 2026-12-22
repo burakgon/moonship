@@ -82,7 +82,7 @@ struct PullRequestPage: View {
                     Text(verbatim: PullWords.state(page.state))
                 }
                 .foregroundStyle(PullLook.ink(page.state)).fixedSize()
-                Text(verbatim: "#\(page.number) · \(page.branch) → \(page.base)").foregroundStyle(.secondary)
+                Text(verbatim: "#\(page.number) · \(page.branch) → \(page.base)").foregroundStyle(Ink.secondary)
             }
             .font(.subheadline)
         }
@@ -101,7 +101,7 @@ struct PullRequestPage: View {
             layout {
                 VStack(alignment: .leading, spacing: 4) {
                     if !news.untold.isEmpty {
-                        Text(verbatim: ChatWords.sentences(news.untold)).foregroundStyle(.secondary)
+                        Text(verbatim: ChatWords.sentences(news.untold)).foregroundStyle(Ink.secondary)
                     }
                     if news.outside > 0 {
                         Text(
@@ -225,7 +225,7 @@ struct PullRequestPage: View {
                     withAnimation(.snappy) { resolved.toggle() }
                 } label: {
                     HStack(spacing: 12) {
-                        Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(.secondary)
+                        Text(done.count == 1 ? "1 resolved" : "\(done.count) resolved").foregroundStyle(Ink.secondary)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(resolved ? 180 : 0)).accessibilityHidden(true)
@@ -247,8 +247,8 @@ struct PullRequestPage: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     CommentHead(comment: first, page: page) {
-                        Text(verbatim: PullLook.place(thread)).font(.footnote.monospaced()).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: PullLook.place(thread)).font(.footnote.monospaced())
+                            .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Text(verbatim: PullLook.preview(first?.body ?? "")).lineLimit(2)
                 }
@@ -482,7 +482,7 @@ struct PullWaiting: View {
                 Group {
                     if slow { Text("Still reading from GitHub…") } else { Text("Asking \(host.profile.name)…") }
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(Ink.secondary)
             }
             .task {
                 try? await Task.sleep(for: .seconds(4))
@@ -567,11 +567,11 @@ struct CheckRow: View {
                 Text(verbatim: check.name).font(.subheadline.monospaced()).lineLimit(size.isAccessibilitySize ? 3 : 1)
                     .truncationMode(.middle)
                 if check.required {
-                    Text("required").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text("required").font(.caption).foregroundStyle(Ink.secondary).fixedSize()
                 }
                 if !size.isAccessibilitySize { Spacer(minLength: 4) }
                 Text(verbatim: PullLook.detail(check)).font(.subheadline)
-                    .foregroundStyle(check.failed ? AnyShapeStyle(Ink.failed) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(check.failed ? Ink.failedText : Ink.secondary)
                     .lineLimit(1).fixedSize()
             }
             if size.isAccessibilitySize { Spacer(minLength: 4) }
@@ -686,10 +686,10 @@ enum PullLook {
 
     static func ink(_ state: String) -> Color {
         switch state {
-        case "merged": .purple
-        case "closed": Ink.failed
+        case "merged": Ink.merged
+        case "closed": Ink.failedText
         case "draft": Ink.secondary
-        default: Ink.done
+        default: Ink.added
         }
     }
 
@@ -737,7 +737,7 @@ enum PullLook {
 
     static func kind(_ kind: String) -> (words: LocalizedStringKey, ink: Color)? {
         switch kind {
-        case "approved": ("approved it", Ink.done)
+        case "approved": ("approved it", Ink.added)
         case "changes": ("asks for changes", Ink.waitingText)
         case "dismissed": ("was dismissed", Ink.tertiary)
         default: nil

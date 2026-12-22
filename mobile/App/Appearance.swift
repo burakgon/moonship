@@ -19,8 +19,8 @@ enum StatusInk: CaseIterable {
     }
 }
 
-/// The colours of the screens around the terminal, from the mock-up
-/// (`yeni/mock/base.css`): OLED and dark share the dark values.
+/// The colours of the screens around the Terminal. The two dark looks share
+/// the dark ones.
 enum Ink {
     static let secondary = Color.adaptive(
         page: (0x646876, 0x8e8e93), column: (0x646876, 0xaeaeb4), chosen: (0x545864, 0xd2d2d7))
@@ -38,14 +38,17 @@ enum Ink {
     static let buttonLabel = Color.adaptive(light: 0xffffff, dark: 0x000000)
     static let working = Color.adaptive(light: 0x2f62f0, dark: 0x4f7dff)
     static let waiting = Color.adaptive(light: 0xe07b00, dark: 0xff9f0a)
+    // Those with `Text` write words: legible on a card and in a field too.
     static let waitingText = Color.adaptive(
-        page: (0xb56000, 0xff9f0a), column: (0xb56000, 0xff9f0a), chosen: (0x964f00, 0xffbd59))
+        page: (0xa15500, 0xff9f0a), column: (0xa15500, 0xff9f0a), chosen: (0x964f00, 0xffbd59))
     static let done = Color.adaptive(light: 0x1f9d44, dark: 0x30d158)
     static let failed = Color.adaptive(light: 0xe0342b, dark: 0xff453a)
     static let failedText = Color.adaptive(
-        page: (0xd92f26, 0xff453a), column: (0xd92f26, 0xff7d75), chosen: (0xb3241c, 0xffaaa4))
-    static let added = Color.adaptive(light: 0x1a873a, dark: 0x30d158)
-    static let removed = failed
+        page: (0xc82b23, 0xff453a), column: (0xc82b23, 0xff7d75), chosen: (0xb3241c, 0xffaaa4))
+    static let added = Color.adaptive(light: 0x177934, dark: 0x30d158)
+    static let removed = failedText
+    /// GitHub's own colour of what was taken in, or is done.
+    static let merged = Color.adaptive(light: 0x8250df, dark: 0xa371f7)
 }
 
 // SwiftUI can resolve a cached color on a render worker, including

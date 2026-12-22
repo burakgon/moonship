@@ -248,7 +248,7 @@ struct DiffLines<Items: View, Under: View>: View {
         if !words.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(words, id: \.self) { words in
-                    Text(verbatim: words).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: words).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .font(.subheadline)
@@ -258,7 +258,7 @@ struct DiffLines<Items: View, Under: View>: View {
 
     @ViewBuilder private func row(_ line: ReviewPatch.Line, _ id: Int) -> some View {
         if line.number == nil {
-            Text(verbatim: line.text).font(.caption.monospaced()).foregroundStyle(.secondary)
+            Text(verbatim: line.text).font(.caption.monospaced()).foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .padding(.horizontal, Measure.margin).padding(.vertical, line.kind == .range ? 8 : 3)
                 .id(id).accessibilityIdentifier("diff-row-\(id)")
@@ -439,9 +439,9 @@ struct PatchView: View {
         } label: {
             NoteCard {
                 if !note.placed {
-                    Text("Its lines are no longer in this diff.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Its lines are no longer in this diff.").font(.footnote).foregroundStyle(Ink.secondary)
                     Text(verbatim: note.snippet.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(3)
+                        .font(.caption.monospaced()).foregroundStyle(Ink.secondary).lineLimit(3)
                 }
                 Text(verbatim: note.text).font(.subheadline)
             }

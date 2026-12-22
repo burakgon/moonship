@@ -195,10 +195,10 @@ private struct TasksList: View {
                 ForEach(book.tasks) { row($0, on: host, book) }
             }
         case .away: if lone == nil { AwayLine(host: host).planeRow() }
-        case .empty: if !bare { sentence(Text("No tasks"), .secondary) }
-        case .asking: if !bare { sentence(Text("Reading…"), .secondary) }
+        case .empty: if !bare { sentence(Text("No tasks"), Ink.secondary) }
+        case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:
-            if lone == nil || !bare { sentence(Text("Update Moonship there to schedule tasks on it."), .secondary) }
+            if lone == nil || !bare { sentence(Text("Update Moonship there to schedule tasks on it."), Ink.secondary) }
         case .failed(let why):
             if why.unanswered {
                 silent(host)
@@ -337,7 +337,7 @@ private struct TaskLine: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: task.name).font(.body.weight(.medium)).foregroundStyle(on ? .primary : .secondary)
+            Text(verbatim: task.name).font(.body.weight(.medium)).foregroundStyle(on ? Color.primary : Ink.secondary)
             // Where both have no room on a line, whose it is stands under
             // when, not broken off behind it.
             ViewThatFits(in: .horizontal) {
@@ -348,7 +348,7 @@ private struct TaskLine: View {
                 }
             }
             .font(.subheadline)
-            .foregroundStyle(task.asks ? AnyShapeStyle(Ink.waitingText) : AnyShapeStyle(.secondary))
+            .foregroundStyle(task.asks ? Ink.waitingText : Ink.secondary)
             if !added.isEmpty { Text(verbatim: added).font(.subheadline).foregroundStyle(Ink.waitingText) }
         }
         .lineLimit(type.isAccessibilitySize ? 3 : 2)
@@ -526,7 +526,7 @@ struct TaskPage: View {
     private func history(_ task: ScheduledTask, _ book: TaskBook) -> some View {
         let runs = book.runs[task.id] ?? task.last.map { [$0] } ?? []
         return Section {
-            if runs.isEmpty { Text("No runs yet.").foregroundStyle(.secondary) }
+            if runs.isEmpty { Text("No runs yet.").foregroundStyle(Ink.secondary) }
             ForEach(everyRun ? runs : Array(runs.prefix(Self.runsShown))) { run in
                 let way = way(run)
                 Button {
@@ -565,7 +565,7 @@ struct TaskPage: View {
                     } icon: {
                         Image(systemName: "paperclip")
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Ink.secondary)
                 }
             } header: {
                 CardTitle("Says")
@@ -619,8 +619,8 @@ struct TaskPage: View {
             if !task.check.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Check First")
-                    Text(verbatim: task.check).font(.footnote.monospaced()).foregroundStyle(.secondary).textSelection(
-                        .enabled)
+                    Text(verbatim: task.check).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
+                        .textSelection(.enabled)
                 }
             }
             fact("Catch Up After Sleep", task.catchUp ? String(localized: "On") : String(localized: "Off"))
@@ -769,17 +769,17 @@ private struct RunLine: View {
                     HStack(spacing: 10) {
                         Text(verbatim: when)
                         Spacer(minLength: 0)
-                        Text(verbatim: took).foregroundStyle(.secondary).monospacedDigit()
+                        Text(verbatim: took).foregroundStyle(Ink.secondary).monospacedDigit()
                     }
                     .lineLimit(1)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: when)
-                        Text(verbatim: took).foregroundStyle(.secondary).monospacedDigit()
+                        Text(verbatim: took).foregroundStyle(Ink.secondary).monospacedDigit()
                     }
                 }
                 if !under.isEmpty {
                     Text(verbatim: under).font(.footnote).lineLimit(3)
-                        .foregroundStyle(run.byPlan ? AnyShapeStyle(Ink.waitingText) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(run.byPlan ? Ink.waitingText : Ink.secondary)
                 }
             }
             if opens {

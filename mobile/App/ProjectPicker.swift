@@ -106,7 +106,8 @@ private struct ProjectColumn: View {
                     List {
                         DraftRows(drafts: drafts) { present($0, line: nil) }
                         Section {
-                            Text(verbatim: ProjectCopy.message(trouble)).font(.subheadline).foregroundStyle(.secondary)
+                            Text(verbatim: ProjectCopy.message(trouble)).font(.subheadline)
+                                .foregroundStyle(Ink.secondary)
                             Button("Try Again") { Task { await read() } }
                         }
                         .listRowBackground(Color.clear)
@@ -331,7 +332,7 @@ private struct ProjectOutline: View {
             if !drafts.isEmpty { DraftRows(drafts: drafts, resume: resume) }
             if paths.isEmpty || (filtering && matches.isEmpty) {
                 Text(paths.isEmpty ? "No project files" : "No matching files")
-                    .foregroundStyle(.secondary).font(.subheadline)
+                    .foregroundStyle(Ink.secondary).font(.subheadline)
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)
             } else if filtering {
                 ForEach(matches, id: \.self) { i in

@@ -28,7 +28,7 @@ struct ComposeRow: View {
                 ComposeField(terminal: terminal)
                     .overlay(alignment: .topLeading) {
                         if terminal.draft.isEmpty {
-                            Text("Command").font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                            Text("Command").font(.callout.monospaced()).foregroundStyle(Ink.secondary).lineLimit(1)
                                 .padding(.horizontal, ComposeField.inset.left)
                                 .padding(.top, ComposeField.inset.top)
                                 .allowsHitTesting(false).accessibilityHidden(true)

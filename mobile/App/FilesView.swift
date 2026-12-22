@@ -306,11 +306,11 @@ struct FolderPage: View {
         if waitsForNames {
             HStack(spacing: 12) {
                 ProgressView().frame(width: 24)
-                Text("Searching the project").foregroundStyle(.secondary)
+                Text("Searching the project").foregroundStyle(Ink.secondary)
             }
             .modifier(FolderRowLook(id: "file-searching"))
         } else if let trouble = files.namesTrouble, files.names == nil, trouble != .offline {
-            Text(verbatim: ProjectCopy.message(trouble)).font(.footnote).foregroundStyle(.secondary)
+            Text(verbatim: ProjectCopy.message(trouble)).font(.footnote).foregroundStyle(Ink.secondary)
                 .modifier(FolderRowLook(id: "file-search-trouble"))
         }
     }
@@ -611,7 +611,7 @@ struct FolderRowLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name).lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                 if !detail.isEmpty {
-                    Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
                         .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                 }
             }
@@ -620,9 +620,10 @@ struct FolderRowLabel: View {
                 ProgressView().controlSize(.small)
             } else {
                 if let letter {
+                    let new = letter == "A" || letter == "?"
                     Text(verbatim: String(letter)).font(.subheadline.monospaced())
-                        .foregroundStyle(letter == "A" || letter == "?" ? Ink.done : letter == "D" ? Ink.failed : Ink.secondary)
-                        .accessibilityLabel(letter == "A" || letter == "?" ? Text("New") : Text("Changed"))
+                        .foregroundStyle(new ? Ink.added : letter == "D" ? Ink.removed : Ink.secondary)
+                        .accessibilityLabel(new ? Text("New") : Text("Changed"))
                 }
                 if opens {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)

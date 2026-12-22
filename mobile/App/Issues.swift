@@ -342,7 +342,7 @@ enum IssueWords {
 
     /// GitHub's own colours of an issue open, done and given up.
     static func ink(_ issue: Issue) -> Color {
-        issue.open ? Ink.done : issue.reason == "not_planned" ? Ink.secondary : Color(rgb: 0xa371f7)
+        issue.open ? Ink.added : issue.reason == "not_planned" ? Ink.secondary : Ink.merged
     }
 
     static func comments(_ count: Int) -> String {

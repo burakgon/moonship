@@ -293,12 +293,13 @@ struct PullMark: View {
     }
 
     static func ink(_ note: PullNote) -> Color {
-        switch note.state {
-        case "merged": .purple
-        case "closed": Ink.tertiary
-        default:
-            note.conflict || note.checks == "failing"
-                ? Ink.failed : note.checks == "running" ? Ink.waitingText : note.checks == "passing" ? Ink.done : Ink.secondary
+        switch (note.state, note.checks) {
+        case ("merged", _): Ink.merged
+        case ("closed", _): Ink.tertiary
+        case _ where note.conflict || note.checks == "failing": Ink.failedText
+        case (_, "running"): Ink.waitingText
+        case (_, "passing"): Ink.added
+        default: Ink.secondary
         }
     }
 

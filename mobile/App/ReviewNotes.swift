@@ -263,7 +263,7 @@ struct ReviewNotes: View {
 
     private func row(_ note: ReviewComment) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: note.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            Text(verbatim: note.title).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(2)
                 .truncationMode(.middle)
             Text(verbatim: note.snippet).font(.caption.monospaced()).lineLimit(6)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)

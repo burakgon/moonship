@@ -311,6 +311,28 @@ struct EngineTests {
         }
     }
 
+    /// What is written in an ink for words is legible on a page and on a card
+    /// in every look, and in the light one in a field too.
+    @Test func wordsAreLegibleOnWhatTheyStandOn() {
+        func rgb(_ color: Color, dark: Bool) -> UInt32 {
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+                .getRed(&red, green: &green, blue: &blue, alpha: nil)
+            return [red, green, blue].reduce(0) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+        }
+        for theme in [Theme.dark, .oled, .light] {
+            for plane in theme.isDark ? [Plane.ground, .raised] : [.ground, .raised, .field] {
+                let ground = rgb(theme.plane(plane), dark: theme.isDark)
+                for ink in [Ink.secondary, Ink.waitingText, Ink.failedText, Ink.added] {
+                    let words = rgb(ink, dark: theme.isDark)
+                    #expect(Theme.contrast(words, ground) >= 4.4, "\(theme.name), \(plane)")
+                }
+            }
+        }
+    }
+
     @Test func preservesFileBytesAndRejectsInvalidText() throws {
         for text in ["", "Güneş ☀️\n東京", "a\r\nb\r\n", "X\rY\r", "a\r\nb\n", "e\u{301}"] {
             for prefix in [Data(), Data([239, 187, 191])] {

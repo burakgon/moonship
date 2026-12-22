@@ -361,7 +361,7 @@ private struct AskedExchange: View {
     private var ink: Color {
         switch turn.state {
         case .needsInput: Ink.waitingText
-        case .failed: Ink.failed
+        case .failed: Ink.failedText
         default: Ink.secondary
         }
     }

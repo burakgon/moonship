@@ -224,7 +224,7 @@ private struct BranchRow: View {
     private var title: Text { Text(verbatim: name).font(.body.weight(.medium)) }
 
     @ViewBuilder private var about: some View {
-        if let beside { Text(verbatim: beside).font(.subheadline).foregroundStyle(.secondary) }
+        if let beside { Text(verbatim: beside).font(.subheadline).foregroundStyle(Ink.secondary) }
     }
 
     /// The branch by its name; without one, the commit that is checked out.
@@ -257,13 +257,13 @@ private struct RequestRow: View {
             words {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(verbatim: "#\(pull.number)").font(.body.weight(.medium))
-                    Text(PullWords.state(pull.state.rawValue)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(PullWords.state(pull.state.rawValue)).font(.subheadline).foregroundStyle(Ink.secondary)
                 }
                 if !size.isAccessibilitySize { Spacer(minLength: 8) }
                 if pull.checks != .none, pull.state != .merged {
                     HStack(spacing: 10) {
                         sign.frame(width: 18)
-                        Text(PullWords.checks(pull.checks.rawValue)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(PullWords.checks(pull.checks.rawValue)).font(.subheadline).foregroundStyle(Ink.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -289,7 +289,7 @@ private struct MissedRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             RowSign(symbol: "arrow.triangle.pull")
-            Text(verbatim: ChatWords.sentences(words)).font(.subheadline).foregroundStyle(.secondary)
+            Text(verbatim: ChatWords.sentences(words)).font(.subheadline).foregroundStyle(Ink.secondary)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("changes-no-github")
@@ -310,7 +310,7 @@ private struct ProgramsRow: View {
                         ? "This repository’s own Git hooks run programs." : "This repository’s own Git settings run programs."
                 )
                 Text("Allow them first in Changes in the Moonship window on the computer.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(Ink.secondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -334,7 +334,7 @@ struct PathName: View {
             Text(verbatim: path.lastPathComponent).font(.body.weight(.medium)).truncationMode(.middle)
                 .layoutPriority(1)
             if !folder.isEmpty {
-                Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary).truncationMode(.head)
+                Text(verbatim: folder).font(.subheadline).foregroundStyle(Ink.secondary).truncationMode(.head)
             }
         }
         .lineLimit(size.isAccessibilitySize ? 2 : 1)
@@ -372,7 +372,7 @@ struct ChangeLetter: View {
         switch code {
         case "A": Ink.added
         case "D", "U": Ink.removed
-        default: Ink.waiting
+        default: Ink.waitingText
         }
     }
 
@@ -630,7 +630,7 @@ struct CommitRow: View {
     @ViewBuilder private var age: some View {
         if time > 0 {
             Text(verbatim: ConversationAge.words(seconds: Int(Date().timeIntervalSince1970) - time))
-                .font(.subheadline).foregroundStyle(.secondary).fixedSize()
+                .font(.subheadline).foregroundStyle(Ink.secondary).fixedSize()
         }
     }
 }

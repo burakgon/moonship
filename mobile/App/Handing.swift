@@ -140,9 +140,7 @@ struct SendToAgent: View {
     let host: Computer
     let terminal: Terminal
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
     @State private var sending = false
-    @State private var problem: LocalizedStringKey?
 
     var body: some View {
         let agents = host.agents(beside: terminal.id)
@@ -154,7 +152,7 @@ struct SendToAgent: View {
             Section {
                 if agents.isEmpty {
                     Text("No agent works in this workspace. Open one with + beside the tabs.")
-                        .foregroundStyle(theme.muted)
+                        .foregroundStyle(Ink.secondary)
                 }
                 ForEach(agents) { agent in
                     let blocked = agent.facts.attentionStatus == "blocked"
@@ -165,7 +163,7 @@ struct SendToAgent: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(verbatim: agent.facts.displayName)
                                 Text(blocked ? "Answer the agent first, then send this again." : "Return stays yours.")
-                                    .font(.caption).foregroundStyle(blocked ? StatusInk.waiting.color : theme.muted)
+                                    .font(.caption).foregroundStyle(blocked ? Ink.waitingText : Ink.secondary)
                             }
                         } icon: {
                             Image(systemName: "sparkle")
@@ -177,7 +175,6 @@ struct SendToAgent: View {
             } header: {
                 CardTitle("Send to")
             }
-            if let problem { Text(problem).foregroundStyle(StatusInk.error.color) }
             Section {
                 Button("Discard", role: .destructive) {
                     terminal.agent.sent()
@@ -193,7 +190,6 @@ struct SendToAgent: View {
         let text = terminal.agent.body
         guard !text.isEmpty else { return }
         sending = true
-        problem = nil
         fleet.panel = nil
         let notes = terminal.agent
         Task {

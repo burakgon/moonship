@@ -42,7 +42,7 @@ struct StepLine: View {
             step.font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 2 : 1)
                 .layoutPriority(1)
             if let count {
-                count.font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                count.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize()
             }
             Spacer(minLength: 6)
             if let detail {
@@ -51,7 +51,7 @@ struct StepLine: View {
                     if let shortDetail { shortDetail.fixedSize() }
                     Color.clear.frame(width: 0)
                 }
-                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                .font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit()
             }
             if open != nil {
                 Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

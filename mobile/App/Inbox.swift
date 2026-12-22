@@ -944,7 +944,7 @@ private struct InboxLine: View {
             // Told apart by its shape too, for whom the ink says little.
             if fresh && plain { beside(Circle().fill(Brand.blue).frame(width: 8, height: 8)) }
             Text(verbatim: row.title).font(.body.weight(fresh && plain ? .bold : .medium))
-                .foregroundStyle(fresh ? .primary : .secondary)
+                .foregroundStyle(fresh ? Color.primary : Ink.secondary)
             if row.apart {
                 beside(Image(systemName: "arrow.triangle.branch").font(.caption).foregroundStyle(.tertiary))
             }
@@ -967,7 +967,7 @@ private struct InboxLine: View {
         switch row.sign {
         case .question where row.waits: AnyShapeStyle(Ink.waitingText)
         case .failed where row.waits: AnyShapeStyle(Ink.failedText)
-        default: AnyShapeStyle(.secondary)
+        default: AnyShapeStyle(Ink.secondary)
         }
     }
 

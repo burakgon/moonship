@@ -250,7 +250,7 @@ struct CopyModeView: View {
             HStack {
                 if session.busy { ProgressView().controlSize(.mini) }
                 if let message = session.message {
-                    Text(verbatim: message).lineLimit(2).foregroundStyle(StatusInk.waiting.color)
+                    Text(verbatim: message).lineLimit(2).foregroundStyle(Ink.waitingText)
                 } else if session.copied {
                     Label("Copied", systemImage: "checkmark")
                 } else {

@@ -405,7 +405,7 @@ struct IssueFormSheet: View {
         if writing.refused != nil || writing.draft != nil || away {
             Section {
                 if let refused = writing.refused {
-                    Text(verbatim: refused).foregroundStyle(Ink.failed).id("refused")
+                    Text(verbatim: refused).foregroundStyle(Ink.failedText).id("refused")
                         .accessibilityIdentifier("issue-refused")
                 }
                 if let host, away {
@@ -511,7 +511,7 @@ struct IssueCommentSheet: View {
             Form {
                 if let refused = writing.refused {
                     Section {
-                        Text(verbatim: refused).font(.subheadline).foregroundStyle(Ink.failed)
+                        Text(verbatim: refused).font(.subheadline).foregroundStyle(Ink.failedText)
                             .accessibilityIdentifier("issue-comment-refused")
                     }
                 }

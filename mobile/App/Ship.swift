@@ -159,14 +159,14 @@ struct WorkspaceDeletion: View {
                 ForEach(Array(Self.lines(preview, on: host).enumerated()), id: \.offset) { _, line in
                     Text(verbatim: line.1).font(.subheadline)
                         .foregroundStyle(
-                            line.0 == .lost ? Ink.failed : line.0 == .busy ? Ink.waitingText : Ink.secondary
+                            line.0 == .lost ? Ink.failedText : line.0 == .busy ? Ink.waitingText : Ink.secondary
                         )
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else if problem == nil {
                 ProgressView().frame(maxWidth: .infinity)
             }
-            if let problem { Text(verbatim: problem).font(.subheadline).foregroundStyle(Ink.failed) }
+            if let problem { Text(verbatim: problem).font(.subheadline).foregroundStyle(Ink.failedText) }
             Spacer(minLength: 0)
             HStack(spacing: 12) {
                 Button(kept == nil ? "Cancel" : "Done") { fleet.panel = nil }

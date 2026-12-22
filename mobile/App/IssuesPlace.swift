@@ -262,7 +262,7 @@ private struct IssuesList: View {
             }
             // The drafts are here before GitHub's first answer: they are not all.
             if !bare, host?.online == true, let book, book.listing == nil, book.refusal == nil {
-                Text("Reading…").font(.subheadline).foregroundStyle(.secondary).planeRow()
+                Text("Reading…").font(.subheadline).foregroundStyle(Ink.secondary).planeRow()
             }
             ForEach(issues) { row($0, work[$0.number]).opacity(late || host?.online == false ? 0.5 : 1) }
             if let book, let listing = book.listing, listing.cursor != nil, !issues.isEmpty { more(book, listing) }
@@ -450,7 +450,7 @@ private struct IssuesList: View {
                 if book.turning {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("\(listing.issues.count) of \(listing.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(listing.issues.count) of \(listing.count)").foregroundStyle(Ink.secondary).monospacedDigit()
                 }
             }
             .font(.subheadline).frame(minHeight: 28).contentShape(.rect)
@@ -621,8 +621,7 @@ private struct IssueLine: View {
     @ViewBuilder private func facts(_ issue: Issue) -> some View {
         let second = Text(verbatim: IssueWords.second(issue, work: work)).font(.subheadline)
             .foregroundStyle(
-                work?.state == .question || work?.state == .limit
-                    ? AnyShapeStyle(Ink.waitingText) : AnyShapeStyle(.secondary))
+                work?.state == .question || work?.state == .limit ? Ink.waitingText : Ink.secondary)
         if size.isAccessibilitySize {
             second.lineLimit(2)
             if !issue.labels.isEmpty { labels(issue.labels) }
@@ -659,7 +658,7 @@ struct IssueLabelPill: View {
     let name: String
 
     var body: some View {
-        Text(verbatim: name).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+        Text(verbatim: name).font(.caption.weight(.medium)).foregroundStyle(Ink.secondary).lineLimit(1)
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Plane.field, in: .capsule)
     }
@@ -776,7 +775,7 @@ struct IssuePage: View {
             Text(
                 verbatim: [issue.author, IssueWords.ago(issue.created)].filter { !$0.isEmpty }.joined(separator: " · ")
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Ink.secondary)
             ForEach(issue.labels) { IssueLabelPill(name: $0.name) }
         }
         .font(.subheadline)
@@ -785,7 +784,7 @@ struct IssuePage: View {
             issue.milestone.isEmpty ? "" : String(localized: "Milestone: \(issue.milestone)"),
         ].filter { !$0.isEmpty }
         if !more.isEmpty {
-            Text(verbatim: more.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+            Text(verbatim: more.joined(separator: " · ")).font(.subheadline).foregroundStyle(Ink.secondary)
         }
         if let work, let item = work.row.workspace {
             HStack(spacing: 6) {
@@ -793,10 +792,7 @@ struct IssuePage: View {
                 Text(verbatim: work.says ?? String(localized: "Worked on in \(host.projects.workspaceName(item))"))
             }
             .font(.subheadline)
-            .foregroundStyle(
-                work.state == .question || work.state == .limit
-                    ? AnyShapeStyle(Ink.waitingText) : AnyShapeStyle(.secondary)
-            )
+            .foregroundStyle(work.state == .question || work.state == .limit ? Ink.waitingText : Ink.secondary)
             .accessibilityElement(children: .combine)
         }
     }
@@ -804,7 +800,7 @@ struct IssuePage: View {
     @ViewBuilder private func words(_ read: IssueRead) -> some View {
         let issue = read.view.issue
         if issue.body.allSatisfy(\.isWhitespace) {
-            Text("No description.").foregroundStyle(.secondary)
+            Text("No description.").foregroundStyle(Ink.secondary)
         } else {
             ChatMarkdownView(blocks: read.words).textSelection(.enabled)
         }
@@ -812,7 +808,7 @@ struct IssuePage: View {
     }
 
     private var onGitHub: some View {
-        Text("Its pictures show on GitHub.").font(.footnote).foregroundStyle(.secondary)
+        Text("Its pictures show on GitHub.").font(.footnote).foregroundStyle(Ink.secondary)
     }
 
     @ViewBuilder private func said(_ read: IssueRead) -> some View {
@@ -824,13 +820,13 @@ struct IssuePage: View {
                 (issue.commentCount == 1
                     ? Text("1 earlier comment is on GitHub.")
                     : Text("\(issue.commentCount) earlier comments are on GitHub."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Ink.secondary)
             }
             ForEach(Array(zip(issue.comments, read.said)), id: \.0.id) { comment, words in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(verbatim: comment.author).fontWeight(.semibold)
-                        Text(verbatim: IssueWords.age(comment.created)).foregroundStyle(.secondary)
+                        Text(verbatim: IssueWords.age(comment.created)).foregroundStyle(Ink.secondary)
                     }
                     .font(.subheadline).accessibilityElement(children: .combine)
                     ChatMarkdownView(blocks: words).textSelection(.enabled)

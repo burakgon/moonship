@@ -50,7 +50,7 @@ struct AskPlane<Content: View>: View {
                 .lineLimit(folded ? (size.isAccessibilitySize ? 2 : 1) : (size.isAccessibilitySize ? 6 : 3))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let trailing {
-                trailing.font(.footnote).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                trailing.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize()
             }
             if folded {
                 Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

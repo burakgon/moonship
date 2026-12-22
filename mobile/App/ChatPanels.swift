@@ -54,7 +54,7 @@ struct ChatPanelLook: View {
         List {
             if let problem {
                 Section {
-                    Text(verbatim: ChatWords.local(problem)).foregroundStyle(Ink.failed)
+                    Text(verbatim: ChatWords.local(problem)).foregroundStyle(Ink.failedText)
                     Button("Try Again") { Task { await read() } }
                 }
             } else if let told {
@@ -233,7 +233,7 @@ struct ChatPanelLook: View {
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.footnote).foregroundStyle(Ink.secondary)
                         if state == "failed", let why = server["why"]?.string {
-                            Text(verbatim: why).font(.footnote).foregroundStyle(Ink.failed).lineLimit(3)
+                            Text(verbatim: why).font(.footnote).foregroundStyle(Ink.failedText).lineLimit(3)
                         }
                     }
                     Spacer(minLength: 6)

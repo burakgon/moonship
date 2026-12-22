@@ -93,7 +93,7 @@ enum PlanInk: Equatable {
         case .third: Ink.tertiary
         }
     }
-    /// For words on a card, not for a bar.
+    /// For words, not for a bar or a ring.
     var words: Color { self == .failed ? Ink.failedText : color }
 }
 

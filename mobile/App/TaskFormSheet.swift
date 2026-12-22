@@ -485,7 +485,7 @@ struct TaskFormSheet: View {
         if draft.refused != nil || draft.back || older || away {
             Section {
                 if let refused = draft.refused {
-                    Text(verbatim: refused).foregroundStyle(Ink.failed).id("refused")
+                    Text(verbatim: refused).foregroundStyle(Ink.failedText).id("refused")
                         .accessibilityIdentifier("task-form-refused")
                 }
                 if let host, away {
@@ -502,8 +502,8 @@ struct TaskFormSheet: View {
                     Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.waitingText)
                 }
                 if draft.back {
-                    Text("What you wrote before is back, as you left it. Cancel lets it go.").foregroundStyle(
-                        .secondary)
+                    Text("What you wrote before is back, as you left it. Cancel lets it go.")
+                        .foregroundStyle(Ink.secondary)
                 }
             }
             .font(.subheadline)
@@ -647,7 +647,7 @@ struct TaskFormSheet: View {
         Group {
             switch preview?.told {
             case .refused(let why)?:
-                Text(verbatim: TaskWords.refusal(why)).font(.subheadline).foregroundStyle(Ink.failed)
+                Text(verbatim: TaskWords.refusal(why)).font(.subheadline).foregroundStyle(Ink.failedText)
                     .accessibilityIdentifier("task-form-when-refused")
             case .ready(let schedule)? where schedule.next.isEmpty:
                 Text("It does not run again.").foregroundStyle(Ink.waitingText)
@@ -667,7 +667,7 @@ struct TaskFormSheet: View {
                 .accessibilityIdentifier("task-form-next")
             case nil:
                 LabeledContent("Next") {
-                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(.secondary)
+                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(Ink.secondary)
                 }
             }
         }
@@ -779,7 +779,7 @@ struct TaskFormSheet: View {
         if talks.isEmpty, draft.form.talk == nil {
             LabeledContent("Conversation") {
                 if host?.conversations.rows == nil {
-                    Text("Reading…").foregroundStyle(.secondary)
+                    Text("Reading…").foregroundStyle(Ink.secondary)
                 } else {
                     Text("No conversation there goes on as a chat")
                 }

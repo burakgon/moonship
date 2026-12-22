@@ -408,7 +408,7 @@ struct ChatApprovalCard: View {
                         showEnd()
                     } label: {
                         Label(ChatAsk.moreLines(hidden), systemImage: "chevron.down").labelStyle(.titleAndIcon)
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Ink.secondary)
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("ask-more")
                 }
@@ -516,13 +516,13 @@ struct ChatApprovalCard: View {
 
     @ViewBuilder private var rows: some View {
         if let what = asked["what"]?.string, !what.isEmpty, asked["code"] != nil, asked["diff"] == nil {
-            Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced()).foregroundStyle(.secondary)
+            Text(verbatim: ChatVisible.text(what)).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.bottom, 6).id("what")
         }
         ForEach(Array(lines.enumerated()), id: \.offset) { at, line in codeLine(at, line).id("line-\(at)") }
         ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) { member in
             Text(verbatim: ChatVisible.text(ChatWords.shared.lines(asked[member]?.string ?? ""))).font(.footnote)
-                .foregroundStyle(member == "partial" ? Ink.waitingText : .secondary)
+                .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 .id("after-" + member)
         }
@@ -544,10 +544,10 @@ struct ChatApprovalCard: View {
         let ink: Color = line.tone == 1 ? Ink.added : line.tone == 2 ? Ink.removed : .clear
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
             if diff {
-                Text(verbatim: sign).foregroundStyle(line.tone == 0 ? Color.secondary : ink).frame(width: 18)
+                Text(verbatim: sign).foregroundStyle(line.tone == 0 ? Ink.secondary : ink).frame(width: 18)
             }
             Text(verbatim: words.isEmpty ? " " : words)
-                .foregroundStyle(line.tone == 3 ? Color.secondary : Color.primary)
+                .foregroundStyle(line.tone == 3 ? Ink.secondary : Color.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -637,7 +637,8 @@ struct ChatQuestionCard: View {
                                     // The agent's own words: no table knows them.
                                     Text(verbatim: ChatVisible.text(choice["name"]?.string ?? ""))
                                     if let about = choice["about"]?.string {
-                                        Text(verbatim: ChatVisible.text(about)).font(.footnote).foregroundStyle(.secondary)
+                                        Text(verbatim: ChatVisible.text(about)).font(.footnote)
+                                            .foregroundStyle(Ink.secondary)
                                     }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)

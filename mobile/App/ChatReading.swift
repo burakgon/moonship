@@ -250,7 +250,7 @@ struct ChatAboutPage: View {
                             HStack {
                                 Text("MCP Servers")
                                 Spacer(minLength: 12)
-                                if let servers { Text(verbatim: "\(servers)").foregroundStyle(.secondary) }
+                                if let servers { Text(verbatim: "\(servers)").foregroundStyle(Ink.secondary) }
                             }
                         }
                         .accessibilityIdentifier("chat-about-mcp")
@@ -268,7 +268,7 @@ struct ChatAboutPage: View {
                             HStack {
                                 Text(files == 1 ? "1 file changed" : "\(files) files changed")
                                 Spacer()
-                                Text("Review Changes").foregroundStyle(.secondary)
+                                Text("Review Changes").foregroundStyle(Ink.secondary)
                             }
                         }
                         .accessibilityIdentifier("chat-about-changes")
@@ -361,7 +361,7 @@ struct ChatAboutPage: View {
                         .monospacedDigit()
                     Spacer(minLength: 12)
                     Text(min(1, context.used / context.of), format: .percent.precision(.fractionLength(0)))
-                        .foregroundStyle(.secondary).monospacedDigit()
+                        .foregroundStyle(Ink.secondary).monospacedDigit()
                 }
                 ProgressView(value: min(1, context.used / context.of)).tint(.primary)
             }
@@ -405,7 +405,7 @@ struct ChatAboutPage: View {
                             ChatTime.duration(Int(context.date.timeIntervalSince1970 * 1000 - began))
                         }
                         Text(verbatim: ([kind] + [time].compactMap { $0 }).joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.subheadline).foregroundStyle(Ink.secondary).monospacedDigit()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -426,7 +426,7 @@ struct ChatAboutPage: View {
                 }
             }
             .frame(width: 20)
-            Text(verbatim: step["text"]?.string ?? "").foregroundStyle(state == "done" ? Color.secondary : Color.primary)
+            Text(verbatim: step["text"]?.string ?? "").foregroundStyle(state == "done" ? Ink.secondary : Color.primary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -449,7 +449,7 @@ struct ChatAboutPage: View {
         HStack(alignment: .firstTextBaseline) {
             name
             Spacer(minLength: 12)
-            Text(verbatim: value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: value).foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
         }
         .accessibilityElement(children: .combine)

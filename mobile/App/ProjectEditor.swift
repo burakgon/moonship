@@ -155,7 +155,7 @@ struct ProjectEditor: View {
     /// holds its own controls, over its text.
     private var head: some View {
         HStack(spacing: Measure.gap) {
-            Text(verbatim: subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: subtitle).font(.footnote).foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.middle)
                 .accessibilityIdentifier(draft.changed ? "project-unsaved" : "project-place")
             Spacer(minLength: 0)
             Menu {
@@ -321,7 +321,7 @@ struct ProjectEditor: View {
             .padding(.horizontal, 4)
             .glassEffect(.regular.interactive(), in: .capsule)
             Text("Ln \(String(position.line)), Col \(String(position.column))").font(.footnote.monospacedDigit())
-                .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(Ink.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(Text("Line \(String(position.line)), column \(String(position.column))"))
                 .accessibilityIdentifier("project-position")

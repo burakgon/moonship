@@ -707,7 +707,7 @@ struct PaneView: View {
                     Text(verbatim: TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder))
                         .font(.footnote.weight(active ? .semibold : .regular)).lineLimit(1)
                 }
-                .foregroundStyle(active ? .primary : .secondary)
+                .foregroundStyle(active ? Color.primary : Ink.secondary)
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(.rect)
             }
@@ -717,7 +717,7 @@ struct PaneView: View {
             PaneFullScreenButton(terminal: terminal, host: host).buttonStyle(PaneHeadAction())
             PaneOptions(terminal: terminal, host: host).equatable()
         }
-        .font(.footnote).foregroundStyle(.secondary)
+        .font(.footnote).foregroundStyle(Ink.secondary)
         .padding(.leading, 12).padding(.trailing, 2)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
@@ -780,7 +780,7 @@ struct FindBar: View {
                     .accessibilityIdentifier("find-field")
                 if !terminal.query.isEmpty {
                     Text(verbatim: terminal.match.map { "\($0.index)/\($0.total)" } ?? "0/0")
-                        .monospacedDigit().font(.subheadline).foregroundStyle(.secondary)
+                        .monospacedDigit().font(.subheadline).foregroundStyle(Ink.secondary)
                 }
             }
             .padding(.horizontal, Measure.inset).frame(height: Measure.target)

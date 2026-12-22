@@ -163,7 +163,7 @@ struct FootLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            text.foregroundStyle(.secondary).multilineTextAlignment(.center)
+            text.foregroundStyle(Ink.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .identified(id)
             if let undo {

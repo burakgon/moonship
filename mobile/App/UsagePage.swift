@@ -329,6 +329,6 @@ private struct LimitMeter: View {
 
     private var left: some View {
         Text(verbatim: line.left).monospacedDigit().foregroundStyle(
-            line.ink == .second ? Color.primary : line.ink.color)
+            line.ink == .second ? Color.primary : line.ink.words)
     }
 }

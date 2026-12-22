@@ -176,7 +176,7 @@ struct PullFileView: View {
         } else {
             VStack(spacing: 10) {
                 ProgressView()
-                if slow { Text("Still reading from GitHub…").font(.subheadline).foregroundStyle(.secondary) }
+                if slow { Text("Still reading from GitHub…").font(.subheadline).foregroundStyle(Ink.secondary) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
@@ -333,9 +333,11 @@ struct PullCommitsPage: View {
                     StatusGlyph(state: PullLook.sign(commit.ci), size: 18).frame(width: ChangesRow.sign)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: ReviewSource.visible(commit.title)).fixedSize(horizontal: false, vertical: true)
-                        Text(verbatim: [String(commit.oid.prefix(7)), commit.author, PullLook.age(commit.at)]
-                            .filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text(
+                            verbatim: [String(commit.oid.prefix(7)), commit.author, PullLook.age(commit.at)]
+                                .filter { !$0.isEmpty }.joined(separator: " · ")
+                        )
+                        .font(.subheadline).foregroundStyle(Ink.secondary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -498,7 +500,8 @@ struct PullThreadPage: View {
                     ForEach(thread.comments) { comment in
                         VStack(alignment: .leading, spacing: 3) {
                             CommentHead(comment: comment, page: page) {
-                                Text(verbatim: PullLook.age(comment.at)).font(.subheadline).foregroundStyle(.secondary)
+                                Text(verbatim: PullLook.age(comment.at)).font(.subheadline)
+                                    .foregroundStyle(Ink.secondary)
                             }
                             CommentWords(words: comment.body)
                         }
@@ -555,7 +558,7 @@ struct PullThreadPage: View {
             .clipShape(.rect(cornerRadius: 10))
             .accessibilityElement(children: .combine)
         } else if thread.outdated {
-            Text("On an earlier version of the file.").font(.subheadline).foregroundStyle(.secondary)
+            Text("On an earlier version of the file.").font(.subheadline).foregroundStyle(Ink.secondary)
         } else if !looked, !book.older, book.diffFailure == nil {
             // About as tall as what comes, so that the words below stay.
             RoundedRectangle(cornerRadius: 10).fill(Plane.field).frame(height: 60).accessibilityHidden(true)
@@ -659,7 +662,7 @@ private struct PullElsewhere: View {
             if let url = book.page?.page { openURL(url.appending(path: part)) }
         } label: {
             HStack(spacing: 8) {
-                Text(words).foregroundStyle(.secondary)
+                Text(words).foregroundStyle(Ink.secondary)
                 Spacer(minLength: 8)
                 Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)

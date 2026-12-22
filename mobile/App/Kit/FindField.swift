@@ -25,7 +25,7 @@ struct FindField: View {
                 if !text.isEmpty {
                     if let at {
                         Text(verbatim: "\(at.index)/\(at.of)").monospacedDigit().font(.subheadline)
-                            .foregroundStyle(.secondary).fixedSize()
+                            .foregroundStyle(Ink.secondary).fixedSize()
                             .accessibilityLabel(at.of == 0 ? Text("No results") : Text("Match \(at.index) of \(at.of)"))
                             .accessibilityIdentifier("patch-count")
                     } else {

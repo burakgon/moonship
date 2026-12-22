@@ -221,8 +221,8 @@ struct SessionsView: View {
                             switchTab(tab, current)
                         } label: {
                             HStack {
-                                Text(verbatim: String(tab.index)).font(.caption.monospacedDigit()).foregroundStyle(
-                                    .secondary)
+                                Text(verbatim: String(tab.index)).font(.caption.monospacedDigit())
+                                    .foregroundStyle(Ink.secondary)
                                 Text(verbatim: tab.title)
                                 Spacer()
                                 if tab.active { Image(systemName: "checkmark").accessibilityLabel("Current") }
@@ -244,16 +244,16 @@ struct SessionsView: View {
                             Spacer()
                             if host.shells.duplicate(.init(program: tool, session: n)) != nil {
                                 Text(String(localized: "conversation.open", defaultValue: "Open"))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(Ink.secondary)
                             }
                         }
                     }
                 }
                 if let failure = read?.failure {
-                    Text(verbatim: failure).font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: failure).font(.footnote).foregroundStyle(Ink.secondary)
                     Button("Try Again") { revision = UUID() }
                 } else if let read, read.names.isEmpty, !read.loading {
-                    Text("No sessions found").foregroundStyle(.secondary)
+                    Text("No sessions found").foregroundStyle(Ink.secondary)
                 }
             } header: {
                 HStack {

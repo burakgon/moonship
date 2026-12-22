@@ -249,7 +249,7 @@ struct PlanShare: View {
                     default: Text("\(percent)%")
                     }
                 }
-                .monospacedDigit().foregroundStyle(ink.color)
+                .monospacedDigit().foregroundStyle(ink.words)
                 .frame(minWidth: column, alignment: .trailing)
             }
             .font(.subheadline).lineLimit(1).fixedSize()
@@ -280,7 +280,7 @@ struct LimitRows: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(verbatim: line.name).foregroundStyle(Ink.secondary)
                             Spacer(minLength: 8)
-                            Text(verbatim: line.left).fontWeight(.semibold).foregroundStyle(line.ink.color)
+                            Text(verbatim: line.left).fontWeight(.semibold).foregroundStyle(line.ink.words)
                         }
                         LimitBar(line: line)
                         if !line.resets.isEmpty {
@@ -306,7 +306,7 @@ struct LimitRows: View {
     static func row(_ line: LimitLine) -> some View {
         GridRow {
             Text(verbatim: line.name).foregroundStyle(Ink.secondary)
-            Text(verbatim: line.left).fontWeight(.semibold).monospacedDigit().foregroundStyle(line.ink.color)
+            Text(verbatim: line.left).fontWeight(.semibold).monospacedDigit().foregroundStyle(line.ink.words)
             LimitBar(line: line).frame(minWidth: 40)
             // Whole: on a small phone the bar gives way, not the time.
             Text(verbatim: line.resets).font(.footnote).foregroundStyle(Ink.tertiary)
@@ -397,7 +397,7 @@ struct PlanMeters: View {
                         }
                         .frame(width: 34, height: 5)
                         Text("\(left)%").fontWeight(.medium).monospacedDigit()
-                            .foregroundStyle(left < 25 ? PlanWords.ink(window).color : .primary)
+                            .foregroundStyle(left < 25 ? PlanWords.ink(window).words : .primary)
                     }
                     .font(.footnote).lineLimit(1)
                     .accessibilityElement(children: .ignore)

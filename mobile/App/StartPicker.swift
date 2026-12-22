@@ -147,7 +147,7 @@ struct StartPicker: View {
     /// What its plan has left; used up, until when and what starts instead.
     @ViewBuilder private func share(_ profile: AgentProfile, _ left: PlanLeft) -> some View {
         if let out = ProfileWords.usedUp(computer, profile) {
-            Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
+            Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failedText).lineLimit(2)
                 .multilineTextAlignment(.trailing)
         } else {
             PlanShare(left: left, window: computer.plans[profile.id]?.shown?.kind)

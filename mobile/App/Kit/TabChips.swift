@@ -134,7 +134,7 @@ struct TabChips<ID: Hashable>: View {
                     .font(.footnote.weight(on ? .semibold : .regular))
                     .lineLimit(1)
             }
-            .foregroundStyle(on ? .primary : .secondary)
+            .foregroundStyle(on ? Color.primary : Ink.secondary)
             .padding(.horizontal, 10).frame(minHeight: 28)
             .background(on ? AnyShapeStyle(Plane.field) : AnyShapeStyle(.clear), in: .capsule)
             // A slim tab is still a whole touch target tall.

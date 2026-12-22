@@ -93,7 +93,7 @@ struct TransferPlane: View {
             }
             HStack(spacing: 10) {
                 ProgressView(value: transfer.part).progressViewStyle(.linear).tint(.primary)
-                amount.font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                amount.font(.footnote.monospacedDigit()).foregroundStyle(Ink.secondary).fixedSize()
             }
         }
         .padding(.horizontal, Measure.inset).padding(.vertical, 10)

@@ -244,7 +244,8 @@ struct ConflictRow: View {
         if settling {
             ProgressView().controlSize(.small)
         } else if let settled {
-            Text(verbatim: Onward.took(settled, paused, branch: branch)).font(.subheadline).foregroundStyle(.secondary)
+            Text(verbatim: Onward.took(settled, paused, branch: branch)).font(.subheadline)
+                .foregroundStyle(Ink.secondary)
         }
     }
 }

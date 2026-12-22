@@ -112,7 +112,7 @@ struct BranchesPage: View {
                         }
                         if choice.refuses(typed) { Text("No branch of that name. Git does not take it as a new one.") }
                     }
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(Ink.secondary)
                 }
                 .listRowInsets(ChangesRow.insets)
                 ForEach(choice.rows(for: typed), id: \.kind) { group in
@@ -172,7 +172,7 @@ struct BranchesPage: View {
         switch row {
         case .held(_, let folder):
             // Another workspace's: that one is opened instead.
-            self.row(name.foregroundStyle(.secondary), aside: Text("in \((folder as NSString).lastPathComponent)"))
+            self.row(name.foregroundStyle(Ink.secondary), aside: Text("in \((folder as NSString).lastPathComponent)"))
                 .accessibilityElement(children: .combine)
         case .new(let name):
             press(row, choice, book) {
@@ -204,7 +204,7 @@ struct BranchesPage: View {
     private func row(
         _ name: Text, aside: Text? = nil, symbol: String = "arrow.triangle.branch", current: Bool = false
     ) -> some View {
-        let aside = aside?.font(.subheadline).foregroundStyle(.secondary)
+        let aside = aside?.font(.subheadline).foregroundStyle(Ink.secondary)
         return HStack(spacing: 12) {
             RowSign(symbol: symbol)
             // Two long names stand one under the other.
@@ -246,7 +246,7 @@ struct CommitPage: View {
                     Text(verbatim: ReviewSource.visible(commit.name)).font(.title3.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     let about = [commit.detail, commit.short].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !about.isEmpty { Text(verbatim: about).font(.subheadline).foregroundStyle(.secondary) }
+                    if !about.isEmpty { Text(verbatim: about).font(.subheadline).foregroundStyle(Ink.secondary) }
                 }
                 .accessibilityElement(children: .combine)
                 .listRowSeparator(.hidden, edges: .top)

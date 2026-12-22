@@ -260,7 +260,7 @@ struct ChatQueue: View {
             if let held, !queued.isEmpty { heldLine(held) }
             if queued.count >= 2 && moves && working && held == nil {
                 HStack(spacing: 14) {
-                    Text("\(queued.count) waiting").foregroundStyle(.secondary)
+                    Text("\(queued.count) waiting").foregroundStyle(Ink.secondary)
                     Button("Send All Now") {
                         for item in queued { feed.ask(["do": "now", "id": item.id]) }
                     }
@@ -279,7 +279,7 @@ struct ChatQueue: View {
                 Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
                     withAnimation(.snappy) { all.toggle() }
                 }
-                .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain).frame(minHeight: 32)
+                .font(.footnote).foregroundStyle(Ink.secondary).buttonStyle(.plain).frame(minHeight: 32)
             }
             ForEach(feed.outbox) { entry in
                 VStack(alignment: .trailing, spacing: 4) {
@@ -288,7 +288,7 @@ struct ChatQueue: View {
                         feed.ready ? "Sending…" : "Waits for the connection",
                         systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"
                     )
-                    .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 32)
+                    .font(.footnote).foregroundStyle(Ink.secondary).frame(minHeight: 32)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 24)
@@ -314,7 +314,7 @@ struct ChatQueue: View {
 
     /// Words that wait, in a dashed outline where the message will stand.
     private func outline(_ words: Text) -> some View {
-        words.chatFont(size: ChatType.text).foregroundStyle(.secondary)
+        words.chatFont(size: ChatType.text).foregroundStyle(Ink.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .overlay {
@@ -333,7 +333,7 @@ struct ChatQueue: View {
             Button("Clear All") {
                 for item in feed.queued { feed.ask(["do": "drop", "id": item.id]) }
             }
-            .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("chat-queue-clear")
+            .font(.subheadline).foregroundStyle(Ink.secondary).accessibilityIdentifier("chat-queue-clear")
             Button("Resume") { feed.ask(["do": "go"]) }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
                 .accessibilityIdentifier("chat-queue-resume")
@@ -346,7 +346,7 @@ struct ChatQueue: View {
     /// The message being changed is in the field: Send puts it back here.
     private var beingChanged: some View {
         HStack(spacing: 14) {
-            Text("Being changed in the field. Send puts it back here.").foregroundStyle(.secondary)
+            Text("Being changed in the field. Send puts it back here.").foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Cancel Edit") { feed.putBack() }
                 .fontWeight(.medium).foregroundStyle(Brand.blue)
@@ -363,7 +363,7 @@ struct ChatQueue: View {
         return VStack(alignment: .trailing, spacing: 4) {
             outline(Self.words(Self.words(item), files: files))
             HStack(spacing: 14) {
-                Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(.secondary)
+                Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
                 if moves {
                     Button("Send Now") { feed.ask(["do": "now", "id": item.id]) }
                         .fontWeight(.medium).foregroundStyle(Brand.blue)

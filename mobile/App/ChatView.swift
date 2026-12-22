@@ -674,7 +674,7 @@ struct ChatBubble: View {
                                 ? ChatWords.local(item["why"]?.string ?? "It may have arrived.")
                                 : String(localized: "Not sent.")
                         )
-                        .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
+                        .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failedText)
                         if !feed.over {
                             Button("Send Again") {
                                 if let chat = terminal.conversation {
@@ -1047,7 +1047,7 @@ struct ChatNote: View {
                 .foregroundStyle(
                     // A plain one is quiet, as the window has it.
                     item["tone"]?.string == "bad"
-                        ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
+                        ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
             // What more there is to say: the end of what failed, say.
             if let more = item["more"]?.string, !more.isEmpty {
                 Text(verbatim: ChatWords.sentences(more)).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
