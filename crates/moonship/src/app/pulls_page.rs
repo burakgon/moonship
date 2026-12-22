@@ -398,7 +398,7 @@ impl PullList {
         }
         self.connection = Some(connection.clone());
         if changed {
-            self.projects = projects;
+            self.projects_are(projects);
             // What was asked of other projects is let go, and the list is
             // read anew as soon as it may be.
             self.stamp += 1;
@@ -414,6 +414,20 @@ impl PullList {
         if age.is_none_or(|age| age >= AGAIN || became && age >= STALE) {
             self.ask(waker);
         }
+    }
+
+    /// Its projects from here on: what was read of one that left the Sidebar
+    /// goes with it.
+    fn projects_are(&mut self, projects: Vec<Project>) {
+        let here = |root: &str| projects.iter().any(|p| p.root == root);
+        for set in self.sets.values_mut() {
+            set.rows.retain(|row| here(&row.root));
+            set.failed.retain(|(root, _)| here(root));
+            set.next.retain(|root, _| here(root));
+            set.totals.retain(|root, _| here(root));
+        }
+        self.left_out.retain(|root| here(root));
+        self.projects = projects;
     }
 
     /// Asks each project's computer for its open pull requests, and the
@@ -474,7 +488,8 @@ impl PullList {
             let Some(set) = self.sets.get_mut(answer.state).filter(|set| set.stamp == answer.stamp) else { continue };
             came = true;
             set.waiting = set.waiting.saturating_sub(1);
-            let name = self.projects.iter().find(|p| p.root == answer.root).map_or_else(|| answer.root.clone(), |p| p.name.clone());
+            // None of a project that left the Sidebar meanwhile.
+            let Some(name) = self.projects.iter().find(|p| p.root == answer.root).map(|p| p.name.clone()) else { continue };
             if !answer.more {
                 set.rows.retain(|row| row.root != answer.root);
                 set.totals.remove(&answer.root);
@@ -2174,6 +2189,21 @@ mod tests {
 
     fn page() -> PullsPage {
         PullsPage::with_views("local".into(), Vec::new())
+    }
+
+    #[test]
+    fn a_projects_pull_requests_go_with_it_and_none_come_after_it() {
+        let mut list = list();
+        list.projects_are(vec![Project { root: "/p/orbit".into(), name: "Orbit".into(), workspace: String::new() }]);
+        assert!(list.open_rows().len() == 4 && list.open_rows().iter().all(|row| row.root == "/p/orbit"));
+        assert!(list.left_out.is_empty());
+        // Both were asked before it left, and answer now.
+        let told = r#"{"pulls":[{"number":7,"title":"Late","url":"https://github.com/team/x/pull/7","state":"OPEN"}],"total":1}"#;
+        for root in ["/p/atlas", "/p/orbit"] {
+            list.tell.send(Answer { stamp: 0, state: "open", root: root.into(), more: false, told: Ok(told.into()) }).unwrap();
+        }
+        assert!(list.wake());
+        assert_eq!(list.open_rows().iter().map(|row| (row.root.as_str(), row.number)).collect::<Vec<_>>(), [("/p/orbit", 7)]);
     }
 
     fn line<'a>(said: &'a str, start: &str) -> Option<&'a str> {
