@@ -641,7 +641,22 @@ struct Layout {
     /// Where the issues begin in the list.
     first: i32,
     parts: Vec<(Part, Rect)>,
+    /// How far the list and what is beside it are scrolled in it.
+    scrolled: (i32, i32),
     scale: f64,
+}
+
+impl Layout {
+    /// How far the list, or what is beside it, scrolls: until its end shows.
+    fn most(&self, list: bool) -> i32 {
+        let end = |r: &Rect| r.y + r.height;
+        let (bottom, view, scrolled) = if list {
+            (self.rows.iter().map(|(_, r)| end(r)).chain(self.drafts.iter().map(|(_, r)| end(r))).chain(self.more.as_ref().map(end)).max(), self.list, self.scrolled.0)
+        } else {
+            (self.parts.iter().map(|(_, r)| end(r)).max(), self.detail, self.scrolled.1)
+        };
+        bottom.map_or(0, |bottom| (bottom + px(24., self.scale) - end(&view) + scrolled).max(0))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -2098,7 +2113,17 @@ impl IssuesPage {
         }
     }
 
+    /// The page as it is now, scrolled no further than what it shows by now.
     fn lay_out(&self, room: Rect, scale: f64) -> Layout {
+        let l = self.lay_out_at(room, scale, (self.list_scroll, self.detail_scroll));
+        let most = (l.most(true), l.most(false));
+        if l.scrolled.0 <= most.0 && l.scrolled.1 <= most.1 {
+            return l;
+        }
+        self.lay_out_at(room, scale, (l.scrolled.0.min(most.0), l.scrolled.1.min(most.1)))
+    }
+
+    fn lay_out_at(&self, room: Rect, scale: f64, scrolled: (i32, i32)) -> Layout {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
@@ -2136,14 +2161,14 @@ impl IssuesPage {
             (page::notice_at(r, &Notice { tone, icon, words: &words, ..Notice::default() }, scale), tone, words, icon)
         });
         let mut rows = Vec::new();
-        let mut y = list.y + p(6.) - self.list_scroll;
+        let mut y = list.y + p(6.) - scrolled.0;
         let mut drafts = Vec::new();
         for draft in self.drafts_here() {
             let id = draft.str("id").unwrap_or_default().to_owned();
             drafts.push((id, Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) }));
             y += p(ROW + 2.);
         }
-        let first = y + self.list_scroll;
+        let first = y + scrolled.0;
         let merged = self.merged();
         for (at, issue) in &merged {
             let Some(n) = issue.num("number") else { continue };
@@ -2152,7 +2177,7 @@ impl IssuesPage {
         }
         let (total, more_there) = self.total();
         let more = (!merged.is_empty() && (more_there || total > merged.len() as u64)).then(|| Rect { x: list.x + p(8.), y: y + p(4.), width: list.width - p(16.), height: p(32.) });
-        let mut layout = Layout { sheet, top, head, selects, row, list, pane, detail: pane, inner: None, notice, rows, more, drafts, first, parts: Vec::new(), scale };
+        let mut layout = Layout { sheet, top, head, selects, row, list, pane, detail: pane, inner: None, notice, rows, more, drafts, first, parts: Vec::new(), scrolled, scale };
         match &self.new {
             Some(form) => self.lay_out_new(form, &mut layout),
             None if self.editing.is_some() => self.lay_out_edit(&mut layout),
@@ -2183,7 +2208,7 @@ impl IssuesPage {
         let p = |n: f64| px(n, scale);
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
-        let mut y = l.detail.y + p(12.) - self.detail_scroll;
+        let mut y = l.detail.y + p(12.) - l.scrolled.1;
         let say = |words: &str, ink: Ink, style: Style, y: &mut i32, parts: &mut Vec<(Part, Rect)>| {
             for said in lines_of(words, style, room, 6, scale) {
                 parts.push((Part::Words(said, ink, style), Rect { x, y: *y, width: room, height: p(LINE) }));
@@ -2344,7 +2369,7 @@ impl IssuesPage {
     fn lay_out_edit(&self, l: &mut Layout) {
         let scale = l.scale;
         let p = |n: f64| px(n, scale);
-        let mut y = Self::form_head(l, Inner::Edit { saving: self.doing().is_some() }) - self.detail_scroll;
+        let mut y = Self::form_head(l, Inner::Edit { saving: self.doing().is_some() }) - l.scrolled.1;
         let Some((_, body)) = &self.editing else { return };
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
@@ -2376,7 +2401,7 @@ impl IssuesPage {
         // Its head: its name and its project's select; Cancel and the blue
         // Make Issue.
         let project = self.projects.get(form.at).map_or_else(|| "Choose a Project".to_owned(), |p| p.name.clone());
-        let mut y = Self::form_head(l, Inner::New { project: project.clone(), sending: form.sending, draft: form.draft.is_some() }) - self.detail_scroll;
+        let mut y = Self::form_head(l, Inner::New { project: project.clone(), sending: form.sending, draft: form.draft.is_some() }) - l.scrolled.1;
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
         if let Some((_, by)) = &form.draft {
@@ -2581,18 +2606,10 @@ impl IssuesPage {
             }
             Event::Scroll(s) => {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
-                let end = |list: bool| {
-                    let parts = l.parts.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0);
-                    let rows = l.rows.iter().map(|(_, r)| *r).chain(l.drafts.iter().map(|(_, r)| *r)).chain(l.more).map(|r| r.y + r.height).max().unwrap_or(0);
-                    let (bottom, view) = if list { (rows, l.list) } else { (parts, l.detail) };
-                    (bottom + px(24., scale) - (view.y + view.height)).max(0)
-                };
                 if l.list.contains(s.x, s.y) {
-                    let most = end(true) + self.list_scroll;
-                    self.list_scroll = (self.list_scroll - step).clamp(0, most);
+                    self.list_scroll = (l.scrolled.0 - step).clamp(0, l.most(true));
                 } else if l.detail.contains(s.x, s.y) {
-                    let most = end(false) + self.detail_scroll;
-                    self.detail_scroll = (self.detail_scroll - step).clamp(0, most);
+                    self.detail_scroll = (l.scrolled.1 - step).clamp(0, l.most(false));
                 }
                 Outcome::Stay
             }
@@ -2639,6 +2656,7 @@ impl IssuesPage {
                 match self.focus.clone() {
                     Some(Spot::Search) => {
                         if enter {
+                            self.list_scroll = 0;
                             self.ask(&waker);
                         } else {
                             self.search.edit_key(view, key);
@@ -2685,7 +2703,7 @@ impl IssuesPage {
                         }
                     }
                     Some(spot) if (enter || key.code == 0x31) && held == 0 => return self.press(&waker, spot, &l),
-                    _ if self.new.is_none() && held == 0 && matches!(key.code, 0x7e | 0x7d) => self.move_chosen(&waker, key.code == 0x7d),
+                    _ if self.new.is_none() && held == 0 && matches!(key.code, 0x7e | 0x7d) => self.move_chosen(&waker, key.code == 0x7d, room, scale),
                     _ => {}
                 }
                 Outcome::Stay
@@ -2780,7 +2798,7 @@ impl IssuesPage {
         }
     }
 
-    fn move_chosen(&mut self, waker: &Waker, down: bool) {
+    fn move_chosen(&mut self, waker: &Waker, down: bool, room: Rect, scale: f64) {
         let numbers: Vec<(usize, u64)> = self.merged().into_iter().filter_map(|(at, i)| Some((at, i.num("number")? as u64))).collect();
         if numbers.is_empty() {
             return;
@@ -2795,6 +2813,12 @@ impl IssuesPage {
             self.project = at;
             self.chosen = Some(n);
             self.read(waker, n);
+            // In sight.
+            let l = self.lay_out(room, scale);
+            if let Some((_, r)) = l.rows.iter().find(|(of, _)| *of == (at, n)) {
+                let (over, under) = (l.list.y + px(6., scale) - r.y, r.y + r.height + px(6., scale) - (l.list.y + l.list.height));
+                self.list_scroll = (l.scrolled.0 - over.max(0) + under.max(0)).clamp(0, l.most(true));
+            }
         }
     }
 
@@ -2979,7 +3003,7 @@ impl IssuesPage {
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
         match self.listing() {
-            Listing::Asking if self.merged().is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.first - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Reading…", Style::Message, Align::Start, c.tertiary),
+            Listing::Asking if self.merged().is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.first - l.scrolled.0 + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Reading…", Style::Message, Align::Start, c.tertiary),
             _ => {}
         }
         for (id, r) in &l.drafts {

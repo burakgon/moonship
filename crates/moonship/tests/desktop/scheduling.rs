@@ -1020,6 +1020,52 @@ fn a_quit_asks_before_what_is_written_on_the_issues_page_is_lost() {
     until(|| app.child.try_wait().unwrap().is_some());
 }
 
+/// `n` more issues are on GitHub, over those of the stand-in.
+fn many_issues(host: &Client, n: u64) {
+    let kept = host.0.join("gh-state");
+    std::fs::create_dir_all(&kept).unwrap();
+    for i in 1..=n {
+        std::fs::write(kept.join(format!("new-{i}")), format!("Report {i}")).unwrap();
+    }
+    std::fs::write(kept.join("made"), n.to_string()).unwrap();
+}
+
+#[test]
+fn the_issues_shown_stay_in_sight_as_the_keys_go_down_and_as_the_list_gets_short() {
+    let host = Client::new();
+    orbit(&host);
+    many_issues(&host, 40);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "issues listing ready 43 of 43");
+    let chosen = |app: &mut App| app.scene().lines().find(|line| line.starts_with("issues row #") && line.contains(" chosen ")).and_then(|line| line.split(' ').nth(2).map(str::to_owned));
+    until(|| chosen(&mut app).is_some());
+    // Down with the keys and up again: the row they are on is always in sight.
+    let mut went = vec![chosen(&mut app).unwrap()];
+    for _ in 0..30 {
+        send_key(&mut app, 0x7d, 0);
+        until(|| chosen(&mut app).is_some_and(|now| now != *went.last().unwrap()));
+        went.push(chosen(&mut app).unwrap());
+    }
+    while went.pop().is_some() && !went.is_empty() {
+        send_key(&mut app, 0x7e, 0);
+        until(|| chosen(&mut app).as_ref() == went.last());
+    }
+    // Somebody closes all but a few: they stand where one looks, not over it.
+    let list = app.scene().lines().find(|line| line.starts_with("issues row #") && line.contains(" chosen ")).unwrap().to_owned();
+    let r: Vec<i32> = list.split(' ').skip(3).take(2).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("wheel {} {} -5000", r[0] + 20, r[1] + 20));
+    see(&mut app, "\nissues row #35 ");
+    for n in 101..=140 {
+        std::fs::write(host.0.join(format!("gh-state/closed-{n}")), "COMPLETED").unwrap();
+    }
+    app.menu_of("issues row #35");
+    app.choose("Close as Done");
+    see(&mut app, "issues listing ready 2 of 2");
+    let scene = app.scene();
+    assert!(scene.contains("\nissues row #41 ") && scene.contains("\nissues row #38 "), "{scene}");
+}
+
 /// A workspace that waits for its issue's pictures is let go with another
 /// issue read, also where that one has the same number in its project.
 #[test]
