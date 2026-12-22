@@ -1724,7 +1724,7 @@ final class Flows: XCTestCase {
         // Both test transports write only to the disposable fixture.
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
-        app.typeText("printf 'opened='; cat \"$HOME/opened-link\"; echo\n")
+        app.typeText("printf 'opened=%s\\n' \"$(cat \"$HOME/opened-link\")\"\n")
         // The terminal's accessibility value separates physical rows. A
         // narrow viewport can break the fixture's reply inside the URL.
         let printed = ("opened=" + original).map { NSRegularExpression.escapedPattern(for: String($0)) }
