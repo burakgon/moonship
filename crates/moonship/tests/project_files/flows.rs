@@ -1254,6 +1254,28 @@ fn what_is_typed_or_pasted_over_the_files_finds_among_them() {
     assert_eq!(host.ok(&["read", &id]).trim(), "");
 }
 
+/// A letter made of two keys goes into no file shown as a table, as no
+/// other does: nobody would see what it changed.
+#[test]
+fn a_letter_of_two_keys_typed_over_a_table_leaves_its_file_as_it_is() {
+    let host = Client::new();
+    let (_, doc) = fixture(&host);
+    fs::write(doc.with_file_name("tabs.csv"), "name,count\nmain,2\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    app.show_files("folder Sources");
+    app.click("explorer-folder Sources");
+    app.click("explorer-file Sources/tabs.csv");
+    ready(&mut app, "\ntable 1 rows ");
+    app.ask("mark 1 ´");
+    app.ask("key down e 0 c3a9 65 45");
+    view(&mut app, "Source");
+    ready(&mut app, "file-line 1 ");
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").replace("\\n", "\n").trim_end(), "ok name,count\nmain,2");
+}
+
 #[test]
 fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     let pair = Pair::new();

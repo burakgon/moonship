@@ -148,7 +148,9 @@ impl Files {
         if k.composing {
             // What is composed on was told before this key, and stays.
             let on = self.editor.as_ref().map(|e| (e.field.composing.clone(), e.field.composing_cursor));
-            if !self.previewing(){self.text(&k.text, false);}
+            if !self.previewing() && self.table.is_none() {
+                self.text(&k.text, false);
+            }
             if let (Some(on), Some(e)) = (on, &mut self.editor) {
                 (e.field.composing, e.field.composing_cursor) = on;
             }
