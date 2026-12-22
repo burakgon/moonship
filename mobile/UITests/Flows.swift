@@ -6913,9 +6913,8 @@ final class Flows: XCTestCase {
             search.tap()
             sleep(1)
             capture("02 List, searching", fold: false)
-            app.typeText("\n")
-            let list = app.collectionViews.firstMatch
-            list.swipeDown(velocity: .slow)
+            // The system's own button puts it away.
+            button("Close").tap()
             sleep(1)
         }
 
@@ -7010,10 +7009,12 @@ final class Flows: XCTestCase {
             if field.waitForExistence(timeout: 20) {
                 write("day 1", in: field)
                 let allow = element("ask-allow")
-                if allow.waitForExistence(timeout: 6) { press(allow) }
+                // On a low screen the keys leave only a line of the question.
+                let line = app.buttons.matching(NSPredicate(format: "label CONTAINS 'asks whether it may work in'"))
+                if !allow.waitForExistence(timeout: 6), line.firstMatch.exists { line.firstMatch.tap() }
+                if allow.waitForExistence(timeout: 4) { press(allow) }
                 _ = said("Paragraph 20 of turn 1").waitForExistence(timeout: 40)
-                if button("keyboard").exists && button("keyboard").isHittable { button("keyboard").tap() }
-                app.swipeUp()
+                presentedContent().swipeUp()
                 // A tap on the answer puts the keyboard away: the chat as it is read.
                 app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)).tap()
                 sleep(3)
