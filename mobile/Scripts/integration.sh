@@ -9,6 +9,10 @@ dir=$(mktemp -d "$HOME/.moonship-check.XXXXXXXX")
 bin="${MS_TEST_BIN:-$PWD/target/release/moonship}"
 export MOONSHIP_RUNTIME_DIR="$dir/run" MOONSHIP_SETTINGS="$dir/config/settings" MOONSHIP_RESTORE="$dir/state/restore"
 unset MOONSHIP_TERMINAL
+# Where the person's own agents keep their conversations: run from a program
+# of one of those, the stand-ins would write theirs among them.
+unset CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR CLAUDECODE
+unset CODEX_HOME CODEX_THREAD_ID OPENCODE_CONFIG_DIR PI_CODING_AGENT_DIR
 cleanup() {
     if [[ -n "$listener" ]]; then kill "$listener" 2>/dev/null || true; fi
     if [[ -n "${MS_TEST_MUX_BIN:-}" && -S "$dir/tmux-$(id -u)/default" ]]; then
