@@ -10,26 +10,15 @@ import UIKit
 
 @MainActor @Suite(.serialized)
 struct EngineTests {
-    @Test func menuTintsRemainStableAcrossTerminalUpdates() {
-        for theme in [Theme.dark, Theme.light, Theme.oled] {
-            let tint = theme.interfaceTint
-            for _ in 0..<20 { #expect(theme.interfaceTint == tint) }
-        }
-        #expect(Theme.dark.interfaceTint != Theme.oled.interfaceTint)
-    }
-    @Test func canvasCanResolveCachedTintsOnARenderWorker() async {
-        for theme in [Theme.dark, Theme.light, Theme.oled] {
-            let tint = UIColor(theme.interfaceTint)
-            let light = theme.isDark ? Theme.light.actionRGB : theme.actionRGB
-            let dark = theme.isDark ? theme.actionRGB : Theme.dark.actionRGB
-            let correct = await Task.detached {
-                let day = UITraitCollection(userInterfaceStyle: .light)
-                let night = UITraitCollection(userInterfaceStyle: .dark)
-                return tint.resolvedColor(with: day).isEqual(UIColor(rgb: light))
-                    && tint.resolvedColor(with: night).isEqual(UIColor(rgb: dark))
-            }.value
-            #expect(correct)
-        }
+    @Test func anInkIsResolvedOnARenderWorkerToo() async {
+        let ink = UIColor(Ink.hover)
+        let correct = await Task.detached {
+            let day = UITraitCollection(userInterfaceStyle: .light)
+            let night = UITraitCollection(userInterfaceStyle: .dark)
+            return ink.resolvedColor(with: day).isEqual(UIColor(rgb: 0xe9ebf0))
+                && ink.resolvedColor(with: night).isEqual(UIColor(rgb: 0x1a1a1d))
+        }.value
+        #expect(correct)
     }
 
     @Test func anAccountIsNamedByWhatTellsItFromOthers() {

@@ -33,9 +33,8 @@ enum Ink {
     static let merged = Color.adaptive(light: 0x8250df, dark: 0xa371f7)
 }
 
-// SwiftUI can resolve a cached color on a render worker, including
-// during a Canvas interaction. Only dictionary access belongs to the
-// main actor. The provider captures two immutable values.
+// SwiftUI can resolve a color on a render worker, including during a
+// Canvas interaction. The provider captures immutable values alone.
 extension Color {
     fileprivate nonisolated static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(
@@ -125,23 +124,6 @@ struct Theme: Codable, Hashable, Identifiable {
     var mutedRGB: UInt32 { legible(isDark ? 0xbfc4d6 : 0x454d65) }
     var backdropRGB: UInt32 { isDark ? (background == 0 ? 0 : 0x090b11) : 0xf3f4f8 }
     var tint: Color { Color(rgb: actionRGB) }
-    /// UIKit caches a menu's tint while its presentation stays open.
-    /// Resolve from the current appearance even if the cached color was
-    /// created before a system or theme change.
-    @MainActor var interfaceTint: Color {
-        let dark = isDark ? actionRGB : Self.dark.actionRGB
-        let light = isDark ? Self.light.actionRGB : actionRGB
-        let key = UInt64(dark) << 32 | UInt64(light)
-        if let tint = Self.tints[key] { return tint }
-        // Keep the same dynamic color while menu items are on screen.
-        // Replacing the provider invalidates the tint of every descendant.
-        let color = Color.adaptive(light: light, dark: dark)
-        if Self.tints.count >= 32 { Self.tints.removeAll(keepingCapacity: true) }
-        Self.tints[key] = color
-        return color
-    }
-
-    @MainActor private static var tints = [UInt64: Color]()
     var sheet: Color { Color(rgb: background) }
     /// A sheet over part of the terminal: the theme's own ground, but in
     /// OLED, where that is the terminal's black, one card grey for every

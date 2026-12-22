@@ -399,7 +399,7 @@ struct MarkupView: View {
             if capture.note.isEmpty {
                 Label("Add a Note", systemImage: "note.text")
             } else {
-                Label("Edit Note", systemImage: "note.text").foregroundStyle(theme.tint)
+                Label("Edit Note", systemImage: "note.text").foregroundStyle(Brand.blue)
             }
         }
         .buttonStyle(IconAction()).labelStyle(.iconOnly)
@@ -428,8 +428,8 @@ struct MarkupView: View {
                         let selected = tool == capture.tool
                         Button(tool.title, systemImage: tool.icon) { capture.tool = tool }
                             .labelStyle(.iconOnly).buttonStyle(IconAction())
-                            .foregroundStyle(selected ? theme.tint : Color.primary)
-                            .background(selected ? theme.tint.opacity(0.16) : Color.clear, in: .circle)
+                            .foregroundStyle(selected ? Brand.blue : Color.primary)
+                            .background(selected ? Brand.blue.opacity(0.16) : Color.clear, in: .circle)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityIdentifier("markup-" + tool.rawValue)
                     }
@@ -487,8 +487,8 @@ struct MarkupView: View {
                 Button("Done", systemImage: "checkmark", action: finishNote)
                     .labelStyle(.iconOnly).buttonStyle(IconAction())
                     .keyboardShortcut(.return, modifiers: .command)
-                    .foregroundStyle(theme.interfaceTint)
-                    .background(theme.interfaceTint.opacity(0.15), in: .circle)
+                    .foregroundStyle(Brand.blue)
+                    .background(Brand.blue.opacity(0.15), in: .circle)
                     .accessibilityIdentifier("markup-note-done")
             }
             .padding(12)
@@ -518,7 +518,7 @@ struct MarkupView: View {
                                 if capture.note.isEmpty { Text("Add a Note") } else { Text("Edit Note") }
                             } icon: {
                                 Image(systemName: "note.text")
-                            }.font(.headline).foregroundStyle(theme.tint)
+                            }.font(.headline).foregroundStyle(Brand.blue)
                             if !capture.note.isEmpty {
                                 Text(verbatim: capture.note).lineLimit(5).multilineTextAlignment(.leading)
                             }
@@ -539,7 +539,7 @@ struct MarkupView: View {
         }
         .background(theme.backdrop.ignoresSafeArea())
         .preferredColorScheme(theme.isDark ? .dark : .light)
-        .tint(theme.interfaceTint)
+        .tint(Brand.blue)
         .privacySensitive()
         .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
         .interactiveDismissDisabled()
