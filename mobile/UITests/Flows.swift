@@ -5446,8 +5446,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(
             app.buttons["new-workspace"].waitForExistence(timeout: 12) || element("chat-field").exists, app.debugDescription)
         guard steps == nil, !element("chat-field").waitForExistence(timeout: 10) else { return }
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", name))
-            .firstMatch.tap()
+        // The newest stands last: behind the end of a small screen, where the
+        // flows before left workspaces of their own.
+        let row = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-row-' AND label CONTAINS %@", name)
+        ).firstMatch
+        let list = app.collectionViews.containing(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
+            .firstMatch
+        for _ in 0..<4 where !row.exists || !row.isHittable { list.swipeUp() }
+        row.tap()
     }
 
     /// New workspace as a chat with Claude Code: its folder trusted, its first
