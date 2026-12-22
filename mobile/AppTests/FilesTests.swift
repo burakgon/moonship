@@ -115,6 +115,17 @@ struct FilesTests {
         #expect(files.name.isEmpty)
     }
 
+    /// Where a line may end in a name that has several at the largest text sizes.
+    @Test func aLongNameEndsItsLinesBetweenItsParts() {
+        let cut = { (name: String) in FileName.parts(name).replacingOccurrences(of: "\u{200B}", with: "|") }
+        #expect(cut("README.md") == "README.|md")
+        #expect(cut("LiveActivityController.swift") == "Live|Activity|Controller.|swift")
+        #expect(cut("values-tr_2.xml") == "values-|tr_|2.|xml")
+        #expect(cut(".gitignore") == ".gitignore")
+        #expect(cut("a..b") == "a..|b")
+        #expect(cut("Makefile") == "Makefile")
+    }
+
     @Test func aCopyThatWasRefusedKeepsItsName() throws {
         let desk = Desk()
         desk.put("one\n", at: "/orbit/a.txt")

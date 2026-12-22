@@ -330,13 +330,32 @@ struct PathName: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         layout {
-            Text(verbatim: path.lastPathComponent).font(.body.weight(.medium)).truncationMode(.middle)
-                .layoutPriority(1)
+            NameOfFile(path.lastPathComponent, lines: 2).font(.body.weight(.medium)).layoutPriority(1)
             if !folder.isEmpty {
                 Text(verbatim: folder).font(.subheadline).foregroundStyle(Ink.secondary).truncationMode(.head)
+                    .lineLimit(size.isAccessibilitySize ? 2 : 1)
             }
         }
-        .lineLimit(size.isAccessibilitySize ? 2 : 1)
+    }
+}
+
+/// A file's name on one line, cut in its middle where it is long. At the
+/// largest text sizes it has more, and a line ends there between two parts
+/// of the name: "README.m" stood over a "d".
+struct NameOfFile: View {
+    let name: String
+    let lines: Int
+    @Environment(\.dynamicTypeSize) private var size
+
+    init(_ name: String, lines: Int = 3) {
+        self.name = name
+        self.lines = lines
+    }
+
+    var body: some View {
+        let large = size.isAccessibilitySize
+        Text(verbatim: large ? FileName.parts(name) : name).lineLimit(large ? lines : 1).truncationMode(.middle)
+            .accessibilityLabel(Text(verbatim: name))
     }
 }
 

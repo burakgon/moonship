@@ -60,6 +60,22 @@ enum FileName {
         let suffix = name.pathExtension
         return name.deletingPathExtension + "-copy" + (suffix.isEmpty ? "" : "." + suffix)
     }
+
+    /// The name with a place for a line to end after a dot, a dash or a low
+    /// line within it, and before a capital that begins a word.
+    static func parts(_ name: String) -> String {
+        let signs = ".-_+"
+        var parts = ""
+        for next in name {
+            if let last = parts.last {
+                // The dot of a hidden file belongs to its first word.
+                let ends = signs.contains(last) && !signs.contains(next) && parts.count > 1
+                if ends || last.isLowercase && next.isUppercase { parts.append("\u{200B}") }
+            }
+            parts.append(next)
+        }
+        return parts
+    }
 }
 
 /// A text file as it was last read on its computer, and the way it was

@@ -609,7 +609,7 @@ struct FolderRowLabel: View {
             Image(systemName: symbol).font(.system(size: min(sign, 20))).foregroundStyle(.secondary)
                 .frame(width: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: name).lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                NameOfFile(name)
                 if !detail.isEmpty {
                     Text(verbatim: detail).font(.subheadline).foregroundStyle(Ink.secondary)
                         .lineLimit(size.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
