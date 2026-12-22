@@ -28,6 +28,23 @@ pub struct TaskLine {
 }
 
 impl Bar {
+    /// Whether Terminal `id` holds the conversation of a task's run, which
+    /// went to `chat`, kept as `session`, in `workspace`. Most runs end
+    /// their Terminal, and once the computer was started anew its number is
+    /// another one's.
+    pub fn holds_run(&self, id: u32, chat: &str, session: &str, workspace: &str) -> bool {
+        if id == 0 || !self.has_terminal(id) {
+            return false;
+        }
+        match (self.chat_of(id), self.talk_of(id)) {
+            (Some(now), _) if !chat.is_empty() => now == chat,
+            (_, Some(now)) if !session.is_empty() => now == session,
+            // It never came to talk, or its agent is not told apart: by
+            // the workspace it was made in.
+            _ => self.workspace_id(id) == Some(workspace) && (session.is_empty() || self.agent_in(id).is_some()),
+        }
+    }
+
     /// Tells the tasks of the computer in front: whether that changes the
     /// list.
     pub fn tell_tasks(&mut self, tasks: Vec<TaskLine>) -> bool {

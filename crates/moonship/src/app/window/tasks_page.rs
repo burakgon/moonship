@@ -189,10 +189,10 @@ impl Viewer {
                     eprintln!("moonship: cannot ask for files: {reason}");
                 }
             }
-            Outcome::Open { section, terminal, agent, session } => {
+            Outcome::Open { section, terminal, chat, workspace, agent, session } => {
                 let Some(route) = page.sections.get(section).map(|section| section.connection.clone()) else { return true };
                 let open = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(&route) };
-                let shown = terminal != 0 && open.is_some_and(|bar| bar.ids().contains(&terminal));
+                let shown = open.is_some_and(|bar| bar.holds_run(terminal, &chat, &session, &workspace));
                 if shown {
                     self.close_tasks_page(view);
                     self.visit_terminal(view, &route, terminal);

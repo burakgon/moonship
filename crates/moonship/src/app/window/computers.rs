@@ -1206,9 +1206,8 @@ impl Viewer {
     /// (0.31). A task that never ran opens Scheduled tasks at it.
     fn open_task_row(&mut self, view: View, index: usize) {
         let Some(task) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)).cloned() else { return };
-        if let Some(terminal) = task.terminal {
-            let computer = self.connection.name().to_owned();
-            self.show_on(view, &computer, terminal);
+        let computer = self.connection.name().to_owned();
+        if task.terminal.is_some_and(|terminal| self.show_on(view, &computer, terminal)) {
             return;
         }
         if task.session.is_empty() {

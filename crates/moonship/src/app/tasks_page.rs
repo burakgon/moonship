@@ -170,9 +170,9 @@ pub enum Outcome {
     Menu(S, Rect),
     /// The system's panel for files to go with the words.
     ChooseFiles,
-    /// A run's conversation: its Terminal there, or the agent's own
-    /// conversation to go on with as a chat.
-    Open { section: usize, terminal: u32, agent: String, session: String },
+    /// A run's conversation: its Terminal there, where that still holds the
+    /// run's chat, or the agent's own conversation to go on with as a chat.
+    Open { section: usize, terminal: u32, chat: String, workspace: String, agent: String, session: String },
 }
 
 /// What came back from a computer.
@@ -2954,12 +2954,13 @@ impl TasksPage {
             Spot::OpenRun(n) => {
                 let Some(run) = self.history().get(n) else { return Outcome::Stay };
                 let terminal = run.num("terminal").filter(|t| *t >= 1.0 && *t <= f64::from(u32::MAX)).map_or(0, |t| t as u32);
-                let (agent, session) = (run.str("agent").unwrap_or_default().to_owned(), run.str("session").unwrap_or_default().to_owned());
+                let text = |key: &str| run.str(key).unwrap_or_default().to_owned();
+                let (chat, workspace, agent, session) = (text("chat"), text("workspace"), text("agent"), text("session"));
                 if terminal == 0 && session.is_empty() {
                     return Outcome::Stay;
                 }
                 let section = self.chosen.as_ref().map_or(0, |(at, _)| *at);
-                return Outcome::Open { section, terminal, agent, session };
+                return Outcome::Open { section, terminal, chat, workspace, agent, session };
             }
             Spot::Field(f) => self.focus = Some(Spot::Field(f)),
             Spot::Words => self.focus = Some(Spot::Words),

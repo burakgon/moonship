@@ -320,6 +320,70 @@ fn what_a_tasks_menu_offers_is_never_done_to_the_task_that_took_its_place() {
     until(|| host.ok(&["tasks", "list"]).matches(r#""name":"Nightly review"#).count() == 2);
 }
 
+/// The one row a task has in the Sidebar, by its id, as the scene tells it.
+fn task_row(app: &mut App, id: &str) -> Option<String> {
+    app.scene().lines().find(|line| line.starts_with(&format!("task {id} "))).map(str::to_owned)
+}
+
+/// Its row says these words.
+#[track_caller]
+fn row_says(app: &mut App, id: &str, words: &str) {
+    let deadline = patience();
+    while !task_row(app, id).is_some_and(|row| row.contains(words)) {
+        assert!(std::time::Instant::now() < deadline, "no {words:?} in the row of {id}: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A run of task `id` that ended an hour ago, as its computer keeps it: it
+/// went on in the conversation `KEPT`, in Terminal `terminal`.
+fn ran(host: &Client, id: &str, terminal: u32) {
+    let began = crate::made_up::now() / 1000 - 3600;
+    let ended = began + 60;
+    let run = format!(
+        r#"{{"run":"r1","slot":{began},"how":"clock","began":{began},"ended":{ended},"end":"done","workspace":"w-gone","terminal":{terminal},"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","session":"{KEPT}"}}"#
+    );
+    let tasks = host.0.join("state/tasks");
+    assert!(tasks.is_dir(), "{}", tasks.display());
+    let folder = tasks.join(id);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("history"), format!("{run}\n")).unwrap();
+}
+
+/// The last run of a task is its conversation. Its Terminal ended with it,
+/// and once the computer was started anew another one has its number: here
+/// the shell in Orbit, which neither the task's row nor Open on its page
+/// takes for it.
+#[test]
+fn a_tasks_last_run_opens_its_conversation_and_no_terminal_that_has_its_number_since() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    crate::made_up::claude_conversation(&host.0, folder.to_str().unwrap(), KEPT, "Review the commits since yesterday.", "Nightly review", crate::made_up::now());
+    let atlas = terminal_in(&host, "Atlas", "Atlas shell");
+    host.ok(&["focus", &atlas]);
+    // Claude Code's restart was asked about before.
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
+    let review = task(&host, "Nightly review", "daily 22:00");
+    ran(&host, &review, 1);
+    let mut app = window_on(&host, 2);
+    row_says(&mut app, &review, " Nightly review | 1 run | ");
+    app.click(&format!("task {review}"));
+    see(&mut app, "\npane 3 ");
+    // The run's own Open goes there too, and starts nothing twice.
+    app.click("workspace local.Atlas");
+    see(&mut app, "\npane 2 ");
+    app.click("button tasks");
+    see(&mut app, "\ntasks run 0 ");
+    app.click("tasks button Open");
+    see(&mut app, "\npane 3 ");
+    assert!(!app.scene().contains("\ntasks page "), "{}", app.scene());
+    let layout = host.ok(&["layout"]);
+    assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).count(), 3, "{layout}");
+}
+
 /// The task the arrow keys go to is always in sight in a list longer than
 /// the page, and as tasks are deleted elsewhere the ones left stand where
 /// one looks, not over it.
