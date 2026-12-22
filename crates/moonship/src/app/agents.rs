@@ -867,6 +867,7 @@ impl Agents {
     /// Goes to what `show` says, on the computer in front.
     pub fn show(&mut self, show: Show) {
         self.leave_form();
+        self.let_go();
         self.tab = 0;
         self.removing = None;
         match show {
@@ -1139,7 +1140,7 @@ impl Agents {
                 {
                     if left.is_none() {
                         self.adding = None;
-                        self.env.clear();
+                        self.let_go();
                         self.form_shown.clear();
                         self.tab = job.section;
                         self.choose(Pick::Profile(added.clone()));
@@ -1290,8 +1291,19 @@ impl Agents {
     }
 
     fn choose_first(&mut self) {
+        self.let_go();
         self.chosen = self.rows().into_iter().next();
         self.refill_all();
+    }
+
+    /// Another account is chosen, or the form: what was typed, asked and
+    /// found for the one before is not its own.
+    fn let_go(&mut self) {
+        self.changing = false;
+        self.env.clear();
+        self.env_removing = None;
+        self.env_left_out = 0;
+        self.env_paste = None;
     }
 
     /// Chooses a row: what was typed in a field of the one before is kept
@@ -1300,10 +1312,7 @@ impl Agents {
         if self.chosen.as_ref() != Some(&pick) {
             self.detail_top = 0.;
             self.removing = None;
-            self.changing = false;
-            self.env.clear();
-            self.env_removing = None;
-            self.env_left_out = 0;
+            self.let_go();
             self.finishing = self.finishing.take().filter(|id| Pick::Profile(id.clone()) == pick);
         }
         self.chosen = Some(pick);
@@ -1321,8 +1330,9 @@ impl Agents {
         self.leave_form();
         self.tab = tab;
         self.removing = None;
+        self.finishing = None;
         self.focus = None;
-        self.list_top = 0.;
+        (self.list_top, self.detail_top) = (0., 0.);
         self.choose_first();
     }
 
@@ -1331,11 +1341,8 @@ impl Agents {
         let rows = self.rows();
         if self.chosen.as_ref().is_none_or(|chosen| !rows.contains(chosen)) {
             self.chosen = rows.into_iter().next();
-            // What was typed for the one gone is not the next one's.
             if self.adding.is_none() {
-                self.env.clear();
-                self.env_removing = None;
-                self.env_left_out = 0;
+                self.let_go();
                 if matches!(self.focus, Some(Spot::Field(_) | Spot::Eye(_) | Spot::Unset(_) | Spot::KeyRemove(_) | Spot::KeyKeep(_))) {
                     self.focus = None;
                 }
@@ -1658,8 +1665,7 @@ impl Agents {
     pub(super) fn leave_form(&mut self) {
         let sent = self.adding_sent();
         let Some(adding) = self.adding.take() else { return };
-        self.env.clear();
-        self.env_removing = None;
+        self.let_go();
         self.form_shown.clear();
         let Some(computer) = self.section().map(|section| section.computer.clone()) else { return };
         if sent {
@@ -1678,9 +1684,7 @@ impl Agents {
         let Some(agent) = chosen.or_else(|| installed.first().copied()) else { return };
         let setup = section.setup;
         self.removing = None;
-        self.changing = false;
-        self.env.clear();
-        self.env_removing = None;
+        self.let_go();
         self.form_shown.clear();
         // Where its computer makes one whole, the first sign-in of the agent
         // is chosen, as drawn; on one of before, a sign-in of its own, as
@@ -1794,8 +1798,7 @@ impl Agents {
     pub fn cancel_add(&mut self) {
         self.adding = None;
         self.focus = None;
-        self.env.clear();
-        self.env_removing = None;
+        self.let_go();
         self.form_shown.clear();
         if self.refused.as_ref().is_some_and(|(.., control, _)| *control == Control::Add) {
             self.refused = None;

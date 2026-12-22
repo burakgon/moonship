@@ -1117,6 +1117,84 @@ fn while_a_change_is_on_its_way_its_accounts_controls_take_no_other_and_other_ac
     send_key(&mut app, ESCAPE, 0);
 }
 
+/// What was typed for a profile of one computer stays there, its refusal
+/// with it: the first profile of another computer's list had it in its own
+/// field, and a press there and out of it ran that program.
+#[test]
+fn what_is_typed_for_a_profile_of_one_computer_is_never_in_a_field_of_anothers() {
+    let pair = Pair::new();
+    let now = clock();
+    lab(&pair.here.0, now);
+    install_in(&pair.there, ".local/bin/claude", include_str!("../usage/claude.sh"));
+    terminal_in(&pair.there, "Ingest", "Shell");
+    let mut app = window(&pair.here, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-tab studio ");
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nbutton agents-change-program local.claude@work ");
+    settled(&mut app);
+    app.click("button agents-change-program local.claude@work");
+    app.ask("command 21");
+    app.ask("commit nightly/claude");
+    send_key(&mut app, RETURN, 0);
+    let refused = |app: &mut App| line(app, "agents-refused local.claude@work ").contains("Program is a full path");
+    until(|| refused(&mut app));
+    app.click("agents-tab studio");
+    holds(&mut app, "agents-tab studio ", " chosen ");
+    see(&mut app, "\nagents-detail studio.claude ");
+    see(&mut app, "\nbutton agents-change-program studio.claude ");
+    assert!(!app.scene().contains("\nagents-field program "), "{}", app.scene());
+    // Back at the first one, its field is open with it, to be put right.
+    app.click("agents-tab local");
+    holds(&mut app, "agents-tab local ", " chosen ");
+    app.click("agents-account local.claude@work");
+    reads(&mut app, "agents-field program ", " | nightly/claude");
+    assert!(refused(&mut app), "{}", app.scene());
+    app.click("agents-field program");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-field program "));
+    assert!(!refused(&mut app), "{}", app.scene());
+}
+
+/// What Paste .env… found while one profile shows is that one's to take: it
+/// stood under the variables of the one chosen next, whose Add put a key
+/// there.
+#[test]
+fn what_paste_env_found_for_one_profile_is_not_offered_to_the_next() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    settled(&mut app);
+    // What the clipboard holds, copied from a field.
+    app.click("agents-field arguments");
+    app.ask("command 21");
+    app.ask("commit HTTPS_PROXY=http://proxy:3128");
+    app.ask("command 21");
+    app.ask("copy");
+    send_key(&mut app, ESCAPE, 0);
+    to_variables(&mut app);
+    app.click("button agents-paste-env local.claude@work");
+    see(&mut app, "\nbutton agents-paste-add ");
+    app.click("agents-account local.claude");
+    see(&mut app, "\nagents-detail local.claude ");
+    assert!(!app.scene().contains("\nbutton agents-paste-add ") && !app.scene().contains("Found 1 variable"), "{}", app.scene());
+    // Nor to a new one, by its form.
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    to_variables(&mut app);
+    app.click("button agents-paste-env local.claude@work");
+    see(&mut app, "\nbutton agents-paste-add ");
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add ");
+    assert!(!app.scene().contains("\nbutton agents-paste-add "), "{}", app.scene());
+}
+
 #[test]
 fn the_popovers_refresh_asks_again_and_shows_the_new_reading_and_when_it_was_read() {
     let host = Client::new();

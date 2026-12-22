@@ -182,6 +182,7 @@ impl Viewer {
             _ => return false,
         }
         let outcome = card.input(view, event, self.size, self.glyphs.scale);
+        self.copy_told(view, event);
         self.agents_did(view, outcome);
         true
     }
