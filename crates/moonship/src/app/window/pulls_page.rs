@@ -164,6 +164,12 @@ impl Viewer {
             }
             page.tipped = tip.is_some();
         }
+        self.pulls_outcome(view, outcome);
+        true
+    }
+
+    /// Does what the page asked, of a press, a key or a choice in a menu.
+    fn pulls_outcome(&mut self, view: View, outcome: Outcome) {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
@@ -181,6 +187,9 @@ impl Viewer {
             }
             Outcome::Begin(begin) => self.begin_pull_workspace(view, *begin),
             Outcome::Url(url) => self.open(&url),
+            Outcome::Copy(words) => {
+                let _ = view.set_pasteboard_text(&words);
+            }
             Outcome::Menu(under, items) => {
                 let mut menu = Menu::new();
                 for item in items {
@@ -204,15 +213,14 @@ impl Viewer {
                 self.toggle_changes(view);
             }
         }
-        true
     }
 
     /// What a menu of the page of pull requests picked.
     pub(super) fn pulls_pick(&mut self, view: View, word: &str) {
-        if let Some(page) = &mut self.pulls_page {
-            page.pick(&view.waker(), &mut self.pulls, word);
-            view.request_frame();
-        }
+        let Some(page) = &mut self.pulls_page else { return };
+        let outcome = page.pick(&view.waker(), &mut self.pulls, word);
+        view.request_frame();
+        self.pulls_outcome(view, outcome);
     }
 
     /// `gh auth login` in a Terminal of the project's folder, for the

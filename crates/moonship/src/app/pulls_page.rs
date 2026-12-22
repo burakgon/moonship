@@ -649,9 +649,12 @@ pub enum Outcome {
     /// "Start a workspace on this branch": the window's sheet.
     Start(Box<Row>),
     Url(String),
-    /// A menu under a control: each item its title, whether it is ticked,
-    /// and the word `pick` takes; a title with no word heads the items
-    /// under it, and None is a rule.
+    /// Put on the pasteboard.
+    Copy(String),
+    /// A menu under a control, or where the pointer is with no control to
+    /// stand under: each item its title, whether it is ticked, and the word
+    /// `pick` takes; a title with no word heads the items under it, and None
+    /// is a rule.
     Menu(Rect, Vec<Option<(String, bool, String)>>),
     /// `gh auth login` in a Terminal of the project's computer.
     SignIn(String),
@@ -767,6 +770,9 @@ pub struct PullsPage {
     pub workspaces: Vec<(String, String, String)>,
     /// The sheet of "Start a workspace on this branch", while it is open.
     pub start: Option<Start>,
+    /// The pull request the menu of its row was opened for: what is chosen
+    /// there is done with this one, whichever row the list has there by then.
+    offered: Option<Row>,
     /// A tip of the page is shown.
     pub tipped: bool,
 }
@@ -792,6 +798,7 @@ impl PullsPage {
             scroll: 0,
             workspaces: Vec::new(),
             start: None,
+            offered: None,
             tipped: false,
         }
     }
@@ -1511,8 +1518,36 @@ impl PullsPage {
         items
     }
 
+    /// A right press on a pull request's row: it is chosen as by a press,
+    /// and what its row and its page do with it is offered where the pointer
+    /// is.
+    fn row_menu(&mut self, list: &PullList) -> Outcome {
+        let Some(row) = self.chosen_row(list) else { return Outcome::Stay };
+        let item = |title: &str, word: &str| Some((title.to_owned(), false, format!("row:{word}")));
+        let mut items = vec![item("Open", "open")];
+        if row.open() {
+            items.extend([item(START, "start"), item("Review", "review")]);
+        }
+        if !row.url.is_empty() {
+            items.extend([item("Copy Link", "copy"), None, item("Open on GitHub", "site")]);
+        }
+        self.offered = Some(row);
+        Outcome::Menu(Rect::default(), items)
+    }
+
     /// What a menu of the page picked.
-    pub fn pick(&mut self, waker: &Waker, list: &mut PullList, word: &str) {
+    pub fn pick(&mut self, waker: &Waker, list: &mut PullList, word: &str) -> Outcome {
+        if let Some(word) = word.strip_prefix("row:") {
+            let Some(row) = self.offered.take().map(Box::new) else { return Outcome::Stay };
+            return match word {
+                "open" => Outcome::Open(row, false),
+                "review" => Outcome::Open(row, true),
+                "start" => Outcome::Start(row),
+                "copy" => Outcome::Copy(row.url),
+                "site" => Outcome::Url(row.url),
+                _ => Outcome::Stay,
+            };
+        }
         let some = |value: &str| (!value.is_empty()).then(|| value.to_owned());
         if let Some(value) = word.strip_prefix("project:") {
             self.scope.project = some(value);
@@ -1522,7 +1557,7 @@ impl PullsPage {
             self.scope.author = some(value);
         } else if let Some(agent) = word.strip_prefix("start-agent:") {
             self.start_agent(agent);
-            return;
+            return Outcome::Stay;
         } else if let Some(value) = word.strip_prefix("sort:") {
             self.scope.sort = SORTS.iter().find(|(w, _)| *w == value).map_or("ready", |(w, _)| *w);
         } else if let Some(n) = word.strip_prefix("view-rename:").and_then(|n| n.parse::<usize>().ok()) {
@@ -1564,9 +1599,10 @@ impl PullsPage {
                 "save-view" => self.name_view(),
                 _ => {}
             }
-            return;
+            return Outcome::Stay;
         }
         self.scroll = 0;
+        Outcome::Stay
     }
 
     /// Shows what a saved view keeps.
@@ -1636,6 +1672,21 @@ impl PullsPage {
                         });
                         self.hover = spot;
                     }
+                    MouseKind::Down if m.second() => match spot {
+                        // A saved view's own menu.
+                        Some(Spot::View(n)) => {
+                            if let Some(r) = l.row.spots.rect(page::Part::Tab(FILTERS.len() + n)) {
+                                return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), None, Some(("Delete".into(), false, format!("view-delete:{n}")))]);
+                            }
+                        }
+                        Some(Spot::Row(root, number)) => {
+                            self.chosen = Some((root, number));
+                            return self.row_menu(list);
+                        }
+                        // The buttons in the chosen row.
+                        Some(Spot::Open | Spot::Start | Spot::Review | Spot::Site) => return self.row_menu(list),
+                        _ => {}
+                    },
                     MouseKind::Down if m.button == 0 => {
                         if !l.sheet.contains(m.x, m.y) {
                             return Outcome::Close;
@@ -1655,14 +1706,6 @@ impl PullsPage {
                             return Outcome::Stay;
                         }
                         self.pressed = spot;
-                    }
-                    MouseKind::Down if m.button == 1 => {
-                        // A saved view's own menu.
-                        if let Some(Spot::View(n)) = spot
-                            && let Some(r) = l.row.spots.rect(page::Part::Tab(FILTERS.len() + n))
-                        {
-                            return Outcome::Menu(r, vec![Some(("Rename…".into(), false, format!("view-rename:{n}"))), None, Some(("Delete".into(), false, format!("view-delete:{n}")))]);
-                        }
                     }
                     MouseKind::Up => {
                         let pressed = self.pressed.take();

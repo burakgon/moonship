@@ -1008,6 +1008,60 @@ fn offered_a_workspace(app: &mut App, number: u32) {
     until(|| app.scene().lines().any(|line| line.starts_with("pulls start-agent ") && line.ends_with(' ')));
 }
 
+/// A right press on a pull request's row chooses it, and offers where the
+/// pointer is all that its row and its page do with it. Each is done with
+/// that one.
+#[test]
+fn a_right_press_on_a_pull_requests_row_offers_what_can_be_done_with_it() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    app.still();
+    let (x, y) = app.center_of("pulls row #119");
+    let menu = app.menu_of("pulls row #119");
+    assert_eq!(menu, ["Open", "Start a Workspace on This Branch", "Review", "Copy Link", "Open on GitHub"]);
+    let scene = app.scene();
+    assert!(scene.contains(&format!("\nmenu shown {x} {y} ")), "{x} {y}: {scene}");
+    assert!(scene.lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")), "{scene}");
+    app.choose("Copy Link");
+    until(|| app.ask("pasteboard").trim() == "ok https://github.com/team/Orbit/pull/119");
+    // Over the buttons of the row chosen too.
+    assert_eq!(app.menu_of("pulls action Review"), menu);
+    app.choose("Open on GitHub");
+    until(|| app.ask("links").trim() == "ok https://github.com/team/Orbit/pull/119");
+    assert!(app.scene().contains("\npulls page "), "{}", app.scene());
+    app.menu_of("pulls row #128");
+    app.choose("Start a Workspace on This Branch");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls start ") && line.ends_with(" #128 topic-128")));
+    app.click("pulls start-cancel");
+    until(|| !app.scene().contains("\npulls start "));
+    app.menu_of("pulls row #119");
+    app.choose("Open");
+    until(|| !app.scene().contains("\npulls page "));
+    see(&mut app, "\npull-tab ");
+    assert!(app.scene().lines().any(|line| line.starts_with("pull-tab ") && line.contains("#119")), "{}", app.scene());
+}
+
+/// The button that asks for a menu does on a saved view: the right one, and
+/// on a Mac the left with Control held.
+#[test]
+fn a_right_press_on_a_saved_view_offers_its_new_name_and_its_end() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    app.click("pulls picker-author");
+    app.choose("sam");
+    save_view(&mut app, "Sams");
+    until(|| views_are(&mut app, &["Sams"]));
+    app.click("pulls filter-open");
+    app.still();
+    let (x, y) = app.center_of("pulls view-0");
+    let (button, held) = if cfg!(target_os = "macos") { (0, " 1 control") } else { (1, "") };
+    app.at_once(&[format!("mouse down {button} {x} {y}{held}"), format!("mouse up {button} {x} {y}{held}")]);
+    until(|| !app.menu().is_empty());
+    assert_eq!(app.menu(), ["Rename…", "Delete"]);
+    app.choose("Delete");
+    until(|| views_are(&mut app, &[]));
+}
+
 /// A press in the name of a new workspace, and in that of a saved view,
 /// puts the caret where it falls.
 #[test]
