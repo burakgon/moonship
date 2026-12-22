@@ -46,9 +46,9 @@ use crate::app::{
 use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
-use view::{Frame, Hit, Talk};
+use view::{Frame, Talk};
 pub(crate) use reading::Read;
-pub(crate) use view::Want;
+pub(crate) use view::{Hit, Want};
 pub(crate) use chips::{Fill, Quote};
 pub(crate) use drafts::let_go_pending;
 
@@ -591,9 +591,14 @@ impl Talks {
                     if talk.selection.is_some() {
                         let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
                         talk.wants.push(Want::Pick(talk.terminal, lines, None));
-                    } else if let Some(item) = talk.message_at(&frame, m.x, m.y) {
-                        // On a message: its menu (`under::Message`).
-                        talk.wants.push(Want::Message(talk.terminal, item));
+                    } else {
+                        // On a message its menu (`under::Message`), on a link
+                        // or a file what can be done with that first.
+                        let item = talk.message_at(&frame, m.x, m.y);
+                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..)));
+                        if item.is_some() || over.is_some() {
+                            talk.wants.push(Want::Message(talk.terminal, item, over));
+                        }
                     }
                     // Either menu opens now, not at the next press.
                     Self::hand_over(view, talk, &mut self.wants);
@@ -741,6 +746,20 @@ impl Talks {
             }
         }
         view.request_frame();
+    }
+
+    /// Does what a press on `hit` does in the chat of `terminal`.
+    pub fn press_hit(&mut self, view: View, route: &Connection, terminal: u32, hit: &Hit) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.press(hit);
+            Self::hand_over(view, talk, &mut self.wants);
+        }
+    }
+
+    /// The whole path of a file the agent of `terminal` named, and whether a
+    /// press on it opens it.
+    pub fn file_named(&self, route: &Connection, terminal: u32, path: &str) -> Option<(String, bool)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.file_named(path))
     }
 
     /// A choice of an option's menu, for the chat in Terminal `terminal`.

@@ -3752,6 +3752,74 @@ fn pressed_first(app: &mut App, id: &str) -> String {
     format!("opened {opened:?}, large {look:?}, says {said:?}")
 }
 
+/// The menu of a right press on the first words of a row, once it shows.
+#[track_caller]
+fn menu_on_first_words(app: &mut App, row: &str) -> Vec<String> {
+    see(app, &format!("\n{row} "));
+    let [x, y, ..] = rect_of(&app.scene(), &format!("{row} "));
+    app.ask(&format!("mouse down 1 {} {}", x + 24, y + 20));
+    app.ask(&format!("mouse up 1 {} {}", x + 24, y + 20));
+    let mut menu = Vec::new();
+    until(|| {
+        menu = app.menu();
+        !menu.is_empty()
+    });
+    menu
+}
+
+/// A right press on a link or a file in what an agent said offers to open
+/// it and to copy where it is, before what its message offers.
+#[test]
+fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it() {
+    let host = Client::new();
+    let said = |id: &str, text: &str| format!(r#",{{"id":"{id}","kind":"text","text":"{text}"}}]}}"#);
+    let more = format!("{}\n", said("i6", "[The notes](https://example.com/notes) say why."));
+    let script = DONE.replacen(r#""name":"Claude Code"}"#, r#""name":"Claude Code","folder":"/w/orbit"}"#, 1).replacen("]}\n", &more, 1);
+    let script = script.replacen("]}\n", &format!("{}\n", said("i7", "`src/render.rs:42` is where.")), 1);
+    let script = script.replacen("]}\n", &format!("{}\n", said("i8", "Nothing else is left.")), 1);
+    play(&host, &script);
+    let mut app = open(&host);
+    let plain = menu_on_first_words(&mut app, "talk-text i8");
+    assert!(plain.iter().any(|item| item == "Copy") && !plain.iter().any(|item| item.contains("Link") || item.contains("Path")), "{plain:?}");
+    let with = |first: [&str; 2]| first.into_iter().map(str::to_owned).chain(plain.iter().cloned()).collect::<Vec<_>>();
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i6"), with(["Open Link", "Copy Link"]));
+    app.choose("Copy Link");
+    until(|| app.ask("pasteboard").trim() == "ok https://example.com/notes");
+    assert_eq!(app.ask("links").trim(), "ok", "copied, not opened");
+    menu_on_first_words(&mut app, "talk-text i6");
+    app.choose("Open Link");
+    until(|| app.ask("links").trim() == "ok https://example.com/notes");
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
+    app.choose("Copy Path");
+    until(|| app.ask("pasteboard").trim() == "ok /w/orbit/src/render.rs");
+}
+
+/// What the agent of another computer names is of that computer: a server
+/// there is reached through it, never one of this computer's with the same
+/// port, and a file outside the chat's folder says why it does not open.
+#[test]
+fn a_link_of_another_computers_chat_leads_to_that_computer() {
+    let pair = Pair::new();
+    let said = r#",{"id":"i6","kind":"text","text":"[The server](http://localhost:4321/) is up."},{"id":"i7","kind":"text","text":"[The plan](/w/plans/plan.md) is kept."}]}"#;
+    play(&pair.there, &DONE.replacen(r#""name":"Claude Code"}"#, r#""name":"Claude Code","folder":"/w/orbit"}"#, 1).replacen("]}\n", &format!("{said}\n"), 1));
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    let first_words = |app: &mut App, row: &str| {
+        see(app, &format!("\n{row} "));
+        let [x, y, ..] = rect_of(&app.scene(), &format!("{row} "));
+        app.ask(&format!("click {} {}", x + 24, y + 20));
+    };
+    first_words(&mut app, "talk-text i6");
+    see(&mut app, "Nothing listens on port 4321 on studio.");
+    assert_eq!(app.ask("links").trim(), "ok", "a server of this computer was opened");
+    first_words(&mut app, "talk-text i7");
+    see(&mut app, "plan.md is outside this chat's folder on studio: it cannot be opened from here.");
+    let menu = menu_on_first_words(&mut app, "talk-text i7");
+    assert!(menu[0] == "Copy Path" && !menu.iter().any(|item| item == "Open File"), "{menu:?}");
+    app.choose("Copy Path");
+    until(|| app.ask("pasteboard").trim() == "ok /w/plans/plan.md");
+}
+
 /// A picture Antigravity made, as the real one tells it: a sub-agent makes
 /// it in its own folder, its step's result carries it as `media` with
 /// `mime_type` and a `file://` address, and the answer names it as a quoted

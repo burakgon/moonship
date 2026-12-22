@@ -8,6 +8,7 @@ use crate::app::computers::Choice;
 use crate::app::new_workspace::{Change, Line, Part};
 use crate::app::shipping::Step;
 use crate::app::sidebar::{Action, Tab, documents::Action as Document};
+use crate::app::talk::Hit;
 use std::rc::Rc;
 
 /// The numbers of their items, beside the commands of the menu bar.
@@ -136,6 +137,8 @@ pub(super) enum Offer {
     Pick(u32, String),
     /// What goes on from the chat of a Terminal (0.29).
     Takeback(u32, Command),
+    /// A link or a file of the chat of a Terminal, as a press on it.
+    Said(u32, Hit),
     /// What a message's menu does to message `item` of the chat of a
     /// Terminal, in the word of the action (0.29, `window/of_message.rs`).
     Message(u32, String, String),
@@ -1271,6 +1274,11 @@ impl Viewer {
             Offer::Pick(id, key) => {
                 self.talks.picked(&self.connection, id, &key);
                 view.request_frame();
+            }
+            Offer::Said(id, hit) => {
+                let route = self.connection.clone();
+                self.talks.press_hit(view, &route, id, &hit);
+                self.chat_wants(view);
             }
             Offer::Message(id, item, action) => self.message_action(view, id, &item, &action),
             _ => {}

@@ -1851,7 +1851,7 @@ impl Viewer {
     fn chat_wants(&mut self, view: View) {
         for want in self.talks.take_wants() {
             match want {
-                super::talk::Want::Open(uri) => self.open(&uri),
+                super::talk::Want::Open(uri) => self.open_from_chat(view, &uri),
                 super::talk::Want::Show(path) => self.show_file(&path),
                 super::talk::Want::Changes => self.toggle_changes(view),
                 super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
@@ -1872,7 +1872,7 @@ impl Viewer {
                 super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 super::talk::Want::Text(path) => self.read_as_text(&path),
-                super::talk::Want::Message(id, item) => self.message_menu(view, id, &item),
+                super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
             }
         }
     }

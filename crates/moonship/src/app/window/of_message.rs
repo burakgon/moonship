@@ -1,12 +1,13 @@
 //! A message's menu in the window (0.29): a right click on what the person
-//! said, on an answer or on a note of a chat offers what the message's row
-//! offers, then "Repeat This…", a scheduled task with its words, and "Make
+//! said, on an answer or on a note of a chat offers what can be done with
+//! the link or the file under the pointer, what the message's row offers,
+//! then "Repeat This…", a scheduled task with its words, and "Make
 //! an Issue of This…", an issue of the project in front with them. Each is
 //! left out where it cannot be done there, as the row leaves out Edit from
 //! Here and Fork from Here where they cannot.
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::talk::Want;
+use crate::app::talk::{Hit, Want};
 use crate::app::talk::under::{Message, Of};
 
 /// The words of the two that are not the row's.
@@ -18,14 +19,37 @@ const TITLE: usize = 80;
 
 impl Viewer {
     /// The menu of message `item` of the chat of `terminal`, where the
-    /// pointer is.
-    pub(super) fn message_menu(&mut self, view: View, terminal: u32, item: &str) {
-        let Some(message) = self.talks.message(&self.connection, terminal, item) else { return };
+    /// pointer is: first what can be done with the link or the file it is
+    /// over.
+    pub(super) fn message_menu(&mut self, view: View, terminal: u32, item: Option<&str>, over: Option<Hit>) {
         let mut menu = Menu::new();
+        match over {
+            Some(Hit::Link(uri)) => {
+                menu.add("Open Link", Offer::Said(terminal, Hit::Link(uri.clone())));
+                menu.add("Copy Link", Offer::Copy(uri));
+            }
+            Some(Hit::File(path, line)) => {
+                if let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {
+                    if opens {
+                        menu.add("Open File", Offer::Said(terminal, Hit::File(path, line)));
+                    }
+                    menu.add("Copy Path", Offer::Copy(whole));
+                }
+            }
+            _ => {}
+        }
+        if let Some(message) = item.and_then(|item| self.talks.message(&self.connection, terminal, item)) {
+            menu.rule();
+            self.message_items(&mut menu, terminal, &message);
+        }
+        self.offer_at(view, menu, None);
+    }
+
+    fn message_items(&self, menu: &mut Menu, terminal: u32, message: &Message) {
         for action in &message.actions {
             menu.add(action.title(), Offer::Message(terminal, message.item.clone(), action.id.clone()));
         }
-        let repeat = message.of == Of::Said && self.repeats(&message);
+        let repeat = message.of == Of::Said && self.repeats(message);
         let issue = !message.words.trim().is_empty() && self.shipping.repo().is_some();
         if repeat || issue {
             menu.rule();
@@ -36,7 +60,6 @@ impl Viewer {
         if issue {
             menu.add("Make an Issue of This…", Offer::Message(terminal, message.item.clone(), ISSUE.into()));
         }
-        self.offer_at(view, menu, None);
     }
 
     /// What was chosen in a message's menu.

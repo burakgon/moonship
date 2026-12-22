@@ -287,6 +287,14 @@ impl Viewer {
         }
     }
 
+    /// A link of a chat opens in the default browser: one to a server of
+    /// another computer the chat runs on, by way of that computer.
+    pub(super) fn open_from_chat(&mut self, view: View, uri: &str) {
+        if !self.preview_link(view, uri) {
+            self.open(uri);
+        }
+    }
+
     /// The toasts take a press on them, and go when their time is up.
     fn toasts_input(&mut self, view: View, event: &Event) -> bool {
         if self.floating.toasts.is_empty() {

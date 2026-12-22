@@ -333,8 +333,9 @@ pub enum Want {
     /// (0.29, parity).
     Text(String),
     /// The menu of a message of the chat in a Terminal, right-clicked: the
-    /// person's, an answer or a note, by its item (0.29).
-    Message(u32, String),
+    /// person's, an answer or a note, by its item (0.29), where it was one;
+    /// first in it the link or the file that lay under the pointer.
+    Message(u32, Option<String>, Option<Hit>),
 }
 
 impl Talk {

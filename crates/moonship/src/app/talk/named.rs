@@ -58,9 +58,31 @@ impl Talk {
         })
     }
 
+    /// The chat's folder, with no slash at its end: empty where it tells none.
+    fn folder(&self) -> &str {
+        self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/')
+    }
+
+    /// The path from the chat's folder of a file named from there, or by its
+    /// whole path and in it.
+    fn inside<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if !path.starts_with(['/', '~']) {
+            return Some(path);
+        }
+        let folder = self.folder();
+        path.strip_prefix(folder)?.strip_prefix('/').filter(|_| !folder.is_empty())
+    }
+
+    /// The whole path of a file the agent named, and whether a press on it
+    /// opens it.
+    pub(super) fn file_named(&self, path: &str) -> (String, bool) {
+        let folder = self.folder();
+        let whole = if folder.is_empty() || path.starts_with(['/', '~']) { path.to_owned() } else { format!("{folder}/{path}") };
+        (whole, !self.route.remote() || self.inside(path).is_some() || self.picture_of_file(path).is_some())
+    }
+
     /// A path to a file, pressed in what the agent said.
     pub(super) fn press_file(&mut self, path: &str, line: usize) {
-        let folder = self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
         let remote = self.route.remote();
         let whole = match path.strip_prefix("~/") {
             Some(rest) if !remote => match std::env::var("HOME") {
@@ -73,17 +95,19 @@ impl Talk {
         if let Some((id, n)) = self.picture_of_file(&whole) {
             return self.look(&id, n);
         }
-        match whole.strip_prefix(&format!("{folder}/")).filter(|_| !folder.is_empty()) {
-            Some(inside) => return self.wants.push(Want::File(self.terminal, inside.to_owned(), line)),
-            None if !whole.starts_with('/') && !whole.starts_with('~') => return self.wants.push(Want::File(self.terminal, whole, line)),
-            None => {}
-        }
-        // A file of another computer outside its chat's folder is that
-        // computer's: it is not reached from here.
-        if remote || !whole.starts_with('/') {
-            return;
+        if let Some(inside) = self.inside(&whole) {
+            return self.wants.push(Want::File(self.terminal, inside.to_owned(), line));
         }
         let name = whole.rsplit('/').next().unwrap_or_default().to_owned();
+        // A file of another computer outside its chat's folder is that
+        // computer's: it is not reached from here.
+        if remote {
+            self.composer.warning = Some(format!("{name} is outside this chat's folder on {}: it cannot be opened from here.", self.route.name()));
+            return;
+        }
+        if !whole.starts_with('/') {
+            return;
+        }
         match look_at(&whole) {
             Found::Gone => self.composer.warning = Some(format!("{name} is no longer there.")),
             Found::Late => self.composer.warning = Some(format!("{name} could not be reached: its disk does not answer.")),
