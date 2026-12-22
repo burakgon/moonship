@@ -147,6 +147,38 @@ import Testing
         #expect(given(talk).last == ["a": ["The one on the left"]] && talk.asked("send").isEmpty)
     }
 
+    // MARK: A press meant for what stood there
+
+    /// As the second tap of a double one on the card before it.
+    @Test func aPressInTheMomentACardComesIsNotForIt() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(approval())
+        let stood = try await talk.pressEarly("ask-allow")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(stood || talk.asked("answer").isEmpty)
+        try await talk.press("ask-deny")
+        try await talk.until { talk.asked("answer").contains { $0["choice"] as? String == "deny" } }
+    }
+
+    /// Skip stands where it stood for the question before.
+    @Test func aDoubleTapOnSkipPassesOverOneQuestion() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question(then: true))
+        try await talk.press("ask-skip")
+        let stood = try await talk.pressEarly("ask-skip")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(stood || talk.asked("answer").isEmpty)
+        if stood { return }
+        try await talk.press("ask-choice-1")
+        try await talk.press("ask-answer")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        #expect(given(talk) == [["a": [], "b": ["1"]]])
+    }
+
     // MARK: An answer on its way
 
     /// The next question comes before the chat said that it took the answer

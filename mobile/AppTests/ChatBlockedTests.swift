@@ -19,27 +19,19 @@ import Testing
             ["planStop": ["case": now, "until": reset, "limit": "5-hour limit"], "usedUp": ["until": reset]]
         }
 
-        /// How often it was asked `what` by a press in the moment `id` came.
-        func early(_ id: String, _ what: String, since came: ContinuousClock.Instant) async throws -> Int {
-            try await talk.until { talk.shows(id) }
-            try await talk.press(id)
-            let asked = talk.asked(what).count
-            // On a busy computer the moment is over before the press.
-            if ContinuousClock.now - came < .milliseconds(400) { #expect(asked == 0) }
-            try await Task.sleep(for: .milliseconds(450))
-            return asked
-        }
-
-        var came = ContinuousClock.now
         talk.plan(told("used-up"))
-        var before = try await early("chat-going-at", "go-on", since: came)
+        try await talk.until { talk.shows("chat-going-at") }
+        var stood = try await talk.pressEarly("chat-going-at")
+        #expect(stood || talk.asked("go-on").isEmpty)
         try await talk.press("chat-going-at")
-        try await talk.until { talk.asked("go-on").count == before + 1 }
+        try await talk.until { !talk.asked("go-on").isEmpty }
 
-        came = .now
         talk.plan(told("goes-on"))
-        before = try await early("chat-going-now", "send", since: came)
+        try await talk.until { talk.shows("chat-going-now") }
+        stood = try await talk.pressEarly("chat-going-now")
+        #expect(stood || talk.asked("send").isEmpty)
         // Refused, it can be pressed again; taken, it goes no second time.
+        let before = talk.asked("send").count
         talk.refuses["send"] = "It was not sent."
         try await talk.press("chat-going-now")
         try await talk.until { talk.feed.problemWithSend != nil }

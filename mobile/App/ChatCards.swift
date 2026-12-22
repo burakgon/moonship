@@ -239,7 +239,7 @@ struct ChatApprovalCard: View {
     @State private var shown: Set<String> = []
     @State private var known = ChatAllowState()
     /// It has stood for the moment in which it takes nothing.
-    @State private var ready = false
+    private var ready: Bool { feed.stood == feed.stand(item) }
     /// It came into someone's typing, and shows that it waits.
     @State private var settles = false
     @State private var whole: ChatItem?
@@ -430,9 +430,10 @@ struct ChatApprovalCard: View {
         .disabled(settles || sending)
         .task(id: item.id) {
             if item["cut"]?.bool == true { fetch() }
-            settles = typing
+            (feed.stood, settles) = (nil, typing)
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
-            (ready, settles) = (true, false)
+            if Task.isCancelled { return }
+            (feed.stood, settles) = (feed.stand(item), false)
             #if DEBUG
                 // Pictures: -MoonshipTestCardEnd shows the command's last line.
                 if ProcessInfo.processInfo.arguments.contains("-MoonshipTestCardEnd") {
@@ -598,10 +599,12 @@ struct ChatQuestionCard: View {
     @ScaledMetric(relativeTo: .body) private var fiveRows: CGFloat = 200
     @Environment(\.chatHeight) private var chat
     private var room: CGFloat { min(fiveRows, max(96, chat / 3)) }
-    /// It has stood for the moment in which it takes nothing.
-    @State private var ready = false
+    /// The question in front has stood for the moment in which it takes nothing.
+    private var ready: Bool { feed.stood == feed.stand(item) }
     /// It came into someone's typing, and shows that it waits.
     @State private var settles = false
+    /// Its first question came: the next comes to someone who answers them.
+    @State private var came = false
     @State private var rows = ScrollPosition(edge: .top)
     @State private var content: CGFloat = 0
 
@@ -700,10 +703,11 @@ struct ChatQuestionCard: View {
             }
         }
         .disabled(settles || feed.answering.contains(item.id))
-        .task(id: item.id) {
-            settles = typing
-            try? await Task.sleep(for: ChatAsk.settle(typing: typing))
-            (ready, settles) = (true, false)
+        .task(id: feed.stand(item)) {
+            (feed.stood, settles, came) = (nil, typing && !came, true)
+            try? await Task.sleep(for: ChatAsk.settle(typing: settles))
+            if Task.isCancelled { return }
+            (feed.stood, settles) = (feed.stand(item), false)
         }
     }
 
@@ -813,9 +817,6 @@ struct ChatBlocked: View {
     let feed: ChatFeed
     var folded = false
     var unfold: (() -> Void)?
-    /// The case whose ways on have stood for a moment. One takes another's
-    /// place as it is pressed, and a second tap was meant for the first.
-    @State private var stands: String?
     /// "continue" went: a second tap sends no second one.
     @State private var sent = false
 
@@ -905,8 +906,9 @@ struct ChatBlocked: View {
             default: long
             }
         let carries = (presses.contains(.carry) || presses.contains(.at)) && feed.lastWholeTurn != nil
-        let stood = stands == (state?.rawValue ?? "")
-        let taken = { (way: @escaping () -> Void) -> () -> Void in { if stood { way() } } }
+        // One way on takes another's place as it is pressed.
+        let stand = Self.stand(state)
+        let taken = { (way: @escaping () -> Void) -> () -> Void in { if feed.stood == stand { way() } } }
         let goOn = taken(goOnNow)
         let carry = taken(carryOn)
         AskPlane(
@@ -945,12 +947,15 @@ struct ChatBlocked: View {
                 }
             }
         }
-        .task(id: state) {
-            (stands, sent) = (nil, false)
+        .task(id: stand) {
+            (feed.stood, sent) = (nil, false)
             try? await Task.sleep(for: ChatAsk.settle(typing: false))
-            if !Task.isCancelled { stands = state?.rawValue ?? "" }
+            if !Task.isCancelled { feed.stood = stand }
         }
     }
+
+    /// What of it is in front, as the feed's `stood` names it.
+    static func stand(_ state: PlanStop.Case?) -> String { "plan/" + (state?.rawValue ?? "") }
 
     private func goOnNow() {
         guard !sent else { return }

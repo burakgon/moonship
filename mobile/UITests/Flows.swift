@@ -4868,6 +4868,8 @@ final class Flows: XCTestCase {
             } else {
                 XCTAssertFalse(head.label.contains(" of "), head.label)
             }
+            // It takes a press once it has stood for a moment.
+            Thread.sleep(forTimeInterval: 0.5)
         }
         button("change-form").tap()
         asked("Which database should the project use?", "1 of 3")

@@ -345,9 +345,27 @@ import Testing
     }
 
     /// Presses a control of the chat in sight, as VoiceOver does, once it
-    /// takes a press.
+    /// takes a press: one of a card, once that has stood for a moment.
     func press(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws {
+        if id.hasPrefix("ask-") || id.hasPrefix("chat-going-") { try await until({ self.stands }, place) }
+        _ = try await press(place) { Self.name(of: $0) == id }
+    }
+
+    /// Presses one at once. Whether its card had stood for a moment by then,
+    /// as on a busy computer.
+    func pressEarly(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws -> Bool {
         try await press(place) { Self.name(of: $0) == id }
+    }
+
+    /// The card in front takes a press.
+    private var stands: Bool {
+        guard let card = feed.asked ?? feed.lingering else { return feed.stood == stopped }
+        return feed.stood == feed.stand(card)
+    }
+    /// How the feed names the plan that is used up, as it stands now.
+    private var stopped: String {
+        let stop = feed.state.flatMap { PlanStop(state: $0.fields) }
+        return ChatBlocked.stand(stop?.caseAt(UInt64(Date.now.timeIntervalSince1970)))
     }
 
     /// Whether a control of that name is in sight.
@@ -358,10 +376,10 @@ import Testing
 
     /// The same for one that has only what VoiceOver says of it.
     func press(label: String, _ place: SourceLocation = #_sourceLocation) async throws {
-        try await press(place) { $0.isAccessibilityElement && $0.accessibilityLabel == label }
+        _ = try await press(place) { $0.isAccessibilityElement && $0.accessibilityLabel == label }
     }
 
-    private func press(_ place: SourceLocation, _ meant: (NSObject) -> Bool) async throws {
+    private func press(_ place: SourceLocation, _ meant: (NSObject) -> Bool) async throws -> Bool {
         Self.heard
         var control: NSObject?
         for _ in 0..<1_000 {
@@ -371,8 +389,10 @@ import Testing
             try await Task.sleep(for: .milliseconds(4))
         }
         let found = try #require(control, "\(names)", sourceLocation: place)
+        let stood = stands
         _ = found.accessibilityActivate()
         try await Task.sleep(for: .milliseconds(60))
+        return stood
     }
 
     private static func name(of element: NSObject) -> String? {

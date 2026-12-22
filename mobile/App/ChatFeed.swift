@@ -79,6 +79,9 @@ final class ChatFeed {
     var questions = QuestionBook() { didSet { keepQuestions() } }
     /// A question the agent no longer tells, in sight for a moment.
     var lingering: ChatItem?
+    /// The card that has stood over the field for a moment (`stand`), and
+    /// takes a press: until then one was meant for what stood in its place.
+    var stood: String?
     @ObservationIgnored private var lingerEnd: Task<Void, Never>?
     /// The one it asked last, as it was told.
     @ObservationIgnored private var askedLast: ChatItem?

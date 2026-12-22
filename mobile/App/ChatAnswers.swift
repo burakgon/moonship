@@ -47,6 +47,10 @@ extension ChatFeed {
         return all.indices.contains(at) ? all[at] : .object([:])
     }
 
+    /// What of a card is in front, as `stood` names it: each of its
+    /// questions comes in the place of the one before.
+    func stand(_ card: ChatItem) -> String { "\(card.id)/\(given(card).index)" }
+
     /// Whether Answer has something to give for the question in front.
     func answers(_ card: ChatItem) -> Bool {
         let given = given(card), id = front(card)["id"]?.string ?? ""
