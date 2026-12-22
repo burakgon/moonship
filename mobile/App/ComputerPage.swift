@@ -60,6 +60,7 @@ struct ComputerPage: View {
             }
             if stand.unreached {
                 NavigationLink("Why Can’t I Connect?", value: MoreRoute.why(host.id))
+                    .lineLimit(2).minimumScaleFactor(0.7)
                     .accessibilityIdentifier("why-not-connected")
             }
         }

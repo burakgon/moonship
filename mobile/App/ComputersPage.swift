@@ -15,12 +15,14 @@ struct ComputersPage: View {
                 Section { ForEach(fleet.computers) { row($0) } }
             }
             if !unreached.isEmpty {
-                Section { why.accessibilityIdentifier("why-not-connected") }
+                // Its long word stays whole at the largest sizes.
+                Section { why.lineLimit(2).minimumScaleFactor(0.7).accessibilityIdentifier("why-not-connected") }
             }
         }
         .accessibilityIdentifier("computers-page")
         .overlay {
             if fleet.computers.isEmpty {
+                CardsGround()
                 ContentUnavailableView(
                     "No computers", systemImage: MoreRow.computers.symbol,
                     description: Text("Add the one your agents run on: Moonship there shows a code to scan.")

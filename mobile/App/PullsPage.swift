@@ -181,10 +181,7 @@ private struct PullLine: View {
             }
             if !type.isAccessibilitySize {
                 Spacer(minLength: 4)
-                if let opens {
-                    Image(systemName: opens).font(.footnote.weight(.semibold)).foregroundStyle(Ink.tertiary)
-                        .frame(height: 22 * signs)
-                }
+                if let opens { WaySign(name: opens).frame(height: 22 * signs) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

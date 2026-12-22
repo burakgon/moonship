@@ -110,10 +110,12 @@ struct FieldRow: LabeledContentStyle {
 
 /// The sign of a row that leads on by a button, as the system's links have it.
 struct WaySign: View {
+    /// Of a sign, not of words: too faint for those.
+    static let ink = Color(uiColor: .tertiaryLabel)
     var name = "chevron.right"
 
     var body: some View {
-        Image(systemName: name).font(.footnote.weight(.semibold)).foregroundStyle(Ink.tertiary)
+        Image(systemName: name).font(.footnote.weight(.semibold)).foregroundStyle(Self.ink)
             .accessibilityHidden(true)
     }
 }

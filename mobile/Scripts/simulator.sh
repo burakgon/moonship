@@ -342,6 +342,10 @@ with open(os.path.join(sys.argv[1], "gh-diff"), "w", encoding="utf-8") as out:
 PULL
             # Its Terminal is a row of the list: an agent done in it.
             talk "$shop" claude-code done "Draw less" "Draws only the rows that changed" "" "" >/dev/null
+            # The watcher is off here: the computer looks at the pull request
+            # once, as where a person opens its page, and lists it from then on.
+            fixture projects pull-page "$(listed folder "$shop" id)" >/dev/null ||
+                echo "The lab could not read its pull request." >&2
             # MS_TEST_ISSUES=1: an agent at work on issue #33 in a workspace
             # made for it, and an issue an agent wrote in a Terminal, which
             # waits for the person to send it.

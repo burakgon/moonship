@@ -82,9 +82,11 @@ struct ComputerEditor: View {
                         DisclosureGroup("SSH Fingerprints") {
                             ForEach(profile.endpoint.fingerprints, id: \.self) { key in
                                 Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
-                                    .textSelection(.enabled)
+                                    .textSelection(.enabled).tint(Color.primary)
                             }
                         }
+                        // Its sign is that of the rows beside it.
+                        .tint(WaySign.ink)
                     }
                 }
                 if let error { Text(verbatim: error).foregroundStyle(Ink.failedText) }
