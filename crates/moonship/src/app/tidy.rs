@@ -274,7 +274,8 @@ struct Laid {
     cross: Option<Rect>,
     view: Rect,
     rows: Vec<Rect>,
-    full: i32,
+    /// How far it scrolls at most, in pixels.
+    most: i32,
 }
 
 impl Floating {
@@ -318,7 +319,9 @@ impl Floating {
             Rect { x: end - wide, y: head.y + (head.height - px(28.)) / 2, width: wide, height: px(28.) }
         });
         let view = Rect { x: card.x, y: head.y + head.height + px(1.), width: card.width, height: (card.height - head.height - px(1.)).max(0) };
-        let mut y = view.y - (self.top * scale).round() as i32;
+        // One that got shorter since it was scrolled stands at its end.
+        let most = (full - view.height).max(0);
+        let mut y = view.y - ((self.top * scale).round() as i32).min(most);
         let rows = lines
             .iter()
             .map(|_| {
@@ -327,7 +330,7 @@ impl Floating {
                 r
             })
             .collect();
-        Laid { card, head, button, gear, cross, view, rows, full }
+        Laid { card, head, button, gear, cross, view, rows, most }
     }
 
     fn buttons(line: &Line, r: Rect, scale: f64) -> Vec<Rect> {
@@ -373,8 +376,8 @@ impl Floating {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing && key.code == 0x35 => return Outcome::Close,
             Event::Scroll(scroll) if laid.card.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                let room = f64::from((laid.full - laid.view.height).max(0)) / scale;
-                self.top = (self.top - by).clamp(0., room);
+                let most = f64::from(laid.most) / scale;
+                self.top = (self.top.min(most) - by).clamp(0., most);
                 view.request_frame();
             }
             Event::Left => self.hover = None,
@@ -904,6 +907,20 @@ mod tests {
         assert_eq!((local(at), clock(at)), ((2027, 1, 2), 8 * 60 + 15));
         assert!(until("2026-12-01", now, offset).is_err());
         assert!(until("2028-01-01", now, offset).is_err());
+    }
+
+    #[test]
+    fn a_list_that_got_shorter_stands_at_its_end_and_never_past_it() {
+        let lines = |n: usize| (0..n).map(|_| Line { icon: Icon::Archive, ink: None, title: "Search".into(), end: String::new(), under: String::new(), unread: false, buttons: vec!["Restore"] }).collect::<Vec<_>>();
+        let (size, above) = ((1280, 800), 800);
+        let mut page = Floating::new(None, "Archived Workspaces", ("", ""));
+        page.top = f64::from(page.lay_out(&lines(40), size, 1., above).most);
+        for n in (1..=40).rev() {
+            let laid = page.lay_out(&lines(n), size, 1., above);
+            let (first, last, view) = (laid.rows[0], *laid.rows.last().unwrap(), laid.view);
+            // Its last row at the foot, or all of them from the head.
+            assert!(last.y + last.height == view.y + view.height || first.y == view.y && last.y + last.height <= view.y + view.height, "{n}: {first:?} {last:?} {view:?}");
+        }
     }
 
     #[test]
