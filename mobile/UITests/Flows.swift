@@ -2956,15 +2956,17 @@ final class Flows: XCTestCase {
 
     /// At the largest text the session's menu is higher than a Duo's screen.
     /// The finger stays on what is seen of it: beside that it would close it.
+    /// The window is touched: a touch of the app goes to the folded screen.
     private func scrollMenu(to row: XCUIElement) {
         guard !(row.waitForExistence(timeout: 1.5) && row.isHittable) else { return }
         let first = NSPredicate(format: "label IN %@", ["Changes", "Değişiklikler"])
-        let whole = app.collectionViews.containing(first).firstMatch.frame
-        let seen = whole.intersection(app.windows.firstMatch.frame)
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let from = origin.withOffset(CGVector(dx: seen.midX, dy: seen.minY + seen.height * 0.7))
-        let to = origin.withOffset(CGVector(dx: seen.midX, dy: seen.minY + seen.height * 0.1))
-        for _ in 0..<4 where !(row.exists && row.isHittable) {
+        let window = app.windows.firstMatch
+        let seen = app.collectionViews.containing(first).firstMatch.frame.intersection(window.frame)
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        // Little by little: a long pull carries the row past the menu's top.
+        let from = origin.withOffset(CGVector(dx: seen.midX, dy: seen.midY + 80))
+        let to = origin.withOffset(CGVector(dx: seen.midX, dy: seen.midY - 80))
+        for _ in 0..<6 where !(row.exists && row.isHittable) {
             from.press(forDuration: 0, thenDragTo: to)
             _ = row.waitForExistence(timeout: 1.5)
         }
