@@ -380,6 +380,25 @@ fn what_is_typed_in_the_right_panel_never_goes_into_the_reply_beside_it() {
     assert!(app.scene().contains(" Orbit again\n"), "{}", app.scene());
 }
 
+/// The card's lower corners are round under a pull request's page and under
+/// a file, as they are under a Terminal: each had its square ground there.
+#[test]
+fn the_cards_corners_stay_round_with_a_pull_request_and_a_file_in_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    for look in ["dark", "light"] {
+        app.ask(&format!("appearance {look}"));
+        let page = rect_of(&app.scene(), "pr page ");
+        assert_eq!(corners_are_round(&mut app, &host, page), [true; 2], "a pull request's page, {look}");
+    }
+    let page = rect_of(&app.scene(), "pr page ");
+    app.click("button files");
+    see(&mut app, "\nexplorer-file README.md ");
+    app.click("explorer-file README.md");
+    see(&mut app, "\nfile-tab README.md ");
+    assert_eq!(corners_are_round(&mut app, &host, page), [true; 2], "a file");
+}
+
 /// What the strip opens stands over a pull request's page and has the keys,
 /// and the page has them again once it is put away.
 #[test]

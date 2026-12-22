@@ -89,6 +89,23 @@ fn list_card(app: &mut App) -> [i32; 4] {
     std::array::from_fn(|_| numbers.next().unwrap())
 }
 
+/// Whether the window's own ground shows outside the two lower corners of
+/// the card everything is worked on in, where `part` of it is drawn over:
+/// read from a frame, in the gap under the card and in the corner.
+fn corners_are_round(app: &mut App, host: &Client, [x, y, width, height]: [i32; 4]) -> [bool; 2] {
+    app.still();
+    let frame = host.0.join("corners.png");
+    app.ask(&format!("frame {}", frame.display()));
+    let (wide, _, pixels) = ::desktop::png::read(&frame).unwrap();
+    let at = |x: i32, y: i32| {
+        let at = (y as usize * wide + x as usize) * 4;
+        pixels[at..at + 4].to_vec()
+    };
+    let bottom = y + height;
+    assert_ne!(at(x + width / 2, bottom - 4), at(x + width / 2, bottom + 6), "the card and the window look the same");
+    [(x, -6), (x + width - 1, 6)].map(|(edge, out)| at(edge, bottom - 1) == at(edge + out, bottom + 6))
+}
+
 /// How tall Search's card `width` wide is with its field and its row of
 /// tabs over `rows`, or over the window's empty state, three rows high,
 /// that says there are none: its width, 620 points, tells its scale. It has

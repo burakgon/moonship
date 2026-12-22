@@ -454,6 +454,7 @@ impl Viewer {
         if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).filter(|_| keys) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
+        self.round_off(self.pull_room(), marks);
     }
 
     pub(super) fn describe_pull_page(&self) -> String {

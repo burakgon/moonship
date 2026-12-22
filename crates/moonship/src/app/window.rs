@@ -1707,6 +1707,13 @@ impl Viewer {
     }
 
     /// Where a document is in the card.
+    /// The card's round corners, over a page or a bar on `part` of it.
+    fn round_off(&self, part: Rect, marks: &mut Vec<Mark<'_>>) {
+        if let Some(bar) = &self.bar {
+            super::look::round_off(&mut super::card::Paint { marks, scale: self.glyphs.scale }, bar.card(), part, &self.theme);
+        }
+    }
+
     fn review_area(&self) -> Rect {
         self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace())
     }
@@ -3946,8 +3953,10 @@ impl Viewer {
         // What a tool or a message to an agent covers stays in view behind.
         if let Some(file) = self.files.as_mut().filter(|_| self.renaming.is_some()) {
             file.draw_behind(view, page, self.glyphs.scale, &self.theme, &mut over);
+            self.round_off(page, &mut over);
         } else if let Some(key) = behind {
             self.editors.draw(key, view, page, self.glyphs.scale, &self.theme, &mut over);
+            self.round_off(page, &mut over);
         }
         if let (Some(field), Some(renaming), Some(bar)) = (self.name_field(), &self.renaming, &self.bar) {
             let name = renaming.name.shown(&mut self.glyphs, field.text(), (&self.marked.0, self.marked.1));
@@ -3969,12 +3978,14 @@ impl Viewer {
         let middle = self.screen.is_some() || self.middle_open();
         if let Some(changes) = self.changes.as_mut().filter(|_| !middle) {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
+            self.round_off(page, &mut over);
         }
         let file_area = self.file_area();
         let open_in = self.editor_for(false).map(|(_, name, more)| (name, more));
         if let Some(f) = self.files.as_mut().filter(|_| !middle) && self.renaming.is_none() {
             f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
+            self.round_off(file_area, &mut over);
         }
         if !middle {
             self.draw_pull_page(view, &mut over, pull_files);

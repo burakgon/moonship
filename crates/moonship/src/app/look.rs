@@ -108,6 +108,26 @@ pub fn middle(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
     p.fill(r, 12., tint(theme.background, 0xff));
 }
 
+/// The lower corners of the work card `card` again, over what was drawn
+/// with a square ground on `part` of it: outside their arc the window's own
+/// ground, and the card's hairline.
+pub fn round_off(p: &mut Paint<'_, '_>, card: Rect, part: Rect, theme: &Theme) {
+    let round = p.px(12.);
+    let y = card.y + card.height - round;
+    for x in [card.x, card.x + card.width - round] {
+        let corner = Rect { x, y, width: round, height: round };
+        if part.x >= x + round || part.x + part.width <= x || part.y + part.height <= y {
+            continue;
+        }
+        p.marks.push(Mark::Clip(Some(corner)));
+        // As wide as a square corner stands out of its arc, and more.
+        for (out, radius, ink) in [(p.px(6.), round + p.px(6.), tint(theme.chrome.window, 0xff)), (p.px(0.5).max(1), p.px(12.5), theme.chrome.edge)] {
+            p.marks.push(Mark::Edge { x: card.x - out, y: card.y - out, width: (card.width + 2 * out) as u16, height: (card.height + 2 * out) as u16, radius: radius as u16, line: out as u16, color: ink });
+        }
+        p.marks.push(Mark::Clip(None));
+    }
+}
+
 /// What the cross of a page says under the pointer: its name, and Esc,
 /// which still closes it, in the tip's cap.
 pub const CLOSE_TIP: &str = "Close (Esc)";
