@@ -51,6 +51,7 @@
 "Choose a regular file, not a link." = "Bir bağlantı yerine normal bir dosya seçin.";
 "Choose a valid filename." = "Geçerli bir dosya adı seçin.";
 "Choose a valid session name." = "Geçerli bir oturum adı seçin.";
+"%@ is not installed on the computer." = "%@ bilgisayarda kurulu değil.";
 "Clarified" = "Açıklığa kavuştu";
 "Clear" = "Temizle";
 "Clear Search" = "Aramayı Temizle";

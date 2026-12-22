@@ -32,3 +32,12 @@ import Testing
     let duplicate = Data("@2:1:0:Editor\n@2:2:1:Logs\n".utf8)
     #expect(throws: BridgeFailure.malformed) { try Multiplexer.tmux.tabs(from: duplicate) }
 }
+
+/// Without the program there is nothing to list, and the computer says why in
+/// words: a person read that a command ended with 127.
+@Test func aComputerWithoutTheProgramSaysThatItIsNotInstalled() {
+    for program in Multiplexer.allCases {
+        #expect(program.list.contains("command -v \(program.rawValue) >/dev/null || "))
+        #expect(program.list.contains(String(localized: "\(program.title) is not installed on the computer.")))
+    }
+}

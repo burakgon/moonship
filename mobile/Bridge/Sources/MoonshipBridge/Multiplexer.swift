@@ -30,14 +30,14 @@ public enum Multiplexer: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     public var list: String {
-        switch self {
-        case .tmux:
-            tool("command -v tmux >/dev/null || exit 127\ntmux -u list-sessions -F '#{session_name}' 2>/dev/null || :")
-        case .zellij:
-            tool(
-                "command -v zellij >/dev/null || exit 127\nzellij list-sessions --short --no-formatting 2>/dev/null || :"
-            )
-        case .herdr: tool("exec herdr session list --json")
+        // A computer without the program answers in these words, and they
+        // are read as why there is nothing to list.
+        let missing = Shell.quote(String(localized: "\(title) is not installed on the computer."))
+        let there = "command -v \(rawValue) >/dev/null || { printf '%s\\n' \(missing) >&2; exit 127; }\n"
+        return switch self {
+        case .tmux: tool(there + "tmux -u list-sessions -F '#{session_name}' 2>/dev/null || :")
+        case .zellij: tool(there + "zellij list-sessions --short --no-formatting 2>/dev/null || :")
+        case .herdr: tool(there + "exec herdr session list --json")
         }
     }
 
