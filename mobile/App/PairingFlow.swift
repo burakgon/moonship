@@ -430,7 +430,7 @@ struct ReviewStep: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: code.name).font(.headline)
-                        Text(verbatim: code.account).font(.subheadline.monospaced()).foregroundStyle(Ink.secondary)
+                        Text(verbatim: code.account).font(.subheadline.monospaced())
                             .textSelection(.enabled).tint(Color.primary).accessibilityIdentifier("pair-destination")
                     }
                     .fixedSize(horizontal: false, vertical: true)
