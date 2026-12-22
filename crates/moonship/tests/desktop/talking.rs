@@ -897,6 +897,25 @@ fn a_double_click_on_send_again_sends_once_more() {
     assert_eq!(said(), 2);
 }
 
+/// A folder dropped on a chat has its path written in the field, as in a new
+/// workspace's words: it did nothing. What cannot be read is named.
+#[test]
+fn a_folder_dropped_on_a_chat_has_its_path_written() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    until(|| rect_of(&app.scene(), "talk-column ")[2] > 0);
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    let folder = host.0.join("Orbit");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, folder.display()));
+    until(|| composer(&mut app).trim_end() == folder.display().to_string());
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, host.0.join("gone.txt").display()));
+    see(&mut app, &format!("\ntalk-warning {id} 0 0 0 0 gone.txt could not be read, and does not go with the message."));
+    assert!(!app.scene().contains(" | files "), "{}", app.scene());
+}
+
 /// What waits stands at the conversation's end, under its last row and over
 /// the field, in the order it goes. The next to go says what can be done
 /// with it; another says so only while the pointer is over it, beside it,

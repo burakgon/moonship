@@ -603,8 +603,25 @@ impl Talk {
     /// Puts files with the next message, and sends them on their way.
     pub fn attach(&mut self, paths: &[String]) {
         for path in paths {
-            let Some(file) = File::of(path) else { continue };
-            self.attach_file(file);
+            match File::of(path) {
+                Some(file) => self.attach_file(file),
+                None => self.attach_no_file(path),
+            }
+        }
+    }
+
+    /// What is no file to go with a message. The path of a folder is
+    /// written, as in a new workspace's words, where the agent is on this
+    /// computer; else the field says that it does not go, and why.
+    fn attach_no_file(&mut self, path: &str) {
+        let at = std::path::Path::new(path);
+        let name = at.file_name().unwrap_or(at.as_os_str()).to_string_lossy();
+        if !at.is_dir() {
+            self.composer.warning = Some(format!("{name} could not be read, and does not go with the message."));
+        } else if self.route.remote() {
+            self.composer.warning = Some(format!("{name} is a folder of this computer: only files go with a message."));
+        } else {
+            self.insert(&if path.contains(char::is_whitespace) { format!("\"{path}\" ") } else { format!("{path} ") });
         }
     }
 
