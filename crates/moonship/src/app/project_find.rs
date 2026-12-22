@@ -896,7 +896,7 @@ impl ProjectFind {
                 };
                 return Outcome::Stay;
             }
-            Some("open" | "editor") if self.focus == Focus::With && key.modifiers & modifiers::COMMAND != 0 => {
+            Some("open" | "editor") if self.focus == Focus::With && primary => {
                 self.replace(view, None);
                 return Outcome::Stay;
             }
@@ -982,7 +982,8 @@ impl ProjectFind {
             MouseKind::Up if mouse.button == 0 => {
                 (self.words.dragging, self.with.dragging, self.files.dragging) = (false, false, false);
                 if let Some(held) = self.held.take().filter(|held| Some(*held) == part) {
-                    return self.press(view, held, mouse.modifiers & modifiers::COMMAND != 0);
+                    let editor = mouse.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && mouse.modifiers & modifiers::CONTROL != 0;
+                    return self.press(view, held, editor);
                 }
             }
             _ => {}

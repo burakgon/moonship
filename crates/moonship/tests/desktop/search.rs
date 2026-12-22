@@ -616,6 +616,40 @@ fn find_in_files_goes_along_with_the_project_in_front() {
     assert_eq!(std::fs::read_to_string(atlas.join("main.rs")).unwrap(), "one\nneedle\n");
 }
 
+/// ⌘Return in the field of what comes in place of the words replaces them
+/// all, and a press with ⌘ held on a line opens it in the person's own
+/// editor. On Linux both are Ctrl's, and the first opened the editor too.
+#[test]
+fn the_words_found_are_replaced_and_a_line_opened_in_the_editor_with_the_keys_of_this_system() {
+    let (held, keys) = if cfg!(target_os = "linux") { ("control", 1 << 18) } else { ("command", 1 << 20) };
+    let host = Client::new();
+    host.has_editors(&["code"]);
+    std::fs::write(host.lab().join("editors/code"), "#!/bin/sh\necho \"$*\" >> \"$HOME/edited\"\n").unwrap();
+    let orbit = searched(&host, "Orbit", &[("main.rs", "needle\n"), ("pane.rs", "one\nneedle\n")]);
+    terminal_in(&host, "Orbit", "Shell");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1250 790");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some());
+    look_for(&mut app, "needle");
+    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:1".into(), "pane.rs:2".into()]));
+    app.click("find-in-files with");
+    app.ask("commit pin");
+    send_key(&mut app, 0x24, keys);
+    let read = |name: &str| std::fs::read_to_string(orbit.join(name)).unwrap();
+    until(|| read("main.rs") == "pin\n" && read("pane.rs") == "one\npin\n");
+    app.click("find-in-files undo");
+    until(|| read("main.rs") == "needle\n" && read("pane.rs") == "one\nneedle\n");
+    until(|| found(&mut app).1 == ["main.rs:1", "pane.rs:2"]);
+    let edited = || std::fs::read_to_string(host.0.join("edited")).unwrap_or_default();
+    assert_eq!(edited(), "");
+    let (x, y) = app.center_of("find-in-files-line pane.rs:2");
+    for kind in ["down", "up"] {
+        app.ask(&format!("mouse {kind} 0 {x} {y} 1 {held}"));
+    }
+    until(|| edited().contains("pane.rs:2"));
+}
+
 /// The shell of the project's tab went into another project, which has a
 /// file of the same name. A line found opens the file it is in, through a
 /// tab that stands in the project, and where none does it says so: never the
