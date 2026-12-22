@@ -338,3 +338,24 @@ fn escape_gives_a_projects_variable_back_the_value_it_has() {
     assert!(host.ok(&["projects", "settings", &orbit]).contains(r#"{"name":"API_URL","value":"https://one.test"}"#));
     assert!(host.ok(&["projects", "value", &orbit, "TOKEN"]).contains(r#""value":"a-long-secret""#));
 }
+
+#[test]
+fn the_eye_of_a_variable_leaves_what_is_typed_and_says_why_it_shows_none() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    variables(&host, &orbit, &["TOKEN=a-long-secret", "OTHER_TOKEN=another-long-secret"]);
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "variables");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some("dotted"));
+    // A new value begun before the one it has was told.
+    app.at_once(&["click-on button projects-eye-0".into(), "click-on projects-field env-value-0".into(), "commit a-newer-one".into()]);
+    until(|| app.scene().lines().any(|line| line.starts_with("button projects-eye-0 ") && line.contains(" open")));
+    app.still();
+    assert_eq!(field(&mut app, "env-value-0").as_deref(), Some("a-newer-one"), "{}", app.scene());
+    app.click("projects-field env-name-0");
+    until(|| host.ok(&["projects", "value", &orbit, "TOKEN"]).contains(r#""value":"a-newer-one""#));
+    // One that was taken away elsewhere has none to show.
+    variables(&host, &orbit, &["OTHER_TOKEN"]);
+    app.click("button projects-eye-1");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(" | OTHER_TOKEN is not set in this project.")));
+}

@@ -930,15 +930,20 @@ impl ProjectsPage {
                     }
                 }
             }
-            Asked::Value(root, name) => {
-                if let Ok(body) = said
-                    && let Some(value) = json::parse(&body).as_ref().and_then(|v| super::projects::text(v, "value"))
-                    && in_front
-                    && self.root() == Some(root.as_str())
-                    && let Some(row) = self.env.iter_mut().find(|row| row.held.as_deref() == Some(name.as_str()))
-                {
-                    row.value = TextField::new(value, false);
-                    row.shown = true;
+            Asked::Value(_, name) => {
+                let Some(at) = self.env.iter().position(|row| row.held.as_deref() == Some(name.as_str())).filter(|_| shown) else { return };
+                match said {
+                    Ok(body) => {
+                        let value = json::parse(&body).as_ref().and_then(|v| super::projects::text(v, "value"));
+                        if let (Some(value), Some(row)) = (value, self.env.get_mut(at)) {
+                            // What was typed over it since stays.
+                            if row.value.value.is_empty() {
+                                row.value = TextField::new(value, false);
+                            }
+                            row.shown = true;
+                        }
+                    }
+                    Err(why) => self.refused = Some((format!("var:{at}"), why)),
                 }
             }
             Asked::About(root) => {
