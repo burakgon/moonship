@@ -1219,6 +1219,8 @@ final class Computer: Identifiable {
             facts[key] = nil
         }
         for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+        // What is written in a chat is for the conversation its Terminal shows now.
+        for terminal in terminals.values { terminal.openChat?.goOn(with: terminal.conversation) }
         if selected == nil || !ids.contains(selected ?? 0) {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()

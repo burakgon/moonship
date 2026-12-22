@@ -2069,3 +2069,6 @@
 "should be updated" = "güncellenmeli";
 "up to date" = "güncel";
 "waits for a review" = "inceleme bekliyor";
+
+/* A chat's field: where what stands in it came from. */
+"This Terminal shows another conversation now: what you wrote for the one before stands here." = "Bu Terminal artık başka bir konuşmayı gösteriyor: öncekine yazdıkların burada.";

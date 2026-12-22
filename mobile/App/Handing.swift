@@ -30,10 +30,8 @@ extension Computer {
         for _ in 0..<40 {
             if agent.showsChatView {
                 let feed = agent.chatFeed()
-                // The words left in the field come with the chat, and stay.
-                if feed.state != nil {
-                    feed.draft = feed.draft.isEmpty ? text : feed.draft + "\n\n" + text
-                    feed.typed()
+                // They stay after what its field holds, kept with the conversation.
+                if feed.state != nil, agent.chatTakesWords, feed.add(text) {
                     written()
                     return true
                 }

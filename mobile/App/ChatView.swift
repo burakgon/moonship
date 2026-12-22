@@ -243,6 +243,7 @@ struct ChatView: View {
     /// What is asked from here on is meant for the conversation shown now.
     private func resume() {
         guard let chat = terminal.conversation else { return }
+        feed.goOn(with: chat)
         feed.session.meant = terminal.followed ? chat : nil
         feed.resume(chat: chat)
     }

@@ -18,6 +18,12 @@ import Testing
     var chats = [TerminalID: [String]]()
     /// What the app wrote to each.
     private(set) var written = [TerminalID: String]()
+    /// What a chat says to a line the app wrote to it, by its Terminal.
+    var talk: ((TerminalID, [String: Any]) -> [String])?
+    /// A line not whole yet, by its stream.
+    private var begun = [UInt32: String]()
+    /// The streams the app has opened to each chat, the last one last.
+    private var open = [TerminalID: [UInt32]]()
     private var held = [(id: UInt32, words: [String])]()
     private let pipe: Pipe
     private var running: Task<Void, Never>?
@@ -40,9 +46,10 @@ import Testing
         pipe.receive = { [weak self] id, words in self?.answer(id, words) }
         let pipe = pipe
         pipe.opened = { [weak self] id, terminal in
+            self?.open[terminal, default: []].append(id)
             for line in self?.chats[terminal] ?? [] { pipe.say(line, on: id) }
         }
-        pipe.wrote = { [weak self] terminal, words in self?.written[terminal, default: ""] += words }
+        pipe.wrote = { [weak self] id, terminal, words in self?.wrote(words, to: terminal, on: id) }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
         host.projects.refresh(on: host)
@@ -58,6 +65,21 @@ import Testing
     func until(_ done: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<2_000 where !done() { try await Task.sleep(for: .milliseconds(2)) }
         try #require(done(), sourceLocation: place)
+    }
+
+    /// The chat of a Terminal says a line by itself.
+    func say(_ line: String, in terminal: TerminalID) {
+        if let id = open[terminal]?.last { pipe.say(line, on: id) }
+    }
+
+    private func wrote(_ words: String, to terminal: TerminalID, on id: UInt32) {
+        written[terminal, default: ""] += words
+        var lines = (begun[id, default: ""] + words).components(separatedBy: "\n")
+        begun[id] = lines.removeLast()
+        for line in lines {
+            guard let asked = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+            for answer in talk?(terminal, asked) ?? [] { pipe.say(answer, on: id) }
+        }
     }
 
     /// Those asked with this first word.
@@ -98,7 +120,7 @@ import Testing
         var receive: (@MainActor (UInt32, [String]) -> Void)?
         /// A chat was opened, on a channel of its own.
         var opened: (@MainActor (UInt32, TerminalID) -> Void)?
-        var wrote: (@MainActor (TerminalID, String) -> Void)?
+        var wrote: (@MainActor (UInt32, TerminalID, String) -> Void)?
         private var chats = [UInt32: TerminalID]()
         private var bytes = Data()
         private var questions = [UInt32: Data]()
@@ -120,12 +142,14 @@ import Testing
                 let body = Data(bytes.dropFirst(9).prefix(size))
                 bytes = Data(bytes.dropFirst(9 + size))
                 if kind == 2 { take(body, of: id) }
+                // It is there: one that leaves this without an answer for two seconds is lost.
+                if kind == 5 { source.yield(.bytes(Data([6]) + little(Int(id)) + little(0))) }
             }
         }
 
         private func take(_ body: Data, of id: UInt32) {
             if let chat = chats[id] {
-                return MainActor.assumeIsolated { wrote?(chat, String(decoding: body, as: UTF8.self)) }
+                return MainActor.assumeIsolated { wrote?(id, chat, String(decoding: body, as: UTF8.self)) }
             }
             let all = questions[id, default: Data()] + body
             questions[id] = all

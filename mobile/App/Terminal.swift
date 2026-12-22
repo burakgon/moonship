@@ -203,15 +203,19 @@ final class Terminal: Identifiable {
     func chatFeed() -> ChatFeed {
         if let chat { return chat }
         let feed = ChatFeed(terminal: id)
+        feed.goOn(with: conversation)
         chat = feed
         return feed
     }
     /// A followed conversation that ended leaves its feed: one begun anew in
-    /// the Terminal is read from its start.
+    /// the Terminal is read from its start. What was being written stays.
     func forgetEndedChat() {
-        guard let chat, chat.gone || chat.state?.phase == "ended" else { return }
-        chat.detach()
-        self.chat = nil
+        guard let ended = chat, ended.gone || ended.state?.phase == "ended" else { return }
+        ended.detach()
+        let feed = ChatFeed(terminal: id)
+        feed.writing = ended.writing
+        feed.goOn(with: conversation)
+        chat = feed
     }
     // Interactive programs always keep their real terminal. Chat is an
     // alternate view of a consultation owned by this terminal's Keeper.

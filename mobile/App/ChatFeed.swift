@@ -21,14 +21,25 @@ final class ChatFeed {
     var said: [String: String] = [:]
     /// Why an answer did not go, by the card that still waits for one.
     var refused: [String: String] = [:]
+    /// What stands in the composer: the conversation's own.
+    var writing = ChatWriting()
     /// What is being written in the composer. Set from elsewhere it is a
     /// message of its own; what the person types comes through `write`.
-    var draft = "" { didSet { if draft != oldValue { wordsCard = nil } } }
+    var draft: String {
+        get { writing.text }
+        set {
+            if newValue != writing.text { wordsCard = nil }
+            writing.text = newValue
+        }
+    }
     /// The approval the field's words were begun under: they are its "don't,
     /// do this instead", and answer no other card.
     private var wordsCard: String?
-    /// Files chosen here, to go with the words: kept while the tab is.
-    var attached: [Attachment] = []
+    /// Files chosen here, to go with the words.
+    var attached: [Attachment] {
+        get { writing.attached }
+        set { writing.attached = newValue }
+    }
     /// How many more are being read: the words wait for them.
     private(set) var reading = 0
     private var reads = UUID()
@@ -64,7 +75,8 @@ final class ChatFeed {
     /// A question the agent no longer tells, in sight for a moment.
     var lingering: ChatItem?
     @ObservationIgnored var lingerEnd: Task<Void, Never>?
-    /// What the field says of words a question that went left in it.
+    /// What the field says of words that were put in it: a question that
+    /// went left them, or a conversation its Terminal showed before.
     var fieldNote: String?
     @ObservationIgnored private var questionsKey: String?
     /// What this phone kept from before the app closed was sent again.
@@ -169,6 +181,7 @@ final class ChatFeed {
         let card = ChatAsk.card(for: words, over: draft, written: wordsCard, asked: asked)
         draft = words
         wordsCard = card
+        if ChatAsk.words(words) == nil { fieldNote = nil }
         typed()
     }
 

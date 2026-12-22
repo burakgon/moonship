@@ -44,7 +44,7 @@ extension ChatFeed {
             } catch ChatFailure.refused(let words) {
                 problemWithSend = words
                 // Words that did not go are where they were written.
-                draft = draft.isEmpty ? entry.text : entry.text + "\n\n" + draft
+                draft = ChatWriting.joined([entry.text, draft])
             } catch { return }
             ChatOutbox.save(ChatOutbox.entries(chat).filter { $0.key != entry.key }, chat)
             outbox = ChatOutbox.entries(chat)
@@ -66,11 +66,9 @@ extension ChatFeed {
     /// Words and files that did not reach the chat, in its field again:
     /// over what was written there since.
     func writeAgain(_ words: String, files: [Attachment], chat: String) {
-        let kept = draft.isEmpty ? UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? "" : draft
-        draft = [words, kept].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        goOn(with: chat)
+        draft = ChatWriting.joined([words, draft])
         attached = files + attached
-        // The field reads it from here when the chat comes in front.
-        UserDefaults.standard.set(draft, forKey: "chat-draft-" + chat)
         typed()
     }
 }
@@ -221,7 +219,6 @@ struct ChatComposer<Over: View>: View {
         self.plane = plane()
     }
 
-    private var chat: String { terminal.conversation ?? "" }
     private var working: Bool { ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "") }
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
 
@@ -303,7 +300,6 @@ struct ChatComposer<Over: View>: View {
         .animation(.snappy(duration: 0.25), value: shown)
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onAppear {
-            text = UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? ""
             #if DEBUG
                 // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.
                 if let words = UserDefaults.standard.string(forKey: "MoonshipTestDraft") {
@@ -314,13 +310,6 @@ struct ChatComposer<Over: View>: View {
                     }
                 }
             #endif
-        }
-        .onChange(of: text) {
-            #if DEBUG
-                // A picture's words are not the chat's own draft: they would stay for the next one.
-                if UserDefaults.standard.string(forKey: "MoonshipTestDraft") != nil { return }
-            #endif
-            UserDefaults.standard.set(text, forKey: "chat-draft-" + chat)
         }
         .task(id: asking.map { String($0.mark) }) {
             if let mark = asking?.mark { await load(mark) }
@@ -343,14 +332,18 @@ struct ChatComposer<Over: View>: View {
         }
     }
 
-    /// A question's words that went, put back in the field, and what did not go.
+    /// Where words in the field came from that were not written for what is
+    /// shown now, and what did not go.
     @ViewBuilder private var notes: some View {
-        if feed.fieldNote == QuestionBook.moved {
-            // Words of a question that went, put in the field (0.31).
-            Text("The question went before it was answered: what you wrote for it is in the field.")
-                .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("chat-field-note")
+        if let note = feed.fieldNote {
+            Text(
+                note == QuestionBook.moved
+                    ? "The question went before it was answered: what you wrote for it is in the field."
+                    : "This Terminal shows another conversation now: what you wrote for the one before stands here."
+            )
+            .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("chat-field-note")
         }
         if let words = feed.problemWithSend {
             Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
