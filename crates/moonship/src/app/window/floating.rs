@@ -14,8 +14,10 @@ use crate::app::{
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-/// How long a toast stays, while the pointer is not on it.
+/// How long a toast stays, while the pointer is not on it; and one that
+/// says why something could not be done, which is read, not glanced at.
 const TOAST_FOR: Duration = Duration::from_secs(5);
+const FAILED_FOR: Duration = Duration::from_secs(10);
 /// The most toasts at once: an older one goes for a new one.
 const TOASTS: usize = 3;
 
@@ -47,6 +49,13 @@ pub(super) struct Shown {
     action: Option<(&'static str, isize)>,
     since: Instant,
     held: bool,
+}
+
+impl Shown {
+    /// How long it still stays, with the pointer not on it.
+    fn left(&self) -> Duration {
+        (if self.failed { FAILED_FOR } else { TOAST_FOR }).saturating_sub(self.since.elapsed())
+    }
 }
 
 /// How an item of a menu looks beyond its words.
@@ -245,9 +254,11 @@ impl Viewer {
             .iter()
             .rev()
             .map(|shown| {
-                let wide = look::toast_wide(&Self::toast_of(shown, &self.theme), scale).min(w - px(32.)).min(px(420.)).max(0);
-                y -= px(36.);
-                let r = Rect { x: w - px(16.) - wide, y, width: wide, height: px(36.) };
+                let toast = Self::toast_of(shown, &self.theme);
+                let wide = look::toast_wide(&toast, scale).min(w - px(32.)).min(px(420.)).max(0);
+                let high = look::toast_high(&toast, wide, scale);
+                y -= high;
+                let r = Rect { x: w - px(16.) - wide, y, width: wide, height: high };
                 y -= px(8.);
                 r
             })
@@ -317,8 +328,8 @@ impl Viewer {
         match event {
             Event::Wake => {
                 let before = self.floating.toasts.len();
-                self.floating.toasts.retain(|shown| shown.held || shown.since.elapsed() < TOAST_FOR);
-                if let Some(next) = self.floating.toasts.iter().filter(|shown| !shown.held).map(|shown| TOAST_FOR.saturating_sub(shown.since.elapsed())).min() {
+                self.floating.toasts.retain(|shown| shown.held || !shown.left().is_zero());
+                if let Some(next) = self.floating.toasts.iter().filter(|shown| !shown.held).map(Shown::left).min() {
                     view.waker().wake_after(next);
                 }
                 if self.floating.toasts.len() != before {
@@ -335,7 +346,7 @@ impl Viewer {
                     let held = on == Some(at);
                     if shown.held && !held {
                         shown.since = Instant::now();
-                        view.waker().wake_after(TOAST_FOR);
+                        view.waker().wake_after(shown.left());
                     }
                     changed |= shown.held != held;
                     shown.held = held;

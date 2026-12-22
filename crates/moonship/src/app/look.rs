@@ -881,7 +881,13 @@ pub struct Toast<'a> {
     pub action: Option<&'a str>,
 }
 
-/// How wide a toast is.
+/// How high a toast with one line is, in points; what each line more adds,
+/// and the most it has.
+const TOAST: f64 = 36.;
+const TOAST_LINE: f64 = 18.;
+const TOAST_LINES: usize = 6;
+
+/// How wide a toast is with its words on one line.
 pub fn toast_wide(toast: &Toast<'_>, scale_: f64) -> i32 {
     let px = |n: f64| (n * scale_).round() as i32;
     let words = (Style::Quiet.wide(toast.words) * scale_).ceil() as i32;
@@ -889,19 +895,34 @@ pub fn toast_wide(toast: &Toast<'_>, scale_: f64) -> i32 {
     px(13.) + if toast.icon.is_some() { px(15. + 10.) } else { 0 } + words + action + px(12.)
 }
 
-/// A toast at `r`: its icon, its words and its action, in the ink's text.
-/// Gives back where the action is.
+/// How high a toast is that is `width` pixels wide: words with no room on
+/// one line go on to the next, and are not cut.
+pub fn toast_high(toast: &Toast<'_>, width: i32, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let room = width - (toast_wide(&Toast { words: "", icon: toast.icon, action: toast.action }, scale_));
+    let lines = crate::app::tasks_page::lines_of(toast.words, Style::Quiet, room, TOAST_LINES, scale_).len().max(1);
+    px(TOAST) + px(TOAST_LINE) * (lines as i32 - 1)
+}
+
+/// A toast at `r`: its icon, its words, on as many lines as it is high for,
+/// and its action, in the ink's text. Gives back where the action is.
 pub fn toast(p: &mut Paint<'_, '_>, r: Rect, toast: &Toast<'_>, over_action: bool, theme: &Theme) -> Option<Rect> {
     let c = &theme.chrome;
     float(p, r, Float::Toast, theme);
+    let more = ((r.height - p.px(TOAST)) / p.px(TOAST_LINE).max(1)).max(0);
+    let first = Rect { height: r.height - more * p.px(TOAST_LINE), ..r };
     let mut x = r.x + p.px(13.);
     if let Some((icon, ink)) = toast.icon {
-        p.sized(Rect { x, width: p.px(15.), ..r }, icon, 15., ink);
+        p.sized(Rect { x, width: p.px(15.), ..first }, icon, 15., ink);
         x += p.px(25.);
     }
-    let words = (Style::Quiet.wide(toast.words) * p.scale).ceil() as i32;
     let room = toast.action.map_or(r.x + r.width - p.px(12.), |a| r.x + r.width - p.px(12.) - (Style::Heading.wide(a) * p.scale).ceil() as i32 - p.px(12.));
-    p.text(Rect { x, width: words.min(room - x) + 1, ..r }, toast.words, Style::Quiet, Align::Start, c.label);
+    let lines = if more > 0 { crate::app::tasks_page::lines_of(toast.words, Style::Quiet, room - x, more as usize + 1, p.scale) } else { vec![toast.words.to_owned()] };
+    for (n, line) in lines.iter().enumerate() {
+        let words = (Style::Quiet.wide(line) * p.scale).ceil() as i32;
+        let at = Rect { x, y: first.y + p.px(TOAST_LINE) * n as i32, width: words.min(room - x) + 1, height: first.height };
+        p.text(at, line, Style::Quiet, Align::Start, c.label);
+    }
     let action = toast.action?;
     let w = (Style::Heading.wide(action) * p.scale).ceil() as i32;
     let at = Rect { x: r.x + r.width - p.px(12.) - w, width: w + 1, ..r };
@@ -1006,6 +1027,35 @@ mod tests {
         assert_eq!(OLED.shadow_ink(), None);
         assert!(DARK.shadow_ink().is_some() && LIGHT.shadow_ink().is_some());
         assert_eq!(LIGHT.plane(2), [0xff; 3]);
+    }
+
+    /// A notice wider than it may be says all its words, on further lines:
+    /// why something could not be done stands at the end of them.
+    #[test]
+    fn a_notice_too_long_for_a_line_says_all_its_words() {
+        let words = "late-box was not added. The key was refused. Check ~/.ssh/config, then try again.";
+        let icon = Some((Icon::Problem, [0; 3]));
+        let whole = Toast { icon, words, action: None };
+        let one = toast_wide(&whole, 2.);
+        // As wide as its words: one line. Narrower: more, each inside it.
+        for (width, more) in [(one, false), (one * 2 / 3, true), (one / 2, true)] {
+            let r = Rect { x: 0, y: 0, width, height: toast_high(&whole, width, 2.) };
+            assert_eq!(r.height > 72, more, "{width}");
+            let mut marks = Vec::new();
+            toast(&mut Paint { marks: &mut marks, scale: 2. }, r, &whole, false, &DARK);
+            let lines: Vec<(&str, i32, i32, i32)> = marks.iter().filter_map(|m| if let Mark::Label { text, x, y, width, .. } = m { Some((text.as_ref(), *x, *y, i32::from(*width))) } else { None }).collect();
+            assert_eq!(lines.iter().map(|line| line.0).collect::<Vec<_>>().join(" "), words);
+            for (text, x, y, wide) in lines {
+                assert!((Style::Quiet.wide(text) * 2.) as i32 <= wide && x + wide <= r.width && y > 0 && y < r.height, "{text} at {x} {y} {wide} in {r:?}");
+            }
+        }
+        // With more to say than there is room for, and a word at its end.
+        let long = Toast { icon: None, words: &words.repeat(TOAST_LINES * 3), action: Some("Undo") };
+        let r = Rect { x: 0, y: 0, width: one / 2, height: toast_high(&long, one / 2, 2.) };
+        let mut marks = Vec::new();
+        let undo = toast(&mut Paint { marks: &mut marks, scale: 2. }, r, &long, false, &DARK).unwrap();
+        let ends: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Label { text, x, width, .. } = m { (text != "Undo").then_some(*x + i32::from(*width)) } else { None }).collect();
+        assert!(ends.len() == TOAST_LINES && ends.iter().all(|&end| end <= undo.x + 14), "{ends:?} {undo:?}");
     }
 
     #[test]

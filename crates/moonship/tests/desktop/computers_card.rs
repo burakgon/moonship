@@ -256,6 +256,9 @@ fn one_that_fails_once_its_form_was_put_away_is_told_and_keeps_what_was_typed() 
     app.ask("command 7");
     says(&mut app, "computers-row late-box", "connecting | late-box");
     until(|| told(&mut app));
+    // All of it, on a further line: it was cut before why.
+    let [.., high] = rect_of(&app.scene(), "toast 0 ");
+    assert!(high > 72, "{}", app.scene());
     assert!(!app.scene().contains("\ncomputers-row late-box "), "{}", app.scene());
     let kept = |app: &mut App| {
         app.click("computers-add");
