@@ -610,7 +610,7 @@ impl Talks {
                 } else {
                     let hit = talk.hit(&frame, m.x, m.y);
                     match m.kind {
-                        MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0),
+                        MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
                         MouseKind::Dragged => {
                             if !talk.mouse_drag(&frame, m.x, m.y) {
                                 return Some(None);

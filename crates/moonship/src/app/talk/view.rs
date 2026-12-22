@@ -145,6 +145,35 @@ pub struct Point {
     pub char: usize,
 }
 
+/// What a press takes at once: a place between two characters, the word
+/// there, or the whole line, with what only the column broke of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grain {
+    Place,
+    Word,
+    Line,
+}
+
+/// The ends of the word of `text` at `at`: what is joined within it stays
+/// in it, as in "talk.rs", "well-known" and "don’t", and a sentence's stop
+/// does not. A sign is one of its own, and blanks are one together.
+fn word_at(text: &[char], at: usize) -> (usize, usize) {
+    let letter = |k: usize| text.get(k).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let joins = |k: usize| k > 0 && letter(k - 1) && letter(k + 1) && matches!(text.get(k), Some('.' | '-' | '\'' | '’'));
+    let word = |k: usize| letter(k) || joins(k);
+    // A press on a word's last half letter is at its end.
+    let at = if !word(at) && at > 0 && word(at - 1) { at - 1 } else { at.min(text.len().saturating_sub(1)) };
+    let same = |k: usize| if word(at) { word(k) } else { k == at || text.get(k).is_some_and(|c| c.is_whitespace()) && text[at].is_whitespace() };
+    let (mut from, mut to) = (at, at);
+    while from > 0 && same(from - 1) {
+        from -= 1;
+    }
+    while to < text.len() && same(to) {
+        to += 1;
+    }
+    (from, to)
+}
+
 /// What a press finds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
@@ -248,7 +277,8 @@ pub struct Talk {
     copied: Option<(String, Instant)>,
     pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
-    selecting: bool,
+    /// What a press took and still holds, for a drag to go on from.
+    selecting: Option<(Grain, (Point, Point))>,
     /// When it was last shown: a chat not shown for a while lets its line
     /// go, and keeps what it holds.
     pub seen: Instant,
@@ -416,7 +446,7 @@ impl Talk {
             copied: None,
             pressed: None,
             selection: None,
-            selecting: false,
+            selecting: None,
             seen: Instant::now(),
             wants: vec![],
             held_by: None,
@@ -994,14 +1024,24 @@ impl Talk {
         }
     }
 
-    pub fn mouse_down(&mut self, hit: Option<Hit>, shift: bool) {
+    /// A press: in text it begins a selection, of the word there with the
+    /// second click and of the line with the third.
+    pub fn mouse_down(&mut self, hit: Option<Hit>, shift: bool, clicks: usize) {
         match hit {
             Some(Hit::Text(point)) => {
-                self.selection = Some(match (&self.selection, shift) {
-                    (Some((a, _)), true) => (a.clone(), point),
-                    _ => (point.clone(), point),
-                });
-                self.selecting = true;
+                let (grain, taken) = match (&self.selection, shift) {
+                    (Some((a, _)), true) => (Grain::Place, (a.clone(), point)),
+                    _ => {
+                        let grain = match clicks {
+                            0 | 1 => Grain::Place,
+                            2 => Grain::Word,
+                            _ => Grain::Line,
+                        };
+                        (grain, self.taken(&point, grain))
+                    }
+                };
+                self.selection = Some(taken.clone());
+                self.selecting = Some((grain, taken));
                 self.pressed = None;
             }
             other => {
@@ -1013,22 +1053,66 @@ impl Talk {
         }
     }
 
+    /// The words or the lines go on by words or lines, and what the press
+    /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
-        if !self.selecting {
-            return false;
-        }
+        let Some((grain, (from, to))) = self.selecting.clone() else { return false };
         let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
-        if let Some(Hit::Text(point)) = self.text_at(frame, x, y)
-            && let Some((_, end)) = &mut self.selection
-        {
-            *end = point;
+        if let Some(Hit::Text(point)) = self.text_at(frame, x, y) {
+            self.selection = Some(if grain == Grain::Place {
+                (from, point)
+            } else {
+                let (first, last) = self.taken(&point, grain);
+                (from.min(first), to.max(last))
+            });
         }
         true
     }
 
+    /// What a press at `point` takes at once.
+    fn taken(&self, point: &Point, grain: Grain) -> (Point, Point) {
+        let nothing = (point.clone(), point.clone());
+        if grain == Grain::Place {
+            return nothing;
+        }
+        let Some(laid) = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(laid_of) else { return nothing };
+        let goes_on = |n: usize| laid.lines.get(n).is_some_and(|line| line.goes_on.is_some());
+        let (mut first, mut last) = (point.line, point.line);
+        while first > 0 && goes_on(first) {
+            first -= 1;
+        }
+        while goes_on(last + 1) {
+            last += 1;
+        }
+        // The line as it was before the column broke it, and of each of its
+        // characters where it stands: those of a blank left out at a break
+        // stand at the end of the line before.
+        let (mut text, mut places, mut at) = (vec![], vec![], 0);
+        for (n, line) in laid.lines.iter().enumerate().take(last + 1).skip(first) {
+            let chars: Vec<char> = feed::line_text(line).chars().collect();
+            for _ in 0..line.goes_on.filter(|_| n > first).unwrap_or(0) {
+                text.push(' ');
+                places.push(places.last().cloned().unwrap_or((n, 0)));
+            }
+            if n == point.line {
+                at = text.len() + point.char.min(chars.len());
+            }
+            for (k, c) in chars.into_iter().enumerate() {
+                text.push(c);
+                places.push((n, k));
+            }
+        }
+        if text.is_empty() {
+            return nothing;
+        }
+        let (from, to) = if grain == Grain::Word { word_at(&text, at) } else { (0, text.len()) };
+        let point = |(line, char): (usize, usize)| Point { row: point.row, line, char };
+        let (start, (line, char)) = (places[from.min(places.len() - 1)], places[to.max(1) - 1]);
+        (point(start), point((line, char + 1)))
+    }
+
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
-        if self.selecting {
-            self.selecting = false;
+        if self.selecting.take().is_some() {
             if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
                 self.selection = None;
             }
@@ -2178,6 +2262,21 @@ fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_takes_the_word_with_what_is_joined_in_it_and_no_stop_after_it() {
+        let taken = |text: &str, at: usize| {
+            let chars: Vec<char> = text.chars().collect();
+            let (from, to) = word_at(&chars, at);
+            chars[from..to].iter().collect::<String>()
+        };
+        let text = "Don’t cut talk.rs: a well-known 0.33.1 (ünlü) end.";
+        for (at, word) in [(0, "Don’t"), (5, "Don’t"), (6, "cut"), (12, "talk.rs"), (17, "talk.rs"), (22, "well-known"), (33, "0.33.1"), (40, "ünlü"), (47, "end"), (49, "end"), (50, ".")] {
+            assert_eq!(taken(text, at), word, "at {at}");
+        }
+        assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
+        assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
 
     #[test]
     fn a_link_leads_to_a_file_by_its_path_or_its_address_and_to_its_line() {

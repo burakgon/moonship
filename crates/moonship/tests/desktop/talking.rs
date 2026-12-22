@@ -279,6 +279,42 @@ fn a_selection_is_copied_as_it_was_written() {
     assert!(copied.contains("Skip the frames nothing changed in") && copied.contains("[the notes](https://example.com/notes)"), "{copied}");
 }
 
+/// As in every text on both systems: a double click takes the word, which a
+/// drag makes longer by whole words, and a triple click the line.
+#[test]
+fn a_double_click_selects_a_word_of_an_answer_and_a_triple_click_its_line() {
+    const LINE: &str = "Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.";
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-text i5 ");
+    let [x, y, w, _] = rect_of(&app.scene(), "talk-text i5 ");
+    let press = |app: &mut App, clicks: usize| {
+        for n in 1..=clicks {
+            app.ask(&format!("mouse down 0 {} {} {n}", x + 6, y + 12));
+            app.ask(&format!("mouse up 0 {} {} {n}", x + 6, y + 12));
+        }
+    };
+    press(&mut app, 2);
+    assert_eq!(app.ask("copy").trim(), "ok Idle");
+    press(&mut app, 3);
+    assert_eq!(app.ask("copy").trim(), format!("ok {LINE}"));
+    // Held, the second press goes on by words, back over the first too.
+    app.ask(&format!("mouse down 0 {} {} 2", x + 6, y + 12));
+    let mut ends = std::collections::BTreeSet::new();
+    for step in 1..=12 {
+        app.ask(&format!("mouse drag 0 {} {}", x + w * step / 24, y + 12));
+        let copied = app.ask("copy").trim().trim_start_matches("ok ").to_owned();
+        let rest = LINE.strip_prefix(copied.as_str()).unwrap_or_else(|| panic!("{copied}"));
+        assert!(!rest.starts_with(char::is_alphanumeric), "{copied} | {rest}");
+        ends.insert(copied.len());
+    }
+    assert!(ends.len() > 2, "{ends:?}");
+    app.ask(&format!("mouse drag 0 {} {}", x + 6, y + 12));
+    app.ask(&format!("mouse up 0 {} {}", x + 6, y + 12));
+    assert_eq!(app.ask("copy").trim(), "ok Idle");
+}
+
 /// What a turn came to, what a step ran and what one said are copied by a
 /// button beside each, as they were written, and the button says so for a
 /// moment. How full the conversation is stands beside Send, where the agent

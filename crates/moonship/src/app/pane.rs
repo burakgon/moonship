@@ -2566,7 +2566,7 @@ mod tests {
         // takes of a row is not lost.
         pane.hold_past_edge(at(-19., MouseKind::Dragged));
         let began = pane.pulled.unwrap().at;
-        let mut after = |pane: &mut Pane, ms| pane.pulled_rows(began + Duration::from_millis(ms));
+        let after = |pane: &mut Pane, ms| pane.pulled_rows(began + Duration::from_millis(ms));
         assert_eq!([20, 40, 60, 80, 120].map(|ms| after(&mut pane, ms)), [0, -1, 0, -1, -1]);
         pane.hold_past_edge(at(-199., MouseKind::Dragged));
         assert_eq!(after(&mut pane, 220), -15);
