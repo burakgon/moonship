@@ -1502,11 +1502,13 @@ impl PullsPage {
                 _ => n,
             };
             self.put_back();
-            if let Some((name, scope)) = self.views.get(n).cloned() {
-                self.views.remove(n);
-                self.renamed = Some((n, (name.clone(), scope.clone())));
-                self.scope = scope;
-                self.naming = Some(TextField::new(name, true));
+            if n < self.views.len() {
+                // What it holds is shown, its search too: that is what is
+                // kept under its new name.
+                self.use_view(waker, list, n);
+                let view = self.views.remove(n);
+                self.naming = Some(TextField::new(view.0.clone(), true));
+                self.renamed = Some((n, view));
                 self.focus = Some(Spot::ViewName);
             }
         } else if let Some(n) = word.strip_prefix("view-delete:").and_then(|n| n.parse::<usize>().ok())

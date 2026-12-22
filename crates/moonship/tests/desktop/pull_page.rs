@@ -541,6 +541,48 @@ fn views_are(app: &mut App, names: &[&str]) -> bool {
     shown == names
 }
 
+/// Whether the search over the list holds these words.
+fn searched(app: &mut App, words: &str) -> bool {
+    app.scene().lines().any(|line| line.strip_prefix("pulls field Filter ").and_then(|rest| rest.splitn(5, ' ').nth(4)) == Some(words))
+}
+
+/// Saves what the Pull Requests page shows as a view of this name.
+fn save_view(app: &mut App, name: &str) {
+    app.click("pulls button Save This View");
+    see(app, "\npulls view-name ");
+    app.ask("select-all");
+    app.ask(&format!("commit {name}"));
+    app.ask("key down 24 0 0d 0d 0d");
+}
+
+#[test]
+fn a_saved_view_has_its_search_still_under_its_new_name() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    app.click("pulls picker-author");
+    app.choose("sam");
+    app.ask("commit renderer");
+    until(|| searched(&mut app, "renderer"));
+    save_view(&mut app, "Drawing");
+    until(|| views_are(&mut app, &["Drawing"]));
+    // The search let go, everything shows again.
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| searched(&mut app, ""));
+    app.right_click("pulls view-0");
+    app.choose("Rename…");
+    see(&mut app, "\npulls view-name ");
+    app.ask("select-all");
+    app.ask("commit Renderer");
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| views_are(&mut app, &["Renderer"]));
+    // Chosen later, it shows what it did.
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| searched(&mut app, ""));
+    app.click("pulls view-0");
+    until(|| searched(&mut app, "renderer"));
+    assert!(std::fs::read_to_string(host.0.join("state/restore.pull-views")).unwrap().contains(r#""renderer""#));
+}
+
 /// Rename… on a saved view, then Esc or Cancel, leaves it as it was, in
 /// its place; and kept, also where another view is deleted meanwhile.
 #[test]
