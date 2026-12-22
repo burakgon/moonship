@@ -61,6 +61,12 @@ public struct QuestionBook: Codable, Equatable, Sendable {
     public private(set) var print: String?
     public var draft = QuestionDraft()
     public private(set) var left: [Left] = []
+    /// Its answer is on its way: what was written for it is with the chat,
+    /// and nowhere else unless it is not taken (`unsent`). Not kept: one that
+    /// was on its way as the app closed may never have gone.
+    public private(set) var sent = false
+
+    private enum CodingKeys: CodingKey { case ask, print, draft, left }
 
     public init() {}
 
@@ -89,7 +95,7 @@ public struct QuestionBook: Codable, Equatable, Sendable {
     /// The field as it is after.
     public mutating func asked(id: String, print: String, field: String) -> String {
         if ask == id { return field }
-        if ask != nil, self.print == print {
+        if ask != nil, !sent, self.print == print {
             ask = id
             return field
         }
@@ -121,20 +127,50 @@ public struct QuestionBook: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func leave(field: String) -> (field: String, moved: Bool) {
         guard ask != nil, let print else { return (field, false) }
-        let words = draft.ownWords
-        var after = field
-        var moved: Moved?
-        if !words.isEmpty {
-            let before = field
-            after = before.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? words : String(before.reversed().drop(while: \.isWhitespace).reversed()) + "\n\n" + words
-            moved = Moved(before: before, after: after)
+        if sent {
+            clear()
+            return (field, false)
         }
+        let next = Self.put(draft.ownWords, after: field)
         left.removeAll { $0.print == print }
         if left.count >= Self.leftMost { left.removeFirst() }
-        left.append(Left(print: print, draft: draft, moved: moved))
+        left.append(Left(print: print, draft: draft, moved: next.moved ? Moved(before: field, after: next.field) : nil))
         clear()
-        return (after, moved != nil)
+        return next
+    }
+
+    /// The answer to the question followed is on its way.
+    public mutating func sent(_ id: String) { if ask == id { sent = true } }
+
+    /// The answer to `id` was not taken. The question still followed has all
+    /// that was chosen and written for it. Where it went meanwhile, one's own
+    /// words of what was `given` go after what stands in the field.
+    public mutating func unsent(
+        _ id: String, _ given: QuestionDraft, field: String
+    ) -> (field: String, moved: Bool) {
+        guard ask == id else { return Self.put(given.ownWords, after: field) }
+        sent = false
+        return (field, false)
+    }
+
+    /// The chat told `item` as answered: it is neither carried nor kept.
+    /// Words of one's own that are no part of that answer, as where somebody
+    /// else gave it, go after what stands in the field.
+    public mutating func answered(_ item: ChatItem, field: String) -> (field: String, moved: Bool) {
+        let given = item["answer"]?["answers"]
+        var own = ask == item.id && !sent ? draft : QuestionDraft()
+        own.own = own.own.filter { question, words in
+            let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            return given?[question]?.array?.contains(.string(words)) != true
+        }
+        answered(print: Self.print(item))
+        return Self.put(own.ownWords, after: field)
+    }
+
+    private static func put(_ words: String, after field: String) -> (field: String, moved: Bool) {
+        guard !words.isEmpty else { return (field, false) }
+        let before = String(field.reversed().drop(while: \.isWhitespace).reversed())
+        return (before.isEmpty ? words : before + "\n\n" + words, true)
     }
 
     /// The question was answered, here or elsewhere: nothing of it is
@@ -148,5 +184,6 @@ public struct QuestionBook: Codable, Equatable, Sendable {
         ask = nil
         print = nil
         draft = QuestionDraft()
+        sent = false
     }
 }

@@ -189,21 +189,32 @@ import Testing
         if reached { say(told) }
     }
 
-    /// The agent asks: its card stands over the field.
-    func ask(_ card: [String: Any]) async throws -> ChatItem {
+    /// The agent asks: its card stands over the field. `over`: in the same
+    /// breath it asks another no more, which is told as it is `now`.
+    func ask(_ card: [String: Any], over before: String? = nil, now state: String = "open") async throws -> ChatItem {
         clock += 1
         let card = ["kind": "ask", "state": "open", "at": clock].merging(card) { $1 }, id = card["id"] as? String ?? ""
         items.removeAll { $0["id"] as? String == id }
+        for at in items.indices where items[at]["id"] as? String == before { items[at]["state"] = state }
         items.append(card)
+        asks.removeAll { $0 == before }
         asks.append(id)
         open()
-        say(line(["n": 0, "set": [card], "state": state]))
+        let set = items.filter { $0["id"] as? String == before } + [card]
+        say(line(["n": 0, "set": set, "state": self.state]))
         try await until { self.feed.items.contains { $0.id == id } && self.feed.state?.asks.contains(id) == true }
         return try #require(feed.items.first { $0.id == id })
     }
 
     /// It asks that no more: withdrawn, or answered elsewhere.
-    func withdraw(_ id: String) { say(unask(id, as: "gone")) }
+    func withdraw(_ id: String, as state: String = "gone") { say(unask(id, as: state)) }
+
+    /// The chat's word to the last of what it was asked and has not
+    /// answered (`holds`): taken, or why not.
+    func reply(to what: String, refusing why: String? = nil) {
+        guard let key = asked(what).last?["key"] as? String else { return }
+        say(why.map { refusal(key, $0) } ?? line(["re": key]))
+    }
 
     private func unask(_ id: String, as state: String) -> String {
         asks.removeAll { $0 == id }

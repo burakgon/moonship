@@ -113,7 +113,13 @@ extension ChatFeed {
             if let words = ChatAsk.words(questions.draft.own[id]) { given.append(words) }
             answers[id] = given
         }
-        Task { if await !answer(card, answers) { showOwn(card) } }
+        let given = questions.draft
+        questions.sent(card.id)
+        Task {
+            if await answer(card, answers) { return }
+            put(questions.unsent(card.id, given, field: draft))
+            showOwn(card)
+        }
     }
 
     /// Whether the chat took what was given for all that a card asks.
@@ -123,8 +129,9 @@ extension ChatFeed {
         refused[card.id] = nil
         do {
             try await session.request(["do": "answer", "ask": card.id, "answers": answers])
-            // Answered: nothing of it is carried nor kept.
-            questions.answered(print: QuestionBook.print(card))
+            // Answered: nothing of it is carried nor kept. The next question
+            // mostly comes before the chat says so.
+            if questions.ask == card.id { questions.answered(print: QuestionBook.print(card)) }
             return true
         } catch ChatFailure.refused(let why) {
             refuse(card.id, why)

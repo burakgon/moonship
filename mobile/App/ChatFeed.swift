@@ -771,6 +771,7 @@ extension ChatFeed {
         lingerEnd?.cancel()
         lingering = nil
         guard let print = QuestionBook.print(item) else { return }
+        if questions.ask != item.id { answered(questions.ask) }
         let field = questions.asked(id: item.id, print: print, field: draft)
         if field != draft {
             draft = field
@@ -779,27 +780,39 @@ extension ChatFeed {
         }
     }
 
-    /// The question followed is no longer asked: answered, it goes; else it
-    /// stays in sight for a moment, and if it does not come back its words
-    /// go into the field.
+    /// The question followed is no longer asked: answered, or with an answer
+    /// on its way, it goes; else it stays in sight for a moment, and if it
+    /// does not come back its words go into the field.
     func notAsking(_ item: ChatItem) {
-        if items.first(where: { $0.id == item.id })?.state == "answered" {
-            questions.answered(print: QuestionBook.print(item))
+        if answered(item.id) { return }
+        guard questions.ask == item.id else { return }
+        if questions.sent {
+            questions.leave(field: draft)
             return
         }
-        guard questions.ask == item.id else { return }
         lingering = item
         lingerEnd?.cancel()
         lingerEnd = Task { [weak self] in
             try? await Task.sleep(for: .seconds(QuestionBook.linger))
             guard !Task.isCancelled, let self else { return }
             self.lingering = nil
-            let (field, moved) = self.questions.leave(field: self.draft)
-            if moved {
-                self.draft = field
-                self.fieldNote = QuestionBook.moved
-                self.typed()
-            }
+            self.put(self.questions.leave(field: self.draft))
         }
+    }
+
+    /// Whether the chat told this question as answered: then the book is
+    /// done with it.
+    @discardableResult private func answered(_ id: String?) -> Bool {
+        guard let item = items.first(where: { $0.id == id }), item.state == "answered" else { return false }
+        put(questions.answered(item, field: draft))
+        return true
+    }
+
+    /// Words for a question that went, as the book put them in the field.
+    func put(_ next: (field: String, moved: Bool)) {
+        guard next.moved else { return }
+        draft = next.field
+        fieldNote = QuestionBook.moved
+        typed()
     }
 }

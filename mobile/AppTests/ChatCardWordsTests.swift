@@ -8,7 +8,7 @@ import Testing
 /// others are a message of their own that waits. None of either are lost.
 @MainActor @Suite(.serialized) struct ChatCardWordsTests {
     private func question(
-        _ id: String = "q1", own: Bool = true, many: Bool = false, then: Bool = false
+        _ id: String = "q1", title: String = "Which ring?", own: Bool = true, many: Bool = false, then: Bool = false
     ) -> [String: Any] {
         func one(_ id: String, _ title: String) -> [String: Any] {
             [
@@ -17,8 +17,8 @@ import Testing
             ]
         }
         return [
-            "id": id, "of": "choose", "title": "Which ring?",
-            "questions": [one("a", "Which ring?")] + (then ? [one("b", "Which box?")] : []),
+            "id": id, "of": "choose", "title": title,
+            "questions": [one("a", title)] + (then ? [one("b", "Which box?")] : []),
         ]
     }
 
@@ -138,6 +138,91 @@ import Testing
         try await talk.press("chat-send")
         try await talk.until { talk.asks.isEmpty }
         #expect(given(talk).last == ["a": ["The one on the left"]] && talk.asked("send").isEmpty)
+    }
+
+    // MARK: An answer on its way
+
+    /// The next question comes before the chat said that it took the answer
+    /// to the one before, which it told as answered already, or not yet.
+    @Test(arguments: ["answered", "open"])
+    func whatWasGivenAsAnAnswerIsNotInTheFieldAgainAsTheNextQuestionComes(told: String) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question())
+        talk.holds = ["answer"]
+        talk.feed.write("The one on the left")
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        _ = try await talk.ask(question("q2", title: "Which box?"), over: "q1", now: told)
+        try await talk.until { talk.feed.questions.ask == "q2" }
+        #expect(talk.feed.draft.isEmpty)
+        // Of the next one nothing is undone as the answer is taken.
+        try await talk.press("ask-choice-2")
+        talk.reply(to: "answer")
+        try await talk.until { talk.feed.answering.isEmpty }
+        #expect(talk.feed.draft.isEmpty && talk.kept.isEmpty && talk.feed.fieldNote == nil)
+        #expect(talk.feed.questions.draft.chosen == ["a": ["2"]])
+    }
+
+    @Test(arguments: ["answered", "open"])
+    func whatARefusedAnswerSaidIsAMessageOnceTheNextQuestionIsThere(told: String) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question())
+        talk.holds = ["answer"]
+        talk.feed.write("The one on the left")
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        _ = try await talk.ask(question("q2", title: "Which box?"), over: "q1", now: told)
+        try await talk.until { talk.feed.questions.ask == "q2" }
+        talk.feed.write("The blue one")
+        talk.reply(to: "answer", refusing: "MacBook answered it already.")
+        try await talk.until { talk.feed.answering.isEmpty }
+        try await talk.until { talk.feed.draft == "The blue one\n\nThe one on the left" }
+        #expect(talk.kept == talk.feed.draft && talk.feed.fieldNote == QuestionBook.moved)
+        // No answer to the next one: a message of its own.
+        talk.holds = []
+        try await talk.press("chat-send")
+        try await talk.until { talk.waiting == ["The blue one\n\nThe one on the left"] }
+        #expect(talk.asked("answer").count == 1)
+    }
+
+    @Test func whatARefusedAnswerSaidIsInTheFieldWhereSomebodyElseAnsweredFirst() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question())
+        talk.holds = ["answer"]
+        talk.feed.write("The one on the left")
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        talk.withdraw("q1", as: "answered")
+        try await talk.until { talk.feed.asked == nil }
+        talk.reply(to: "answer", refusing: "MacBook answered it already.")
+        try await talk.until { talk.feed.draft == "The one on the left" }
+        #expect(talk.kept == "The one on the left" && talk.feed.fieldNote == QuestionBook.moved)
+    }
+
+    /// Of several questions the first has words of one's own as all of them
+    /// are answered at the desk: with the next question, or without one.
+    @Test(arguments: [true, false])
+    func wordsForAQuestionAnsweredElsewhereAreInTheField(next: Bool) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question(then: true))
+        talk.feed.write("The one on the left")
+        try await talk.press("chat-send")
+        #expect(talk.feed.draft.isEmpty && talk.asked("answer").isEmpty)
+        if next {
+            _ = try await talk.ask(question("q2", title: "Which lid?"), over: "q1", now: "answered")
+        } else {
+            talk.withdraw("q1", as: "answered")
+        }
+        try await talk.until { talk.feed.draft == "The one on the left" }
+        #expect(talk.kept == "The one on the left" && talk.feed.fieldNote == QuestionBook.moved)
     }
 
     // MARK: No words of its own
