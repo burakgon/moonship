@@ -260,6 +260,27 @@ fn an_actions_new_name_and_command_are_both_kept_though_the_sheet_goes_at_once()
     assert!(!app.scene().contains("no action called"), "{}", app.scene());
 }
 
+/// A right press on a project's row chooses it, and offers where the
+/// pointer is what the "…" of its page does.
+#[test]
+fn a_right_press_on_a_projects_row_offers_what_its_page_does() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    at_orbits_actions(&mut app);
+    let chosen = |app: &mut App| app.scene().lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen"));
+    app.click("projects-row all");
+    until(|| !chosen(&mut app));
+    app.still();
+    let (x, y) = app.center_of("projects-row Orbit");
+    let menu = app.menu_of("projects-row Orbit");
+    assert!(chosen(&mut app) && app.scene().contains(&format!("\nmenu shown {x} {y} ")), "{x} {y}: {}", app.scene());
+    app.choose("Remove from Moonship…");
+    see(&mut app, "Remove “Orbit” from Moonship?");
+    app.click("remove-project cancel");
+    until(|| !app.scene().contains("\nremove-project card "));
+    assert_eq!(app.menu_from("button projects-more"), menu);
+}
+
 /// Remove from Moonship…, in a project's "…", is asked in a question over
 /// Settings: Esc and Cancel give Settings back as it was. Remove asks the
 /// computer, which refuses while the project's Terminal is open: said on

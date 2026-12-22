@@ -1950,6 +1950,15 @@ impl ProjectsPage {
                         self.leave(None, &waker);
                         return Outcome::Close;
                     }
+                    // A right press on a project's row: it is chosen as by a
+                    // press, and what its "…" offers is where the pointer is.
+                    MouseKind::Down if mouse.second() => {
+                        if let Some(spot @ Spot::Row(Pick::Project(_))) = spot {
+                            self.leave(Some(&spot), &waker);
+                            self.press(spot, &layout, &waker);
+                            return Outcome::More(Rect::default());
+                        }
+                    }
                     // No other button of the pointer presses anything here.
                     MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => match spot {
