@@ -10,11 +10,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The most reports kept: past them the oldest go.
 const KEPT: usize = 20;
 
+/// What a shell says of a command that wrote to a reader that had gone:
+/// 128 and SIGPIPE's number.
+const READER_LEFT: i32 = 141;
+
 /// From now on, a panic of this process, `role` as what it is, writes a
-/// report before it goes on as it would.
+/// report before it goes on as it would. A command whose reader has had
+/// enough (`moonship agents --json | head`) only ends: that is no crash.
 pub fn report_panics(role: &'static str) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if role == "cli" && reader_left(said(info)) {
+            std::process::exit(READER_LEFT);
+        }
         if let Some(home) = std::env::var_os("HOME") {
             let _ = write(
                 &Path::new(&home).join(if cfg!(target_os = "linux") { ".local/state/moonship/logs" } else { "Library/Logs/Moonship" }),
@@ -24,6 +32,16 @@ pub fn report_panics(role: &'static str) {
         }
         previous(info);
     }));
+}
+
+fn said<'a>(info: &'a PanicHookInfo<'_>) -> &'a str {
+    info.payload().downcast_ref::<&str>().copied().or_else(|| info.payload().downcast_ref::<String>().map(String::as_str)).unwrap_or("a panic that said nothing")
+}
+
+/// Whether this is what `print!` says once nobody reads what it prints:
+/// EPIPE, which is 32 on a Mac and on Linux.
+fn reader_left(said: &str) -> bool {
+    said.starts_with("failed printing to std") && said.ends_with("(os error 32)")
 }
 
 /// Writes a report into `logs`, named by when the panic came, to the
@@ -37,7 +55,7 @@ fn write(logs: &Path, role: &str, info: &PanicHookInfo<'_>) -> std::io::Result<(
     let when = format!("{year:04}-{month:02}-{day:02} {hours:02}:{minutes:02}:{seconds:02}");
     let pid = std::process::id();
     let name = format!("{year:04}-{month:02}-{day:02}-{hours:02}{minutes:02}{seconds:02}.{:03}-{role}-{pid}.txt", now.subsec_millis());
-    let said = info.payload().downcast_ref::<&str>().copied().or_else(|| info.payload().downcast_ref::<String>().map(String::as_str)).unwrap_or("a panic that said nothing");
+    let said = said(info);
     let at = info.location().map_or_else(|| "a place not known".to_owned(), |l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
     let backtrace = std::backtrace::Backtrace::force_capture();
     let report = format!("Moonship {} ({role}), process {pid}, {when} UTC\npanicked at {at}:\n{said}\n\nbacktrace:\n{backtrace}\n", env!("CARGO_PKG_VERSION"));

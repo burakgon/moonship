@@ -952,6 +952,20 @@ fn a_crash_leaves_a_report_of_what_went_wrong_in_the_users_logs() {
 }
 
 #[test]
+fn a_reader_that_has_had_enough_ends_a_command_and_is_no_crash() {
+    let ms = Moonship::new();
+    for command in [&["--help"][..], &["skill", "show"]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = ms.command(command).stdin(Stdio::null()).stdout(writer).output().unwrap();
+        assert_eq!(out.status.code(), Some(141), "{command:?}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{command:?}");
+    }
+    let logs = ms.dir.join(if cfg!(target_os = "linux") { "home/.local/state/moonship/logs" } else { "home/Library/Logs/Moonship" });
+    assert!(!logs.exists(), "a report was left of it");
+}
+
+#[test]
 fn programs_survive_a_core_crash_and_their_screens_come_back() {
     let ms = Moonship::new();
     let id = ms.open(&["cat"]);
