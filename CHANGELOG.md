@@ -1,5 +1,48 @@
 # Moonship release notes
 
+## 0.36.0 · 2026-12-22
+
+- Find in Files is gone: its tab beside Changes and Files, its row in the Edit menu and ⇧⌘F. Files finds a file by its name, and ⌘F finds in the open one, as before.
+- A chat takes a file of this computer only where you put it there yourself. Whoever could write in a chat, as a program or an agent on its computer or a paired phone, could name any file you can read, and the open window sent it there without asking. Someone had to do this on purpose. It was so since 0.29.0.
+- Replace All in an open file changes only the letters you typed. Replacing “iş” also changed every “is” in the file, and so did Replace.
+- Every search finds a word with Turkish letters however you type it: “istanbul” finds “İstanbul”, and “isik” finds “Işık”. A letter you type with its mark finds only itself.
+- A press on a card counts once the card has stood for a moment. A double click on one question answered the next one too, and a press meant for what stood in its place could allow what an agent asked.
+- Esc answers a card only when nothing else is open or held. With a panel, the menu of “@”, a held edge or words chosen in the chat it answered Don’t Allow, or passed the question over.
+- What you say is written where you began to say it. Said as an approval came it went as its no, and said over a question it went behind the answer you had begun.
+- A file that did not get to the chat is named with the reason as you send its message. It said for ever that the files were on their way.
+
+### Under an approval
+
+- A command you write there runs at once, and a line after “!” too. “!ls” and “/btw is this safe?” were given to the agent as your Don’t Allow.
+- A draft you take up, an earlier message brought back with ↑ and what another device wrote are messages of their own, and wait their turn. They went as the approval’s no.
+
+### Chats
+
+- What you wrote after a command stands in the field again when the command could not be done: “/btw is this safe?” before the first answer, or “/compact keep the numbers” while the agent works. It was gone.
+- A number answers a question only as the first thing you type. The “2” in “Use 2 threads” chose its second answer as the question came.
+- A number pressed with the bell’s list, what is left of the plans or About This Conversation open puts that away. It answered the question behind it.
+- A question’s card says that it stands where Status, Memory or Drafts would open. They opened under it, unseen, and had the keys once it was answered.
+- An open list of to-dos, and of the sub-agents at work, goes on with the agent. It stayed as it was when it was opened.
+- Copy takes what you chose last. It took the words of the message’s field though you had chosen words of an answer after them, and on Linux Ctrl+C took nothing of an answer.
+- Select All and Copy work in the field of Find over a conversation. They went to the message below it.
+- After a press in the message’s field what you type goes there also with a panel open that has a line of its own.
+- A pasted text stays beside a message that has no room for its words.
+- What you type into a waiting message you are changing stays when the agent takes that message just then. It was thrown away.
+- A double click on Send Again sends the message once. It went twice.
+- A folder dropped on a chat writes its path into the field, and a file that cannot be read is named. Nothing happened, and nothing was said.
+- A sign-in to a server that did not begin says why, and sends you to no browser.
+
+### Around them
+
+- A notice says the whole of why something could not be done, and stays ten seconds. Its words were cut at the end of one line.
+- Why a project refused an action is said over Settings. It stood behind it, where nobody saw it.
+- The page of a server that an action starts comes in front only where its Terminal is in front still. It came over what you had gone on to, and had what you typed there.
+- A field of Settings › Agents stays where you pressed it as what the plan has left comes in over it.
+- Settings › Keyboard Shortcuts lets go of the keys as you leave it while it waits for a command’s new ones. ⌘V and the keys of Settings did nothing after that. A double click on a command’s keys begins it too, and its search takes what you type after it found who has a key.
+- Select All in Find or in Go to Line of a file you only read takes what is typed there. It took all of the file.
+- What you type in the search over the files stays as Refresh brings them. The field closed, and the letters after went to the Terminal.
+- A moonship command whose reader stops early, as in moonship agents | head, ends quietly. It was noted as a crash.
+
 ## 0.35.0 · 2026-12-22
 
 - Copying what you choose in a chat no longer closes the window, and gives just those letters. A “ş” or a “—” on a line before them in the same paragraph was enough for it. Terminals and agents went on.
