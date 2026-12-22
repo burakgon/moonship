@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The menu at a session's "+", the tab that is asked for with options, and a conversation that is resumed. -->
+    <string name="tab_with_options">Open with Options…</string>
+    <string name="tab_used_until">Used up until %1$s</string>
+    <string name="tab_used">Used up</string>
+    <string name="tab_instead">%1$s starts instead while the plan is used up.</string>
+    <string name="tab_form">Form</string>
+    <string name="talks_title">Resume a Conversation</string>
+    <string name="talks_refused">The conversation was not resumed</string>
+</resources>

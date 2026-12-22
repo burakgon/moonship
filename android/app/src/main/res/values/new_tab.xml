@@ -1,10 +1,7 @@
 <resources>
-    <!-- The sheet of "+" (0.25): a Terminal, each agent as it is set up on the computer, Resume and the Browser. -->
-    <string name="new_tab_agents">Agents</string>
+    <!-- What is chosen for a new tab: how it opens, and what its agent starts with. -->
     <string name="new_tab_chat">Chat</string>
-    <string name="new_tab_open_agents_as">Open agents as</string>
     <string name="new_tab_open_as">Open as</string>
-    <string name="new_tab_options">Options for %1$s</string>
     <string name="new_tab_model">Model</string>
     <string name="new_tab_effort">Effort</string>
     <string name="new_tab_default">Default</string>

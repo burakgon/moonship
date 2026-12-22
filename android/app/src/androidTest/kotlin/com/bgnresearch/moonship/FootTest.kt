@@ -857,12 +857,10 @@ internal class FootTest : Tour() {
         return at
     }
 
-    /** "+", and from it [agent] in a chat or in its Terminal. */
+    /** "+", and from it [agent] in a chat or in its Terminal, as this phone opens them. */
     private fun start(agent: String, chat: Boolean) {
+        main { fleet.opensChats = chat }
         tap("workspace-new-tab")
-        // The agents, and how they open, stand there once the computer has told of them.
-        seen("new-tab-form")
-        click("new-tab-form-" + if (chat) "chat" else "terminal")
         val own = "new-tab-profile-$agent"
         val plain = "new-tab-agent-$agent"
         ui.waitUntil(12_000) { exists(own) || exists(plain) }

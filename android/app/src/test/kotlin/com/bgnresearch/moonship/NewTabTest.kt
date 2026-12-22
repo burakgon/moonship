@@ -110,32 +110,14 @@ class NewTabTest {
             AgentStarts.options(agyWork, false, AgentStarts.pick(list, ModelPick(), "flash", AgentProgram.Antigravity), true))
     }
 
-    /** Under a profile's name, what a press starts: its model and effort, the model as its id until the models list names it,
-     * "Default" where it names none, and "Not signed in" where it cannot start. */
-    @Test fun aRowSaysTheProfilesArgumentsAfterWhatAPressStarts() {
-        val plain = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work")
-        assertEquals("Default", AgentStarts.withArguments("Default", plain))
-        val chrome = AgentProfile("claude@work", "claude", "Claude Code · Work", "Work", arguments = " --chrome ")
-        assertEquals("Default · --chrome", AgentStarts.withArguments("Default", chrome))
-        assertEquals("Haiku 5.5 · Low · --chrome", AgentStarts.withArguments("Haiku 5.5 · Low", chrome))
-    }
-
-    @Test fun aRowSaysWhatAPressStarts() {
+    /** What a profile starts with: its model and effort, the model as its id until the models list names it, and nothing where it names
+     * none. */
+    @Test fun whatAProfileStartsWithIsSaidByItsNames() {
         assertEquals("opus · High", AgentStarts.startsWith(work, null))
         assertEquals("Opus · High", AgentStarts.startsWith(work, models))
         assertEquals("gpt-5 · Low", AgentStarts.startsWith(codex, models))
         assertEquals("", AgentStarts.startsWith(claude, models))
         assertEquals("", AgentStarts.startsWith(pi, models))
-        assertEquals("Opus · High", AgentStarts.pressStarts(work, null, models, english))
-        assertEquals("Default", AgentStarts.pressStarts(claude, null, models, english))
-        assertEquals("Varsayılan", AgentStarts.pressStarts(pi, null, null, turkish))
-        val out = PlanReading.of("""{"read":1,"problem":"signed out","why":""}""")
-        assertEquals("Not signed in", AgentStarts.pressStarts(work, out, models, english))
-        assertEquals("Giriş yapılmadı", AgentStarts.pressStarts(claude, out, models, turkish))
-        // TalkBack: the plan in 0.25's words, then what a press starts.
-        assertEquals("Week 81% left, Opus · High", AgentStarts.spoken("Week 81% left", PlanLeft.Share(81, PlanInk.Second), "Opus · High"))
-        assertEquals("Its own key, Default", AgentStarts.spoken(null, PlanLeft.Said("Its own key"), "Default"))
-        assertEquals("Default", AgentStarts.spoken(null, PlanLeft.None, "Default"))
     }
 
     /** The menus of "Starts with": Default first, then the agent's models and one it does not have; the efforts of the model

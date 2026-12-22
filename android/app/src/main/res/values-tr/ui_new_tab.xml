@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_with_options">Seçeneklerle Aç…</string>
+    <string name="tab_used_until">%1$s olana kadar dolu</string>
+    <string name="tab_used">Doldu</string>
+    <string name="tab_instead">Plan doluyken yerine %1$s başlar.</string>
+    <string name="tab_form">Biçim</string>
+    <string name="talks_title">Konuşmayı Sürdür</string>
+    <string name="talks_refused">Konuşma sürdürülemedi</string>
+</resources>

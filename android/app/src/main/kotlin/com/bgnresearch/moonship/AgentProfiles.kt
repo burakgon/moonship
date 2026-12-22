@@ -130,7 +130,7 @@ internal object AgentStarts {
         return "chat:" + profile.program.chatName + if (slug.isEmpty()) "" else "@$slug"
     }
 
-    /** A press on a profile's row: as set up, a chat where the control says so and that agent can be one there. */
+    /** A press on a profile's row: as set up, a chat where this phone opens agents as chats and that one can be one there. */
     fun press(profile: AgentProfile, chat: Boolean, canChat: Boolean) = listOf(program(profile, chat && canChat))
 
     /** An agent of a computer of before profiles, started as it always was. */
@@ -176,26 +176,6 @@ internal object AgentStarts {
         val model = models?.firstOrNull { it.id == profile.model }?.title ?: profile.model
         return (listOf(model) + listOfNotNull(profile.effort.takeIf { it.isNotEmpty() }?.let(::effortName))).joinToString(" · ")
     }
-
-    /** What a press on a profile's row starts, under its name: the model and effort, or the agent's own choice, "Default";
-     * "Not signed in" where it cannot start. */
-    fun pressStarts(profile: AgentProfile, reading: PlanReading?, models: List<AgentModel>?, words: Words): String = when {
-        reading?.problem == PlanReading.Problem.SignedOut -> words(R.string.not_signed_in, emptyArray())
-        profile.model.isEmpty() -> words(R.string.new_tab_default, emptyArray())
-        else -> startsWith(profile, models)
-    }
-
-    /** A row's second line: what a press starts, then the profile's own arguments, which go with every start; nothing more
-     * where it has none. */
-    fun withArguments(starts: String, profile: AgentProfile): String {
-        val arguments = profile.arguments.trim()
-        return if (arguments.isEmpty()) starts else if (starts.isEmpty()) arguments else "$starts · $arguments"
-    }
-
-    /** What TalkBack hears of a profile's row after its title: the plan in 0.25's words or the short ones, then what a press
-     * starts. */
-    fun spoken(plan: String?, left: PlanLeft, starts: String) =
-        listOfNotNull(plan ?: (left as? PlanLeft.Said)?.words, starts.ifEmpty { null }).joinToString(", ")
 }
 
 /** The model and effort a start of a profile can name, as 0.25's options offered them: Default first, then the agent's list
@@ -266,10 +246,6 @@ internal fun Computer.canChat(program: AgentProgram) = program.chatName in proje
 /** The agents of a computer of before profiles, as today's "+" had them. */
 internal val Computer.installedAgents: List<AgentProgram>
     get() = (projects.listing.agents + projects.listing.taskAgents).ifEmpty { programs }.distinct().mapNotNull(AgentProgram::named)
-
-/** Whether "+" may start an agent there as a chat at all. */
-internal val Computer.chatsFromPlus: Boolean
-    get() = agentProfiles?.any { canChat(it.program) } ?: installedAgents.any(::canChat)
 
 /** Asks the computer's profiles anew: a file changed by hand is seen. Nothing where it is a computer of before them. */
 internal suspend fun Computer.readProfiles() {

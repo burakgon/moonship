@@ -64,8 +64,8 @@ internal fun MenuRow(name: String, value: String, choices: List<MenuChoice>, cho
 }
 
 /** "Starts with": the model and the effort, each a menu of the platform, and the profile's own arguments, in one group; under
- * it, where they are, where they are changed. No Effort row where the model chosen has none. The same rows where a start is
- * asked first, in the picker of a new workspace and in a chat that runs. */
+ * it, where they are, where they are changed. No Effort row where the model chosen has none. The same rows in the picker of a
+ * new workspace, in a task and in a chat that runs. */
 @Composable
 internal fun StartsWithRows(
     models: List<MenuChoice>, model: String, modelValue: String, chooseModel: (String) -> Unit,
@@ -75,7 +75,7 @@ internal fun StartsWithRows(
     showsModel: Boolean = true,
     /** The profile's arguments; empty: no row. */
     arguments: String = "",
-    tags: Pair<String, String> = "new-tab-model" to "new-tab-effort",
+    tags: Pair<String, String>,
 ) {
     Column(Modifier.fillMaxWidth()) {
         SheetLabel(t(R.string.starts_with))
@@ -107,7 +107,7 @@ private fun ArgumentsRow(line: String) {
         Text(line, modifier, color = ink.muted, fontSize = 15.sp, fontFamily = FontFamily.Monospace, maxLines = if (whole) Int.MAX_VALUE else 1,
             overflow = if (whole) TextOverflow.Clip else TextOverflow.MiddleEllipsis, textAlign = if (whole) TextAlign.Start else TextAlign.End)
     }
-    val spoken = Modifier.testTag("new-tab-arguments").clearAndSetSemantics { contentDescription = name; stateDescription = line }
+    val spoken = Modifier.testTag("start-arguments").clearAndSetSemantics { contentDescription = name; stateDescription = line }
     if (largeText) Column(Modifier.fillMaxWidth().then(spoken).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(name, color = ink.text, fontSize = 16.5.sp)
         words(Modifier, true)
@@ -118,10 +118,9 @@ private fun ArgumentsRow(line: String) {
     }
 }
 
-/** "Starts with" for a profile, where a start is asked first and in the picker of a new workspace. */
+/** "Starts with" for a profile, in the picker of a new workspace and in a task. */
 @Composable
-internal fun ProfileStartsWith(choices: ProfileChoices, chosen: ModelPick, tags: Pair<String, String> = "new-tab-model" to "new-tab-effort",
-    choose: (ModelPick) -> Unit) {
+internal fun ProfileStartsWith(choices: ProfileChoices, chosen: ModelPick, tags: Pair<String, String>, choose: (ModelPick) -> Unit) {
     val profile = choices.profile
     val arguments = profile.arguments.trim()
     if (!choices.showsModel && arguments.isEmpty()) return

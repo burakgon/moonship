@@ -4,7 +4,6 @@ import com.bgnresearch.moonship.bridge.Endpoint
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
@@ -33,7 +32,6 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -72,15 +70,14 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(2_500)
     }
 
-    /** "+" and then [agent] as a chat or in a Terminal: the sheet's control, said each time as it is remembered on the phone,
-     * and the agent's row: its own profile's, or its row on a computer of before profiles. */
+    /** "+" and then [agent] as a chat or in a Terminal, as this phone is told to open agents each time: its own profile's row, or its
+     * row on a computer of before profiles. */
     private fun plusAgent(agent: String, chat: Boolean, picture: String? = null) {
+        ui.runOnUiThread { fleet.opensChats = chat }
         press("workspace-new-tab")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("launch-shell").fetchSemanticsNodes().isNotEmpty() }
         Thread.sleep(500)
         if (picture != null) capture(picture)
-        val form = "new-tab-form-" + if (chat) "chat" else "terminal"
-        if (ui.onAllNodesWithTag(form).fetchSemanticsNodes().isNotEmpty()) click(form)
         val own = "new-tab-profile-$agent"
         click(if (ui.onAllNodesWithTag(own).fetchSemanticsNodes().isNotEmpty()) own else "new-tab-agent-$agent")
     }
@@ -941,161 +938,6 @@ internal class ShotsTest : ProjectClient() {
         capture("computer-$theme")
     }
 
-    /** A host with the conversations of the three agents made up (`talks=yes`, sample.py): it tells of them. */
-    private fun resumable(): Computer {
-        assumeTrue(options.getString("talks") == "yes")
-        home()
-        val host = ui.runOnUiThread { fleet.saved.first() }
-        waitFor("the computer tells of conversations", 20_000) { host.conversations.able }
-        return host
-    }
-
-    /** The sheet from "+" at the end of the tabs, once it has what the computer told. */
-    private fun sheetFromPlus(host: Computer, picture: String? = null): List<com.bgnresearch.moonship.bridge.Conversation> {
-        press("workspace-new-tab")
-        Thread.sleep(600)
-        if (picture != null) capture(picture)
-        click("launch-resume")
-        waitFor("the sheet") { fleet.panel is ResumeSheet }
-        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
-        Thread.sleep(900)
-        return ui.runOnUiThread { host.conversations.rows!! }
-    }
-
-    private fun row(id: String) {
-        ui.onNodeWithTag("resume-rows").performScrollToNode(hasTestTag("resume-row-$id"))
-        ui.waitForIdle()
-    }
-
-    private fun keyboardAway() {
-        ui.runOnUiThread {
-            val window = ui.activity.window.decorView
-            ui.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(window.windowToken, 0)
-            window.clearFocus()
-        }
-        Thread.sleep(800)
-    }
-
-    private val shownRows = androidx.compose.ui.test.SemanticsMatcher("a conversation's row") {
-        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("resume-row-") == true
-    }
-
-    /** Resume a conversation, for real: the rows in their order, one found by typing and resumed as a chat; pressed again
-     * it says Open and leads to the same tab, starting nothing; another in a Terminal from its long press; one that runs
-     * outside Moonship refused. */
-    @Test fun resume() {
-        val host = resumable()
-        openMain()
-        val told = sheetFromPlus(host, "resume-plus-$theme")
-        // All 400 came through, whole.
-        assertEquals(told.joinToString("\n") { "${it.agent} ${it.title.take(24)} ${it.folder} ${it.used} ${it.chat} ${it.running}" }, 400, told.size)
-        val archived = told.filter { it.title.startsWith("Archived ") }
-        assertEquals(393, archived.size)
-        for (talk in archived) assertEquals(("Archived %03d: ".format(talk.title.substring(9, 12).toInt()) + ARCHIVED).take(120).trimEnd(), talk.title)
-        fun id(title: String) = told.first { it.title == title }.id
-        val (flaky, socket, picker, startup) = listOf("Flaky bridge test on Linux", "Rename the socket", "Seçiciyi yeniden çiz 🎨", "Profile the startup").map(::id)
-        // Those of the project in front first, then the others under their heading, each newest first.
-        val sheet = ui.runOnUiThread { fleet.panel as ResumeSheet }
-        val shelf = ui.runOnUiThread { shelf(told, Belongs.of(host.projects.listing, sheet.front), "") }
-        assertEquals(listOf(flaky, socket, picker), shelf.here.map { it.id })
-        assertEquals(listOf("Profile the startup", "Rate limits for the routes", "Smaller previews", "Outline the talk"), shelf.other.take(4).map { it.title })
-        val tops = listOf(flaky, socket, picker).map { ui.onNodeWithTag("resume-row-$it").fetchSemanticsNode().boundsInRoot.top }
-        assertEquals(tops.sorted(), tops)
-        ui.onNodeWithText(context.getString(R.string.resume_other)).assertIsDisplayed()
-        capture("resume-sheet-$theme")
-        // Found by typing, in any case: every word has to be there.
-        ui.onNodeWithTag("resume-query").performTextInput("FLAKY linux")
-        ui.waitUntil(10_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 1 }
-        Thread.sleep(500)
-        capture("resume-found-$theme")
-        // A press: as a chat, as the computer says it can; the sheet closes on its tab.
-        click("resume-row-$flaky")
-        var chat = 0
-        waitFor("the conversation as a chat", 60_000) {
-            val room = host.selected?.let(host::chat)
-            chat = room?.terminal ?: 0
-            fleet.panel == null && room?.items?.any { it.kind == "user" && it.text == "Fix the flaky bridge test" } == true
-        }
-        Thread.sleep(1_500)
-        capture("resume-chat-$theme")
-        // Again: the computer says it is open in that tab.
-        val tabs = ui.runOnUiThread { host.sessions.keys.toSet() }
-        var again = sheetFromPlus(host)
-        repeat(15) {
-            if (again.first { it.id == flaky }.terminal == chat) return@repeat
-            ui.runOnUiThread { host.conversations.read() }
-            Thread.sleep(2_000)
-            again = ui.runOnUiThread { host.conversations.rows!! }
-        }
-        assertEquals(chat, again.first { it.id == flaky }.terminal)
-        ui.waitUntil(10_000) {
-            ui.onAllNodes(hasTestTag("resume-row-$flaky") and androidx.compose.ui.test.hasText(context.getString(R.string.resume_open))).fetchSemanticsNodes().isNotEmpty()
-        }
-        capture("resume-open-$theme")
-        click("resume-row-$flaky")
-        waitFor("the same tab in front") { fleet.panel == null && host.selected == chat }
-        assertEquals("nothing started twice", tabs, ui.runOnUiThread { host.sessions.keys.toSet() })
-        // A long press: in a Terminal, where it could also go on as a chat.
-        sheetFromPlus(host)
-        row(socket)
-        ui.onNodeWithTag("resume-row-$socket").performTouchInput { longClick() }
-        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("resume-in-terminal")).fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(1_200)
-        capture("resume-long-$theme")
-        click("resume-in-terminal")
-        waitFor("Codex in a Terminal", 40_000) {
-            fleet.panel == null && host.selectedSession?.screen?.text?.contains("resumed codex $socket") == true
-        }
-        Thread.sleep(800)
-        capture("resume-terminal-$theme")
-        // One that runs outside Moonship: said so, nothing started.
-        val before = ui.runOnUiThread { host.sessions.keys.toSet() }
-        sheetFromPlus(host)
-        row(startup)
-        click("resume-row-$startup")
-        waitFor("the refusal") { (fleet.panel as? ResumeSheet)?.note == ResumeNote.Said(RUNNING) }
-        Thread.sleep(800)
-        capture("resume-running-$theme")
-        assertEquals(before, ui.runOnUiThread { host.sessions.keys.toSet() })
-        assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
-        assertEquals(null, ui.runOnUiThread { host.notice })
-    }
-
-    /** How it looks: the list's search, a computer's menu and its sheet with no project in front, "+" and the sheet. */
-    @Test fun resumeLooks() {
-        val host = resumable()
-        ui.onNodeWithTag("workspace-search").performTextInput("atlas")
-        // The three of the project atlas, after its workspace, under their heading.
-        var found = emptyList<com.bgnresearch.moonship.bridge.Conversation>()
-        waitFor("conversations found", 30_000) {
-            found = inSearch(host.conversations.rows.orEmpty(), host.projects.listing, "atlas")
-            found.size == 3
-        }
-        // Without the keyboard, which leaves a phone on its side no room for the list.
-        keyboardAway()
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("resume-row-${found.last().id}"))
-        ui.waitForIdle()
-        Thread.sleep(800)
-        capture("resume-search-$theme")
-        ui.onNodeWithTag("workspace-search").performTextReplacement("")
-        keyboardAway()
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-${host.id}"))
-        click("computer-${host.id}")
-        Thread.sleep(600)
-        capture("resume-computer-$theme")
-        click("computer-resume")
-        waitFor("the sheet") { fleet.panel is ResumeSheet }
-        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
-        Thread.sleep(900)
-        capture("resume-sheet-list-$theme")
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        waitFor("the sheet away") { fleet.panel == null }
-        Thread.sleep(600)
-        openMain()
-        sheetFromPlus(host, "resume-plus-$theme")
-        capture("resume-sheet-$theme")
-    }
-
     /** The window's scene (scene.py of road-0240's phones, run with `sample` in its place): orbit with four agents and two
      * tasks, one with two Helpers; atlas; ledger with names that begin alike, agents silent as yet and one that ended; notes
      * without an agent; a second computer that is away. */
@@ -1149,7 +991,7 @@ internal class ShotsTest : ProjectClient() {
         waitFor("kept") { host.sessions[review]?.closing == false }
     }
 
-    // "+" of 0.25: profiles (run with profiles=yes): `claude`, `claude@work` signed out in a home of its own, and `codex`.
+    // Profiles (run with profiles=yes): `claude`, `claude@work` signed out in a home of its own, and `codex`.
 
     /** A press on what is not in a scrolled column. */
     private fun tap(tag: String) { ui.onNodeWithTag(tag).performClick() }
@@ -1186,99 +1028,6 @@ internal class ShotsTest : ProjectClient() {
         return ui.runOnUiThread { session.screen?.text.orEmpty() }
     }
 
-    /** "+" shows each profile with what a press starts and what its plan has left, in one straight column; a press starts it
-     * in its own home, in a Terminal or as a chat as the control says; the project's last profile takes a keyboard's first
-     * focus. */
-    @Test fun profilesPlus() {
-        val host = profiles()
-        press("workspace-new-tab")
-        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex", "pi")) }
-        ui.waitUntil(5_000) { told("new-tab-profile-claude").contains("Week 24% left") }
-        assertEquals("Week 24% left, Default", told("new-tab-profile-claude"))
-        assertEquals("signed out, Not signed in", told("new-tab-profile-claude@work"))
-        assertEquals("Week used up, Default", told("new-tab-profile-codex"))
-        assertEquals("Its own key, Default", told("new-tab-profile-pi"))
-        for (tag in listOf("launch-shell", "new-tab-form", "new-tab-options-claude@work", "launch-resume", "launch-browser"))
-            ui.onNodeWithTag(tag).assertExists()
-        ui.onNodeWithTag("new-tab-profile-claude@work").assert(hasContentDescription("Claude Code · Work"))
-        ui.onNodeWithTag("new-tab-options-claude@work").assert(hasContentDescription(context.getString(R.string.new_tab_options, "Claude Code · Work")))
-        // Every row as high, what a press starts under the name, and what is left in one column at the right.
-        val rows = listOf("claude", "claude@work", "codex", "pi")
-        for (id in rows) {
-            assertEquals(id, part("new-tab-profile-claude").height, part("new-tab-profile-$id").height, 1.5f)
-            assertEquals(id, part("new-tab-name-$id").left, part("new-tab-starts-$id").left, 1.5f)
-            assertTrue(id, part("new-tab-starts-$id").top >= part("new-tab-name-$id").bottom - 1.5f)
-            assertTrue(id, part("new-tab-plan-$id").left >= part("new-tab-name-$id").right)
-            assertEquals(id, part("new-tab-plan-claude").right, part("new-tab-plan-$id").right, 1.5f)
-            assertTrue(id, part("new-tab-plan-$id").right <= part("new-tab-options-$id").left + 1.5f)
-        }
-        Thread.sleep(500)
-        capture("new-tab-$theme")
-        // In a Terminal: the stand-in in its own home.
-        val before = ui.runOnUiThread { host.selected }
-        click("new-tab-form-terminal")
-        click("new-tab-profile-claude@work")
-        waitFor("the sheet closed") { fleet.panel !is NewTab }
-        var terminal = 0
-        waitFor("Claude Code · Work in a Terminal", 30_000) {
-            terminal = host.selected ?: 0
-            terminal != before && host.sessions[terminal]?.screen?.text?.contains("Stand-in Claude Code in a terminal") == true
-        }
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-        val once = computer(host, "echo work=$(grep -c 'home .*work-home' ~/started) chats=$(grep 'home .*work-home' ~/started | grep -c stream-json)")
-        assertTrue(once, "work=1 chats=0" in once)
-        // As a chat now: the control is remembered.
-        val shell = ui.runOnUiThread { host.selected }
-        press("workspace-new-tab")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("new-tab-form-terminal").assertIsSelected()
-        click("new-tab-form-chat")
-        click("new-tab-profile-claude@work")
-        var room: ChatRoom? = null
-        waitFor("its chat", 30_000) { room = host.selected?.takeIf { it != shell }?.let(host::chat); room != null }
-        val chat = room!!
-        // Started through the profile, which the computer says of its Terminal.
-        waitFor("its profile said") { host.sidebar.profiles[chat.terminal] == "claude@work" }
-        // Its program starts with its first message; a folder new to it asks whether to trust it first.
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-field").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("chat-field").performTextInput("Hello")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("the trust question or an answer", 30_000) {
-            chat.asking?.json?.optBoolean("trust") == true || chat.items.any { it.kind == "text" }
-        }
-        ui.runOnUiThread { chat.asking?.takeIf { it.json.optBoolean("trust") }?.let { asking -> host.scope.launch { chat.line.answer(asking.id, "trust") } } }
-        waitFor("its answer", 30_000) { chat.items.any { it.kind == "text" } }
-        val twice = computer(host, "echo work=$(grep -c 'home .*work-home' ~/started) chats=$(grep 'home .*work-home' ~/started | grep -c stream-json)")
-        assertTrue(twice, "work=2 chats=1" in twice)
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-        // A hardware keyboard: the row of the profile the project was last started with has the first focus, and is drawn
-        // as the others are.
-        ui.runOnUiThread { host.scope.launch { host.projects.refresh() } }
-        waitFor("the start noted", 20_000) { ui.runOnUiThread { host.lastStarted(host.projects.active?.folder).profile } == "claude@work" }
-        instrumentation.setInTouchMode(false)
-        try {
-            press("workspace-new-tab")
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
-            ui.waitUntil(5_000) {
-                ui.onNodeWithTag("new-tab-profile-claude@work").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true
-            }
-            ui.onNodeWithTag("new-tab-profile-claude").assertIsNotFocused()
-            assertEquals(part("new-tab-profile-claude").height, part("new-tab-profile-claude@work").height, 1.5f)
-            Thread.sleep(400)
-            capture("new-tab-keyboard-$theme")
-        } finally {
-            instrumentation.setInTouchMode(true)
-        }
-    }
-
-    /** The options page of a profile, from "+". */
-    private fun options(id: String) {
-        press("workspace-new-tab")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-$id").fetchSemanticsNodes().isNotEmpty() }
-        click("new-tab-options-$id")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
-    }
-
     /** A model of the agent's list by what it is called. */
     private fun model(host: Computer, agent: String, title: String): String {
         waitFor("$agent's models", 30_000) { host.modelLists[agent]?.any { it.title == title } == true }
@@ -1304,60 +1053,6 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the plans of 0.27", 40_000) {
             host.plans["claude@work"]?.windows?.size == 4 && host.agentProfiles?.first { it.id == "claude@work" }?.arguments == "--chrome"
         }
-    }
-
-    /** Asked first: the profile's own arguments stand, each with no control, and a start says none of its own: the computer
-     * starts the profile with them, with the model and effort chosen, which the profile keeps; back to Default starts it with
-     * neither, and the profile names neither. */
-    @Test fun profilesOptions() {
-        val host = profiles()
-        options("claude@work")
-        ui.onNodeWithText(context.getString(R.string.new_tab_signed_out)).assertExists()
-        ui.onNodeWithTag("new-tab-arguments").assertDoesNotExist()
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        waitFor("the sheet put away") { fleet.panel !is NewTab }
-        plans27(host)
-        options("claude@work")
-        ui.onNodeWithTag("new-tab-arguments").assertExists()
-        assertEquals("--chrome", told("new-tab-arguments"))
-        ui.onNodeWithText(context.getString(R.string.arguments_note)).assertExists()
-        // Another model and effort, in a Terminal.
-        val haiku = model(host, "claude", "Haiku 5.5")
-        click("new-tab-model")
-        click("new-tab-model-$haiku")
-        click("new-tab-effort")
-        click("new-tab-effort-low")
-        tap("new-tab-open-as-terminal")
-        Thread.sleep(400)
-        capture("new-tab-options-chosen-$theme")
-        tap("new-tab-start")
-        waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
-        val started = computer(host, "echo said=$(grep 'home .*work-home' ~/started | grep -c -e \"--chrome.*--model $haiku --effort low\" -e \"--model $haiku --effort low.*--chrome\") " +
-            "twice=$(grep 'home .*work-home' ~/started | tail -1 | grep -o -e --chrome | wc -l | tr -d ' ')")
-        assertTrue(started, "said=1 twice=1" in started)
-        // The profile's own from now on: what a press starts says it.
-        waitFor("the profile's own model", 20_000) { host.agentProfiles?.first { it.id == "claude@work" }?.model == haiku }
-        press("workspace-new-tab")
-        // Its arguments go with every start, and its row says them after the model.
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Haiku 5.5 · Low · --chrome") }
-        Thread.sleep(400)
-        capture("new-tab-model-plan-$theme")
-        // Back to the agent's own choice: the start takes it back.
-        click("new-tab-options-claude@work")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
-        click("new-tab-model")
-        click("new-tab-model-default")
-        ui.onNodeWithTag("new-tab-effort").assertDoesNotExist()
-        tap("new-tab-open-as-terminal")
-        tap("new-tab-start")
-        waitFor("the sheet closed", 15_000) { fleet.panel !is NewTab }
-        val plain = computer(host, "echo named=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --model -e --effort) kept=$(grep -c -e model -e effort ~/config/profiles) chrome=$(grep 'home .*work-home' ~/started | tail -1 | grep -c -e --chrome)")
-        assertTrue(plain, "named=0 kept=0 chrome=1" in plain)
-        press("workspace-new-tab")
-        ui.waitUntil(15_000) { told("new-tab-profile-claude@work").endsWith("Default · --chrome") }
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
     /** A workspace made with `Claude Code · Work` and a model starts through that profile, and its row in the list says the
@@ -1443,8 +1138,7 @@ internal class ShotsTest : ProjectClient() {
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
-    /** A computer of before profiles (run with bin-0240): a row for each agent, no options, nothing of a plan, started as 0.24
-     * did. */
+    /** A computer of before profiles (run with bin-0240): a row for each agent, nothing of a plan, started as 0.24 did. */
     @Test fun profilesEarlier() {
         home()
         // No rings in its heading: an earlier computer says nothing of plans.
@@ -1466,16 +1160,15 @@ internal class ShotsTest : ProjectClient() {
         ui.runOnUiThread { fleet.home() }
         waitFor("sheet put away") { fleet.panel !is StartForm }
         openMain()
+        ui.runOnUiThread { fleet.opensChats = false }
         press("workspace-new-tab")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-agent-claude").fetchSemanticsNodes().isNotEmpty() }
         assertNull(ui.runOnUiThread { host.agentProfiles })
         ui.onNodeWithTag("new-tab-agent-codex").assertExists()
-        assertEquals(0, ui.onAllNodes(hasTestTag("new-tab-options-claude")).fetchSemanticsNodes().size)
         assertEquals(0, ui.onAllNodes(hasTestTag("new-tab-profile-claude")).fetchSemanticsNodes().size)
         Thread.sleep(500)
         capture("new-tab-earlier-$theme")
         val before = ui.runOnUiThread { host.selected }
-        click("new-tab-form-terminal")
         click("new-tab-agent-claude")
         waitFor("Claude Code in a Terminal", 30_000) {
             val terminal = host.selected ?: 0
@@ -1483,59 +1176,6 @@ internal class ShotsTest : ProjectClient() {
         }
         assertTrue(ui.runOnUiThread { host.plans.isEmpty() })
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-    }
-
-    /** The sheet and the options, for the pictures: the plans read, a profile signed in and one signed out. */
-    @Test fun profilesLook() {
-        val host = profiles()
-        press("workspace-new-tab")
-        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex")) }
-        Thread.sleep(800)
-        capture("look-sheet-$theme")
-        click("new-tab-options-claude")
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("new-tab-plan").fetchSemanticsNodes().isNotEmpty() }
-        model(host, "claude", "Haiku 5.5")
-        Thread.sleep(800)
-        capture("look-options-$theme")
-        tap("new-tab-back")
-        click("new-tab-options-claude@work")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(800)
-        capture("look-signed-out-$theme")
-        tap("new-tab-open-as-chat")
-        tap("new-tab-back")
-        click("new-tab-options-codex")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(800)
-        capture("look-codex-$theme")
-    }
-
-    /** "+" and the forms that ask first with the plans of 0.27, for the pictures: a ring for each plan, one used up, one on its
-     * own key; four windows, arguments of the profile's own; Open always in sight. */
-    @Test fun plusLook() {
-        val host = profiles()
-        plans27(host)
-        press("workspace-new-tab")
-        waitFor("each plan read", 40_000) { host.plans.keys.containsAll(listOf("claude", "claude@work", "codex", "pi")) }
-        // A profile with arguments says them after what a press starts; one without says no more.
-        ui.waitUntil(10_000) { told("new-tab-profile-claude@work").endsWith("Default · --chrome") }
-        assertTrue(told("new-tab-profile-claude"), told("new-tab-profile-claude").endsWith("Default"))
-        Thread.sleep(800)
-        capture("plus-sheet-$theme")
-        for (id in listOf("claude@work", "codex", "pi")) {
-            click("new-tab-options-$id")
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-start").fetchSemanticsNodes().isNotEmpty() }
-            if (id == "claude@work") model(host, "claude", "Haiku 5.5")
-            Thread.sleep(800)
-            // Open in sight, whole, on the screen.
-            val open = ui.onNodeWithTag("new-tab-start").fetchSemanticsNode()
-            val bottom = open.positionOnScreen.y + open.size.height
-            val screen = context.resources.displayMetrics.heightPixels
-            assertTrue("$bottom $screen", bottom <= screen + 1f && open.size.height > 40)
-            capture("plus-asked-${id.replace('@', '-')}-$theme")
-            tap("new-tab-back")
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-options-$id").fetchSemanticsNodes().isNotEmpty() }
-        }
     }
 
     /** A new workspace: one chip says who starts it and with what; its picker chooses another profile, a model and an
@@ -1660,6 +1300,3 @@ internal class ShotsTest : ProjectClient() {
         capture("picker-new-$theme")
     }
 }
-
-/** The titles of the made-up archive (sample.py's ARCHIVED). */
-private const val ARCHIVED = "measure why the bridge drops the second frame after the phone wakes up from a long sleep, and keep the socket open — ılık İstanbul akşamı"

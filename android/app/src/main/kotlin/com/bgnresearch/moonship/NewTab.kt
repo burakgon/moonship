@@ -1,144 +1,278 @@
 package com.bgnresearch.moonship
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.bgnresearch.moonship.bridge.AgentProfile
-import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.LinkException
-import com.bgnresearch.moonship.bridge.PlanReading
-import java.util.Locale
+import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.PlanWindow
+import com.bgnresearch.moonship.kit.MakeSheet
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuGroup
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.StatusGlyph
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.WordsAndEnd
+import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.tagged
+import com.bgnresearch.moonship.kit.tells
+import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** "+" of a computer with Moonship: each agent as it is set up there, with what a press starts and what its plan has left,
- * started at once by a press or asked first; then a Terminal, Resume… and the Browser. Over the workspace it was opened from. */
-internal class NewTab(val host: Computer) : Panel, Overlay {
-    /** The start asked first, of one profile; none while the list is seen. */
-    var options by mutableStateOf<StartOptions?>(null)
+/** "Open with Options…": one new tab with who works in it, on which model and at what effort, as a chat or in a Terminal. What is chosen
+ * is this tab's own; the profile stays as it is.
+ *
+ * It is kept here and not by what draws it, so it lives through a turn, a fold and the app's lock. Each time the sheet is opened it is
+ * another one, by which an answer that comes late knows the sheet that asked. */
+internal class NewTab(val host: Computer) : Panel, Overlay, Closeable {
+    /** A profile's id, or, on a computer of before profiles, the program. None until there is one to show. */
+    var agent by mutableStateOf<String?>(null)
+    var model by mutableStateOf<ModelPick?>(null)
+    var chat by mutableStateOf<Boolean?>(null)
+    /** The computer was asked and has not answered. */
+    var sending by mutableStateOf(false)
+        private set
+    /** Why it did not open, in the computer's words. */
+    var refusal by mutableStateOf<String?>(null)
+    /** It was put away, by the person or because its tab is there. */
+    private var gone by mutableStateOf(false)
+
+    override fun close() { gone = true }
+
+    /** Asks for the tab with [open], a chat where [asChat]. The sheet stands while that is on its way and goes with the tab there to be seen:
+     * then the tab is in front. Where the person put the sheet away meanwhile the tab opens beside the one they are at, and what a refusal
+     * says is said where the app says what has no page of its own. */
+    fun begin(fleet: Fleet, asChat: Boolean, open: suspend (Session?) -> Int) {
+        if (sending) return
+        val session = host.selectedSession
+        sending = true
+        refusal = null
+        host.scope.launch {
+            try {
+                val id = open(session)
+                // The project was last started with this from now on.
+                host.scope.launch { host.projects.refresh() }
+                host.awaitBack { gone || id in host.sessions }
+                host.awaitOpened(id, asChat)
+                if (fleet.close(this@NewTab)) host.selectOpened(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                sending = false
+                val answer = error.remoteWords()
+                val why = answer ?: host.app.getString(error.projectMessage())
+                if (gone) fleet.tellRefused(host, why, answered = answer != null) else refusal = why
+            }
+        }
+    }
 }
 
-/** What the page that asks first holds for one start of a profile. */
-internal class StartOptions(val profile: AgentProfile, chat: Boolean) {
-    var chosen by mutableStateOf<ModelPick?>(null)
-    var chat by mutableStateOf(chat)
-    var sending by mutableStateOf(false)
-    var refusal by mutableStateOf<String?>(null)
-}
+/** How agents open from "+" on this phone, a chat to begin with. The sheet that asks first sets it. */
+internal var Fleet.opensChats: Boolean
+    get() = settings.file.getBoolean(FORM, true)
+    set(value) = settings.file.edit { putBoolean(FORM, value) }
 
 private const val FORM = "new-tab-chat"
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Who can work in a new tab: [profile] as it is set up there, or the program alone on a computer of before profiles. */
+internal class TabAgent(val id: String, val title: String, val program: AgentProgram, val profile: AgentProfile? = null)
+
+/** The agents a new tab can have. One that is put away stays while it is the [chosen] one. */
+internal fun tabAgents(profiles: List<AgentProfile>?, installed: List<AgentProgram>, chosen: String?): List<TabAgent> =
+    profiles?.filter { !it.hidden || it.id == chosen }?.map { TabAgent(it.id, it.title, it.program, it) } ?: installed.map { TabAgent(it.command, it.label, it) }
+
+/** The one that is shown: the [chosen] one, else who the project was [last] started with, else the first. */
+internal fun List<TabAgent>.shown(chosen: String?, last: String?): TabAgent? =
+    listOf(chosen, last).firstNotNullOfOrNull { id -> firstOrNull { it.id == id } } ?: firstOrNull()
+
 @Composable
 internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
     val host = sheet.host
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val prefs = fleet.settings.file
-    // How agents open from here, remembered on this phone; a chat to begin with.
-    var chat by remember { mutableStateOf(prefs.getBoolean(FORM, true)) }
-    val page = sheet.options
-    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.sheet,
-        contentColor = ink.text, sheetMaxWidth = 560.dp,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = page == null),
-        modifier = Modifier.sheetEdge().testTag("new-tab-sheet").semantics { paneTitle = fleet.app.getString(R.string.new_tab_here) }) {
-        // Asked while it is seen: a file changed by hand, what each plan has left, and what each profile's model is called.
-        LaunchedEffect(sheet) {
-            launch { host.readProfiles() }
-            launch { host.readPlans() }
+    val agents = tabAgents(host.agentProfiles, host.installedAgents, sheet.agent)
+    val agent = agents.shown(sheet.agent, host.lastStarted(host.projects.active?.folder).profile)
+    // What is started elsewhere meanwhile chooses nothing here.
+    LaunchedEffect(agent?.id) { if (sheet.agent == null) sheet.agent = agent?.id }
+    // Asked while it is seen: a file changed by hand, and what each plan has left.
+    LaunchedEffect(host, host.connectionId, host.interactive, host.agentProfiles != null) { if (host.interactive) host.readAgents() }
+    LaunchedEffect(agent?.program, host.connectionId, host.interactive) { if (agent?.profile != null && host.interactive) host.readModels(agent.program) }
+    val choices = agent?.profile?.let { ProfileChoices(it, host.modelLists[it.agent], t(R.string.new_tab_default)) }
+    // A model belongs to the agent it was chosen for.
+    val pick = if (choices == null) null else sheet.model?.takeIf { sheet.agent == choices.profile.id } ?: AgentStarts.own(choices.profile, choices.hasModels)
+    val canChat = agent != null && host.canChat(agent.program)
+    val chat = canChat && (sheet.chat ?: fleet.opensChats)
+    val forms = listOf(true, false).map { it to t(it.form) }
+    MakeSheet(t(R.string.session_new_tab), t(R.string.open), {
+        if (agent != null && !sheet.sending && host.interactive) {
+            if (canChat) sheet.chat?.let { fleet.opensChats = it }
+            val words = if (choices == null || pick == null) AgentStarts.earlier(agent.program, chat, canChat)
+                else AgentStarts.options(choices.profile, chat, pick, choices.hasModels)
+            sheet.begin(fleet, chat) { session -> if (choices == null && !chat) host.openEarlier(agent.program, session) else host.openWords(words, session) }
         }
-        val named = host.agentProfiles.orEmpty().filter { it.model.isNotEmpty() }.map { it.program }.toSet()
-        LaunchedEffect(named) { for (program in named) launch { host.readModels(program) } }
-        BackHandler(page != null) { sheet.options = null }
-        if (page == null) NewTabList(fleet, sheet, chat) {
-            chat = it
-            prefs.edit { putBoolean(FORM, it) }
-        } else AskedFirst(fleet, sheet, page)
-    }
-}
-
-@Composable
-private fun NewTabList(fleet: Fleet, sheet: NewTab, chat: Boolean, form: (Boolean) -> Unit) {
-    val host = sheet.host
-    val profiles = host.agentProfiles?.filter { !it.hidden }
-    val say = appWords()
-    fun go(then: () -> Unit) {
-        if (fleet.panel === sheet) fleet.back()
-        then()
-    }
-    // A hardware keyboard begins at what the project was last started with, as "+" does on the computer; nothing is drawn
-    // differently for it, and nothing moves.
-    val last = remember(host) { host.lastStarted(host.projects.active?.folder).profile }
-    val first = remember { FocusRequester() }
-    val input = LocalInputModeManager.current
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 12.dp)) {
-        val agents = host.installedAgents
-        if (!profiles.isNullOrEmpty() || profiles == null && agents.isNotEmpty()) {
-            AgentsHeading(host.chatsFromPlus, chat, form)
-            if (profiles != null) for (profile in profiles) ProfileRow(host, profile, say, first.takeIf { profile.id == last },
-                press = { go { host.launchWords(AgentStarts.press(profile, chat, host.canChat(profile.program))) } },
-                options = { sheet.options = StartOptions(profile, chat && host.canChat(profile.program)) })
-            else for (agent in agents) Plain("new-tab-agent-" + agent.command, agent.label, { AgentTile(agent, 30.dp) }, Modifier) {
-                // As 0.24 started it: by its own word as a chat, else as its tab.
-                go { if (chat && host.canChat(agent)) host.launchWords(AgentStarts.earlier(agent, true, true)) else host.launch(agent) }
+    }, { fleet.close(sheet) }, "new-tab", ready = agent != null && host.interactive, busy = sheet.sending) {
+        sheet.refusal?.let { Refused(said(it)) }
+        if (agent != null) Card {
+            val free = !sheet.sending
+            Line(t(R.string.picker_agent), agent.title, "new-tab-agent", enabled = free, choices = if (agents.size < 2) null else ({
+                for (one in agents) item(one.title, tag = "new-tab-agent-" + one.id, chosen = one.id == agent.id,
+                    mark = { MakerMark(one.program, 20.dp.grown(), ink.muted) }) { sheet.pick(one.id, agent.id) }
+            }))
+            if (choices != null && pick != null) Starts(choices, pick, free) {
+                sheet.agent = agent.id
+                sheet.model = it
+                sheet.refusal = null
             }
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(ink.rule))
+            if (canChat) Line(t(R.string.tab_form), t(chat.form), "new-tab-open-as", ruled = true, enabled = free) {
+                for ((form, words) in forms) item(words, if (form) G.MessagesSquare else G.SquareTerminal, "new-tab-open-as-" + if (form) "chat" else "terminal",
+                    chosen = form == chat) { sheet.chat = form }
+            }
         }
-        Plain("launch-shell", t(R.string.terminal), { Glyph(G.SquareTerminal, tint = ink.muted, size = 22.dp) }) {
-            go { host.projects.newTerminal(fleet) }
+        if (choices != null) {
+            if (choices.profile.arguments.isNotBlank()) Footnote(t(R.string.arguments_note))
+            PlanLines(host, choices.profile)
         }
-        if (host.conversations.able) Plain("launch-resume", t(R.string.resume_menu), { Glyph(G.RotateCcwClock, tint = ink.muted, size = 22.dp) }) {
-            go { fleet.resume(host) }
-        }
-        Plain("launch-browser", t(R.string.browser), { Glyph(G.Globe, tint = ink.muted, size = 22.dp) }) {
-            go { fleet.open(BrowserPage(host)) }
-        }
-    }
-    LaunchedEffect(last) { if (last != null && input.inputMode == InputMode.Keyboard) runCatching { first.requestFocus() } }
-}
-
-/** A row of one line: a sign in the list's column of signs, and its name. */
-@Composable
-private fun Plain(tag: String, name: String, sign: @Composable () -> Unit, modifier: Modifier = Modifier, press: () -> Unit) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp))
-        .clickable(role = Role.Button, onClick = press).testTag(tag).padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { sign() }
-        Spacer(Modifier.width(14.dp))
-        Text(name, fontSize = 17.sp, lineHeight = 22.sp, color = ink.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** "Agents", and how they open from here where one of them can be a chat. */
-@OptIn(ExperimentalLayoutApi::class)
+private val Boolean.form get() = if (this) R.string.new_tab_chat else R.string.terminal
+
+/** Another agent begins with its own model, and a refusal was of the one before. */
+private fun NewTab.pick(id: String, now: String) {
+    if (id == now) return
+    agent = id
+    model = null
+    refusal = null
+}
+
+/** The model and the effort, where the agent has them to choose, and the profile's own arguments, which go with every start. */
 @Composable
-private fun AgentsHeading(chats: Boolean, chat: Boolean, form: (Boolean) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically) {
-        Text(t(R.string.new_tab_agents).uppercase(LocalConfiguration.current.locales[0] ?: Locale.ROOT),
-            Modifier.padding(end = 12.dp).semantics { heading() }, color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            letterSpacing = .5.sp)
-        if (chats) FormControl(t(R.string.new_tab_open_agents_as), "new-tab-form", chat, choose = form)
+private fun Starts(choices: ProfileChoices, now: ModelPick, enabled: Boolean, choose: (ModelPick) -> Unit) {
+    if (choices.showsModel) Line(t(R.string.new_tab_model), choices.modelValue(now), "new-tab-model", ruled = true, enabled = enabled) {
+        for (one in choices.modelItems(now))
+            item(one.title, tag = "new-tab-model-" + one.id.ifEmpty { "default" }, chosen = one.id == now.id) { choose(choices.choosing(one.id, now)) }
+    }
+    val efforts = choices.effortItems(now)
+    if (choices.showsModel && efforts.isNotEmpty()) Line(t(R.string.new_tab_effort), choices.effortValue(now), "new-tab-effort", ruled = true, enabled = enabled) {
+        for (one in efforts) item(one.title, tag = "new-tab-effort-" + one.id.ifEmpty { "default" }, chosen = one.id == now.effort) { choose(now.copy(effort = one.id)) }
+    }
+    val arguments = choices.profile.arguments.trim()
+    if (arguments.isNotEmpty()) Line(t(R.string.new_tab_arguments), visibleText(arguments), "new-tab-arguments", ruled = true, style = Type.code)
+}
+
+/** What the plan has left, a line for each of its windows, and when one starts anew of which little is left. A plan that tells none says
+ * why. */
+@Composable
+private fun PlanLines(host: Computer, profile: AgentProfile) {
+    val say = appWords()
+    val clock = planClock(host.clockNow)
+    val reading = host.reading(profile) ?: return
+    val sentence = PlanProblem.sentence(reading, profile.program, say)
+    if (sentence != null) Card(Modifier.padding(top = Measure.margin).testTag("new-tab-plan")) {
+        NameText(sentence, Modifier.padding(horizontal = Measure.inset, vertical = 12.dp), color = ink.muted)
+    } else if (reading.problem == null && reading.windows.isNotEmpty()) {
+        Card(Modifier.padding(top = Measure.margin).testTag("new-tab-plan")) {
+            reading.windows.forEachIndexed { at, window ->
+                Line(PlanWords.name(window, say), windowLeft(window, say, clock), "", ruled = at > 0, tint = PlanWords.ink(window).color)
+            }
+        }
+        val instead = if (PlanStanding.usedUp(reading, clock.now) != null) host.startsInstead(profile) else null
+        if (instead != null) Footnote(t(R.string.tab_instead, instead.title))
+    }
+}
+
+/** "62% left"; where little is, "10% left · resets 14:30". */
+internal fun windowLeft(window: PlanWindow, say: Words, clock: PlanClock): String =
+    if (PlanWords.ink(window) == PlanInk.Second) say(R.string.plan_left_alone, arrayOf(window.left))
+    else PlanWords.left(window, say) { ResetWords.at(it, clock.now * 1000, clock.zone, clock.locale) }
+
+/** The ground a few lines of the sheet stand on. */
+@Composable
+private fun Card(modifier: Modifier = Modifier, lines: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.padding(horizontal = Measure.margin).fillMaxWidth().clip(RoundedCornerShape(Measure.corner)).background(ink.group), content = lines)
+
+/** What is to be known of the card over it. */
+@Composable
+private fun Footnote(words: String) =
+    NameText(words, Modifier.padding(horizontal = Measure.margin + Measure.inset).padding(top = 6.dp), color = ink.muted, style = Type.second)
+
+/** One line of a card: its name, and at its end the value it has, or under it where both have no room in one line. Where there are
+ * [choices] a press opens them at that end. */
+@Composable
+private fun Line(name: String, value: String, tag: String, ruled: Boolean = false, enabled: Boolean = true, style: TextStyle = Type.row, tint: Color = ink.muted,
+    choices: (MenuGroup.() -> Unit)? = null) {
+    var open by remember { mutableStateOf(false) }
+    val rule = ink.rule
+    Box(if (ruled) Modifier.drawBehind { drawLine(rule, Offset(Measure.inset.toPx(), 0f), Offset(size.width, 0f), 1.dp.toPx()) } else Modifier) {
+        val pressed = if (choices == null) Modifier else Modifier.clickable(enabled, role = Role.DropdownList) { open = true }
+        Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).then(pressed).tagged(tag).semantics(mergeDescendants = true) {}
+            .padding(horizontal = Measure.inset, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            WordsAndEnd(Type.row, Modifier.weight(1f), gap = 12.dp, end = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NameText(value, Modifier.weight(1f, fill = false), color = tint, style = style)
+                    if (choices != null) Glyph(G.ChevronsUpDown, tint = ink.quiet, size = 16.dp.grown())
+                }
+            }) { NameText(name) }
+        }
+        if (choices != null) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.fillMaxHeight().padding(end = Measure.inset)) { MenuPopup(open, { open = false }) { group(rows = choices) } }
+        }
+    }
+}
+
+/** Why the tab did not open: over everything that can be chosen otherwise, and brought into sight. */
+@Composable
+private fun Refused(words: String) {
+    val sight = remember { BringIntoViewRequester() }
+    LaunchedEffect(words) {
+        withFrameNanos { }
+        sight.bringIntoView()
+    }
+    Card(Modifier.padding(bottom = Measure.margin).bringIntoViewRequester(sight)) {
+        Row(Modifier.fillMaxWidth().tells(words, urgent = true).testTag("new-tab-refusal").padding(horizontal = Measure.inset, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatusGlyph(Status.Failed, silent = true, size = 20.dp.grown())
+            NameText(words, Modifier.weight(1f))
+        }
     }
 }
 
@@ -157,126 +291,7 @@ internal fun FormControl(label: String, tag: String, chat: Boolean, modifier: Mo
             shape = SegmentedButtonDefaults.itemShape(at, 2), colors = colors, enabled = enabled, icon = {},
             modifier = Modifier.heightIn(min = if (wide) 42.dp else 36.dp).then(if (wide) Modifier.weight(1f) else Modifier)
                 .testTag(tag + if (value) "-chat" else "-terminal")) {
-            Text(t(if (value) R.string.new_tab_chat else R.string.terminal), fontSize = if (wide) 15.sp else 14.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-    }
-}
-
-/** A profile: its tile, the agent's name and the profile's after it, under them what a press starts; at its end what its plan
- * has left, and the button that asks first. At the largest text what is left goes under the name, and the button stays a
- * press of its own. One signed out is drawn faint. A reading that comes later moves nothing: while it is asked, the ring's
- * track and the room of its percentage stand. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ProfileRow(host: Computer, profile: AgentProfile, say: Words, first: FocusRequester?, press: () -> Unit, options: () -> Unit) {
-    val reading = host.reading(profile)
-    val left = host.planLeft(profile, say)
-    val starts = AgentStarts.pressStarts(profile, reading, host.modelLists[profile.agent], say)
-    val line = AgentStarts.withArguments(starts, profile)
-    val value = AgentStarts.spoken(PlanWords.row(reading, say)?.first, left, line)
-    val faint = if (reading?.problem == PlanReading.Problem.SignedOut) .5f else 1f
-    val tall = largeText
-    val label = t(R.string.new_tab_options, profile.title)
-    // A press, and the keyboard's band, cover a rounded part set in from the sheet's edges, the sliders one of their own.
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 8.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Said as one: its name, then what its plan has left and what it starts. Each part has a tag for the flows alone.
-        Row(Modifier.weight(1f).heightIn(min = 60.dp).then(if (first != null) Modifier.focusRequester(first) else Modifier)
-            .clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = press).testTag("new-tab-profile-" + profile.id)
-            .semantics(mergeDescendants = true) {
-                contentDescription = profile.title
-                stateDescription = value
-            }.padding(start = 12.dp, end = 12.dp, top = if (tall) 8.dp else 6.dp, bottom = if (tall) 8.dp else 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            AgentTile(profile.program, 30.dp, Modifier.alpha(faint))
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
-                FlowRow(Modifier.alpha(faint).testTag("new-tab-name-" + profile.id), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text(profile.program.label, color = ink.text, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                    if (profile.account.isNotEmpty()) Text(profile.account, color = ink.muted, fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                Text(codeAfter(line, line.length - profile.arguments.trim().length), Modifier.testTag("new-tab-starts-" + profile.id), color = ink.muted, fontSize = 14.sp,
-                    lineHeight = 19.sp, maxLines = if (tall) 2 else 1, overflow = TextOverflow.Ellipsis)
-                if (tall) PlanShare(left, Modifier.padding(top = 4.dp).testTag("new-tab-plan-" + profile.id))
-            }
-            if (!tall) {
-                Spacer(Modifier.width(8.dp))
-                PlanShare(left, Modifier.testTag("new-tab-plan-" + profile.id).clearAndSetSemantics {})
-            }
-        }
-        Box(Modifier.width(44.dp).fillMaxHeight().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = options)
-            .semantics { contentDescription = label }.testTag("new-tab-options-" + profile.id), contentAlignment = Alignment.Center) {
-            Glyph(G.SlidersHorizontal, tint = ink.muted, size = 21.dp)
-        }
-    }
-}
-
-/** Asked first: one start of a profile with a model and an effort of its own, the profile's arguments, its plan window by
- * window, and Open, as a chat or in a Terminal, always in sight, also with nothing changed. */
-@Composable
-private fun AskedFirst(fleet: Fleet, sheet: NewTab, page: StartOptions) {
-    val host = sheet.host
-    val profile = page.profile
-    val program = profile.program
-    LaunchedEffect(page) { host.readModels(program) }
-    val choices = ProfileChoices(profile, host.modelLists[profile.agent], t(R.string.new_tab_default))
-    val chosen = page.chosen ?: AgentStarts.own(profile, choices.hasModels)
-    val canChat = host.canChat(program)
-    val chat = page.chat && canChat
-    Column(Modifier.fillMaxWidth().imePadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            val back = t(R.string.back)
-            Box(Modifier.size(40.dp).clip(CircleShape).background(ink.text.copy(alpha = if (ink.dark) .1f else .06f))
-                .clickable(role = Role.Button) { sheet.options = null }.semantics { contentDescription = back }.testTag("new-tab-back"),
-                contentAlignment = Alignment.Center) {
-                Sign(S.Back, tint = ink.text, size = 22.dp)
-            }
-            Spacer(Modifier.width(12.dp))
-            ProfileHead(program, profile.account, Modifier.weight(1f))
-        }
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            ProfileStartsWith(choices, chosen) { page.chosen = it; page.refusal = null }
-            PlanSection(host.reading(profile), program, host.clockNow, Modifier.testTag("new-tab-plan"))
-            Spacer(Modifier.height(8.dp))
-        }
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // The computer's refusal, in its words: the sheet stays.
-            page.refusal?.let {
-                Text(said(it), Modifier.testTag("new-tab-refusal"), color = ink.danger, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            if (canChat) FormControl(t(R.string.new_tab_open_as), "new-tab-open-as", chat, enabled = !page.sending, wide = true) {
-                page.chat = it; page.refusal = null
-            }
-            val open = t(R.string.open)
-            val ready = host.interactive && !page.sending
-            MainButton(open, "new-tab-start", ready, page.sending) { begin(fleet, sheet, page, AgentStarts.options(profile, chat, chosen, choices.hasModels)) }
-        }
-    }
-}
-
-/** Starts it with [words], the sheet up while it is on its way; it closes once the computer said yes, and says the computer's
- * sentence over Open where it refused. */
-private fun begin(fleet: Fleet, sheet: NewTab, page: StartOptions, words: List<String>) {
-    val host = sheet.host
-    val session = host.selectedSession ?: return
-    page.sending = true
-    page.refusal = null
-    host.scope.launch {
-        try {
-            val id = host.openWords(words, session)
-            // What was chosen is the profile's own from now on.
-            host.scope.launch { host.projects.refresh() }
-            fleet.close(sheet)
-            host.selectOpened(id)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            page.refusal = (error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
-                ?: host.app.getString(error.projectMessage())
-        } finally {
-            page.sending = false
+            Text(t(value.form), fontSize = if (wide) 15.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

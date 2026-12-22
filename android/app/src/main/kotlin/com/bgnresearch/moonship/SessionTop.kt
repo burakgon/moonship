@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +22,7 @@ import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
@@ -63,24 +65,29 @@ internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
     }
 }
 
-/** "+": a new tab. While one is on its way a ring turns in its place, and nothing else says so. */
+/** "+": a new tab, of what its menu offers. A computer reached by plain SSH has nothing to choose: there it is a Terminal at once. While
+ * one is on its way a ring turns in its place, and nothing else says so. */
 @Composable
 private fun NewTabControl(state: WorkspaceState) {
     val host = state.host
     val focus = LocalFocusManager.current
+    val menu = newTabMenu(state)
+    var open by remember(host) { mutableStateOf(false) }
     val opening = host.openingTerminal
     val name = t(R.string.session_new_tab)
     // A press on it is answered to the ear too.
     val heard = if (opening) Modifier.tells(name) else Modifier
-    RoundTarget(G.Plus, name, Color.Transparent, ink.text, heard, "workspace-new-tab", host.interactive, chosen = null, busy = opening) {
-        focus.clearFocus()
-        newTab(state)
+    LaunchedEffect(host, host.connectionId, host.interactive, host.agentProfiles != null) { if (host.interactive && host.profile.isBridge) host.readAgents() }
+    Box {
+        RoundTarget(G.Plus, name, Color.Transparent, ink.text, heard, "workspace-new-tab", host.interactive, chosen = null, busy = opening) {
+            focus.clearFocus()
+            if (host.profile.isBridge) {
+                menu.opening()
+                open = true
+            } else state.stateNewTab()
+        }
+        MenuPopup(open, { open = false }, head = true, rows = menu.rows)
     }
-}
-
-/** A computer reached by plain SSH has nothing to choose: a Terminal at once. */
-private fun newTab(state: WorkspaceState) {
-    if (state.host.profile.isBridge) state.fleet.open(NewTab(state.host)) else state.stateNewTab()
 }
 
 /** The panes a wide window shows together, one list for each Split. On a phone, and while one pane has the window, every pane is a tab. */
@@ -145,7 +152,8 @@ internal fun WorkspaceFile.leave() {
 internal fun NoTab(state: WorkspaceState, modifier: Modifier = Modifier) {
     val host = state.host
     val fleet = state.fleet
-    val connect = connecting(fleet, fleet::connect)
+    val connect = connecting(fleet)
+    val menu = newTabMenu(state)
     val away = host.failure?.takeIf { !host.online && !host.connecting }
     var restarted by remember(host) { mutableStateOf(false) }
     val place = when {
@@ -154,7 +162,8 @@ internal fun NoTab(state: WorkspaceState, modifier: Modifier = Modifier) {
         else -> PlaceState.of(host.interactive, host.connecting, able = true, read = true, failed = false, empty = true)
     }
     val words = when (away) {
-        null -> PlaceWords(t(R.string.session_no_tab), action = t(if (host.profile.isBridge) R.string.session_new_tab else R.string.session_new_terminal)) { newTab(state) }
+        null -> if (host.profile.isBridge) PlaceWords(t(R.string.session_no_tab), action = t(R.string.session_new_tab), menu = menu.rows, run = menu.opening)
+            else PlaceWords(t(R.string.session_no_tab), action = t(R.string.session_new_terminal)) { state.stateNewTab() }
         Failure.Keeper -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_review)) { restarted = true }
         Failure.Authentication, Failure.BadKey -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_sign_in)) { fleet.signIn(host) }
         Failure.Expired, Failure.Installation, Failure.Identity -> PlaceWords(host.profile.name, t(away.message()), t(R.string.pair_scan)) { fleet.open(Pairing(true)) }
