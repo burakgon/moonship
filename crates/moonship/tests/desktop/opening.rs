@@ -323,6 +323,24 @@ fn a_folder_opened_immediately_after_a_split_gets_the_next_input() {
     assert!(!host.0.join("Orbit/received").exists());
 }
 
+/// A folder opened from the Finder, the Dock or a file manager is one of this
+/// computer, and opens here with the keys also while another computer is in
+/// front: nothing came of it, and nothing said so.
+#[test]
+fn a_folder_opened_from_outside_opens_on_this_computer_while_another_is_in_front() {
+    let pair = Pair::new();
+    let mut app = studio(&pair);
+    let folder = pair.here.0.join("Atlas");
+    std::fs::write(folder.join("notes.txt"), "").unwrap();
+    app.ask(&format!("open-path {}", folder.join("notes.txt").display()));
+    app.ask("commit printf new > received");
+    send_key(&mut app, 0x24, 0);
+    until(|| std::fs::read_to_string(folder.join("received")).is_ok_and(|s| s == "new"));
+    let scene = app.scene();
+    assert!(scene.contains("active-computer local ") && !scene.contains("opening failed "), "{scene}");
+    assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft");
+}
+
 #[test]
 fn a_second_split_takes_only_its_own_input_while_the_first_is_still_opening() {
     let pair = Pair::new();

@@ -3322,15 +3322,17 @@ impl Viewer {
 
     /// Opens a shell in a folder given to the App from outside its window,
     /// or in the folder of a file given, and shows it, as Terminal.app and
-    /// Ghostty open a window there.
+    /// Ghostty open a window there. It is a folder of this computer, which
+    /// comes in front for it where another is.
     fn open_folder(&mut self, view: View, path: &str) {
-        if self.connection.remote() {
-            return;
-        }
         let path = Path::new(path);
         let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
+        let cwd = folder.to_string_lossy().into_owned();
+        if self.connection.remote() {
+            return self.go_to_computer(view, "local".into(), computers::Then::Shell(cwd));
+        }
         let (argv, _, env) = self.connection.shell(&self.settings);
-        self.start_terminal(view, Request::Open { argv, cwd: folder.to_string_lossy().into_owned(), env }, None);
+        self.start_terminal(view, Request::Open { argv, cwd, env }, None);
     }
 
     /// Opens a shell as a login shell, or the command the settings give, at

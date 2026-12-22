@@ -80,6 +80,8 @@ pub(super) enum Then {
     Folder,
     /// A temp project in its home.
     Temp,
+    /// A shell in a folder of this computer.
+    Shell(String),
 }
 
 struct Parked {
@@ -1186,6 +1188,7 @@ impl Viewer {
             Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
             Then::Temp => self.open_temp(view, "~".into()),
+            Then::Shell(folder) => self.open_folder(view, &folder),
         }
     }
 
