@@ -660,16 +660,20 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     /** Puts [text] into that field after what stands there, never over it, and opens it. The keyboard stays as it is. */
     fun compose(text: String) {
         closeFind()
-        val words = text.withPlainBreaks()
-        val all = if (composing && !words.hasSeveralLines()) draft.goingOn(words) else draft.followedBy(words.withoutLastBreak())
+        val words = text.withPlainBreaks().withoutLastBreak()
+        val all = if (composing && !text.hasSeveralLines()) draft.goingOn(words) else draft.followedBy(words)
         opens()
         draft = all
     }
 
-    /** Words from elsewhere in the app, a file's path or a line: they go into the program's line. Where that takes none now, or the field is
-     * open, they wait in the field. */
+    /** Words from elsewhere, a line that was copied, a file's path or notes for an agent: they go into the program's line. Where that takes none
+     * now, where several of them would each run as it comes, or where the field is open, they wait in the field. */
     fun put(words: String) {
-        if (composing || !hand(words) && !(waitingForGrid && paste(words))) compose(words)
+        readPasteMode()
+        // A copied line often brings its break. Where that would be a Return it stays the person's to press.
+        val line = if (takesLines) words else words.withoutLastBreak()
+        val waits = composing || !takesLines && words.hasSeveralLines()
+        if (line.isNotEmpty() && (waits || !hand(line) && !(waitingForGrid && paste(line)))) compose(words)
     }
 
     /** The field goes. What stands in it is there again the next time. */

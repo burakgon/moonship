@@ -15,7 +15,8 @@ internal fun Computer.wordsOf(error: Exception): String =
         ?: app.getString(error.failure().message())
 
 /** What a press hands an agent goes into the field of the workspace's agent, to be read before it is sent: a chat's field
- * (after what is written there), or its prompt in a Terminal without Return. Where no agent is, it is copied. */
+ * (after what is written there), or its prompt in a Terminal without Return. Where that takes nothing now, or would run each line
+ * as it comes, it waits in the field over its keys. Where no agent is, it is copied. */
 internal fun handToAgent(fleet: Fleet, host: Computer, ws: WorkspaceInfo, text: String) {
     if (text.isBlank()) return
     val ids = ws.terminals.filter { id -> host.sessions[id]?.let { !it.closing && !it.ended } == true }
@@ -27,9 +28,10 @@ internal fun handToAgent(fleet: Fleet, host: Computer, ws: WorkspaceInfo, text: 
         chat != null -> { into(chat.second); fleet.show(host, chat.first) }
         agent != null -> {
             val session = host.sessions[agent] ?: return
-            val room = if (session.talk.chat) host.talk(agent) else null
             fleet.show(host, agent)
-            if (room != null) into(room) else session.paste(text)
+            // Whether a conversation is seen as a chat is settled only as its tab comes to the front.
+            val room = if (session.talk.chat) host.talk(agent) else null
+            if (room != null) into(room) else session.put(text)
         }
         else -> {
             host.app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Moonship", text))

@@ -1,0 +1,98 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.Shell
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** What becomes of words that another part of the app gives to a Terminal, notes for an agent or a file's path, whatever that Terminal is
+ * doing: they are in its line, or they wait in the field over its keys, and are never lost. Run with the sample work, `sample twob`. */
+internal class HandedToTerminalTest : ShellTour() {
+    /** As Changes and a pull request hand them over, with [id] for the workspace's only tab. */
+    private fun handed(id: Int, words: String) = main {
+        handToAgent(fleet, host, host.projects.listing.workspaces.first().copy(terminals = listOf(id)), words)
+    }
+
+    @Test fun notesForAnAgentAreInItsLineOrWaitInTheField() {
+        val owner = ears()
+        fun written() = ui.runOnUiThread { owner.draft }
+        /** To a program that tells of itself that it is an agent. */
+        fun told(words: String) {
+            main { host.facts[owner.id] = owner.facts.copy(app = "claude") }
+            handed(owner.id, words)
+            ui.waitForIdle()
+        }
+        fun emptied() {
+            main {
+                owner.closeCommand()
+                owner.draft = ""
+            }
+            gone("draft")
+        }
+        // Return stays the person's.
+        told("Say why.\n")
+        hears(owner, "Saywhy.")
+        Thread.sleep(400)
+        assertEquals("Saywhy.", heard(owner))
+        // Each of several lines would run as it comes: they are read first.
+        told("Line 4: rename it.\nLine 9: why?\n")
+        wait("draft")
+        assertEquals("Line 4: rename it.\nLine 9: why?", written())
+        emptied()
+        // It refuses them until the person has looked at what may have arrived.
+        main { owner.reportUncertain() }
+        told("Rename it.")
+        wait("draft")
+        assertEquals("Rename it.", written())
+        tap("terminal-line-action")
+        gone("terminal-line")
+        emptied()
+        assertEquals("Saywhy.", heard(owner))
+        // Another tab was in front, and its screen is only on its way as they come.
+        openTerminal()
+        told("Fold it.")
+        waitFor("its tab in front, with them") {
+            host.selected == owner.id && owner.acceptsInput && (owner.draft == "Fold it." || owner.screen?.text?.contains("Fold it.") == true)
+        }
+    }
+
+    @Test fun severalLinesGoIntoThePromptOfAProgramThatTakesThemAsOneText() {
+        val owner = shell()
+        submit("stty raw -echo; printf '\\033[?2004hMode %s\\r\\n' on; x=\$(dd bs=1 count=19 2>/dev/null | od -An -tx1 | tr -d ' \\n'); " +
+            "printf '\\033[?2004l'; stty sane; printf 'GOT:%s\\n' \"\$x\"")
+        waitFor("a program that takes lines") { owner.screen?.bracketedPaste == true && owner.screen?.text?.contains("Mode on") == true }
+        main { host.facts[owner.id] = owner.facts.copy(app = "claude") }
+        handed(owner.id, "ONE\nTWO")
+        waitFor("what came") {
+            owner.screen?.text?.lineSequence()?.joinToString("") { it.trimEnd() }?.contains("GOT:1b5b3230307e4f4e450a54574f1b5b3230317e") == true
+        }
+        assertEquals("", ui.runOnUiThread { owner.draft })
+    }
+
+    @Test fun wordsForAConversationThatNobodyLookedAtYetAreInTheFieldThatIsSeen() {
+        begin()
+        val id = ui.runOnUiThread { host.sidebar.talks.keys.firstOrNull { it !in host.sidebar.chats && host.sessions[it]?.talk?.decided == false } }
+        assumeTrue("a conversation in a Terminal", id != null)
+        handed(checkNotNull(id), "Fold it.")
+        val room = ui.runOnUiThread { host.talk(id) }
+        assertEquals("Fold it.", ui.runOnUiThread { room?.draft })
+        main { room?.write("") }
+    }
+
+    @Test fun aFilesPathIsInTheLineOrGoesOnInTheCommandThatIsWritten() {
+        val owner = ears()
+        fun insert(path: String) = main {
+            FileBrowser(host, owner).let {
+                it.insert(fleet, path)
+                it.close()
+            }
+        }
+        insert("/tmp/one two.txt")
+        hears(owner, Shell.pathForPaste("/tmp/onetwo.txt"))
+        main { owner.compose("open") }
+        wait("draft")
+        insert("/tmp/three.txt")
+        assertEquals("open " + Shell.pathForPaste("/tmp/three.txt"), ui.runOnUiThread { owner.draft })
+        assertEquals(Shell.pathForPaste("/tmp/onetwo.txt"), heard(owner))
+    }
+}

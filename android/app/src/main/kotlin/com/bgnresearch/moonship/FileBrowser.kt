@@ -122,7 +122,8 @@ internal class FileBrowser private constructor(
     }
 
     fun insert(fleet: Fleet, path: String) {
-        if (canPaste && Shell.safe(path) && target?.session?.paste(Shell.pathForPaste(path)) == true) {
+        if (canPaste && Shell.safe(path)) {
+            target?.session?.put(Shell.pathForPaste(path))
             fleet.show(host)
         } else problem = R.string.target_changed
     }

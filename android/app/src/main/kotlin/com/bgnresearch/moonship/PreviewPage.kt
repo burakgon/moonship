@@ -109,8 +109,8 @@ internal sealed class PreviewPage(val destination: PreviewTarget) : TaskPanel(),
     fun paste(fleet: Fleet, value: MediaReceipt) {
         val terminal = destination.terminal ?: return
         if (value !== receipt || fleet.locked || fleet.panel !== this || !terminal.acceptsInput) return
-        if (terminal.paste(value.reference.quoted + " ")) fleet.show(terminal.host, terminal.id)
-        else problem = R.string.target_changed
+        terminal.put(value.reference.quoted + " ")
+        fleet.show(terminal.host, terminal.id)
     }
 
     override fun hide() {

@@ -102,12 +102,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             return
         }
         when (PasteWay.of(value, session.composing)) {
-            PasteWay.Line -> {
-                session.readPasteMode()
-                // A copied line often brings its break. Where that would be a Return it stays the person's to press.
-                val line = if (session.takesLines) value else value.withoutLastBreak()
-                if (line.isNotEmpty()) session.put(line)
-            }
+            PasteWay.Line -> session.put(value)
             PasteWay.Question -> if (session.acceptsInput) paste = PasteTarget(Target(session), value) else write(session, value)
             PasteWay.Field -> write(session, value)
         }
