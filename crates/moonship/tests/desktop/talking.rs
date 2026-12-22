@@ -4324,6 +4324,25 @@ fn what_is_open_in_the_field_has_its_keys_before_a_question() {
     asks(&host, &id, &mut app, "Esc gave the empty field back");
 }
 
+/// Words begun before a question came are gone on with under it, their spaces
+/// and numbers too: a space chose the answer at hand and was missing in the
+/// words, and a number answered.
+#[test]
+fn words_gone_on_with_under_a_question_answer_nothing() {
+    let host = Client::new();
+    let (mut app, id) = asked_over(&host, |app, _| type_keys(app, "Use", std::time::Duration::from_millis(10)));
+    type_keys(&mut app, " 2 threads", std::time::Duration::from_millis(30));
+    until(|| composer(&mut app) == "Use 2 threads");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+    see(&mut app, " question 1 at 0 chosen  ");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Your message waits its turn: it goes once this question is answered.");
+    // With the field empty a number is an answer.
+    press(&mut app, 0x13, 0, ["2", "2", "\""]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["blue"]"#)));
+}
+
 /// What was written after a command that could not be done is in the field
 /// again, as it was written, with why over it: the question of a side
 /// question asked before the first answer, or that the agent has no record
@@ -4743,7 +4762,7 @@ fn a_question_answered_and_asked_again_is_asked_anew() {
     assert!(app.scene().contains("talk-ask i5 0 0 0 0 choose Which database? question 1 at 0 chosen  "), "{}", app.scene());
     // Chosen by the person, it goes; told again, it waits for them again.
     std::thread::sleep(std::time::Duration::from_millis(1600));
-    press(&mut app, 0x12, 0, ["1", "1", "!"]);
+    app.click("talk-card option-1");
     until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains("pg")));
     let open = || host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""id":"i5""#) && l.contains(r#""state":"open""#));
     until(open);

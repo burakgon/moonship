@@ -15,6 +15,7 @@ use crate::app::{
     multiline::Editor,
     renderer::{Align, Mark},
     sidebar::Rect,
+    text_keys,
     theme::Theme,
 };
 use crate::chat::js::J;
@@ -347,6 +348,7 @@ impl Talk {
             return true;
         }
         let Some(q) = self.question() else { return false };
+        let stands = !self.composer.empty();
         let Some(a) = &mut self.asking else { return false };
         let (choices, many) = (q.arr("choices").len(), q.flag("many"));
         let rows = choices + usize::from(q.flag("own"));
@@ -394,6 +396,9 @@ impl Talk {
             }
             // Typed on as the card came: for the composer, as it was.
             _ if back => return false,
+            // Typed on to the field's own words, it is theirs, a space and a
+            // number too.
+            _ if stands && (key.code == SPACE || text_keys::types(key)) => return false,
             SPACE if a.at < choices => {
                 let at = a.at;
                 self.pick(at);
