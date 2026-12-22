@@ -304,12 +304,11 @@ internal class ShipDesk(private val page: ReviewPage) {
         if (pulling !== answer) return
         act(R.string.ship_opening) {
             try {
-                val (_, pr) = api.openPull(form, draft, title, body)
+                api.openPull(form, draft, title, body)
                 pulling = null
                 read(force = true)
                 host.notice = null
                 note = null
-                page.lastPull = pr
             } catch (error: Exception) {
                 sheetProblem = error.explanation() ?: host.app.getString(error.projectMessage())
                 // After a lost answer only a read is safe: never send it again.

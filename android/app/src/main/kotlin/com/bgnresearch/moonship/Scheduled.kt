@@ -4,8 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -194,11 +192,3 @@ internal fun madeBy(by: String): String = when {
     by.startsWith("A program") -> "a" + by.removePrefix("A")
     else -> by
 }
-
-internal fun JSONObject.text(key: String, most: Int = 4096) = (opt(key) as? String)?.take(most).orEmpty()
-internal fun JSONObject.whole(key: String) = (opt(key) as? Number)?.toLong()?.takeIf { it in 0..9_000_000_000_000_000L } ?: 0L
-internal fun JSONArray?.objects(most: Int = 500): List<JSONObject> =
-    if (this == null) emptyList() else (0 until minOf(length(), most)).mapNotNull { optJSONObject(it) }
-
-/** Why a request failed, as its computer said it where it did. */
-internal fun Exception.remoteWords(): String? = (this as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail

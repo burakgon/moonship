@@ -66,7 +66,7 @@ internal class WebVisit(
     }
 }
 
-internal class WebBrowser(val host: Computer, val privateSession: Boolean = false) : Closeable {
+internal class WebBrowser(val host: Computer) : Closeable {
     val tabs = mutableStateListOf<WebTab>()
     // Keep at most one full-resolution local capture per computer.
     var markup by mutableStateOf<Pair<String, MarkupDraft>?>(null)
@@ -81,7 +81,6 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
         private set
 
     fun remember(address: WebAddress) {
-        if (privateSession) return
         recent.removeAll { it.url == address.url }
         recent.add(0, address)
         if (recent.size > 24) recent.removeAt(recent.lastIndex)
@@ -93,17 +92,10 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
         selected = tab
     }
 
-    fun move(tab: WebTab, offset: Int) {
-        val i = tabs.indexOf(tab)
-        if (i >= 0 && i + offset in tabs.indices) tabs.add(i + offset, tabs.removeAt(i))
-    }
-
     private fun retire(tab: WebTab) {
         if (markup?.first == tab.id) markup = null
-        if (!privateSession) {
-            closed.add(0, tab.saved(true))
-            if (closed.size > 24) closed.removeAt(closed.lastIndex)
-        }
+        closed.add(0, tab.saved(true))
+        if (closed.size > 24) closed.removeAt(closed.lastIndex)
         tab.port?.let { ports.remove(it) }
         tab.close()
     }
@@ -162,7 +154,7 @@ internal class WebBrowser(val host: Computer, val privateSession: Boolean = fals
                         if (!source.valid || visit.choice?.service?.let { it != app } == true) throw LinkException(Failure.Conflict)
                         ForwardRoute.direct(direct, app)
                     } else ForwardRoute.ssh(host.service(), site.port, site.ipv6)
-                    WebPort(PortForward.start(route, recoverable = !privateSession, privateHttp = !site.tls), host, preview = true)
+                    WebPort(PortForward.start(route, recoverable = true, privateHttp = !site.tls), host, preview = true)
                 } else {
                     if (!site.tls) throw LinkException(Failure.Denied)
                     null

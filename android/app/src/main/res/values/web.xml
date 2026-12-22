@@ -23,7 +23,6 @@
     <string name="web_back">Back to workspace</string>
     <string name="web_menu">Page options</string>
     <string name="web_preview">Open preview</string>
-    <string name="web_private">Private preview</string>
     <string name="web_review">Review the destination</string>
     <string name="web_tunnel">Moonship connects to the selected port on this computer. Close the tab to end the connection.</string>
     <string name="web_tunnel_private">This opens a temporary Direct connection. Your terminal stays disconnected. Leaving the preview closes it.</string>

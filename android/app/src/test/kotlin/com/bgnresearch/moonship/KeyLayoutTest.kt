@@ -20,8 +20,9 @@ class KeyLayoutTest {
         val all = KeyLayout(ids.take(15), ids.drop(15))
         assertEquals(all, KeyLayout.decode(all.encode()))
         // Repeat speeds, symbols and a manual keyboard left in 0.17: a saved choice gives way to the default.
-        val older = KeyLayout(ids.take(15), ids.drop(15), 240, 90, 180, symbols = true, manual = true)
-        assertEquals(all, KeyLayout.decode(older.encode()))
+        val older = KeyLayout(ids.take(15), ids.drop(15), 240, 90, 180, symbols = true).encode()
+        assertEquals(all, KeyLayout.decode(older))
+        assertEquals(all, KeyLayout.decode(older.removeSuffix("false") + "true"))
         assertEquals(KeyLayout(), KeyLayout.decode(null))
         assertEquals(KeyLayout(), KeyLayout().safe())
     }
@@ -44,7 +45,7 @@ class KeyLayoutTest {
     }
 
     @Test fun movingAcrossHingeRevealsOnDestinationAndPreservesPreferences() {
-        val bar = KeyLayout(horizontal = 160, symbols = true, manual = true)
+        val bar = KeyLayout(horizontal = 160, symbols = true)
         val left = bar.toggle(true, "ctrl-D")
         assertEquals("ctrl-D", left.revealAfter(bar))
         assertFalse("ctrl-D" in left.right)

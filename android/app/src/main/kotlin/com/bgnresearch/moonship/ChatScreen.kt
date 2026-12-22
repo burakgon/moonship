@@ -1,7 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
@@ -36,13 +34,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
 internal val chatColumn: androidx.compose.ui.unit.Dp
@@ -145,63 +140,6 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
 /** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */
 @Composable
 internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.toInt())
-
-/** What stands under the conversation: the plan of the running turn and the composer. */
-@Composable
-private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, tall: androidx.compose.ui.unit.Dp) {
-    // What the agent asks, by its kind: a question takes the composer's place, an approval stands over it.
-    val ask: ChatAsk.Allow? = when (val asked = room.asked) {
-        is ChatAsk.Question -> return QuestionFoot(room, asked.item, tall)
-        is ChatAsk.Allow -> asked
-        null -> null
-    }
-    // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
-    // and the conversation keeps the rest.
-    val most = tall * .6f
-    val crowded = crowdedWhileWriting()
-    // Each card is met at its beginning, wherever the one before it was scrolled to.
-    val scroll = remember(ask?.item?.id) { ScrollState(0) }
-    Box(Modifier.heightIn(max = most)) {
-        Column(Modifier.verticalScroll(scroll)) {
-            if (!crowded) {
-                WorkStrip(room)
-                GoingOn(room)
-                Blocked(room)
-            }
-            if (ask != null) key(ask.item.id) { AllowCard(room, ask, most) }
-        }
-        // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
-        if (ask != null && room.codeBoxCut) HiddenLines(room, ask.item, Modifier.align(Alignment.BottomCenter))
-    }
-    if (room.writes) ChatComposer(state, session, room) else if (room.state?.working == true) StopAlone(room)
-}
-
-/** The conversation waits for the question, and it stands in the composer's place: it has most of the room, and nearly all
- * while one's own words are written. Its title and its buttons stay in sight, its choices scroll between them; where that
- * leaves them no room (a phone on its side) it scrolls whole. */
-@Composable
-private fun QuestionFoot(room: ChatRoom, card: ChatItem, tall: androidx.compose.ui.unit.Dp) {
-    val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val most = tall * if (writing) .95f else .75f
-    val whole = most < 280.dp
-    Column(Modifier.heightIn(max = most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-        WorkStrip(room)
-        Blocked(room)
-        QuestionCard(room, card, whole)
-    }
-}
-
-/** The foot of a conversation that takes no words here: what can be done is to stop it. */
-@Composable
-private fun StopAlone(room: ChatRoom) {
-    val label = t(R.string.chat_stop)
-    Box(Modifier.fillMaxWidth().padding(end = 18.dp, bottom = 16.dp), contentAlignment = Alignment.CenterEnd) {
-        Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text).clickable(role = Role.Button) { room.stop() }
-            .semantics { contentDescription = label }.testTag("chat-stop"), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
-        }
-    }
-}
 
 @Composable
 private fun ChatRowView(

@@ -108,7 +108,6 @@
     <string name="chat_form_stops_doing">%1$s stops what it does now: %2$s.</string>
     <string name="chat_form_stops">%1$s stops what it does now.</string>
     <string name="chat_as">%1$s · Chat</string>
-    <string name="terminal_as">%1$s · Terminal</string>
     <string name="chat_in_terminal">In the Terminal</string>
     <string name="chat_continue_chat">Continue as Chat</string>
     <string name="chat_continue_chat_title">Continue as Chat?</string>

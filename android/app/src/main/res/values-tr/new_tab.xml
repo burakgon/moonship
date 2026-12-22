@@ -8,8 +8,6 @@
     <string name="new_tab_effort">Çaba</string>
     <string name="new_tab_default">Varsayılan</string>
     <string name="new_tab_arguments">Argümanlar</string>
-    <string name="new_tab_after_own">Profilin kendi argümanlarından sonra: %1$s</string>
-    <string name="new_tab_no_arguments">%1$s ile sohbet argüman almaz.</string>
     <string name="new_tab_signed_out">Bu bilgisayarda oturum kapalı. Oturum açmak için Terminalde başlatın.</string>
     <string name="plan_week">Haftalık</string>
     <string name="plan_week_of">%1$s haftalık</string>

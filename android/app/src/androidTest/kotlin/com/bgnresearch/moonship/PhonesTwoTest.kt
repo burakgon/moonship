@@ -319,7 +319,6 @@ internal class PhonesTwoTest : ProjectClient() {
         shot("list-row-menu")
         back()
         if (exists("list-filter")) { tap("list-filter"); Thread.sleep(600); shot("list-filter"); back() }
-        if (exists("bell")) { tap("bell"); Thread.sleep(900); shot("list-bell"); back() }
         // Snooze's choices, from the row's swipe toward its start.
         val retry = ui.runOnUiThread { fleet.saved.first().projects.listing.workspaces.firstOrNull { it.name == "Keep the last tab selected after reconnecting to the computer" }?.id }
         if (retry != null) {
@@ -503,7 +502,6 @@ internal class PhonesTwoTest : ProjectClient() {
         ui.runOnUiThread { fleet.back() }
         Thread.sleep(500)
         toList()
-        if (exists("bell")) { tap("bell"); Thread.sleep(900); shot("tour-4-bell"); back() }
         tasks()
         shot("tour-5-tasks")
         ui.runOnUiThread { fleet.back() }
@@ -535,7 +533,6 @@ internal class PhonesTwoTest : ProjectClient() {
         node("workspace-list").performScrollToNode(hasTestTag("workspace-$limit"))
         Thread.sleep(800)
         shot("plan-stop-row")
-        if (exists("bell")) { tap("bell"); Thread.sleep(900); shot("plan-stop-bell"); back() }
         // Scheduled Tasks: the list, a task's page, its history.
         tasks()
         shot("tasks")

@@ -7,10 +7,8 @@ import com.bgnresearch.moonship.bridge.LinkException
 
 internal enum class BrowserTool { Address, Tabs }
 
-internal class BrowserPage(
-    val host: Computer, val once: ServerChoice? = null,
-) : TaskPanel(), PrivatePanel {
-    val browser = if (once == null) host.browser else WebBrowser(host, privateSession = true)
+internal class BrowserPage(val host: Computer) : TaskPanel(), PrivatePanel {
+    val browser = host.browser
     val tab get() = browser.selected
     var tool by mutableStateOf<BrowserTool?>(null)
     var full by mutableStateOf(false)
@@ -20,11 +18,9 @@ internal class BrowserPage(
     var replace by mutableStateOf<WebTab?>(null)
     var request by mutableStateOf<WebVisit?>(null)
     private var reopen: SavedPage? = null
-    var departed by mutableStateOf(false)
-        private set
 
     fun address(current: Boolean) {
-        if (once != null || busy) return
+        if (busy) return
         replace = if (current) tab else null
         edit = replace?.address?.url.orEmpty()
         tool = BrowserTool.Address
@@ -32,7 +28,7 @@ internal class BrowserPage(
     }
 
     fun visit(text: String, replacing: WebTab? = null) {
-        if (once != null || busy) return
+        if (busy) return
         val site = WebAddress.parse(text)
         if (site == null) {
             problem = R.string.web_invalid
@@ -57,19 +53,13 @@ internal class BrowserPage(
         prepare(WebVisit(host, listOf(entry)), entry)
     }
 
-    fun duplicate() {
-        val entry = tab?.saved(true) ?: return
-        tool = null
-        prepare(WebVisit(host, listOf(entry)))
-    }
-
     private fun prepare(visit: WebVisit, prior: SavedPage? = null) {
         reopen = prior
         if (visit.sites.any { it.local }) request = visit else start(visit)
     }
 
     fun start(visit: WebVisit) {
-        if (busy || departed || once !== visit.choice && once != null) return
+        if (busy) return
         if (request != null && request !== visit) return
         val prior = reopen
         request = null
@@ -100,7 +90,7 @@ internal class BrowserPage(
     }
 
     fun closeTab(item: WebTab?) {
-        if (busy || once != null || item == null) return
+        if (busy || item == null) return
         browser.remove(item)
         if (browser.tabs.isEmpty()) {
             full = false
@@ -111,7 +101,7 @@ internal class BrowserPage(
 
     fun capture(fleet: Fleet, reviewed: WebCapture? = null) {
         val item = tab ?: return
-        if (busy || once != null || fleet.panel !== this || !item.loadedPage) return
+        if (busy || fleet.panel !== this || !item.loadedPage) return
         tool = null
         search = false
         item.clearMatches()
@@ -132,7 +122,7 @@ internal class BrowserPage(
 
     fun resumeMarkup(fleet: Fleet) {
         val saved = browser.markup ?: return
-        if (fleet.panel !== this || once != null) return
+        if (fleet.panel !== this) return
         tool = null
         fleet.open(MarkupPage(saved.second, remember = true) {
             if (browser.markup === saved) browser.markup = null
@@ -158,30 +148,21 @@ internal class BrowserPage(
         when (key) {
             KeyEvent.KEYCODE_R -> tab?.refresh()
             KeyEvent.KEYCODE_F -> if (tab != null) search = true
-            else -> {
-                if (once != null) return false
-                when (key) {
-                    KeyEvent.KEYCODE_L -> address(true)
-                    KeyEvent.KEYCODE_M -> if (event.isShiftPressed) capture(fleet) else return false
-                    KeyEvent.KEYCODE_T -> if (event.isShiftPressed) reopen() else address(false)
-                    KeyEvent.KEYCODE_TAB -> relative(if (event.isShiftPressed) -1 else 1)
-                    KeyEvent.KEYCODE_W -> closeTab(tab)
-                    in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8 -> browser.tabs.getOrNull(key - KeyEvent.KEYCODE_1)?.let(::select)
-                    KeyEvent.KEYCODE_9 -> browser.tabs.lastOrNull()?.let(::select)
-                    else -> return false
-                }
-            }
+            KeyEvent.KEYCODE_L -> address(true)
+            KeyEvent.KEYCODE_M -> if (event.isShiftPressed) capture(fleet) else return false
+            KeyEvent.KEYCODE_T -> if (event.isShiftPressed) reopen() else address(false)
+            KeyEvent.KEYCODE_TAB -> relative(if (event.isShiftPressed) -1 else 1)
+            KeyEvent.KEYCODE_W -> closeTab(tab)
+            in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_8 -> browser.tabs.getOrNull(key - KeyEvent.KEYCODE_1)?.let(::select)
+            KeyEvent.KEYCODE_9 -> browser.tabs.lastOrNull()?.let(::select)
+            else -> return false
         }
         return true
     }
 
     override fun hide() {
         replacingCapture = null
-        if (once != null) {
-            departed = true
-            cancelTask()
-            browser.close()
-        } else tab?.pause()
+        tab?.pause()
     }
 
     override fun close() {

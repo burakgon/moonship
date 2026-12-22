@@ -1,21 +1,12 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.pluralStringResource
@@ -107,25 +98,4 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
             }
         },
         dismissButton = { TextButton({ fleet.back() }, enabled = !page.busy) { Text(t(R.string.cancel)) } })
-}
-
-internal class ShareDraft(val target: Target) : Panel
-internal fun Fleet.composeFor(terminal: Session) {
-    if (terminal.active && terminal.host.interactive) open(ShareDraft(Target(terminal)))
-}
-
-@Composable
-internal fun ShareDraftScreen(fleet: Fleet, page: ShareDraft) {
-    val session = page.target.session
-    val draft = session.agent
-    Sheet(t(R.string.space_send), fleet::back) {
-        CopyText(page.target.host.profile.name + " · " + session.tabTitle)
-        Field(draft.text, t(R.string.compose_message), single = false, minLines = 5) { draft.change(it) }
-        Action(t(R.string.compose_insert), enabled = page.target.selected && draft.text.isNotBlank()) {
-            if (page.target.selected && session.paste(draft.text)) {
-                draft.clear()
-                fleet.show(session.host)
-            } else fleet.notice = R.string.target_changed
-        }
-    }
 }

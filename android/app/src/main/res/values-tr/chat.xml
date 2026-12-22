@@ -108,7 +108,6 @@
     <string name="chat_form_stops_doing">%1$s şu an yaptığını bırakır: %2$s.</string>
     <string name="chat_form_stops">%1$s şu an yaptığını bırakır.</string>
     <string name="chat_as">%1$s · Sohbet</string>
-    <string name="terminal_as">%1$s · Terminal</string>
     <string name="chat_in_terminal">Terminalde</string>
     <string name="chat_continue_chat">Sohbet Olarak Sürdür</string>
     <string name="chat_continue_chat_title">Sohbet olarak sürdürülsün mü?</string>

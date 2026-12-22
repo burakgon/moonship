@@ -6,9 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,12 +15,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -38,13 +33,8 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
     val browser = page.browser
     val host = page.host
     val tab = browser.selected
-    val private = page.once != null
-    val current = page.once?.valid ?: true
     val requester = remember { FocusRequester() }
     BackHandler { page.back(fleet) }
-    LaunchedEffect(current, page.departed) {
-        if ((page.departed || !current) && fleet.panel === page) fleet.back()
-    }
     LaunchedEffect(browser.newLink) {
         val site = browser.newLink ?: return@LaunchedEffect
         browser.newLink = null
@@ -58,19 +48,18 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
             if (!page.full || tab == null) {
                 if (tab != null) Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Tool(if (private) G.X else G.ArrowLeft, t(if (private) R.string.close else R.string.web_back),
-                        Modifier.testTag("browser-exit")) { fleet.back() }
+                    Tool(G.ArrowLeft, t(R.string.web_back), Modifier.testTag("browser-exit")) { fleet.back() }
                     Tool(G.ChevronLeft, t(R.string.back), Modifier.testTag("web-back").size(40.dp), enabled = tab.back && tab.ready,
                         onClick = tab::previous)
                     Tool(G.ChevronRight, t(R.string.web_forward), Modifier.testTag("web-forward").size(40.dp),
                         enabled = tab.next && tab.ready, onClick = tab::forward)
                     Row(Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(19.dp)).background(ink.text.copy(alpha = .08f))
-                        .clickable(!private, role = Role.Button) { page.address(true) }.testTag("browser-location")
+                        .clickable(role = Role.Button) { page.address(true) }.testTag("browser-location")
                         .padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(tab.address.saved(false), Modifier.weight(1f), fontSize = 14.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, color = ink.text)
                         if (browser.tabs.size > 1) Box(Modifier.padding(start = 6.dp).size(22.dp)
-                            .border(1.5.dp, ink.muted, RoundedCornerShape(6.dp)).clickable(!private) { page.tool = BrowserTool.Tabs }
+                            .border(1.5.dp, ink.muted, RoundedCornerShape(6.dp)).clickable { page.tool = BrowserTool.Tabs }
                             .testTag("web-tabs"), contentAlignment = Alignment.Center) {
                             Text(browser.tabs.size.toString(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = ink.muted)
                         }
@@ -80,8 +69,6 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                         Tool(G.Ellipsis, t(R.string.web_menu), Modifier.testTag("browser-options")) { menu = true }
                         BrowserMenu(fleet, page, tab, menu) { menu = false }
                     }
-                } else if (private) Top(t(R.string.web_private), host.profile.name,
-                    { Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back) }) {
                 } else EmptyBar(fleet, page)
             }
             if (page.tool == null) ErrorNote(page.problem?.let { t(it) })
@@ -91,7 +78,7 @@ internal fun BrowserScreen(fleet: Fleet, page: BrowserPage) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     key(tab) { PageSurface(tab, !host.background) }
                 }
-            } else if (!private && !page.busy) BrowserStart(fleet, page)
+            } else if (!page.busy) BrowserStart(fleet, page)
         }
         if (page.full && tab != null) FloatingBrowserTools(page)
     }
@@ -200,27 +187,6 @@ private fun PageSurface(tab: WebTab, foreground: Boolean) {
 }
 
 @Composable
-internal fun DraggableOverlay(top: Boolean = false, content: @Composable (Modifier, (Offset) -> Unit) -> Unit) {
-    var position by remember { mutableStateOf<Offset?>(null) }
-    var controls by remember { mutableStateOf(IntSize.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(10.dp)) {
-        val right = maxOf(0, constraints.maxWidth - controls.width).toFloat()
-        val bottom = maxOf(0, constraints.maxHeight - controls.height).toFloat()
-        val start = Offset(right, if (top) 0f else bottom)
-        val origin = position ?: start
-        val current = Offset(origin.x.coerceIn(0f, right), origin.y.coerceIn(0f, bottom))
-        val drag = remember(right, bottom, top) {
-            { delta: Offset ->
-                val value = (position ?: start) + delta
-                position = Offset(value.x.coerceIn(0f, right), value.y.coerceIn(0f, bottom))
-            }
-        }
-        content(Modifier.offset { IntOffset(current.x.roundToInt(), current.y.roundToInt()) }
-            .onSizeChanged { controls = it }, drag)
-    }
-}
-
-@Composable
 private fun FloatingBrowserTools(page: BrowserPage) {
     DraggableOverlay { placement, drag ->
         Row(placement.clip(RoundedCornerShape(24.dp)).background(ink.layer.copy(alpha = .95f))
@@ -239,13 +205,10 @@ private fun FloatingBrowserTools(page: BrowserPage) {
 @Composable
 private fun BrowserMenu(fleet: Fleet, page: BrowserPage, tab: WebTab, open: Boolean, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val private = page.once != null
     Menu(open, dismiss) {
         Choice(G.RefreshCw, R.string.refresh, "browser-reload", enabled = tab.ready) { dismiss(); tab.refresh() }
-        if (!private) {
-            Choice(G.Plus, R.string.web_new, "web-new") { dismiss(); page.address(false) }
-            Choice(G.PanelsTopLeft, R.string.web_tabs, "web-tabs-menu") { dismiss(); page.tool = BrowserTool.Tabs }
-        }
+        Choice(G.Plus, R.string.web_new, "web-new") { dismiss(); page.address(false) }
+        Choice(G.PanelsTopLeft, R.string.web_tabs, "web-tabs-menu") { dismiss(); page.tool = BrowserTool.Tabs }
         Choice(G.TextSearch, R.string.web_find, "web-find", enabled = tab.loadedPage) {
             dismiss()
             page.search = true
@@ -259,11 +222,9 @@ private fun BrowserMenu(fleet: Fleet, page: BrowserPage, tab: WebTab, open: Bool
         DropdownMenuItem(text = { Text(t(R.string.web_desktop)) }, leadingIcon = { Glyph(G.Monitor, tint = ink.muted, size = 20.dp) },
             trailingIcon = { Checkbox(tab.desktop, null, colors = CheckboxDefaults.colors(checkedColor = ink.text, checkmarkColor = ink.base)) },
             enabled = tab.ready, modifier = Modifier.testTag("web-desktop"), onClick = { tab.desktopMode(!tab.desktop) })
-        if (!private) Choice(G.PencilLine, R.string.web_markup, "web-capture", enabled = tab.loadedPage) { dismiss(); page.capture(fleet) }
+        Choice(G.PencilLine, R.string.web_markup, "web-capture", enabled = tab.loadedPage) { dismiss(); page.capture(fleet) }
         Choice(G.Maximize, R.string.full_screen, "web-full") { dismiss(); page.full = true }
-        if (!private) {
-            HorizontalDivider(color = ink.hairline)
-            Choice(G.X, R.string.web_close, "web-close", danger = true) { dismiss(); page.closeTab(tab) }
-        }
+        HorizontalDivider(color = ink.hairline)
+        Choice(G.X, R.string.web_close, "web-close", danger = true) { dismiss(); page.closeTab(tab) }
     }
 }

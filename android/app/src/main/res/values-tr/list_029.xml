@@ -27,9 +27,6 @@
     <string name="list_archived_title">Arşivlenmiş Çalışma Alanları</string>
     <string name="list_archived_none">Arşivlenmiş çalışma alanı yok.</string>
     <string name="list_restore">Geri Getir</string>
-    <string name="bell">Bildirimler</string>
-    <string name="bell_title">Bildirimler</string>
-    <string name="bell_unread">%1$d okunmamış</string>
     <string name="bell_read_all">Tümünü Okundu İşaretle</string>
     <string name="bell_all_read">Tümü okundu.</string>
     <string name="bell_none">Henüz bir şey olmadı.</string>

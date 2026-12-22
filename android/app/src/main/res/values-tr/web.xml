@@ -23,7 +23,6 @@
     <string name="web_back">Çalışma alanına dön</string>
     <string name="web_menu">Sayfa seçenekleri</string>
     <string name="web_preview">Önizlemeyi aç</string>
-    <string name="web_private">Özel önizleme</string>
     <string name="web_review">Hedefi inceleyin</string>
     <string name="web_tunnel">Moonship bu bilgisayarda seçtiğiniz porta bağlanır. Bağlantıyı sonlandırmak için sekmeyi kapatın.</string>
     <string name="web_tunnel_private">Geçici bir Direct bağlantısı açılır. Terminalin bağlantısı kesik kalır. Önizlemeden çıktığınızda bağlantı kapanır.</string>

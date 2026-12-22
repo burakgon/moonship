@@ -77,7 +77,6 @@ internal class ReviewPage(
     val desk = ShipDesk(this)
     /** The last write's answer, said once under the button. */
     var done by mutableStateOf<String?>(null)
-    var lastPull by mutableStateOf<com.bgnresearch.moonship.bridge.PullRequest?>(null)
 
     /** What the page was opened on and goes back from: a commit, or one turn of a chat, which only a computer of 0.29 with
      * that turn's checkpoints reads; else the workspace's Changes as before. */

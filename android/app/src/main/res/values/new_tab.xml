@@ -9,8 +9,6 @@
     <string name="new_tab_effort">Effort</string>
     <string name="new_tab_default">Default</string>
     <string name="new_tab_arguments">Arguments</string>
-    <string name="new_tab_after_own">After the profile\'s own: %1$s</string>
-    <string name="new_tab_no_arguments">A chat with %1$s takes no arguments.</string>
     <string name="new_tab_signed_out">Signed out on this computer. Start it in a Terminal to sign in.</string>
     <!-- What a plan has left: a window's name, then what is left of it. -->
     <string name="plan_week">Week</string>

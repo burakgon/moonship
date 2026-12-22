@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Sidebar
@@ -31,12 +30,7 @@ class ClientSearchTest {
         assertFalse(found("working", request.copy(exitStatus = 0)))
     }
 
-    @Test fun filterStatusAndHostDataNeverSearchHiddenRoutesOrCredentials() {
-        val profile = Profile("Ölçüm", Endpoint("studio.local", "deniz", 2222), alternate = "secret-route.lan")
-        assertTrue(ClientSearch("olcum CONNECTED DENIZ 2222").matches(profile, Phase.Online))
-        assertTrue(ClientSearch("bagli cevrimici").matches(profile, Phase.Online))
-        assertFalse(ClientSearch("connected").matches(profile, Phase.Idle))
-        assertFalse(ClientSearch("secret-route").matches(profile, Phase.Online))
+    @Test fun aTerminalOfAComputerThatIsAwayIsOfflineAndNothingElse() {
         assertTrue(ClientSearch("cevrimdisi").score(request, "Lab", layout, false) != null)
         assertNull(ClientSearch("waiting").score(request, "Lab", layout, false))
     }

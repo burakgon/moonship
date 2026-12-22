@@ -20,8 +20,8 @@ import com.bgnresearch.moonship.bridge.*
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 
-internal class LivePage(val host: Computer, preferred: ScreenKind? = null) : Panel, PrivatePanel, Closeable {
-    val kinds = listOfNotNull(preferred, ScreenKind.Display, ScreenKind.Browser, ScreenKind.Simulator, ScreenKind.Window).distinct()
+internal class LivePage(val host: Computer) : Panel, PrivatePanel, Closeable {
+    val kinds = listOf(ScreenKind.Display, ScreenKind.Browser, ScreenKind.Simulator, ScreenKind.Window)
     var query by mutableStateOf("")
     var refresh by mutableIntStateOf(0)
     var playback by mutableStateOf<LivePlayback?>(null)

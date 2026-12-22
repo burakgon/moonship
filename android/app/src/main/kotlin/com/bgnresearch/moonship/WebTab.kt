@@ -79,12 +79,10 @@ internal class WebTab(
         private set
     var matches by mutableIntStateOf(0)
         private set
-    var zoom by mutableFloatStateOf(settings.zoom)
-        private set
+    val zoom = settings.zoom
     var desktop by mutableStateOf(settings.desktop)
         private set
-    var viewport by mutableIntStateOf(settings.viewport)
-        private set
+    val viewport = settings.viewport
     val ready get() = !stopped && (port == null || port.active)
     val loadedPage get() = ready && view != null && loaded && progress == 100 && problem == null
     val label get() = title.takeUnless { it.isBlank() || it.startsWith("https://") || it.startsWith("http://") } ?: address.authority
@@ -94,7 +92,7 @@ internal class WebTab(
     private fun resolve(url: String): WebAddress? {
         if (stopped) return null
         val target = WebAddress.parse(url, typed = false) ?: return null
-        if (!target.local) return target.takeIf { it.tls && !browser.privateSession }
+        if (!target.local) return target.takeIf { it.tls }
         val link = port?.link ?: return null
         if (!link.active || target.host != link.localHost || target.port != link.localPort ||
             target.scheme != original.scheme) return null
@@ -108,7 +106,7 @@ internal class WebTab(
                 target.ipv6 != original.ipv6 || target.host != original.host) return null
             return target.via(forward.localHost, forward.localPort)
         }
-        return target.url.takeIf { target.tls && port == null && !browser.privateSession }
+        return target.url.takeIf { target.tls && port == null }
     }
 
     fun navigate(target: WebAddress): Boolean {
@@ -139,7 +137,7 @@ internal class WebTab(
             val url = request.url.toString()
             if (view !== web || stopped) return true
             if (resolve(url) != null) return false
-            if (request.isForMainFrame && request.hasGesture() && !browser.privateSession && browser.selected === this@WebTab) {
+            if (request.isForMainFrame && request.hasGesture() && browser.selected === this@WebTab) {
                 val site = WebAddress.parse(url, typed = false)
                 if (site?.local == true) browser.newLink = site
             }
@@ -302,18 +300,6 @@ internal class WebTab(
         matches = 0
         match = 0
         view?.clearMatches()
-    }
-
-    fun scale(value: Float) {
-        val requested = value.coerceIn(0.5f, 3f)
-        if (requested != zoom) {
-            zoom = requested
-            view?.settings?.textZoom = (requested * 100).toInt()
-        }
-    }
-
-    fun width(value: Int) {
-        if (value == 0 || value in 240..2048) viewport = value
     }
 
     fun desktopMode(value: Boolean) {

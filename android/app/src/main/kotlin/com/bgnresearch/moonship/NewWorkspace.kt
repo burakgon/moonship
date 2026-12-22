@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.*
@@ -16,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -226,9 +224,6 @@ internal fun opensAt(last: LastStart.Place?, folderAllowed: Boolean): Place? = w
     LastStart.Place.Branch -> Place.Fresh
     null -> null
 }
-
-/** A sheet drawn over the screen it was opened from. */
-internal interface Overlay : Panel
 
 /** The agents a new workspace can start on [host]: by their profiles' ids where it has profiles. */
 internal fun startAgents(host: Computer): List<String> {
@@ -597,6 +592,3 @@ private fun ColumnScope.BranchList(form: StartForm) {
     }
     TextButton({ form.picking = false }, Modifier.align(Alignment.End)) { Text(t(R.string.back)) }
 }
-
-/** The colour a project has in the list of its computer. */
-internal fun Computer.hueOf(root: String): Int = hues(projects.listing.workspaces)[root] ?: 0

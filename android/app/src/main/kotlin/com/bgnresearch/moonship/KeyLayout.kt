@@ -50,7 +50,6 @@ internal data class KeyLayout(
     val horizontal: Int = 70,
     val vertical: Int = 70,
     val symbols: Boolean = false,
-    val manual: Boolean = false,
 ) {
     fun interval(code: Int) = when (code) {
         TerminalKey.LEFT, TerminalKey.RIGHT -> horizontal
@@ -103,13 +102,14 @@ internal data class KeyLayout(
         return copy(
             left = if (fallback || untouched) primary else lhs,
             right = if (fallback || untouched) secondary else rhs,
-            // Repeat speeds, symbols and a manual keyboard left in 0.17: saved values give way to the defaults.
-            delay = 330, horizontal = 70, vertical = 70, symbols = false, manual = false,
+            // Repeat speeds and symbols left in 0.17: saved values give way to the defaults.
+            delay = 330, horizontal = 70, vertical = 70, symbols = false,
         )
     }
 
+    /** What is saved keeps its seven parts, though the last, a keyboard that comes only by hand, is no longer a choice. */
     fun encode() = listOf(left.joinToString(","), right.joinToString(","), delay, horizontal, vertical,
-        symbols, manual).joinToString(":")
+        symbols, false).joinToString(":")
 
     companion object {
         // 0.31, as drawn: esc, tab, ⇧tab, ctrl and ^C in the row; the keyboard has its own Return. The arrows have a key of
@@ -136,7 +136,6 @@ internal data class KeyLayout(
                 items[3].toIntOrNull() ?: 70,
                 items[4].toIntOrNull() ?: 70,
                 items[5] == "true",
-                items[6] == "true",
             ).safe()
         }
     }

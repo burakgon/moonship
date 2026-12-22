@@ -1077,10 +1077,6 @@ internal class Computer(
         return true
     }
 
-    fun undoClose(id: Int) {
-        if (pendingClose?.session?.id == id) cancelClose()
-    }
-
     fun cancelClose() {
         val ticket = pendingClose ?: return
         pendingClose = null

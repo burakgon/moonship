@@ -11,25 +11,19 @@ import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRefusal
 import com.bgnresearch.moonship.bridge.ListRow
-import com.bgnresearch.moonship.bridge.Notices
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** The list of one computer as 0.29 keeps it (part `sidebar`): rows put away (Done, Snoozed, Archived), workspaces muted,
- * the bell's list, and each workspace's pull request as its watcher last saw it. Only where the computer's Sidebar tells the
+ * its notices, and each workspace's pull request as its watcher last saw it. Only where the computer's Sidebar tells the
  * list ([com.bgnresearch.moonship.bridge.Sidebar.list]); a computer before 0.29 has the list as it was. */
 internal class ListBoard(private val host: Computer) {
     private val book = ListBook { host.request(it) }
+    val noticeBook = NoticeBook(host, this, book)
     val marks: ListMarks? get() = host.sidebar.list
     val able get() = marks != null && host.interactive
-    var notices by mutableStateOf<Notices?>(null)
-        private set
-    /** How many notices are unread: the list's own count, of every kind this phone names (0.31), once it was read; else the
-     * Sidebar's, which counts the six kinds of before 0.31. */
-    val unread: Int get() = notices?.unread ?: marks?.unread ?: 0
-    private var noticesRead = -1L
     /** Each workspace's pull request: number, state, checks (failing, running, passing, none), conflict. */
     val pulls = mutableStateMapOf<String, JSONObject>()
     private var pullsRead = -1L
@@ -63,19 +57,6 @@ internal class ListBoard(private val host: Computer) {
     fun archive(workspace: String) = act(host.app.getString(R.string.list_archived), { restore(ListRow(workspace = workspace)) }) { archive(workspace) }
     fun restore(row: ListRow) = act(host.app.getString(R.string.list_restored), null) { restore(row) }
     fun mute(row: ListRow, on: Boolean) = act(host.app.getString(if (on) R.string.list_muted else R.string.list_unmuted), null) { mute(row, on) }
-
-    /** The bell's list, read again only when its revision moved. */
-    fun readNotices(force: Boolean = false) {
-        val revision = marks?.notices ?: return
-        if (!force && revision == noticesRead && notices != null) return
-        noticesRead = revision
-        host.scope.launch {
-            notices = try { book.notices() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { notices }
-        }
-    }
-
-    fun read(number: Long, read: Boolean) = act("", null) { if (read) read(number) else unread(number) }.also { noticesRead = -1 }
-    fun readAll() = act(host.app.getString(R.string.bell_all_read), null) { readAll() }.also { noticesRead = -1 }
 
     /** What the watcher last saw of each workspace's pull request (`projects pulls`); asked with the list's revision. */
     fun readPulls(force: Boolean = false) {

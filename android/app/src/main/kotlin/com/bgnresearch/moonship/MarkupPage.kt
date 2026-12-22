@@ -93,7 +93,7 @@ internal class WebCapture(val tab: WebTab) {
     private val view = tab.view
     private val revision = tab.revision
     private val address = tab.address
-    val valid get() = tab.browser.selected === tab && !tab.browser.privateSession && view != null &&
+    val valid get() = tab.browser.selected === tab && view != null &&
         tab.view === view && tab.loadedPage && revision == tab.revision && address == tab.address
 
     fun capture(): MarkupDraft {

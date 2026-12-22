@@ -9,11 +9,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.PowerManager
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -48,6 +45,9 @@ internal sealed interface Panel {
     class Diagnostics(val host: Computer) : Panel
 
 }
+
+/** A sheet drawn over the screen it was opened from. */
+internal interface Overlay : Panel
 
 internal sealed class TaskPanel : Panel, Closeable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

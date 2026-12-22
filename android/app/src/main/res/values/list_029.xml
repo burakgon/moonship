@@ -27,9 +27,6 @@
     <string name="list_archived_title">Archived Workspaces</string>
     <string name="list_archived_none">No workspace is archived.</string>
     <string name="list_restore">Restore</string>
-    <string name="bell">Notifications</string>
-    <string name="bell_title">Notifications</string>
-    <string name="bell_unread">%1$d unread</string>
     <string name="bell_read_all">Mark All Read</string>
     <string name="bell_all_read">All read.</string>
     <string name="bell_none">Nothing has happened yet.</string>

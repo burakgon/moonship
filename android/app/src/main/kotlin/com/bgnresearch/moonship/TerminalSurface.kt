@@ -75,11 +75,8 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         if (host.sessions[id] !== session || session.closing) return
         if (!session.active) host.select(id)
         if (session.acceptsInput || session.waitingForGrid) {
-            if (host.app.settings.keyLayout.manual && !session.keyboard) session.view?.requestFocus()
-            else {
-                session.keyboard = true
-                session.view?.requestKeyboard()
-            }
+            session.keyboard = true
+            session.view?.requestKeyboard()
         }
     }
     override fun onLink(url: String) {

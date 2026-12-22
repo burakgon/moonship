@@ -29,24 +29,6 @@ internal class ClientSearch(text: String) {
         return if (terms.all { all.contains(it) }) 3 else null
     }
 
-    fun matches(profile: Profile, phase: Phase): Boolean {
-        if (empty) return true
-        // Exclude alternate routes, proxies, grants, credentials and raw
-        // connection errors. Match whole status words, e.g. connected
-        // should never select a disconnected computer.
-        val label = listOf(profile.name, profile.endpoint.account, profile.mode.label).joinToString(" ").folded()
-        val status = when (phase) {
-            Phase.Idle -> "offline disconnected çevrimdışı bağlantı kesildi"
-            Phase.Connecting -> "connecting bağlanıyor"
-            Phase.Online -> "online connected bağlı çevrimiçi"
-            Phase.Verifying -> "verify verifying kimlik doğrulanıyor"
-            Phase.Recovering -> "reconnecting recovering yeniden bağlanıyor"
-            Phase.Waiting -> "offline waiting çevrimdışı ağ bekleniyor"
-            Phase.Stopped -> "offline stopped çevrimdışı durduruldu"
-        }.folded().split(' ')
-        return terms.all { it in label || it in status }
-    }
-
     fun score(facts: Facts, computer: String, sidebar: Sidebar, online: Boolean): Int? {
         if (empty) return 0
         val id = facts.id.toString()

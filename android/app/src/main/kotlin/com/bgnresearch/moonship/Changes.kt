@@ -498,12 +498,6 @@ private fun FileRow(fleet: Fleet, page: ReviewPage, file: ChangedFile, panel: Bo
     }
 }
 
-/** The branch the commits are counted since, as the computer names it: none where that is the branch itself, as for a
- * repository Moonship did not start a workspace in (`"base":"main"` on `main`, no `baseFrom`), or where it names none; the
- * heading then says the count alone. */
-internal fun commitsSince(status: ShipStatus?): String? =
-    status?.base?.takeIf { it.isNotEmpty() && it != status.branch }
-
 private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean) {
     val list = page.desk.commits ?: return
     if (list.isEmpty()) return

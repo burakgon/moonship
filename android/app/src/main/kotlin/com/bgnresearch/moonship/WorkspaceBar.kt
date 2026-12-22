@@ -21,12 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** The bar of a workspace: back with the number of other workspaces that
  * wait, its name and branch, the changes, and "…"; then its tabs. */
@@ -209,33 +204,6 @@ private fun TabSign(session: Session, active: Boolean) {
     Sign(if (agent) S.Star else S.Prompt, tint = tint, size = 15.dp)
 }
 
-/** One thing a long press offers: in its menu, and to TalkBack as an action of what was pressed. */
-internal class Offer(val text: Int, val tag: String, val icon: G? = null, val danger: Boolean = false, val run: () -> Unit)
-
-/** A tab's own menu, wherever it is pressed long: on the tab, and on its row in the list. */
-internal fun tabOffers(rename: () -> Unit, close: () -> Unit) = listOf(
-    Offer(R.string.tab_rename_now, "tab-rename", G.Pencil, run = rename),
-    Offer(R.string.tab_close_now, "tab-close", G.X, danger = true, run = close),
-)
-
-@Composable
-internal fun Offers(offers: List<Offer>, dismiss: () -> Unit) {
-    for (offer in offers) {
-        val icon = offer.icon
-        if (icon != null) Choice(icon, offer.text, offer.tag, offer.danger) { dismiss(); offer.run() }
-        else MenuChoice(offer.text, offer.tag, offer.danger) { dismiss(); offer.run() }
-    }
-}
-
-@Composable
-internal fun Choice(icon: G, text: Int, tag: String = "", danger: Boolean = false, enabled: Boolean = true, choose: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(t(text), color = if (danger) ink.danger else ink.text) },
-        leadingIcon = { Glyph(icon, tint = if (danger) ink.danger else ink.muted, size = 20.dp) },
-        modifier = if (tag.isBlank()) Modifier else Modifier.testTag(tag), enabled = enabled, onClick = choose,
-    )
-}
-
 /** "…": Find, Files, Browser, Screens, Full screen, then the tab's own two. */
 @Composable
 private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismiss: () -> Unit) {
@@ -285,123 +253,4 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
         Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }
     }
-}
-
-/** The form the conversation in [session]'s tab is not shown in: true, as a chat; false, in its Terminal. None where
- * the tab has no conversation with two. */
-internal fun WorkspaceState.otherForm(session: Session): Boolean? {
-    if (session.raw || session.ended || session.document != null) return null
-    host.chat(session.id)?.let { return it.state?.form == "terminal" }
-    return if (session.id in host.sidebar.talks) !session.talk.chat else null
-}
-
-private val Boolean.formName get() = if (this) R.string.chat_show else R.string.chat_show_terminal
-private val Boolean.formSign get() = if (this) S.Chat else S.Prompt
-
-/** One that goes on in its Terminal only looks different, at once. For a chat its program gives way to the agent's own,
- * or the other way, so one at work is asked about first; one whose turn goes on through it changes at once. */
-internal fun WorkspaceState.showForm(target: Target, asChat: Boolean) {
-    val room = host.chat(target.id)
-    when {
-        room == null -> host.showTalk(target.session, asChat)
-        asChat && room.keepsItsTurn -> room.form("chat")
-        asChat -> continueAsChat(target)
-        else -> room.changeForm("terminal")
-    }
-}
-
-/** An agent of a computer of before profiles in a Terminal, as it always was started there. */
-internal fun Computer.launch(program: AgentProgram) = newTab { session ->
-    if (program.tab) AgentTab(session.id, session.workspaceFolder, program).attempt().open(::request)
-    else openWords(listOf(program.command), session)
-}
-
-/** A new tab of the workspace in front whose program is [words], as the computer knows them: `chat:claude` for a chat,
- * `agent:claude@work` for a profile in a Terminal. */
-internal fun Computer.launchWords(words: List<String>) = newTab { session -> openWords(words, session) }
-
-/** Opens [words] in the workspace of [session]: one of its tabs where the computer lists the workspace, else in its folder. */
-internal suspend fun Computer.openWords(words: List<String>, session: Session): Int {
-    val workspace = projects.listing.workspace(session.id)?.takeIf { it.id.isNotEmpty() }
-    val reply = request(workspace?.let { Request.workspaceProgram(it.id, words, it.folder) }
-        ?: Request.open(words, session.workspaceFolder))
-    return (reply as? Reply.Opened)?.id ?: throw LinkException(Failure.Invalid)
-}
-
-/** Goes to the tab [open] gives, or tells why there is none. */
-private fun Computer.newTab(open: suspend (Session) -> Int) {
-    val session = selectedSession ?: return
-    val opening = beginOpening() ?: return
-    scope.launch {
-        try {
-            selectOpened(open(session), opening)
-        } catch (error: Exception) {
-            opening.finish()
-            notice = error.projectMessage()
-        }
-    }
-}
-
-/** An agent in a Terminal that goes on as a chat: asked about first while it works or waits for an answer, and why it did
- * not go on, in the engine's words. */
-internal class ChatIntent(val target: Target) {
-    var problem by mutableStateOf<String?>(null)
-    var stopping by mutableStateOf(false)
-}
-
-private val Session.atWork get() = signal == Signal.Working || signal == Signal.Waiting
-
-internal fun WorkspaceState.continueAsChat(target: Target) {
-    if (!target.valid) return
-    val intent = ChatIntent(target)
-    if (target.session.atWork) asChat = intent else continueAsChat(intent)
-}
-
-/** The Core puts a chat in the Terminal's place that goes on with its Claude Code conversation (tag 60); one that was a
- * chat before comes back. What still works is stopped first, by one Esc as at its own keys: a second would open Claude
- * Code's list of messages. */
-internal fun WorkspaceState.continueAsChat(intent: ChatIntent) {
-    val target = intent.target
-    host.scope.launch {
-        intent.problem = null
-        intent.stopping = true
-        try {
-            target.check()
-            if (target.session.atWork) {
-                target.session.write(byteArrayOf(0x1b))
-                withTimeoutOrNull(8_000) { snapshotFlow { target.session.atWork }.first { !it } }
-                    ?: throw LinkException(Failure.Remote, "Claude Code is working: stop it first.")
-            }
-            target.check()
-            val room = host.chat(target.id)
-            if (room != null) room.form("chat")
-            else {
-                val opening = host.beginOpening() ?: throw LinkException(Failure.Conflict)
-                // The computer closes this Terminal once the chat is in its place.
-                target.session.closing = true
-                try {
-                    host.selectOpened((host.request(Request.asChat(target.id)) as Reply.Opened).id, opening)
-                } catch (error: Exception) {
-                    target.session.closing = false
-                    opening.finish()
-                    throw error
-                }
-            }
-            asChat = null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            val words = (error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
-            intent.problem = words
-            asChat = intent.takeIf { words != null }
-            if (words == null) host.notice = error.projectMessage()
-        } finally {
-            intent.stopping = false
-        }
-    }
-}
-
-internal fun WorkspaceState.openChanges() {
-    val current = host.selectedSession ?: return
-    fleet.open(ReviewPage(current))
 }
