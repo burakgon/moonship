@@ -383,23 +383,29 @@ final class ChangesBook {
         var isEmpty: Bool { unpushed.isEmpty && pushed.isEmpty }
     }
 
+    /// The commits as the computer lists them: the branch's own. The base
+    /// has none: of its newest, those its remote lacks, or with no remote
+    /// all of them, since nothing else has them.
+    private var listed: (list: [ShipStatus.Commits.Commit], more: Bool) {
+        guard let ship else { return ([], false) }
+        if let own = ship.commits, !own.list.isEmpty { return (own.list, own.more) }
+        if ship.remoteless, ship.since == nil { return (ship.recent, ship.recent.count >= 20) }
+        return (ship.recent.filter { $0.pushed == false }, false)
+    }
+
     var commits: Commits {
         guard let ship else { return Commits() }
         var commits = Commits()
-        guard let own = ship.commits, !own.list.isEmpty else {
-            // The base itself, or a computer of before that lists none.
-            let left = ship.recent.filter { $0.pushed == false }.compactMap(Self.row)
-            if left.isEmpty {
-                let rows = history.map { Commits.Row(revision: $0, time: 0) }
-                commits.unpushed = Array(rows.prefix(ship.ahead))
-                commits.pushed = Array(rows.dropFirst(ship.ahead))
-            } else {
-                commits.unpushed = left
-            }
+        let listed = listed
+        guard !listed.list.isEmpty else {
+            // A computer of before lists none.
+            let rows = history.map { Commits.Row(revision: $0, time: 0) }
+            commits.unpushed = Array(rows.prefix(ship.ahead))
+            commits.pushed = Array(rows.dropFirst(ship.ahead))
             return commits
         }
         var seen = Set<Data>()
-        for (at, commit) in (own.list + older).enumerated() {
+        for (at, commit) in (listed.list + older).enumerated() {
             guard let row = Self.row(commit), seen.insert(row.id).inserted else { continue }
             if ship.remoteless || commit.pushed ?? (at >= ship.ahead) {
                 commits.pushed.append(row)
@@ -407,7 +413,7 @@ final class ChangesBook {
                 commits.unpushed.append(row)
             }
         }
-        commits.more = own.more && olderMore
+        commits.more = listed.more && olderMore
         return commits
     }
 
@@ -419,7 +425,7 @@ final class ChangesBook {
     func showMore() {
         guard !readingOlder, ready, let item, let host else { return }
         let tip = ship?.head
-        var words = ["log", item.id.word, String((ship?.commits?.list.count ?? 0) + older.count), "30"]
+        var words = ["log", item.id.word, String(listed.list.count + older.count), "30"]
         if let base = ship?.since { words.append(base) }
         readingOlder = true
         Task {

@@ -380,10 +380,10 @@ struct PatchView: View {
             selecting = nil
             place.change = nil
         } catch is FileDiff.Gone {
-            gone = true
+            (gone, large) = (true, false)
             diff = nil
         } catch NoLines.tooLarge {
-            large = true
+            (gone, large) = (false, true)
             diff = nil
         } catch {
             guard !Task.isCancelled else { return }
