@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 
@@ -198,15 +198,33 @@ fn respond(stream: &mut UnixStream, code: u8, data: &[u8]) -> io::Result<()> {
     stream.write_all(data)
 }
 
+/// The client's command, to the end: the client closes its half of the
+/// socket after it. macOS can lose the wake-up of a reader who waits as that
+/// end comes, about once in three thousand: the reader sleeps on until its
+/// time is up, with the end there all along. So it sleeps for moments and
+/// looks again, for as long as `wait`.
+fn whole(stream: &mut UnixStream, wait: Duration) -> Result<String, String> {
+    let until = Instant::now() + wait;
+    stream.set_read_timeout(Some(Duration::from_millis(50))).map_err(|e| e.to_string())?;
+    let (mut command, mut part) = (Vec::new(), [0; 4096]);
+    loop {
+        match stream.read(&mut part) {
+            Ok(0) => return String::from_utf8(command).map_err(|e| e.to_string()),
+            Ok(n) => command.extend_from_slice(&part[..n]),
+            Err(e) if !matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => return Err(e.to_string()),
+            Err(_) if Instant::now() > until => return Err("the browser command never ended".into()),
+            Err(_) => {}
+        }
+        if command.len() as u64 > LIMIT {
+            return Err("browser command too long".into());
+        }
+    }
+}
+
 fn request(stream: &mut UnixStream) -> Result<(), String> {
     let pid = sys::peer_pid(stream.as_raw_fd()).ok_or("cannot identify the browser client")?;
-    stream.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
-    let mut command = String::new();
-    stream.take(LIMIT + 1).read_to_string(&mut command).map_err(|e| e.to_string())?;
-    if command.len() as u64 > LIMIT {
-        return Err("browser command too long".into());
-    }
+    let command = whole(stream, Duration::from_secs(3))?;
     let (owner, args) = command.split_once('\0').ok_or("missing browser command")?;
     if args == "status" {
         return respond(stream, 0, b"available\n").map_err(|e| e.to_string());
@@ -220,4 +238,65 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
         _ => return Err("browser access requires a process in the requesting Terminal".into()),
     };
     desktop::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Many commands, one after another and three at a time: each is heard
+    /// to its end, and none is told its time was up.
+    #[test]
+    fn a_commands_end_is_never_slept_through() {
+        const EACH: usize = 4000;
+        let path = std::env::temp_dir().join(format!("ms-browser-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let refused = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|all| {
+            for _ in 0..3 {
+                let (listener, path, refused) = (&listener, &path, &refused);
+                all.spawn(move || {
+                    for _ in 0..EACH {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        let command = whole(&mut stream, Duration::from_millis(700));
+                        let (code, said) = command.map_or_else(|why| (1, why), |command| (0, command));
+                        respond(&mut stream, code, said.as_bytes()).unwrap();
+                    }
+                });
+                all.spawn(move || {
+                    for n in 0..EACH {
+                        let mut stream = UnixStream::connect(path).unwrap();
+                        // Now sooner, now later, as commands come.
+                        let pause = |of: usize| (0..n * of % 900).for_each(|n| { std::hint::black_box(n); });
+                        pause(7);
+                        stream.write_all(b"12\0list").unwrap();
+                        pause(13);
+                        stream.shutdown(Shutdown::Write).unwrap();
+                        // As long as it says, for this reader could sleep too.
+                        let mut head = [0; 5];
+                        stream.read_exact(&mut head).unwrap();
+                        let mut said = vec![0; u32::from_be_bytes(head[1..].try_into().unwrap()) as usize];
+                        stream.read_exact(&mut said).unwrap();
+                        if (head[0], said.as_slice()) != (0, &b"12\0list"[..]) {
+                            refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+        });
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(refused.into_inner(), 0, "of {} commands", 3 * EACH);
+    }
+
+    #[test]
+    fn a_command_too_long_or_never_ended_is_refused() {
+        let (mut mine, mut theirs) = UnixStream::pair().unwrap();
+        mine.write_all(b"12\0list").unwrap();
+        assert_eq!(whole(&mut theirs, Duration::from_millis(120)).unwrap_err(), "the browser command never ended");
+        let sender = std::thread::spawn(move || mine.write_all(&vec![b'a'; LIMIT as usize + 1]));
+        assert_eq!(whole(&mut theirs, Duration::from_secs(3)).unwrap_err(), "browser command too long");
+        drop(theirs);
+        let _ = sender.join();
+    }
 }
