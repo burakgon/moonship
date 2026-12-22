@@ -511,7 +511,7 @@ internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, projec
         }), mark = { MakerMark(talk.program, ListSize.mark, ink.muted) }) {
         Words(ListType.name, { laid -> Name(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) },
             end = { if (mine) TurningRing(Modifier.tagged("resume-opening"), size = 20.dp.grown(), tint = ink.muted) },
-            line = { Text(about, color = ink.muted, style = ListType.line, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            line = { Text(about, color = ink.muted, style = ListType.line, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis) },
             age = { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) })
     }
 }
