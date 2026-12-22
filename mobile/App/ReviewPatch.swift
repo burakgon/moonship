@@ -254,13 +254,15 @@ extension ReviewPatch {
     }
 
     /// What stands at a line GitHub names by its number, with the row before
-    /// it and the one after of the same change. GitHub's number may be the
-    /// file's before or after, and the computer does not say which: where the
-    /// change put one line in the other's place, both are shown.
-    func rows(about number: Int) -> ClosedRange<Int>? {
-        let now = lines.firstIndex { $0.after == number }
-        let was = lines.firstIndex { $0.kind == .deletion && $0.before == number }
-        guard let at = now ?? was ?? lines.firstIndex(where: { $0.before == number }) else { return nil }
+    /// it and the one after of the same change. The number is the file's
+    /// before the change where it is `old`; a computer before 0.34 does not
+    /// say, and where the change put one line in the other's place, both are
+    /// shown.
+    func rows(about number: Int, old: Bool?) -> ClosedRange<Int>? {
+        let now = old == true ? nil : lines.firstIndex { $0.after == number }
+        let was = old == false ? nil : lines.firstIndex { $0.kind == .deletion && $0.before == number }
+        let kept = old == false ? nil : lines.firstIndex { $0.before == number }
+        guard let at = now ?? was ?? kept else { return nil }
         var (first, last) = (at, at)
         if let now, let was, abs(now - was) <= Self.around, lines[min(now, was)...max(now, was)].allSatisfy({ $0.number != nil }) {
             (first, last) = (min(now, was), max(now, was))

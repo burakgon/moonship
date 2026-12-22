@@ -730,7 +730,9 @@ struct DiffLandingTests {
         let patch = try ReviewPatch(
             "@@ -10,5 +10,6 @@\n ten\n-eleven\n+Eleven\n+more\n twelve\n thirteen\n fourteen\n@@ -30,2 +31,1 @@\n-thirty\n end",
             untracked: false)
-        func shown(_ number: Int) -> [String]? { patch.rows(about: number).map { patch.lines[$0].map(\.text) } }
+        func shown(_ number: Int, old: Bool? = nil) -> [String]? {
+            patch.rows(about: number, old: old).map { patch.lines[$0].map(\.text) }
+        }
         // The line that was there, and the one in its place.
         #expect(shown(11) == [" ten", "-eleven", "+Eleven", "+more"])
         #expect(shown(10) == [" ten", "-eleven"])
@@ -738,6 +740,10 @@ struct DiffLandingTests {
         // Only the file before has it.
         #expect(shown(30) == ["-thirty", " end"])
         #expect(shown(99) == nil)
+        // Told which of the two files the number is of, that line alone.
+        #expect(shown(11, old: true) == [" ten", "-eleven", "+Eleven"])
+        #expect(shown(11, old: false) == ["-eleven", "+Eleven", "+more"])
+        #expect(shown(12, old: true) == ["+more", " twelve", " thirteen"] && shown(30, old: false) == nil)
     }
 
     @Test func whatGitHubAddsIsReadOrLeftOut() throws {

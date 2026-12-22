@@ -98,8 +98,9 @@ struct PullFileView: View {
     let host: Computer
     let terminal: Terminal
     let path: String
-    /// The line it opens at.
+    /// The line it opens at, and whether that is counted before the change.
     var line: Int?
+    var old: Bool?
     @PageStack private var stack
     @Environment(\.openURL) private var openURL
     @State private var diff: FileDiff?
@@ -187,8 +188,8 @@ struct PullFileView: View {
 
     private func show(_ line: Int, _ reader: ScrollViewProxy) {
         guard let half = diff?.halves.first else { return }
-        let row = half.rows.first { $0.after == line } ?? half.rows.first { $0.before == line }
-        guard let row else { return }
+        let now = old == true ? nil : half.rows.first { $0.after == line }
+        guard let row = now ?? half.rows.first(where: { $0.before == line }) else { return }
         Task { reader.scrollTo(half.offset + row.id, anchor: .center) }
     }
 
@@ -293,7 +294,8 @@ struct PullFileView: View {
     }
 
     private func open(_ next: String) {
-        stack.replace(WorkRoute(.pullFile(path, line: line), terminal, on: host), with: WorkRoute(.pullFile(next, line: nil), terminal, on: host))
+        let here = WorkRoute(.pullFile(path, line: line, old: old), terminal, on: host)
+        stack.replace(here, with: WorkRoute(.pullFile(next, line: nil), terminal, on: host))
     }
 
     @ViewBuilder private func menu(_ book: PullBook) -> some View {
@@ -517,7 +519,8 @@ struct PullThreadPage: View {
             PageMenu {
                 if let thread, !thread.outdated, !book.older {
                     Button("Show in Diff", systemImage: "plusminus") {
-                        stack.open(WorkRoute(.pullFile(thread.path, line: thread.line), terminal, on: host))
+                        let there = WorkPage.pullFile(thread.path, line: thread.line, old: thread.old)
+                        stack.open(WorkRoute(there, terminal, on: host))
                     }
                 }
                 if let url = PullLook.link(thread?.comments.first?.url ?? "") ?? book.page?.page {
@@ -564,7 +567,8 @@ struct PullThreadPage: View {
         let file = try? await diff.file(thread.path)
         guard !Task.isCancelled else { return }
         looked = true
-        guard let patch = file?.halves.first?.patch, let at = patch.rows(about: thread.line) else { return }
+        guard let patch = file?.halves.first?.patch, let at = patch.rows(about: thread.line, old: thread.old)
+        else { return }
         excerpt = Array(patch.lines[at])
     }
 

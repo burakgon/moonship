@@ -108,6 +108,9 @@ public struct PullPage: Equatable, Sendable {
     public struct Thread: Equatable, Sendable, Identifiable {
         public let id, path: String
         public let line: Int
+        /// The line is counted in the file as it was before the change; nil
+        /// from a computer before 0.34, which does not say.
+        public let old: Bool?
         public let resolved, outdated: Bool
         public let comments: [Comment]
     }
@@ -189,7 +192,8 @@ public struct PullPage: Equatable, Sendable {
             guard let id = thread["id"]?.string, !id.isEmpty else { return nil }
             return Thread(
                 id: id, path: thread["path"]?.string ?? "", line: max(0, thread["line"]?.int ?? 0),
-                resolved: thread["resolved"]?.bool ?? false, outdated: thread["outdated"]?.bool ?? false,
+                old: thread["old"]?.bool, resolved: thread["resolved"]?.bool ?? false,
+                outdated: thread["outdated"]?.bool ?? false,
                 comments: comments(thread["comments"]?.array))
         }
         self.comments = comments(page["comments"]?.array)

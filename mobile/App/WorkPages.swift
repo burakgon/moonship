@@ -20,7 +20,7 @@ enum WorkPage: Hashable {
     /// The branch's pull request, and what its rows open.
     case pull
     case pullFiles
-    case pullFile(String, line: Int?)
+    case pullFile(String, line: Int?, old: Bool? = nil)
     case pullCommits
     case pullChecks
     case pullCheck(String)
@@ -159,8 +159,8 @@ struct WorkPageView: View {
                 case .refusal: HookRefusalPage(host: host, terminal: terminal)
                 case .pull: PullRequestPage(host: host, terminal: terminal)
                 case .pullFiles: PullFilesPage(host: host, terminal: terminal)
-                case .pullFile(let path, let line):
-                    PullFileView(host: host, terminal: terminal, path: path, line: line).id(path)
+                case .pullFile(let path, let line, let old):
+                    PullFileView(host: host, terminal: terminal, path: path, line: line, old: old).id(path)
                 case .pullCommits: PullCommitsPage(host: host, terminal: terminal)
                 case .pullChecks: PullChecksPage(host: host, terminal: terminal)
                 case .pullCheck(let check): PullCheckPage(host: host, terminal: terminal, check: check)
