@@ -45,6 +45,10 @@ pub(super) struct Shared {
     /// Where the field was drawn last, for its keys.
     field_at: Cell<Rect>,
     hover: Cell<u8>,
+    /// Which of its buttons the press on its way began on: one that began
+    /// elsewhere, as a choice of lines does, and ends over a button is no
+    /// press of it.
+    pressed: u8,
     /// What the field asked to send, until the page sends it.
     sent: Option<Line>,
     sending: bool,
@@ -198,13 +202,13 @@ impl Filler for Comments {
             p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() { theme.danger() } else { c.tertiary });
             let ready = !field.editor.field.value.trim().is_empty() && !shared.sending;
             let hover = shared.hover.get();
-            look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1), theme);
+            look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1 && !shared.sending).off(shared.sending), theme);
             look::button(&mut p, now, "Comment Now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
             // ⌘Return adds it to the review: the blue one.
             look::button(&mut p, add, "Add to Review", None, look::Kind::Main, look::State::hover(hover == 3 && ready).off(!ready), theme);
             let _ = writeln!(said, "pr-files field {text} {}:{} text {}", field.path, field.line, field.editor.field.value.replace('\n', "⏎"));
             let _ = writeln!(said, "pr-files note {note_r} {note}");
-            let _ = writeln!(said, "pr-files cancel {cancel} Cancel");
+            let _ = writeln!(said, "pr-files cancel {cancel} Cancel{}", if shared.sending { " off" } else { "" });
             let _ = writeln!(said, "pr-files now {now} Comment Now{}", if ready { "" } else { " off" });
             let _ = writeln!(said, "pr-files add {add} Add to Review{}", if ready { "" } else { " off" });
         } else if let Some((path, line, comments)) = shared.threads.get(key as usize) {
@@ -249,7 +253,12 @@ impl Filler for Comments {
                 let over = [(1, cancel), (2, now), (3, add)].into_iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map_or(0, |(n, _)| n);
                 match mouse.kind {
                     MouseKind::Moved => shared.hover.set(over),
+                    MouseKind::Down if mouse.button == 0 => shared.pressed = over,
                     MouseKind::Up if mouse.button == 0 => match over {
+                        _ if std::mem::take(&mut shared.pressed) != over => {}
+                        // What is on its way is not called back: refused, it
+                        // is there to be sent again.
+                        1 if sending => {}
                         1 => shared.field = None,
                         2 if ready => send = Some(true),
                         3 if ready => send = Some(false),
@@ -477,6 +486,14 @@ impl PullPage {
         };
         if !take {
             return None;
+        }
+        // Each press begins anew, wherever the one before it ended.
+        if matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down) {
+            let mut shared = self.shared.borrow_mut();
+            shared.pressed = 0;
+            if let Some(field) = &mut shared.field {
+                field.editor.field.dragging = false;
+            }
         }
         let files = self.files.as_mut()?;
         let mut outcome = Outcome::Stay;

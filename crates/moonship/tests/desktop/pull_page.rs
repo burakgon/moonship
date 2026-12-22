@@ -14,10 +14,13 @@ case "$1 $2" in
     "auth status") exit 0 ;;
     "api --hostname")
         if [ "$4" = "--method" ]; then
+            [ ! -f "$HOME/refuse" ] || exit 1
             printf 'REST %s %s\n' "$5" "$6" >> "$HOME/writes"
+            [ "$7" != "--input" ] || cat >> "$HOME/writes"
             echo '{}'; exit 0
         fi
         case "$4" in
+            -H) cat "$HOME/diff" ;;
             */logs) [ ! -f "$HOME/ran" ] || { cat "$HOME/ran"; exit 0; }; printf '2026-12-19T10:00:00.0000000Z test draw::rows ... FAILED\n' ;;
             */annotations*) echo '[]' ;;
             */actions/jobs/*) echo '{"steps":[{"name":"Run tests","conclusion":"failure"}]}' ;;
@@ -490,6 +493,46 @@ fn words_written_on_after_a_comment_or_a_review_went_stay_without_it() {
     }
     let sent = writes(&host);
     assert_eq!((sent.matches("Reads well.").count(), sent.matches("Two rows.").count(), sent.matches("Or three?").count()), (1, 2, 2), "{sent}");
+}
+
+/// The buttons under a line's comment act on a press of their own: one that
+/// began on the diff, as a choice of lines does, and ends over them puts no
+/// words away and sends none. Nor is a comment put away while it is on its
+/// way: refused, it is there to be sent again.
+#[test]
+fn a_lines_comment_is_sent_or_put_away_by_a_press_on_its_own_buttons_alone() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), "diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n@@ -1 +1,3 @@\n-one\n+two\n+three\n+four\n").unwrap();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-files");
+    see(&mut app, "\nchange-line 3 ");
+    let middle = |app: &mut App, name: &str| {
+        app.still();
+        let [x, y, wide, high] = rect_of(&app.scene(), &format!("{name} "));
+        (x + wide / 2, y + high / 2)
+    };
+    let (x, y) = middle(&mut app, "change-line 3");
+    app.at_once(&[format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
+    see(&mut app, "\npr-files field ");
+    app.ask("commit Why four?");
+    see(&mut app, " text Why four?\n");
+    for button in ["cancel", "now", "add"] {
+        let (x, y) = middle(&mut app, "change-line 1");
+        let (to_x, to_y) = middle(&mut app, &format!("pr-files {button}"));
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {to_x} {to_y}"), format!("mouse up 0 {to_x} {to_y}")]);
+        app.still();
+        let scene = app.scene();
+        assert!(scene.contains(" text Why four?\n") && !scene.contains("Sending…"), "{button}: {scene}");
+    }
+    assert_eq!(writes(&host), "");
+    std::fs::write(host.0.join("refuse"), "").unwrap();
+    app.at_once(&["click-on pr-files now".to_owned(), "click-on pr-files cancel".to_owned()]);
+    until(|| app.scene().lines().any(|line| line.starts_with("pr-files note ") && line.contains("GitHub did not do it.")));
+    assert!(app.scene().contains(" text Why four?\n"), "{}", app.scene());
+    std::fs::remove_file(host.0.join("refuse")).unwrap();
+    app.click("pr-files now");
+    until(|| writes(&host).contains("Why four?"));
+    until(|| !app.scene().contains("\npr-files field "));
 }
 
 /// The review's card put away, by Esc, by its button or by a press beside it,
