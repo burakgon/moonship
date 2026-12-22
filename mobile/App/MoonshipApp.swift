@@ -159,7 +159,7 @@ struct WindowRoot: View {
                 // As the last page over the session is left, the system says
                 // that the list is in front, though it is the session. The
                 // list is where it appears too, gone to from the page itself.
-                if next == .sidebar, !fleet.openPages.isEmpty, fleet.expanded || listed != place {
+                if next == .sidebar, fleet.pageStands, fleet.expanded || listed != place {
                     leaving = !fleet.expanded
                 } else {
                     fleet.compactColumn = next

@@ -74,6 +74,13 @@ extension Fleet {
         set { if !newWork { pages = newValue } }
     }
 
+    /// A page stands over the session in front: one of these, or a chat's About.
+    var pageStands: Bool {
+        if !openPages.isEmpty { return true }
+        guard let terminal = currentTerminal, terminal.showsChatView else { return false }
+        return terminal.chatFeed().sheet?.page == true
+    }
+
     /// Opens a page over its session, with that session in front. Where a
     /// wide screen's column can show it, it stands there instead.
     func open(_ page: WorkPage, of terminal: TerminalID, on host: Computer) {

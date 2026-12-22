@@ -5621,11 +5621,20 @@ final class Flows: XCTestCase {
             app.debugDescription)
         // How full the conversation is stands on its About page.
         keyboardDown()
+        sleep(1)
+        let foot = field.frame.maxY
         guard let about = menuItem("chat-menu-about", "About") else { return XCTFail(app.debugDescription) }
         about.tap()
         let full = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '84K / 1M tokens'"))
         XCTAssertTrue(full.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         capture("How full it is", fold: false)
+        // Left, it leaves the chat as it was: on a narrow screen without the
+        // places under it.
+        back()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        sleep(1)
+        XCTAssertEqual(field.frame.maxY, foot, accuracy: 1, app.debugDescription)
+        capture("The chat again", fold: false)
     }
 
     private func wait(for element: XCUIElement, label: String) {
