@@ -88,6 +88,8 @@ struct Welcome: View {
                 if let computer { row(of: computer) } else { ForEach(AddWay.allCases) { row($0) } }
             } header: {
                 if name { heading.padding(.top, 28).padding(.bottom, 14) }
+            } footer: {
+                if computer == nil { source }
             }
             if let computer {
                 Section {
@@ -114,6 +116,21 @@ struct Welcome: View {
                 }
             }
         }
+    }
+
+    /// Where Moonship comes from, for a computer that has none yet. The
+    /// address is written there, or sent there from the page it opens here.
+    private var source: some View {
+        let address = "github.com/burakgon/moonship"
+        return Link(destination: URL(string: "https://" + address)!) {
+            Text(
+                "If your computer has no Moonship yet, get it at \(Text(verbatim: address).foregroundStyle(Color.primary))."
+            )
+            .font(.footnote).foregroundStyle(Ink.secondary).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: Measure.target, alignment: .leading).contentShape(.rect)
+        }
+        .accessibilityIdentifier("welcome-source")
     }
 
     private func row(_ way: AddWay) -> some View {

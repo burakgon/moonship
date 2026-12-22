@@ -3663,6 +3663,8 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.buttons["welcome-pair"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        // Where it comes from, for a computer that has none yet.
+        XCTAssertTrue(element("welcome-source").label.contains("github.com/burakgon/moonship"), app.debugDescription)
         capture("First page")
         for (row, name, part) in [
             ("welcome-pair", "Scan a Code", "pair-camera"), ("welcome-code", "Enter a Code", "pair-input"),

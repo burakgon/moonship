@@ -440,6 +440,7 @@
 "Loaded" = "Yüklendi";
 "Account" = "Hesap";
 "Add" = "Ekle";
+"If your computer has no Moonship yet, get it at %@." = "Bilgisayarınızda henüz Moonship yoksa %@ adresinden indirin.";
 "Add the computer your agents run on." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin.";
 "Address or port" = "Adres ya da port";
 "Answer" = "Yanıtla";
