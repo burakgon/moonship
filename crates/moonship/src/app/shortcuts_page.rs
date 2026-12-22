@@ -834,6 +834,7 @@ impl ShortcutsPage {
             Event::Text(text) | Event::Paste(text) if !self.recording() => {
                 self.find.clear_composing();
                 if self.find.insert(text, matches!(event, Event::Paste(_))) {
+                    self.found = None;
                     self.found_anew();
                 }
                 Asked::Stay
@@ -841,6 +842,9 @@ impl ShortcutsPage {
             Event::Marked { text, selected } if !self.recording() => {
                 self.find.composing.clone_from(text);
                 self.find.composing_cursor = *selected;
+                if !text.is_empty() && self.found.take().is_some() {
+                    self.found_anew();
+                }
                 Asked::Stay
             }
             Event::Scroll(scroll) if form.card.contains(scroll.x, scroll.y) => {
@@ -982,8 +986,8 @@ impl ShortcutsPage {
         };
         match act {
             Some(_) if key.repeat && !matches!(act, Some("step" | "page")) => return Asked::Stay,
-            Some("back") if !self.find.value.is_empty() => {
-                self.find = TextField::default();
+            Some("back") if !self.find.value.is_empty() || self.found.is_some() => {
+                (self.find, self.found) = (TextField::default(), None);
                 self.found_anew();
                 return Asked::Stay;
             }
@@ -1018,7 +1022,9 @@ impl ShortcutsPage {
             }
             _ => {}
         }
+        // What is typed is looked for, in place of keys that were.
         if self.find.edit_key(view, key) {
+            self.found = None;
             self.found_anew();
         }
         Asked::Stay
@@ -1070,6 +1076,9 @@ impl ShortcutsPage {
                 }
                 if part == Some(Part::Find) {
                     self.finding_keys = false;
+                    if self.found.take().is_some() {
+                        self.found_anew();
+                    }
                     let shift = mouse.modifiers & modifiers::SHIFT != 0;
                     self.find.locate_in(Style::Entry, mouse.x, Self::text_rect(form.find, form.find_keys, scale), scale, shift, mouse.clicks);
                     self.find.dragging = true;

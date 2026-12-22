@@ -240,6 +240,45 @@ fn keys_being_set_are_let_go_by_a_press_on_settings_own() {
     }
 }
 
+/// The find field is typed in again once keys pressed in it found a command:
+/// what is typed takes their place there, after a press in the field and
+/// after the command was given others.
+#[test]
+fn the_find_field_is_typed_in_again_after_it_found_who_has_keys() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    let finds = |app: &mut App| line(app, "keys find ").split(" text ").nth(1).unwrap_or_default().to_owned();
+    let rows = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("keys-row ")).map(|line| line.split(' ').next().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let find_new_tab = |app: &mut App| {
+        app.click("keys find-keys");
+        until(|| line(app, "keys find-keys ").ends_with(" on"));
+        key(app, 0x11, COMMAND, "t");
+        until(|| rows(app) == ["new_tab"]);
+        assert!(!finds(app).is_empty(), "{}", app.scene());
+    };
+    // Pressed in, and typed in.
+    find_new_tab(&mut app);
+    app.click("keys find");
+    until(|| line(&mut app, "keys find-keys ").split(' ').count() == 6);
+    app.ask("commit find");
+    until(|| finds(&mut app) == "find");
+    until(|| rows(&mut app).iter().any(|row| row == "start_search"));
+    key(&mut app, 0x35, 0, "\u{1b}");
+    until(|| finds(&mut app).is_empty());
+    // The keys of the command found are changed: the list is of who has
+    // those looked for, and what is typed next is looked for instead.
+    find_new_tab(&mut app);
+    app.click("keys-row new_tab");
+    until(|| line(&mut app, "keys-row new_tab ").contains(" recording "));
+    key(&mut app, 0x2, COMMAND | OPTION | CONTROL, "d");
+    until(|| rows(&mut app).is_empty());
+    app.ask("commit new t");
+    until(|| finds(&mut app) == "new t");
+    until(|| rows(&mut app).iter().any(|row| row == "new_tab"));
+}
+
 /// A press on a page of Settings counts also where the search of Settings had
 /// the keys: it takes them from it and is not lost.
 #[test]
