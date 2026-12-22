@@ -125,23 +125,30 @@ internal fun ListBoard.snoozeUntil(row: ListRow, until: Long, words: String) =
  * list meanwhile, and what is typed stays while the device is folded. A page that comes to the front takes the question away. */
 @Composable
 internal fun ListQuestions(fleet: Fleet) {
-    ListFoot.snoozing?.let { (host, row) ->
-        UntilATime({ ListFoot.snoozing = null }) { until, words ->
-            ListFoot.snoozing = null
-            host.board.snoozeUntil(row, until, words)
+    ListFoot.snoozing?.let { ask ->
+        val over = { if (ListFoot.snoozing === ask) ListFoot.snoozing = null }
+        if (stands(fleet, ask, over)) UntilATime(over) { until, words ->
+            over()
+            ask.host.board.snoozeUntil(ask.row, until, words)
         }
     }
     val ask = ListFoot.renaming ?: return
-    val here = fleet.spot == ask.spot && ask.host in fleet.saved
-    LaunchedEffect(ask, here) { if (!here && ListFoot.renaming === ask) ListFoot.renaming = null }
-    if (!here) return
     val done = { if (ListFoot.renaming === ask) ListFoot.renaming = null }
+    if (!stands(fleet, ask, done)) return
     if (ask.tab != null) RenameTab(ask.tab, done)
     val workspace = ask.workspace ?: return
     val name = visibleText(workspace.name)
     // Left empty it keeps the name it has.
     NameAlert(t(R.string.rename_title), name, name, { given -> if (given.isNotEmpty()) ask.host.projects.rename(fleet, workspace, given) }, done, tag = "rename",
         problem = { given -> if (given.toByteArray().size > 512) t(R.string.home_name_long) else null })
+}
+
+/** Whether the person is still where [ask] was asked, and its computer still among theirs. Where not, it is [over]. */
+@Composable
+private fun stands(fleet: Fleet, ask: RowQuestion, over: () -> Unit): Boolean {
+    val here = fleet.spot == ask.spot && ask.host in fleet.saved
+    LaunchedEffect(ask, here) { if (!here) over() }
+    return here
 }
 
 /** A time of day on this phone's clock, with the day it falls on under it before the press. */

@@ -8,6 +8,7 @@ import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Pane
+import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,6 +69,71 @@ class HomeListTest {
         assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "done 2", "Review", "task Two at once", "One", "Two", "atlas", "Limits"), opened.words())
         assertEquals(ListMark.Put.Done, opened.first { it is AgentRow && it.agent.terminal == 2 }.put)
         assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "atlas", "Limits"), putAway(rows(), put, now, hideDone = true).words())
+    }
+
+    @Test fun aSwipedRowIsWhereTheFingerIsAndGoesOutOneWayOnly() {
+        fun row(vararg moves: Float) = RowSlide().apply {
+            width = 400f
+            finishes = true
+            acts = 150f
+            held()
+            moves.forEach(drag::dispatchRawDelta)
+        }
+        fun RowSlide.goes(velocity: Float = 0f) = aim(velocity, quick = 900f, least = 40f)
+        // It stops where what stands behind it is whole, and goes back once the finger is there again.
+        assertEquals(-150f, row(-300f).offset, 0f)
+        assertEquals(-150f, row(-300f, 140f).offset, 0f)
+        assertEquals(-100f, row(-300f, 200f).offset, 0f)
+        // Back where it began and further, as fast as can be: it is in its place, and nothing is done.
+        for (back in listOf(300f, 500f)) {
+            assertEquals(0f, row(-300f, back).offset, 0f)
+            assertEquals(Aside.Rest, row(-300f, back).goes(4_000f))
+            assertEquals(Aside.Rest, row(300f, -back).goes(-4_000f))
+        }
+        // How far it went decides, or a flick that took it some way.
+        assertEquals(listOf(Aside.Rest, Aside.Done), listOf(150f, 170f).map { row(it).goes() })
+        assertEquals(listOf(Aside.Rest, Aside.Done), listOf(20f, 60f).map { row(it).goes(1_500f) })
+        assertEquals(listOf(Aside.Rest, Aside.Acts), listOf(-50f, -70f).map { row(it).goes() })
+        assertEquals(Aside.Acts, row(-50f).goes(-1_500f))
+        assertEquals(Aside.Rest, row(170f).goes(-1_500f))
+        // One that stands aside goes back as easily as it came.
+        fun aside(by: Float) = row(-150f).apply {
+            held()
+            drag.dispatchRawDelta(by)
+        }
+        assertEquals(listOf(Aside.Acts, Aside.Rest), listOf(30f, 70f).map { aside(it).goes() })
+        // Where a row cannot be done with, it does not go that way.
+        assertEquals(0f, RowSlide().apply { width = 400f; acts = 76f; held(); drag.dispatchRawDelta(300f) }.offset, 0f)
+    }
+
+    @Test fun whatAnAgentWantsIsSaidBeforeWhatItIsAt() {
+        fun tab(status: String, kind: String = "", message: String = "Running the tests", questions: Int = 0, plan: PlanStop? = null) =
+            Tab.of(Facts(1, program = "claude", app = "claude-code", status = status, kind = kind, message = message, openAsyncQuestions = questions),
+                plan = plan, now = now)
+        assertEquals(Said("Running the tests") to Signal.Working, tab("working").let { it.says to it.signal })
+        // It asked and went on.
+        assertEquals(Said(word = R.string.space_question) to Signal.Waiting, tab("working", questions = 1).let { it.says to it.signal })
+        assertEquals(Said(word = R.string.home_questions), tab("working", questions = 3).says)
+        // What it cannot go on without comes first.
+        assertEquals(Said("Allow edit to render.rs?"), tab("blocked", "permission", "allow edit to render.rs?", questions = 1).says)
+        assertEquals(Said(word = R.string.list_sign_in), tab("blocked", "auth", "", questions = 1).says)
+        // The question is open still where its turn failed, or its plan stopped it.
+        val plan = PlanStop(PlanStop.Case.GoesOn, now + 3600, "session")
+        for (stopped in listOf(null, plan)) assertEquals(Said(word = R.string.space_question) to Signal.Waiting,
+            tab("error", message = "Overloaded", questions = 1, plan = stopped).let { it.says to it.signal })
+        assertEquals(Said(plan = plan) to Signal.Plan, tab("error", message = "Overloaded", plan = plan).let { it.says to it.signal })
+        // The computer's own words for one that asks for trust are in this phone's language.
+        assertEquals(Said(word = R.string.home_trust), tab("blocked", message = "Asks whether you trust this folder").says)
+        assertEquals(Said(word = R.string.list_answer), tab("blocked", "question", "").says)
+    }
+
+    @Test fun aHelperIsNotToldTwiceWhatItWasAsked() {
+        // Its name is the whole question in one line; its computer tells the first line of it, without its marks.
+        val name = "Review the diff of `render.rs` and say what is slow. Name each place with its line."
+        assertTrue(repeats(name, "Review the diff of render.rs and say what is slow."))
+        assertFalse(repeats(name, "Reading render.rs"))
+        assertFalse(repeats(name, "Review the diff of the list"))
+        assertFalse(repeats(name, "…"))
     }
 
     @Test fun oneThatSleptIsBackOnceItsTimeIsOver() {

@@ -31,6 +31,8 @@ internal class ListBoard(private val host: Computer) {
     private var pullsRead = -1L
     /** The project feet opened here: "done/ROOT", "snoozed/ROOT". */
     val open = mutableStateMapOf<String, Boolean>()
+    /** This computer's rows were once in the list with all that was to be known of them. From then on they stay there. */
+    var whole by mutableStateOf(false)
 
     fun mark(row: ListRow) = marks?.marks?.get(row)
     fun muted(row: ListRow) = row.word in marks?.muted.orEmpty()
@@ -109,8 +111,8 @@ internal object ListFoot {
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen on a clock. */
-    var snoozing by mutableStateOf<Pair<Computer, ListRow>?>(null)
-    /** What is given another name. The row it is about can leave the list while the name is typed, so the question is held here. */
+    var snoozing by mutableStateOf<Snoozing?>(null)
+    /** What is given another name. */
     var renaming by mutableStateOf<Renaming?>(null)
 
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false) {
@@ -118,8 +120,14 @@ internal object ListFoot {
     }
 }
 
-/** A workspace or a tab that is given another name, and where the person was as it was asked. */
-internal class Renaming(val spot: Fleet.Spot, val host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null)
+/** What the list asks about one of its rows, and where the person was as it was asked. The row can leave the list meanwhile, so the question is
+ * held apart from it. */
+internal sealed class RowQuestion(val spot: Fleet.Spot, val host: Computer)
+
+internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : RowQuestion(spot, host)
+
+/** A workspace or a tab that is given another name. */
+internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
 
 /** The mark of a row of the list: a workspace made for a task by its id; an agent in a project's own folder by its Terminal;
  * an agent or a Helper of a task by its workspace; none for a heading or one on its way. */

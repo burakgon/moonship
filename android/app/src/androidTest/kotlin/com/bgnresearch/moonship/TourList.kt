@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.center
+import androidx.compose.ui.test.centerY
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
@@ -36,11 +37,14 @@ internal class TourList : Tour() {
 
     /** Moves a row by [by] of its width and leaves the finger on it. */
     private fun drag(tag: String, by: Float) = node(tag).performTouchInput {
-        down(center)
+        down(Offset(width * if (by > 0) .2f else .8f, centerY))
         repeat(8) { moveBy(Offset(width * by / 8, 0f), 20) }
     }
 
     private fun lift(tag: String) = node(tag).performTouchInput { advanceEventTime(200); up() }
+
+    /** Puts a question away, its keyboard first. */
+    private fun leave(tag: String) = repeat(3) { if (exists(tag)) back() }
 
     @Test fun work() {
         scene()
@@ -67,7 +71,7 @@ internal class TourList : Tour() {
             shot("list-menu", 500)
             tap("row-snooze")
             shot("list-menu-snooze", 500)
-            back()
+            // From within it Back puts the whole menu away.
             back()
             top()
             hold(orbit)
@@ -94,6 +98,7 @@ internal class TourList : Tour() {
             ui.waitForIdle()
         }
         part("swipe") {
+            main { fleet.settings.listFilter("all") }
             see(skip)
             drag(skip, .2f)
             shot("list-swipe-done", 200)
@@ -110,7 +115,7 @@ internal class TourList : Tour() {
             see(skip)
             drag(skip, .6f)
             lift(skip)
-            waitFor("done") { ListFoot.note != null }
+            ui.waitUntil(8_000) { exists("list-undo") }
             shot("list-done", 900)
             tap("list-undo")
             ui.waitUntil(8_000) { exists(skip) }
@@ -142,20 +147,19 @@ internal class TourList : Tour() {
             hold(skip)
             tap("row-rename")
             shot("list-rename", 900)
-            hide()
-            back()
+            leave("rename-field")
             see(skip)
             hold(skip)
             tap("row-snooze")
             tap("snooze-until")
             shot("list-snooze-at", 900)
-            back()
+            leave("snooze-at")
             see(skip)
             hold(skip)
             tap("row-delete")
             ui.waitUntil(10_000) { exists("delete-question") }
             shot("list-delete", 900)
-            back()
+            leave("delete-question")
         }
         part("beside") {
             if (!exists("wide")) return@part
@@ -177,6 +181,7 @@ internal class TourList : Tour() {
             see("away-done")
             tap("away-done")
             shot("put-open", 700)
+            see("workspace-" + workspace("Migrate settings"))
             hold("workspace-" + workspace("Migrate settings"))
             shot("put-menu-snoozed", 500)
             back()
@@ -194,6 +199,7 @@ internal class TourList : Tour() {
     /** A second computer that is not there: its heading says so. */
     @Test fun two() {
         scene()
+        val here = ui.runOnUiThread { host.id }
         main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
         waitFor("second computer") { fleet.saved.size == 2 }
         val away = ui.runOnUiThread { fleet.saved.last().id }
@@ -208,7 +214,8 @@ internal class TourList : Tour() {
             shot("two-menu-away", 500)
             back()
             top()
-            tap("computer-" + ui.runOnUiThread { host.id })
+            see("computer-$here")
+            tap("computer-$here")
             shot("two-menu-here", 500)
             back()
         }
@@ -245,24 +252,27 @@ internal class TourList : Tour() {
             tap("row-rename")
             write("rename-field")
             shot("lying-rename", 700)
-            hide()
-            back()
+            leave("rename-field")
         }
         part("lying-questions") {
             see(skip)
             hold(skip)
             tap("row-snooze")
             shot("lying-snooze", 500)
+            // So low a window shows the menu's first rows, and the rest as it is scrolled.
+            scroll("snooze-until")
             tap("snooze-until")
             shot("lying-snooze-at", 900)
-            back()
+            leave("snooze-at")
+            settle(20)
             see(skip)
             hold(skip)
+            ui.waitUntil(8_000) { exists("row-delete") }
             scroll("row-delete")
             tap("row-delete")
             ui.waitUntil(10_000) { exists("delete-question") }
             shot("lying-delete", 900)
-            back()
+            leave("delete-question")
         }
         folded()
     }

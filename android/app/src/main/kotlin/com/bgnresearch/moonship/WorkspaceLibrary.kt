@@ -29,16 +29,20 @@ internal class WorkspaceLibrary(private val host: Computer) {
     var changing by mutableStateOf(false)
         private set
     private var refreshPending = false
-    /** Whether the computer has told its workspaces, or that it keeps none. Until then the folders of its Terminals stand for them, under
-     * other names and in another order. */
-    val read get() = snapshot != null || legacy
+    /** Whether the computer has told its workspaces, or that it keeps none; a break of the link takes nothing of that back. Until then the
+     * folders of its Terminals stand for them, under other names and in another order. */
+    var read by mutableStateOf(false)
+        private set
     val available get() = host.interactive && snapshot != null && !changing
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
     var showProjects by mutableStateOf(true)
     var showContext by mutableStateOf<Boolean?>(null)
 
-    private fun install(next: ProjectListing?) { snapshot = next }
+    private fun install(next: ProjectListing?) {
+        snapshot = next
+        read = true
+    }
 
     /** The computer's profiles as it told them anew (`profiles`, tag 62); only where its list has them. */
     fun profilesRead(profiles: List<AgentProfile>) {
@@ -48,6 +52,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
 
     fun clear() {
         snapshot = null
+        read = false
         reset()
     }
 

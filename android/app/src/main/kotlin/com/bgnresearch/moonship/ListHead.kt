@@ -77,7 +77,8 @@ internal fun ListHead(fleet: Fleet, lone: Computer?, gone: Boolean, connect: (Co
         else -> lone.profile.mode.label
     }
     val filter = if (filters) filterName(prefs.listFilter) else null
-    PageHead(lone?.profile?.name?.let(::visibleText) ?: t(R.string.tab_agents), subtitle = if (state != null && filter != null) t(R.string.home_filtered, state, filter) else state ?: filter,
+    PageHead(lone?.profile?.name?.let(::visibleText) ?: t(R.string.tab_agents),
+        subtitle = if (state != null && filter != null) t(R.string.home_filtered, state, filter) else state ?: filter,
         tag = "list-computer", menu = { headRows(fleet, lone, connect) }) {
         if (filters) Filter()
         if (lone?.profile?.isBridge == false) HeadControl(G.Plus, t(R.string.home_new_shell), tag = "new-shell", enabled = lone.interactive) {

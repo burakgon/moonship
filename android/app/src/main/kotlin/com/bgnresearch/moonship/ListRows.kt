@@ -22,9 +22,11 @@ internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean =
     // One its shell holds stopped with Ctrl-Z (0.29) rings nothing until `fg`.
     if (facts.exitStatus != null || ended || facts.stopped) return Signal.None
     return when {
+        // A question that is open waits for the person, however the rest goes.
+        facts.openAsyncQuestions > 0 -> Signal.Waiting
         plan != null && facts.status == "error" -> if (plan.needsYou(now)) Signal.PlanNeedsYou else Signal.Plan
         facts.status == "error" || turn?.state == Turn.State.Failed -> Signal.Failed
-        turn?.waiting == true || facts.status == "blocked" || facts.openAsyncQuestions > 0 -> Signal.Waiting
+        turn?.waiting == true || facts.status == "blocked" -> Signal.Waiting
         turn?.pending == true || facts.status == "working" -> Signal.Working
         turn?.unread == true || facts.status == "done" && unseen -> Signal.Done
         else -> Signal.None
@@ -38,7 +40,13 @@ internal data class Said(val text: String = "", @param:StringRes val word: Int =
     val isEmpty get() = text.isEmpty() && word == 0 && plan == null
 }
 
-/** What the list knows of one Terminal: what its computer told of it, and what this phone saw of its conversation. */
+/** Whether [line] is only the beginning of [name], whatever marks either of them has: a question's first line, where the name is the whole of it. */
+internal fun repeats(name: String, line: String): Boolean {
+    fun bare(text: String) = text.filter(Char::isLetterOrDigit)
+    return bare(line).let { it.isNotEmpty() && bare(name).startsWith(it) }
+}
+
+/** What the list knows of one Terminal, as its computer told it. */
 internal class Tab(
     val facts: Facts,
     val signal: Signal,
@@ -76,14 +84,17 @@ internal class Tab(
             return if (shell && f.program.substringAfterLast('/') in shells) Said(abbreviate(f.folder)) else Said(name)
         }
         if (ended) return Said(word = R.string.space_ended)
+        if (f.stopped) return Said(Facts.STOPPED_JOB, stopped = true)
+        val blocked = f.status == "blocked"
+        // A question it asked and went on from comes before what it is at now, and after what it cannot go on without.
+        if (f.openAsyncQuestions > 0 && !(blocked && (f.kind == "permission" || f.kind == "auth")))
+            return Said(word = if (f.openAsyncQuestions == 1) R.string.space_question else R.string.home_questions)
         // Its plan's stop says the way it waits, whatever its agent said.
         if (plan != null && f.status == "error") return Said(plan = plan)
-        if (f.stopped) return Said(Facts.STOPPED_JOB, stopped = true)
+        if (f.message == TRUST) return Said(word = R.string.home_trust)
         // What an agent asks is a sentence, however it writes it.
         if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting) said.replaceFirstChar { it.uppercase() } else said)
-        val blocked = f.status == "blocked" || f.openAsyncQuestions > 0
         return when {
-            f.openAsyncQuestions > 0 || blocked && f.kind == "question" -> Said(word = R.string.space_question)
             // A bell says no more than that.
             blocked && f.inferred -> Said(word = R.string.list_attention)
             blocked && f.kind == "auth" -> Said(word = R.string.list_sign_in)
@@ -95,6 +106,9 @@ internal class Tab(
     }
 
     companion object {
+        /** The computer's words for an agent that asks whether its folder is trusted (`core::TRUST_QUESTION`). */
+        private const val TRUST = "Asks whether you trust this folder"
+
         /** As the computer's messages alone tell it, without a conversation read on the phone; [plan] at [now]. */
         fun of(facts: Facts, unseen: Boolean = false, plan: PlanStop? = null, now: Long = 0) =
             Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan)

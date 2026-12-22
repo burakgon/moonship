@@ -41,7 +41,7 @@ private fun MenuRows.snoozeRows(page: ListPage, host: Computer, row: ListRow) = 
         val at = page.at(until)
         item(t(words), note = at, tag = "snooze-$words") { host.board.snoozeUntil(row, until, at) }
     }
-    item(t(R.string.snooze_until), tag = "snooze-until") { ListFoot.snoozing = host to row }
+    item(t(R.string.snooze_until), tag = "snooze-until") { ListFoot.snoozing = Snoozing(page.fleet.spot, host, row) }
 }
 
 internal fun snoozes(page: ListPage, host: Computer, row: ListRow?): (MenuRows.() -> Unit)? =

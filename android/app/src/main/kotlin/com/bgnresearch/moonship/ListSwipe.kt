@@ -1,17 +1,13 @@
 package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
-import androidx.compose.foundation.gestures.AnchoredDraggableState
-import androidx.compose.foundation.gestures.DraggableAnchors
-import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.DraggableState
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollScope
-import androidx.compose.foundation.gestures.anchoredDraggable
-import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,12 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,11 +39,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.Plane
@@ -55,6 +54,7 @@ import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tagged
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
@@ -80,69 +80,115 @@ internal object SwipeGround {
     val quiet = Color(0xFF636366)
 }
 
-private enum class Aside { Rest, Done, Acts }
+/** Where a row comes to rest once the finger is up: in its place, out at its end, for it is done, or aside for what it can be put away
+ * with. */
+internal enum class Aside { Rest, Done, Acts }
+
+/** Where a row stands while it is swiped. It is under the finger as far as something comes out there, and goes out only the way it was first
+ * moved: one that is brought back is in its place again, however far and fast the finger goes on. All of it is in px, more than 0 toward
+ * the row's end. */
+@Stable
+internal class RowSlide {
+    var offset by mutableFloatStateOf(0f)
+        private set
+    /** The row's own width, whether it can be [done] with at all, and how wide what stands behind its end is. */
+    var width = 0f
+    var finishes = false
+    var acts = 0f
+    val done get() = if (finishes) width else 0f
+
+    /** How far the finger is from where the row is in its place, which way that went first, and where the row stood as it came down. */
+    private var pulled = 0f
+    private var way = 0f
+    private var began = 0f
+
+    val drag = DraggableState { by ->
+        pulled += by
+        if (way == 0f) way = sign(pulled)
+        offset = if (way > 0f) pulled.coerceIn(0f, done) else pulled.coerceIn(-acts, 0f)
+    }
+
+    fun held() {
+        began = offset
+        pulled = offset
+        way = sign(offset)
+    }
+
+    /** Where it goes from here. How far it was moved decides, or a flick of at least [quick] px in a second once the row has gone [least] that
+     * way. A flick back always brings it back. */
+    fun aim(velocity: Float, quick: Float, least: Float): Aside {
+        val far = if (offset > 0f) done else acts
+        val flick = abs(velocity) >= quick
+        // One that stood aside goes back as easily as it came.
+        val part = if (began == 0f) PART else 1f - PART
+        return when {
+            offset == 0f || flick && velocity * offset < 0f -> Aside.Rest
+            flick && abs(offset) >= least || abs(offset) >= far * part -> if (offset > 0f) Aside.Done else Aside.Acts
+            else -> Aside.Rest
+        }
+    }
+
+    /** Goes to [place] and no further. A finger that comes down meanwhile takes it from there. */
+    suspend fun to(place: Float, velocity: Float = 0f) = drag.drag {
+        val from = offset
+        animate(from, place, velocity, spring(stiffness = 700f)) { at, _ -> offset = at.coerceIn(minOf(from, place), maxOf(from, place)) }
+    }
+}
 
 /** A [row] that can be swiped, where [swipe] says to what. It follows the finger, and does nothing before that is up. */
 @Composable
 internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Composable () -> Unit) {
     if (swipe == null) return row()
     val now by rememberUpdatedState(swipe)
-    val state = remember { AnchoredDraggableState(Aside.Rest) }
-    var width by remember { mutableIntStateOf(0) }
+    val slide = remember { RowSlide() }
     val act = ACT.grown()
     val acts = with(LocalDensity.current) { (act * swipe.acts.size).toPx() }
-    val finishes = swipe.done != null
-    fun stops() {
-        if (width > 0) state.updateAnchors(DraggableAnchors {
-            Aside.Rest at 0f
-            if (finishes) Aside.Done at width.toFloat()
-            if (acts > 0) Aside.Acts at -acts
-        })
+    val quick = with(LocalDensity.current) { QUICK.toPx() }
+    val least = with(LocalDensity.current) { LEAST.toPx() }
+    SideEffect {
+        slide.finishes = now.done != null
+        slide.acts = acts
     }
-    SideEffect(::stops)
-    val moved by remember { derivedStateOf { state.offset.let { !it.isNaN() && it != 0f } } }
+    val moved by remember { derivedStateOf { slide.offset != 0f } }
     // Far enough to be done with once the finger is up.
-    val past by remember { derivedStateOf { now.done != null && width > 0 && state.offset > width * PART } }
+    val past by remember { derivedStateOf { slide.offset > 0f && slide.offset >= slide.done * PART } }
     val feels = prefs.haptics
     val haptic = LocalHapticFeedback.current
-    LaunchedEffect(state, feels) {
+    LaunchedEffect(slide, feels) {
         snapshotFlow { past }.drop(1).collect { if (it && feels) haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
     }
-    LaunchedEffect(state) {
-        snapshotFlow { state.settledValue }.collect { at ->
-            when (at) {
-                Aside.Rest -> if (open.key == key) open.close()
-                Aside.Acts -> open.key = key
+    val mine = open.key == key
+    LaunchedEffect(mine) { if (!mine && slide.offset < 0f) slide.to(0f) }
+    // A row that leaves the list stands aside no more: the next press and Back are for what is seen.
+    DisposableEffect(open, key) { onDispose { if (open.key == key) open.close() } }
+    val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(Modifier.onSizeChanged { slide.width = it.width.toFloat() }) {
+        if (moved) Behind(swipe, act, past) { open.close() }
+        Box(Modifier.offset { IntOffset(slide.offset.roundToInt(), 0) }.draggable(slide.drag, Orientation.Horizontal, onDragStarted = {
+            // One row at a time stands aside.
+            if (open.key != key) open.close()
+            slide.held()
+        }, onDragStopped = { velocity ->
+            when (slide.aim(velocity, quick, least)) {
+                Aside.Rest -> {
+                    if (open.key == key) open.close()
+                    slide.to(0f, velocity)
+                }
+                Aside.Acts -> {
+                    open.key = key
+                    slide.to(-slide.acts, velocity)
+                }
                 Aside.Done -> {
+                    slide.to(slide.done, velocity)
                     val said = CompletableDeferred<Boolean>()
                     now.done?.invoke { said.complete(it) } ?: said.complete(false)
                     // The computer tells that the row is put away, and it leaves the list with that. Where it was refused, or is there after a
                     // while still, it comes back.
                     if (said.await()) delay(STILL)
-                    state.animateTo(Aside.Rest)
+                    slide.to(0f)
                 }
             }
-        }
-    }
-    val mine = open.key == key
-    LaunchedEffect(mine) { if (!mine && state.settledValue == Aside.Acts) state.animateTo(Aside.Rest) }
-    val settle = AnchoredDraggableDefaults.flingBehavior(state, positionalThreshold = { it * PART }, animationSpec = spring(stiffness = 700f))
-    val quick = with(LocalDensity.current) { QUICK.toPx() }
-    // A short flick decides nothing by itself: how far the row was moved does.
-    val fling = remember(settle, quick) {
-        object : FlingBehavior {
-            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float =
-                with(settle) { performFling(if (abs(initialVelocity) < quick) 0f else initialVelocity) }
-        }
-    }
-    Box(Modifier.onSizeChanged {
-        width = it.width
-        stops()
-    }) {
-        if (moved) Behind(swipe, act, past) { open.close() }
-        Box(Modifier.offset { IntOffset(state.offset.let { if (it.isNaN()) 0 else it.roundToInt() }, 0) }
-            .anchoredDraggable(state, Orientation.Horizontal, overscrollEffect = null, flingBehavior = fling)
-            .background(Plane.ground)) { row() }
+        }, reverseDirection = mirrored).background(Plane.ground)) { row() }
     }
 }
 
@@ -172,7 +218,8 @@ private fun BoxScope.Behind(swipe: RowSwipe, act: Dp, past: Boolean, close: () -
 private val ACT = 76.dp
 /** The part of the way that is enough, of the row's width or of the acts'. */
 private const val PART = .4f
-/** A flick faster than this, in dp for each second, is meant as one. */
+/** A flick is faster than this in a second, and has moved the row at least so far. */
 private val QUICK = 900.dp
+private val LEAST = 40.dp
 /** How long a row waits out of sight for the computer to tell that it was put away. */
 private const val STILL = 2_000L

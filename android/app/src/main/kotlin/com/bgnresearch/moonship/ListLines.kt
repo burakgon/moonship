@@ -323,7 +323,8 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,
             press = press, menu = headingRows(page, host, row, if (folds) fold else null),
             end = if (!folds) null else ({
-                Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fold() }
+                Box(Modifier.size(ListSize.low).clip(RoundedCornerShape(ListSize.corner))
+                    .clickable(role = Role.Button) { if (page.open.key != null) page.open.close() else fold() }
                     .testTag("fold-" + ws.project).semantics { hideFromAccessibility() }.padding(end = 4.dp), contentAlignment = Alignment.CenterEnd) {
                     Glyph(if (sum != null) G.ChevronRight else G.ChevronDown, tint = ink.quiet, size = 18.dp.grown())
                 }
@@ -410,8 +411,8 @@ private fun HelperLine(page: ListPage, host: Computer, row: HelperRow, gone: Boo
         menu = tabRows(page, host, helper.terminal, null, null), mark = { MakerMark(helper.maker, 15.dp, ink.muted) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NameAndLine(Modifier.weight(1f)) {
-                Text(helper.name, color = if (helper.signal == Signal.None) ink.muted else ink.text, style = ListType.line.copy(fontWeight = FontWeight.Medium), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                Text(helper.name, color = if (helper.signal == Signal.None) ink.muted else ink.text, style = ListType.line.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(line, color = lineInk(helper.signal), style = ListType.line, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // In the middle of the column in which the agents' signs stand above it.
@@ -453,7 +454,10 @@ private fun StartLine(page: ListPage, host: Computer, row: StartRow) {
         Box(Modifier.padding(vertical = 6.dp)) {
             Words(ListType.name, { laid -> Name(name, 0, ink.text, laid) },
                 end = { if (failed != null) StatusGlyph(Status.Failed, size = 20.dp.grown()) else TurningRing(size = 20.dp.grown()) },
-                line = { Text(line, color = if (failed != null) ink.danger else ink.muted, style = ListType.line, maxLines = if (failed != null) 3 else 1, overflow = TextOverflow.Ellipsis) })
+                line = {
+                    Text(line, color = if (failed != null) ink.danger else ink.muted, style = ListType.line, maxLines = if (failed != null) 3 else 1,
+                        overflow = TextOverflow.Ellipsis)
+                })
         }
     }
 }

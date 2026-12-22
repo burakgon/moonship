@@ -3,12 +3,11 @@ package com.bgnresearch.moonship
 import android.content.Intent
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.center
 import androidx.compose.ui.test.centerRight
+import androidx.compose.ui.test.centerY
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,7 +32,8 @@ import org.junit.Test
 
 /** What the home list does when it is pressed, held, swiped, searched and left. Run with the scene of agents, `scene=yes`. */
 internal class HomeListFlowTest : Tour() {
-    private fun bounds(tag: String): Rect = node(tag).fetchSemanticsNode().boundsInRoot
+    /** Where something stands, also where it has gone over the list's edge. */
+    private fun place(tag: String): Offset = node(tag).fetchSemanticsNode().positionInRoot
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
     private fun gone(tag: String) = ui.waitUntil(12_000) { !exists(tag) }
     private fun dp(value: Int) = with(ui.density) { value * density }
@@ -57,9 +57,10 @@ internal class HomeListFlowTest : Tour() {
         ui.waitForIdle()
     }
 
+    /** Moves a row by a part of its width, slowly, and lets it go there. */
     private fun drag(tag: String, by: Float) {
         node(tag).performTouchInput {
-            down(center)
+            down(Offset(width * .2f, centerY))
             repeat(10) { moveBy(Offset(width * by / 10, 0f), 20) }
             advanceEventTime(300)
             up()
@@ -73,7 +74,7 @@ internal class HomeListFlowTest : Tour() {
         val near = space("Flaky test")
         see(near)
         see(row)
-        val before = bounds(row).left
+        val before = place(row).x
         // Brought back before the finger is up it was no swipe.
         node(row).performTouchInput {
             down(centerRight)
@@ -82,17 +83,17 @@ internal class HomeListFlowTest : Tour() {
             up()
         }
         ui.waitForIdle()
-        assertEquals(before, bounds(row).left)
+        assertEquals(before, place(row).x, .5f)
         node(row).performTouchInput { swipeLeft() }
         wait("swipe-snooze")
         ui.waitForIdle()
         assertTrue(exists("swipe-archive"))
-        assertTrue("${bounds(row)}", bounds(row).left < before - dp(100))
+        assertTrue("${place(row)}", place(row).x < before - dp(100))
         // A press on another row puts this one back and opens nothing.
         tap(near)
         gone("swipe-snooze")
         ui.waitForIdle()
-        assertEquals(before, bounds(row).left)
+        assertEquals(before, place(row).x, .5f)
         assertNull(ui.runOnUiThread { fleet.selected })
         // Its Snooze asks until when at the row, which is at rest again by then; Back leaves it as it was.
         node(row).performTouchInput { swipeLeft() }
@@ -102,59 +103,107 @@ internal class HomeListFlowTest : Tour() {
         back()
         gone("snooze-until")
         ui.waitForIdle()
-        assertEquals(before, bounds(row).left)
+        assertEquals(before, place(row).x, .5f)
         // Back alone puts it back too, and leaves the app in front.
         node(row).performTouchInput { swipeLeft() }
         wait("swipe-snooze")
         back()
         gone("swipe-snooze")
         assertNull(ui.runOnUiThread { host.board.mark(ListRow(workspace = row.removePrefix("workspace-"))) })
+        // One that leaves the list while it stands aside is forgotten with that: the next press on another row is for that one.
+        node(row).performTouchInput { swipeLeft() }
+        wait("swipe-snooze")
+        main { fleet.settings.listFilter("archived") }
+        gone(row)
+        main { fleet.settings.listFilter("all") }
+        see(near)
+        tap(near)
+        waitFor("the workspace that was pressed") { fleet.selected === host }
+    }
+
+    /** Until when a row sleeps is asked over the list: the clock is there after a fold, a page that comes to the front takes it away, and what is
+     * taken from it can be taken back. */
+    @Test fun aTimeToSleepUntilIsAskedOverTheListAndCanBeTakenBack() {
+        scene()
+        val row = space("Skip idle frames")
+        fun ask() {
+            see(row)
+            hold(row)
+            wait("row-snooze")
+            tap("row-snooze")
+            wait("snooze-until")
+            tap("snooze-until")
+            wait("snooze-at")
+        }
+        ask()
+        unfold(951, 669)
+        wait("snooze-at")
+        folded()
+        wait("snooze-at")
+        main { fleet.open(AddProject(host)) }
+        gone("snooze-at")
+        back()
+        waitFor("the list again") { fleet.panel == null }
+        ui.waitForIdle()
+        assertFalse(exists("snooze-at"))
+        ask()
+        tap("snooze-at")
+        gone(row)
+        wait("away-snoozed")
+        wait("list-undo")
+        tap("list-undo")
+        wait(row)
+        gone("away-snoozed")
     }
 
     @Test fun aWholeSwipePutsARowAwayAndUndoBringsItBack() {
         scene()
         val row = agent("Review of render.rs")
         see(row)
+        val before = place(row).x
         // Not far enough: nothing is done.
         drag(row, .25f)
-        assertNull(ui.runOnUiThread { ListFoot.note })
+        assertNull(ui.runOnUiThread { fleet.notices.shown })
         assertTrue(exists(row))
         drag(row, .6f)
         gone(row)
         wait("away-done")
         wait("list-undo")
-        assertEquals(words(R.string.list_marked_done), ui.runOnUiThread { ListFoot.note?.words })
+        assertEquals(words(R.string.list_marked_done), ui.runOnUiThread { fleet.notices.shown?.words })
         tap("list-undo")
         wait(row)
         gone("away-done")
         ui.waitForIdle()
-        assertTrue(bounds(row).left >= 0f)
+        assertEquals(before, place(row).x, .5f)
     }
 
     @Test fun aRowThatAsksIsNotDoneAndSaysWhy() {
         scene()
         val row = agent("Release 0.24 notes and the screenshots for them")
         see(row)
-        val before = bounds(row).left
+        val before = place(row).x
         drag(row, .6f)
-        waitFor("why it was not done") { ListFoot.note?.failed == true }
-        ui.waitUntil(5_000) { exists(row) && bounds(row).left == before }
+        waitFor("why it was not done") { fleet.notices.shown?.failed == true }
+        ui.waitUntil(5_000) { exists(row) && abs(place(row).x - before) < .5f }
         assertFalse(exists("away-done"))
     }
 
     @Test fun aRowOfAComputerThatIsAwayReachesForIt() {
         scene()
         val row = agent("Review of render.rs")
-        main { host.disconnect() }
-        waitFor("offline") { !host.interactive }
-        see(row)
-        // What it offers cannot be done now, so nothing is offered.
-        hold(row)
-        ui.waitForIdle()
-        assertFalse(exists("row-done"))
-        tap(row)
-        waitFor("there again", 30_000) { host.interactive }
-        assertNull(ui.runOnUiThread { fleet.selected })
+        fun away(press: () -> Unit) {
+            main { host.disconnect() }
+            waitFor("offline") { !host.interactive }
+            see(row)
+            press()
+            waitFor("there again", 30_000) { host.interactive }
+            ui.waitForIdle()
+            // What it offers could not be done, so nothing was offered; and it opens nothing by itself.
+            assertFalse(exists("row-done"))
+            assertNull(ui.runOnUiThread { fleet.selected })
+        }
+        away { tap(row) }
+        away { hold(row) }
         tap(row)
         waitFor("its Terminal") { fleet.selected === host }
     }
@@ -165,13 +214,13 @@ internal class HomeListFlowTest : Tour() {
         val atlas = space("atlas")
         // At its top it stays there: a project that comes before the first one is seen.
         see(orbit)
-        val top = bounds(orbit).top
+        val top = place(orbit).y
         main { host.perform(Request.pin(host.projects.listing.workspaces.first { "workspace-${it.id}" == atlas }.terminals.first(), true)) }
-        ui.waitUntil(12_000) { exists(atlas) && abs(bounds(atlas).top - top) <= 1f }
+        ui.waitUntil(12_000) { exists(atlas) && abs(place(atlas).y - top) <= 1f }
         // Once a search is over the list is where it was.
         val limits = agent("Limits for four routes")
         see(space("Flaky test"))
-        val before = bounds(space("Flaky test")).top
+        val before = place(space("Flaky test")).y
         node("workspace-search").performTextInput("Limits")
         wait(limits)
         gone(space("Flaky test"))
@@ -179,7 +228,7 @@ internal class HomeListFlowTest : Tour() {
         hide()
         wait(space("Flaky test"))
         ui.waitForIdle()
-        assertEquals(before, bounds(space("Flaky test")).top, 1f)
+        assertEquals(before, place(space("Flaky test")).y, 1f)
     }
 
     @Test fun aRowIsOneThingToTalkBackWithAllItOffersAsActions() {
@@ -189,6 +238,8 @@ internal class HomeListFlowTest : Tour() {
         fun config(tag: String) = node(tag).fetchSemanticsNode().config
         val said = config(row)[SemanticsProperties.ContentDescription].joinToString()
         for (part in listOf("Review of render.rs", words(Signal.Done.label), "Two findings, both in the resize path")) assertTrue("$part in $said", part in said)
+        val ages = listOf(words(R.string.ago_now)) + (1..5).map { context.resources.getQuantityString(R.plurals.list_minutes, it, it) }
+        assertTrue("since when in $said", ages.any { said.endsWith(it) })
         assertEquals(listOf(R.string.list_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.home_close_tab).map(::words),
             config(row)[SemanticsActions.CustomActions].map { it.label })
         // A heading says whether it is folded, and one of its actions folds it.
@@ -230,8 +281,10 @@ internal class HomeListFlowTest : Tour() {
             ui.waitForIdle()
             assertTrue(ui.runOnUiThread { start in fleet.starts })
         }
+        wait("swipe-dismiss")
         tap("swipe-dismiss")
         gone("start-row")
+        wait("list-undo")
         tap("list-undo")
         wait("start-row")
         ui.waitForIdle()
@@ -308,18 +361,20 @@ internal class HomeListFlowTest : Tour() {
 
     @Test fun aComputerThatIsAwaySaysSoInItsHeadingAndOffersTheWayBack() {
         scene()
+        val orbit = space("orbit")
+        val here = ui.runOnUiThread { host.id }
         main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
         waitFor("second computer") { fleet.saved.size == 2 }
         val away = ui.runOnUiThread { fleet.saved.last().id }
         see("computer-$away")
         wait("connect-$away")
         // Of the one that is there nothing asks to be connected.
-        see("computer-" + ui.runOnUiThread { host.id })
-        assertFalse(exists("connect-" + ui.runOnUiThread { host.id }))
+        see("computer-$here")
+        assertFalse(exists("connect-$here"))
         // One of the two alone: its name is in the head, and its rows have no heading over them.
-        main { fleet.listOnly = host.id }
-        gone("computer-" + ui.runOnUiThread { host.id })
-        assertTrue(exists(space("orbit")))
+        main { fleet.listOnly = here }
+        gone("computer-$here")
+        wait(orbit)
         main { fleet.listOnly = null }
     }
 
@@ -427,9 +482,10 @@ internal class HomeListFlowTest : Tour() {
     @Test fun aHeadingHasNoRingsAndMoreOpensWhatThePlansHaveLeft() {
         assumeTrue(options.getString("profiles") == "yes")
         begin()
+        val here = ui.runOnUiThread { host }
         main { fleet.app.update(Profile("studio", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
-        waitFor("a plan was read", 40_000) { host.plans["claude"]?.shown != null }
-        wait("computer-" + ui.runOnUiThread { host.id })
+        waitFor("a plan was read", 40_000) { here.plans["claude"]?.shown != null }
+        wait("computer-" + here.id)
         assertFalse(exists("usage-rings"))
         tap(HomeTab.More.tag)
         wait("more-usage-claude")
@@ -439,6 +495,6 @@ internal class HomeListFlowTest : Tour() {
         assertTrue(exists("usage-claude"))
         tap("usage-refresh")
         wait("usage-refresh")
-        assertNull(ui.runOnUiThread { host.notice })
+        assertTrue(ui.runOnUiThread { fleet.notices.shown?.failed != true })
     }
 }

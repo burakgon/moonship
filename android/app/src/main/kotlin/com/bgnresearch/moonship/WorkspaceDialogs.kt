@@ -3,9 +3,9 @@ package com.bgnresearch.moonship
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -86,7 +86,8 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
     }
     if (seen == null && problem == null && !looking) return
     val goes = seen != null && page.busy
-    AlertDialog({ if (!goes) fleet.back() }, title = { NameText(t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName)), style = Type.title) },
+    val title = t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName))
+    AlertDialog({ if (!goes) fleet.back() }, title = { NameText(title, style = Type.title) },
         text = {
             Column(Modifier.testTag("delete-question").verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (seen == null && problem == null) NameText(t(R.string.delete_looking), color = ink.muted)
@@ -95,8 +96,10 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
             }
         },
         confirmButton = {
-            if (goes) Box(Modifier.heightIn(min = Measure.target).widthIn(min = 64.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { TurningRing(tint = ink.danger) }
-            else DialogAnswer(t(if (row.deletable) R.string.home_delete else R.string.remove), "delete-confirm", ink.danger, enabled = seen != null && page.current && !page.busy) {
+            if (goes) Box(Modifier.heightIn(min = Measure.target).widthIn(min = 64.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                TurningRing(tint = ink.danger)
+            } else DialogAnswer(t(if (row.deletable) R.string.home_delete else R.string.remove), "delete-confirm", ink.danger,
+                enabled = seen != null && page.current && !page.busy) {
                 if (seen != null) page.confirm(fleet, seen)
             }
         },

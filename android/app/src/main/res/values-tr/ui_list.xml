@@ -77,4 +77,6 @@
         <item quantity="other">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
     </plurals>
     <string name="home_kept">Bilgisayarda kaldı: %1$s</string>
+    <string name="home_questions">Size sorular var</string>
+    <string name="home_trust">Bu klasöre güvenip güvenmediğinizi soruyor</string>
 </resources>

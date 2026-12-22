@@ -54,7 +54,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
-import com.bgnresearch.moonship.bridge.waiting
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FOOT_FADE
 import com.bgnresearch.moonship.kit.LocalEnd
@@ -99,7 +98,8 @@ private class Listed(val host: Computer, val away: Boolean, val waits: Boolean, 
 }
 
 @Composable
-private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>, reading: Set<String>, beside: Boolean, back: (Computer) -> Unit, modifier: Modifier) {
+private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>, reading: Set<String>, beside: Boolean, back: (Computer) -> Unit,
+    modifier: Modifier) {
     val query = fleet.search.trim()
     val prefs = prefs
     Reads(fleet, query)
@@ -148,7 +148,8 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val end = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current
-            LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list"), state, contentPadding = PaddingValues(bottom = end)) {
+            LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list"), state,
+                contentPadding = PaddingValues(bottom = end)) {
                 for (list in shown) part(page, list, alone = lone != null, still = query.isNotEmpty() || prefs.reduceMotion, refusals)
             }
             if (lone != null && lone.none) NoRow(page, lone, query, filter)
@@ -157,7 +158,8 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
         if (foot != null) {
             val host = foot.host
             PageFoot(line = why(host)) {
-                MainAction(if (host.connecting) t(R.string.home_connecting) else t(wayBack(host.failure, host.needsLogin).words), tag = "connect-" + host.id, busy = host.connecting) { back(host) }
+                val words = if (host.connecting) R.string.home_connecting else wayBack(host.failure, host.needsLogin).words
+                MainAction(t(words), tag = "connect-" + host.id, busy = host.connecting) { back(host) }
             }
         }
     }
@@ -243,12 +245,15 @@ private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, sti
     item("talks/" + host.id, "title") { SectionTitle(t(R.string.resume_found)) }
     refusals[host.id]?.let { note -> item("talks-note/" + host.id, "words") { WhyNot(note.words()) } }
     val belongs = Belongs.of(host.projects.listing, null)
-    for (talk in list.talks) item("talk/" + host.id + "/" + talk.agent + "/" + talk.id, "talk") { TalkLine(page, host, talk, belongs.project(talk.folder)) { refusals[host.id] = it } }
+    for (talk in list.talks) item("talk/" + host.id + "/" + talk.agent + "/" + talk.id, "talk") {
+        TalkLine(page, host, talk, belongs.project(talk.folder)) { refusals[host.id] = it }
+    }
 }
 
 /** Why something was not done, among the rows. */
 @Composable
-private fun WhyNot(words: String) = NameText(words, Modifier.fillMaxWidth().padding(start = ListSize.words, end = Measure.margin, top = 4.dp, bottom = 4.dp), color = ink.danger, style = Type.second)
+private fun WhyNot(words: String) =
+    NameText(words, Modifier.fillMaxWidth().padding(start = ListSize.words, end = Measure.margin, top = 4.dp, bottom = 4.dp), color = ink.danger, style = Type.second)
 
 /** A computer's name over its rows where the list holds several, and whether it is there. One that is away says so, with the way to it at the end of its line; the
  * line opens what the computer offers. */
@@ -264,14 +269,12 @@ private fun ComputerLine(page: ListPage, list: Listed) {
                 Row(Modifier.weight(1f).heightIn(min = Measure.target).combinedClickable(role = Role.Button, onLongClick = { open = true }) { open = true }
                     .semantics(mergeDescendants = true) { heading() }.testTag("computer-" + host.id).padding(start = Measure.margin, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NameText(name, Modifier.weight(1f, fill = false), color = ink.muted, style = Type.row.copy(fontWeight = FontWeight.SemiBold), maxLines = if (largeText) 2 else 1)
+                    NameText(name, Modifier.weight(1f, fill = false), color = ink.muted, style = Type.row.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = if (largeText) 2 else 1)
                     if (!list.away) Box(Modifier.size(7.dp).background(ink.good, CircleShape).semantics { contentDescription = state })
                     else Text(state, color = ink.quiet, style = Type.row, maxLines = 1, softWrap = false)
                 }
-                if (list.away && !host.connecting) Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button) { page.connect(host) }
-                    .testTag("connect-" + host.id).padding(horizontal = Measure.margin), contentAlignment = Alignment.Center) {
-                    Text(t(wayBack(host.failure, host.needsLogin).words), color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false)
-                }
+                if (list.away && !host.connecting) Word(t(wayBack(host.failure, host.needsLogin).words), "connect-" + host.id) { page.connect(host) }
             }
             MenuPopup(open, { open = false }) { computerRows(page.fleet, host, page.connect) }
         }
@@ -287,7 +290,8 @@ private fun ComputerLine(page: ListPage, list: Listed) {
 private fun Problem(host: Computer) {
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().padding(start = Measure.margin), verticalAlignment = Alignment.CenterVertically) {
-        NameText(host.projects.detail ?: t(host.projects.failure ?: R.string.projects_check), Modifier.weight(1f).padding(vertical = 8.dp), color = ink.danger, style = Type.second)
+        NameText(host.projects.detail ?: t(host.projects.failure ?: R.string.projects_check), Modifier.weight(1f).padding(vertical = 8.dp),
+            color = ink.danger, style = Type.second)
         Word(t(R.string.kit_try_again), "list-again") { scope.launch { host.projects.refresh(explicit = true) } }
     }
 }
@@ -296,8 +300,8 @@ private fun Problem(host: Computer) {
 @Composable
 private fun WaysIn(page: ListPage, host: Computer) = Column {
     @Composable fun way(words: Int, icon: G, tag: String, run: () -> Unit) =
-        Row(Modifier.padding(horizontal = ListSize.outside).fillMaxWidth().heightIn(min = ListSize.low).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run)
-            .testTag(tag).padding(horizontal = ListSize.inside), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = ListSize.outside).fillMaxWidth().heightIn(min = ListSize.low).clip(RoundedCornerShape(ListSize.corner))
+            .clickable(role = Role.Button, onClick = run).testTag(tag).padding(horizontal = ListSize.inside), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(ListSize.marks), contentAlignment = Alignment.Center) { Glyph(icon, tint = Brand.word, size = ListSize.mark) }
             NameText(t(words), Modifier.padding(start = ListSize.gap), color = Brand.word, style = Type.row.copy(fontWeight = FontWeight.Medium))
         }
@@ -311,8 +315,10 @@ private fun WaysIn(page: ListPage, host: Computer) = Column {
 /** A word that is pressed at the end of a line. */
 @Composable
 private fun Word(words: String, tag: String, run: () -> Unit) =
-    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run).testTag(tag).padding(horizontal = Measure.margin),
-        contentAlignment = Alignment.Center) { Text(words, color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false) }
+    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run).testTag(tag)
+        .padding(horizontal = Measure.margin), contentAlignment = Alignment.Center) {
+        Text(words, color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false)
+    }
 
 /** The whole of the list of one computer that has no row to show: why, and what can be done about it. */
 @Composable
@@ -338,7 +344,8 @@ private fun NoRow(page: ListPage, list: Listed, query: String, filter: String) {
         else -> PlaceWords(t(R.string.home_no_work), action = t(R.string.home_open_folder), icon = G.FolderOpen,
             second = if (host.conversations.able) t(R.string.home_resume) else null, onSecond = { fleet.resume(host) }) { fleet.open(AddProject(host)) }
     }
-    PlaceState(place, name, tag = "list-place", retry = { scope.launch { host.projects.refresh(explicit = true) } }, failed = t(R.string.home_unread, name), empty = words)
+    PlaceState(place, name, tag = "list-place", retry = { scope.launch { host.projects.refresh(explicit = true) } },
+        failed = t(R.string.home_unread, name), empty = words)
 }
 
 /** What a search or a filter that leaves nothing says. */
@@ -405,16 +412,15 @@ private fun isAway(host: Computer): Boolean {
 @Composable
 private fun isReading(host: Computer): Boolean {
     if (!host.profile.isBridge) return false
+    val board = host.board
     val listed = host.projects.read
     val told by remember(host) { derivedStateOf { host.sidebar.ordered.all(host.facts::containsKey) } }
-    var whole by remember(host) { mutableStateOf(false) }
-    SideEffect { if (listed && told) whole = true }
+    SideEffect { if (listed && told) board.whole = true }
     LaunchedEffect(host, listed) {
-        if (!listed) return@LaunchedEffect
-        delay(1_500)
-        whole = true
+        if (listed) delay(1_500)
+        board.whole = listed
     }
-    return host.interactive && host.projects.failure == null && (!listed || !told && !whole)
+    return host.interactive && host.projects.failure == null && (!listed || !told && !board.whole)
 }
 
 /** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. */
@@ -429,15 +435,19 @@ private fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, 
     }
 }
 
-/** What a Terminal is as the list tells it: what its computer told and what this phone read of its conversation, in this phone's words. */
+/** What a Terminal is as the list tells it, in this phone's words. It says what its computer tells of it: its agent's own last message, or what that asks. */
 private fun Session.tab(say: (String) -> String): Tab {
-    val turn = latestTurn
     val facts = shownFacts
-    val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }.orEmpty().ifBlank { facts.message }
-    val line = text.summaryLine()
-    // A chat asks in the engine's own words.
-    val said = visibleText(if (id in host.sidebar.chats) say(line) else line)
-    return Tab(facts, signal, visibleText(tabTitle), said, facts.exitStatus != null || ended, id in host.sidebar.unseen, plan)
+    val name = visibleText(tabTitle)
+    val line = facts.message.summaryLine()
+    val said = when {
+        // At work on the first thing another agent asked, it is called by that already.
+        facts.conversation && facts.status == "working" && repeats(name, line) -> ""
+        // A chat asks in the engine's own words.
+        id in host.sidebar.chats -> visibleText(say(line))
+        else -> visibleText(line)
+    }
+    return Tab(facts, signal, name, said, facts.exitStatus != null || ended, id in host.sidebar.unseen, plan)
 }
 
 /** The engine's fixed words as this phone says them. */

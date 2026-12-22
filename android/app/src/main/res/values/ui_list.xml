@@ -77,4 +77,6 @@
         <item quantity="other">Its folder goes. The branch %1$s stays: %2$d commits are nowhere else.</item>
     </plurals>
     <string name="home_kept">Kept on the computer: %1$s</string>
+    <string name="home_questions">There are questions for you</string>
+    <string name="home_trust">Asks whether you trust this folder</string>
 </resources>
