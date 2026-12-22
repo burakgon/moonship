@@ -606,9 +606,12 @@ pub struct IssuesPage {
     /// still coming, and what it starts once they are in.
     starting: Option<u64>,
     started: Option<(String, String, Vec<String>)>,
-    /// What was chosen in the menu of an issue's row before the issue was
-    /// read: it is done once it is.
-    wished: Option<(usize, u64, String)>,
+    /// What was chosen in a menu of an issue before the issue was read: it
+    /// is done once it is.
+    wished: Option<(usize, u64, Which, String)>,
+    /// The issue a menu was opened for last: what it offers is done to that
+    /// one, though a new one was made and read while it stood open.
+    offered: Option<(usize, u64)>,
     /// The words of the issue read laid out, for a width.
     laid: RefCell<Option<(u64, i32, Vec<Laid>)>>,
     tell: mpsc::Sender<Answer>,
@@ -860,6 +863,7 @@ impl IssuesPage {
             starting: None,
             started: None,
             wished: None,
+            offered: None,
             laid: RefCell::new(None),
             tell,
             answers,
@@ -1071,6 +1075,11 @@ impl IssuesPage {
                 self.ask_one(waker, at, None);
             }
         }
+    }
+
+    /// The issue that is read, with no form of a new one over it.
+    fn read_now(&self) -> Option<(usize, u64)> {
+        self.chosen.filter(|_| self.new.is_none()).map(|n| (self.project, n))
     }
 
     fn root(&self) -> Option<&str> {
@@ -1718,15 +1727,22 @@ impl IssuesPage {
 
     /// What a menu chose; what it asks of the window, if anything.
     pub fn pick(&mut self, waker: &Waker, which: Which, value: &str) -> Outcome {
+        if matches!(which, Which::Actions | Which::Labels | Which::Assignees | Which::SetMilestone)
+            && let Some((at, n)) = self.offered.take()
+            && (self.project, self.chosen) != (at, Some(n))
+        {
+            self.press_on(waker, Spot::Row(at, n));
+        }
         match which {
             Which::Filters => {
                 let Some((key, value)) = value.split_once(':') else { return Outcome::Stay };
                 let Some((which, ..)) = FILTERS.iter().find(|(_, k, _)| *k == key) else { return Outcome::Stay };
                 return self.pick(waker, *which, value);
             }
-            // Of a row whose issue is still being read: these need its words.
-            Which::Actions if self.issue().is_none() && matches!(value, "ask" | "start" | "edit" | "web") => {
-                self.wished = self.chosen.map(|n| (self.project, n, value.to_owned()));
+            // Of an issue still being read: these need its words, or what it
+            // has by now.
+            Which::Actions | Which::Labels | Which::Assignees if self.issue().is_none() && (which != Which::Actions || matches!(value, "ask" | "start" | "edit" | "web")) => {
+                self.wished = self.chosen.map(|n| (self.project, n, which, value.to_owned()));
                 return Outcome::Stay;
             }
             Which::Actions | Which::Page => {
@@ -1902,14 +1918,14 @@ impl IssuesPage {
     /// What was chosen for an issue before it was read, once it is: let go
     /// with another issue chosen, or with this one not read after all.
     pub fn take_wished(&mut self, waker: &Waker) -> Outcome {
-        let Some((at, n, _)) = &self.wished else { return Outcome::Stay };
+        let Some((at, n, ..)) = &self.wished else { return Outcome::Stay };
         let here = (*at, Some(*n)) == (self.project, self.chosen);
         let failed = self.shown.as_ref().is_some_and(|(_, told)| told.is_err());
         if here && !failed && self.issue().is_none() {
             return Outcome::Stay;
         }
         match self.wished.take() {
-            Some((.., value)) if here && !failed => self.pick(waker, Which::Actions, &value),
+            Some((_, _, which, value)) if here && !failed => self.pick(waker, which, &value),
             _ => Outcome::Stay,
         }
     }
@@ -2790,6 +2806,7 @@ impl IssuesPage {
                 let Some((laid, inner)) = &l.inner else { return Outcome::Stay };
                 self.focus = None;
                 self.folded = laid.folded.iter().filter_map(|part| inner.spot(*part)).collect();
+                self.offered = self.read_now();
                 Outcome::Menu(Which::Actions, laid.spots.rect(page::Part::More).unwrap_or_default())
             }
             Spot::PageMore => {
@@ -2817,6 +2834,7 @@ impl IssuesPage {
             self.press_on(waker, Spot::Row(at, n));
         }
         self.folded = if self.working_here() { vec![Spot::OpenWorkspace, Spot::Start, Spot::Ask] } else { vec![Spot::Start, Spot::Ask] };
+        self.offered = Some((at, n));
         Outcome::Menu(Which::Actions, Rect::default())
     }
 
@@ -2851,6 +2869,7 @@ impl IssuesPage {
                 }
             }
             Spot::Select(which, r) => {
+                self.offered = self.read_now();
                 self.focus = Some(Spot::Select(which, r));
                 return Outcome::Menu(which, r);
             }

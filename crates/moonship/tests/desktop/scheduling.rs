@@ -383,6 +383,48 @@ fn a_right_press_on_an_issues_row_offers_what_can_be_done_also_before_it_is_read
     assert!(!host.0.join("gh-state/closed-35").exists() && !host.0.join("gh-state/closed-41").exists());
 }
 
+/// A new issue on its way is read as soon as it is made, also under a menu:
+/// what the menu offers is done to the issue it was opened for.
+#[test]
+fn what_an_issues_menu_offers_is_done_to_it_though_a_new_one_was_made_and_read_meanwhile() {
+    let host = Client::new();
+    orbit(&host);
+    held(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Crash on launch");
+    app.click("issues button Make Issue");
+    until(|| made_and_drafted(&host).0 == "1");
+    app.menu_of("issues row #38");
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    see(&mut app, "#101 · Orbit · opened");
+    app.choose("Close as Done");
+    let closed = |n: u64| host.0.join(format!("gh-state/closed-{n}")).exists();
+    until(|| closed(38) || closed(101));
+    assert!(closed(38) && !closed(101));
+    // Its labels are too: one it has goes from it.
+    see(&mut app, "#38 · Orbit · opened");
+    std::fs::write(host.0.join("held"), "").unwrap();
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Checkout is blank");
+    app.click("issues button Make Issue");
+    until(|| made_and_drafted(&host).0 == "2");
+    app.click("issues row #35");
+    see(&mut app, "\nissues pick Labels ");
+    app.click("issues pick Labels");
+    until(|| app.menu().contains(&"performance".to_owned()));
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    see(&mut app, "#102 · Orbit · opened");
+    app.choose("performance");
+    let labels = |of: &str| std::fs::read_to_string(host.0.join("gh-state").join(of)).unwrap_or_default();
+    until(|| !(labels("unlabels-35") + &labels("labels-35") + &labels("labels-102")).is_empty());
+    assert_eq!([labels("unlabels-35"), labels("labels-35"), labels("labels-102")], ["performance\n", "", ""]);
+}
+
 #[test]
 fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
     let host = Client::new();
