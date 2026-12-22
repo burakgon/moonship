@@ -13,6 +13,7 @@ use crate::app::{
     icons::Icon,
     renderer::Align,
     sidebar::Rect,
+    text_keys,
     theme::Theme,
 };
 use crate::chat::js::J;
@@ -87,6 +88,9 @@ pub struct Drafts {
     unreadable: Option<String>,
     seen: u64,
     chosen: usize,
+    /// Whether something was written in the chat's field since one was
+    /// chosen: Return sends that then, and takes no draft up over it.
+    written_on: bool,
     /// How far its rows are scrolled, in points.
     top: f64,
     /// How many rows it showed, last drawn.
@@ -102,7 +106,7 @@ pub struct Drafts {
 
 impl Drafts {
     pub fn new(computer: &str, project: &str) -> Drafts {
-        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None, going: vec![], list: 0 };
+        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, written_on: false, top: 0., rows_shown: 0, hits: vec![], pressed: None, going: vec![], list: 0 };
         static LISTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         drafts.list = LISTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         drafts.read();
@@ -334,7 +338,17 @@ impl Panel for Drafts {
         }
     }
 
+    fn has_return(&self) -> bool {
+        !self.written_on
+    }
+
+    fn text(&mut self, _text: &str) -> Reply {
+        self.written_on = true;
+        Reply::passed()
+    }
+
     fn key(&mut self, _view: View, key: &Key) -> Reply {
+        self.written_on |= text_keys::types(key);
         if key.composing {
             return Reply::passed();
         }
@@ -343,12 +357,12 @@ impl Panel for Drafts {
         let plain = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0;
         match key.code {
             UP if plain && !self.drafts.is_empty() => {
-                self.chosen = self.chosen.saturating_sub(1);
+                (self.chosen, self.written_on) = (self.chosen.saturating_sub(1), false);
                 self.keep_chosen_in_sight();
                 Reply::taken()
             }
             DOWN if plain && !self.drafts.is_empty() => {
-                self.chosen = (self.chosen + 1).min(self.drafts.len() - 1);
+                (self.chosen, self.written_on) = ((self.chosen + 1).min(self.drafts.len() - 1), false);
                 self.keep_chosen_in_sight();
                 Reply::taken()
             }

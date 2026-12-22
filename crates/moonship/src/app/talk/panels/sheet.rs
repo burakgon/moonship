@@ -16,6 +16,7 @@ use crate::app::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::TextField,
+    text_keys,
     theme::Theme,
 };
 use crate::chat::js::J;
@@ -621,6 +622,10 @@ impl Panel for Sheet {
         }
     }
 
+    fn has_return(&self) -> bool {
+        self.writing || self.chosen.is_some()
+    }
+
     fn key(&mut self, view: View, key: &Key) -> Reply {
         if self.writing {
             match key.code {
@@ -637,6 +642,11 @@ impl Panel for Sheet {
                 }
             }
             return Reply::taken();
+        }
+        // What is written in the chat's field from here on has Return: a row
+        // chosen before is let go.
+        if text_keys::types(key) {
+            self.chosen = None;
         }
         let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
         if key.composing || held != 0 {
@@ -680,6 +690,7 @@ impl Panel for Sheet {
 
     fn text(&mut self, text: &str) -> Reply {
         if !self.writing {
+            self.chosen = None;
             return Reply::passed();
         }
         // One line: what is pasted with its breaks is put on it.

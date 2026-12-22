@@ -54,6 +54,11 @@ pub trait Panel {
     /// A key, before the field gets it. Esc it does not take puts the
     /// panel away.
     fn key(&mut self, view: View, key: &Key) -> Reply;
+    /// Whether Return is its own though words stand in the chat's field:
+    /// something in it was chosen since they were written, or is written in.
+    fn has_return(&self) -> bool {
+        true
+    }
     /// Words typed or pasted, before the field gets them.
     fn text(&mut self, _text: &str) -> Reply {
         Reply::passed()

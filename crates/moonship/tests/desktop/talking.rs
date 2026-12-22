@@ -1396,6 +1396,47 @@ fn the_keys_that_let_a_draft_go_change_the_field_while_it_holds_words() {
     assert!(put_aside(&host).contains("first idea") && put_aside(&host).contains("second idea"), "{}", put_aside(&host));
 }
 
+/// Return sends what was written since a row was chosen in the panel open
+/// over the field: it opened the row anew, took the draft up in place of the
+/// words, or put the keys in the panel's line.
+#[test]
+fn return_sends_what_was_written_since_a_row_of_the_open_panel_was_chosen() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/CLAUDE.md"), "- Run the tests first\n").unwrap();
+    let id = play(&host, &DONE.replacen(r#""steer""#, r#""steer","memory""#, 1));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let went = |words: &str| until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    two_put_aside(&mut app);
+    app.ask("commit Go on");
+    until(|| written(&app.scene()).as_deref() == Some("Go on"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    went("Go on");
+    assert!(put_aside(&host).contains("first idea") && put_aside(&host).contains("second idea") && !put_aside(&host).contains("Go on"), "{}", put_aside(&host));
+    // One chosen after the words is taken up, and they are put aside.
+    app.ask("commit And measure it");
+    press(&mut app, 0x7d, 0, [""; 3]);
+    see(&mut app, "\nwrite-drafts 2 0 0 0 0 chosen 1");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some("first idea"));
+    until(|| put_aside(&host).contains("And measure it"));
+    app.ask("command 21");
+    press(&mut app, 0x33, 0, ["\u{7f}"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some(""));
+    // The same over what the agent remembers: its first row is a file that
+    // opens, under it a line of its own.
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+    press(&mut app, 0x7d, 0, [""; 3]);
+    app.ask("commit Then the changelog");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    went("Then the changelog");
+    let scene = app.scene();
+    assert!(scene.contains("\nparity-panel-memory ready") && scene.contains(" writing false") && !scene.contains("\nfile-line "), "{scene}");
+}
+
 /// A draft let go from the list shows Undo in its place until the list
 /// closes, and Undo keeps it; once the list closes, one let go is gone.
 #[test]
@@ -4046,6 +4087,97 @@ fn a_command_written_under_an_approval_is_no_answer_to_it() {
         assert!(answer.contains(r#""choice":"deny""#) && !answer.contains("words"), "button {button}: {answer}");
         assert_eq!(composer(&mut app), "/compact keep the numbers", "button {button}");
     }
+}
+
+/// What an open panel takes answers no approval that asks over it: Return
+/// adds the line written in it, Esc leaves the line and then puts the panel
+/// away. Such an Esc refused what was asked, and such a Return was lost.
+/// Esc is the approval's again once the panel is gone; what is written in
+/// the message's field is its no all along.
+#[test]
+fn the_keys_of_an_open_panel_answer_no_approval() {
+    for words in [false, true] {
+        let host = Client::new();
+        let id = play(&host, &approval(0).replace(r#"["stop","queue","steer"]"#, r#"["stop","queue","steer","memory"]"#));
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        let escape = |app: &mut App| press(app, 0x35, 0, ["\u{1b}"; 3]);
+        // An answer is with the agent within this.
+        let asks = |app: &mut App, after: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(answer_of(&host, &id, "i3"), None, "{after}");
+            see(app, "\ntalk-ask i3 0 0 0 0 allow");
+        };
+        app.ask("command 263");
+        see(&mut app, "\nparity-panel-memory ready");
+        escape(&mut app);
+        until(|| !app.scene().contains("\nparity-panel-memory "));
+        asks(&mut app, "Esc put the panel away");
+        app.ask("command 263");
+        see(&mut app, "\nparity-panel-memory ready");
+        let line = |app: &mut App| {
+            press(app, 0x30, 0, ["\t"; 3]);
+            until(|| app.scene().contains(" writing true"));
+        };
+        line(&mut app);
+        app.ask("commit Run the tests first");
+        escape(&mut app);
+        until(|| app.scene().contains(" writing false"));
+        asks(&mut app, "Esc left the line");
+        line(&mut app);
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        see(&mut app, "\nparity-notice Added to CLAUDE.md.");
+        assert_eq!(std::fs::read_to_string(host.0.join("Orbit/CLAUDE.md")).unwrap(), "- Run the tests first\n");
+        asks(&mut app, "Return added the line");
+        if words {
+            app.ask("commit Use the small set");
+            until(|| composer(&mut app) == "Use the small set");
+            press(&mut app, 0x24, 0, ["\r"; 3]);
+            until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#) && a.contains(r#""words":"Use the small set""#)));
+        } else {
+            escape(&mut app);
+            until(|| !app.scene().contains("\nparity-panel-memory "));
+            asks(&mut app, "Esc put the panel away again");
+            escape(&mut app);
+            until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#) && !a.contains("words")));
+        }
+    }
+}
+
+/// A question stands where the panel over the field was: a press on its
+/// answers is for them, and was for the panel that nobody saw.
+#[test]
+fn a_question_that_comes_over_an_open_panel_is_answered_where_the_panel_was() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer","memory"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":4000,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"},{"id":"green","name":"Green"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Took it."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+    app.click("parity-field");
+    until(|| app.scene().contains(" writing true"));
+    let [x, y, w, h] = rect_of(&app.scene(), "write-panel memory ");
+    see(&mut app, "\ntalk-card option-3 ");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    let scene = app.scene();
+    let under = (1..=3).find(|n| {
+        let [a, b, c, d] = rect_of(&scene, &format!("talk-card option-{n} "));
+        (x..x + w).contains(&(a + c / 2)) && (y..y + h).contains(&(b + d / 2))
+    });
+    let n = under.unwrap_or_else(|| panic!("no answer stands where the panel was: {scene}"));
+    app.click(&format!("talk-card option-{n}"));
+    let choice = ["red", "blue", "green"][n - 1];
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(&format!(r#""{choice}""#))));
+    see(&mut app, "\nparity-panel-memory ready");
 }
 
 /// What was written after a command that could not be done is in the field

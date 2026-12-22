@@ -309,6 +309,10 @@ impl Talk {
         let (top, picks) = self.paint_notices(p, t, frame.column, over);
         over = top;
         let question = self.question_shown();
+        if question && let Some(open) = &mut self.panel {
+            // Under a question's card it takes no press.
+            (open.place, open.pressed) = (Rect::default(), false);
+        }
         if let Some(open) = self.panel.as_mut().filter(|_| !question) {
             let width = f64::from(self.dock.card.width) / frame.scale;
             let room = (f64::from(over - frame.feed.y) / frame.scale - FEED_LEAST - PANEL_GAP).max(0.);
@@ -963,8 +967,36 @@ impl Talk {
         }
     }
 
+    /// A key for the panel open over the field; whether it took it. Esc it
+    /// leaves puts it away. While words are written, what lets a draft put
+    /// aside go changes the field, as everywhere, and Return is the field's
+    /// but where something of the panel was chosen after them.
+    fn panel_key(&mut self, view: View, key: &Key) -> bool {
+        let written = !self.composer.text().is_empty() || !self.composer.files.is_empty() || !self.composer.quotes.is_empty();
+        let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
+        let Some(open) = self.panel.as_mut().filter(|open| !(written && (enter && !open.panel.has_return() || open.of == super::drafts::OF && super::drafts::lets_go(key)))) else { return false };
+        let reply = open.panel.key(view, key);
+        let away = key.code == ESCAPE && !key.composing;
+        if !self.panel_did(reply) {
+            if !away {
+                return false;
+            }
+            self.panel = None;
+        }
+        self.typed = Some(Instant::now());
+        true
+    }
+
     /// A key for the composer; whether it took it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
+        // What an open panel takes answers no approval: Esc puts the panel
+        // away, and Return is for its line or its row. ⌘Return allows all the
+        // same, and a question stands in the panel's place.
+        self.follow_ask();
+        let allows = matches!(key.code, RETURN | ENTER) && !key.composing && (key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0);
+        if !allows && !self.question_shown() && self.panel_key(view, key) {
+            return true;
+        }
         if self.card_key(key, scale) {
             self.after_edit();
             return true;
@@ -976,20 +1008,8 @@ impl Talk {
             self.own_written(taken);
             return true;
         }
-        // A panel over the field has the keys first; Esc it leaves puts it
-        // away. The drafts put aside take the keys that let one go only
-        // while the field is empty: else they change the field, as
-        // everywhere.
-        let written = !self.composer.text().is_empty() || !self.composer.files.is_empty() || !self.composer.quotes.is_empty();
-        if let Some(open) = self.panel.as_mut().filter(|open| !(written && open.of == super::drafts::OF && super::drafts::lets_go(key))) {
-            let reply = open.panel.key(view, key);
-            if self.panel_did(reply) {
-                return true;
-            }
-            if key.code == ESCAPE && !key.composing {
-                self.panel = None;
-                return true;
-            }
+        if allows && !self.question_shown() && self.panel_key(view, key) {
+            return true;
         }
         // The agent's keys for its modes, thinking, background and to-dos
         // (0.29, parity).
@@ -1119,7 +1139,8 @@ impl Talk {
 
     /// Words typed or pasted in the field.
     pub fn insert(&mut self, text: &str) {
-        if let Some(open) = &mut self.panel {
+        let question = self.question_shown();
+        if let Some(open) = self.panel.as_mut().filter(|_| !question) {
             let reply = open.panel.text(text);
             if self.panel_did(reply) {
                 return;
@@ -1140,10 +1161,7 @@ impl Talk {
 
     /// Words pasted: a long text is a file of its own over the field.
     pub fn paste(&mut self, text: &str) {
-        if self.panel.is_some() {
-            return self.insert(text);
-        }
-        if !self.writing_own() && chips::long_paste(text) && self.attach_pasted(text) {
+        if !self.writing_own() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
             return;
