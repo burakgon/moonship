@@ -423,6 +423,41 @@ fn new_tasks_left_half_written_all_come_back_and_a_template_only_looked_at_takes
     assert!(!scene.contains("What you wrote before is back") && !scene.contains(" Weekly notes") && !scene.contains(" of Orbit"), "{scene}");
 }
 
+/// A new task being written is this window's alone until it is saved: a
+/// quit asks first, with its form open and with the page gone.
+#[test]
+fn a_quit_asks_before_a_new_task_half_written_is_lost() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    new_form(&mut app);
+    app.ask("commit Weekly notes");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Weekly notes")));
+    for page in [true, false] {
+        if !page {
+            app.ask("command 7");
+            until(|| !app.scene().contains("\ntasks page "));
+        }
+        app.ask("command 23");
+        see(&mut app, "A new scheduled task you did not save is lost.");
+        app.click("quit stay");
+        until(|| !app.scene().contains("\nquit "));
+    }
+    // Back in its form and saved, there is nothing to ask about.
+    new_form(&mut app);
+    see(&mut app, "What you wrote before is back");
+    app.click("tasks field Words");
+    app.ask("commit Sum up the week.");
+    see(&mut app, "Sum up the week.");
+    app.click("tasks button Save");
+    until(|| app.scene().contains("\ntasks row Weekly notes "));
+    until(|| !app.scene().contains("\ntasks field Name "));
+    // Quit is answered by the window's end.
+    let _ = std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"command 23\n");
+    until(|| app.child.try_wait().unwrap().is_some());
+}
+
 #[test]
 fn a_saves_answer_leaves_a_new_tasks_form_opened_since_as_it_is() {
     let host = Client::new();

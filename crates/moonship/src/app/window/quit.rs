@@ -39,13 +39,45 @@ impl Viewer {
     /// left it is on no page to be sent from, and would hold an update up
     /// for good.
     pub(super) fn unsent_issues_listed(&self) -> bool {
-        self.issues_unsent(|computer, root| {
-            let has = |bar: &Bar| root.is_empty() || bar.projects.saved().any(|ws| ws.root == root);
-            if computer == self.connection.name() {
-                return self.bar.as_ref().is_some_and(has);
-            }
-            self.fleet.every_bar().any(|(name, _, bar, _)| name == computer && has(bar))
-        })
+        self.issues_unsent(|computer, root| self.has(computer, |bar| root.is_empty() || bar.projects.saved().any(|ws| ws.root == root)))
+    }
+
+    /// Whether something written on the page of a pull request is not sent,
+    /// with the page in front, behind its tab or closed a while ago.
+    pub(super) fn unsent_pulls(&self) -> bool {
+        self.pulls_unsent(|_, _| true)
+    }
+
+    /// The same, of the workspaces still there.
+    pub(super) fn unsent_pulls_listed(&self) -> bool {
+        self.pulls_unsent(|computer, workspace| self.has(computer, |bar| bar.keeps(workspace)))
+    }
+
+    fn pulls_unsent(&self, of: impl Fn(&str, &str) -> bool) -> bool {
+        self.pull_page.iter().chain(&self.pull_pages).any(|page| page.unsent() && of(page.connection.name(), &page.id))
+    }
+
+    /// Whether a new task is written and not made, in the form or left for
+    /// New Task to bring back.
+    pub(super) fn unmade_tasks(&self) -> bool {
+        self.tasks_unmade(|_| true)
+    }
+
+    /// The same, of the computers still in the list.
+    pub(super) fn unmade_tasks_listed(&self) -> bool {
+        self.tasks_unmade(|computer| self.has(computer, |_| true))
+    }
+
+    fn tasks_unmade(&self, of: impl Fn(&str) -> bool) -> bool {
+        self.tasks_page.as_ref().is_some_and(|page| page.unmade()) || crate::app::tasks_page::unmade(of)
+    }
+
+    /// Whether a computer is there and its list has what `has` looks for.
+    fn has(&self, computer: &str, has: impl Fn(&Bar) -> bool) -> bool {
+        if computer == self.connection.name() {
+            return self.bar.as_ref().is_some_and(has);
+        }
+        self.fleet.every_bar().any(|(name, _, bar, _)| name == computer && has(bar))
     }
 
     fn issues_unsent(&self, of: impl Fn(&str, &str) -> bool) -> bool {

@@ -85,9 +85,13 @@ impl Viewer {
     pub(super) fn park_pull(&mut self) {
         if let Some(page) = self.pull_page.take() {
             self.pull_pages.insert(0, page);
-            // Every open tab keeps its page; closed ones are kept a while.
-            let open = self.pull_tabs.len();
-            self.pull_pages.truncate(PULLS_KEPT + open);
+            // Every open tab keeps its page; closed ones are kept a while,
+            // and one with words not sent until they are.
+            let (mut n, most) = (0, PULLS_KEPT + self.pull_tabs.len());
+            self.pull_pages.retain(|page| {
+                n += 1;
+                n <= most || page.unsent()
+            });
         }
     }
 
@@ -164,10 +168,11 @@ impl Viewer {
         }
     }
 
-    /// Tabs of a workspace that is gone go with it.
+    /// Tabs of a workspace that is gone go with it, and its pages.
     pub(super) fn forget_pull_tabs(&mut self) {
         let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
         let computer = self.connection.name().to_owned();
+        self.pull_pages.retain(|page| !page.connection.same(&self.connection) || bar.keeps(&page.id));
         let before = self.pull_tabs.len();
         self.pull_tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.workspace));
         if self.pull_tabs.len() != before {

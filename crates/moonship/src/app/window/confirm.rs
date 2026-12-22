@@ -193,6 +193,12 @@ impl Viewer {
         if self.unsent_issues() {
             lines.push((Tone::Lost, "What you wrote on the Issues page and did not send is lost.".into()));
         }
+        if self.unsent_pulls() {
+            lines.push((Tone::Lost, "What you wrote on the page of a pull request and did not send is lost.".into()));
+        }
+        if self.unmade_tasks() {
+            lines.push((Tone::Lost, "A new scheduled task you did not save is lost.".into()));
+        }
         if self.starting.underway() {
             lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
         }

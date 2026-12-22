@@ -51,6 +51,13 @@ pub(super) struct Shared {
     says: Option<String>,
 }
 
+impl Shared {
+    /// Whether a comment written on a line is not sent.
+    pub(super) fn unsent(&self) -> bool {
+        !self.sending && self.field.as_ref().is_some_and(|field| !field.editor.field.value.trim().is_empty())
+    }
+}
+
 pub(super) struct Field {
     path: String,
     /// The line of the diff it stands under, and its number in the file.

@@ -106,6 +106,10 @@ impl Viewer {
 
     /// Takes what the computers said for the page.
     pub(super) fn tend_pull_page(&mut self, view: View) {
+        self.pull_pages.retain(|page| !page.connection.retired());
+        for page in &mut self.pull_pages {
+            page.hear(view);
+        }
         let Some(page) = &mut self.pull_page else { return };
         if page.connection.retired() {
             self.close_pull_page(view);

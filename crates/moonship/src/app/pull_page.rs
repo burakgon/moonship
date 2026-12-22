@@ -257,6 +257,8 @@ pub struct PullPage {
     /// The presses whose acts are on their way.
     acting: Vec<Spot>,
     asking: bool,
+    /// Words for the agent that came, until the page is in front.
+    told: Option<String>,
     watching: bool,
     armed: Option<Armed>,
     /// How many reads and acts were asked; the number of the one whose page
@@ -526,6 +528,7 @@ impl PullPage {
             seek_outside: false,
             acting: Vec::new(),
             asking: false,
+            told: None,
             watching: false,
             armed: None,
             asked: 0,
@@ -722,10 +725,9 @@ impl PullPage {
         }
     }
 
-    /// Takes what the computer answered, and looks again when it is due.
-    /// Words for the agent, once they came.
-    pub fn wake(&mut self, view: View) -> Option<Outcome> {
-        let mut told = None;
+    /// Takes what the computer answered: behind its tab too, where what was
+    /// sent from it is unsent no longer.
+    pub fn hear(&mut self, view: View) {
         while let Ok(done) = self.rx.try_recv() {
             view.request_frame();
             match done {
@@ -846,7 +848,7 @@ impl PullPage {
                     self.asking = false;
                     match answer {
                         Ok(text) => {
-                            told = Some(Outcome::Tell(text));
+                            self.told = Some(text);
                             // What was handed over is no more waiting.
                             if !self.untold.is_empty() || self.outside > 0 {
                                 self.refresh(view);
@@ -879,6 +881,12 @@ impl PullPage {
                 }
             }
         }
+    }
+
+    /// Takes what the computer answered, and looks again when it is due.
+    /// Words for the agent, once they came.
+    pub fn wake(&mut self, view: View) -> Option<Outcome> {
+        self.hear(view);
         if let Some(files) = &mut self.files {
             files.page.wake(view);
         }
@@ -897,7 +905,23 @@ impl PullPage {
             }
             _ => {}
         }
-        told
+        self.told.take().map(Outcome::Tell)
+    }
+
+    /// Whether words written on it are not sent: none that are on their way,
+    /// nor an edit that changes nothing.
+    pub fn unsent(&self) -> bool {
+        let says = |editor: &Editor| !editor.field.value.trim().is_empty();
+        let changes = |editor: &Editor, before: &str| editor.field.value != Editor::commit(before.to_owned()).field.value;
+        let going = |spot: Spot| self.acting.contains(&spot);
+        let page = self.page.as_ref();
+        let replying = |id: &str| page.and_then(|page| page.threads.iter().position(|thread| thread.id == id)).is_some_and(|at| going(Spot::Reply(at)));
+        self.replies.iter().any(|(id, reply)| says(reply) && !replying(id))
+            || says(&self.comment) && !going(Spot::Comment)
+            || self.review.as_ref().is_some_and(|review| says(&review.editor) && !review.sending)
+            || self.editing.as_ref().is_some_and(|(title, body)| !going(Spot::Save) && page.is_none_or(|page| changes(title, &page.title) || changes(body, &page.body)))
+            || self.changing.as_ref().is_some_and(|(id, words)| !going(Spot::EditSave) && page.and_then(|page| page.comments.iter().find(|comment| comment.id == *id)).is_none_or(|comment| changes(words, &comment.body)))
+            || self.shared.borrow().unsent()
     }
 
     /// Shows a page the computer read, without taking away what the person

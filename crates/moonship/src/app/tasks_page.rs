@@ -262,6 +262,8 @@ pub struct Form {
     /// Its save on its way: the answer comes to this form alone, wherever
     /// it is kept meanwhile.
     sending: Option<mpsc::Receiver<Result<String, String>>>,
+    /// What that answer was, until the page takes it.
+    answer: Option<Result<String, String>>,
     /// A task being changed changed again while its save was on its way:
     /// it is saved again once that one is answered.
     again: bool,
@@ -317,6 +319,7 @@ impl Form {
             refused: None,
             saved: None,
             sending: None,
+            answer: None,
             again: false,
             scroll: 0,
             leaving: false,
@@ -368,13 +371,25 @@ impl Form {
 
     /// The answer to its save on its way, once it is here.
     fn answered(&mut self) -> Option<Result<String, String>> {
-        let result = match self.sending.as_ref()?.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => Err("The save stopped before it was answered.".into()),
+        self.hear();
+        self.answer.take()
+    }
+
+    fn hear(&mut self) {
+        let result = match self.sending.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(result)) => result,
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Err("The save stopped before it was answered.".into()),
         };
         self.sending = None;
-        Some(result)
+        self.answer = Some(result);
+    }
+
+    /// Whether its computer has it, or is about to: one refused has it not,
+    /// also before the page takes that answer.
+    fn going(&mut self) -> bool {
+        self.hear();
+        self.sending.is_some() || matches!(self.answer, Some(Ok(_)))
     }
 
     /// Of a form that is gone: whether it goes once more, for what was
@@ -831,6 +846,12 @@ thread_local! {
     static LEFT: std::cell::RefCell<Vec<(Connection, Form)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Whether a new task left unfinished waits for New Task to bring it back,
+/// of a computer `of` says yes to: none on its way there counts.
+pub fn unmade(of: impl Fn(&str) -> bool) -> bool {
+    UNMADE.with(|kept| kept.borrow_mut().iter_mut().any(|(computer, form)| !form.going() && of(computer)))
+}
+
 /// Saves what was changed last in a form that went while the save before it
 /// was on its way, once that one is answered; also after the page closed.
 pub fn settle(waker: &Waker) {
@@ -1220,6 +1241,11 @@ impl TasksPage {
         {
             form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
         }
+    }
+
+    /// Whether a new task's form is open with words in it, not on its way.
+    pub fn unmade(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.editing.is_none() && form.sending.is_none() && form.written())
     }
 
     /// The form goes: a new task's with words in it goes aside, not away,

@@ -416,10 +416,14 @@ fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it
     }
 }
 
+/// The stand-in's answer to a change, which it refuses while `refuse` is
+/// there.
+const REFUSING: &str = "    *mutation*) [ ! -f \"$HOME/refuse\" ] || { echo 'GitHub refused it.' >&2; exit 1; }; printf";
+
 /// The page of #128, at GitHub's stand-in that refuses every change while
 /// `refuse` is there, with its review's card open and words in it.
 fn reviewing(host: &Client) -> App {
-    let refusing = GH.replace("    *mutation*) printf", "    *mutation*) [ ! -f \"$HOME/refuse\" ] || { echo 'GitHub refused it.' >&2; exit 1; }; printf");
+    let refusing = GH.replace("    *mutation*) printf", REFUSING);
     assert_ne!(refusing, GH);
     install_in(host, "gh", &refusing);
     at_github(host);
@@ -475,6 +479,58 @@ fn a_review_put_away_comes_back_with_its_words() {
         app.click("pr review");
         see(&mut app, " focus text Reads well.\n");
     }
+}
+
+/// What is written on a pull request's page is this window's alone until it
+/// is sent: a quit asks first, with the page in front, behind its tab and
+/// with its tab closed, and also where GitHub refused it meanwhile.
+#[test]
+fn a_quit_asks_before_what_is_written_on_a_pull_requests_page_is_lost() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    see(&mut app, "\npr comment-field ");
+    let asks = |app: &mut App| {
+        app.ask("command 23");
+        see(app, "What you wrote on the page of a pull request and did not send is lost.");
+        app.click("quit stay");
+        until(|| !app.scene().contains("\nquit "));
+    };
+    app.click("pr comment-field");
+    app.ask("paste Half a thought");
+    see(&mut app, " focus text Half a thought\n");
+    asks(&mut app);
+    let pull = front(&app.scene());
+    app.click("tab 1");
+    until(|| !app.scene().contains("\npr page "));
+    asks(&mut app);
+    app.click(&pull);
+    see(&mut app, " text Half a thought\n");
+    // Sent, and refused behind its tab.
+    std::fs::write(host.0.join("refuse"), "").unwrap();
+    app.at_once(&["click-on pr comment-send".to_owned(), "click-on tab 1".to_owned()]);
+    until(|| !app.scene().contains("\npr page "));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    asks(&mut app);
+    app.click(&pull);
+    see(&mut app, "GitHub did not do it.");
+    see(&mut app, " text Half a thought\n");
+    // Its tab closed, the page is kept with its words.
+    app.click(&pull.replace("pull-tab ", "pull-tab-close "));
+    until(|| !app.scene().contains(&format!("\n{pull} ")));
+    asks(&mut app);
+    app.click("ship pull");
+    see(&mut app, " text Half a thought\n");
+    // An edit begun and not changed is nothing to lose, and once the
+    // comment is sent nothing is.
+    std::fs::remove_file(host.0.join("refuse")).unwrap();
+    app.click("pr edit");
+    see(&mut app, "\npr edit-title ");
+    app.click("pr comment-send");
+    until(|| writes(&host).contains("Half a thought"));
+    until(|| app.scene().lines().any(|line| line.starts_with("pr comment-field ") && line.ends_with(" text ")));
+    // Quit is answered by the window's end.
+    let _ = std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"command 23\n");
+    until(|| app.child.try_wait().unwrap().is_some());
 }
 
 /// Two pull requests of the list opened one after the other stand in the one
@@ -594,11 +650,13 @@ fn a_review_taken_went_once_and_its_card_is_put_away() {
 
 /// The page of #128 on its Conversation tab, with these comments under its
 /// thread, each by its id, who wrote it and what it says: the stand-in lets
-/// alex change and delete theirs, and answers a second late while `slow` is
-/// there.
+/// alex change and delete theirs, answers a second late while `slow` is
+/// there, and refuses every change while `refuse` is.
 fn talked_about(host: &Client, comments: &[(&str, &str, &str)]) -> App {
-    let telling = GH.replace("    *) cat \"$HOME/reply\"", "    *viewerDidAuthor*) cat \"$HOME/more\" ;;\n    *) cat \"$HOME/reply\"");
-    assert_ne!(telling, GH);
+    let telling = GH
+        .replace("    *) cat \"$HOME/reply\"", "    *viewerDidAuthor*) cat \"$HOME/more\" ;;\n    *) cat \"$HOME/reply\"")
+        .replace("    *mutation*) printf", REFUSING);
+    assert!(telling.contains("viewerDidAuthor") && telling.contains(REFUSING));
     install_in(host, "gh", &telling);
     at_github(host);
     comments_are(host, comments);
