@@ -14,6 +14,7 @@ struct AskPlane<Content: View>: View {
     var unfold: (() -> Void)?
     @ViewBuilder let content: Content
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     init(
         sign: StatusGlyph.State, title: Text, trailing: Text? = nil, folded: Bool = false,
@@ -42,15 +43,30 @@ struct AskPlane<Content: View>: View {
     }
 
     private var head: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
+        // The sign grows with the words, but leaves them their room.
+        let grown = min(scale, 1.4)
+        return HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
             // Beside the title's first line, however many it has.
-            Text(verbatim: "X").font(.subheadline.weight(.semibold)).hidden().frame(width: 20)
-                .overlay { StatusGlyph(state: sign, size: 18) }
-            title.font(.subheadline.weight(.semibold))
-                .lineLimit(folded ? (size.isAccessibilitySize ? 2 : 1) : (size.isAccessibilitySize ? 6 : 3))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let trailing {
-                trailing.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit().fixedSize()
+            Text(verbatim: "X").font(.subheadline.weight(.semibold)).hidden().frame(width: 20 * grown)
+                .overlay { StatusGlyph(state: sign, size: 18 * grown) }
+            if size.isAccessibilitySize {
+                // At the largest sizes the word at the end goes under what is
+                // asked, unless one line holds both; folded, it gives way.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
+                        words.fixedSize()
+                        Spacer(minLength: 0)
+                        ending.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        words.lineLimit(folded ? 2 : 6)
+                        if !folded { ending }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                words.lineLimit(folded ? 1 : 3).frame(maxWidth: .infinity, alignment: .leading)
+                ending.fixedSize()
             }
             if folded {
                 Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -60,6 +76,12 @@ struct AskPlane<Content: View>: View {
         .frame(minHeight: 20)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+
+    private var words: some View { title.font(.subheadline.weight(.semibold)) }
+
+    @ViewBuilder private var ending: some View {
+        if let trailing { trailing.font(.footnote).foregroundStyle(Ink.secondary).monospacedDigit() }
     }
 }
 

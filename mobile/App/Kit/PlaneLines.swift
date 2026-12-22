@@ -15,6 +15,7 @@ struct StepLine: View {
     /// Opens the steps; without it the line only tells.
     var open: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     init(
         step: Text, count: Text? = nil, detail: Text? = nil, shortDetail: Text? = nil,
@@ -37,7 +38,9 @@ struct StepLine: View {
 
     private var line: some View {
         HStack(spacing: Measure.gap) {
-            ProgressView().controlSize(.small).frame(width: 20)
+            // The sign grows with the words, but leaves them their room.
+            ProgressView().controlSize(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 20 * min(scale, 1.4))
             // The step has its room first; what runs beside it shortens.
             step.font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 2 : 1)
                 .layoutPriority(1)

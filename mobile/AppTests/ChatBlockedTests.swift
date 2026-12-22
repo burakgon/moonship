@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -41,6 +42,22 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         #expect(talk.asked("send").count == before + 2)
         #expect(talk.asked("send").last?["text"] as? String == "continue")
+    }
+
+    /// In the largest text the word at a card's end took the whole line: the
+    /// title was gone, and the page grew wider than its screen.
+    @Test(arguments: [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5])
+    func aCardKeepsItsTitleAndItsPagesWidth(_ type: DynamicTypeSize) {
+        func laid(_ ending: Text?) -> CGSize {
+            let card = AskPlane(sign: .limit, title: Text(verbatim: "Plan doldu"), trailing: ending) { EmptyView() }
+            return UIHostingController(rootView: card.dynamicTypeSize(type))
+                .sizeThatFits(in: CGSize(width: 330, height: 10_000))
+        }
+        let (alone, both) = (laid(nil), laid(Text(verbatim: "21:34’te yenilenir")))
+        #expect(both.width <= 330)
+        // Beside the title, or under it in two lines at most.
+        #expect(
+            both.height <= (type.isAccessibilitySize ? alone.height * 2.5 : alone.height + 1), "\(both) of \(alone)")
     }
 
     /// What Claude offers to allow from now on is said whole in the phone's
