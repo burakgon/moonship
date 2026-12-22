@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Pane
@@ -76,17 +78,32 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         private set
 
     override fun onSize(size: TerminalSize) = session.onSize(size)
-    // A second key can arrive before Compose mounts the confirmation window.
-    override fun onWrite(bytes: ByteArray, wheel: Boolean) = workspace.paste == null && session.write(bytes, wheel)
-    override fun onInputRejected() { if (workspace.paste == null) session.reportMissed() }
+    /** A second key can come before the question or the field is there that the first one opened: a quick Return after pasted lines would run
+     * them. A question has it for itself; in a field it is a letter of the field's, or nothing. */
+    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+        if (workspace.paste != null) return false
+        val field = session.field
+        if (field == null || wheel || session.handsOver) return session.write(bytes, wheel)
+        field.typed(bytes)
+        return true
+    }
+    override fun onInputRejected() { if (workspace.paste == null && session.field == null) session.reportMissed() }
     override fun onPasteReview(text: String): Boolean {
-        if (!workspace.keyBarAvailable || !session.acceptsInput) return false
+        if (!workspace.undisturbed || !session.acceptsInput) return false
         workspace.paste(session, text)
         return true
     }
+    override fun keepsTaps() = session.field != null
     override fun onActivate() {
         if (host.sessions[id] !== session || session.closing) return
-        if (!session.active) host.select(id)
+        val chosen = session.active
+        if (!chosen) host.select(id)
+        if (session.field != null) {
+            // Over an open field a press on the work puts that field's keyboard away, or brings it back. One that chose the pane did just that.
+            val view = session.view?.takeIf { chosen } ?: return
+            if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true) view.hideKeyboard() else session.raiseField()
+            return
+        }
         if (session.acceptsInput || session.waitingForGrid) {
             session.keyboard = true
             session.view?.requestKeyboard()
@@ -117,7 +134,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     fun neighbor(side: TerminalDirection) = navigation?.neighbor(id, Side.entries[side.ordinal])
 
     override fun canSwipe(direction: TerminalDirection): Boolean {
-        if (!workspace.keyBarAvailable || !session.active || session.closing || session.selection != null ||
+        if (!workspace.undisturbed || !session.active || session.closing || session.selection != null ||
             !host.interactive || host.group?.ids?.size != 1
         ) return false
         val destination = neighbor(direction)?.let(host.sessions::get) ?: return false
@@ -157,9 +174,9 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
 
     override fun onPinch(x: Float, y: Float, scale: Float, phase: TerminalGesture) {
         if (phase == TerminalGesture.BEGIN) {
-            pinching = Target(session).takeIf { it.valid && workspace.keyBarAvailable }
+            pinching = Target(session).takeIf { it.valid && workspace.undisturbed }
         }
-        val current = pinching?.valid == true && workspace.keyBarAvailable
+        val current = pinching?.valid == true && workspace.undisturbed
         this.scale = if (phase == TerminalGesture.UPDATE && current) scale.coerceIn(.62f, 1.09f) else 1f
         if (phase == TerminalGesture.END || phase == TerminalGesture.CANCEL) {
             pinching = null
@@ -222,7 +239,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     )
     // While its words are looked for, or a command is written, that field has the focus. A line that drops and comes back begins a new
     // epoch: asked for here then, the focus would leave the field, and the next letters would go to the program.
-    val elsewhere = motion.workspace.finding?.session === session || motion.workspace.composing?.session === session
+    val elsewhere = motion.workspace.finding?.session === session || session.field != null
     LaunchedEffect(session, selected, keyboard, enabled, epoch, elsewhere) {
         if (selected && enabled && !elsewhere && session.inputEpoch == epoch) {
             val target = session.view

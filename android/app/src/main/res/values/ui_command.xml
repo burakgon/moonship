@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What takes the keys' place under a Terminal for a while, and what is asked over it: a command that is written before it is sent. -->
+    <string name="command_hint">Command</string>
+    <string name="command_insert">Insert</string>
+    <string name="command_send">Send</string>
+    <plurals name="command_hidden">
+        <item quantity="one">%1$d hidden character</item>
+        <item quantity="other">%1$d hidden characters</item>
+    </plurals>
+    <string name="command_remove">Remove</string>
+</resources>

@@ -257,23 +257,27 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             press("terminal-attach")
             ui.onNodeWithTag("compose").performScrollTo().performClick()
             ui.onNodeWithTag("draft").performTextReplacement(words)
-            ui.onNodeWithTag("compose-insert").performScrollTo().performClick()
+            ui.pressOnceSettled("compose-insert")
             ui.waitUntil(5_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isEmpty() }
         }
         put("x")
         waitFor("words that arrived") { "Mark 1" in owner.screen!!.text && !host.bridge!!.awaitingInput }
-        assertTrue(ui.runOnUiThread { owner.draft.isEmpty() && !owner.returned })
+        assertTrue(ui.runOnUiThread { owner.draft.isEmpty() && !owner.composing })
         marker("hold", owner)
         put("xx")
         waitFor("the program has them, and the phone does not know") { "Mark 3" in owner.screen!!.text && host.bridge!!.awaitingInput }
         assertTrue(ui.runOnUiThread { owner.draft.isEmpty() })
         waitFor("no word of them") { owner.issue == InputIssue.Uncertain }
         assertEquals("xx", ui.runOnUiThread { owner.draft })
+        // Their field has opened with them by itself, and the line over it says what to look at first.
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("compose-send").assertIsNotEnabled()
         capture("words-back")
         marker("release", owner)
         press("terminal-line-action")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
+        waitFor("typing again") { owner.issue == null && owner.view?.inputEnabled == true }
         ui.onNodeWithTag("draft").assertTextContains("xx")
+        ui.onNodeWithTag("compose-send").assertIsEnabled()
         capture("words-back-open")
         // Nothing was sent a second time by itself.
         assertEquals(3, events("prompt-events-${owner.id}").count { it == "mark" })

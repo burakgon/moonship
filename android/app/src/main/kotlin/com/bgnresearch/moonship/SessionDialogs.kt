@@ -39,7 +39,6 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
             }
         }
     }
-    state.composing?.let { target -> Composer(target) { state.composing = null } }
     state.attaching?.let { attach ->
         AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },
             start = if (attach.photo) AttachStart.Photo else AttachStart.File)

@@ -1,12 +1,8 @@
 package com.bgnresearch.moonship
 
 import android.os.SystemClock
-import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -35,60 +31,7 @@ import org.junit.Test
 
 /** The row under a Terminal against a real shell: what each key sends and how often, who has the keys, and that the row never changes its
  * height, for with each change the program over it draws itself anew. Run with the sample work, `sample twob`. */
-internal class TerminalRowTest : Tour() {
-    private fun bounds(tag: String): Rect = node(tag).fetchSemanticsNode().boundsInRoot
-    private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
-    private fun gone(tag: String) = ui.waitUntil(8_000) { !exists(tag) }
-    private fun dp(value: Float) = value * ui.density.density
-    private fun text(owner: Session) = ui.runOnUiThread { owner.screen?.text.orEmpty() }
-    private fun state(tag: String) = node(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
-    private fun words(name: Int) = context.getString(name)
-
-    /** A new shell. */
-    private fun shell(): Session {
-        begin()
-        openTerminal()
-        return ui.runOnUiThread { session }
-    }
-
-    /** A new Terminal in which `cat -v` writes down what reaches it: Esc as ^[, an arrow to the left as ^[[D, Ctrl and A as ^A. */
-    private fun ears(): Session = shell().also {
-        submit("printf '\\033[H\\033[2J\\033[3J'; cat -v")
-        waitFor("a program that only listens") { it.screen?.text?.isBlank() == true }
-        Thread.sleep(400)
-    }
-
-    private fun heard(owner: Session) = text(owner).filterNot(Char::isWhitespace)
-    private fun hears(owner: Session, what: String) = waitFor("$what, not ${heard(owner)}", 8_000) { owner.screen?.text?.filterNot(Char::isWhitespace) == what }
-
-    /** Writes as the phone's keyboard does. */
-    private fun type(owner: Session, words: String) {
-        main { assertTrue(checkNotNull(owner.view?.onCreateInputConnection(EditorInfo())).commitText(words, 1)) }
-        ui.waitForIdle()
-    }
-
-    /** A finger on the glass itself: it comes to whatever window lies uppermost there. */
-    private fun touch(at: Offset) {
-        val now = SystemClock.uptimeMillis()
-        for ((action, time) in listOf(MotionEvent.ACTION_DOWN to now, MotionEvent.ACTION_UP to now + 60)) {
-            val event = MotionEvent.obtain(now, time, action, at.x, at.y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
-            instrumentation.uiAutomation.injectInputEvent(event, true)
-            event.recycle()
-        }
-        Thread.sleep(250)
-        ui.waitForIdle()
-    }
-
-    /** Holds a finger on [tag] for [ms] of the test's own clock, on which the keys' timers run. */
-    private fun press(tag: String, ms: Long, from: (Rect) -> Offset = { Offset(it.width / 2, it.height / 2) }, pull: Offset = Offset.Zero) {
-        val size = bounds(tag)
-        node(tag).performTouchInput { down(from(size)); if (pull != Offset.Zero) moveBy(pull) }
-        ui.mainClock.advanceTimeBy(ms)
-        ui.waitForIdle()
-        node(tag).performTouchInput { up() }
-        ui.waitForIdle()
-    }
-
+internal class TerminalRowTest : ShellTour() {
     @Test fun escIsPressedOnceHoweverLongItIsHeld() {
         val owner = ears()
         press("strip-key-1", 1_600)

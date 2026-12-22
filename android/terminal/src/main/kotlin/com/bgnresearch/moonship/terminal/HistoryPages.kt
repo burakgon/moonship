@@ -432,7 +432,7 @@ internal class HistoryPages(private val view: TerminalView) {
             cancelLink()
             val url = window.result
             if (url != null) view.callbacks.onLink(url)
-            else if (activate && !reading && live?.tracksMouse == false) view.performClick()
+            else if (activate && (view.callbacks.keepsTaps() || !reading && live?.tracksMouse == false)) view.performClick()
         } else if (top !in pending && pending.size < 2) {
             if (++linkRequests > 8) return cancelLink()
             failed.remove(top)

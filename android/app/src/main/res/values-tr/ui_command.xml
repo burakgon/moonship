@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What takes the keys' place under a Terminal for a while, and what is asked over it: a command that is written before it is sent. -->
+    <string name="command_hint">Komut</string>
+    <string name="command_insert">Satıra Koy</string>
+    <string name="command_send">Gönder</string>
+    <plurals name="command_hidden">
+        <item quantity="one">%1$d gizli karakter</item>
+        <item quantity="other">%1$d gizli karakter</item>
+    </plurals>
+    <string name="command_remove">Kaldır</string>
+</resources>

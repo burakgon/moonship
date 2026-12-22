@@ -48,6 +48,10 @@ internal data class DraftScope(val computer: String, val kind: DraftKind, val bi
 internal data class DraftBody(
     val text: String, val replyTo: String? = null, val attempt: AgentAttempt? = null, val start: Boolean = false,
     val after: String? = null,
+    /** A command's: its field was open. */
+    val open: Boolean = true,
+    /** A command's: some of it was on its way to the program and may have arrived. */
+    val sent: Boolean = false,
 ) {
     val fits get() = text.length <= LIMIT && text.toByteArray().let { it.size <= LIMIT && it.decodeToString() == text }
     override fun toString() = "DraftBody(redacted)"
@@ -65,6 +69,7 @@ internal data class SavedDraft(
         val row = JSONObject().put("id", id).put("launch", launch).put("computer", owner.computer)
             .put("kind", owner.kind.name).put("binding", owner.binding).put("date", date)
             .put("text", body.text).put("reply", body.replyTo).put("after", body.after)
+        if (owner.kind == DraftKind.Command) row.put("open", body.open).put("sent", body.sent)
         val attempt = body.attempt?.takeIf { owner.kind != DraftKind.Command && it.message.body == body.text }
         if (attempt != null) {
             val message = attempt.message
@@ -95,7 +100,8 @@ internal data class SavedDraft(
                 ), it.getString("key"))
             }
             val value = DraftBody(text, row.optString("reply").ifEmpty { null }, attempt,
-                previous?.optBoolean("start") == true, row.optString("after").ifEmpty { null })
+                previous?.optBoolean("start") == true, row.optString("after").ifEmpty { null },
+                row.optBoolean("open", true), row.optBoolean("sent"))
             return SavedDraft(row.getString("id"), row.getString("launch"), owner, row.getLong("date"), value)
         }
     }

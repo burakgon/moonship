@@ -1,6 +1,9 @@
 package com.bgnresearch.moonship
 
 import android.os.SystemClock
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,23 +155,34 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     val keyBandAnchors = mutableMapOf<String, String>()
     var inputEpoch by mutableLongStateOf(0L)
         private set
-    val references = FileReferences()
-    private var textDraft by mutableStateOf("")
+    /** A longer command, written in the keys' place before it goes to the program. Its field lives here, with the caret and all that can be
+     * undone in it: neither a fold nor another tab nor what is looked for meanwhile takes anything of it. */
+    val command = TextFieldState()
+    /** What stands in [command]. */
     var draft: String
-        get() = textDraft
+        get() = command.text.toString()
         set(value) {
-            textDraft = value
-            if (value.isEmpty()) {
-                references.items.clear()
-                returned = false
-            }
-            saveDraft()
+            if (!command.text.contentEquals(value)) command.setTextAndPlaceCursorAtEnd(value)
+            drafted()
         }
+    /** The field for it stands in the keys' place. */
+    var composing by mutableStateOf(false)
+        private set
+    /** It was open in this run of the app, or an earlier run's words came back: older ones that are found later open nothing by themselves. */
+    private var composed = false
+    /** The program takes lines that are pasted as one text, and runs none of them as it comes. Read anew while the field is open. */
+    var takesLines by mutableStateOf(false)
+        private set
+    /** How often a press on the work asked an open field to have its keyboard again. */
+    var raised by mutableIntStateOf(0)
+        private set
+    /** The field that is open in the keys' place: what is typed belongs to it, and not to the program. */
+    val field: TextFieldState? get() = command.takeIf { composing }
     private val handed = HandedWords()
     /** What is being handed over right now: each write until that is done is a part of it. */
     private var handing: HandedWords.Handed? = null
-    /** The draft holds words that were sent and did not surely arrive. */
-    var returned by mutableStateOf(false)
+    /** What the Terminal's view writes right now was given to it by the app: it goes to the program, whatever field is open. */
+    var handsOver = false
         private set
     var fileDraft by mutableStateOf<DocumentDraft?>(null)
     val documents = mutableStateListOf<WorkspaceFile>()
@@ -197,6 +211,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     private var claim = false
     private var resize: Job? = null
     private var located = false
+    private var closed = false
     var lastTyped: Long = 0
         private set
 
@@ -292,12 +307,14 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (issue != InputIssue.Uncertain) host.record(LinkEvent.Uncertain)
         issue = InputIssue.Uncertain
         cancelInput()
+        drafted()
     }
 
     fun acknowledge() {
         if (issue != null && ready && host.interactive) {
             issue = null
             host.record(LinkEvent.Resumed)
+            drafted()
         }
     }
 
@@ -556,44 +573,137 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     /** Puts [text] into the program's line as [paste] does, for words that leave the field they were written in: they are kept until the
-     * computer has them, and stand in the draft again where the connection ends before it says so. False means that they were not taken,
-     * and stay where they are. */
-    fun hand(text: String, enter: Boolean = false): Boolean {
+     * computer has them, and stand in the command's field again where the connection ends before it says so. False means that they were
+     * not taken, and stay where they are. [line] is what of them the program gets, where that is not all. */
+    fun hand(text: String, enter: Boolean = false, line: String = text): Boolean {
         if (!acceptsInput || handing != null) return false
         val words = handed.hand(text)
         handing = words
-        val taken = try { paste(text, enter) } finally { handing = null }
+        val taken = try { paste(line, enter) } finally { handing = null }
         // A plain shell tells of no write what became of it.
         if (!taken || words.lost || words.writes == 0) {
             handed.forget(words)
             return taken && !words.lost
         }
         // Their field forgets them now, and the app can end before the computer has them.
-        saveDraft()
+        drafted()
         return true
     }
 
     private fun told(words: HandedWords.Handed, arrived: Boolean) {
         when {
-            arrived -> if (handed.arrived(words)) saveDraft()
+            arrived -> if (handed.arrived(words)) drafted()
             handing === words -> words.lost = true
-            else -> handed.back(textDraft)?.let {
+            // The field opens with them: the person has to see that they are back.
+            else -> handed.back(draft)?.let {
+                opens()
                 draft = it
-                returned = true
             }
         }
     }
 
-    private fun saveDraft() = recovery.schedule(DraftBody(handed.before(textDraft)))
-
     /** Encode with the active terminal's live modes, never with a stored grid. */
     fun paste(text: String, enter: Boolean = false): Boolean {
-        if ((!acceptsInput && !waitingForGrid) || text.isEmpty()) return false
+        if ((!acceptsInput && !waitingForGrid) || text.isEmpty() && !enter) return false
         val visible = view
-        if (visible != null) return visible.paste(text, enter)
+        if (visible != null) {
+            handsOver = true
+            return try { visible.paste(text, enter) } finally { handsOver = false }
+        }
         val surface = screen ?: return false
-        val data = surface.paste(text)
+        val data = if (text.isEmpty()) byteArrayOf() else surface.paste(text)
         return write(if (enter) data + surface.key(TerminalKey.ENTER) else data)
+    }
+
+    /** Keeps what is written for the next run of the app: with what is still on its way, whether the field was open, and whether the person
+     * has yet to look if some of it arrived. */
+    fun drafted() {
+        if (!closed) recovery.schedule(DraftBody(handed.before(draft), open = composing, sent = handed.waits || issue == InputIssue.Uncertain))
+    }
+
+    /** What an earlier run of the app left for this Terminal stands in the field again, and that opens with it if it was open. Words that
+     * were on their way when the app ended may have arrived, and that is said too. False where something is written here already. */
+    fun recover(body: DraftBody): Boolean {
+        if (command.text.isNotEmpty()) return false
+        val first = !composed
+        composed = true
+        if (first && (body.open || body.sent)) opens()
+        if (first && body.sent) {
+            issue = InputIssue.Uncertain
+            cancelInput()
+        }
+        draft = body.text
+        return true
+    }
+
+    private fun opens() {
+        composed = true
+        readPasteMode()
+        composing = true
+    }
+
+    /** Opens the field for a longer command, with the keyboard and with what was written in it before. */
+    fun openCommand() {
+        acknowledge()
+        keyboard = true
+        opens()
+        drafted()
+    }
+
+    /** Puts [words] into that field after what stands there, never over it, and opens it. The keyboard stays as it is. */
+    fun compose(words: String) {
+        val all = if (composing && !words.hasSeveralLines()) draft.goingOn(words) else draft.followedBy(words.withoutLastBreak())
+        opens()
+        draft = all
+    }
+
+    /** Words from elsewhere in the app, a file's path or a line: they go into the program's line. Where that takes none now, or the field is
+     * open, they wait in the field. */
+    fun put(words: String) {
+        if (composing || !hand(words) && !(waitingForGrid && paste(words))) compose(words)
+    }
+
+    /** The field goes. What stands in it is there again the next time. */
+    fun closeCommand() {
+        if (!composing) return
+        reclaim()
+        composing = false
+        drafted()
+    }
+
+    /** The program can change it at any time, and the screen tells nobody of it. */
+    fun readPasteMode() {
+        val now = screen?.takeUnless { it.isClosed }?.bracketedPaste == true
+        if (takesLines != now) takesLines = now
+    }
+
+    /** What is written can stand in the program's line without Return: several lines only where the program takes them as one text. */
+    val canInsert get() = acceptsInput && command.text.isNotEmpty() && (takesLines || !command.text.hasSeveralLines())
+
+    /** Gives what is written to the program, with Return after it ([enter]) or as it stands. The field goes once the program has it, and
+     * stays with all of it where it was not taken. */
+    fun giveCommand(enter: Boolean) {
+        readPasteMode()
+        if (!acceptsInput || command.text.isEmpty() || !enter && !canInsert) return
+        val words = draft
+        if (hand(words, enter, if (enter || !takesLines) words.withoutLastBreak() else words)) {
+            command.clearText()
+            closeCommand()
+        } else reportMissed()
+    }
+
+    /** The open field has its keyboard again. */
+    fun raiseField() {
+        if (composing) keyboard = true
+        raised++
+    }
+
+    /** Before a field goes the Terminal takes the focus from it, so that the keyboard stays as it is and does not go down and come up. */
+    private fun reclaim() {
+        val target = view ?: return
+        if (keyboard) target.requestKeyboard()
+        target.requestFocus()
+        if (!keyboard) target.hideKeyboard()
     }
 
     fun detach() {
@@ -629,7 +739,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         currentView = null
         recovery.flush()
         agent.recovery?.flush()
-        textDraft = ""
+        closed = true
+        composing = false
+        command.clearText()
         fileDraft = null
         document = null
         documents.clear()

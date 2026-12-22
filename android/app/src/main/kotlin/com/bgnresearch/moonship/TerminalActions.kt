@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -16,58 +15,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-@Composable
-internal fun Composer(target: Target, cancel: () -> Unit) {
-    val session = target.session
-    val host = target.host
-    val ready = target.selected && session.acceptsInput && session.draft.isNotEmpty()
-    var review by remember(target) { mutableStateOf<PasteTarget?>(null) }
-    var attach by remember(target) { mutableStateOf(false) }
-    val title = t(R.string.compose_target, session.facts.label, host.profile.name)
-    fun insert(paste: PasteTarget) {
-        review = null
-        if (paste.current && session.draft == paste.text && session.hand(paste.text, paste.enter)) {
-            session.draft = ""
-            cancel()
-        } else host.notice = R.string.target_changed
-    }
-    DisposableEffect(session) { onDispose { session.recovery.flush() } }
-    Sheet(t(R.string.compose), cancel) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            CopyText(title, Modifier.weight(1f))
-            Tool(G.Paperclip, t(R.string.agent_attach), Modifier.testTag("compose-add"), enabled = target.selected) { attach = true }
-            DraftReview(session.recovery, session.draft.isEmpty() && target.selected) {
-                if (target.selected && session.draft.isEmpty()) {
-                    session.draft = it.text
-                    true
-                } else false
-            }
-        }
-        Field(
-            session.draft, t(R.string.compose_message), Modifier.testTag("draft"), single = false,
-            minLines = 5, maxLines = 12, focus = true,
-        ) { if (it.length <= 1_048_576) session.draft = it }
-        References(session.references, session.draft, target.selected) { session.draft = it }
-        if (attach) AttachmentPicker(remember(target) { DraftDestination.command(target) }, { attach = false })
-        if (!target.selected) ErrorNote(t(R.string.target_changed))
-        val multiline = remember(session.draft) { session.draft.hasLineBreak() }
-        Action(t(if (multiline) R.string.paste_text else R.string.compose_insert), Modifier.testTag("compose-insert"),
-            icon = G.ClipboardPaste, enabled = ready) {
-            val paste = PasteTarget(target, session.draft)
-            if (paste.needsReview) review = paste else insert(paste)
-        }
-        Action(t(R.string.compose_send), icon = G.Send, enabled = ready, secondary = true) {
-            review = PasteTarget(target, session.draft, enter = true)
-        }
-        review?.let { paste ->
-            val dismiss = { review = null }
-            if (paste.multiline) PasteConfirmation(paste, dismiss) { if (review === paste) insert(paste) }
-            else Confirm(t(R.string.compose_confirm, session.facts.label), t(R.string.compose_enter_hint),
-                t(R.string.compose_send), dismiss) { if (review === paste) insert(paste) }
-        }
-    }
-}
 
 @Composable
 internal fun PasteConfirmation(paste: PasteTarget, cancel: () -> Unit, approve: () -> Unit) {

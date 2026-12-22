@@ -156,6 +156,8 @@ internal class TerminalAccessibility(private val view: TerminalView) {
         !view.hasComposingText && view.selection == null && view.screen?.synchronizedDrawing == false &&
         (!view.isAttachedToWindow || view.hasFocus())
 
+    private val offersKeyboard get() = view.acceptsKeyboard && !view.readingHistory && !view.callbacks.keepsTaps()
+
     private val program: Boolean get() {
         val page = view.screen ?: return false
         return canSend && view.programScrollEnabled && (page.tracksMouse || page.alternate)
@@ -295,7 +297,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             if (view.canSelect) info.addAction(AccessibilityAction.ACTION_COPY)
             info.addAction(AccessibilityAction(R.id.terminal_clear_selection, context.getString(R.string.terminal_clear_selection)))
         }
-        if (view.acceptsKeyboard && !view.readingHistory) {
+        if (offersKeyboard) {
             info.addAction(AccessibilityAction(R.id.terminal_show_keyboard, context.getString(R.string.terminal_show_keyboard)))
         }
         if (canSend) {
@@ -366,7 +368,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
             R.id.terminal_next_prompt -> return view.jumpPrompt(true)
             R.id.terminal_previous_prompt -> return view.jumpPrompt(false)
             R.id.terminal_show_keyboard ->
-                if (view.acceptsKeyboard && !view.readingHistory) view.requestKeyboard() else return false
+                if (offersKeyboard) view.requestKeyboard() else return false
             else -> return null
         }
         return true

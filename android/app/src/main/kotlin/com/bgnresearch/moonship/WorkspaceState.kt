@@ -5,15 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-internal fun String.hasLineBreak() = '\n' in this || '\r' in this
-
 /** Keep the exact reviewed text pinned to this input session, even after a round trip to another tab. */
 internal class PasteTarget(val target: Target, val text: String, val enter: Boolean = false) {
     val session get() = target.session
     private val epoch = session.inputEpoch
     val current get() = target.selected && session.inputEpoch == epoch && session.acceptsInput &&
         session.screen?.isClosed == false && session.view?.screen === session.screen && session.view?.awaitingScreen == false
-    val multiline = text.hasLineBreak()
+    val multiline = '\n' in text || '\r' in text
     val needsReview get() = enter || multiline && session.screen?.bracketedPaste != true
 }
 
@@ -26,21 +24,24 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var asChat by mutableStateOf<ChatIntent?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
     var link by mutableStateOf<WebInvitation?>(null)
-    var composing by mutableStateOf<Target?>(null)
     var finding by mutableStateOf<Target?>(null)
     var attaching by mutableStateOf<Attaching?>(null)
 
-    val keyBarAvailable get() = fleet.inFront(host) &&
-        rename == null && closing == null && attaching == null &&
-        paste == null && link == null && composing == null && finding == null
+    /** Nothing of the app's own stands over the work: a hand on it means the work. */
+    val undisturbed get() = fleet.inFront(host) && rename == null && closing == null && attaching == null && paste == null && link == null
 
-    fun tabShortcut(event: KeyEvent): Boolean {
-        if (!keyBarAvailable || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+    /** The keys speak to the program: no field is open in their place. */
+    val keyBarAvailable get() = undisturbed && finding == null && host.selectedSession?.field == null
+
+    /** Another tab, by the keyboard. From [inField], where a command is written, only with a key that writes nothing there. */
+    fun tabShortcut(event: KeyEvent, inField: Boolean = false): Boolean {
+        if (!undisturbed || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val code = event.keyCode
         if (event.isCtrlPressed && code == KeyEvent.KEYCODE_TAB) {
             relative(if (event.isShiftPressed) -1 else 1)
             return true
         }
+        if (inField) return false
         if ((event.isAltPressed || event.isMetaPressed) && !event.isCtrlPressed && code in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) {
             return selectTab(code - KeyEvent.KEYCODE_1)
         }

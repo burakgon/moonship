@@ -127,6 +127,9 @@ interface TerminalCallbacks {
     fun onActivate() {}
     /** Whether the program takes the taps on its screen itself: none of them comes to [onActivate] then, which opens the keyboard. */
     fun onTakesTaps(takes: Boolean) {}
+    /** Whether a tap is the app's alone, as while something is written under the screen: none goes to the program then, and each comes to
+     * [onActivate], also from the history. Nor is a keyboard offered for the program meanwhile. */
+    fun keepsTaps(): Boolean = false
     fun onLink(url: String) {}
     fun onCopy(text: String) {}
     /** The program would receive Return for line breaks. Nothing has been written. */

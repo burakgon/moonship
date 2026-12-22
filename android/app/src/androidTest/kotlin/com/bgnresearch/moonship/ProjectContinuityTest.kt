@@ -191,7 +191,7 @@ internal class ProjectContinuityTest : ProjectClient() {
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
         }
         fun dismiss() {
-            ui.onNodeWithContentDescription(context.getString(R.string.close)).performScrollTo().performClick()
+            ui.onNodeWithTag("compose-close").performClick()
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isEmpty() }
         }
         compose()
@@ -211,7 +211,8 @@ internal class ProjectContinuityTest : ProjectClient() {
             assertTrue(automation.setRotation(UiAutomation.ROTATION_FREEZE_90))
             waitFor("physical display rotation") { context.resources.configuration.orientation != initial }
             waitFor("same draft after rotation") { original.acceptsInput && session === original && session.draft == draft }
-            if (ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isEmpty()) compose()
+            // The field is the Terminal's and not the window's: it is still open.
+            ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithTag("draft").assertTextContains(draft)
             capture("after-rotation")
             dismiss()
@@ -233,9 +234,11 @@ internal class ProjectContinuityTest : ProjectClient() {
             assertFalse("draft " in original.screen!!.text || "unexpected" in original.screen!!.text)
         }
         capture("returned-command")
-        ui.onNodeWithTag("compose-insert").performScrollTo().performClick()
-        if (ui.runOnUiThread { original.screen?.bracketedPaste != true }) press("confirm-action")
-        waitFor("insert consumed only this draft") {
+        // Where the shell takes several lines as one text they stand in its line, and nothing runs. Elsewhere only Send is there for them.
+        val whole = ui.runOnUiThread { original.screen?.bracketedPaste == true }
+        ui.onNodeWithTag("compose-insert").run { if (whole) assertIsEnabled() else assertIsNotEnabled() }
+        ui.pressOnceSettled(if (whole) "compose-insert" else "compose-send")
+        waitFor("only this draft has gone") {
             session === original && session.draft.isEmpty() && host.sessions.getValue(second).draft == "Other tab"
         }
     }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.kit.Answer
@@ -41,32 +42,35 @@ internal enum class InTheWay {
     /** The screen stands still until it is asked for again. */
     Stale,
     /** The screen is on its way. */
-    Coming;
+    Coming,
+    /** The command that is being written holds characters that do not show. */
+    Hidden;
 
     companion object {
-        /** Of all that is so now, what the line says; nothing where typing works. Only what was typed is told of at once ([unsent]): the
-         * rest once it has lasted for a moment ([late]), as most of it passes before anyone could read of it. */
-        fun of(online: Boolean, unsent: Boolean, over: Boolean, stale: Boolean, coming: Boolean, late: Boolean): InTheWay? = when {
+        /** Of all that is so now, what the line says; nothing where typing works. Only what was typed is told of at once ([unsent], [hidden]):
+         * the rest once it has lasted for a moment ([late]), as most of it passes before anyone could read of it. */
+        fun of(online: Boolean, unsent: Boolean, over: Boolean, stale: Boolean, coming: Boolean, late: Boolean, hidden: Boolean = false): InTheWay? = when {
             !online -> Away.takeIf { unsent || late }
             over -> Over.takeIf { late }
             unsent -> Unsent
-            !late -> null
-            stale -> Stale
-            coming -> Coming
+            late && stale -> Stale
+            late && coming -> Coming
+            hidden -> Hidden
             else -> null
         }
     }
 }
 
-/** What is in the way of typing, over the keys, with the one way on. Without the [connection] where the page says that elsewhere. */
+/** What is in the way of typing, over the keys, with the one way on. Without the [connection] where the page says that elsewhere. [hidden]
+ * is how many characters of the command being written do not show. */
 @Composable
-internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean, connection: Boolean = true) {
+internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean, connection: Boolean = true, hidden: Int = 0) {
     if (session.closing) return
     val host = state.host
     val issue = session.issue
     val code = session.facts.exitCode
     val way = InTheWay.of(host.online, issue != null, session.over, session.error != null,
-        session.recovering || session.screen != null && !session.ready, late)
+        session.recovering || session.screen != null && !session.ready, late, hidden > 0)
     if (way == null || way == InTheWay.Away && !connection) return
     val beside = Modifier.padding(horizontal = Measure.margin).foot()
     val uncertain = issue == InputIssue.Uncertain
@@ -80,22 +84,18 @@ internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean,
             val stale = session.error != null
             NetLine(Net.Failed, words.orEmpty(), beside, LINE,
                 if (session.ready && host.interactive) t(R.string.line_keep_typing) else if (stale) t(R.string.refresh) else null, spoken) {
-                if (session.ready) state.keepTyping(session) else session.refreshScreen()
+                if (session.ready) session.acknowledge() else session.refreshScreen()
             }
         }
         InTheWay.Stale -> NetLine(Net.Failed, t(R.string.line_stale), beside, LINE, t(R.string.refresh)) { session.refreshScreen() }
         InTheWay.Coming -> NetLine(Net.Dialing, t(R.string.line_updating), beside, LINE)
+        InTheWay.Hidden -> NetLine(Net.Failed, pluralStringResource(R.plurals.command_hidden, hidden, hidden), beside, LINE, t(R.string.command_remove)) {
+            session.command.dropHidden()
+        }
     }
 }
 
 private const val LINE = "terminal-line"
-
-/** The person has seen what became of their words and goes on where they were: words that came back wait in the field they were written
- * in, and it opens with them. */
-private fun WorkspaceState.keepTyping(session: Session) {
-    session.acknowledge()
-    if (session.issue == null && session.returned && session.draft.isNotEmpty()) composing = Target(session)
-}
 
 /** What stands between the person and [host], over the foot of its work, with the way on: it is being reached, it cannot be, it asks for
  * something first. [instead] are words that press more now, as those of an input that did not get through; the way on stays the same. */

@@ -180,7 +180,8 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             mode = Mode.SELECT
             view.parent?.requestDisallowInterceptTouchEvent(true)
         } else if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && view.screen?.tracksMouse == true &&
-            view.acceptsPointer && !view.readingHistory && contact != null && e.modifiers() and TerminalKey.SHIFT == 0
+            view.acceptsPointer && !view.readingHistory && contact != null && e.modifiers() and TerminalKey.SHIFT == 0 &&
+            !view.callbacks.keepsTaps()
         ) {
             mode = Mode.MOUSE
             if (!mouse(e, TerminalMouse.PRESS) && mode == Mode.MOUSE) mode = Mode.IGNORE

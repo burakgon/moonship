@@ -42,10 +42,6 @@
     <string name="paste_length" tools:ignore="PluralsCandidate">Scroll to review the full text (%1$,d bytes).</string>
     <string name="paste_end">End of text</string>
     <string name="compose_insert">Insert without Return</string>
-    <string name="compose_send">Send with Return</string>
-    <string name="compose_target">To %1$s on %2$s</string>
-    <string name="compose_confirm">Send to %1$s?</string>
-    <string name="compose_enter_hint">This inserts the text and presses Return. A shell may run the command immediately.</string>
     <string name="compose_discard">Discard draft</string>
     <string name="split_drag">Resize split</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>

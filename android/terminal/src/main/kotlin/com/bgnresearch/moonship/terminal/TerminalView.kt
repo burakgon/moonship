@@ -753,9 +753,9 @@ class TerminalView @JvmOverloads constructor(
         }
     }
 
-    /** Caller has reviewed this input. Keyboard and clipboard use userPaste instead. */
+    /** Caller has reviewed this input. Keyboard and clipboard use userPaste instead. With no text it is [enter] alone. */
     fun paste(text: String, enter: Boolean = false): Boolean {
-        if (text.isEmpty() || !input.finishBeforeCommand()) return false
+        if (text.isEmpty() && !enter || !input.finishBeforeCommand()) return false
         return submit(TerminalCommand.Paste(text, enter), consume = false)
     }
 
@@ -892,16 +892,17 @@ class TerminalView @JvmOverloads constructor(
         if (previewOnly || awaitingScreen) { performClick(); return }
         if (selection != null) { clearSelection(); return }
         if (pages.visible?.synchronizedDrawing == true) return
+        val kept = callbacks.keepsTaps()
         if (hit != null) {
             if (pages.tapLink(hit, visualRow)) return
             val live = screen
-            if (live != null && acceptsInput && !readingHistory && live.tracksMouse) {
+            if (!kept && live != null && acceptsInput && !readingHistory && live.tracksMouse) {
                 write(live.mouse(TerminalMouse.PRESS, hit.col, hit.row, hit.x, hit.y) +
                     live.mouse(TerminalMouse.RELEASE, hit.col, hit.row, hit.x, hit.y))
                 return
             }
         }
-        if (!readingHistory) performClick()
+        if (kept || !readingHistory) performClick()
     }
 
     internal fun wakeScroll() = touch.wake()

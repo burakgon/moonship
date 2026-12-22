@@ -50,7 +50,7 @@ internal sealed interface TerminalCommand {
 
     data class Paste(override val text: String, val enter: Boolean) : TerminalCommand {
         override fun encode(screen: TerminalScreen): ByteArray {
-            val data = screen.paste(text)
+            val data = if (text.isEmpty()) byteArrayOf() else screen.paste(text)
             return if (enter) data + Keys(TerminalKey.ENTER, 0).encode(screen) else data
         }
     }

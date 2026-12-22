@@ -42,10 +42,6 @@
     <string name="paste_length">Metnin tamamını incelemek için kaydırın (%1$,d bayt).</string>
     <string name="paste_end">Metnin sonu</string>
     <string name="compose_insert">Enter tuşuna basmadan ekle</string>
-    <string name="compose_send">Enter ile gönder</string>
-    <string name="compose_target">%2$s bilgisayarında %1$s hedefine</string>
-    <string name="compose_confirm">%1$s hedefine gönderilsin mi?</string>
-    <string name="compose_enter_hint">Metin eklenir ve Enter’a basılır. Kabuk komutu hemen çalıştırabilir.</string>
     <string name="compose_discard">Taslağı sil</string>
     <string name="split_drag">Bölme boyutunu değiştir</string>
     <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki terminaller artık bulunmayabilir.</string>

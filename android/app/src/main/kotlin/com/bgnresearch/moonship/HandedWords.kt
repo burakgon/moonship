@@ -13,6 +13,9 @@ internal class HandedWords {
 
     private val waiting = mutableListOf<Handed>()
 
+    /** Something is on its way. */
+    val waits get() = waiting.isNotEmpty()
+
     fun hand(text: String) = Handed(text).also { waiting += it }
 
     /** The computer has one more write of [words]; true once it has them all. */
@@ -22,8 +25,7 @@ internal class HandedWords {
     fun forget(words: Handed): Boolean = waiting.removeAll { it === words }
 
     /** [draft] with all that is on its way before it, each on a line of its own: how it is saved, for the app can end meanwhile. */
-    fun before(draft: String): String = (waiting.map { it.text } + draft).filter(String::isNotEmpty)
-        .reduceOrNull { all, next -> if (all.endsWith('\n')) all + next else all + "\n" + next }.orEmpty()
+    fun before(draft: String): String = (waiting.map { it.text } + draft).reduce(String::followedBy)
 
     /** All of it back in front of [draft]; null where nothing was on its way. What goes on one connection is lost together. */
     fun back(draft: String): String? = if (waiting.isEmpty()) null else before(draft).also { waiting.clear() }

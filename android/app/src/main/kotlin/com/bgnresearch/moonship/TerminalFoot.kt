@@ -9,11 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -27,13 +31,14 @@ import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.OneRow
-import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.RoundControl
-import com.bgnresearch.moonship.kit.RoundTarget
 import com.bgnresearch.moonship.kit.foot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 
-/** What stands under a Terminal: one row, with the keys or what takes their place for a while (the words that are looked for, the way
- * through the history), and over it one line where something is in the way of typing.
+/** What stands under a Terminal: one row, with the keys or what takes their place for a while (the words that are looked for, a longer
+ * command, the way through the history), and over it one line where something is in the way of typing.
  *
  * Its height is the Terminal's: the program is told of every change and draws itself anew, an agent its whole screen. So the row has
  * one height whatever it holds, and what is higher, or comes in passing, lies over the last lines of the Terminal. */
@@ -47,28 +52,51 @@ internal fun SessionFoot(state: WorkspaceState, session: Session) {
         Box(Modifier.foot()) { SessionLine(state, session, resting, connection = false) }
         return
     }
+    val empty by remember(session) { derivedStateOf { session.command.text.isEmpty() } }
+    DraftReview(session.recovery, empty, session::recover)
     val up = keyboardUp()
-    // In Full Screen the keys are there with the keyboard, and only then. What is looked for and the way through the history lie over the
-    // work without it.
+    // In Full Screen the keys are there with the keyboard, and only then. What is looked for, a command that is written and the way through
+    // the history lie over the work without it.
     val over = host.fullScreen && !up
-    FootSlot(host.fullScreen, over, line = { SessionLine(state, session, resting) }, beside = {
-        val hidden = over && session.takesTaps && session.history == null && state.finding == null
-        if (hidden) RoundControl(G.Keyboard, t(R.string.keys_keyboard_show), tag = "terminal-keyboard") {
-            session.keyboard = true
-            session.view?.requestKeyboard()
+    val hidden = hiddenIn(session)
+    FootSlot(host.fullScreen, over, line = { BesideHinge { SessionLine(state, session, resting, hidden = hidden) } }, beside = {
+        when {
+            // The way through the history has no place while its row is taken, and one leads back to the live screen all the same.
+            session.field != null -> if (session.history != null) RoundControl(G.ArrowDown, t(R.string.terminal_live), tag = "field-live") {
+                session.view?.scrollToBottom()
+            }
+            over && session.takesTaps && session.history == null && state.finding == null ->
+                RoundControl(G.Keyboard, t(R.string.keys_keyboard_show), tag = "terminal-keyboard") {
+                    session.keyboard = true
+                    session.view?.requestKeyboard()
+                }
         }
     }) {
         when {
             state.finding?.session === session -> Box(Modifier.foot()) { FindBar(state, session) }
+            session.composing -> key(session) { BesideHinge { CommandRow(state, session) } }
             session.history != null -> OneRow { HistoryRow(state, session, up, over) }
             !over -> OneRow { KeyRow(state, session, up, resting) }
         }
     }
 }
 
+/** How many characters of the command being written do not show. They are counted beside the typing and not in it: a paste can be long. */
+@Composable
+private fun hiddenIn(session: Session): Int {
+    var count by remember(session) { mutableIntStateOf(0) }
+    LaunchedEffect(session) {
+        snapshotFlow { if (session.composing) session.command.text else "" }.collectLatest { words ->
+            count = if (words.isEmpty()) 0 else withContext(Dispatchers.Default) { HiddenCharacters.count(words) }
+        }
+    }
+    return if (session.composing) count else 0
+}
+
 /** The room under a Terminal: [Measure.foot] of it, whatever stands there, and in Full Screen ([full]) as much as has come up of the
  * keyboard so far. A row that is higher goes up over the Terminal, and so does one that lies [over] the work, which has no room of its
- * own at all. The [line] stands on top of the row, and [beside] what stands over the way out of Full Screen. */
+ * own at all. The [line] stands on top of the row. A control stands [beside] the work at the row's end: over the uppermost of these, and in
+ * Full Screen over the way out, which has that place. */
 @Composable
 private fun FootSlot(full: Boolean, over: Boolean, line: @Composable () -> Unit, beside: @Composable () -> Unit, row: @Composable () -> Unit) {
     val usual = Measure.foot
@@ -81,16 +109,16 @@ private fun FootSlot(full: Boolean, over: Boolean, line: @Composable () -> Unit,
         val under = rows.firstOrNull()?.measure(Constraints(minWidth = wide, maxWidth = wide))
         // It comes up with the keyboard's edge, and is not there at once with the keyboard still on its way.
         val top = if (under != null && (over || under.height > high)) own - under.height else 0
-        val said = lines.firstOrNull()?.measure(Constraints(maxWidth = wide))
+        val said = lines.firstOrNull()?.measure(Constraints(maxWidth = wide))?.takeIf { it.height > 0 }
         val second = more.firstOrNull()?.measure(Constraints())
         layout(wide, own) {
             under?.place(0, top)
             // Without a row it keeps as far from the edge as what is seen of a row does.
             val end = if (under == null) own - gap else top
             said?.placeRelative(0, end - said.height)
-            // The way out of Full Screen stands a gap over the uppermost of these.
-            val out = (if (said == null) own else end - said.height) - gap - Measure.target.roundToPx()
-            second?.placeRelative(wide - Measure.margin.roundToPx() + RIM.roundToPx() - second.width, out - second.height)
+            val first = if (said != null) end - said.height else if (under != null) top else own
+            val free = first - gap - if (full) Measure.target.roundToPx() else 0
+            second?.placeRelative(wide - Measure.margin.roundToPx() + RIM.roundToPx() - second.width, free - second.height)
         }
     }
 }
@@ -161,7 +189,7 @@ private fun AddControl(state: WorkspaceState, session: Session, resting: Boolean
                 item(t(R.string.keys_file), G.File, "attach-file", enabled = here.valid) { if (here.valid) state.attaching = Attaching(here, false) }
                 item(t(R.string.keys_photo), G.Image, "attach-photo", enabled = here.valid) { if (here.valid) state.attaching = Attaching(here, true) }
             }
-            group { item(t(R.string.keys_compose), G.SquarePen, "compose", note = waits, enabled = here.valid) { if (here.valid) state.composing = here } }
+            group { item(t(R.string.keys_compose), G.SquarePen, "compose", note = waits, enabled = here.valid) { if (here.valid) session.openCommand() } }
         }
     }
 }
@@ -204,3 +232,18 @@ internal fun AtHinge(content: @Composable (Pair<Dp, Dp>?) -> Unit) {
 
 /** The least a half of the row measures beside a hinge. */
 private val HALF = 180.dp
+
+/** Keeps what cannot be parted, a field or a line, on the longer side of a hinge that stands upright. It is the same piece with a hinge and
+ * without: a field that is written in as the phone is folded keeps its keyboard. */
+@Composable
+internal fun BesideHinge(content: @Composable () -> Unit) = AtHinge { halves ->
+    Layout(content, Modifier.fillMaxWidth()) { pieces, constraints ->
+        val wide = constraints.maxWidth
+        val before = halves?.first?.roundToPx() ?: wide
+        val after = if (halves == null) wide else (halves.first + halves.second).roundToPx()
+        val first = before >= wide - after
+        val room = if (first) before else wide - after
+        val placed = pieces.map { it.measure(Constraints(maxWidth = room)) }
+        layout(wide, placed.maxOfOrNull { it.height } ?: 0) { for (piece in placed) piece.placeRelative(if (first) 0 else after, 0) }
+    }
+}
