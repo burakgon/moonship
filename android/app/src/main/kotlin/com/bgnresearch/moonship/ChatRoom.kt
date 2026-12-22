@@ -262,6 +262,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
             asks.anew()
             offered.forget()
             named.forget()
+            tells.forget()
         }
         hello = line.hello
         ready = line.ready
@@ -360,7 +361,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     }
 
     // The queue as cards (0.29): each waiting message changed, sent now, taken out or moved; the queue paused and resumed.
-    /** Why a request of the queue, a takeback or a panel was refused, in the chat's words. */
+    /** Why a request of the queue, a takeback or a compaction was refused, in the chat's words. */
     var problem by writing::problem
 
     private fun request(work: suspend () -> Unit): Job {
@@ -405,35 +406,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         if (!connected) goingBack?.cancel()
     }
 
-    // The agent's panels (0.29): asked where `can` has the word; an answer may take its time.
-    val panels = mutableStateMapOf<String, JSONObject>()
-    var reading by mutableStateOf<String?>(null)
-        private set
-
-    fun look(at: String) {
-        reading = at
-        request {
-            try { panels[at] = line.look(at) } finally { if (reading == at) reading = null }
-        }
-    }
-
-    fun mcp(server: String, act: String) = request {
-        line.mcp(server, act)
-        panels["mcp"] = line.look("mcp")
-    }
+    /** What the agent tells of itself and of the conversation once it is asked. */
+    val tells = ChatTells(line, host.scope)
+    /** Where its About stands. */
+    val about = AboutPlace()
 
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
     fun goOn(at: String) = request { line.goOn(at) }
 
-    fun compact(words: String = "") = request { line.compact(words) }
+    fun compact() = request { line.compact() }
 
     fun clear() = request { line.control("clear") }
 
-    /** The picker of Continue with Another Agent is open, from the tab's menu or because its plan ran out. */
+    /** The picker of Continue with Another Agent is open, because its plan ran out. */
     var continuing by mutableStateOf(false)
-
-    /** The agent's panel open over the chat: status, context, mcp or todos. */
-    var panel by mutableStateOf<String?>(null)
 
     companion object {
         /** The action of a card or a note that leads to the agent's own program. */

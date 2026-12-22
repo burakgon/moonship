@@ -152,10 +152,11 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
                 val all = writing.draft
                 return room.host.goOnFrom(room, null, GoOn.Side, first = words.ifEmpty { null }) { writing.leaves(all) }
             }
-            Slash.Run.Status -> room.panel = "status"
-            Slash.Run.Context -> room.panel = "context"
-            Slash.Run.Mcp -> room.panel = "mcp"
-            Slash.Run.Todos -> room.panel = "todos"
+            Slash.Run.Status -> opens(FootPage.About)
+            Slash.Run.Usage -> opens(FootPage.Agent)
+            Slash.Run.Context -> opens(FootPage.Context)
+            Slash.Run.Mcp -> opens(FootPage.Servers)
+            Slash.Run.Todos -> opens(FootPage.Steps)
             Slash.Run.Changes -> state.openChanges()
         }
         writing.leaves(typed)

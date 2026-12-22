@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,13 +63,19 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
     val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID())
-    private val session = Session(host, TERMINAL)
-    private val state = WorkspaceState(ViewModelProvider(activity)[Fleet::class.java], host)
+    val session = Session(host, TERMINAL)
+    val fleet = ViewModelProvider(activity)[Fleet::class.java]
+    private val state = WorkspaceState(fleet, host)
     /** What was asked of it, in its order, but for what stands in the field. */
     val heard = mutableListOf<JSONObject>()
     fun heard(what: String) = heard.filter { it.getString("do") == what }
     /** What it refuses and with which words, by what is asked. */
     val refuses = HashMap<String, String>()
+    /** What it has no answer to until [answers] is called, as an agent that is busy. */
+    val waits = HashSet<String>()
+    private val asked = mutableListOf<JSONObject>()
+    /** What its agent tells of itself and of the conversation, by what is looked at. */
+    val looks = HashMap<String, JSONObject>()
     private val can = can.toList()
     private val items = LinkedHashMap<String, JSONObject>()
     private val main = Handler(Looper.getMainLooper())
@@ -124,6 +131,19 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
     private fun take(request: JSONObject) {
         val what = request.getString("do")
         if (what != "draft") heard += request
+        if (what in waits) asked += request else answer(request)
+    }
+
+    /** Answers now what it was asked while it [waits]. */
+    fun answers() {
+        waits.clear()
+        val all = asked.toList()
+        asked.clear()
+        all.forEach(::answer)
+    }
+
+    private fun answer(request: JSONObject) {
+        val what = request.getString("do")
         val answer = JSONObject().put("re", request.getString("key"))
         val why = refuses[what]
         if (why != null) return say(answer.put("error", why))
@@ -134,6 +154,13 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
                 tells(JSONObject(items.getValue(request.getString("ask")).toString()).put("state", "answered").put("answer", given))
             }
             "commands" -> answer.put("commands", JSONArray())
+            "look" -> looks[request.getString("at")]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
+            "mcp" -> {
+                val servers = looks.getValue("mcp").getJSONArray("servers")
+                val on = if (request.getString("act") == "off") "off" else "on"
+                for (at in 0 until servers.length()) servers.getJSONObject(at).let { if (it.getString("name") == request.getString("server")) it.put("state", on) }
+                answer.put("servers", servers)
+            }
             "item" -> answer.put("item", wholes[request.getString("id")] ?: items[request.getString("id")] ?: return say(answer.put("error", "There is no such item.")))
         }
         say(answer.put("ok", true))
@@ -234,8 +261,10 @@ internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, language: String?
     }
     val own = LocalContext.current
     val context = remember(own, language) { if (language == null) own else own.createConfigurationContext(settings) }
+    // What asks the device for a permission finds its screen through the context, which one of another language does not lead to.
+    val asks = checkNotNull(LocalActivityResultRegistryOwner.current)
     CompositionLocalProvider(LocalContext provides context, LocalResources provides context.resources, LocalDensity provides Density(pixel, text),
-        LocalWindowInfo provides window, LocalConfiguration provides settings) {
+        LocalWindowInfo provides window, LocalActivityResultRegistryOwner provides asks, LocalConfiguration provides settings) {
         Box(Modifier.size(width, height).testTag("window")) { content() }
     }
 }

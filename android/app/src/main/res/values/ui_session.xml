@@ -10,7 +10,6 @@
     <string name="session_about">About</string>
     <string name="session_show_side">Show Side Panel</string>
     <string name="session_hide_side">Hide Side Panel</string>
-    <string name="session_shows">Chats Show</string>
     <string name="session_unsaved">Not saved</string>
     <string name="session_rename">Rename…</string>
     <string name="session_rename_title">Rename Tab</string>

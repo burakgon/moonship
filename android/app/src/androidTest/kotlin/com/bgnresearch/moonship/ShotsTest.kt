@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.up
@@ -563,7 +564,7 @@ internal class ShotsTest : ProjectClient() {
         capture("links-file-$theme")
     }
 
-    /** What a turn came to and a command are copied by the button beside them, which says so; the ring by Send says how full it is. */
+    /** What a turn came to and a command are copied by the button beside them, which says so; how full the conversation is stands on its About. */
     @Test fun chatCopies() {
         home()
         val room = chat("Copy from a chat")
@@ -589,9 +590,10 @@ internal class ShotsTest : ProjectClient() {
         says("copy-s1", R.string.copied)
         assertEquals(room.items.first { it.id == "s1" }.json.getString("what"), copied())
         capture("copy-command-$theme")
-        ui.onNodeWithTag("chat-fullness").performClick()
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-fullness-words").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("chat-fullness-words").assertTextEquals(context.getString(R.string.chat_fullness, "84K", "1M", 8))
+        press("chat-status")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("about-context").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("about-context").assertTextContains(context.getString(R.string.about_tokens, "84K", "1M"))
+            .assertTextContains(percent(.084, context.resources.configuration.locales[0]))
         Thread.sleep(500)
         capture("copy-full-$theme")
     }

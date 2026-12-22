@@ -188,14 +188,18 @@ internal class PhonesTwoTest : ProjectClient() {
         // Access, from the field's options.
         if (exists("chat-options")) { tap("chat-options"); Thread.sleep(800); shot("chat-access"); back() }
         else if (exists("chat-add")) { tap("chat-add"); Thread.sleep(400); if (exists("chat-add-options")) { tap("chat-add-options"); Thread.sleep(800); shot("chat-access") }; back() }
-        // The panels.
-        for (panel in listOf("status", "context", "mcp")) {
-            ui.runOnUiThread { room.panel = panel }
+        // What it tells of itself, a page each.
+        ui.runOnUiThread { fleet.about(fleet.selected!!.selectedSession!!, room) }
+        for (inside in AboutInside.entries) {
+            ui.runOnUiThread { room.about.inside = inside }
             Thread.sleep(1_500)
-            shot("chat-panel-$panel")
-            ui.runOnUiThread { room.panel = null }
-            Thread.sleep(700)
+            shot("chat-panel-${inside.name.lowercase()}")
         }
+        ui.runOnUiThread {
+            room.about.inside = null
+            fleet.panel?.let(fleet::close)
+        }
+        Thread.sleep(700)
         // The plan that ran out, in a chat of its own.
         toList()
         val limit = chat("Go on after the limit")

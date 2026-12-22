@@ -229,7 +229,7 @@ internal fun Computer.startsInstead(profile: AgentProfile): AgentProfile? {
 /** "Continue with…": the profiles whose agent has a chat here, as the picker shows them, hidden ones left out; the chosen one
  * opens in a new chat tab beside, told what was said. */
 @Composable
-internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, dismiss: () -> Unit) {
+internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, begun: () -> Unit = {}, dismiss: () -> Unit) {
     val host = room.host
     val say = appWords()
     LaunchedEffect(host) { host.readPlans() }
@@ -239,7 +239,7 @@ internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, 
         Column(Modifier.testTag("continue-list")) {
             for (profile in profiles) PickerRow(host, profile, false, say) {
                 dismiss()
-                host.goOnFrom(room, at, GoOn.Continue, profile, draft)
+                host.goOnFrom(room, at, GoOn.Continue, profile, draft, begun = begun)
             }
         }
     }

@@ -5,7 +5,7 @@ import com.bgnresearch.moonship.bridge.ChatState
 import org.json.JSONObject
 
 /** Moonship's own commands in a chat's field (0.29, talk/slash.rs and talk/panels): typed after "/", listed before the
- * agent's own, each only where the chat can do it. A panel's opens the phone's sheet; the rest are asked of the chat. What
+ * agent's own, each only where the chat can do it. A panel's opens About where it says that; the rest are asked of the chat. What
  * the window has and the phone not (/drafts, /resume, /memory, /permissions, /agents, /review, /stop) is not listed: typed,
  * it goes to the agent as words, as any command it does not know. */
 internal class Slash(
@@ -18,7 +18,7 @@ internal class Slash(
     val offered: (ChatState) -> Boolean,
     val run: Run,
 ) {
-    enum class Run { Clear, Compact, Plan, Model, Fork, Side, Status, Context, Mcp, Todos, Changes }
+    enum class Run { Clear, Compact, Plan, Model, Fork, Side, Status, Usage, Context, Mcp, Todos, Changes }
 
     fun here(agent: String, state: ChatState) = (agents.isEmpty() || agent in agents) && offered(state)
 
@@ -38,8 +38,8 @@ internal class Slash(
             Slash("/context", R.string.slash_context, offered = { "context" in it.can }, run = Run.Context),
             Slash("/mcp", R.string.slash_mcp, offered = { "mcp" in it.can }, run = Run.Mcp),
             Slash("/todos", R.string.slash_todos, agents = setOf("claude", "codex"), offered = { true }, run = Run.Todos),
-            Slash("/cost", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
-            Slash("/usage", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
+            Slash("/cost", R.string.about_slash_cost, offered = { "status" in it.can }, run = Run.Context),
+            Slash("/usage", R.string.about_slash_usage, offered = { "status" in it.can }, run = Run.Usage),
             Slash("/diff", R.string.slash_diff, offered = { true }, run = Run.Changes),
         )
 

@@ -69,7 +69,7 @@ internal fun modeWord(chat: ChatState?): Pair<Int?, String> {
 }
 
 /** From this share on the conversation is said to be nearly full. */
-private const val FULL = 80
+internal const val FULL = 80
 
 internal fun nearlyFull(chat: ChatState?): Int? {
     val used = chat?.used?.takeIf { it > 0 } ?: return null

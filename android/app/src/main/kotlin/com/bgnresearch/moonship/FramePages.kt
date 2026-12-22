@@ -24,6 +24,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is Pairing -> PairForm(fleet, page)
         is FileBrowser -> FilesScreen(fleet, page)
         is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
+        is AboutPage -> AboutScreen(fleet, page)
         is ReviewPage -> ReviewScreen(fleet, page)
         is CommitPage -> CommitScreen(fleet, page)
         is BrowserPage -> BrowserScreen(fleet, page)
@@ -94,6 +95,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is SignIn -> existing
     is FileBrowser -> host
     is ProjectFilesPage -> host
+    is AboutPage -> host
     is ReviewPage -> host
     is CommitPage -> review.host
     is BrowserPage -> host

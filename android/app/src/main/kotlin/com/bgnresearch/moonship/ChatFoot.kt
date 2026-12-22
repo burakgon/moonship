@@ -152,9 +152,9 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, chat?.working == true || going.isNotEmpty())
     var page by remember { mutableStateOf<FootPage?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
-    val opens = { next: FootPage ->
+    val opens: (FootPage) -> Unit = { next ->
         keyboard?.hide()
-        if (next == FootPage.Context) room.panel = "context" else page = next
+        if (next.part == null) page = next else state.fleet.about(session, room, next.part)
     }
     val keys = remember(room) { CardKeys() }
     val does = ChatDoes(state, room, saying, keys, opens)
@@ -171,7 +171,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
             Over.Card -> if (card != null) CardSlot(room, card, typing, keys, if (typing) line else slot.then(margins)) { focuses.clearFocus() }
             Over.Ways -> TwoWays(room, does, line)
-            Over.Step -> WorkLine(room, saying.working, going, line.yields()) { page = it }
+            Over.Step -> WorkLine(room, saying.working, going, line.yields(), opens)
             Over.Nothing -> Unit
         }
         FootNotes(room, margins)
@@ -182,13 +182,11 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     when (page) {
         FootPage.Starts -> ChatStartsWith(room) { page = null }
         FootPage.May -> MaySheet(room) { page = null }
-        FootPage.Going -> GoingSheet(room) { page = null }
-        FootPage.Steps -> room.plan()?.let { PlanSheet(it) { page = null } }
         FootPage.Clear -> Confirm(t(R.string.slash_clear_title), t(R.string.slash_clear_body), t(R.string.slash_clear_go), { page = null }) {
             page = null
             room.clear()
         }
-        FootPage.Context, null -> Unit
+        else -> Unit
     }
 }
 
@@ -214,20 +212,26 @@ internal fun OverFoot(list: LazyListState, follows: () -> Boolean, modifier: Mod
     }
 }
 
-/** What the foot leads to beyond itself. */
-internal enum class FootPage {
+/** What the foot leads to beyond itself: what is asked or chosen over it, and About, at one of its [part]s. */
+internal enum class FootPage(val part: AboutPart? = null) {
     /** The model, the effort and the plan of the profile the chat runs in. */
     Starts,
-    /** What fills the conversation. */
-    Context,
     /** What each mode lets the agent do, in a line each. */
     May,
-    /** What goes on beside the conversation. */
-    Going,
-    /** The steps of the plan. */
-    Steps,
     /** Whether the conversation is to begin anew. */
     Clear,
+    /** What the conversation is. */
+    About(AboutPart.Top),
+    /** What its agent tells of itself, and what is left of its plan. */
+    Agent(AboutPart.Agent),
+    /** What fills it, and what it used. */
+    Context(AboutPart.Context),
+    /** What goes on beside it. */
+    Going(AboutPart.Running),
+    /** The steps of the plan. */
+    Steps(AboutPart.Todos),
+    /** What the agent works with. */
+    Servers(AboutPart.Servers),
 }
 
 /** A moment without a name is no end: the Terminal's program may only be starting anew. */
@@ -331,11 +335,10 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
     val began = room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
     val now = clockOf(room.host)
     val time = began?.let { now - it }?.takeIf { it >= 1_000 }?.let { duration(it) }
-    val ids = going.mapTo(HashSet()) { it.id }
-    val asks = going.isNotEmpty() && room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
+    val waiting = thatAsk(room.items)
+    val asks = going.any { it.id in waiting }
     val asked = t(R.string.strip_asks)
-    val page = if (going.isNotEmpty()) FootPage.Going else if (steps.isNotEmpty()) FootPage.Steps else null
-    val status = "status" in room.state?.can.orEmpty()
+    val page = if (going.isNotEmpty()) FootPage.Going else if (steps.isNotEmpty()) FootPage.Steps else FootPage.About
     StepLine(
         when {
             !working -> beside
@@ -345,8 +348,7 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
         when (page) { FootPage.Going -> "chat-going"; FootPage.Steps -> "chat-plan"; else -> "chat-step" },
         count = if (working && steps.isNotEmpty()) "${if (at < 0) steps.size else at + 1}/${steps.size}" else null,
         detail = if (asks) asked else listOfNotNull(beside.takeIf { working && it.isNotEmpty() }, time).joinToString(" · ").ifEmpty { null },
-        short = if (asks) asked else time, asks = asks,
-        open = if (page != null) ({ open(page) }) else if (status) ({ room.panel = "status" }) else null)
+        short = if (asks) asked else time, asks = asks, open = { open(page) })
 }
 
 /** What the field has to say: where its words came from, that a message waits for an answer, and why something was not done. */

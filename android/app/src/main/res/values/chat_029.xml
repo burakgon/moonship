@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- How much of the work a chat shows (0.29) -->
-    <string name="shows_title">Chats show</string>
     <string name="shows_everything">Everything</string>
     <string name="shows_hide">Hide What Worked</string>
     <string name="shows_messages">Only Messages</string>
@@ -20,10 +19,7 @@
         <item quantity="other">%d shells</item>
     </plurals>
     <string name="strip_asks">Asks you</string>
-    <string name="strip_title">Running by itself</string>
     <string name="strip_stop_all">Stop All</string>
-    <string name="step_stop">Stop</string>
-    <string name="todos_title">To-dos · %1$d of %2$d done</string>
     <string name="compacted">Conversation compacted</string>
     <string name="compacted_from">Conversation compacted · %1$s → %2$s tokens</string>
     <string name="compacting">Compacting the conversation</string>
@@ -128,13 +124,9 @@
     <string name="picker_until_instead">until %1$s → %2$s</string>
 
     <!-- The agent's panels -->
-    <string name="panel_status">%1$s Status</string>
-    <string name="panel_status_menu">Status</string>
     <string name="panel_context">Context</string>
     <string name="panel_mcp">MCP Servers</string>
     <string name="panel_todos">To-dos</string>
-    <string name="panel_not_told">The agent has not answered yet. Open it again in a moment.</string>
-    <string name="panel_version">Version %1$s</string>
     <string name="panel_account">Account</string>
     <string name="panel_on_branch">on %1$s</string>
     <string name="panel_conversation">Conversation</string>
@@ -150,7 +142,6 @@
     <string name="panel_out">%1$s out</string>
     <string name="panel_plan_left">Plan left</string>
     <string name="panel_context_none">%1$s has not said how much this conversation holds yet: send a message first.</string>
-    <string name="panel_context_used">%1$s of %2$s used · %3$d%%</string>
     <string name="panel_compacts_at">Compacts by itself at %1$s</string>
     <string name="panel_later">Loaded when it is used</string>
     <string name="panel_free">Free</string>
@@ -173,8 +164,6 @@
     <string name="mcp_off">Turned off</string>
     <string name="mcp_ready">Starts when it is used</string>
     <string name="mcp_failed">Failed</string>
-    <string name="mcp_turn_on">Turn On</string>
-    <string name="mcp_turn_off">Turn Off</string>
     <string name="mcp_reconnect">Reconnect</string>
     <string name="mcp_read_again">Read Again</string>
     <string name="mcp_where_user">Yours</string>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a conversation is, on one page: its agent, how full it is and what it used, what runs in it, what is to be done in it, and its MCP servers. -->
+    <string name="about_agent">Ajan</string>
+    <string name="about_folder">Klasör</string>
+    <string name="about_tokens">%1$s / %2$s token</string>
+    <string name="about_used">Harcanan</string>
+    <string name="about_cached">%1$s önbellekte</string>
+    <string name="about_cost">Maliyet</string>
+    <string name="about_running">Çalışanlar · %1$d</string>
+    <string name="about_command">Komut</string>
+    <!-- Said by TalkBack: %1$s is what runs, "npm run dev". -->
+    <string name="about_stop">Durdur: %1$s</string>
+    <string name="about_todos">Yapılacaklar · %1$d/%2$d</string>
+    <string name="about_shows">Sohbette Göster</string>
+    <plurals name="about_files">
+        <item quantity="one">%d dosya değişti</item>
+        <item quantity="other">%d dosya değişti</item>
+    </plurals>
+    <string name="about_review">Değişiklikleri İncele</string>
+    <string name="about_compact">Konuşmayı Özetle</string>
+    <string name="about_version">Sürüm</string>
+    <string name="about_unanswered">%1$s yanıt vermedi. Tekrar deneyin.</string>
+    <string name="about_plugin">Bir eklenti</string>
+    <string name="about_use">%1$s Sunucusunu Kullan</string>
+    <string name="about_signin">%1$s girişini pencereden yapın: açtığı tarayıcı bilgisayardadır.</string>
+    <string name="about_slash_cost">Bu konuşmanın harcadığı ve durumu</string>
+    <string name="about_slash_usage">Planın ne kadarının kaldığı ve durumu</string>
+</resources>

@@ -19,7 +19,7 @@ class SessionRowsTest {
     private fun words(key: Int) = "#$key"
     private fun menu(build: MenuRows.() -> Unit) = MenuRows { key, values -> (listOf(words(key)) + values).joinToString(" ") }.apply(build)
     private fun session(can: SessionOffers, actions: (MenuRows.() -> Unit)? = null) =
-        menu { sessionRows(can, actions, { ran += "shows $it" }) { ran += it.name } }
+        menu { sessionRows(can, actions) { ran += it.name } }
     private fun tags(rows: MenuRows) = rows.groups.map { group -> group.rows.map(MenuRow::tag) }
     private fun MenuRows.row(tag: String) = groups.flatMap { it.rows }.single { it.tag == tag }
     private fun everything(rows: MenuRows, way: List<String> = emptyList()): List<String> = rows.at(way).second.groups.flatMap { it.rows }
@@ -42,37 +42,26 @@ class SessionRowsTest {
         assertEquals(listOf("action-run-bench"), rows.at(listOf("workspace-actions")).second.groups.flatMap { it.rows }.map(MenuRow::tag))
     }
 
-    @Test fun aChatsMenuHasItsActionsAndAboutAndNowhereFind() {
-        val rows = session(SessionOffers(chat = true, pull = "#12", issues = true, screens = true,
-            panels = setOf("status", "context", "todos", "mcp"), forks = true, continues = true), bench)
+    /** What its agent tells of a conversation, how much of the work is shown and where it can go on are on the one page About; its other form
+     * is at the session's foot. */
+    @Test fun aChatsMenuHasAboutAndItsActionsAndNowhereFind() {
+        val rows = session(SessionOffers(chat = true, pull = "#12", issues = true, screens = true), bench)
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
             listOf("workspace-issues"),
-            listOf("workspace-actions", "chat-status", "workspace-browser", "workspace-screens", "workspace-full"),
+            listOf("chat-status", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
             listOf("tab-rename", "tab-close"),
         ), tags(rows))
-        assertEquals(listOf(
-            listOf("chat-context", "chat-todos", "chat-mcp", "chat-fork", "chat-continue", "chat-shows"),
-            listOf("action-run-bench"),
-        ), tags(rows.at(listOf("workspace-actions")).second))
+        assertEquals(listOf(listOf("action-run-bench")), tags(rows.at(listOf("workspace-actions")).second))
         assertFalse("terminal-find" in everything(rows))
+        rows.row("chat-status").run()
+        assertEquals(listOf("About"), ran)
     }
 
-    /** An agent that tells nothing of itself, in a workspace with no actions: a chat's menu still says how much of the work it shows. */
-    @Test fun aChatOffersOnlyWhatItsAgentCanTell() {
+    /** An agent that tells nothing of itself, in a workspace with no actions: About is still there, and no row that opens onto nothing. */
+    @Test fun aChatHasAboutWhateverItsAgentTellsAndActionsOnlyWhereThereAreSome() {
         val rows = session(SessionOffers(chat = true))
-        assertEquals(listOf("workspace-actions", "workspace-browser", "workspace-full"), tags(rows)[1])
-        assertEquals(listOf(listOf("chat-shows")), tags(rows.at(listOf("workspace-actions")).second))
-    }
-
-    @Test fun howMuchOfTheWorkChatsShowIsChosenInTheMenu() {
-        val rows = session(SessionOffers(chat = true, shows = Shows.HIDE))
-        assertEquals(words(R.string.shows_hide), rows.at(listOf("workspace-actions")).second.row("chat-shows").note)
-        val choice = rows.at(listOf("workspace-actions", "chat-shows")).second
-        assertEquals(listOf("shows-${Shows.EVERYTHING}" to false, "shows-${Shows.HIDE}" to true, "shows-${Shows.MESSAGES}" to false),
-            choice.groups.flatMap { it.rows }.map { it.tag to it.chosen })
-        choice.row("shows-${Shows.MESSAGES}").run()
-        assertEquals(listOf("shows ${Shows.MESSAGES}"), ran)
+        assertEquals(listOf("chat-status", "workspace-browser", "workspace-full"), tags(rows)[1])
     }
 
     /** Over plain SSH a Terminal has no name to change and its folder no changes to read. */

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a conversation is, on one page: its agent, how full it is and what it used, what runs in it, what is to be done in it, and its MCP servers. -->
+    <string name="about_agent">Agent</string>
+    <string name="about_folder">Folder</string>
+    <string name="about_tokens">%1$s / %2$s tokens</string>
+    <string name="about_used">Used</string>
+    <string name="about_cached">%1$s cached</string>
+    <string name="about_cost">Cost</string>
+    <string name="about_running">Running · %1$d</string>
+    <string name="about_command">Command</string>
+    <!-- Said by TalkBack: %1$s is what runs, "npm run dev". -->
+    <string name="about_stop">Stop %1$s</string>
+    <string name="about_todos">To-dos · %1$d/%2$d</string>
+    <string name="about_shows">Show in Chat</string>
+    <plurals name="about_files">
+        <item quantity="one">%d file changed</item>
+        <item quantity="other">%d files changed</item>
+    </plurals>
+    <string name="about_review">Review Changes</string>
+    <string name="about_compact">Compact Conversation</string>
+    <string name="about_version">Version</string>
+    <string name="about_unanswered">%1$s did not answer. Try again.</string>
+    <string name="about_plugin">A plugin</string>
+    <string name="about_use">Use %1$s</string>
+    <string name="about_signin">Sign in to %1$s in the window: the browser it opens is on the computer.</string>
+    <string name="about_slash_cost">What this conversation used, with its status</string>
+    <string name="about_slash_usage">How much of the plan is left, with its status</string>
+</resources>

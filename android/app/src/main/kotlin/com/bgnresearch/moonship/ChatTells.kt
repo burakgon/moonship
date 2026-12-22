@@ -1,0 +1,188 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatRefusal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One thing the agent tells when it is asked. It is asked anew each time somebody looks, and what it told before stands until it has answered,
+ * for that may take its time. */
+@Stable
+internal class Told(private val scope: CoroutineScope, private val ask: suspend () -> JSONObject) {
+    /** What it told last; none before its first answer. */
+    var last by mutableStateOf<JSONObject?>(null)
+        private set
+    var reads by mutableStateOf(false)
+        private set
+    /** No answer came the last time, and [why] where the chat said so. */
+    var failed by mutableStateOf(false)
+        private set
+    var why by mutableStateOf<String?>(null)
+        private set
+    private var asking: Job? = null
+
+    fun read() {
+        if (reads) return
+        stands(reads = true)
+        asking = scope.launch {
+            try {
+                last = ask()
+                stands()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refused: ChatRefusal) {
+                stands(failed = true, why = refused.words)
+            } catch (_: Exception) {
+                stands(failed = true)
+            }
+        }
+    }
+
+    /** [answer] says how it stands now, after something was changed. What is still being read was asked before that. */
+    fun take(answer: JSONObject) {
+        asking?.cancel()
+        last = answer
+        stands()
+    }
+
+    /** Nothing of it is known any more, nor what is still being read. */
+    fun forget() {
+        asking?.cancel()
+        last = null
+        stands()
+    }
+
+    private fun stands(reads: Boolean = false, failed: Boolean = false, why: String? = null) {
+        this.reads = reads
+        this.failed = failed
+        this.why = why
+    }
+}
+
+/** What the agent of a chat can tell of itself and of the conversation, and what can be asked of its MCP servers. Each only where the chat's `can`
+ * has its word. */
+@Stable
+internal class ChatTells(private val line: ChatLine, private val scope: CoroutineScope) {
+    /** Its version, its account, where it works and under what name it keeps the conversation. */
+    val agent = Told(scope) { line.look("status") }
+    /** What fills the conversation. */
+    val context = Told(scope) { line.look("context") }
+    /** The MCP servers it works with. */
+    val servers = Told(scope) { line.look("mcp") }
+    /** The servers of which something was asked that is not done yet. */
+    var asked by mutableStateOf(emptySet<String>())
+        private set
+    /** Why the last thing asked of a server was not done, by its name. */
+    val refused = mutableStateMapOf<String, String>()
+    private val acts = HashMap<String, Job>()
+
+    /** Turns [server] "on" or "off", or reaches it anew ("reconnect"). The answer says how all of them stand after that. */
+    fun server(server: String, act: String) {
+        if (server in asked) return
+        asked = asked + server
+        refused.remove(server)
+        acts[server] = scope.launch {
+            try {
+                val answer = line.mcp(server, act)
+                if (answer.has("servers")) servers.take(answer) else servers.read()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refusal: ChatRefusal) {
+                refused[server] = refusal.words
+            } catch (_: Exception) {
+            } finally {
+                if (isActive) asked = asked - server
+            }
+        }
+    }
+
+    /** Another conversation goes on in the Terminal: its agent, what fills it and its servers are others. */
+    fun forget() {
+        acts.values.forEach(Job::cancel)
+        acts.clear()
+        asked = emptySet()
+        refused.clear()
+        agent.forget()
+        context.forget()
+        servers.forget()
+    }
+}
+
+/** How much of what a conversation can hold is taken, and by what. */
+internal class ContextTold(val used: Long, val of: Long,
+    /** At so many tokens the agent sums it up by itself. */
+    val compacts: Long?, val kinds: List<Kind>,
+    /** The files with instructions in it, as they are shown, and what they take. */
+    val files: List<Pair<String, Long>>) {
+    /** [later]: it comes in once it is used, and takes no room now. */
+    class Kind(val name: String, val tokens: Long, val later: Boolean)
+
+    /** What takes room now, in the order it is told: these are the parts of the bar. */
+    val taking get() = kinds.filterNot { it.later }
+    val free get() = (of - used).coerceAtLeast(0)
+    fun share(tokens: Long): Double = (tokens.toDouble() / of).coerceIn(0.0, 1.0)
+
+    companion object {
+        /** None while the agent has not said how much the conversation holds. */
+        fun of(told: JSONObject): ContextTold? {
+            val of = told.whole("of")
+            if (of <= 0) return null
+            val used = told.whole("used")
+            val kinds = told.optJSONArray("kinds").objects(40).map { Kind(it.text("name", 200).trim(), it.whole("tokens"), it.optBoolean("later")) }
+                .filter { it.tokens > 0 && it.name.isNotEmpty() && !it.name.equals("free space", ignoreCase = true) }.toMutableList()
+            // What the kinds leave of what is used are the conversation's own messages, where they are not told.
+            val rest = used - kinds.filterNot { it.later }.sumOf { it.tokens }
+            if (kinds.none { it.name.equals(MESSAGES, ignoreCase = true) } && rest >= of * .005)
+                kinds.add(kinds.indexOfFirst { it.later }.takeIf { it >= 0 } ?: kinds.size, Kind(MESSAGES, rest, later = false))
+            val files = told.optJSONArray("files").objects(60).mapNotNull { file ->
+                file.text("shown").ifBlank { file.text("path") }.takeIf { it.isNotBlank() }?.let { it to file.whole("tokens") }
+            }
+            return ContextTold(used, of, told.whole("compacts").takeIf { it > 0 }, kinds, files)
+        }
+
+        /** As Claude Code names them. */
+        private const val MESSAGES = "Messages"
+    }
+}
+
+/** An MCP server as the agent tells of it. [can]: what may be asked of it. */
+internal class McpServer(val name: String, val state: State, val where: String, val why: String, val can: Set<String>,
+    /** Its tools by name, each with what it is for. */
+    val tools: List<Pair<String, String>>) {
+    enum class State { On, Off, SignIn, Starting, Ready, Failed }
+
+    companion object {
+        fun all(told: JSONObject): List<McpServer> = told.optJSONArray("servers").objects(100).mapNotNull { server ->
+            val name = server.text("name", 200).ifBlank { null } ?: return@mapNotNull null
+            McpServer(name, when (server.text("state")) {
+                "on" -> State.On
+                "off" -> State.Off
+                "signin" -> State.SignIn
+                "starting" -> State.Starting
+                "ready" -> State.Ready
+                else -> State.Failed
+            }, server.text("where", 40), server.text("why", 2_000).flowing(), server.optJSONArray("can").names(),
+                server.optJSONArray("tools").objects(200).map { it.text("name", 200) to it.text("about", 1_000).flowing() }.filter { it.first.isNotBlank() })
+        }.distinctBy { it.name }
+
+        /** Without the lines it was written in: a row has its own. */
+        private fun String.flowing() = trim().replace(Regex("\\s+"), " ")
+        private fun JSONArray?.names(): Set<String> = if (this == null) emptySet() else (0 until length()).mapNotNullTo(HashSet()) { opt(it) as? String }
+    }
+}
+
+/** How many files the conversation changed, by its steps: each once, however often it was changed. */
+internal fun filesChanged(items: List<ChatItem>): Int = items.filter { it.kind == "step" && it.state == "done" && it.json.text("verb") == "edit" }
+    // A change of several files at once says so in words, and those are no path.
+    .mapNotNullTo(HashSet()) { step -> step.json.text("what").lineSequence().first().trim().takeIf { it.isNotEmpty() && (' ' !in it || '/' in it) } }.size

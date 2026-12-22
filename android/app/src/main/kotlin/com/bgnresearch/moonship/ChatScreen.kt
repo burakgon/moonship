@@ -60,11 +60,7 @@ internal val chatColumn: androidx.compose.ui.unit.Dp
 @Composable
 internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom, modifier: Modifier = Modifier) {
     val host = room.host
-    DisposableEffect(room) {
-        room.drawn++
-        onDispose { room.drawn-- }
-    }
-    LaunchedEffect(room, host.bridge, host.connectionId, host.interactive) { room.attach() }
+    Attached(room)
     val working = room.state?.working == true
     val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
@@ -147,7 +143,6 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     invitation?.let { WebReview(it) { invitation = null } }
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
     RewindQuestion(room)
-    ChatPanel(room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
     if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
 }
@@ -387,7 +382,7 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
                 if (add > 0) Text("+$add", color = ink.good, fontSize = 13.sp)
                 if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
-            if (item.state == "doing" && json.optBoolean("stop")) StepStop(room, item)
+            if (item.state == "doing" && stops(item)) StepStop(room, item, stepTitle(item))
         }
         if (item.state == "doing") (json.optString("what").ifEmpty { json.optString("short") }).takeIf { it.isNotEmpty() }?.let { what ->
             Text(what, Modifier.padding(start = 28.dp, bottom = 4.dp).testTag("step-what-${item.id}"), color = ink.muted, fontFamily = FontFamily.Monospace,

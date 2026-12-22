@@ -46,6 +46,8 @@ Tap the row that waits and answer in its terminal or its chat. The number on **I
 
 An agent that runs as a chat shows its answers as text; the steps of a finished turn are one line that opens on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field and send pictures and files with the paperclip. While the agent works, **Send now** goes into its turn, **Queue** waits for its end, and with nothing written the button stops it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts.
 
+**About**, in the **…** of a chat, says what the conversation is: its agent, how full it is and what it used, what runs in it and can be stopped, what is still to do, and its MCP servers, which are turned on and off there. **/status**, **/context**, **/todos** and **/mcp** open it where they are.
+
 A new workspace starts its agent as a chat; choose **Terminal** there if you want that, and the phone remembers it. **Terminal** or **Chat** over a conversation shows it in its other form, also one typed in a shell. It asks first while the agent works.
 
 ## Start something

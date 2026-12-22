@@ -2,7 +2,6 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,7 +19,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,12 +36,12 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
     val ws = row?.takeIf { it.id.isNotEmpty() && host.board.able }
     val pull = ws?.let { host.board.pulls[it.id] }
     val number = (pull?.opt("number") as? Number)?.toLong()
-    val room = host.chat(session.id)?.takeIf { it.state?.form != "terminal" }
-    // 0.31: Changes, the pull request and About (the chat's panels) in one column, each named at its head.
+    val room = host.chatShown(session)
+    // 0.31: Changes, the pull request and About in one column, each named at its head.
     val tabs = buildList {
         if (!session.raw) add("changes" to (t(R.string.changes) + (ship?.files?.takeIf { it > 0 }?.let { " $it" } ?: "")))
         if (ws != null) add("pull" to (if (number != null) t(R.string.tabs_pull_number, number) else t(R.string.pull_menu)))
-        if (room != null && room.state?.can.orEmpty().any { it in setOf("status", "context", "todos", "mcp") }) add("about" to t(R.string.panel_about))
+        if (room != null) add("about" to t(R.string.panel_about))
         add("files" to t(R.string.files))
     }
     val shown = fleet.panelOf.takeIf { want -> tabs.any { it.first == want } } ?: tabs.firstOrNull()?.first ?: "files"
@@ -71,7 +69,7 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                     DisposableEffect(page) { onDispose { fleet.putAside(page) } }
                     androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) }
                 }
-                "about" -> if (room != null) AboutColumn(room)
+                "about" -> if (room != null) AboutColumn(fleet, session, room)
                 else -> if (!session.raw) {
                     val page = remember(session) { fleet.take(ReviewPage(session)) }
                     DisposableEffect(page) { onDispose { fleet.putAside(page) } }
@@ -79,30 +77,6 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                 }
             }
         }
-    }
-}
-
-/** About: the chat's panels one under the other's choice, Status first, as the window's About. */
-@Composable
-private fun AboutColumn(room: ChatRoom) {
-    val can = room.state?.can.orEmpty()
-    val panels = listOf("status" to R.string.panel_status_menu, "context" to R.string.panel_context, "todos" to R.string.panel_todos,
-        "mcp" to R.string.panel_mcp).filter { it.first in can }
-    var at by remember(room) { mutableStateOf(panels.firstOrNull()?.first) }
-    LaunchedEffect(room, at) { at?.takeIf { it != "todos" }?.let { room.look(it) } }
-    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 14.dp)) {
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((id, words) in panels) {
-                val on = at == id
-                Box(Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(9.dp)).background(if (on) activeTab else ink.text.copy(alpha = .06f))
-                    .clickable(role = Role.Tab) { at = id }.semantics { selected = on }.testTag("about-$id").padding(horizontal = 11.dp),
-                    contentAlignment = Alignment.Center) {
-                    Text(t(words), fontSize = 14.sp, color = if (on) ink.text else ink.muted, maxLines = 1)
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        at?.let { PanelBody(room, it) }
     }
 }
 

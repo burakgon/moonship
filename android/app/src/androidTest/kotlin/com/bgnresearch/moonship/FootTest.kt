@@ -474,9 +474,10 @@ internal class FootTest : Tour() {
         replace("/tod")
         seen("suggest-/todos")
         tap("suggest-/todos")
-        waitFor("what is to do") { room.panel == "todos" }
-        settle()
-        main { room.panel = null }
+        seen("panel-todos")
+        // Beside the chat where there is a column for it, else over it.
+        main { fleet.panel?.let(fleet::close) }
+        seen(FIELD)
         settle()
         assertEquals("", words())
     }

@@ -63,8 +63,6 @@ internal class TourSession : Tour() {
             chat("Skip idle frames")
             shot("session-chat", 900)
             tools("chat-menu")
-            tools("chat-actions", "workspace-actions")
-            tools("chat-shows", "workspace-actions", "chat-shows")
             hold("workspace-tab-${ui.runOnUiThread { host.projects.tabs[1] }}")
             shot("session-tab-menu", 350)
             back()
