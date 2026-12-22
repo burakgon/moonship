@@ -2892,7 +2892,7 @@ impl SettingsScreen {
             return Answer::default();
         }
         // ⌘F, as the menu bar's Find, to the search.
-        if key.code == 0x03 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0 {
+        if key.code == 0x03 && key.modifiers & modifiers::SHIFT == 0 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0 {
             self.find();
             return Answer::default();
         }

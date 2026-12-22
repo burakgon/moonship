@@ -195,7 +195,7 @@ impl Chats {
                     } else {
                         None
                     };
-                } else if !k.composing && cmd && k.base.eq_ignore_ascii_case("f") {
+                } else if !k.composing && cmd && !shift && k.base.eq_ignore_ascii_case("f") {
                     action = Some(Action::Find);
                 } else if let Some(f) = &mut t.search {
                     if enter {

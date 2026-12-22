@@ -1507,7 +1507,7 @@ impl Files {
             match base.as_str() {
                 "a" if big.focus == Focus::Text => big.select_all(),
                 "c" => big.copy_or_field(view),
-                "f" => return Some(Find),
+                "f" if !shift => return Some(Find),
                 "g" => return Some(if shift { Prev } else { Next }),
                 "w" => return Some(Close),
                 "v" if big.focus != Focus::Text => {

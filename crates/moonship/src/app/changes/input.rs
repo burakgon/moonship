@@ -285,7 +285,7 @@ impl Changes {
         }
         if primary {
             match key.base.to_ascii_lowercase().as_str() {
-                "f" => return Some(Action::Find),
+                "f" if !shift => return Some(Action::Find),
                 "g" if self.find.open => return Some(if shift { Action::PrevMatch } else { Action::NextMatch }),
                 "c" if !self.find.typing && !self.filtering => return Some(Action::Copy),
                 _ => {}

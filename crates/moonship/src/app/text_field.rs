@@ -673,7 +673,7 @@ impl TextField {
         let base = k.base.to_ascii_lowercase();
         if primary {
             match base.as_str() {
-                "a" | "f" => {
+                "a" | "f" if base == "a" || !shift => {
                     self.select_all();
                     return false;
                 }

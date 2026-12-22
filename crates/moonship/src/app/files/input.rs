@@ -206,7 +206,7 @@ impl Files {
                     return None;
                 }
                 "w" => return Some(Close),
-                "f" => return Some(Find),
+                "f" if !shift => return Some(Find),
                 // On Linux, where the menu has no key for it.
                 "o" if shift => return Some(Outline),
                 "s" => return Some(Save),
