@@ -57,6 +57,10 @@ struct SignIn: View {
     @State private var edited = false
     /// The key that the computer shows is asked about, on a page over this one.
     @State private var verifying = false
+    /// That page is over this one still, until it has left altogether.
+    @State private var covered = false
+    /// It was signed in to from there: this page has nothing more to say.
+    @State private var ended = false
     @FocusState private var typing: Bool
 
     private var stand: SignInStand {
@@ -116,9 +120,20 @@ struct SignIn: View {
         .sheetTitle("Sign In")
         .interactiveDismissDisabled(!password.isEmpty)
         .navigationDestination(isPresented: $verifying) {
-            FirstConnection(computer: computer).environment(\.pushedPage, true)
+            FirstConnection(computer: computer) {
+                ended = true
+                finished()
+            }
+            .environment(\.pushedPage, true)
+            // Now this page is at rest. On its way back it would make no room
+            // for the keyboard, which then covers Connect.
+            .onDisappear {
+                covered = false
+                if !ended, !fleet.locked { follow(computer.state) }
+            }
         }
-        .onChange(of: computer.state, initial: true) { _, state in follow(state) }
+        // While the key is asked about, its own page hears how it goes on.
+        .onChange(of: computer.state, initial: true) { _, state in if !covered { follow(state) } }
         .onChange(of: verifying) {
             // The way back from the question is no to it.
             if !verifying, !fleet.locked, case .verify = computer.state { computer.disconnect() }
@@ -234,13 +249,10 @@ struct SignIn: View {
 
     private func follow(_ state: ConnectionState) {
         switch state {
-        case .verify: verifying = true
+        case .verify: (covered, verifying) = (true, true)
         case .online, .replaced: if tried || added { finished() }
-        // On its way with a key that was just trusted: that page says so.
-        case .dialing: break
-        case .idle, .suspended, .login, .stopped:
-            verifying = false
-            if state == .login, tried, method == .password { typing = true }
+        case .login: if tried, method == .password { typing = true }
+        case .dialing, .idle, .suspended, .stopped: break
         }
     }
 
@@ -302,6 +314,9 @@ struct HostKeyKind {
 /// compared with the one it has. Nothing is signed in to before it is trusted.
 struct FirstConnection: View {
     let computer: Computer
+    /// It was reached with the key that was trusted.
+    let reached: () -> Void
+    @Environment(\.dismiss) private var dismiss
     /// What the page says once it is trusted, and while it goes.
     @State private var last = ""
 
@@ -344,6 +359,15 @@ struct FirstConnection: View {
         }
         .navigationTitle("First Connection").navigationBarTitleDisplayMode(.inline)
         .onChange(of: asks, initial: true) { if let asks { last = asks } }
+        // Heard here: the page before is told nothing while this one covers it.
+        .onChange(of: computer.state) { _, state in
+            switch state {
+            case .verify, .dialing, .suspended: break
+            case .online, .replaced: reached()
+            // Refused, or not reached: the page before says why.
+            case .idle, .login, .stopped: dismiss()
+            }
+        }
     }
 }
 
