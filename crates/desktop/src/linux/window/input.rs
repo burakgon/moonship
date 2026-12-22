@@ -1101,6 +1101,18 @@ fn match_shortcut(
                 if flags != target_flags || label.is_empty() {
                     continue;
                 }
+                // A letter with Shift is another key than the letter; only a
+                // symbol or a digit can need Shift to be typed at all.
+                if raw_held & !flags == SHIFT && !is_non_alpha_symbol(label) {
+                    continue;
+                }
+                // Where the menu shows another letter with these same keys
+                // held, that one is the command's and this one nobody's.
+                if strict_linux
+                    && menus::linux_accel(label, flags, browser_available).is_some_and(|(shown, held)| held == raw_held && shown != label)
+                {
+                    continue;
+                }
                 let exact = label == base
                     || (!special.is_empty() && label == special)
                     || (allow_chars && label == key.characters)
@@ -1718,6 +1730,40 @@ mod tests {
         assert_eq!(old(0x2b, CONTROL | SHIFT, ",", "<"), command(1));
         assert_eq!(old(LEFT_KEY, CONTROL | SHIFT | OPTION, "\u{f702}", "\u{f702}"), command(36));
         assert_eq!(old(0x2e, CONTROL | SHIFT, "m", "M"), Some(MatchTarget::Action(b"performMiniaturize:")));
+    }
+
+    /// Find's letter with one more key held is no command's: neither Find's,
+    /// nor Find and Replace's, whose own key here is an H.
+    #[test]
+    fn the_letter_of_find_with_more_held_is_nobodys() {
+        static EDIT: &[(&str, &[MenuItem])] = &[(
+            "Edit",
+            &[
+                MenuItem::Command("Find…", 8, "f", COMMAND),
+                MenuItem::Command("Find and Replace…", 323, "f", COMMAND | OPTION),
+                MenuItem::Command("Terminal 1", 27, "1", COMMAND),
+            ],
+        )];
+        let command = |tag| Some(MatchTarget::Command(tag));
+        // As a press goes: the keys the menu shows, then those from before.
+        let hit = |held, base: &str, shifted: &str| {
+            let key = key_down(if base == "f" { 0x03 } else { 0x12 }, held, "", base, shifted);
+            linux_command(EDIT, &key, false).or_else(|| match_shortcut(EDIT, &key, false))
+        };
+        assert_eq!(hit(CONTROL | SHIFT, "f", "F"), command(8));
+        assert_eq!(hit(COMMAND, "f", "F"), command(8));
+        assert_eq!(hit(COMMAND | OPTION, "f", "F"), command(323));
+        assert_eq!(hit(COMMAND | SHIFT, "f", "F"), None);
+        assert_eq!(hit(CONTROL | SHIFT | OPTION, "f", "F"), None);
+        assert_eq!(hit(CONTROL, "f", "F"), None);
+        // A digit that a French keyboard types with Shift is that digit's.
+        assert_eq!(hit(COMMAND | SHIFT, "&", "1"), command(27));
+        // One's own command there has both keys.
+        static OWN: &[(&str, &[MenuItem])] = &[("Edit", &[MenuItem::Command("Find…", 8, "f", COMMAND), MenuItem::Command("Copy Mode", 53, "f", COMMAND | SHIFT)])];
+        for held in [COMMAND | SHIFT, CONTROL | SHIFT | OPTION] {
+            let key = key_down(0x03, held, "", "f", "F");
+            assert_eq!(linux_command(OWN, &key, false).or_else(|| match_shortcut(OWN, &key, false)), command(53));
+        }
     }
 
     #[test]
