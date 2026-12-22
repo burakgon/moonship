@@ -36,10 +36,10 @@ import Testing
         ).encoded
     }
 
-    /// The same after its two minutes.
-    private func old() throws -> Data {
+    /// The same with this many seconds left of its two minutes.
+    private func offer(left: Int64) throws -> Data {
         var fields = try #require(try JSONSerialization.jsonObject(with: offer()) as? [String: Any])
-        fields["expires"] = Int64(Date.now.timeIntervalSince1970) - 1
+        fields["expires"] = Int64(Date.now.timeIntervalSince1970) + left
         return try JSONSerialization.data(withJSONObject: fields)
     }
 
@@ -145,7 +145,7 @@ import Testing
         #expect(said.count == 3)
         // An invitation is good for two minutes, however it came.
         for source in [Adding.Source.camera, .text, .file] {
-            adding.read(try old(), from: source)
+            adding.read(try offer(left: -1), from: source)
             #expect(adding.path.isEmpty && adding.problem == Adding.runOut)
         }
         // What was pasted stands in the field with it, and other words are not blamed for it.
@@ -433,19 +433,34 @@ import Testing
         adding.agree(in: fleet)
         while await reached.times == 0 { try await Task.sleep(for: .milliseconds(10)) }
         adding.path.removeLast()
-        #expect(adding.joining == nil && !adding.spent)
+        #expect(adding.joining == nil && adding.useless == nil)
         allow.yield()
         // Back from its digits: it has given its code up.
         adding.agree(in: fleet)
         try await until { adding.joining == .asks("482913") }
         adding.path.removeLast()
         #expect(adding.joining == nil && adding.spent && adding.found != nil)
+        // It says so, and not that its time was over.
+        #expect(adding.useless != nil && adding.useless != Adding.runOut)
         allow.yield()
         try await Task.sleep(for: .milliseconds(100))
         #expect(fleet.computers.isEmpty && fleet.stands(.add(.scan)) && adding.path == [.review])
         // Another code begins at the first step.
         adding.anew()
         #expect(adding.path.isEmpty && adding.found == nil && !adding.spent && adding.code.isEmpty)
+    }
+
+    @Test func aCodeThatRunsOutWhileItIsLookedAtSaysSo() async throws {
+        let adding = Adding()
+        adding.begin(.scan)
+        adding.read(try offer(left: 2), from: .camera)
+        #expect(adding.path == [.review] && adding.useless == nil)
+        await adding.watch()
+        #expect(adding.useless == Adding.runOut && adding.path == [.review])
+        // A computer's card has no such time.
+        adding.read(try card(), from: .camera)
+        await adding.watch()
+        #expect(adding.found != nil && adding.useless == nil)
     }
 
     @Test func aPairingThatFailsSaysWhatCanBeDone() {

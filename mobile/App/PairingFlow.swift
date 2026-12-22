@@ -475,8 +475,8 @@ struct ReviewStep: View {
                     "\(host.profile.name) is saved at this address with another identity. Nothing is changed. If it was set up anew, remove it on its page, then use its code again."
                 )
                 .foregroundStyle(Ink.failedText).accessibilityIdentifier("pair-other")
-            } else if adding.spent {
-                Text(verbatim: Adding.runOut).foregroundStyle(Ink.waitingText).accessibilityIdentifier("pair-spent")
+            } else if let why = adding.useless {
+                Text(verbatim: why).foregroundStyle(Ink.waitingText).accessibilityIdentifier("pair-spent")
             } else {
                 if case .saved(let host) = match { Text("Already saved as \(host.profile.name).") }
                 if first(match) {

@@ -1864,6 +1864,7 @@
 "This is not Moonship’s code. Copy it again on the computer." = "Bu, Moonship’in kodu değil. Kodu bilgisayarda yeniden kopyalayın.";
 "This is too long to be a code. Copy it again on the computer." = "Bu, bir kod olamayacak kadar uzun. Kodu bilgisayarda yeniden kopyalayın.";
 "This code has run out: it is good for two minutes. Take a new one on the computer." = "Bu kodun süresi doldu: iki dakika geçerlidir. Bilgisayarda yeni bir kod alın.";
+"A code works only once. Take a new one on the computer." = "Bir kod yalnızca bir kez kullanılabilir. Bilgisayarda yeni bir kod alın.";
 "Use Another Code" = "Başka Kod Kullan";
 "Review Computer" = "Bilgisayarı İncele";
 "Connect only if this code is from your own computer: what you write goes there." = "Yalnızca bu kod kendi bilgisayarınızdansa bağlanın: yazdıklarınız oraya gider.";

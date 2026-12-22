@@ -284,6 +284,14 @@ final class Adding {
         String(localized: "This code has run out: it is good for two minutes. Take a new one on the computer.")
     }
 
+    /// Why what was read is of no use any more: its time is over, or it was
+    /// tried, and the computer that had it gives it up with that.
+    var useless: String? {
+        guard spent, let found else { return nil }
+        return found.good()
+            ? String(localized: "A code works only once. Take a new one on the computer.") : Self.runOut
+    }
+
     /// The clipboard's words are the field's, and are read at once.
     func paste(_ text: String) {
         code = text
