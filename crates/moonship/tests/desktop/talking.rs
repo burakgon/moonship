@@ -4670,6 +4670,37 @@ fn the_return_after_what_was_said_adds_no_line_of_an_open_panel() {
     assert!(app.scene().contains("text Run the te"), "{}", app.scene());
 }
 
+/// Words that are brought into the field under an approval were not written
+/// for it: a draft that was put aside and a message sent before went as its
+/// no. They are a message of their own, as on the phones.
+#[test]
+fn a_draft_taken_up_or_an_earlier_message_is_no_answer_to_an_approval() {
+    for earlier in [false, true] {
+        let host = Client::new();
+        let id = play(&host, &approval(4000));
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-composer ");
+        app.ask("commit Try it with one thread");
+        press(&mut app, 0x01, COMMAND, ["s", "s", "S"]);
+        until(|| composer(&mut app).is_empty());
+        assert!(!app.scene().contains("\ntalk-ask "), "the approval came before the draft was put aside: {}", app.scene());
+        see(&mut app, "\ntalk-card choice-deny ");
+        let words = if earlier { "Measure it" } else { "Try it with one thread" };
+        if earlier {
+            press(&mut app, 0x7e, 0, [""; 3]);
+        } else {
+            press(&mut app, 0x01, COMMAND, ["s", "s", "S"]);
+        }
+        until(|| composer(&mut app) == words);
+        // Past the time in which keys are held back from the card.
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        see(&mut app, "\ntalk-warning 1 0 0 0 0 It waits its turn");
+        assert_eq!(answer_of(&host, &id, "i3"), None, "{words}");
+    }
+}
+
 /// The words from before an approval sent to wait their turn, by Return or by
 /// the button, what is pasted then is written under it: it is its no.
 #[test]

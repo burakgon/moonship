@@ -770,15 +770,21 @@ impl Talk {
             self.composer.keep();
             return;
         }
-        // It comes back as the message it was: never a card's answer.
-        if let Some(asking) = &mut self.asking {
-            asking.before = true;
-        }
+        self.no_answer();
         let both = chips::together(given, &self.composer.draft());
         self.composer.take(&both);
         (self.composer.recall, self.composer.menu) = (None, None);
         self.restore_files();
         self.composer.keep();
+    }
+
+    /// What comes into the field by itself, or is brought there, is a message
+    /// of its own, as on the phones: only words written or said for the card
+    /// in front answer it.
+    fn no_answer(&mut self) {
+        if let Some(asking) = &mut self.asking {
+            asking.before = true;
+        }
     }
 
     /// Whether the field holds a command and no words: one of Moonship's or
@@ -886,6 +892,7 @@ impl Talk {
         let Some(words) = said.get(next).cloned() else { return false };
         self.composer.set(&words);
         self.composer.recall = Some((next, draft));
+        self.no_answer();
         true
     }
 
@@ -913,6 +920,7 @@ impl Talk {
             merged.set("quotes", quotes.clone());
         }
         self.composer.take(&merged);
+        self.no_answer();
         self.composer.keep();
     }
 
@@ -1349,6 +1357,7 @@ impl Talk {
             // aside with what stood here.
             let local: Vec<File> = if aside { Vec::new() } else { self.composer.files.iter().filter(|f| !f.there).cloned().collect() };
             self.composer.take(&theirs);
+            self.no_answer();
             self.composer.files.splice(0..0, local);
             self.composer.synced = Some(text);
             self.composer.keep();
@@ -1488,6 +1497,7 @@ impl Talk {
             fits
         });
         let local = self.composer.fill(&fill);
+        self.no_answer();
         self.attach(&local);
         for quote in &filed {
             self.attach_quote(quote);
@@ -1582,6 +1592,7 @@ impl Talk {
         };
         self.composer.clear();
         self.composer.take(&draft);
+        self.no_answer();
         self.restore_files();
         // Let go of in the list once the field kept it.
         match self.composer.keep() {
