@@ -1592,9 +1592,9 @@ final class Flows: XCTestCase {
         field.typeText("test")
         XCTAssertTrue(submit.isEnabled)
         capture("Sign in keyboard")
-        app.buttons["SSH key"].firstMatch.tap()
-        XCTAssertTrue(button("Generate device key").isHittable)
-        XCTAssertTrue(button("Import private key").isHittable)
+        app.buttons["SSH Key"].firstMatch.tap()
+        XCTAssertTrue(button("ssh-key-create").isHittable)
+        XCTAssertTrue(button("ssh-key-import").isHittable)
         capture("Device key")
     }
 
@@ -2473,10 +2473,16 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 6))
     }
 
-    /// The address form from the first screen, where it is in the menu of the last way.
-    private func enterFirstAddress(turkish: Bool = false) {
-        visibleButton("add-first-computer").tap()
-        menuButton(turkish ? "Adres Gir (SSH)" : "Enter an Address (SSH)").tap()
+    /// On a new phone: the fourth way, which is written.
+    private func enterFirstAddress() { visibleButton("add-first-computer").tap() }
+
+    /// This field has the keys.
+    private func typing(in field: XCUIElement) -> Bool {
+        for _ in 0..<20 {
+            if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { return true }
+            usleep(200_000)
+        }
+        return false
     }
 
     func testConnectionEditorSurvivesInterruption() throws {
@@ -2488,13 +2494,23 @@ final class Flows: XCTestCase {
         enterFirstAddress()
         let address = app.textFields["computer-address"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 4))
+        XCTAssertFalse(button("save-computer").isEnabled)
         address.tap()
         address.typeText("workstation.local")
         backgroundAndReturn()
         waitForValue("workstation.local", of: address)
-        XCTAssertFalse(button("save-computer").isEnabled)
-        button("Cancel").tap()
+        // Without a user it is not added: what is missing is said, and written next.
+        button("save-computer").tap()
+        XCTAssertTrue(app.staticTexts["connection-hint"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(typing(in: app.textFields["computer-user"].firstMatch), app.debugDescription)
+        capture("An address without a user", fold: false)
+        button("Close").tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 4))
         XCTAssertTrue(button("add-first-computer").isHittable)
+        // Closed by its own button, it is put away.
+        enterFirstAddress()
+        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        waitForValue("mac.local", of: address)
     }
 
     /// Two computers with one name are told apart by their accounts, and each
@@ -2573,23 +2589,21 @@ final class Flows: XCTestCase {
         // The ways to add a computer are one menu.
         button("add-computer").tap()
         menuButton("Find One Nearby").tap()
-        XCTAssertTrue(app.navigationBars["Find computers"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["lan-discover"].exists)
+        XCTAssertTrue(app.navigationBars["Find One Nearby"].waitForExistence(timeout: 5), app.debugDescription)
         capture("Find computers")
         button("Tailscale").tap()
-        button("tailnet-refresh").tap()
-        XCTAssertTrue(app.buttons["tailnet-servers"].waitForExistence(timeout: 6), app.debugDescription)
+        // The list of the computer that is connected is read by itself.
+        XCTAssertTrue(app.buttons["tailnet-refresh"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
     }
 
     func testFindOnlineComputers() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives tailnet-servers.")
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment["MS_TEST_SCREENS"] == nil,
+            "Run with the Direct fixture: it has a Tailscale of its own.")
         try findTailnet()
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Atlas'")).firstMatch
-        if !card.exists || !card.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(
-            app.buttons.matching(NSPredicate(format: "label CONTAINS 'Pocket' OR label CONTAINS 'Offline'")).firstMatch
-                .exists)
+        let card = button("nearby-Atlas")
+        XCTAssertTrue(app.buttons["nearby-Orion"].exists, app.debugDescription)
+        for name in ["Pocket", "Offline"] { XCTAssertFalse(app.buttons["nearby-" + name].exists, name) }
         capture("Tailscale computers")
         if !card.isHittable { presentedContent().swipeUp() }
         card.tap()
@@ -2598,6 +2612,27 @@ final class Flows: XCTestCase {
         XCTAssertEqual(address.value as? String, "100.96.1.7")
         XCTAssertTrue(app.textFields["computer-user"].exists)
         capture("Discovered SSH address")
+    }
+
+    /// The computers of a Tailscale network that is not there. The way back
+    /// leads to the list as it was.
+    func testAComputerOfATailscaleNetworkHasItsAddressWritten() throws {
+        startAt("sheet:tailscale", extra: ["-MoonshipTestNearby", "+Atlas,Orion"])
+        let list = app.navigationBars["Find One Nearby"]
+        XCTAssertTrue(list.waitForExistence(timeout: 15), app.debugDescription)
+        let orion = button("nearby-Orion")
+        // The one that lists them is known, the others are only there.
+        XCTAssertTrue(said("100.96.0.4 · Verified").exists, app.debugDescription)
+        XCTAssertTrue(said("100.96.1.7 · SSH key announced").exists)
+        capture("A Tailscale network", fold: false)
+        orion.tap()
+        let address = app.textFields["computer-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(address.value as? String, "100.96.1.8")
+        XCTAssertTrue(typing(in: app.textFields["computer-user"].firstMatch), app.debugDescription)
+        button("BackButton").tap()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["nearby-Orion"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
     }
 
     private func pairDirect(turkish: Bool = false) throws {
@@ -3468,8 +3503,8 @@ final class Flows: XCTestCase {
             "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
         app.launch()
+        // A simulator has no camera: the code is written there.
         visibleButton("welcome-pair").tap()
-        visibleButton("pair-paste").tap()
         let text = app.descendants(matching: .any)["pair-input"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 4))
         text.tap()
@@ -3535,14 +3570,12 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         let pair = visibleButton("welcome-pair")
-        XCTAssertEqual(pair.label, "Kod tara")
+        XCTAssertEqual(pair.label, "Kod Tara")
         capture("Pair welcome")
         pair.tap()
-        _ = visibleButton("pair-paste")
-        capture("Pair options")
-        visibleButton("pair-paste").tap()
         let input = app.descendants(matching: .any)["pair-input"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 6))
+        capture("Pair options")
         input.tap()
         app.typeText("bad-code")
         let review = visibleButton("pair-review")
@@ -3577,28 +3610,171 @@ final class Flows: XCTestCase {
         capture("Pair sign in")
     }
 
-    func testPairingManualPathAndBack() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-keyboard-done.")
+    /// A new phone has all four ways on its first page. Each leads to a step of
+    /// the same name, and the way out of it back to that page.
+    func testTheFourWaysToAddAComputer() throws {
         continueAfterFailure = false
         app.launchArguments = [
-            "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+            "-MoonshipTestHost", "-MoonshipBlank", "-MoonshipTestCamera", "ready", "-MoonshipTestNearby",
+            "+Studio,*Mac mini,Atlas", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
         app.launch()
-        visibleButton("welcome-pair").tap()
-        visibleButton("pair-manual").tap()
+        XCTAssertTrue(app.buttons["welcome-pair"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        capture("First page")
+        for (row, name, part) in [
+            ("welcome-pair", "Scan a Code", "pair-camera"), ("welcome-code", "Enter a Code", "pair-input"),
+            ("discover-computers", "Find One Nearby", "nearby-Atlas"),
+            ("add-first-computer", "Enter an Address", "computer-address"),
+        ] {
+            let way = visibleButton(row)
+            XCTAssertEqual(way.label, name)
+            XCTAssertGreaterThanOrEqual(way.frame.height, 44)
+            way.tap()
+            let step = app.navigationBars[name]
+            XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(element(part).waitForExistence(timeout: 5), app.debugDescription)
+            // One paste button, where a code is taken.
+            XCTAssertEqual(element("pair-clipboard").exists, part.hasPrefix("pair-"), name)
+            capture(name)
+            button("Close").tap()
+            XCTAssertTrue(step.waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+        XCTAssertTrue(button("welcome-settings").isHittable)
+    }
+
+    /// The same four in the menu of the computers, whose page stays behind.
+    func testTheWaysToAddAComputerInTheMenuOfTheOthers() throws {
+        try startWithSavedComputers(large: false)
+        for (item, name) in [
+            // A simulator has no camera: that step is a code's field there.
+            ("Scan a Code", "Enter a Code"), ("Enter a Code", "Enter a Code"),
+            ("Find One Nearby", "Find One Nearby"), ("Enter an Address", "Enter an Address"),
+        ] {
+            button("add-computer").tap()
+            menuButton(item).tap()
+            let step = app.navigationBars[name]
+            XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
+            button("Close").tap()
+            XCTAssertTrue(step.waitForNonExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(element("computers-page").exists, "The person stays where they are")
+        }
+    }
+
+    /// A code that was copied is pasted by the system's own button. Nothing is
+    /// added by looking at what it says, and after the way back it is still
+    /// there.
+    func testACodeThatWasPastedIsReviewedAndLeft() throws {
+        let key = "SHA256:" + String(repeating: "A", count: 43)
+        UIPasteboard.general.string =
+            #"{"version":1,"name":"Studio","endpoint":{"host":"192.0.2.15","port":22,"user":"alex","fingerprints":["\#(key)"]}}"#
+        startAt("sheet:code", extra: ["-MoonshipBlank"])
+        let paste = element("pair-clipboard")
+        XCTAssertTrue(paste.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(button("pair-review").isEnabled)
+        XCTAssertGreaterThanOrEqual(paste.frame.height, 44)
+        paste.tap()
+        XCTAssertTrue(app.navigationBars["Review Computer"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["pair-destination"].firstMatch.label, "alex@192.0.2.15")
+        capture("A pasted code")
+        button("BackButton").tap()
+        XCTAssertTrue(app.navigationBars["Enter a Code"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("pair-review").isEnabled)
+        button("Close").tap()
+        XCTAssertTrue(app.navigationBars["Enter a Code"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button("welcome-pair").isHittable)
+        XCTAssertFalse(app.buttons["welcome-computer"].exists)
+    }
+
+    /// The digits stand there while the computer is waited for. Who goes back
+    /// from them has given the code up, and is told so.
+    func testTheWayBackFromTheSixDigitsGivesTheCodeUp() throws {
+        startAt("sheet:digits", extra: ["-MoonshipBlank"])
+        let digits = app.staticTexts["pair-code"].firstMatch
+        XCTAssertTrue(digits.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(digits.label.filter(\.isNumber), "482913")
+        XCTAssertTrue(element("pair-waiting").exists, app.debugDescription)
+        capture("Six digits")
+        button("BackButton").tap()
+        XCTAssertTrue(element("pair-spent").waitForExistence(timeout: 5), app.debugDescription)
+        let next = button("pair-continue")
+        XCTAssertEqual(next.label, "Use Another Code")
+        next.tap()
+        XCTAssertTrue(app.navigationBars["Enter a Code"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(button("pair-review").isEnabled)
+    }
+
+    /// A computer that was sent to this phone is asked about. Closed it waits
+    /// in a line; refused, it is gone.
+    func testAComputerThatWasSentWaitsForAnAnswer() throws {
+        startAt("sheet:sent", extra: ["-MoonshipBlank"])
+        let review = app.navigationBars["Review Computer"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(button("pair-continue").label, "Connect")
+        capture("A computer that was sent")
+        button("Close").tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(said("“Studio” was sent to this phone").exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["welcome-computer"].exists)
+        capture("A computer that waits", fold: false)
+        visibleButton("delivered-review").tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 5), app.debugDescription)
+        visibleButton("delivered-refuse").tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["delivered-review"].exists)
+        XCTAssertTrue(button("welcome-pair").isHittable)
+        XCTAssertFalse(app.buttons["welcome-computer"].exists)
+    }
+
+    /// One that is found on the network has its address written; the account is
+    /// what is left to say. One that announces no SSH is led to its code.
+    func testAComputerFoundNearbyIsAskedForItsAccount() throws {
+        startAt("sheet:discover", extra: ["-MoonshipBlank", "-MoonshipTestNearby", "+Studio,*Mac mini,Atlas"])
+        let list = app.navigationBars["Find One Nearby"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10), app.debugDescription)
         let address = app.textFields["computer-address"].firstMatch
-        XCTAssertTrue(address.waitForExistence(timeout: 5))
-        address.tap()
-        address.typeText("keep.local")
-        let done = app.buttons["connection-keyboard-done"].firstMatch
-        if done.isHittable { done.tap() }
-        visibleButton("editor-pair").tap()
-        _ = visibleButton("pair-paste")
-        capture("Pair editor")
-        button("pair-close").tap()
-        waitForValue("keep.local", of: address)
-        button("Cancel").tap()
-        XCTAssertTrue(button("add-first-computer").isHittable)
+        for (name, host, coded) in [("Atlas", "atlas.local", false), ("Mac mini", "mac-mini.local", true)] {
+            button("nearby-" + name).tap()
+            XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(address.value as? String, host)
+            XCTAssertTrue(typing(in: app.textFields["computer-user"].firstMatch), app.debugDescription)
+            XCTAssertEqual(app.buttons["computer-pair"].firstMatch.waitForExistence(timeout: 1), coded, name)
+            button("BackButton").tap()
+            XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        }
+    }
+
+    /// A wrong password is said beside its field, which keeps it. The key that
+    /// the computer shows is trusted once, before any password goes out.
+    func testSignInWithAWrongAndThenTheRightPassword() throws {
+        startAt("sheet:lab", extra: ["-MoonshipBlank", "-MoonshipTestPassword", "moon"])
+        XCTAssertTrue(app.buttons["save-computer"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        button("save-computer").tap()
+        let password = app.secureTextFields["ssh-password"].firstMatch
+        XCTAssertTrue(password.waitForExistence(timeout: 6), app.debugDescription)
+        let connect = button("submit-ssh")
+        XCTAssertFalse(connect.isEnabled)
+        XCTAssertTrue(typing(in: password), app.debugDescription)
+        app.typeText("sun")
+        let written = password.value as? String
+        connect.tap()
+        XCTAssertTrue(app.buttons["trust-key"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["First Connection"].exists && element("host-key").exists)
+        capture("First connection")
+        button("trust-key").tap()
+        let problem = element("sign-in-problem")
+        XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertEqual(password.value as? String, written)
+        capture("A password that was refused")
+        password.tap()
+        XCTAssertTrue(typing(in: password), app.debugDescription)
+        // A password's field begins anew.
+        app.typeText("moon")
+        XCTAssertTrue(problem.waitForNonExistence(timeout: 4), app.debugDescription)
+        assertAboveKeyboard(connect)
+        connect.tap()
+        XCTAssertTrue(app.buttons["keyboard"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.navigationBars["First Connection"].exists)
+        capture("Signed in", fold: false)
     }
 
     func testPairingAnExistingComputerWithAnAlternateNetwork() throws {
@@ -3608,7 +3784,6 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         func review(_ both: Bool) {
-            visibleButton("pair-paste").tap()
             let field = app.descendants(matching: .any)["pair-input"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.tap()
@@ -3626,8 +3801,14 @@ final class Flows: XCTestCase {
         for attempt in 1...2 {
             visibleButton("pair-continue").tap()
             XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 6))
+            // The way back leads over what the code said to its field.
+            for step in ["Review Computer", "Enter a Code"] {
+                button("BackButton").tap()
+                XCTAssertTrue(app.navigationBars[step].waitForExistence(timeout: 5), app.debugDescription)
+            }
             button("Close").tap()
-            visibleButton("Manage computers").tap()
+            // The second time the page it was asked for on is still there.
+            if attempt == 1 { visibleButton("welcome-computers").tap() }
             // The ways to add a computer are one menu.
             visibleButton("add-computer").tap()
             menuButton("Scan a Code").tap()
@@ -3670,8 +3851,9 @@ final class Flows: XCTestCase {
         capture("Manual sign in")
     }
 
-    /// The address form in Turkish: Return goes on to the next field, what is
-    /// wrong is said under them, and Save waits for it.
+    /// The address form in Turkish: Return goes on to the next field, and what
+    /// is wrong is said under its field once the form is tried. Mended, it is
+    /// added, and after the way back all of it still stands there.
     func testAddressFormInTurkish() throws {
         continueAfterFailure = false
         app.launchArguments = [
@@ -3679,7 +3861,7 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(button("welcome-settings").isHittable)
-        enterFirstAddress(turkish: true)
+        enterFirstAddress()
         let save = button("save-computer")
         let address = app.textFields["computer-address"].firstMatch
         let user = app.textFields["computer-user"].firstMatch
@@ -3690,7 +3872,7 @@ final class Flows: XCTestCase {
         XCTAssertFalse(hint.exists)
         capture("Address form TR", fold: false)
         address.tap()
-        address.typeText("mac.local\n")
+        address.typeText("mac.invalid\n")
         XCTAssertTrue(user.wait(for: \.isHittable, toEqual: true, timeout: 4))
         app.typeText("sample")
         waitForValue("sample", of: user)
@@ -3699,13 +3881,25 @@ final class Flows: XCTestCase {
         port.tap()
         port.typeText("99999")
         waitForValue("99999", of: port)
-        XCTAssertFalse(save.isEnabled)
-        // Said once the field is left: while it is written in, its own bar says it.
+        // It is not corrected while it is written.
         XCTAssertFalse(hint.exists)
-        address.tap()
+        save.tap()
         XCTAssertTrue(hint.waitForExistence(timeout: 4), app.debugDescription)
-        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(hint.isHittable && typing(in: port), app.debugDescription)
+        assertAboveKeyboard(save)
+        XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         capture("Invalid port TR", fold: false)
+        port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2222")
+        waitForValue("2222", of: port)
+        XCTAssertTrue(hint.waitForNonExistence(timeout: 4), app.debugDescription)
+        save.tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        capture("Sign in after the address TR", fold: false)
+        button("BackButton").tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
+        waitForValue("mac.invalid", of: address)
+        waitForValue("sample", of: user)
+        waitForValue("2222", of: port)
     }
 
     /// In Turkish: the keys over the keyboard keep a finger's height, and the session's menu, the
