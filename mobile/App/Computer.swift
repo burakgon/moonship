@@ -108,6 +108,8 @@ final class Computer: Identifiable {
     let conversations = ComputerConversations()
     let unsent = UnsentMessages()
     var inspectorTool: InspectorTool = .changes
+    /// The part of About that was asked for, where the column shows it.
+    var aboutPart: ChatAboutPart?
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
     /// A Sidebar of this computer carried `talks` while the app runs: it
@@ -1683,7 +1685,7 @@ final class Computer: Identifiable {
 }
 
 /// The third column of a wide screen (0.31): Changes, the pull request,
-/// About (the chat's panels), and the project's files.
+/// what a chat is (About), and the project's files.
 enum InspectorTool: String { case changes, pull, about, files }
 
 /// The alerts of a computer's Terminals whose status a reader of before

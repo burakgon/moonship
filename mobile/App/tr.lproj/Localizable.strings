@@ -1078,7 +1078,6 @@
 "Something was said in it already." = "Orada zaten bir şey söylendi.";
 
 /* 0.31 wave 2: the tabs, the chat as drawn, the key bar, the third column, Changes, the pull request and the words pass */
-"%@ tells nothing of itself here." = "%@ burada kendisi hakkında bir şey söylemiyor.";
 "%lld of %lld viewed" = "%lld / %lld görüldü";
 "About" = "Hakkında";
 "Added to your review." = "İncelemenize eklendi.";
@@ -1113,7 +1112,6 @@
 "On this computer" = "Bu bilgisayarda";
 "Only its message changes: nothing is staged." = "Yalnızca mesajı değişir: hazırda bir şey yok.";
 "Only someone who can write to the repository merges it." = "Bunu yalnızca depoya yazabilen biri birleştirebilir.";
-"Panel" = "Panel";
 "Rebase" = "Rebase Et";
 "Rebase onto %@?" = "%@ üzerine rebase edilsin mi?";
 "Rebase onto %@…" = "%@ Üzerine Rebase Et…";

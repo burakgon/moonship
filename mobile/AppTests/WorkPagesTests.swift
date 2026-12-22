@@ -67,7 +67,10 @@ import Testing
         fleet.pagesInColumn = true
         fleet.open(.pull, of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && UserDefaults.standard.bool(forKey: "wide-panel"))
+        // A chat's About too, at the part asked for.
+        fleet.open(.about(.context), of: ids[0], on: host)
+        #expect(fleet.openPages.isEmpty && host.inspectorTool == .about && host.aboutPart == .context)
         fleet.open(.notes, of: ids[0], on: host)
-        #expect(fleet.openPages.map(\.page) == [.notes] && host.inspectorTool == .pull)
+        #expect(fleet.openPages.map(\.page) == [.notes] && host.inspectorTool == .about)
     }
 }

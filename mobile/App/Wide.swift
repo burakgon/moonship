@@ -71,11 +71,16 @@ struct WidePanel: View {
                 .padding(.horizontal, 2)
             }
             .scrollIndicators(.hidden)
-            .frame(height: 44)
+            .frame(height: Measure.target)
             switch shown {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
-            case .about: WideAbout(terminal: terminal).id(terminal.id)
+            case .about:
+                ColumnStack {
+                    ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: host.aboutPart)
+                        .id(host.aboutPart)
+                }
+                .id(terminal.id)
             case .files: ProjectPicker(host: host, terminal: terminal).id(terminal.id)
             }
         }
@@ -98,6 +103,8 @@ struct WidePanel: View {
             Text(title).font(.subheadline).lineLimit(1).foregroundStyle(on ? .primary : Ink.secondary)
                 .padding(.horizontal, 11).frame(height: 30)
                 .background(on ? Ink.focus : .clear, in: .rect(cornerRadius: 8))
+                // A finger has the whole height of their line.
+                .frame(height: Measure.target).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -105,40 +112,13 @@ struct WidePanel: View {
     }
 }
 
-/// Changes or the pull request in the column, with a stack of its own: what
-/// their rows open stays there, beside the work.
+/// Changes, the pull request or About in the column, with a stack of its own:
+/// what their rows open stays there, beside the work.
 private struct ColumnStack<Page: View>: View {
     @ViewBuilder let page: Page
     @State private var open = ColumnPages()
 
     var body: some View {
         NavigationStack(path: $open.pages) { page.opensWorkPages() }.environment(\.columnPages, open)
-    }
-}
-
-/// About in the column: the chat's panels the agent offers, one at a time.
-private struct WideAbout: View {
-    let terminal: Terminal
-    @State private var chosen: ChatPanel?
-
-    var body: some View {
-        let feed = terminal.chatFeed()
-        let offered = ChatPanel.offered(feed).filter { $0 != .todos }
-        let panel = chosen.flatMap { offered.contains($0) ? $0 : nil } ?? offered.first
-        VStack(spacing: 0) {
-            if offered.count > 1 {
-                Picker("Panel", selection: Binding(get: { panel }, set: { chosen = $0 })) {
-                    ForEach(offered) { Text($0.title).tag(Optional($0)) }
-                }
-                .pickerStyle(.segmented).padding(.horizontal, 8).padding(.bottom, 6)
-            }
-            if let panel {
-                ChatPanelLook(feed: feed, panel: panel).id(panel)
-            } else {
-                ContentUnavailableView(
-                    "Nothing to show", systemImage: "info.circle",
-                    description: Text("\(feed.agentName) tells nothing of itself here.").foregroundStyle(Ink.secondary))
-            }
-        }
     }
 }

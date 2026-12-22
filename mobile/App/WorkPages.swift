@@ -38,6 +38,7 @@ enum WorkPage: Hashable {
         case .changes: .changes
         case .pull: .pull
         case .folder: .files
+        case .about: .about
         default: nil
         }
     }
@@ -88,6 +89,7 @@ extension Fleet {
         guard host.selected == terminal else { return }
         if pagesInColumn, let tool = page.tool {
             host.inspectorTool = tool
+            if case .about(let part) = page { host.aboutPart = part }
             UserDefaults.standard.set(true, forKey: "wide-panel")
         } else {
             pages = [WorkRoute(page, terminal, on: host)]
