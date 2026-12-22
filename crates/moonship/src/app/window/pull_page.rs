@@ -41,7 +41,10 @@ impl Viewer {
         self.set_aside();
         self.agent_picker = None;
         self.finding = None;
-        let mut page = match self.pull_pages.iter().position(|page| page.id == id && page.connection.same(&self.connection)) {
+        // The page kept of it, with what is written there: another pull
+        // request in the same workspace has its own.
+        let kept = |page: &PullPage| page.id == id && page.connection.same(&self.connection) && (page.number == number || page.number == 0);
+        let mut page = match self.pull_pages.iter().position(kept) {
             Some(at) => {
                 let mut page = self.pull_pages.remove(at);
                 page.again(view, number);
@@ -108,10 +111,19 @@ impl Viewer {
             self.close_pull_page(view);
             return;
         }
+        let unknown = page.number == 0;
         if let Some(Pulled::Tell(text)) = page.wake(view) {
             let id = page.id.clone();
             self.close_pull_page(view);
             self.tell_workspace_agent(view, &id, text);
+        } else if unknown && page.number != 0 {
+            // The one of its branch is known now: its page is the one kept.
+            let kept = |kept: &PullPage| kept.id == page.id && kept.number == page.number && kept.connection.same(&page.connection);
+            if let Some(at) = self.pull_pages.iter().position(kept) {
+                let mut kept = self.pull_pages.remove(at);
+                kept.again(view, kept.number);
+                self.pull_page = Some(kept);
+            }
         }
         self.tell_page_its_agent();
     }

@@ -477,6 +477,74 @@ fn a_review_put_away_comes_back_with_its_words() {
     }
 }
 
+/// Two pull requests of the list opened one after the other stand in the one
+/// tab of their project: what is written on the page of one is not on the
+/// other's, and is there again on its own, also where View › Pull Request
+/// asks for the one of the branch.
+#[test]
+fn what_is_written_on_a_pull_request_is_on_no_other_opened_after_it() {
+    let host = Client::new();
+    at_github(&host);
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page119"), page.replace("128", "119").replace("Draw less", "Bump the renderer").replace("PR_1", "PR_2")).unwrap();
+    let rows = [pull_json(128, "Draw less", "alex", "FAILURE", "CHANGES_REQUESTED", false), pull_json(119, "Bump the renderer", "sam", "SUCCESS", "REVIEW_REQUIRED", true)];
+    let list = format!(
+        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","pullRequests":{{"totalCount":2,"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{}]}}}}}}}}"#,
+        rows.join(",")
+    );
+    std::fs::write(host.0.join("list"), list).unwrap();
+    let telling = GH.replace("    *viewerDefaultMergeMethod*)", "    *'pullRequests(states:'*) cat \"$HOME/list\" ;;\n    *viewerDefaultMergeMethod*'\"number\":119'*) cat \"$HOME/page119\" ;;\n    *viewerDefaultMergeMethod*)");
+    assert_ne!(telling, GH);
+    install_in(&host, "gh", &telling);
+    let folder = host.0.join("Orbit");
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1736 1133");
+    app.ask("focus in");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    let open = |app: &mut App, number: u32| {
+        app.ask("command 121");
+        see(app, &format!("\npulls row #{number} "));
+        // A press on the row chosen opens it.
+        app.click(&format!("pulls row #{number}"));
+        if app.scene().contains("\npulls page ") {
+            app.click(&format!("pulls row #{number}"));
+        }
+        see(app, &format!(" #{number} open\n"));
+        app.click("pr tab-conversation");
+        see(app, "\npr comment-field ");
+    };
+    open(&mut app, 128);
+    app.click("pr comment-field");
+    app.ask("paste Half a thought");
+    see(&mut app, " focus text Half a thought\n");
+    app.click("pr review");
+    app.ask("paste Reads well.");
+    see(&mut app, " focus text Reads well.\n");
+    app.click("pr review");
+    open(&mut app, 119);
+    assert!(!app.scene().contains("Half a thought"), "{}", app.scene());
+    app.click("pr review");
+    see(&mut app, "\npr review-field ");
+    assert!(!app.scene().contains("Reads well."), "{}", app.scene());
+    app.ask("paste One question.");
+    see(&mut app, " focus text One question.\n");
+    app.ask(COMMAND_RETURN);
+    until(|| writes(&host).contains("One question."));
+    assert!(writes(&host).contains("PR_2") && !writes(&host).contains("PR_1"), "{}", writes(&host));
+    open(&mut app, 128);
+    see(&mut app, " text Half a thought\n");
+    app.click("pr review");
+    see(&mut app, " focus text Reads well.\n");
+    // Asked for by its branch, it is the same page.
+    open(&mut app, 119);
+    app.ask("command 120");
+    see(&mut app, " #128 open\n");
+    see(&mut app, " text Half a thought\n");
+}
+
 /// The review's card stands over the conversation: a press on its field
 /// gives it the keys, not the reply's field behind it.
 #[test]
