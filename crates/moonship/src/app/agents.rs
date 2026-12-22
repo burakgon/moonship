@@ -724,6 +724,10 @@ pub struct Agents {
     /// The row chosen in its list.
     pub chosen: Option<Pick>,
     pub adding: Option<Adding>,
+    /// The page went, and stays only for what is on its way; and what was
+    /// refused with nothing of it in sight, for the window to say.
+    gone: bool,
+    unsaid: Vec<String>,
     /// The account whose Remove is being asked.
     removing: Option<String>,
     /// The fields of the account chosen, as typed.
@@ -809,6 +813,8 @@ impl Agents {
             tab: 0,
             chosen: None,
             adding: None,
+            gone: false,
+            unsaid: Vec::new(),
             removing: None,
             name: TextField::default(),
             arguments: TextField::default(),
@@ -999,6 +1005,42 @@ impl Agents {
         due
     }
 
+    /// The page goes, as Settings shows another section or closes: what is
+    /// typed in a field is kept, as leaving it for another keeps it. The
+    /// window keeps the page as long as something is `unanswered`.
+    pub fn leave(&mut self, waker: &Waker) {
+        (self.gone, self.refused) = (true, None);
+        self.blur(waker);
+        if let Some((section, id, _, why)) = self.refused.take() {
+            self.unsaid.push(self.not_changed(section, &id, &why));
+        }
+    }
+
+    /// Whether a change is on its way, or waits to be sent.
+    pub fn unanswered(&self) -> bool {
+        self.sending.is_some() || !self.queue.is_empty()
+    }
+
+    /// What was refused with nothing of it in sight, once.
+    pub fn unsaid(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsaid)
+    }
+
+    fn not_changed(&self, section: usize, id: &str, why: &str) -> String {
+        let section = &self.sections[section];
+        let whose = section.profile(id).map_or("The profile", |profile| profile.title.as_str());
+        format!("{whose} was not changed. {}", section.said(why))
+    }
+
+    fn not_done(&self, job: &Job, added: bool, why: &str) -> String {
+        if job.control != Control::Add {
+            return self.not_changed(job.section, &job.id, why);
+        }
+        // The key its computer names first is the form's to show.
+        let why = self.sections[job.section].said(why.split_once(": ").filter(|(key, _)| !key.contains(' ')).map_or(why, |(_, rest)| rest));
+        if added { format!("{} was added, without a sign-in of its own. {why}", job.shown) } else { format!("{} was not added. {why}", job.shown) }
+    }
+
     /// Takes what came; whether anything did.
     pub fn poll(&mut self, waker: &Waker) -> bool {
         let mut came = false;
@@ -1056,6 +1098,9 @@ impl Agents {
         // Not while the form is open: its rows are the form's then, not
         // those of the profile behind it.
         let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && self.adding.is_none();
+        if let Some(why) = answer.refused.as_deref().filter(|_| self.gone) {
+            self.unsaid.push(self.not_done(&job, answer.added.is_some(), why));
+        }
         let env = matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable) && shown_here && job.control != Control::Add;
         let section = &mut self.sections[job.section];
         if let Some(body) = &answer.body {

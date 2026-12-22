@@ -326,7 +326,17 @@ impl Viewer {
                     page.inside = place;
                 }
             }
-            (Some(true), false) => self.browser_more.page = None,
+            (Some(true), false) => {
+                let Some(mut page) = self.browser_more.page.take() else { return };
+                match page.leave(self.browser_profiles()) {
+                    Ok(false) => {}
+                    Ok(true) => self.keep_profiles(view),
+                    Err(why) => {
+                        let name = self.browser_profiles().name(&page.chosen);
+                        self.toast_failed(view, format!("{name} was not renamed. {why}"));
+                    }
+                }
+            }
             _ => {}
         }
     }

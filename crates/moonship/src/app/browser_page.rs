@@ -299,6 +299,15 @@ impl BrowserPage {
         self.saved.map(|at| at + card::SAVED_FOR)
     }
 
+    /// The page goes, as Settings shows another section or closes: the name
+    /// typed is kept, as leaving its field keeps it. Whether it changed, or
+    /// why it cannot be the profile's.
+    pub fn leave(&mut self, profiles: &mut Profiles) -> Result<bool, String> {
+        self.refused = None;
+        let changed = self.focus == Some(Spot::Name) && self.keep_name(profiles);
+        self.refused.take().map_or(Ok(changed), Err)
+    }
+
     /// Keeps the name typed, if it changed: whether it did.
     fn keep_name(&mut self, profiles: &mut Profiles) -> bool {
         if matches!(self.chosen.as_str(), DEFAULT | PRIVATE) || profiles.find(&self.chosen).is_none() {
@@ -1494,6 +1503,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_name_typed_is_kept_as_the_page_goes_and_why_it_cannot_be_is_told() {
+        let mut profiles = Profiles::read("");
+        let (work, _) = (profiles.add("Work").unwrap(), profiles.add("Home").unwrap());
+        let mut left = |typed: &str, focus: Option<Spot>| {
+            let mut page = BrowserPage::new(&profiles, Some(&work));
+            (page.name, page.focus) = (TextField::new(typed.into(), false), focus);
+            (page.leave(&mut profiles), profiles.name(&work))
+        };
+        assert_eq!(left("Office", Some(Spot::Name)), (Ok(true), "Office".into()));
+        assert_eq!(left("Office", Some(Spot::Name)), (Ok(false), "Office".into()));
+        assert!(matches!(left("Home", Some(Spot::Name)), (Err(why), name) if !why.is_empty() && name == "Office"));
+        assert_eq!(left("Other", None), (Ok(false), "Office".into()));
     }
 
     #[test]

@@ -15,7 +15,54 @@ pub(super) enum Over {
     Actions,
 }
 
+/// A page of Settings that went while something asked for on it was on its
+/// way to its computer: kept till that answered.
+pub(super) enum Left {
+    Agents(Box<crate::app::agents::Agents>),
+    Projects(Box<crate::app::projects_page::ProjectsPage>),
+}
+
 impl Viewer {
+    /// Keeps a page of Settings that goes for as long as an answer to it is
+    /// to come.
+    fn leave_page(&mut self, view: View, mut left: Left) {
+        match &mut left {
+            Left::Agents(page) => page.leave(&view.waker()),
+            Left::Projects(page) => page.leave_page(&view.waker()),
+        }
+        self.left_pages.push(left);
+        self.tend_left_pages(view);
+    }
+
+    /// Takes in what came for the pages that went. What a computer refused
+    /// is said in the window, as there is no page to say it on; one that was
+    /// opened since reads what it shows again.
+    fn tend_left_pages(&mut self, view: View) {
+        let waker = view.waker();
+        let (mut refused, mut agents, mut projects) = (Vec::new(), false, false);
+        self.left_pages.retain_mut(|left| match left {
+            Left::Agents(page) => {
+                agents |= page.poll(&waker);
+                refused.extend(page.unsaid());
+                page.unanswered()
+            }
+            Left::Projects(page) => {
+                projects |= page.poll(&waker);
+                refused.extend(page.unsaid());
+                page.unanswered()
+            }
+        });
+        if let Some(page) = self.agents_card.as_mut().filter(|_| agents) {
+            page.ask(&waker, false);
+        }
+        if let Some(page) = self.projects_page.as_mut().filter(|_| projects) {
+            page.look(&waker, true);
+        }
+        for why in refused {
+            self.toast_failed(view, why);
+        }
+    }
+
     /// The card over Settings now: one opened from Settings, still open,
     /// with Settings still there under it.
     pub(super) fn over_settings(&self) -> Option<Over> {
@@ -127,6 +174,9 @@ impl Viewer {
 
     /// Every event for what is in front, while the card shows.
     pub(super) fn settings_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Wake) && !self.left_pages.is_empty() {
+            self.tend_left_pages(view);
+        }
         // What was read beside it, and Saved once its moment is over.
         if let (Event::Wake, Some(card)) = (event, &mut self.screen) {
             if card.wake() | card.keys.as_mut().is_some_and(|page| page.wake()) {
@@ -436,7 +486,11 @@ impl Viewer {
                     card.stand_still(self.size, self.glyphs.scale);
                 }
             }
-            (Some(true), false) => self.agents_card = None,
+            (Some(true), false) => {
+                if let Some(page) = self.agents_card.take() {
+                    self.leave_page(view, Left::Agents(Box::new(page)));
+                }
+            }
             _ => {}
         }
         // Computers and Phones, the same.
@@ -466,7 +520,11 @@ impl Viewer {
                     page.inside = place;
                 }
             }
-            (Some(true), false) => self.projects_page = None,
+            (Some(true), false) => {
+                if let Some(page) = self.projects_page.take() {
+                    self.leave_page(view, Left::Projects(Box::new(page)));
+                }
+            }
             _ => {}
         }
         if let Some(card) = &mut self.screen {

@@ -505,6 +505,10 @@ pub struct ProjectsPage {
     what_runs: bool,
     /// Import .env… waits for its file.
     pub importing: bool,
+    /// The page went, and stays only for what is on its way; and what was
+    /// refused since, for the window to say.
+    gone: bool,
+    unsaid: Vec<String>,
     tx: mpsc::Sender<Answer>,
     rx: mpsc::Receiver<Answer>,
 }
@@ -548,6 +552,8 @@ impl ProjectsPage {
             details: HashSet::new(),
             what_runs: false,
             importing: false,
+            gone: false,
+            unsaid: Vec::new(),
             tx,
             rx,
         }
@@ -718,11 +724,56 @@ impl ProjectsPage {
         any
     }
 
+    /// The page goes, as Settings shows another section or closes: what is
+    /// typed in a field is kept, as leaving it for another keeps it. The
+    /// window keeps the page as long as something is `unanswered`.
+    pub fn leave_page(&mut self, waker: &Waker) {
+        (self.gone, self.refused) = (true, None);
+        self.leave(None, waker);
+        self.say_refused(self.tab, &Asked::Change(self.root().map(str::to_owned), String::new()));
+    }
+
+    /// Whether what was asked for is still to be answered.
+    pub fn unanswered(&self) -> bool {
+        !self.on_way.is_empty()
+    }
+
+    /// What was refused with the page no longer there to say it, once.
+    pub fn unsaid(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsaid)
+    }
+
+    /// What was refused of `asked`, which the page would say under its row,
+    /// is the window's to say once the page went.
+    fn say_refused(&mut self, at: usize, asked: &Asked) {
+        let Some((_, why)) = self.refused.take_if(|_| self.gone) else { return };
+        let named = |root: &str| self.sections.get(at).and_then(|section| section.listed(root)).map_or_else(|| root.rsplit('/').next().unwrap_or_default().to_owned(), |listed| listed.name.clone());
+        self.unsaid.push(match asked {
+            Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
+            Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
+            Asked::Publish(root) => format!("{} was not published. {why}", named(root)),
+            Asked::Remove(root) => format!("{} was not removed. {why}", named(root)),
+            Asked::Clone => format!("The repository was not cloned. {why}"),
+            Asked::New => format!("The project was not made. {why}"),
+            Asked::Change(Some(root), _) | Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
+            _ => why,
+        });
+    }
+
     fn take(&mut self, answer: Answer, waker: &Waker) {
+        let (at, asked) = (answer.section, answer.asked.clone());
+        self.take_in(answer, waker);
+        self.say_refused(at, &asked);
+    }
+
+    fn take_in(&mut self, answer: Answer, waker: &Waker) {
         let Answer { section: at, asked, said } = answer;
         if said.as_ref().is_err_and(|why| why == crate::projects::UNKNOWN) {
             if let Some(section) = self.sections.get_mut(at) {
                 section.earlier = true;
+            }
+            if self.gone {
+                self.on_way.clear();
             }
             return;
         }
@@ -1031,6 +1082,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Import(root) => {
+                self.on_way.remove("var:paste");
                 match said {
                     Ok(text) => self.import_env(at, root, &text, waker),
                     Err(why) => self.refused = Some(("var:paste".into(), why)),
@@ -1292,7 +1344,6 @@ impl ProjectsPage {
     }
 
     fn import_env(&mut self, at: usize, root: String, text: &str, waker: &Waker) {
-        self.on_way.remove("var:paste");
         if at != self.tab || self.root() != Some(root.as_str()) {
             return;
         }

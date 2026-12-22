@@ -1476,7 +1476,7 @@ impl ProjectsPage {
 
     /// Keeps what the field with the keys says, unless the keys go to `to`
     /// in the same row being typed.
-    fn leave(&mut self, to: Option<&Spot>, waker: &Waker) {
+    pub(super) fn leave(&mut self, to: Option<&Spot>, waker: &Waker) {
         let Some(Spot::Field(control)) = self.focus.clone() else { return };
         if let (Control::EnvName(a), Some(Spot::Field(Control::EnvValue(b)))) = (control, to)
             && a == *b

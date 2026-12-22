@@ -574,6 +574,7 @@ fn open(
         hooking: None,
         computers: None,
         computer_draft: None,
+        left_pages: Vec::new(),
         explorer: Default::default(),
         project_actions: Default::default(),
         files: None,
@@ -1272,6 +1273,8 @@ struct Viewer {
     /// it for a new one and not saved.
     computers: Option<super::computers::Computers>,
     computer_draft: Option<super::computers::Form>,
+    /// Pages of Settings that went while a change was on its way.
+    left_pages: Vec<setting_card::Left>,
     explorer: explorer::Explorer,
     project_actions: projects::ProjectActions,
     files: Option<Box<super::files::Files>>,

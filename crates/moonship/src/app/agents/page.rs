@@ -1864,7 +1864,7 @@ impl Agents {
     }
 
     /// Leaves the field that holds the keys: what was typed is kept.
-    fn blur(&mut self, waker: &Waker) {
+    pub(super) fn blur(&mut self, waker: &Waker) {
         if let Some(Spot::Field(control)) = self.focus {
             self.focus = None;
             // Every field is kept when it is left, as Return keeps it; the

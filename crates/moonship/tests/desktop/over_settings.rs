@@ -170,6 +170,53 @@ fn the_keys_of_text_edit_the_fields_of_settings_pages_and_of_a_projects_actions(
     write_over(&mut app, "agents-field add");
 }
 
+/// What is typed on a page of Settings is kept as another section shows and
+/// as Settings closes, as it is by a press elsewhere on the page. What its
+/// computer or the page itself would not take is said in the window then:
+/// it was gone without a word.
+#[test]
+fn what_is_typed_on_a_page_of_settings_is_kept_as_another_section_shows_and_as_settings_closes() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", "#!/bin/sh\necho '2.1.0 (Claude Code)'\n");
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[claude]\nname = Personal\n\n[claude@work]\nname = Work\n").unwrap();
+    let profiles = host.0.join("config/profiles");
+    let kept = |words: &str| until(|| std::fs::read_to_string(&profiles).unwrap().contains(words));
+    let mut app = orbit(&host);
+    let write = |app: &mut App, page: &str, row: &str, field: &str, words: &str| {
+        app.ask(&format!("settings {page}"));
+        app.click(row);
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{row} ")) && line.contains(" chosen")));
+        app.click(field);
+        app.ask("command 21");
+        app.ask(&format!("commit {words}"));
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{field} ")) && line.contains(&format!("| {words}"))));
+    };
+    let said = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.ends_with(words)));
+    let work = "agents-account local.claude@work";
+    write(&mut app, "agents", work, "agents-field name", "Errands");
+    app.click("setting section-general");
+    kept("name = Errands");
+    write(&mut app, "agents", work, "agents-field arguments", "--chrome");
+    app.click("setting close");
+    kept("arguments = --chrome");
+    // What cannot be is said, by the page as by the computer.
+    write(&mut app, "agents", work, "agents-field arguments", "--say 'half");
+    app.click("setting section-general");
+    said(&mut app, " Claude Code · Errands was not changed. A quote is left open.");
+    write(&mut app, "agents", work, "agents-field arguments", "--resume x");
+    send_key(&mut app, ESCAPE, 0);
+    app.click("agents-field arguments");
+    // A project's, the same.
+    app.ask("settings projects");
+    app.click("projects-row Orbit");
+    app.click("projects-part setup");
+    write(&mut app, "projects", "projects-row Orbit", "projects-field setup", "pnpm install");
+    app.click("setting section-general");
+    let folder = host.0.join("Orbit");
+    until(|| host.ok(&["projects", "setup", folder.to_str().unwrap()]).contains("pnpm install"));
+}
+
 #[test]
 fn the_actions_sheet_opened_from_the_window_closes_as_before() {
     let host = Client::new();
