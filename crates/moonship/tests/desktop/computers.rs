@@ -508,6 +508,38 @@ fn an_action_not_added_yet_stays_with_its_computer_and_one_that_hangs_holds_up_n
     drop(held);
 }
 
+/// A server started by an action says its address once another computer is
+/// in front: nothing is opened or looked for there, and the action's own
+/// menu has the address.
+#[test]
+fn an_address_said_once_another_computer_is_in_front_is_opened_on_neither_and_kept_in_the_actions_menu() {
+    let pair = Pair::new();
+    terminal_in(&pair.here, "Orbit", "Orbit shell");
+    terminal_in(&pair.there, "Atlas", "Atlas shell");
+    let folder = pair.here.0.join("Orbit");
+    let serve = "until [ -e go ]; do sleep 0.1; done; echo http://localhost:4321/; sleep 600";
+    pair.here.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Serve", serve, "--opens"]);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
+    let button = |app: &mut App, says: &str| until(|| app.scene().lines().any(|line| line.starts_with("button actions.run ") && line.ends_with(says)));
+    button(&mut app, " Serve idle");
+    app.ask("command 210");
+    button(&mut app, " Serve running");
+    // Its Terminal is looked at for the address from here on.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    choose_computer(&mut app, "studio");
+    see(&mut app, "active-computer studio ");
+    std::fs::write(folder.join("go"), "").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(!app.scene().contains("port 4321"), "{}", app.scene());
+    assert_eq!(app.ask("links").trim(), "ok");
+    choose_computer(&mut app, THIS);
+    see(&mut app, "active-computer local ");
+    button(&mut app, " Serve running");
+    assert!(app.menu_from("button actions.run").iter().any(|item| item == "Open localhost:4321/"), "{}", app.scene());
+}
+
 /// The pages of the middle close with their computer, and a file waits in
 /// its tab, with what was written in it and is not saved.
 #[test]

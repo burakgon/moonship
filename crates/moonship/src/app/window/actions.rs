@@ -44,9 +44,11 @@ enum Done {
     /// The end of what a failed action printed, for its workspace's agent.
     /// `choose` offers the agents to give it to, also where one is at
     /// work.
-    Output { terminal: u32, words: String, choose: bool },
+    /// `of` is the name of the Terminal's computer: another has one of the
+    /// same number.
+    Output { of: String, terminal: u32, words: String, choose: bool },
     /// The address a server said, once.
-    Address { terminal: u32, url: String },
+    Address { of: String, terminal: u32, url: String },
     /// What a computer answered for the Edit Actions page; after a
     /// refusal, what it says now. `changes` where more than the list was
     /// asked for.
@@ -67,12 +69,12 @@ pub(super) struct Desk {
     /// The failed action in front, as its bar says it (0.31).
     pub(super) failure: super::failure_bar::Failure,
     /// Runs this window started whose server's address it opens once said:
-    /// by workspace and action, until their Terminal is known.
-    wanted: Vec<(String, String, Instant)>,
-    /// Terminals whose address is looked for, or was.
-    watched: HashSet<u32>,
+    /// by computer, workspace and action, until their Terminal is known.
+    wanted: Vec<(String, String, String, Instant)>,
+    /// Terminals whose address is looked for, or was, by their computers.
+    watched: HashSet<(String, u32)>,
     /// The addresses running actions said, by their Terminals.
-    addresses: HashMap<u32, String>,
+    addresses: HashMap<(String, u32), String>,
     /// The Edit Actions page, while it shows.
     pub(super) page: Option<crate::app::actions::page::Page>,
     /// The end of the page's last request to each computer, by its name: the
@@ -134,8 +136,8 @@ impl Viewer {
 
     fn actions_done(&mut self, view: View, done: Done) {
         match done {
-            Done::Output { terminal, words, choose } => {
-                if self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(terminal).is_some()) {
+            Done::Output { of, terminal, words, choose } => {
+                if of == self.connection.name() && self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(terminal).is_some()) {
                     if choose {
                         let running: Vec<u32> = self.agents_beside(terminal).into_iter().map(|(id, _)| id).collect();
                         self.offer_agents(view, &running, &super::handing::Words { text: words, notes: None, files: None });
@@ -144,9 +146,14 @@ impl Viewer {
                     }
                 }
             }
-            Done::Address { terminal, url } => {
-                self.desk.addresses.insert(terminal, url.clone());
-                self.open_address(view, terminal, &url);
+            // With another computer in front it opens nothing: the action's
+            // menu has it once its own is in front again.
+            Done::Address { of, terminal, url } => {
+                let here = of == self.connection.name();
+                self.desk.addresses.insert((of, terminal), url.clone());
+                if here {
+                    self.open_address(view, terminal, &url);
+                }
             }
             Done::Page { of, answer, now, changes } => {
                 if let Ok(body) = &answer
@@ -240,7 +247,7 @@ impl Viewer {
         }
         if let Some(old) = state.terminal() {
             let _ = self.requests.send((Request::Close { id: old, helpers: false }, None));
-            self.desk.addresses.remove(&old);
+            self.desk.addresses.remove(&self.numbered(old));
         }
         self.start_action(view, &ws, &action);
     }
@@ -263,8 +270,9 @@ impl Viewer {
             actions.last.clone_from(&action.id);
         }
         if action.opens {
-            self.desk.wanted.retain(|(w, a, _)| !(*w == ws.id && *a == action.id));
-            self.desk.wanted.push((ws.id.clone(), action.id.clone(), Instant::now()));
+            let of = self.connection.name();
+            self.desk.wanted.retain(|(on, w, a, _)| !(on == of && *w == ws.id && *a == action.id));
+            self.desk.wanted.push((of.to_owned(), ws.id.clone(), action.id.clone(), Instant::now()));
         }
     }
 
@@ -273,9 +281,14 @@ impl Viewer {
         let Some((ws, action)) = self.found_action(workspace, id) else { return };
         if let Some(terminal) = self.bar.as_ref().and_then(|bar| bar.action_state(&ws, id).terminal()) {
             let _ = self.requests.send((Request::Close { id: terminal, helpers: false }, None));
-            self.desk.addresses.remove(&terminal);
+            self.desk.addresses.remove(&self.numbered(terminal));
         }
         self.start_action(view, &ws, &action);
+    }
+
+    /// A Terminal of the computer in front, among those of every computer.
+    fn numbered(&self, terminal: u32) -> (String, u32) {
+        (self.connection.name().to_owned(), terminal)
     }
 
     /// Control-C, as the person would type it: the command ends as it
@@ -289,7 +302,7 @@ impl Viewer {
         let mut menu = Menu::new();
         menu.add(format!("Restart {}", action.name), Offer::Act(Act::Restart(ws.id.clone(), action.id.clone())));
         menu.add(format!("Stop {}", action.name), Offer::Act(Act::Stop(terminal)));
-        if let Some(url) = self.desk.addresses.get(&terminal) {
+        if let Some(url) = self.desk.addresses.get(&self.numbered(terminal)) {
             menu.rule();
             menu.add(format!("Open {}", url.split_once("://").map_or(url.as_str(), |(_, rest)| rest)), Offer::Act(Act::Address(terminal, url.clone())));
         }
@@ -495,7 +508,7 @@ impl Viewer {
             let done = match read_rows(&route, terminal, true) {
                 Some(rows) => {
                     let output = crate::projects::actions::tail(&rows, 60);
-                    Done::Output { terminal, words: crate::app::actions::failure_words(&action.name, &action.command, code, &output), choose }
+                    Done::Output { of: route.name().to_owned(), terminal, words: crate::app::actions::failure_words(&action.name, &action.command, code, &output), choose }
                 }
                 None => Done::Said(format!("Could not read what {} printed.", action.name)),
             };
@@ -516,18 +529,22 @@ impl Viewer {
         }
         let now = Instant::now();
         let wanted = std::mem::take(&mut self.desk.wanted);
-        for (workspace, id, since) in wanted {
+        for (of, workspace, id, since) in wanted {
             if now.duration_since(since) > Duration::from_secs(30) {
+                continue;
+            }
+            if of != self.connection.name() {
+                self.desk.wanted.push((of, workspace, id, since));
                 continue;
             }
             let Some((ws, _)) = self.found_action(&workspace, &id) else { continue };
             let state = self.bar.as_ref().map_or(State::Idle, |bar| bar.action_state(&ws, &id));
             let State::Running(terminal) = state else {
-                self.desk.wanted.push((workspace, id, since));
+                self.desk.wanted.push((of, workspace, id, since));
                 continue;
             };
-            if !self.desk.watched.insert(terminal) {
-                self.desk.wanted.push((workspace, id, since));
+            if !self.desk.watched.insert((of.clone(), terminal)) {
+                self.desk.wanted.push((of, workspace, id, since));
                 continue;
             }
             let route = self.connection.clone();
@@ -542,7 +559,7 @@ impl Viewer {
                     // much may have scrolled its address off.
                     let Some(rows) = read_rows(&route, terminal, look % 6 == 5) else { return };
                     if let Some(url) = crate::projects::actions::address(&rows.join("\n")) {
-                        if tx.send(Done::Address { terminal, url }).is_ok() {
+                        if tx.send(Done::Address { of, terminal, url }).is_ok() {
                             waker.wake();
                         }
                         return;
