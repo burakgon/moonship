@@ -502,6 +502,7 @@ struct MoreSheet: View {
             .closesSheet()
         }
         .addsOver()
+        .wholeSheet(!pages.path.isEmpty)
         .onAppear { waits = !reached }
         // What was asked here is answered once its computer is reached, or
         // gone: but not over what is being written.

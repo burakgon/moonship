@@ -44,6 +44,7 @@ struct AddProject: View {
         .onChange(of: host.canInteract ? host.connectionID : nil, initial: true) { _, now in
             if let now, !host.projects.saving { connection = now }
         }
+        .wholeSheet(browsing)
         .navigationDestination(isPresented: $browsing) {
             if let reader, host.connectionID == connection {
                 ProjectFolders(host: host, terminal: reader, folder: origin) { choice in

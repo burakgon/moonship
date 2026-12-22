@@ -2154,8 +2154,16 @@ final class Flows: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.buttons["project-browse"].waitForExistence(timeout: 15), app.debugDescription)
+        let form = app.navigationBars["Open Folder"]
+        let short = settledTop(form)
         button("project-browse").tap()
         button("project-folder-Projects").tap()
+        // They have the sheet's whole height, not that of the short form under them.
+        XCTAssertTrue(button("project-folder-Config").waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertLessThan(settledTop(app.navigationBars["Projects"]), short - 40)
+        for name in ["Config", "Docs", "Sources"] {
+            XCTAssertTrue(app.buttons["project-folder-" + name].firstMatch.isHittable, name + app.debugDescription)
+        }
         button("project-folder-Sources").tap()
         XCTAssertTrue(button("project-folder-Views").waitForExistence(timeout: 6), app.debugDescription)
         capture("A folder in a folder")
@@ -2175,6 +2183,39 @@ final class Flows: XCTestCase {
         let chosen = element("project-path")
         XCTAssertTrue(chosen.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(((chosen.value as? String) ?? "").hasSuffix("/Projects"), app.debugDescription)
+        XCTAssertEqual(settledTop(form), short, accuracy: 2, "The form is short again")
+    }
+
+    /// A sheet as short as its first page has its whole height for the pages
+    /// opened over it, however many, and is short again after them.
+    func testPagesOverAShortSheetHaveItsWholeHeight() throws {
+        startAt("sheet:computers")
+        let list = app.navigationBars["Computers"]
+        XCTAssertTrue(list.waitForExistence(timeout: 15), app.debugDescription)
+        let short = settledTop(list)
+        button("computer-Studio").tap()
+        // Beside the sheet the list of sessions bears the computer's name too.
+        XCTAssertLessThan(settledTop(element("computer-page")), short - 40)
+        visibleButton("computer-edit").tap()
+        XCTAssertLessThan(settledTop(app.navigationBars["Name and Address"]), short - 40, "A page over a page keeps it")
+        capture("A page over a page of a short sheet")
+        back()
+        back()
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(settledTop(list), short, accuracy: 2, "The list is short again")
+    }
+
+    /// Where the upper edge of something in a sheet comes to rest.
+    private func settledTop(_ element: XCUIElement) -> CGFloat {
+        XCTAssertTrue(element.waitForExistence(timeout: 5), app.debugDescription)
+        var top = element.frame.minY
+        for _ in 0..<12 {
+            Thread.sleep(forTimeInterval: 0.3)
+            let now = element.frame.minY
+            if abs(now - top) < 0.5 { return now }
+            top = now
+        }
+        return top
     }
 
     /// Back from the last page over a session is that session, alive, on a

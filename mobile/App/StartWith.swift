@@ -26,6 +26,8 @@ enum GroupInk {
 enum SheetFit {
     /// The grabber and the navigation bar of a sheet.
     static let bar: CGFloat = 64
+    /// The whole height of a card on a wide screen, where there is room for it.
+    static let whole: CGFloat = 640
 
     static func detents(_ page: CGFloat) -> Set<PresentationDetent> {
         page > 0 ? [.height(page + bar)] : [.large]
@@ -34,31 +36,70 @@ enum SheetFit {
 
 /// A sheet as tall as the list or page it scrolls, which a hand can still
 /// pull to the whole height; on a wide screen a card in the middle, as tall
-/// as its content. Until the content is measured, the whole height.
+/// as its content. Until the content is measured, the whole height. It
+/// measures its first page alone: those opened over it say `wholeSheet`.
 struct FittedSheet: ViewModifier {
     @State private var page: CGFloat = 0
     @State private var detent: PresentationDetent = .large
+    @State private var room = SheetRoom()
+    /// The person had pulled it to the whole height before it was asked for.
+    @State private var pulled = false
 
     func body(content: Content) -> some View {
         let fitted: PresentationDetent = .height(page + SheetFit.bar)
+        let fits = page > 0 && !room.whole
         content
+            .environment(\.sheetRoom, room)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
                 let height = ceil(height)
                 guard height > 0, abs(height - page) >= 1 else { return }
                 // Kept where the person pulled it; else it follows its content.
-                let following = detent != .large || page == 0
+                let following = (detent != .large || page == 0) && !room.whole
                 page = height
                 if following { detent = .height(height + SheetFit.bar) }
             }
-            .frame(idealHeight: page > 0 ? page + SheetFit.bar : nil)
-            .presentationDetents(page > 0 ? [fitted, .large] : [.large], selection: $detent)
+            .onChange(of: room.whole) { _, whole in
+                if whole {
+                    pulled = page > 0 && detent == .large
+                    detent = .large
+                } else if page > 0 && !pulled {
+                    detent = .height(page + SheetFit.bar)
+                }
+            }
+            .frame(idealHeight: fits ? page + SheetFit.bar : room.whole ? SheetFit.whole : nil)
+            .presentationDetents(fits ? [fitted, .large] : [.large], selection: $detent)
             .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+    }
+}
+
+/// What the pages of a fitted sheet ask of it.
+@MainActor @Observable
+final class SheetRoom {
+    var whole = false
+}
+
+extension EnvironmentValues {
+    @Entry var sheetRoom: SheetRoom?
+}
+
+private struct WholeSheet: ViewModifier {
+    let on: Bool
+    @Environment(\.sheetRoom) private var room
+    /// A page that is itself open over another has nothing to say here: the
+    /// one under it has asked already.
+    @Environment(\.pushedPage) private var pushed
+
+    func body(content: Content) -> some View {
+        content.onChange(of: on, initial: true) { if !pushed { room?.whole = on } }
     }
 }
 
 extension View {
     /// As tall as what it holds: see ``FittedSheet``.
     func fittedSheet() -> some View { modifier(FittedSheet()) }
+    /// Said by the first page of a fitted sheet while others are open over
+    /// it: they are looked through, and a short form's height hides their rows.
+    func wholeSheet(_ on: Bool) -> some View { modifier(WholeSheet(on: on)) }
 }
 
 /// The ground of a sheet that leaves the work in sight under it. On OLED it

@@ -57,6 +57,7 @@ struct ComputerEditor: View {
             // to username. Give the active row room above both keyboard bars.
             .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
         }
+        .wholeSheet(advanced)
         .navigationDestination(isPresented: $advanced) { AdvancedConnection(profile: $profile) }
         .navigationTitle("Name and Address")
         .navigationBarTitleDisplayMode(.inline)
