@@ -554,6 +554,8 @@ impl Talks {
                             (Some(composer::Press::Edit(_)), _) => Some("Change".to_owned()),
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
+                            (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
+                            (Some(composer::Press::Unlink), _) => Some("Take the link away".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
