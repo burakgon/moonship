@@ -558,12 +558,23 @@ struct ReviewStep: View {
 
 // MARK: - The six digits
 
+extension VerticalAlignment {
+    /// A little over the middle, where the eye looks for it.
+    fileprivate static let inSight = VerticalAlignment(InSight.self)
+
+    private enum InSight: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.36 }
+    }
+}
+
 /// The digits that both sides show, to be compared on the computer; before
 /// them that it is being reached, and in their place why it did not come about.
 struct ConfirmStep: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.openURL) private var openURL
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 56
+    /// From the page's bar to its foot.
+    @State private var room: CGFloat = 0
     /// What the page says while it goes.
     @State private var last: Adding.Joining?
     @AccessibilityFocusState private var hearing: Bool
@@ -594,11 +605,11 @@ struct ConfirmStep: View {
             .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 440).frame(maxWidth: .infinity)
             .padding(.horizontal, Measure.margin).padding(.vertical, 24)
+            // Not by the scroll view's anchor: words that are longer than the
+            // page, after short ones, would begin above it.
+            .frame(minHeight: room, alignment: Alignment(horizontal: .center, vertical: .inSight))
         }
-        // A little over the middle, where the eye looks for it; what is
-        // longer than the page begins at its top.
-        .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0.36), for: .alignment)
-        .defaultScrollAnchor(.top, for: .sizeChanges)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .scrollBounceBehavior(.basedOnSize)
         .pageFoot {
             if case .failed(_, let again, _) = stand {

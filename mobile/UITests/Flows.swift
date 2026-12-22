@@ -3835,6 +3835,38 @@ final class Flows: XCTestCase {
         capture("Signed in", fold: false)
     }
 
+    /// It comes to be so within a few seconds; `said` is what stood there.
+    private func comes(
+        _ said: @autoclosure () -> String, file: StaticString = #filePath, line: UInt = #line,
+        _ met: @escaping () -> Bool
+    ) {
+        let so = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in met() }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [so], timeout: 5), .completed, said(), file: file, line: line)
+    }
+
+    /// What a pairing came to, and its digits, are longer than a small screen
+    /// in the largest text, and are read from their first line, though the
+    /// page was short before.
+    func testWhatAPairingSaysIsReadFromItsFirstLine() {
+        for (turkish, stand, name) in [
+            (false, "unanswered", "pair-error"), (true, "unanswered", "pair-error"), (true, "digits", "pair-code"),
+        ] {
+            startAt(
+                "sheet:\(stand)", turkish: turkish,
+                extra: [
+                    "-MoonshipBlank", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+                ])
+            let (words, bar) = (element(name), app.navigationBars.firstMatch)
+            XCTAssertTrue(words.waitForExistence(timeout: 10), app.debugDescription)
+            // Its page is pushed, and at rest a moment later.
+            RunLoop.current.run(until: Date() + 1)
+            comes("\(words.frame) under \(bar.frame)") {
+                (8...240).contains(words.frame.minY - bar.frame.maxY)
+            }
+            capture("\(stand) \(turkish ? "TR" : "EN")", fold: false)
+        }
+    }
+
     func testPairingAnExistingComputerWithAnAlternateNetwork() throws {
         continueAfterFailure = false
         app.launchArguments = [
