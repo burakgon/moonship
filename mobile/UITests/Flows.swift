@@ -745,9 +745,9 @@ final class Flows: XCTestCase {
         let liveFrame = grid.frame
         connectSimulatedKeyboard()
         let slider = app.sliders["history-position"].firstMatch
-        // An iPhone's simulator keeps ⌘↑ to itself, and a Duo's delivers no
-        // key for a while after the on-screen keyboard: a page back does as
-        // well, once it arrives.
+        // An iPhone's simulator keeps ⌘↑ to itself, and a Duo's loses the
+        // first keys: a page back does as well, once it arrives. One that has
+        // run for hours delivers none at all until it is started anew.
         for flags: XCUIElement.KeyModifierFlags in [.command, [.command, .shift], [.command, .shift], [.command, .shift]]
         where !slider.exists {
             app.typeKey(.upArrow, modifierFlags: flags)
