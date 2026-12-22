@@ -506,6 +506,27 @@ fn the_form_opened_from_settings_stands_over_it_and_esc_command_w_and_cancel_giv
     assert_eq!(dialed(&here), "");
 }
 
+/// The computers that stay are in sight as the others leave a list that was
+/// scrolled to its end.
+#[test]
+fn the_computers_left_stay_in_sight_as_the_list_gets_short() {
+    let here = Client::new();
+    let name = |n: usize| format!("box-{n:02}");
+    for n in 1..=20 {
+        here.ok(&["bridge", "add", &name(n), &format!("dev@refused-{n:02}")]);
+    }
+    let mut app = App::start(&here, &["app", "--control"]);
+    app.ask("computers");
+    says(&mut app, "computers-row box-01", "box-01");
+    let card = place(&app.scene(), "computers card");
+    app.ask(&format!("wheel {} {} -400", card[0] + card[2] / 2, card[1] + card[3] * 2 / 3));
+    until(|| app.scene().contains("\ncomputers-row box-20 "));
+    for n in 1..20 {
+        here.ok(&["bridge", "remove", &name(n)]);
+    }
+    until(|| rows_of(&app.scene()).len() == 1 && app.scene().contains("\ncomputers-row box-20 "));
+}
+
 #[test]
 fn connect_and_save_in_the_form_over_settings_do_what_they_did() {
     let (here, there) = (Client::new(), Client::new());

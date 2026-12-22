@@ -540,6 +540,11 @@ impl Layout {
     fn rect(&self, spot: &Spot) -> Option<Rect> {
         self.spots.iter().find(|(s, _)| s == spot).map(|(_, r)| *r)
     }
+
+    /// How far the rows can be scrolled: to the end of them.
+    fn end(&self) -> f64 {
+        f64::from((self.full - self.list.height).max(0)) / self.scale
+    }
 }
 
 fn wide(style: Style, text: &str, scale: f64) -> i32 {
@@ -803,8 +808,17 @@ impl Computers {
 
     /// Settings' page of Computers and Phones: in its head Add a Computer…
     /// and Connect a Phone…; under it, in one column, the computers and the
-    /// phones, each a group of rows in a box of its own.
+    /// phones, each a group of rows in a box of its own. It can have fewer
+    /// rows now than as it was scrolled: the last one is then at its foot,
+    /// and never above it.
     fn list_layout(&self, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
+        let layout = self.list_layout_at(self.top, rows, size, scale);
+        let end = layout.end();
+        if self.top <= end { layout } else { self.list_layout_at(end, rows, size, scale) }
+    }
+
+    /// The same, its rows scrolled to `top`.
+    fn list_layout_at(&self, top: f64, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
         // Always in Settings; were it not, over the whole window.
         let place = self.inside.unwrap_or_else(|| {
@@ -825,7 +839,7 @@ impl Computers {
         let list = Rect { x: area.x, y: below, width: area.width, height: (area.y + area.height - below).max(0) };
         let column = (area.width - px(2. * 24.)).min(px(COLUMN)).max(0);
         let x = area.x + (area.width - column) / 2;
-        let top = (self.top * scale).round() as i32;
+        let top = (top * scale).round() as i32;
         let (mut groups, mut boxes, mut lines, mut layout_rows) = (vec![], vec![], vec![], vec![]);
         let mut y = list.y + px(18.) - top;
         // The computers.
@@ -1106,8 +1120,8 @@ impl Computers {
             }
             Event::Scroll(scroll) if matches!(self.face, Face::List) => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                let most = f64::from((layout.full - layout.list.height).max(0)) / scale;
-                self.top = (self.top - by).clamp(0., most);
+                let end = layout.end();
+                self.top = (self.top.min(end) - by).clamp(0., end);
                 self.hover = None;
                 Outcome::Stay
             }
