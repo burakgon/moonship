@@ -589,7 +589,7 @@ struct WorkspaceList: View {
                 }
             }
             if !item.talks.isEmpty {
-                Text("Conversations").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+                Text("Conversations").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, size.outside + size.inside).padding(.top, 12).frame(minHeight: 28)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -598,7 +598,7 @@ struct WorkspaceList: View {
             }
         } else {
             if !item.shells.isEmpty {
-                Text("Shells").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+                Text("Shells").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, size.outside + size.inside).padding(.top, 12).padding(.bottom, 5)
                     .frame(minHeight: 28)
@@ -920,7 +920,7 @@ struct WorkspaceList: View {
                         : Text("Snoozed"))
                         .font(.system(size: size.name, weight: .medium)).foregroundStyle(Ink.secondary)
                     Text(verbatim: "\(count)").font(.system(size: size.name)).monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Ink.tertiary)
                 }
                 .padding(.leading, size.gap)
                 Spacer(minLength: 0)
@@ -1038,7 +1038,7 @@ struct WorkspaceList: View {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             name.fixedSize()
-                            Text(verbatim: branch).font(.system(size: size.branch)).foregroundStyle(.tertiary)
+                            Text(verbatim: branch).font(.system(size: size.branch)).foregroundStyle(Ink.tertiary)
                                 .fixedSize()
                         }
                         name
@@ -1143,7 +1143,7 @@ struct WorkspaceList: View {
                 }
                 if let age {
                     Text(verbatim: ConversationAge.words(seconds: age)).font(.system(size: size.age))
-                        .monospacedDigit().foregroundStyle(.tertiary).fixedSize()
+                        .monospacedDigit().foregroundStyle(Ink.tertiary).fixedSize()
                 }
             }
         }

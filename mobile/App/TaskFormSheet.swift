@@ -668,7 +668,7 @@ struct TaskFormSheet: View {
                 .accessibilityIdentifier("task-form-next")
             case nil:
                 LabeledContent("Next") {
-                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(.tertiary)
+                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(.secondary)
                 }
             }
         }
@@ -780,7 +780,7 @@ struct TaskFormSheet: View {
         if talks.isEmpty, draft.form.talk == nil {
             LabeledContent("Conversation") {
                 if host?.conversations.rows == nil {
-                    Text("Reading…").foregroundStyle(.tertiary)
+                    Text("Reading…").foregroundStyle(.secondary)
                 } else {
                     Text("No conversation there goes on as a chat")
                 }

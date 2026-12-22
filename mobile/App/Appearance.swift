@@ -23,7 +23,9 @@ enum StatusInk: CaseIterable {
 /// (`yeni/mock/base.css`): OLED and dark share the dark values.
 enum Ink {
     static let secondary = Color.adaptive(light: 0x646876, dark: 0x8e8e93)
-    static let tertiary = Color.adaptive(light: 0x9a9dab, dark: 0x6c6c73)
+    /// The quietest a word is written in, legible still on the page's ground;
+    /// what is fainter is a sign's.
+    static let tertiary = Color.adaptive(light: 0x727684, dark: 0x7a7a82)
     static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
     static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
     static let field = Color.adaptive(light: 0xdcdde1, dark: 0x1c1c1e)

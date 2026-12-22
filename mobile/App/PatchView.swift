@@ -647,7 +647,7 @@ struct DiffRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             // At the largest sizes the line needs the whole width.
             if !size.isAccessibilitySize {
-                Text(verbatim: line.number.map(String.init) ?? "").foregroundStyle(.tertiary).lineLimit(1)
+                Text(verbatim: line.number.map(String.init) ?? "").foregroundStyle(Ink.tertiary).lineLimit(1)
                     .frame(width: max(30, CGFloat(digits) * digit + 4), alignment: .trailing)
                     .accessibilityHidden(true)
             }

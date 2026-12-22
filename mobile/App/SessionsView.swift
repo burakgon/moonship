@@ -96,7 +96,7 @@ struct SessionRows: View {
     /// "Sessions", and the multiplexer whose sessions they are.
     private func header(loading: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("Sessions").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+            Text("Sessions").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader)
             if loading { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)

@@ -9,7 +9,9 @@ struct SectionTitle: View {
     init(_ title: LocalizedStringKey) { self.title = Text(title) }
 
     var body: some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        // Named: the header's own ink is dimmed already, and dimmed again it
+        // could not be read.
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .secondaryLabel))
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
             .listRowInsets(EdgeInsets(top: 12, leading: Measure.margin, bottom: 4, trailing: Measure.margin))
@@ -26,7 +28,7 @@ struct TitleRow: View {
     init(_ title: LocalizedStringKey) { self.title = Text(title) }
 
     var body: some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel)).titleRow()
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .secondaryLabel)).titleRow()
     }
 }
 

@@ -937,8 +937,8 @@ private struct InboxLine: View {
     }
 
     private var age: some View {
-        Text(verbatim: ConversationAge.words(seconds: row.ago)).font(.caption).monospacedDigit().foregroundStyle(
-            .tertiary)
+        Text(verbatim: ConversationAge.words(seconds: row.ago)).font(.caption).monospacedDigit()
+            .foregroundStyle(Ink.tertiary)
     }
 
     private var line: some View { Text(verbatim: row.line).font(.subheadline).foregroundStyle(ink) }
@@ -963,7 +963,7 @@ private struct InboxLine: View {
     }
 
     private var caption: some View {
-        Text(verbatim: place).font(.subheadline).foregroundStyle(.tertiary).lineLimit(1)
+        Text(verbatim: place).font(.subheadline).foregroundStyle(Ink.tertiary).lineLimit(1)
     }
 
     /// Orange for what is asked, red for a failure, while it waits.
