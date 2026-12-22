@@ -2560,6 +2560,7 @@ impl IssuesPage {
         view.request_frame();
         let waker = view.waker();
         let l = self.lay_out(room, scale);
+        (self.list_scroll, self.detail_scroll) = l.scrolled;
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(&l, m.x, m.y);
@@ -2612,9 +2613,9 @@ impl IssuesPage {
             Event::Scroll(s) => {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
                 if l.list.contains(s.x, s.y) {
-                    self.list_scroll = (l.scrolled.0 - step).clamp(0, l.most(true));
+                    self.list_scroll = (self.list_scroll - step).clamp(0, l.most(true));
                 } else if l.detail.contains(s.x, s.y) {
-                    self.detail_scroll = (l.scrolled.1 - step).clamp(0, l.most(false));
+                    self.detail_scroll = (self.detail_scroll - step).clamp(0, l.most(false));
                 }
                 Outcome::Stay
             }

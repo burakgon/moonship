@@ -749,6 +749,10 @@ struct Layout {
     notes: Vec<(String, Rect, Buttons)>,
     more: Option<(Rect, Rect, String)>,
     bottom: i32,
+    /// How far the list is scrolled in it, and how far it scrolls at most:
+    /// until its end shows.
+    scrolled: i32,
+    most: i32,
 }
 
 pub struct PullsPage {
@@ -1144,7 +1148,13 @@ impl PullsPage {
         Lit { hover: find(&self.hover), pressed: find(&self.pressed), keys: find(&self.focus) }
     }
 
+    /// The page as it is now, scrolled no further than what it shows by now.
     fn lay_out(&self, list: &PullList, room: Rect, scale: f64) -> Layout {
+        let l = self.lay_out_at(list, room, scale, self.scroll);
+        if l.scrolled <= l.most { l } else { self.lay_out_at(list, room, scale, l.most) }
+    }
+
+    fn lay_out_at(&self, list: &PullList, room: Rect, scale: f64, scrolled: i32) -> Layout {
         let p = |n: f64| px(n, scale);
         // The page stands in the window's middle, in its room (0.31).
         let sheet = room;
@@ -1198,7 +1208,7 @@ impl PullsPage {
             let r = Rect { y: list_r.y + list_r.height, height: p(page::NOTICE), ..list_r };
             page::notice_at(r, &Notice { tone: Tone::Bad, words, ..Notice::default() }, scale)
         });
-        let mut y = list_r.y - self.scroll;
+        let mut y = list_r.y - scrolled;
         let mut notes = Vec::new();
         let set = list.set(self.state_of());
         for (root, why) in set.map_or(&[][..], |set| set.failed.as_slice()) {
@@ -1267,7 +1277,9 @@ impl PullsPage {
         if more.is_some() {
             y += p(48.);
         }
-        Layout { sheet, top, head, row, naming, list: list_r, says, groups, rows, actions, notes, more, bottom: y + self.scroll }
+        let bottom = y + scrolled;
+        let most = (bottom + p(24.) - (list_r.y + list_r.height)).max(0);
+        Layout { sheet, top, head, row, naming, list: list_r, says, groups, rows, actions, notes, more, bottom, scrolled, most }
     }
 
     fn at(&self, list: &PullList, l: &Layout, x: f64, y: f64, scale: f64) -> Option<Spot> {
@@ -1665,6 +1677,7 @@ impl PullsPage {
             return outcome;
         }
         let l = self.lay_out(list, room, scale);
+        self.scroll = l.scrolled;
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(list, &l, m.x, m.y, scale);
@@ -1726,9 +1739,7 @@ impl PullsPage {
             }
             Event::Scroll(s) => {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
-                let bottom = l.bottom + px(24., scale);
-                let most = (bottom - (l.list.y + l.list.height)).max(0);
-                self.scroll = (self.scroll - step).clamp(0, most);
+                self.scroll = (self.scroll - step).clamp(0, l.most);
                 Outcome::Stay
             }
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
@@ -2043,11 +2054,11 @@ impl PullsPage {
         // Where it ends with more below, a fade and a rule.
         let ground = theme.plane(0);
         let band = p.px(28.);
-        if l.bottom - self.scroll > l.list.y + l.list.height {
+        if l.bottom - l.scrolled > l.list.y + l.list.height {
             fade(&mut p, Rect { x: l.list.x + hair, y: l.list.y + l.list.height - band, width: l.list.width - 2 * hair, height: band }, ground, false);
             p.fill(Rect { x: l.list.x, y: l.list.y + l.list.height, width: l.list.width, height: hair }, 0., theme.edge());
         }
-        if self.scroll > 0 {
+        if l.scrolled > 0 {
             fade(&mut p, Rect { x: l.list.x + hair, y: l.list.y + hair, width: l.list.width - 2 * hair, height: band }, ground, true);
         }
         // An empty list says what it looked at and offers the way on.

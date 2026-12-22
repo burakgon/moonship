@@ -1013,6 +1013,27 @@ fn pulls_of_orbit(host: &Client) -> App {
     app
 }
 
+/// The list read anew, with most of it merged by others meanwhile: what is
+/// left stands where one looks, also with the list scrolled to its end.
+#[test]
+fn the_pull_requests_that_are_left_stand_in_sight_as_the_list_gets_short() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    let few = std::fs::read_to_string(host.0.join("list")).unwrap();
+    let rows: Vec<String> = (200..240).map(|n| pull_json(n, "One of many", "sam", "SUCCESS", "REVIEW_REQUIRED", true)).collect();
+    let many = few.replacen(r#""nodes":["#, &format!(r#""nodes":[{},"#, rows.join(",")), 1);
+    std::fs::write(host.0.join("list"), many).unwrap();
+    app.click("pulls button Refresh");
+    see(&mut app, "\npulls row #200 ");
+    let [x, y, ..] = rect_of(&app.scene(), "pulls row #200 ");
+    app.ask(&format!("wheel {} {} -9000", x + 40, y + 10));
+    until(|| !app.scene().contains("\npulls row #200 "));
+    std::fs::write(host.0.join("list"), few).unwrap();
+    app.click("pulls button Refresh");
+    see(&mut app, "\npulls row #128 ");
+    see(&mut app, "\npulls row #119 ");
+}
+
 /// A workspace asked for on a pull request's branch and not made says why
 /// where the person is by then, though the list was put away meanwhile.
 #[test]
