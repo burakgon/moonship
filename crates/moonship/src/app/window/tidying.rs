@@ -28,6 +28,14 @@ pub(super) struct Tidying {
     snoozed: (String, Vec<(Row, u64)>),
 }
 
+impl Tidying {
+    /// Whether one of its two cards stands over the dimmed window: the
+    /// archived workspaces, or the time a row is snoozed until.
+    pub(super) fn sheet(&self) -> bool {
+        self.archived.is_some() || self.until.is_some()
+    }
+}
+
 /// What is asked of each computer to put rows back.
 type Asks = Vec<(Connection, Vec<String>)>;
 
@@ -523,7 +531,7 @@ impl Viewer {
                     self.open_rings(view);
                     return true;
                 }
-                Outcome::Row(at) | Outcome::Other(at) => {
+                Outcome::Row(at) | Outcome::First(at) | Outcome::Other(at) => {
                     let Some(notice) = self.tidying.notices.list.get(at).cloned() else { return true };
                     self.tidying.bell = None;
                     let computer = self.connection.name().to_owned();
@@ -560,8 +568,14 @@ impl Viewer {
         if self.tidying.archived.is_some() {
             let (rows, lines) = self.archived_lines();
             let Some(page) = &mut self.tidying.archived else { return false };
+            // What is typed goes to nothing under a dimmed window; a
+            // command's keys are still a command.
+            let typed = match event {
+                Event::Key(key) => shortcut_of(key).is_none(),
+                _ => matches!(event, Event::Text(_) | Event::Paste(_) | Event::Marked { .. }),
+            };
             match page.input(event, &lines, size, scale, above, view) {
-                Outcome::Stay => return matches!(event, Event::Mouse(_) | Event::Scroll(_)),
+                Outcome::Stay => return typed || matches!(event, Event::Mouse(_) | Event::Scroll(_)),
                 Outcome::Through => {
                     // The window is dimmed under the sheet: a press on it
                     // puts the sheet away and does nothing more.
@@ -576,7 +590,26 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Outcome::Row(at) | Outcome::Menu(at) => {
+                // The row itself does nothing: what brings one back is the
+                // button that says so.
+                Outcome::Row(_) => return true,
+                Outcome::Menu(at) => {
+                    if let (Some((computer, workspace)), Some(line)) = (rows.get(at).cloned(), lines.get(at)) {
+                        let mut menu = Menu::new();
+                        let id = workspace.clone();
+                        menu.add("Restore", Offer::List(Action::Put { rows: vec![(computer, Row::Workspace(workspace))], how: How::Back }));
+                        menu.rule();
+                        for words in line.buttons.iter().skip(1) {
+                            menu.add(*words, Offer::Delete(id.clone()));
+                            if words.starts_with("Delete") {
+                                menu.danger();
+                            }
+                        }
+                        self.offer_at(view, menu, None);
+                    }
+                    return true;
+                }
+                Outcome::First(at) => {
                     if let Some((computer, workspace)) = rows.get(at).cloned() {
                         self.put_rows(view, vec![(computer, Row::Workspace(workspace))], How::Back);
                     }

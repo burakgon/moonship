@@ -3859,7 +3859,7 @@ impl Viewer {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
-                let keys = self.key && keys && !self.has_dialog();
+                let keys = self.key && keys;
                 if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
                 {

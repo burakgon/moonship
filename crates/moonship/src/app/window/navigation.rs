@@ -90,6 +90,7 @@ impl Viewer {
             || self.renaming.is_some()
             || self.hooking.is_some()
             || self.notes.is_some()
+            || self.tidying.sheet()
             || self.confirmation.is_some()
             || self.welcome_in_front()
             || self.browser_card_open()

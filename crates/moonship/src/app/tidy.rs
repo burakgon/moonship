@@ -9,7 +9,7 @@
 //! What was done is said in the window's toast.
 
 use super::card::{Paint, tint};
-use super::look::{self as the, Cap, Float, Kind as Look, State};
+use super::look::{self as the, Float, Kind as Look, State};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
@@ -199,8 +199,12 @@ pub enum Spot {
     Head,
     /// What rings: the page of it.
     Gear,
+    /// The × of a list that is a sheet of its own.
+    Cross,
     Row(usize),
-    /// A row's second button: Delete… of an archived workspace.
+    /// A row's first button: Restore of an archived workspace.
+    First(usize),
+    /// Its second: Delete… of one.
     Other(usize),
 }
 
@@ -213,6 +217,7 @@ pub enum Outcome {
     Head,
     Gear,
     Row(usize),
+    First(usize),
     Other(usize),
     /// The menu of a row.
     Menu(usize),
@@ -256,6 +261,7 @@ struct Laid {
     head: Rect,
     button: Option<Rect>,
     gear: Option<Rect>,
+    cross: Option<Rect>,
     view: Rect,
     rows: Vec<Rect>,
     full: i32,
@@ -294,7 +300,9 @@ impl Floating {
         };
         let head = Rect { height: px(HEAD), ..card };
         let gear = self.gear.then(|| Rect { x: card.x + card.width - px(8.) - px(28.), y: head.y + (head.height - px(28.)) / 2, width: px(28.), height: px(28.) });
-        let end = gear.map_or(card.x + card.width - px(8.), |r| r.x - px(4.));
+        // A sheet closes as every page does; a pop-over by its button.
+        let cross = self.anchor.is_none().then(|| Rect { x: card.x + card.width - px(8.) - px(28.), y: head.y + (head.height - px(28.)) / 2, width: px(28.), height: px(28.) });
+        let end = gear.or(cross).map_or(card.x + card.width - px(8.), |r| r.x - px(4.));
         let button = self.head.map(|words| {
             let wide = the::button_wide(words, false, scale);
             Rect { x: end - wide, y: head.y + (head.height - px(28.)) / 2, width: wide, height: px(28.) }
@@ -309,7 +317,7 @@ impl Floating {
                 r
             })
             .collect();
-        Laid { card, head, button, gear, view, rows, full }
+        Laid { card, head, button, gear, cross, view, rows, full }
     }
 
     fn buttons(line: &Line, r: Rect, scale: f64) -> Vec<Rect> {
@@ -334,14 +342,18 @@ impl Floating {
         if laid.gear.is_some_and(|r| r.contains(x, y)) {
             return Some(Spot::Gear);
         }
+        if laid.cross.is_some_and(|r| r.contains(x, y)) {
+            return Some(Spot::Cross);
+        }
         if !laid.view.contains(x, y) {
             return None;
         }
         let at = laid.rows.iter().position(|r| r.contains(x, y))?;
         let line = lines.get(at)?;
         match Floating::buttons(line, laid.rows[at], scale).iter().position(|b| b.contains(x, y)) {
-            Some(1) => Some(Spot::Other(at)),
-            _ => Some(Spot::Row(at)),
+            Some(0) => Some(Spot::First(at)),
+            Some(_) => Some(Spot::Other(at)),
+            None => Some(Spot::Row(at)),
         }
     }
 
@@ -361,11 +373,18 @@ impl Floating {
                 let inside = laid.card.contains(mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Moved => {
-                        window::set_pointer(if spot.is_some() { Pointer::Link } else { Pointer::Arrow });
+                        // A row that has buttons is pressed on those alone.
+                        let rests = matches!(spot, Some(Spot::Row(at)) if lines.get(at).is_some_and(|line| !line.buttons.is_empty()));
+                        window::set_pointer(if spot.is_some() && !rests { Pointer::Link } else { Pointer::Arrow });
                         if self.hover != spot {
-                            // The gear says what it opens.
-                            if spot == Some(Spot::Gear) || self.hover == Some(Spot::Gear) {
-                                view.tool_tip((spot == Some(Spot::Gear)).then_some("Notification Settings"));
+                            // The gear says what it opens, the × what it does.
+                            let tip = |spot: Option<Spot>| match spot {
+                                Some(Spot::Gear) => Some("Notification Settings"),
+                                Some(Spot::Cross) => Some(the::CLOSE_TIP),
+                                _ => None,
+                            };
+                            if tip(spot) != tip(self.hover) {
+                                view.tool_tip(tip(spot));
                             }
                             self.hover = spot;
                             view.request_frame();
@@ -379,14 +398,16 @@ impl Floating {
                         return if self.anchor.is_some_and(|r| r.contains(mouse.x, mouse.y)) { Outcome::Close } else { Outcome::Through };
                     }
                     MouseKind::Down if mouse.button == 1 || mouse.modifiers & desktop::window::modifiers::CONTROL != 0 => {
-                        if let Some(Spot::Row(at) | Spot::Other(at)) = spot {
+                        if let Some(Spot::Row(at) | Spot::First(at) | Spot::Other(at)) = spot {
                             return Outcome::Menu(at);
                         }
                     }
                     MouseKind::Down => match spot {
                         Some(Spot::Head) => return Outcome::Head,
                         Some(Spot::Gear) => return Outcome::Gear,
+                        Some(Spot::Cross) => return Outcome::Close,
                         Some(Spot::Row(at)) => return Outcome::Row(at),
+                        Some(Spot::First(at)) => return Outcome::First(at),
                         Some(Spot::Other(at)) => return Outcome::Other(at),
                         None => {}
                     },
@@ -405,7 +426,7 @@ impl Floating {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         // Over its button, a pop-over; a page of its own, a sheet over the
-        // dimmed window that Esc puts away.
+        // dimmed window that its × and Esc put away.
         let sheet = self.anchor.is_none();
         if sheet {
             the::scrim(&mut p, size, theme);
@@ -413,11 +434,9 @@ impl Floating {
         the::float(&mut p, laid.card, if sheet { Float::Card } else { Float::Popover }, theme);
         let hair = p.px(1.).max(1);
         let head = laid.head;
-        let mut end = laid.button.or(laid.gear).map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
-        if sheet {
-            let mid = head.y + head.height / 2;
-            let right = head.x + head.width - p.px(16.);
-            end = the::caps_in(&mut p, right, mid, &["Esc"], Cap::Small, theme) - p.px(10.);
+        let end = laid.button.or(laid.gear).or(laid.cross).map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
+        if let Some(r) = laid.cross {
+            the::cross(&mut p, r, self.hover == Some(Spot::Cross), theme);
         }
         let words = Rect { x: head.x + p.px(16.), width: end - head.x - p.px(16.), ..head };
         p.text(words, self.title, Style::Heading, Align::Start, c.label);
@@ -454,7 +473,7 @@ impl Floating {
             if at > 0 {
                 p.fill(Rect { x: r.x + p.px(16.), y: r.y, width: r.width - p.px(32.), height: hair }, 0., theme.edge());
             }
-            if line.buttons.is_empty() && matches!(self.hover, Some(Spot::Row(n) | Spot::Other(n)) if n == at) {
+            if line.buttons.is_empty() && self.hover == Some(Spot::Row(at)) {
                 p.fill(Rect { x: r.x + p.px(6.), y: r.y + p.px(3.), width: r.width - p.px(12.), height: r.height - p.px(6.) }, crate::app::theme::scale::HIGHLIGHT, theme.over());
             }
             if line.unread {
@@ -469,11 +488,11 @@ impl Floating {
             let upper = Rect { x, y: r.y + p.px(8.), width: end - x, height: p.px(20.) };
             let end_w = if line.end.is_empty() { 0 } else { (Style::Age.wide(&line.end) * scale).ceil() as i32 + 1 };
             p.text(Rect { x: upper.x + upper.width - end_w, width: end_w, ..upper }, &line.end, Style::Age, Align::End, c.tertiary);
-            p.text(Rect { width: upper.width - end_w - p.px(8.), ..upper }, &line.title, Style::Tab, Align::Start, if line.unread { c.label } else { c.secondary });
+            p.text(Rect { width: upper.width - end_w - p.px(8.), ..upper }, &line.title, Style::Tab, Align::Start, if line.unread || !line.buttons.is_empty() { c.label } else { c.secondary });
             let lower = Rect { x, y: r.y + p.px(29.), width: end - x, height: p.px(16.) };
             p.text(lower, &line.under, Style::Note, Align::Start, c.tertiary);
             for (n, (b, words)) in buttons.iter().zip(&line.buttons).enumerate() {
-                let lit = self.hover == Some(if n == 0 { Spot::Row(at) } else { Spot::Other(at) });
+                let lit = self.hover == Some(if n == 0 { Spot::First(at) } else { Spot::Other(at) });
                 // What deletes is said in red.
                 let kind = if words.starts_with("Delete") { Look::Danger } else { Look::Plain };
                 the::button(&mut p, *b, words, None, kind, State::hover(lit), theme);
@@ -492,6 +511,9 @@ impl Floating {
         }
         if let Some(r) = laid.gear {
             let _ = writeln!(out, "button {name}-settings {r} Notification Settings");
+        }
+        if let Some(r) = laid.cross {
+            let _ = writeln!(out, "button {name}-close {r} {}", the::CLOSE_TIP);
         }
         if lines.is_empty() {
             let _ = writeln!(out, "{name}-empty empty {} | {} | {}", laid.view, self.empty.0, self.empty.1);
@@ -657,7 +679,7 @@ impl Until {
         the::button(&mut p, laid.cancel, "Cancel", None, Look::Plain, State::hover(self.hover == Some(0)), theme);
         let ready = self.reading().is_ok();
         let state = State { off: !ready, ..State::hover(self.hover == Some(1)) };
-        the::button(&mut p, laid.snooze, "Snooze", None, if ready { Look::Primary } else { Look::Plain }, state, theme);
+        the::button(&mut p, laid.snooze, "Snooze", None, if ready { Look::Main } else { Look::Plain }, state, theme);
         caret
     }
 

@@ -1,6 +1,6 @@
 //! The bar under a failed action's output (0.31): "Test failed", how many
 //! of its tests failed where its output says so, its exit code; then
-//! "Ask Claude Code to fix" with a caret for the other agents, and "Run
+//! "Ask Claude Code to Fix It" with a caret for the other agents, and "Run
 //! again" in the same tab. It stands while the action's Terminal is the
 //! one in front and the action's last run there failed.
 use super::*;
@@ -55,7 +55,7 @@ impl Viewer {
             return None;
         }
         let bar = Rect { x, y: y + h - p(HIGH), width: w, height: p(HIGH) };
-        let again_w = the::button_wide("Run again", true, scale);
+        let again_w = the::button_wide("Run Again", true, scale);
         let again = Rect { x: bar.x + bar.width - p(12.) - again_w, y: bar.y + (bar.height - p(28.)) / 2, width: again_w, height: p(28.) };
         let ask_w = the::button_wide(&self.ask_words(action), false, scale);
         let caret = Rect { x: again.x - p(8.) - p(24.), width: p(24.), ..again };
@@ -63,9 +63,9 @@ impl Viewer {
         Some(Placed { bar, ask, caret, again })
     }
 
-    /// "Ask Claude Code to fix": the one verb, with the agent's name.
+    /// "Ask Claude Code to Fix It": the one verb, with the agent's name.
     fn ask_words(&self, _action: &Action) -> String {
-        format!("Ask {} to fix", self.agent_here().unwrap_or_else(|| "the agent".into()))
+        format!("Ask {} to Fix It", self.agent_here().unwrap_or_else(|| "the Agent".into()))
     }
 
     /// Reads how many tests failed once for each failure in front.
@@ -115,12 +115,13 @@ impl Viewer {
         p.text(Rect { x: x + title_w + p.px(10.), width: at.ask.x - x - title_w - p.px(16.), ..at.bar }, &said, Style::Message, Align::Start, c.secondary);
         let over = self.desk.failure.over;
         let lit = |r: Rect| over.is_some_and(|(px, py)| r.contains(px, py));
-        the::button(&mut p, at.ask, &self.ask_words(&action), None, the::Kind::Primary, Face::hover(lit(at.ask)), theme);
-        the::button(&mut p, at.caret, "", Some(Icon::Down), the::Kind::Plain, Face::hover(lit(at.caret)), theme);
-        the::button(&mut p, at.again, "Run again", Some(Icon::Refresh), the::Kind::Plain, Face::hover(lit(at.again)), theme);
+        // What the bar is for, and the other agents at its end.
+        let ask = Rect { width: at.ask.width + at.caret.width, ..at.ask };
+        the::split(&mut p, ask, at.caret.width, &self.ask_words(&action), the::Kind::Main, Face::hover(lit(ask)), theme);
+        the::button(&mut p, at.again, "Run Again", Some(Icon::Refresh), the::Kind::Plain, Face::hover(lit(at.again)), theme);
     }
 
-    /// A press on the bar: Ask, the other agents, Run again.
+    /// A press on the bar: Ask, the other agents, Run Again.
     pub(super) fn failure_bar_input(&mut self, view: View, event: &Event) -> bool {
         if matches!(event, Event::Frame | Event::Wake)
             && let Some((_, _, terminal, _)) = self.failed_in_front()

@@ -44,22 +44,22 @@ impl Page {
     fn title(&self) -> String {
         match self.stage {
             None => "What’s New",
-            Some(Stage::Checking) => "Checking for updates…",
-            Some(Stage::Available(_)) => "Update available",
-            Some(Stage::Fetching(_)) => "Downloading update…",
-            Some(Stage::Ready(_)) => "Ready to install",
-            Some(Stage::Installing(_)) => "Installing update…",
-            Some(Stage::Installed(_)) => "Update installed",
-            Some(Stage::Replaced(v)) => return format!("Installed · {v}"),
-            Some(Stage::Manual) => "Update by hand",
-            Some(Stage::Failed(_)) => "Couldn’t update",
-            Some(Stage::Quiet | Stage::Newest) => "You’re up to date",
+            Some(Stage::Checking) => "Checking for Updates…",
+            Some(Stage::Available(v)) => return format!("Update {v} Available"),
+            Some(Stage::Fetching(v)) => return format!("Downloading {v}…"),
+            Some(Stage::Ready(v)) => return format!("Ready to Install {v}"),
+            Some(Stage::Installing(v)) => return format!("Installing {v}…"),
+            Some(Stage::Installed(_)) => "Restart to Finish",
+            Some(Stage::Replaced(v)) => return format!("{v} Installed"),
+            Some(Stage::Manual) => "Update by Hand",
+            Some(Stage::Failed(_)) => "Update Failed",
+            Some(Stage::Quiet | Stage::Newest) => "Up to Date",
         }.into()
     }
 
     fn reminder(&self) -> Option<&'static str> {
         match self.stage {
-            Some(Stage::Installed(_)) => Some("Reopen Moonship to finish the update."),
+            Some(Stage::Installed(_)) => Some("Moonship opens anew by itself once edits are saved and drafts are finished."),
             Some(Stage::Replaced(_)) if self.blocked => {
                 Some("Save edits and finish drafts to restart.")
             }
@@ -83,7 +83,7 @@ impl Page {
         match action {
             Action::GitHub => "GitHub ↗",
             Action::Close => "Close",
-            Action::Check if matches!(self.stage, Some(Stage::Failed(_))) => "Try again",
+            Action::Check if matches!(self.stage, Some(Stage::Failed(_))) => "Try Again",
             Action::Check if compact => "Check Now",
             Action::Check => "Check for Updates",
             Action::Retry if compact => "Retry",
@@ -505,11 +505,10 @@ impl Panel {
         }
         for &(action, r) in &l.buttons {
             use crate::app::look::{Kind, State};
-            // The window's buttons: the one the notes are for in the
-            // label's ink.
+            // The window's buttons, the one the notes are for blue.
             let primary = matches!(action, Action::Install(_) | Action::Restart(_) | Action::Check);
             let state = State { hover: self.hover == Some(action), pressed: self.pressed == Some(action), off: false, focus: self.keyboard && self.selected == action };
-            crate::app::look::button(&mut p, r, self.page.label(action, l.short), None, if primary { Kind::Primary } else { Kind::Plain }, state, theme);
+            crate::app::look::button(&mut p, r, self.page.label(action, l.short), None, if primary { Kind::Main } else { Kind::Plain }, state, theme);
         }
     }
 }

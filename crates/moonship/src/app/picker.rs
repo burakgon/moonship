@@ -490,7 +490,7 @@ impl Picker {
             if !layout.rows.is_empty() {
                 p.text(Rect { x, width: r.x - x - p.px(10.), ..r }, note, Style::Note, Align::Start, c.secondary);
             }
-            super::look::button(&mut p, r, label, None, super::look::Kind::Primary, super::look::State::hover(self.over_button).off(layout.button_off), theme);
+            super::look::button(&mut p, r, label, None, super::look::Kind::Main, super::look::State::hover(self.over_button).off(layout.button_off), theme);
         }
         caret
     }

@@ -626,6 +626,46 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
     assert!(chosen(&mut app).is_none(), "{}", app.scene());
 }
 
+/// The card of the archived workspaces brings one back by the button that
+/// says so, or by its menu, and never by a press beside them; what is typed
+/// while it stands goes to nothing under it.
+#[test]
+fn an_archived_workspace_comes_back_by_its_button_or_its_menu_and_by_no_other_press() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    app.ask("focus in");
+    until(|| rows(&mut app).contains(&"Search".to_owned()));
+    let archive = |app: &mut App| {
+        assert!(app.menu_of("workspace local.Search").contains(&"Archive".to_owned()));
+        app.choose("Archive");
+        until(|| !rows(app).contains(&"Search".to_owned()));
+        app.ask("command 304");
+        until(|| app.scene().lines().any(|line| line.starts_with("archived-row 0 ") && line.contains(" | ") && line.contains("Search")));
+    };
+    archive(&mut app);
+    // Beside its buttons, and with the keys: nothing, and nothing under the
+    // card reads them.
+    let [x, y, _, height] = rect_of(&app.scene(), "archived-row 0 ");
+    app.ask(&format!("click {} {}", x + 60, y + height / 2));
+    app.ask("commit leaked");
+    assert!(app.scene().contains("\narchived-row 0 ") && !rows(&mut app).contains(&"Search".to_owned()), "{}", app.scene());
+    assert!(!app.scene().contains("\npane-keys ") && !host.ok(&["read", "1"]).contains("leaked"), "{}", app.scene());
+    // Its menu names both of its buttons.
+    app.right_click("archived-row 0");
+    until(|| app.menu().first().is_some_and(|item| item == "Restore"));
+    assert!(app.menu().len() == 2 && app.menu()[1].ends_with('…'), "{:?}", app.menu());
+    app.choose("Restore");
+    until(|| rows(&mut app).contains(&"Search".to_owned()));
+    until(|| app.scene().contains("\narchived-empty "));
+    // The × puts the card away; Restore itself brings one back too.
+    app.click("button archived-close");
+    until(|| !app.scene().contains("\narchived popover "));
+    archive(&mut app);
+    app.click("button archived-row-0");
+    until(|| rows(&mut app).contains(&"Search".to_owned()));
+}
+
 #[test]
 fn a_filter_that_leaves_out_every_project_says_so_under_the_computer_and_show_all_brings_them_back() {
     let host = Client::new();

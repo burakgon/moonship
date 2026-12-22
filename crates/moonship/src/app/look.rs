@@ -108,29 +108,13 @@ pub fn middle(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
     p.fill(r, 12., tint(theme.background, 0xff));
 }
 
-/// How wide the close of a page is: its Esc key in a cap.
-pub fn close_wide(scale_: f64) -> i32 {
-    caps_wide(&["Esc"], Cap::Small, scale_) + (8. * scale_).round() as i32
-}
-
-/// A page's close, as Settings has it: Esc in a cap, at the right of `r`,
-/// lit under the pointer.
-pub fn close(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
-    if hover {
-        p.fill(r, scale::CONTROL, theme.over());
-    }
-    let end = r.x + r.width - p.px(4.);
-    caps(p, end, r.y + r.height / 2, &["Esc"], theme);
-}
-
 /// What the cross of a page says under the pointer: its name, and Esc,
 /// which still closes it, in the tip's cap.
 pub const CLOSE_TIP: &str = "Close (Esc)";
 
-/// The close of a page built on the shared head (`page.rs`): a quiet ×
-/// a control's height square, in the middle of `r`, lit under the
-/// pointer. Esc is said in its tip, not drawn. Pages move to it one by
-/// one; the others keep their Esc cap until then.
+/// The close of every page and sheet: a quiet × a control's height square,
+/// in the middle of `r`, lit under the pointer. Esc is said in its tip,
+/// not drawn.
 pub fn cross(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
     let c = &theme.chrome;
     let side = p.px(scale::CONTROL_HIGH).min(r.width).min(r.height);

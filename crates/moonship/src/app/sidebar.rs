@@ -970,7 +970,10 @@ impl Bar {
         }
         let area = self.main_area();
         let (gap, height) = (self.px(8.), self.px(34.));
-        let width = ((area.width - gap - self.px(32.)) / 2).min(self.px(150.));
+        // Both as wide as the longer needs, with a little more room round it
+        // than a button in a row has.
+        let wide = [Button::OpenFolder, Button::NewWorkspace].map(|button| super::look::button_wide(Self::empty_words(button), false, self.scale));
+        let width = ((area.width - gap - self.px(32.)) / 2).min(wide[0].max(wide[1]) + self.px(14.));
         if width < self.px(60.) || area.height < self.px(120.) {
             return Vec::new();
         }
@@ -982,6 +985,11 @@ impl Bar {
         } else {
             vec![(Button::NewWorkspace, first), (Button::OpenFolder, second)]
         }
+    }
+
+    /// What one of them says.
+    fn empty_words(button: Button) -> &'static str {
+        if button == Button::OpenFolder { "Open a Project Folder…" } else { "New Workspace…" }
     }
 
     /// Whether there is nothing open on this computer.
@@ -2462,9 +2470,8 @@ impl Bar {
         p.text(Rect { y: first.y - p.px(44.), height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
         for (at, (button, r)) in buttons.into_iter().enumerate() {
             let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
-            let (under, ink) = if at == 0 { (tint(c.label, if over { 225 } else { 255 }), theme.background) } else { (if over { c.focus } else { c.tab }, c.label) };
-            p.fill(r, 10., under);
-            p.text(r, if button == Button::OpenFolder { "Open folder…" } else { "New workspace…" }, Style::Heading, Align::Center, ink);
+            let kind = if at == 0 { super::look::Kind::Main } else { super::look::Kind::Plain };
+            super::look::button(&mut p, r, Self::empty_words(button), None, kind, super::look::State::hover(over), theme);
         }
     }
 

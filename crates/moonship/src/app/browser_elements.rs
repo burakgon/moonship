@@ -767,7 +767,7 @@ impl ElementsCard {
             let state = crate::app::look::State::hover(over).focused(focus).off(off);
             match spot {
                 Spot::To => crate::app::look::select(&mut p, *r, &text, state, theme),
-                Spot::Send => crate::app::look::button(&mut p, *r, &text, None, crate::app::look::Kind::Primary, state, theme),
+                Spot::Send => crate::app::look::button(&mut p, *r, &text, None, crate::app::look::Kind::Main, state, theme),
                 _ => crate::app::look::button(&mut p, *r, &text, None, crate::app::look::Kind::Plain, state, theme),
             }
         }

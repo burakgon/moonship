@@ -70,13 +70,13 @@ impl Stage {
             Stage::Quiet => return None,
             Stage::Checking => ("checking", "Checking…".into(), false),
             Stage::Available(version) => ("available", format!("Update {version}"), true),
-            Stage::Fetching(version) => ("fetching", format!("Getting {version}"), true),
+            Stage::Fetching(version) => ("fetching", format!("Downloading {version}…"), true),
             Stage::Ready(version) => ("ready", format!("Update {version}"), true),
-            Stage::Installing(_) => ("installing", "Updating…".into(), false),
+            Stage::Installing(version) => ("installing", format!("Installing {version}…"), false),
             Stage::Installed(_) => ("installed", "Restart to finish".into(), true),
             Stage::Replaced(v) => ("replaced", format!("Restart · {v}"), true),
             Stage::Newest => ("newest", "Up to date".into(), false),
-            Stage::Manual => ("manual", "Manual update".into(), true),
+            Stage::Manual => ("manual", "Update by hand".into(), true),
             Stage::Failed(_) => ("failed", "Update failed".into(), true),
         })
     }

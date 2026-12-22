@@ -876,7 +876,7 @@ impl<'a> Pen<'_, '_, 'a> {
         if let Some((theme, p)) = &mut self.paint {
             let kind = match face {
                 Face::Plain => Kind::Plain,
-                Face::Primary => Kind::Primary,
+                Face::Primary => Kind::Main,
                 Face::Quiet => Kind::Quiet,
             };
             the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
@@ -1063,28 +1063,29 @@ impl Welcome {
         if let Some((theme, p)) = &mut pen.paint {
             the::page(p, size, sheet, theme);
         }
-        // The head: the title, how much is done, and Esc.
+        // The head: the title, what the page is, and its ×.
         let done = self.count(now);
         let head = Rect { height: px(HEAD), ..sheet };
         pen.text(Rect { x: sheet.x + px(28.), y: sheet.y + px(16.), width: sheet.width - px(140.), height: px(28.) }, "Welcome to Moonship", Style::Display, Align::Start, |t| t.chrome.label);
         let tally = format!("{done} of {} done", STEPS.len());
-        let sub = format!("{tally} · Skip anything: Help › Welcome… brings this page back.");
-        let sub_r = Rect { x: sheet.x + px(28.), y: sheet.y + px(46.), width: sheet.width - px(140.), height: px(18.) };
-        let fits = (Style::Message.wide(&sub) * scale) as i32 <= sub_r.width;
-        pen.text(sub_r, if fits { &sub } else { &tally }, Style::Message, Align::Start, |t| t.chrome.secondary);
+        let sub = "Skip anything: Help › Welcome… brings this page back.";
+        let sub_r = Rect { x: sheet.x + px(28.), y: sheet.y + px(46.), width: sheet.width - px(96.), height: px(18.) };
+        let fits = (Style::Message.wide(sub) * scale) as i32 <= sub_r.width;
+        // How much is done stands at the rail's foot, and here where a
+        // narrow rail has no room for it.
+        let slim = f64::from(sheet.width) / scale < 560.;
+        pen.text(sub_r, if fits && !slim { sub } else { &tally }, Style::Message, Align::Start, |t| t.chrome.secondary);
         pen.said(&tally);
-        // Its close as Settings has it: Esc in a cap.
-        let close_w = the::close_wide(scale);
-        let close = Rect { x: sheet.x + sheet.width - px(24.) - close_w, y: sheet.y + px(22.), width: close_w, height: px(24.) };
-        let lit = self.hover == Some(Part::Close);
+        let side = px(scale::CONTROL_HIGH);
+        let close = Rect { x: sheet.x + sheet.width - px(20.) - side, y: head.y + (head.height - side) / 2, width: side, height: side };
+        let lit = self.hover == Some(Part::Close) || self.focus == Some(Part::Close);
         if let Some((theme, p)) = &mut pen.paint {
-            the::close(p, close, lit, theme);
+            the::cross(p, close, lit, theme);
         }
-        pen.layout.words.push((Part::Close, "esc".into()));
+        pen.layout.words.push((Part::Close, the::CLOSE_TIP.into()));
         pen.layout.parts.push((Part::Close, close));
         pen.fill(Rect { x: sheet.x, y: head.y + head.height - px(1.).max(1), width: sheet.width, height: px(1.).max(1) }, 0., Theme::edge);
         // The rail of steps.
-        let slim = f64::from(sheet.width) / scale < 560.;
         // Narrower with a narrower sheet, so that the step keeps its room.
         let rail_w = px(if slim { RAIL_SLIM } else { (f64::from(sheet.width) / scale * 0.27).clamp(176., RAIL) });
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
@@ -1232,8 +1233,9 @@ impl Welcome {
         let eyebrow = format!("Step {} of {}", self.step.at() + 1, STEPS.len());
         pen.text(Rect { x: at.x, y, width: at.width, height: px(16.) }, &eyebrow, Style::Caption, Align::Start, |t| t.chrome.tertiary);
         y += px(22.);
-        pen.text(Rect { x: at.x, y, width: at.width, height: px(26.) }, heading(self.step, now), Style::Dialog, Align::Start, |t| t.chrome.label);
-        pen.said(heading(self.step, now));
+        // Under the name the rail has for it: one step, one name.
+        pen.text(Rect { x: at.x, y, width: at.width, height: px(26.) }, title(self.step), Style::Dialog, Align::Start, |t| t.chrome.label);
+        pen.said(title(self.step));
         y += px(32.);
         y += pen.lines(Rect { y, ..at }, &about(self.step, now), Style::Entry, |t| t.chrome.secondary, 3);
         y += px(20.);
@@ -1423,9 +1425,9 @@ impl Welcome {
         let note = install_note(&missing, now.here, &now.place);
         y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 5);
         y += px(12.);
-        let wide = pen.button_wide("Agents Page…");
-        pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::AgentsPage, "Agents Page…", Face::Plain);
-        let words = "Accounts, arguments and what each plan has left.";
+        let wide = pen.button_wide("Agents…");
+        pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::AgentsPage, "Agents…", Face::Plain);
+        let words = "Settings › Agents: accounts, arguments and what each plan has left.";
         pen.text(Rect { x: at.x + wide + px(12.), y, width: at.width - wide - px(12.), height: px(BUTTON) }, words, Style::Note, Align::Start, |t| t.chrome.tertiary);
         y + px(BUTTON)
     }
@@ -1481,7 +1483,7 @@ impl Welcome {
             end = r.y + r.height;
         }
         let y = end + px(18.);
-        let words = "Either one switches to the other at any time, and both show the same conversation. An agent without a chat opens in its Terminal. Settings › Agents open as changes it later.";
+        let words = "Either one switches to the other at any time, and both show the same conversation. An agent without a chat opens in its Terminal. Settings › General › Agents open as changes it later.";
         y + pen.lines(Rect { y, ..at }, words, Style::Note, |t| t.chrome.tertiary, 4)
     }
 
@@ -1615,7 +1617,7 @@ impl Welcome {
             Alerts::NotAsked => ("Alerts are not on yet", format!("{system} asks you once whether Moonship may alert you."), |t| t.chrome.secondary, Some((Part::AlertsOn, "Turn On Alerts", Face::Primary))),
             Alerts::Asking => ("Waiting for your answer", format!("Answer the question {system} shows."), |t| t.chrome.secondary, None),
             Alerts::Granted => ("Alerts are on", format!("{system} shows Moonship's alerts."), |t| t.status_label("done"), None),
-            Alerts::Denied => ("Alerts are turned off for Moonship", "Allow them in System Settings, Notifications, Moonship.".into(), |t| t.status_label("blocked"), Some((Part::AlertSettings, "Open System Settings…", Face::Plain))),
+            Alerts::Denied => ("Alerts are turned off for Moonship", "Allow them in System Settings › Notifications › Moonship.".into(), |t| t.status_label("blocked"), Some((Part::AlertSettings, "Open System Settings…", Face::Plain))),
             Alerts::Unavailable => ("This copy of Moonship cannot post alerts", "Moonship.app in Applications can. This one sounds them only.".into(), |t| t.chrome.secondary, None),
         };
         let end = if now.alerts == Alerts::Granted { Some(("✓ On", (|t: &Theme| t.status_label("done")) as fn(&Theme) -> Rgb)) } else { None };
@@ -1691,15 +1693,15 @@ impl Welcome {
         let ink: fn(&Theme) -> Rgb = if state.starts_with('✓') { |t| t.status_label("done") } else { |t| t.chrome.secondary };
         y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Agent), "Moonship's skill and hook", (&state, Style::Note, ink), Some((Part::Skill, button, Face::Plain)), None) + px(10.);
         let _ = now;
-        y + pen.lines(Rect { y, ..at }, "The same as Settings › Moonship's skill and hook. Each file it changes is named before it is changed.", Style::Note, |t| t.chrome.tertiary, 2)
+        y + pen.lines(Rect { y, ..at }, "The same as Settings › General › Moonship's skill and hook. Each file it changes is named before it is changed.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 
     fn project(&self, pen: &mut Pen<'_, '_, '_>, at: Rect, now: &Now) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
         let mut y = at.y;
-        let wide = pen.button_wide("Open a Folder…");
-        pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::OpenFolder, "Open a Folder…", if now.projects == 0 { Face::Primary } else { Face::Plain });
+        let wide = pen.button_wide("Open a Project Folder…");
+        pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::OpenFolder, "Open a Project Folder…", if now.projects == 0 { Face::Primary } else { Face::Plain });
         let line = match now.projects {
             0 => "Any folder: a checkout of git, or one that is not yet.".to_owned(),
             1 => "✓ 1 project in the list.".to_owned(),
@@ -1775,7 +1777,7 @@ impl Welcome {
         let px = move |points: f64| (points * scale).round() as i32;
         let mut y = Self::row(pen, Rect { y: at.y, ..at }, Lead::Icon(Icon::Monitor), "Another computer", ("Its agents in this same list, reached by SSH.", Style::Note, |t| t.chrome.secondary), Some((Part::AddComputer, "Add a Computer…", Face::Plain)), None) + px(8.);
         y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Computers), "Your phone", ("Follow and answer your agents from an iPhone or an Android phone.", Style::Note, |t| t.chrome.secondary), Some((Part::ConnectPhone, "Connect a Phone…", Face::Plain)), None) + px(14.);
-        y + pen.lines(Rect { y, ..at }, "Both stay in Computers and Phones… under the list, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
+        y + pen.lines(Rect { y, ..at }, "Both stay in Settings › Computers and Phones, with the computers already added.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 }
 
@@ -1786,7 +1788,7 @@ enum Lead {
     Icon(Icon),
 }
 
-/// A step's name in the rail.
+/// A step's name, in the rail and over the step itself.
 pub fn title(step: Step) -> &'static str {
     match step {
         Step::Agents => "Agents",
@@ -1799,31 +1801,17 @@ pub fn title(step: Step) -> &'static str {
     }
 }
 
-fn heading(step: Step, now: &Now) -> &'static str {
-    match step {
-        Step::Agents if now.listing => "Your agents",
-        Step::Agents if now.agents.iter().any(|found| found.is.here()) => "Your agents are here",
-        Step::Agents => "Get an agent",
-        Step::OpenAs => "How an agent opens",
-        Step::Look => "Make it yours",
-        Step::Alerts => "Alerts when an agent needs you",
-        Step::Command => "The moonship command",
-        Step::Project => "A first project",
-        Step::Devices => "Your other computers and your phone",
-    }
-}
-
 fn about(step: Step, now: &Now) -> String {
     let words = match step {
         Step::Agents if now.listing => "Moonship runs the coding agents you have. It is looking for them now.",
         Step::Agents if !now.agents.iter().any(|found| found.is != Is::Missing) => {
             return format!("Moonship runs the coding agents you have, and none was found on {} yet. Install one in a Terminal you watch, then sign in to it.", now.place);
         }
-        Step::Agents => "Moonship runs the coding agents you have. Each one found is listed with its version and whether it is signed in; one that is missing installs in a Terminal you watch.",
+        Step::Agents => "Moonship runs the coding agents you have. One that is missing installs in a Terminal you watch.",
         Step::OpenAs => "A new agent opens as a chat or in its Terminal. Pick the one you would reach for first.",
         Step::Look => "The theme, the font and its size, or what your terminal has already. Each change shows at once.",
         Step::Alerts => "When an agent finishes or asks you something while Moonship is behind other windows, an alert tells you, and a click on it brings you there.",
-        Step::Command => "Agents and scripts drive Moonship with it: they open Terminals, ask another agent, read what a Terminal shows. In Moonship's own Terminals it works already.",
+        Step::Command => "Agents and scripts drive Moonship with the moonship command: they open Terminals, ask another agent, read what a Terminal shows. In Moonship's own Terminals it works already.",
         Step::Project => "A project is a folder Moonship starts agents in. Open one, or bring in the folders where your agents worked lately.",
         Step::Devices => "Moonship runs agents on your other computers and shows them on your phone, all from this one window.",
     };

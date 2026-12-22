@@ -74,6 +74,9 @@ type Line = (Tone, String, Rect, bool);
 
 struct Layout {
     card: Rect,
+    /// The question in as many lines as it takes, so that a long name in it
+    /// is read to its end.
+    title: Vec<(String, Rect)>,
     lines: Vec<Line>,
     block: Option<Rect>,
     code: Vec<(String, Rect)>,
@@ -84,13 +87,17 @@ struct Layout {
     accept: Rect,
 }
 
-/// Words in lines, each with every word that fits in `room` points: a
-/// path is never cut. A word wider than the room has a line of its own.
-fn filled(text: &str, room: f64) -> Vec<Range<usize>> {
+/// The most lines the question itself has.
+const TITLE_ROWS: usize = 3;
+
+/// Words of `style` in lines, each with every word that fits in `room`
+/// points: a path is never cut. A word wider than the room has a line of
+/// its own.
+fn filled(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
     let (mut rows, mut start, mut end, mut at) = (Vec::new(), 0, 0, 0);
     for word in text.split(' ') {
         let after = at + word.len();
-        if end > start && Style::Entry.wide(&text[start..after]) > room {
+        if end > start && style.wide(&text[start..after]) > room {
             rows.push(start..end);
             start = at;
         }
@@ -102,8 +109,8 @@ fn filled(text: &str, room: f64) -> Vec<Range<usize>> {
 
 /// A paragraph in lines no wider than `room` points, as even as that many
 /// lines can be, so that none ends in a word alone.
-fn even(text: &str, room: f64) -> Vec<Range<usize>> {
-    let rows = filled(text, room);
+fn even(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
+    let rows = filled(text, style, room);
     if rows.len() < 2 {
         return rows;
     }
@@ -111,9 +118,9 @@ fn even(text: &str, room: f64) -> Vec<Range<usize>> {
     let (mut less, mut enough) = (room * 0.8, room);
     while enough - less > 2. {
         let middle = (less + enough) / 2.;
-        if filled(text, middle).len() == rows.len() { enough = middle } else { less = middle }
+        if filled(text, style, middle).len() == rows.len() { enough = middle } else { less = middle }
     }
-    filled(text, enough)
+    filled(text, style, enough)
 }
 
 impl Question {
@@ -189,11 +196,17 @@ impl Question {
         let code = self.block.iter().map(|line| Style::Code.wide(line)).fold(0., f64::max);
         let width = px((code + 60.).clamp(420., 480.)).min(size.0 as i32 - 2 * px(12.)).max(0);
         let wide = width - 2 * px(18.);
-        let mut high = px(18. + 22. + 6.);
+        let mut titled = even(&self.title, Style::Headline, f64::from(wide) / scale);
+        if titled.len() > TITLE_ROWS {
+            // The last of them holds the rest, cut at its end.
+            titled.truncate(TITLE_ROWS);
+            titled[TITLE_ROWS - 1].end = self.title.len();
+        }
+        let mut high = px(18. + 22. * titled.len() as f64 + 6.);
         let said = |lines: &[(Tone, String)], high: &mut i32| {
             let mut laid = Vec::new();
             for (tone, text) in lines {
-                for (i, row) in even(text, f64::from(wide) / scale).into_iter().enumerate() {
+                for (i, row) in even(text, Style::Entry, f64::from(wide) / scale).into_iter().enumerate() {
                     laid.push((*tone, text[row].trim_end().to_owned(), *high, i > 0));
                     *high += px(18.);
                 }
@@ -251,8 +264,16 @@ impl Question {
             })
             .filter(|(_, r)| fits(r))
             .collect();
+        let title = titled
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| (self.title[row].trim_end().to_owned(), Rect { x, y: y + px(18. + 22. * i as f64), width: wide, height: px(22.) }))
+            // The first is there however low the window is.
+            .filter(|(_, r)| r.y == y + px(18.) || fits(r))
+            .collect();
         Layout {
             card,
+            title,
             lines: place(lines),
             // In a low window, as much of it as there is room for.
             block: block.map(|r| Rect { height: r.height.min(buttons - px(6.) - r.y), ..r }).filter(|r| r.height > px(18.)),
@@ -362,8 +383,9 @@ impl Question {
         let mut p = Paint { marks, scale };
         look::scrim(&mut p, size, theme);
         look::float(&mut p, layout.card, Float::Dialog, theme);
-        let title = Rect { x: layout.card.x + p.px(18.), y: layout.card.y + p.px(18.), width: layout.card.width - p.px(36.), height: p.px(22.) };
-        p.text(title, &self.title, Style::Headline, Align::Start, c.label);
+        for (text, r) in &layout.title {
+            p.text(*r, text, Style::Headline, Align::Start, c.label);
+        }
         if let Some(block) = layout.block {
             p.fill(block, 8., tint(c.label, 0x0c));
             p.marks.push(Mark::Clip(Some(block)));
@@ -401,12 +423,13 @@ impl Question {
         let other = layout.other.zip(self.other.as_ref()).map(|(r, (label, _))| (Part::Other, r, label.as_str()));
         for (part, r, label) in answers.into_iter().chain(other).chain([(Part::Accept, layout.accept, self.accept.as_str())]) {
             let state = State { hover: self.hover == Some(part), pressed: self.held == Some(part), off: part == Part::Accept && self.waits, focus: self.focus == Some(part) };
-            // What destroys is said in red; the one answer the dialog is
-            // for stands in the label's ink.
-            let kind = match part {
-                Part::Accept if self.danger() => Kind::Danger,
-                Part::Accept if self.waits => Kind::Plain,
-                Part::Accept => Kind::Primary,
+            // What the dialog is for is its one filled answer: blue, or red
+            // where it destroys. One that waits is not that yet.
+            let kind = match (part, self.danger()) {
+                (Part::Accept, true) if self.waits => Kind::Danger,
+                (Part::Accept, false) if self.waits => Kind::Plain,
+                (Part::Accept, true) => Kind::DangerMain,
+                (Part::Accept, false) => Kind::Main,
                 _ => Kind::Plain,
             };
             look::button(&mut p, r, label, None, kind, state, theme);
