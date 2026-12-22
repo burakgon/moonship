@@ -6871,21 +6871,23 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
     }
 
-    /// The keyboard goes down with a tap on the conversation's top.
+    /// The keyboard goes down with a tap on the conversation: on what a
+    /// command writes where one runs, else in the margin. A step's own row
+    /// would open with it, and the keyboard stay.
     private func keyboardDown() {
         guard app.keyboards.firstMatch.exists else { return }
-        let tabs = element("workspace-tabs")
-        let window = app.windows.firstMatch.frame
-        let y = tabs.exists ? (tabs.frame.maxY + 40) / window.height : 0.25
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
-        // A tap that met a step's output or a message: once more, in the
-        // chat's margin, where nothing is.
-        let feed = element("chat-feed")
-        if !app.keyboards.firstMatch.waitForNonExistence(timeout: 3), feed.exists, !feed.frame.isEmpty {
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: (feed.frame.minX + 5) / window.width, dy: y))
-                .tap()
-            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        let output = app.descendants(matching: .any).matching(identifier: "chat-live-output")
+        if let written = output.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+            written.tap()
+        } else {
+            let window = app.windows.firstMatch
+            let tabs = element("workspace-tabs")
+            let feed = element("chat-feed")
+            let y = tabs.exists ? tabs.frame.maxY + 40 : window.frame.height / 4
+            let x = feed.exists && !feed.frame.isEmpty ? feed.frame.minX + 5 : window.frame.midX
+            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
         }
+        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
     }
 
     /// Writes in the chat's field and queues it: while the agent works the
@@ -6957,8 +6959,10 @@ final class Flows: XCTestCase {
         XCTAssertNotNil(stop, app.debugDescription)
         stop?.tap()
         // A message sent now joined the turn at work; one that begins a turn
-        // is one the conversation goes back to.
-        XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 10), app.debugDescription)
+        // is one the conversation goes back to. What goes on after the turn
+        // stands under its head, and can fill the screen.
+        if !said("Stopped after").waitForExistence(timeout: 5) { element("chat-feed").swipeDown() }
+        XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 5), app.debugDescription)
         let again = "Measure the inner screen too"
         field.tap()
         field.typeText(again)
