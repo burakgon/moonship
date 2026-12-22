@@ -3549,19 +3549,30 @@ mod tests {
         assert_eq!((bar.panel().unwrap().x, bar.panel().unwrap().width), (6, 288));
     }
 
+    /// The two tabs in the panel's head, one after the other, each with room
+    /// for all it says.
+    fn panel_tabs(bar: &Bar) -> [Rect; 2] {
+        let tabs = ["changes", "files"].map(|name| place(bar, &format!("button {name}")).expect(name));
+        assert!(tabs[0].x + tabs[0].width < tabs[1].x, "{tabs:?}");
+        for (tab, says) in tabs.iter().zip(["Changes", "Files"]) {
+            assert!(tab.width >= bar.wide(Style::Title, says) + bar.px(8.), "{says} in {tab:?}");
+        }
+        assert_eq!(bar.sections().len(), tabs.len());
+        tabs
+    }
+
     #[test]
-    fn the_panel_has_three_tabs_and_the_last_ends_in_it_at_its_least_width() {
+    fn the_panel_has_two_tabs_and_the_last_ends_in_it_at_its_least_width() {
         let mut bar = window(&[1], (1600, 800));
         for (width, least) in [(panel::WIDTH, false), (0., true)] {
             bar.resize_panel(width);
             bar.lay_out((1600, 800), 1.0);
             let panel = bar.panel().expect("a panel");
             assert_eq!(panel.width == 240, least);
-            let tabs: Vec<Rect> = ["changes", "files", "find-in-files"].iter().map(|name| place(&bar, &format!("button {name}")).expect(name)).collect();
-            assert!(tabs.windows(2).all(|two| two[0].x + two[0].width < two[1].x), "{tabs:?}");
-            assert!(tabs[0].x >= panel.x && tabs[2].x + tabs[2].width <= panel.x + panel.width, "{tabs:?} in {panel:?}");
-            let (x, y) = middle(tabs[2]);
-            assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::FindInFiles)));
+            let tabs = panel_tabs(&bar);
+            assert!(tabs[0].x >= panel.x && tabs[1].x + tabs[1].width <= panel.x + panel.width, "{tabs:?} in {panel:?}");
+            let (x, y) = middle(tabs[1]);
+            assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::Files)));
         }
     }
 
@@ -3577,11 +3588,10 @@ mod tests {
             for width in [panel::WIDTH, 0., 270., 520.] {
                 bar.resize_panel(width);
                 bar.lay_out((1600, 800), 1.0);
-                let tabs: Vec<Rect> = ["changes", "files", "find-in-files"].iter().map(|name| place(&bar, &format!("button {name}")).expect(name)).collect();
-                assert!(tabs.windows(2).all(|two| two[0].x + two[0].width < two[1].x), "{layout} {width}: {tabs:?}");
+                let tabs = panel_tabs(&bar);
                 let own: Vec<Rect> = bar.frame_buttons().into_iter().map(|(_, rect)| rect).collect();
                 assert!(tabs.iter().all(|tab| own.iter().all(|button| !meet(*tab, *button))), "{layout} {width}: {tabs:?} {own:?}");
-                for (tab, panel) in tabs.into_iter().zip([Panel::Changes, Panel::Files, Panel::FindInFiles]) {
+                for (tab, panel) in tabs.into_iter().zip([Panel::Changes, Panel::Files]) {
                     let (x, y) = middle(tab);
                     assert_eq!(bar.button_at(x, y), Some(Button::Section(panel)), "{layout} {width}");
                 }

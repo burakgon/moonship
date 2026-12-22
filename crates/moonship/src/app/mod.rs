@@ -56,7 +56,6 @@ mod settings_screen;
 mod place_keys;
 pub mod shortcuts;
 mod shortcuts_page;
-mod project_find;
 mod said;
 pub(crate) mod shipping;
 mod sidebar;

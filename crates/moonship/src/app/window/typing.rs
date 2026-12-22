@@ -81,11 +81,6 @@ impl Viewer {
         if self.writing_message() && !self.tool_in_front() {
             return true;
         }
-        // Find in Files, as the message, has the keys before what is beside it.
-        let finding = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::FindInFiles && bar.panel_area().is_some());
-        if finding && !self.tool_in_front() && self.project_find.as_ref().is_some_and(|find| find.keys) {
-            return true;
-        }
         if self.pull_has_keys() {
             return self.pull_page.as_ref().is_some_and(|page| page.text_has_keys());
         }

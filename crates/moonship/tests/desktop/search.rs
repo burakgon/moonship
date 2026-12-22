@@ -499,21 +499,6 @@ fn searched(host: &Client, name: &str, files: &[(&str, &str)]) -> std::path::Pat
     folder
 }
 
-/// Find in Files with these words, in the project in front.
-fn look_for(app: &mut App, words: &str) {
-    app.ask("command 231");
-    see(app, "\nfind-in-files words ");
-    app.ask(&format!("commit {words}"));
-}
-
-/// The name of the project Find in Files is of, and the lines it found.
-fn found(app: &mut App) -> (String, Vec<String>) {
-    let scene = app.scene();
-    let title = scene.lines().find_map(|line| line.strip_prefix("find-in-files panel ")).map(|line| line.splitn(5, ' ').last().unwrap().to_owned());
-    let lines = scene.lines().filter_map(|line| line.strip_prefix("find-in-files-line ")).map(|line| line.split(' ').next().unwrap().to_owned());
-    (title.unwrap_or_default(), lines.collect())
-}
-
 /// The wheel turns what the pointer is over: the files found by a name, or,
 /// with them still shown at the right, the list at the left.
 #[test]
@@ -550,75 +535,4 @@ fn the_wheel_turns_the_list_while_the_files_found_are_shown_beside_it() {
     turn(&mut app, list, if was > 480 { -10 } else { -4 });
     until(|| top(&mut app) < was);
     assert_eq!(found(&mut app), names);
-}
-
-/// Find in Files is of the project in front, as Changes and Files beside it
-/// are: with another in front the same words are looked for there, a line
-/// opens that project's file, and Replace All changes that project alone.
-/// The Undo of the first is there again with it.
-#[test]
-fn find_in_files_goes_along_with_the_project_in_front() {
-    let host = Client::new();
-    let orbit = searched(&host, "Orbit", &[("main.rs", "needle\n")]);
-    let atlas = searched(&host, "Atlas", &[("main.rs", "one\nneedle\n")]);
-    terminal_in(&host, "Orbit", "Shell");
-    terminal_in(&host, "Atlas", "Log");
-    host.ok(&["focus", "1"]);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    app.ask("focus in");
-    until(|| app.row("local.Atlas").is_some());
-    look_for(&mut app, "needle");
-    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:1".into()]));
-    app.click("find-in-files with");
-    app.ask("commit pin");
-    app.click("find-in-files replace-all");
-    until(|| std::fs::read_to_string(orbit.join("main.rs")).unwrap() == "pin\n");
-    see(&mut app, "\nfind-in-files undo ");
-    // The other project: its own lines, and nothing of the first one's.
-    host.ok(&["focus", "2"]);
-    until(|| found(&mut app) == ("Atlas".into(), vec!["main.rs:2".into()]));
-    assert!(!app.scene().contains("\nfind-in-files undo ") && !app.scene().contains(" Replaced "), "{}", app.scene());
-    app.click("find-in-files-line main.rs:2");
-    until(|| shipping::open_files(&mut app) == (vec!["*main.rs".into()], "2 of 3".into()));
-    // Back in the first: what was replaced there is put back there.
-    host.ok(&["focus", "1"]);
-    until(|| found(&mut app).0 == "Orbit" && app.scene().contains("\nfind-in-files undo "));
-    app.click("find-in-files undo");
-    until(|| std::fs::read_to_string(orbit.join("main.rs")).unwrap() == "needle\n");
-    assert_eq!(std::fs::read_to_string(atlas.join("main.rs")).unwrap(), "one\nneedle\n");
-}
-
-/// ⌘Return in the field of what comes in place of the words replaces them
-/// all, and a press with ⌘ held on a line opens it in the person's own
-/// editor. On Linux both are Ctrl's, and the first opened the editor too.
-#[test]
-fn the_words_found_are_replaced_and_a_line_opened_in_the_editor_with_the_keys_of_this_system() {
-    let (held, keys) = if cfg!(target_os = "linux") { ("control", 1 << 18) } else { ("command", 1 << 20) };
-    let host = Client::new();
-    host.has_editors(&["code"]);
-    std::fs::write(host.lab().join("editors/code"), "#!/bin/sh\necho \"$*\" >> \"$HOME/edited\"\n").unwrap();
-    let orbit = searched(&host, "Orbit", &[("main.rs", "needle\n"), ("pane.rs", "one\nneedle\n")]);
-    terminal_in(&host, "Orbit", "Shell");
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1250 790");
-    app.ask("focus in");
-    until(|| app.row("local.Orbit").is_some());
-    look_for(&mut app, "needle");
-    until(|| found(&mut app) == ("Orbit".into(), vec!["main.rs:1".into(), "pane.rs:2".into()]));
-    app.click("find-in-files with");
-    app.ask("commit pin");
-    send_key(&mut app, 0x24, keys);
-    let read = |name: &str| std::fs::read_to_string(orbit.join(name)).unwrap();
-    until(|| read("main.rs") == "pin\n" && read("pane.rs") == "one\npin\n");
-    app.click("find-in-files undo");
-    until(|| read("main.rs") == "needle\n" && read("pane.rs") == "one\nneedle\n");
-    until(|| found(&mut app).1 == ["main.rs:1", "pane.rs:2"]);
-    let edited = || std::fs::read_to_string(host.0.join("edited")).unwrap_or_default();
-    assert_eq!(edited(), "");
-    let (x, y) = app.center_of("find-in-files-line pane.rs:2");
-    for kind in ["down", "up"] {
-        app.ask(&format!("mouse {kind} 0 {x} {y} 1 {held}"));
-    }
-    until(|| edited().contains("pane.rs:2"));
 }

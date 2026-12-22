@@ -1194,7 +1194,6 @@ impl Viewer {
             self.changes_input(view, &Event::Left);
             self.chat_input(view, &Event::Left);
         } else {
-            self.project_find_input(view, &Event::Left);
             self.shipping_input(view, &Event::Left);
             self.explorer_input(view, &Event::Left);
         }

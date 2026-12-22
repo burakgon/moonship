@@ -348,7 +348,7 @@ fn a_markdown_file_has_its_views_in_its_head_and_in_more_only_where_the_head_has
 }
 
 #[test]
-fn the_panel_finds_in_files_in_its_third_tab_and_the_files_head_is_the_name_and_more() {
+fn the_panel_is_changes_and_files_and_the_files_head_is_the_name_and_more() {
     let host = Client::new();
     let (id, _) = fixture(&host);
     let mut app = App::start(&host, &["app", "--control"]);
@@ -358,50 +358,37 @@ fn the_panel_finds_in_files_in_its_third_tab_and_the_files_head_is_the_name_and_
     // The head: the folder's name and "…" at the panel's end, over Find
     // file; nothing else.
     let scene = app.scene();
-    for gone in ["files tree-search ", "files tree-new ", "explorer refresh "] {
+    for gone in ["files tree-search ", "files tree-new ", "explorer refresh ", "button find-in-files "] {
         assert!(!scene.contains(&format!("\n{gone}")), "{gone}in {scene}");
     }
     let panel = rect_of(&scene, "panel right ");
     let more = rect_of(&scene, "files tree-more ");
     let find = rect_of(&scene, "explorer find ");
     assert!(more[0] + more[2] <= panel[0] + panel[2] && more[0] > find[0] + find[2] / 2 && more[1] + more[3] <= find[1], "{scene}");
-    let tabs: Vec<[i32; 4]> = ["changes", "files", "find-in-files"].iter().map(|name| rect_of(&scene, &format!("button {name} "))).collect();
-    assert!(tabs.windows(2).all(|two| two[0][1] == two[1][1] && two[0][0] + two[0][2] < two[1][0]) && tabs[2][0] + tabs[2][2] <= panel[0] + panel[2], "{scene}");
+    let in_head = |scene: &str| ["changes", "files"].map(|name| rect_of(scene, &format!("button {name} ")));
+    let tabs = in_head(&scene);
+    assert!(tabs[0][1] == tabs[1][1] && tabs[0][0] + tabs[0][2] < tabs[1][0] && tabs[1][0] + tabs[1][2] <= panel[0] + panel[2], "{scene}");
     // Its "…": a new file or folder, then the tree's own choices.
     let menu = app.menu_from("files tree-more");
     assert_eq!(menu[..2], ["New File…", "New Folder…"], "{menu:?}");
     assert!(["Collapse All Folders", "Refresh"].iter().all(|row| menu.iter().any(|m| m == row)), "{menu:?}");
     app.choose("Refresh");
-    // The third tab: Find in Files on the project in front, under the tabs
-    // in place of the files, its words with the keys.
-    app.click("button find-in-files");
-    see(&mut app, "\nfind-in-files panel ");
-    let scene = app.scene();
-    assert!(!scene.contains("\nexplorer find ") && !scene.contains("\nfiles tree-more "), "{scene}");
-    let words = rect_of(&scene, "find-in-files words ");
-    assert!(words[1] >= tabs[2][1] + tabs[2][3] && words[1] < find[1], "{scene}");
-    assert!(scene.lines().any(|line| line.starts_with("find-in-files words ") && line.contains(" focused ")), "{scene}");
-    assert!(scene.lines().any(|line| line.starts_with("find-in-files replace-all ") && line.ends_with(" Replace All")), "{scene}");
-    // Esc gives the panel back to the files, the words kept: the tab has
-    // them again.
+    // Esc in the field puts it away, and the tree is there again.
+    app.click("explorer find");
     app.ask("commit Navigation");
-    until(|| app.scene().contains("\nfind-in-files-file "));
+    see(&mut app, "\nexplorer-result Sources/Navigation.swift ");
     send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("\nfind-in-files panel ") && app.scene().contains("\nexplorer find "));
-    app.click("button find-in-files");
-    see(&mut app, "\nfind-in-files panel ");
-    assert!(app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.ends_with(" text Navigation")), "{}", app.scene());
-    // The panel's edge follows the pointer over it, as over the files.
-    let panel = rect_of(&app.scene(), "panel right ");
+    ready(&mut app, "\nexplorer-file README.md ");
+    assert!(!app.scene().contains("\nexplorer-result "), "{}", app.scene());
+    // The panel's edge follows the pointer over the files, and the tabs keep
+    // their places in what is left.
     let (edge, y) = (panel[0] - 6, panel[3] / 2);
     for (kind, x) in [("down", edge), ("drag", edge + 30), ("drag", edge + 60), ("up", edge + 60)] {
         app.ask(&format!("mouse {kind} 0 {x} {y}"));
     }
     until(|| rect_of(&app.scene(), "panel right ")[0] == panel[0] + 60);
-    // And its field keeps the keys, its words chosen as when the tab came:
-    // what is typed is never the Terminal's.
-    app.ask("commit tabs");
-    until(|| app.scene().lines().any(|line| line.starts_with("find-in-files words ") && line.contains(" focused ") && line.ends_with(" text tabs")));
+    let now = in_head(&app.scene());
+    assert!(now[0][0] == panel[0] + 60 && now[1][0] + now[1][2] <= panel[0] + panel[2], "{now:?}");
 }
 
 /// The pointer goes over the panel's edge at once, with no move beside what

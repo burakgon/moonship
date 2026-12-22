@@ -22,8 +22,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(super) const USAGE: &str = "Use projects find ID WORDS [--case] [--word] [--regex] [--files PATTERNS].";
-/// What a Moonship before 0.31 answers a search by a regular expression.
-pub(crate) const OLD_USAGE: &str = "Use projects find ID WORDS [--case] [--word] [--files PATTERNS].";
 /// Lines found at most, in all and in one file.
 const LINES: usize = 2000;
 const PER_FILE: usize = 100;

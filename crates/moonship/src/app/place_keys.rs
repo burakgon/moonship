@@ -218,7 +218,7 @@ const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 37] = [
+pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
@@ -519,21 +519,6 @@ pub static PLACES: [Place; 37] = [
             row(&[k(RETURN, COMMAND)], "Keep the note").ctrl(),
             row(&[RET], "Begin a new line"),
             row(&[ESC], "Leave it; what was typed waits for the next time on the same lines"),
-        ],
-    },
-    Place {
-        word: "find-in-project",
-        name: "Find in Files",
-        source: Source::Reads,
-        rows: &[
-            row(&ARROWS, "Go to the line before, or after").act("step"),
-            row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of lines up, or down").act("page"),
-            row(&[RET], "Open the line at its place").act("open"),
-            row(&[k(RETURN, COMMAND)], "Open it in your editor; in Replace, replace them all").ctrl().act("editor"),
-            row(&[k(TAB, 0), k(TAB, SHIFT)], "Go from the words to Replace, to the files, and back").act("files"),
-            row(&[k("c", COMMAND | OPTION)], "Turn Match Case on or off").linux(&[k("c", CONTROL | OPTION)]).act("case"),
-            row(&[k("w", COMMAND | OPTION)], "Turn Whole Word on or off").linux(&[k("w", CONTROL | OPTION)]).act("word"),
-            row(&[ESC], "Back to the files").act("close"),
         ],
     },
     Place {

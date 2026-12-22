@@ -69,9 +69,6 @@ impl Viewer {
         // It has the keys from now, and no field of the panel.
         self.shipping.let_go();
         self.explorer.focused = false;
-        if let Some(find) = &mut self.project_find {
-            find.keys = false;
-        }
         if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
             self.pull_focus = true;
             return;

@@ -280,8 +280,6 @@ impl Viewer {
             Button::NewWorkspace => Command::NewWorkspace,
             Button::OpenFolder => Command::OpenFolder,
             Button::Unzoom => Command::ZoomPane,
-            // Find in Files opens on the project in front, its words chosen.
-            Button::Section(sidebar::Panel::FindInFiles) => return self.open_project_find(view),
             Button::Section(panel) => return self.show_panel(view, panel),
             Button::Form(chat) if self.starting.writing() => return self.new_work_form(view, chat),
             Button::Form(chat) => {

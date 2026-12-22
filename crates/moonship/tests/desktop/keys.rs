@@ -62,40 +62,22 @@ fn a_search_on_the_shortcuts_page_finds_a_places_keys_and_opens_its_fold() {
 }
 
 #[test]
-fn find_in_project_and_welcome_do_on_a_key_what_their_rows_on_the_shortcuts_page_say() {
+fn welcome_does_on_a_key_what_its_rows_on_the_shortcuts_page_say() {
     let host = Client::new();
     let mut app = window(&host);
-    let linux = cfg!(target_os = "linux");
-    let (case, case_held) = if linux { ("Ctrl+Alt+C", CONTROL | OPTION) } else { ("⌥⌘C", OPTION | COMMAND) };
-    let steps = if linux { "Up or Down" } else { "↑ or ↓" };
-    // What the page says of the two.
+    let steps = if cfg!(target_os = "linux") { "Up or Down" } else { "↑ or ↓" };
+    // What the page says of it.
     app.ask("command 230");
     see(&mut app, "\nkeys page ");
-    app.ask("commit match case");
-    see(&mut app, "\nkeys-key find-in-project:5 ");
-    assert!(line(&mut app, "keys-key find-in-project:5 ").contains(&format!(" Turn Match Case on or off | {case} |")), "{}", app.scene());
-    assert!(line(&mut app, "keys-fold find-in-project ").contains(" reads | "), "{}", app.scene());
-    key(&mut app, 0x35, 0, "\u{1b}");
-    until(|| line(&mut app, "keys find ").ends_with(" text "));
     app.ask("commit welcome");
     see(&mut app, "\nkeys-key welcome:0 ");
     assert!(line(&mut app, "keys-key welcome:0 ").contains(&format!(" Go to the step before, or after | {steps} |")), "{}", app.scene());
     assert!(line(&mut app, "keys-key welcome:5 ").contains(" Close Welcome | Esc |"), "{}", app.scene());
+    assert!(line(&mut app, "keys-fold welcome ").contains(" reads | "), "{}", app.scene());
     key(&mut app, 0x35, 0, "\u{1b}");
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| !app.scene().contains("\nkeys page "));
-    // Find in files: its case goes on and off by the key, and Escape
-    // puts it away.
-    app.ask("command 231");
-    see(&mut app, "\nfind-in-files case ");
-    assert!(!line(&mut app, "find-in-files case ").ends_with(" on"), "{}", app.scene());
-    key(&mut app, 0x08, case_held, "c");
-    until(|| line(&mut app, "find-in-files case ").ends_with(" on"));
-    key(&mut app, 0x08, case_held, "c");
-    until(|| !line(&mut app, "find-in-files case ").ends_with(" on"));
-    key(&mut app, 0x35, 0, "\u{1b}");
-    until(|| !app.scene().contains("\nfind-in-files panel "));
-    // Welcome: Down goes to the step after, Up back, Escape closes it.
+    // Down goes to the step after, Up back, Escape closes it.
     app.ask("command 360");
     see(&mut app, "\nwelcome-page ");
     let words = ["agents", "open-as", "look", "alerts", "command", "project", "devices"];

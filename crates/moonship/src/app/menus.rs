@@ -179,8 +179,8 @@ pub enum Command {
     ContinueConversation = 142,
     /// The page of Settings where each command's keys are changed.
     Shortcuts = 230,
-    /// Look for words in the text of the files of the project in front.
-    FindInProject = 231,
+    // 231 looked for words in the text of a project's files, and replaced
+    // them. Never used again.
     /// The row in front, or the rows chosen, among their project's Done
     /// ones, or back; snoozed until a time; archived off the list.
     MarkDone = 300,
@@ -243,7 +243,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 138] = [
+    const ALL: [Command; 137] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -351,7 +351,6 @@ impl Command {
         Command::AskOnTheSide,
         Command::ContinueConversation,
         Command::Shortcuts,
-        Command::FindInProject,
         Command::MarkDone,
         Command::Snooze,
         Command::Archive,
@@ -438,7 +437,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | BrowserProfiles | ImportCookies
             | AddProject | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
@@ -514,7 +513,6 @@ const EDIT: Menu = Menu {
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
-        Do("Find in Files…", Command::FindInProject as isize, "f", COMMAND | SHIFT),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
         Separator,

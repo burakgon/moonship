@@ -18,10 +18,8 @@ const STEPS: usize = 20_000;
 
 /// Said when a pattern cannot be read, as the field says it.
 pub const INVALID: &str = "Not a valid regular expression";
-/// Said of a line a pattern takes too long on (0.31).
-pub const TOO_LONG: &str = "This pattern takes too long";
-/// The most steps a pattern takes on one line, where nothing smaller is
-/// asked: a few tenths of a second at worst.
+/// The most steps a pattern takes on one line: a few tenths of a second at
+/// worst.
 pub const STEPS_A_LINE: u64 = 20_000_000;
 
 /// A pattern spent the steps it was allowed.

@@ -58,7 +58,6 @@ mod slash;
 mod parity;
 mod takeback;
 mod shortcut_card;
-mod project_finding;
 mod notes_menu;
 mod carry_on;
 mod tidying;
@@ -542,7 +541,6 @@ fn open(
         takeback: Default::default(),
         notes: None,
         finding: None,
-        project_find: None,
         agent_picker: None,
         agents_card: None,
         tasks_page: None,
@@ -1221,8 +1219,6 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
-    /// Find in Project: shown, or put away with its words.
-    project_find: Option<Box<super::project_find::ProjectFind>>,
     /// The agent picker, while it shows; and the profile started last
     /// from this window, by its computer.
     agent_picker: Option<super::agent_picker::AgentPicker>,
@@ -2004,7 +2000,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2091,7 +2087,6 @@ impl Viewer {
                 self.sync_explorer(view);
                 self.tend_actions(view);
                 self.search_follows(view);
-                self.project_find_follows(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),
             Event::Appearance => self.apply(view, self.settings.clone()),
@@ -2213,7 +2208,6 @@ impl Viewer {
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
                         Command::Shortcuts => self.open_shortcuts(view, false),
-                        Command::FindInProject => self.find_in_project(view),
                         Command::MarkDone
                         | Command::Snooze
                         | Command::Archive
@@ -3741,7 +3735,6 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
-        rows.push_str(&self.describe_project_find());
         rows.push_str(&self.describe_switcher());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_fall());
@@ -4190,7 +4183,7 @@ impl Viewer {
         self.turn(view, started);
     }
 
-    /// What the panel has under the choice among its sides.
+    /// What the panel has under the choice between its sides.
     fn draw_panel(&self, view: View, behind: Option<u64>, marks: &mut Vec<Mark<'_>>) {
         let Some(bar) = &self.bar else { return };
         let Some(panel) = bar.panel_area() else { return };
@@ -4198,8 +4191,6 @@ impl Viewer {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
             let selected = file.filter(|f| f.attached).and_then(|f| f.path());
             self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, marks);
-        } else if bar.panel == sidebar::Panel::FindInFiles {
-            self.draw_project_find(view, marks);
         } else if let Some(caret) = self.draw_shipping(marks) {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }

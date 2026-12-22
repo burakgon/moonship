@@ -73,7 +73,7 @@ pub(super) fn shell_in(host: &Client, folder: &Path) -> String {
 
 /// The files open in tabs, the one in front marked with a star, and how many
 /// lines that one has with the line its caret is on.
-pub(super) fn open_files(app: &mut App) -> (Vec<String>, String) {
+fn open_files(app: &mut App) -> (Vec<String>, String) {
     let scene = app.scene();
     let tabs = scene.lines().filter_map(|line| line.strip_prefix("file-tab ")).map(|line| {
         let words: Vec<&str> = line.split(' ').collect();

@@ -1,6 +1,6 @@
-//! The panel at the right tells what changed in the workspace in front,
-//! lists its files, or finds in them. What is in it belongs to the window;
-//! its place, its width and the choice among the three are here.
+//! The panel at the right tells what changed in the workspace in front, or
+//! lists its files. What is in it belongs to the window; its place, its
+//! width and the choice between the two are here.
 use super::*;
 use crate::app::projects::Workspace;
 use crate::app::shipping::{Pill, Pulse};
@@ -10,31 +10,26 @@ pub enum Panel {
     #[default]
     Changes,
     Files,
-    /// Find in the files of the project in front, and replace.
-    FindInFiles,
 }
 
 /// The type of its tabs.
 const SECTION: Style = Style::Title;
 
 impl Panel {
-    const ALL: [Panel; 3] = [Panel::Changes, Panel::Files, Panel::FindInFiles];
+    const ALL: [Panel; 2] = [Panel::Changes, Panel::Files];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Panel::Changes => "changes",
             Panel::Files => "files",
-            Panel::FindInFiles => "find-in-files",
         }
     }
 
-    /// What its tab says: less where there is no room for all of it.
-    fn label(self, short: bool) -> &'static str {
+    /// What its tab says.
+    fn label(self) -> &'static str {
         match self {
             Panel::Changes => "Changes",
             Panel::Files => "Files",
-            Panel::FindInFiles if short => "Find",
-            Panel::FindInFiles => "Find in Files",
         }
     }
 
@@ -42,14 +37,7 @@ impl Panel {
         match self {
             Panel::Changes => crate::app::shortcuts::hint("What changed in this workspace", crate::app::menus::Command::Review).into(),
             Panel::Files => "The files of this workspace".into(),
-            Panel::FindInFiles => crate::app::shortcuts::hint("Find in the files of this workspace", crate::app::menus::Command::FindInProject).into(),
         }
-    }
-
-    /// Whether it is of the workspace's files: the tree, or what is found
-    /// in them.
-    pub fn of_files(self) -> bool {
-        matches!(self, Panel::Files | Panel::FindInFiles)
     }
 }
 
@@ -144,7 +132,7 @@ impl Bar {
         }
     }
 
-    /// What the panel has under the choice among its three sides.
+    /// What the panel has under the choice between its two sides.
     pub fn panel_area(&self) -> Option<Rect> {
         let panel = self.panel()?;
         let top = self.px(size::EDGE + size::STRIP);
@@ -165,26 +153,20 @@ impl Bar {
         width.clamp(LEAST, MOST)
     }
 
-    /// The choice among its three sides, on the line of the tabs.
+    /// The choice between its two sides, on the line of the tabs.
     pub(super) fn sections(&self) -> Vec<(Button, Rect)> {
-        self.section_tabs().into_iter().map(|(section, _, rect)| (Button::Section(section), rect)).collect()
+        self.section_tabs().into_iter().map(|(section, rect)| (Button::Section(section), rect)).collect()
     }
 
-    /// Each side's tab, with its words.
-    fn section_tabs(&self) -> Vec<(Panel, &'static str, Rect)> {
+    /// Each side's tab.
+    fn section_tabs(&self) -> Vec<(Panel, Rect)> {
         let Some(panel) = self.panel() else { return Vec::new() };
-        let height = self.px(size::TAB);
-        // Each has room round its words. Where they would stand tight, the
-        // last says less; in a narrow panel they do, so that it still ends in
-        // it, and before the window's own buttons.
-        let (gap, least, fair) = (self.px(4.), self.px(8.), self.px(16.));
-        let room = panel.width - self.frame_panel_room() - 2 * gap;
-        let wide = |short: bool| Panel::ALL.map(|section| self.wide(SECTION, section.label(short)));
-        let short = wide(false).iter().sum::<i32>() + 3 * fair > room;
-        let mut words = wide(short);
-        let over = words.iter().sum::<i32>() + 3 * least - room;
-        words[2] -= over.clamp(0, words[2]);
-        let pad = ((room - words.iter().sum::<i32>()) / 3).clamp(least, self.px(20.));
+        let (height, gap) = (self.px(size::TAB), self.px(4.));
+        let words = Panel::ALL.map(|section| self.wide(SECTION, section.label()));
+        // Each has room round its words: less in a narrow panel, so that the
+        // last ends before the window's own buttons.
+        let room = panel.width - self.frame_panel_room() - gap;
+        let pad = ((room - words.iter().sum::<i32>()) / 2).clamp(self.px(8.), self.px(20.));
         let mut x = panel.x;
         Panel::ALL
             .into_iter()
@@ -193,7 +175,7 @@ impl Bar {
                 let width = words + pad;
                 let rect = Rect { x, y: self.px(size::LINE) - height / 2, width, height };
                 x += width + gap;
-                (section, section.label(short), rect)
+                (section, rect)
             })
             .collect()
     }
@@ -201,13 +183,13 @@ impl Bar {
     pub(super) fn panel_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale: self.scale };
-        for (section, words, r) in self.section_tabs() {
+        for (section, r) in self.section_tabs() {
             let chosen = section == self.panel;
             let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
             if chosen || over {
                 p.fill(r, 8., if chosen { c.focus } else { c.hover });
             }
-            p.text(r, words, SECTION, Align::Center, if chosen || over { c.label } else { c.secondary });
+            p.text(r, section.label(), SECTION, Align::Center, if chosen || over { c.label } else { c.secondary });
         }
     }
 
@@ -286,6 +268,6 @@ impl Bar {
     }
 
     pub(super) fn panel_texts() -> impl Iterator<Item = (Style, String)> {
-        [false, true].into_iter().flat_map(|short| Panel::ALL.map(|section| (SECTION, section.label(short).to_owned())))
+        Panel::ALL.into_iter().map(|section| (SECTION, section.label().to_owned()))
     }
 }

@@ -156,13 +156,11 @@ impl Viewer {
     }
 
     /// Whether the panel has the keys, in whichever of its tabs shows: the
-    /// message of a commit, Find in Files, or the files and their search.
-    /// What the middle shows draws no caret then.
+    /// message of a commit, or the files and their search. What the middle
+    /// shows draws no caret then.
     pub(super) fn panel_has_keys(&self) -> bool {
-        let shows = |panel| self.bar.as_ref().is_some_and(|bar| bar.panel == panel && bar.panel_area().is_some());
-        self.writing_message()
-            || shows(sidebar::Panel::FindInFiles) && self.project_find.as_ref().is_some_and(|find| find.keys)
-            || shows(sidebar::Panel::Files) && (self.explorer.focused || self.explorer.searching())
+        let files = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Files && bar.panel_area().is_some());
+        self.writing_message() || files && (self.explorer.focused || self.explorer.searching())
     }
 
     /// Whether the Pane in front has them, its Terminal or its chat: no

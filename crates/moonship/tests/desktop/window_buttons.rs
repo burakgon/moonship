@@ -86,12 +86,12 @@ fn the_tabs_of_the_panel_end_before_the_windows_own_buttons() {
     see(&mut app, "\npanel right ");
     app.still();
     let scene = app.scene();
-    let tabs: Vec<[i32; 4]> = ["changes", "files", "find-in-files"].iter().map(|name| scene.lines().find_map(|line| rect_of(line, &format!("button {name} "))).unwrap_or_else(|| panic!("no {name} in\n{scene}"))).collect();
+    let tabs: Vec<[i32; 4]> = ["changes", "files"].iter().map(|name| scene.lines().find_map(|line| rect_of(line, &format!("button {name} "))).unwrap_or_else(|| panic!("no {name} in\n{scene}"))).collect();
     for (name, r) in own(&scene) {
         assert!(tabs.iter().all(|tab| !meet(*tab, r)), "{tabs:?} under {name}");
     }
-    let [x, y, w, h] = tabs[2];
+    let [x, y, w, h] = tabs[1];
     let press = format!("0 {} {}", x + w - 2, y + h / 2);
     app.at_once(&[format!("mouse down {press}"), format!("mouse up {press}")]);
-    see(&mut app, "\nfind-in-files words ");
+    see(&mut app, "\nexplorer find ");
 }

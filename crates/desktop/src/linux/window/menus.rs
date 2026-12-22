@@ -74,7 +74,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find and Replace…", "Find in Files…"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find and Replace…"],
             &["Add to Chat", "Start Talking"],
             &["Who Changed This Line"],
             &["Clear Scrollback"],
@@ -326,7 +326,8 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("c", COMMAND_SHIFT) => ("x", CS),
         ("g", COMMAND_SHIFT) => ("h", CS),
         ("d", COMMAND_SHIFT) => ("d", CS | OPTION),
-        // Ctrl+Shift+F is Find, so Find in Project takes Alt with it.
+        // Ctrl+Shift+F is Find, so what a person gives this key takes Alt
+        // with it.
         ("f", COMMAND_SHIFT) => ("f", CS | OPTION),
         // Find and Replace takes H, replace's key in GNOME's editors and VS
         // Code; Ctrl+Shift+H is Find Previous, so with Alt, as above.
@@ -1136,7 +1137,6 @@ pub(super) mod sample {
                 Do("Find Next", 9, "g", COMMAND),
                 Do("Find Previous", 10, "g", COMMAND | SHIFT),
                 Do("Use Selection for Find", 43, "e", COMMAND),
-                Do("Find in Files…", 231, "f", COMMAND | SHIFT),
                 Separator,
                 Do("Clear Scrollback", 14, "k", COMMAND),
             ],
