@@ -45,9 +45,13 @@ impl Filter {
             submit: false,
         }
     }
-    /// Whether it was opened while the folder was still being read.
-    pub(super) fn early(&self) -> bool {
+    /// Whether it waits for the folder to be read.
+    fn early(&self) -> bool {
         self.among.is_none()
+    }
+    /// The same words, to be looked for in the folder as it was read again.
+    pub(super) fn anew(self) -> Self {
+        Self { among: None, ..self }
     }
     /// The folder has been read: what was typed, and a Return pressed
     /// meanwhile, count.

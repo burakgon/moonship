@@ -678,8 +678,10 @@ impl Explorer {
                 self.error = None;
             }
             Ok(catalog) => {
-                // A search opened while it was read has waited for it.
-                let filter = self.filter.take().filter(filter::Filter::early);
+                // A search opened while it was read, the first time or by
+                // Refresh, goes on with what was typed, among what is there
+                // now.
+                let filter = self.filter.take().map(filter::Filter::anew);
                 self.clear_details();
                 self.filter = filter;
                 self.catalog = Some(Arc::new(catalog));

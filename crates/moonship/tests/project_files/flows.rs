@@ -1266,6 +1266,29 @@ fn a_letter_of_two_keys_typed_over_a_table_leaves_its_file_as_it_is() {
     assert_eq!(app.ask("copy").replace("\\n", "\n").trim_end(), "ok name,count\nmain,2");
 }
 
+/// Refresh reads the files again. A search opened before they have come keeps
+/// its words and the keys, and finds what is there now.
+#[test]
+fn a_search_opened_while_refresh_reads_the_files_keeps_what_is_typed() {
+    let pair = Pair::new();
+    let (id, doc) = fixture(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1400 875");
+    app.show_files("folder Sources");
+    let slow = pause_bridge(&pair);
+    fs::write(doc.with_file_name("Brand.swift"), "enum Brand {}\n").unwrap();
+    app.menu_from("files tree-more");
+    app.choose("Refresh");
+    app.click("explorer find");
+    app.ask("commit Bra");
+    drop(slow);
+    ready(&mut app, "explorer-result Sources/Brand.swift ");
+    app.ask("commit nd");
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("explorer find ") && l.ends_with(" text Brand")), "{scene}");
+    assert!(pair.there.ok(&["read", &id]).trim().is_empty());
+}
+
 #[test]
 fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     let pair = Pair::new();
