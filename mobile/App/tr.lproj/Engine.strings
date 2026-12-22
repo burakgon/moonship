@@ -21,6 +21,11 @@
 "Allow %@ in this chat" = "Bu sohbette %@ için izin ver";
 "Always allow this command in this chat" = "Bu sohbette bu komuta hep izin ver";
 "Allow these edits for the rest of this chat" = "Sohbetin kalanında bu düzenlemelere izin ver";
+"Allow Edits for This Chat" = "Bu Sohbette Düzenlemelere İzin Ver";
+"Allow changes in %@ in this chat" = "Bu sohbette %@ içinde değişikliğe izin ver";
+"Always allow %1$@ and changes in %2$@ in this chat" = "Bu sohbette %1$@ için ve %2$@ içinde değişikliğe hep izin ver";
+"Always allow fetching from %@ in this chat" = "Bu sohbette %@ adresinden getirmeye hep izin ver";
+"Always allow reading %@ in this chat" = "Bu sohbette %@ okumaya hep izin ver";
 "Runs outside the sandbox." = "Korumalı alanın dışında çalışır.";
 "Goes on in the background." = "Arka planda sürer.";
 "The agent does not say more." = "Ajan daha fazlasını söylemiyor.";

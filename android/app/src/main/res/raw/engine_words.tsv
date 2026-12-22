@@ -20,6 +20,11 @@ Always allow %s in this chat	Bu sohbette %s için hep izin ver
 Allow %s in this chat	Bu sohbette %s için izin ver
 Always allow this command in this chat	Bu sohbette bu komuta hep izin ver
 Allow these edits for the rest of this chat	Sohbetin kalanında bu düzenlemelere izin ver
+Allow Edits for This Chat	Bu Sohbette Düzenlemelere İzin Ver
+Allow changes in %s in this chat	Bu sohbette %s içinde değişikliğe izin ver
+Always allow %1$s and changes in %2$s in this chat	Bu sohbette %1$s için ve %2$s içinde değişikliğe hep izin ver
+Always allow fetching from %s in this chat	Bu sohbette %s adresinden getirmeye hep izin ver
+Always allow reading %s in this chat	Bu sohbette %s okumaya hep izin ver
 Runs outside the sandbox.	Korumalı alanın dışında çalışır.
 Goes on in the background.	Arka planda sürer.
 The agent does not say more.	Ajan daha fazlasını söylemiyor.
