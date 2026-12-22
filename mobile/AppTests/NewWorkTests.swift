@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -1886,6 +1887,31 @@ import Testing
         fleet.panel = .options(host.id)
         fleet.leaveNewWork()
         #expect(!fleet.newWork && fleet.panel != nil)
+    }
+
+    /// Back from the page to another place: the agents' place is as it was
+    /// before the page, at its list or with the session that was in sight.
+    @Test func backToAnotherPlaceLeavesTheAgentsPlaceAsItWas() throws {
+        let (fleet, host) = try window()
+        let orbit = try item("orbit", on: host)
+        for place in [HomeTab.issues, .more] {
+            for column in [NavigationSplitViewColumn.sidebar, .detail] {
+                fleet.go(to: .agents)
+                fleet.compactColumn = column
+                fleet.go(to: place)
+                fleet.startWork(on: host, in: orbit)
+                #expect(fleet.newWorkInSight)
+                fleet.backFromNewWork()
+                #expect(!fleet.newWork && fleet.homeTab == place && fleet.column(of: .agents) == column)
+                // A page that waits behind another place is not what was there before it.
+                fleet.startWork(on: host, in: orbit)
+                fleet.go(to: place)
+                fleet.startWork(on: host, in: orbit)
+                fleet.backFromNewWork()
+                fleet.go(to: .agents)
+                #expect(fleet.compactColumn == column && fleet.showsDetail == (column == .detail))
+            }
+        }
     }
 
     /// The Terminal or the chat that was being written in has the keyboard

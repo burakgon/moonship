@@ -96,6 +96,9 @@ final class StartDraft {
     var sent: Starting?
     /// Where the page was opened from, on a narrow screen.
     var back = Back.list
+    /// What the agents' place was left with before the page stood in it. It
+    /// is so again after Back to another place.
+    var under = NavigationSplitViewColumn.sidebar
     /// The Terminal under the page had the keyboard, and has it again at Back.
     var held = false
     /// The keyboard is up for the field, and is again once a sheet over it closes.
@@ -1176,6 +1179,8 @@ extension Fleet {
     private func openNewWork(keyboard: Bool = true) {
         let draft = startDraft
         if !newWorkInSight {
+            // A page that waits behind another place is not what was there before it.
+            if !newWork { draft.under = column(of: .agents) }
             draft.back = !homeTab.holdsWork ? .place(homeTab) : showsDetail && !expanded ? .session : .list
             draft.held = currentTerminal.map { $0.keyboard || $0.chatKeyboard != nil } == true
         }
@@ -1223,8 +1228,9 @@ extension Fleet {
             // The chat's field takes it as the chat comes back into sight.
             if terminal.showsChatView { terminal.chatKeyboard = UUID() } else { terminal.keyboard = true }
         case .place(let place):
+            // First, as the agents' place keeps the column it is left with.
+            compactColumn = startDraft.under
             homeTab = place
-            compactColumn = .sidebar
             leaveNewWork()
         }
     }
