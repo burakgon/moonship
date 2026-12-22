@@ -1472,7 +1472,7 @@ fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it
         let holds = |app: &mut App, words: &str| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(words));
         let chosen = |app: &mut App| app.scene().lines().find(|line| row.is_some_and(|row| line.starts_with(row)) && line.contains(" chosen ")).map(str::to_owned);
         until(|| row.is_none() || chosen(&mut app).is_some());
-        app.ask("commit e");
+        type_keys(&mut app, "e");
         until(|| holds(&mut app, " e"));
         if row.is_some() {
             let was = chosen(&mut app);

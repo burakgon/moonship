@@ -15,6 +15,7 @@ use super::page::{self, Bit, Button, Head, HeadLaid, Lit, Main, Notice, NoticeLa
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::text_field::TextField;
+use super::text_keys;
 use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::agents::Agent;
 use crate::chat::js::J;
@@ -2788,6 +2789,13 @@ impl TasksPage {
                     }
                     return Outcome::Stay;
                 }
+                // What is typed with nothing else to take it is a search.
+                if self.idle() && text_keys::types(key) {
+                    self.focus = Some(Spot::Search);
+                    self.search.edit_key(view, key);
+                    self.list_scroll = 0;
+                    return Outcome::Stay;
+                }
                 match (&self.focus, &mut self.form) {
                     (Some(Spot::Field(f)), Some(form)) => {
                         let f = *f;
@@ -2833,7 +2841,7 @@ impl TasksPage {
                     }
                 }
             }
-            // What is typed with nothing else to take it is a search.
+            // So is what comes without a key.
             Event::Text(text) | Event::Paste(text) if self.focus == Some(Spot::Search) || self.idle() && !text.trim().is_empty() => {
                 self.focus = Some(Spot::Search);
                 self.search.insert(text, matches!(event, Event::Paste(_)));

@@ -41,6 +41,13 @@ pub(super) fn plain(key: &Key, prompt: bool) -> Cow<'_, Key> {
     Cow::Owned(stands_for(key, code, held))
 }
 
+/// Whether a key types something to be seen: a list that nothing has the
+/// keys of looks for that. A space alone presses what is in focus, and a key
+/// held with Command or Control is a command's.
+pub(super) fn types(key: &Key) -> bool {
+    key.modifiers & (COMMAND | CONTROL) == 0 && !key.text.trim().is_empty() && !key.text.contains(|c: char| c.is_control() || matches!(c, '\u{f700}'..='\u{f8ff}'))
+}
+
 /// Up or Down, for the Control and P or N of a Mac.
 pub(super) fn arrow(key: &Key) -> Option<Key> {
     if cfg!(target_os = "linux") || key.modifiers & (CONTROL | OPTION | COMMAND) != CONTROL {

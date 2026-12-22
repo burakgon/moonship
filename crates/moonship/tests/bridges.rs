@@ -2109,6 +2109,17 @@ fn send_key(app: &mut App, code: u16, mods: usize) {
     app.ask(&format!("key down {code:x} {mods:x} - - -"));
 }
 
+/// Types words as a keyboard does, a key for each letter. What the seam's
+/// "commit" gives comes without a key, as from the emoji picker.
+fn type_keys(app: &mut App, words: &str) {
+    let hex = |text: String| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    for letter in words.chars() {
+        let code = if letter == ' ' { 0x31 } else { 0 };
+        let alone = letter.to_lowercase().to_string();
+        app.ask(&format!("key down {code:x} 0 {} {} {}", hex(letter.to_string()), hex(alone), hex(letter.to_uppercase().to_string())));
+    }
+}
+
 /// Draws a frame, as a check that one is drawn at all.
 fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
     let frame = dir.join(format!("{name}.png"));

@@ -24,6 +24,7 @@ use super::talk::pictures::{Pictures, Source};
 use super::talk::text::{self, Laid};
 use super::tasks_page::{fit, lines_of, px, wide};
 use super::text_field::TextField;
+use super::text_keys;
 use super::look::{self as the, State};
 use super::theme::{Theme, scale as the_scale};
 use crate::chat::js::J;
@@ -2703,6 +2704,9 @@ impl IssuesPage {
                     return Outcome::Stay;
                 }
                 let enter = !key.composing && matches!(key.code, 0x24 | 0x4c);
+                if text_keys::types(key) {
+                    self.typed();
+                }
                 match self.focus.clone() {
                     Some(Spot::Search) if self.new.is_none() && held == 0 && !key.composing && matches!(key.code, 0x7e | 0x7d) => {
                         self.move_chosen(&waker, key.code == 0x7d, room, scale);
@@ -2767,7 +2771,9 @@ impl IssuesPage {
                     form.leaving = false;
                     form.refused = None;
                 }
-                self.typed(text);
+                if !text.trim().is_empty() {
+                    self.typed();
+                }
                 match self.focus {
                     Some(Spot::Search) => {
                         self.search.insert(text, pasted);
@@ -2800,7 +2806,9 @@ impl IssuesPage {
                 Outcome::Stay
             }
             Event::Marked { text, selected } => {
-                self.typed(text);
+                if !text.trim().is_empty() {
+                    self.typed();
+                }
                 let field = match self.focus {
                     Some(Spot::Search) => Some(&mut self.search),
                     Some(Spot::Title) => self.new.as_mut().map(|f| &mut f.title),
@@ -2822,8 +2830,8 @@ impl IssuesPage {
     }
 
     /// What is typed with nothing else to take it is a search.
-    fn typed(&mut self, text: &str) {
-        if self.focus.is_none() && self.new.is_none() && self.editing.is_none() && !text.trim().is_empty() {
+    fn typed(&mut self) {
+        if self.focus.is_none() && self.new.is_none() && self.editing.is_none() {
             self.focus = Some(Spot::Search);
         }
     }

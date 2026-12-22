@@ -30,6 +30,7 @@ use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::tasks_page::{fit, px, wide};
 use super::text_field::TextField;
+use super::text_keys;
 use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::chat::js::J;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -1806,7 +1807,9 @@ impl PullsPage {
                             return if primary && row.open() { Outcome::Start(Box::new(row)) } else { Outcome::Open(Box::new(row), false) };
                         }
                     }
-                    _ if self.focus == Some(Spot::Search) => {
+                    // What is typed with nothing else to take it is a search.
+                    _ if self.focus == Some(Spot::Search) || text_keys::types(key) => {
+                        self.focus = Some(Spot::Search);
                         let before = self.search.value.clone();
                         self.search.edit_key(view, key);
                         if self.search.value != before {
