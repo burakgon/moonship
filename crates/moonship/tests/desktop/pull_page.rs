@@ -290,6 +290,188 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
     back(&mut app, "a new Terminal");
 }
 
+/// Orbit with a file of its own, a Terminal and pull request #128 in front,
+/// a reply begun there.
+fn a_reply_begun(host: &Client, size: &str) -> App {
+    install_in(host, "gh", GH);
+    at_github(host);
+    let folder = host.0.join("Orbit");
+    std::fs::write(folder.join("README.md"), "# Orbit\n").unwrap();
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("animate off");
+    app.ask(&format!("resize {size}"));
+    app.ask("focus in");
+    see(&mut app, "\nship pull ");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    app.click("pr tab-conversation");
+    see(&mut app, "\npr reply-0 ");
+    app.click("pr reply-0");
+    app.ask("commit Half a thought");
+    see(&mut app, " focus text Half a thought\n");
+    app
+}
+
+/// What the page's reply says, and whether it has the keys.
+fn reply(app: &mut App) -> (String, bool) {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with("pr reply-0 ")).unwrap_or_else(|| panic!("{scene}"));
+    (line.split_once(" text ").unwrap().1.to_owned(), line.contains(" focus "))
+}
+
+/// Beside a reply begun on a pull request's page, what is typed into a field
+/// of the right panel is that field's: the message of a commit, Find file
+/// and Find in Files. The page has the keys again once it is pressed, or
+/// chosen in the strip.
+#[test]
+fn what_is_typed_in_the_right_panel_never_goes_into_the_reply_beside_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let begun = || "Half a thought".to_owned();
+    for (tab, field, words) in [("changes", "ship message", "Fix the retry"), ("files", "explorer find", "readme"), ("find-in-files", "find-in-files words", "Orbit")] {
+        app.click(&format!("button {tab}"));
+        see(&mut app, &format!("\n{field} "));
+        app.click(field);
+        app.ask(&format!("commit {words}"));
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{field} ")) && line.contains(words)));
+        app.ask("paste  again");
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{field} ")) && line.contains(&format!("{words} again"))));
+        assert_eq!(reply(&mut app), (begun(), false), "{field}: {}", app.scene());
+    }
+    app.click("pr reply-0");
+    app.ask("commit  and more");
+    see(&mut app, " focus text Half a thought and more\n");
+    assert!(app.scene().contains(" Orbit again\n"), "{}", app.scene());
+}
+
+/// What the strip opens stands over a pull request's page and has the keys,
+/// and the page has them again once it is put away.
+#[test]
+fn the_card_of_the_strips_plus_stands_over_a_pull_request_in_front() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let drawn = |app: &mut App| {
+        let frame = host.0.join("card.png");
+        app.ask(&format!("frame {}", frame.display()));
+        ::desktop::png::read(&frame).unwrap()
+    };
+    let before = drawn(&mut app);
+    app.click("button new-tab");
+    see(&mut app, "\nagent-picker open ");
+    let scene = app.scene();
+    let start = if scene.contains("\nagent-picker open wide ") { "agent-picker open wide " } else { "agent-picker open " };
+    let [x, y, width, height] = rect_of(&scene, start);
+    let after = drawn(&mut app);
+    let changed = (y..y + height).flat_map(|y| (x..x + width).map(move |x| (y as usize, x as usize))).filter(|(y, x)| {
+        let at = (y * before.0 + x) * 4;
+        before.2[at..at + 4] != after.2[at..at + 4]
+    });
+    assert!(changed.count() > (width * height / 2) as usize, "the card is under the page: {scene}");
+    app.ask("commit claude");
+    app.still();
+    assert_eq!(reply(&mut app), ("Half a thought".to_owned(), false), "{}", app.scene());
+    while app.scene().contains("\nagent-picker open ") {
+        send_key(&mut app, 0x35, 0);
+    }
+    app.ask("commit  and more");
+    see(&mut app, " focus text Half a thought and more\n");
+}
+
+/// In a narrow window the right panel lies over the page: a press there is
+/// the panel's, and one beside it puts it away and does nothing else.
+#[test]
+fn a_press_on_the_panel_over_a_pull_request_is_the_panels() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    app.ask("resize 760 700");
+    until(|| !app.scene().contains("\nexplorer-file ") && app.scene().contains("\nbutton panel "));
+    app.click("button panel");
+    see(&mut app, "\nbutton files ");
+    app.click("button files");
+    see(&mut app, "\nexplorer-file README.md ");
+    let [x, y, width, height] = rect_of(&app.scene(), "explorer-file README.md ");
+    let [left, top, wide, high] = rect_of(&app.scene(), "pr page ");
+    assert!((left..left + wide).contains(&(x + width / 2)) && (top..top + high).contains(&(y + height / 2)), "{}", app.scene());
+    app.click("explorer-file README.md");
+    see(&mut app, "\nfile-tab README.md ");
+}
+
+/// A picture pasted while a pull request's page has the keys goes to no
+/// Terminal: its path was typed into the one behind the page.
+#[test]
+fn a_picture_pasted_on_a_pull_requests_page_goes_to_no_terminal_behind_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let picture = host.0.join("shot.png");
+    app.ask(&format!("frame {}", picture.display()));
+    app.ask(&format!("paste-picture {}", picture.display()));
+    // What is typed after it stands where the reply was left.
+    app.ask("commit , said");
+    see(&mut app, " focus text Half a thought, said\n");
+    app.click("tab 1");
+    until(|| !app.scene().contains("\npr page "));
+    app.ask("commit here");
+    until(|| host.ok(&["read", "1"]).contains("here"));
+    assert!(!host.ok(&["read", "1"]).contains(".png"), "{}", host.ok(&["read", "1"]));
+}
+
+/// The edge of the right panel and the one between a Terminal and the page
+/// beside it follow the pointer over the page as well.
+#[test]
+fn the_edges_beside_a_pull_requests_page_are_dragged_over_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let drag = |app: &mut App, from: i32, by: i32| {
+        let to = from + by;
+        app.at_once(&[format!("mouse down 0 {from} 900"), format!("mouse drag 0 {} 900", from + by / 2), format!("mouse drag 0 {to} 900"), format!("mouse up 0 {to} 900")]);
+    };
+    let edge = |app: &mut App| rect_of(&app.scene(), "panel right ")[0];
+    let was = edge(&mut app);
+    drag(&mut app, was, -90);
+    until(|| edge(&mut app) == was - 90);
+    // Beside the Terminal, wider and less wide.
+    app.ask("command 19");
+    see(&mut app, "\nfile-divider right ");
+    for by in [120, -200] {
+        let [x, _, width, _] = rect_of(&app.scene(), "file-divider right ");
+        let page = rect_of(&app.scene(), "pr page ")[0];
+        drag(&mut app, x + width / 2, by);
+        until(|| (rect_of(&app.scene(), "pr page ")[0] - page - by).abs() < 3);
+    }
+    assert_eq!(reply(&mut app), ("Half a thought".to_owned(), true), "{}", app.scene());
+}
+
+/// A tab dragged off the strip while a pull request is in front joins the
+/// Terminal behind its page, which goes behind its own tab at the press.
+#[test]
+fn a_tab_dragged_from_beside_a_pull_requests_joins_the_terminal_behind_the_page() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let other = terminal_in(&host, "Orbit", "Server");
+    see(&mut app, &format!("\ntab {other} "));
+    host.ok(&["focus", "1"]);
+    app.click("tab 1");
+    until(|| !app.scene().contains("\npr page "));
+    let [x, y, width, height] = rect_of(&app.scene(), "pane 1 ");
+    let pull = app.scene().lines().find(|line| line.starts_with("pull-tab ")).unwrap().split(' ').take(2).collect::<Vec<_>>().join(" ");
+    app.click(&pull);
+    see(&mut app, "\npr page ");
+    let (from, to) = (app.center_of(&format!("tab {other}")), (x + width - 20, y + height / 2));
+    app.ask(&format!("mouse down 0 {} {}", from.0, from.1));
+    until(|| !app.scene().contains("\npr page "));
+    app.at_once(&[format!("mouse drag 0 {} {}", from.0 + 20, from.1 + 40), format!("mouse drag 0 {} {}", to.0, to.1), format!("mouse up 0 {} {}", to.0, to.1)]);
+    until(|| {
+        let scene = app.scene();
+        ["\npane 1 ".to_owned(), format!("\npane {other} ")].iter().all(|pane| scene.contains(pane.as_str()))
+    });
+    app.click(&pull);
+    until(|| app.scene().contains("\npr page "));
+    assert_eq!(reply(&mut app).0, "Half a thought", "{}", app.scene());
+}
+
 /// Its tab is of its computer: another one chosen in the computer button's
 /// menu comes without it, and back here it is as it was left.
 #[test]

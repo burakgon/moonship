@@ -148,29 +148,66 @@ impl Viewer {
         self.pull_tabs.iter().find(|tab| tab.workspace == page.id && tab.computer == self.connection.name()).map(|tab| tab.tab)
     }
 
+    /// Whether what is typed goes to the page: not to what is over it, to a
+    /// field of the right panel, or to the chat beside it.
+    pub(super) fn pull_has_keys(&self) -> bool {
+        self.pull_page.is_some() && self.pull_focus && !self.tool_in_front() && !self.panel_has_keys()
+    }
+
+    /// Whether a press is on a Terminal's tab of the strip, or on a page's.
+    fn on_a_tab(&self, x: f64, y: f64) -> bool {
+        self.bar.as_ref().is_some_and(|bar| !bar.owns(x) && !bar.panel_covers(x) && bar.tab_at(x, y).is_some())
+    }
+
+    /// The next tab and the one before go from this one: it stays in its
+    /// place in the strip (0.31).
+    pub(super) fn step_from_pull(&mut self, event: &Event) {
+        if self.pull_page.is_some()
+            && matches!(event, Event::Command(number) if matches!(Command::numbered(*number), Some(Command::NextTerminal | Command::PreviousTerminal)))
+        {
+            self.pull_focus = true;
+        }
+    }
+
     /// The page in its tab gets the presses in its room, and the keys while
     /// it has them: beside the chat, a press on the chat gives the keys to
-    /// the chat.
+    /// the chat. What lies over the page and the right panel's fields have
+    /// had the event before it.
     pub(super) fn pull_page_input(&mut self, view: View, event: &Event) -> bool {
         if self.pull_page.is_none() {
             return false;
         }
+        let typed = matches!(event, Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Copy);
         // A name being written has the keys, and a press beside it keeps it.
         let all = matches!(event, Event::Command(number) if Command::numbered(*number) == Some(Command::SelectAll));
-        if self.renaming.is_some() && (all || matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Copy)) {
+        if self.tool_in_front() && (typed || all || matches!(event, Event::Mouse(_))) {
             return false;
         }
         let room = self.pull_room();
+        // In a narrow window the Sidebar and the panel lie over it.
+        let clear = |x: f64, y: f64| self.bar.as_ref().is_none_or(|bar| bar.main_area().contains(x, y) && !bar.owns(x) && !bar.panel_covers(x));
         match event {
-            Event::Mouse(mouse) if !room.contains(mouse.x, mouse.y) => {
-                if mouse.kind == MouseKind::Down && self.bar.as_ref().is_some_and(|bar| bar.main_area().contains(mouse.x, mouse.y)) {
-                    self.pull_focus = false;
+            // A drag that began elsewhere, as at the panel's edge, goes on
+            // over it.
+            Event::Mouse(mouse) if matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up) && (self.pressed.is_some() || self.held.is_some()) => return false,
+            Event::Mouse(mouse) if !room.contains(mouse.x, mouse.y) || !clear(mouse.x, mouse.y) => {
+                if mouse.kind == MouseKind::Down {
+                    if clear(mouse.x, mouse.y) {
+                        self.pull_focus = false;
+                    } else if mouse.button == 0 && self.on_a_tab(mouse.x, mouse.y) {
+                        // As a file does: a tab pressed can be dragged into
+                        // the split the page covers.
+                        self.close_pull_page(view);
+                    }
                 }
                 return false;
             }
-            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => self.pull_focus = true,
-            Event::Scroll(scroll) if !room.contains(scroll.x, scroll.y) => return false,
-            Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Copy if !self.pull_focus => return false,
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => (self.pull_focus, self.pressed) = (true, None),
+            Event::Scroll(scroll) if !room.contains(scroll.x, scroll.y) || !clear(scroll.x, scroll.y) => return false,
+            Event::Drop { x, y, .. } if clear(*x, *y) && !room.contains(*x, *y) => return false,
+            _ if typed && !self.pull_focus => return false,
+            // What a field of the panel leaves of the keys is not the page's.
+            _ if typed && self.panel_has_keys() => return true,
             _ => {}
         }
         let Some(page) = &mut self.pull_page else { return false };
@@ -183,14 +220,9 @@ impl Viewer {
                     Some(Command::CloseTerminal) => self.close_pull_page(view),
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
-                    // ⌘D and ⇧⌘D are the tab's moves: the page stays (0.31).
-                    Some(Command::NewPaneRight | Command::NewPaneBelow) => return false,
-                    // The next tab and the one before go from this one: it
-                    // stays in its place in the strip (0.31).
-                    Some(Command::NextTerminal | Command::PreviousTerminal) => {
-                        self.pull_focus = true;
-                        return false;
-                    }
+                    // ⌘D and ⇧⌘D are the tab's moves, and the next tab and the
+                    // one before go from this one: the page stays (0.31).
+                    Some(Command::NewPaneRight | Command::NewPaneBelow | Command::NextTerminal | Command::PreviousTerminal) => return false,
                     Some(Command::Quit) => return false,
                     // What is for the document in front (Find, scrolling)
                     // goes to the Files tab's diff where it shows; else the
@@ -406,7 +438,9 @@ impl Viewer {
         let room = self.pull_room();
         let mut marks = Vec::new();
         self.tell_pull_notes();
+        let keys = self.pull_has_keys();
         if let Some(page) = &mut self.pull_page {
+            page.has_keys(keys);
             page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
         }
         marks
@@ -415,12 +449,16 @@ impl Viewer {
     pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, files: Vec<Mark<'static>>) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
         marks.extend(files);
-        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).filter(|_| self.renaming.is_none()) {
+        let keys = self.pull_has_keys();
+        page.has_keys(keys);
+        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).filter(|_| keys) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
 
     pub(super) fn describe_pull_page(&self) -> String {
-        self.pull_page.as_ref().map(|page| page.describe(self.pull_room(), self.glyphs.scale, &self.theme)).unwrap_or_default()
+        let Some(page) = &self.pull_page else { return String::new() };
+        page.has_keys(self.pull_has_keys());
+        page.describe(self.pull_room(), self.glyphs.scale, &self.theme)
     }
 }

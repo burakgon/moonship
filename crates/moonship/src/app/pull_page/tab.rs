@@ -479,7 +479,7 @@ impl PullPage {
         d.text(inner, &format!("Review #{}", page.number), Style::Tab, Align::Start, c.label);
         let field = Rect { y: inner.y + d.px(32.), height: field_h, ..inner };
         let well = d.field_frame(field);
-        let focused = self.focus == Some(Spot::ReviewField);
+        let focused = self.writes_in(Spot::ReviewField);
         let caret = d.editor(&review.editor, well, "What you think of it, in Markdown", focused, card);
         d.hit(Spot::ReviewField, field);
         let _ = writeln!(d.words, "pr review-field {field}{} text {}", if focused { " focus" } else { "" }, visible(&review.editor.field.value.replace('\n', "⏎")));

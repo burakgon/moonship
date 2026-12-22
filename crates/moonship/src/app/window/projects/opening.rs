@@ -495,6 +495,10 @@ impl Viewer {
         {
             return true;
         }
+        // Said over a pull request's page, which keeps the keys.
+        if self.project_actions.failure.is_some() && self.pull_has_keys() {
+            return false;
+        }
         if self.fleet.connecting_to().is_some() || self.project_actions.failure.is_some() {
             // There is no trusted input destination while dialing. Keep the
             // requested visit, but never send these keys, even on success.

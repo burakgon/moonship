@@ -20,7 +20,7 @@ use super::{
 use crate::chat::js::J;
 use crate::projects::host::{Log as Read, Method, Page};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::mpsc;
@@ -286,6 +286,8 @@ pub struct PullPage {
     /// says (0.29, `projects::issues::of_workspace`).
     pub issue: Option<u64>,
     wraps: RefCell<HashMap<(String, i32), Vec<String>>>,
+    /// Whether the window's keys go to it: its field shows a caret then.
+    keys: Cell<bool>,
     /// Its title and description being changed.
     editing: Option<(Editor, Editor)>,
     /// Where its menu opened, for the menu of people that follows.
@@ -552,6 +554,7 @@ impl PullPage {
             agent: None,
             issue: None,
             wraps: RefCell::default(),
+            keys: Cell::new(true),
             editing: None,
             menu_at: None,
             more: None,
@@ -993,6 +996,17 @@ impl PullPage {
     /// It takes long enough for an arc to turn.
     pub fn turns(&self) -> bool {
         self.reading.is_some_and(|at| at.elapsed() >= PATIENCE) || !self.acting.is_empty() || self.asking || self.watching || self.logs.values().any(|log| matches!(log, Log::Reading))
+    }
+
+    /// Tells whether the window's keys go to the page.
+    pub fn has_keys(&self, keys: bool) {
+        self.keys.set(keys);
+    }
+
+    /// Whether what is typed goes in this field: a panel's or a card's can
+    /// have the keys while the page is in sight.
+    fn writes_in(&self, field: Spot) -> bool {
+        self.keys.get() && self.focus == Some(field)
     }
 
     /// Whether keys go to a field.
@@ -2055,7 +2069,7 @@ impl PullPage {
             label(d, body_label, "Description, in Markdown");
             for (spot, editor, rect, placeholder) in [(Spot::TitleField, title, title_field, "What it does, in a line"), (Spot::BodyField, words, body_field, "What it changes and why")] {
                 let well = d.field_frame(rect);
-                let focused = self.focus == Some(spot);
+                let focused = self.writes_in(spot);
                 let at_caret = d.editor(editor, well, placeholder, focused, body);
                 if focused {
                     caret = Some(at_caret);
@@ -2194,7 +2208,7 @@ impl PullPage {
                         &blank
                     }
                 };
-                let focused = self.focus == Some(Spot::Field(index));
+                let focused = self.writes_in(Spot::Field(index));
                 let at_caret = d.editor(editor, r, "Write a reply", focused, body);
                 if focused {
                     caret = Some(at_caret);
@@ -2218,7 +2232,7 @@ impl PullPage {
             }
             let _ = writeln!(d.words, "pr resolve-{index} {resolve} {resolve_words}");
             let reply = self.replies.get(&thread.id);
-            let _ = writeln!(d.words, "pr reply-{index} {field}{} text {}", if self.focus == Some(Spot::Field(index)) { " focus" } else { "" }, reply.map_or_else(String::new, |editor| visible(&editor.field.value.replace('\n', "⏎"))));
+            let _ = writeln!(d.words, "pr reply-{index} {field}{} text {}", if self.writes_in(Spot::Field(index)) { " focus" } else { "" }, reply.map_or_else(String::new, |editor| visible(&editor.field.value.replace('\n', "⏎"))));
             let _ = writeln!(d.words, "pr send-{index} {} Reply{}", Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) }, if self.reply_text(index).trim().is_empty() { " off" } else { "" });
             d.hit(Spot::Reply(index), Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) });
             y += d.px(12.);
@@ -2275,7 +2289,7 @@ impl PullPage {
                 let field_h = editor.height(at.width, d.scale).clamp(d.px(60.), d.px(240.));
                 let field = Rect { x: at.x, y: y + d.px(4.), width: at.width, height: field_h };
                 let well = d.field_frame(field);
-                let focused = self.focus == Some(Spot::EditField);
+                let focused = self.writes_in(Spot::EditField);
                 let at_caret = d.editor(editor, well, "Its words", focused, body);
                 if focused {
                     caret = Some(at_caret);
@@ -2325,7 +2339,7 @@ impl PullPage {
             let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(100.), height: d.px(34.) };
             if field.y + field.height >= body.y && field.y <= body.y + body.height {
                 let r = d.field_frame(field);
-                let focused = self.focus == Some(Spot::CommentField);
+                let focused = self.writes_in(Spot::CommentField);
                 let at_caret = d.editor(&self.comment, r, "Write a comment", focused, body);
                 if focused {
                     caret = Some(at_caret);
@@ -2335,7 +2349,7 @@ impl PullPage {
             }
             d.hit(Spot::CommentField, field);
             d.hit(Spot::Comment, send);
-            let _ = writeln!(d.words, "pr comment-field {field}{} text {}", if self.focus == Some(Spot::CommentField) { " focus" } else { "" }, visible(&self.comment.field.value.replace('\n', "⏎")));
+            let _ = writeln!(d.words, "pr comment-field {field}{} text {}", if self.writes_in(Spot::CommentField) { " focus" } else { "" }, visible(&self.comment.field.value.replace('\n', "⏎")));
             let _ = writeln!(d.words, "pr comment-send {send} Comment{}", if self.comment.field.value.trim().is_empty() { " off" } else { "" });
             y = field.y + field.height;
         }

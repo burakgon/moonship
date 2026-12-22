@@ -79,7 +79,7 @@ impl Viewer {
     pub(super) fn pastes_below(&self) -> bool {
         let covered = self.has_dialog() && !self.for_terminal(&Event::Paste(String::new()));
         let finding = self.panes.get(self.focused).is_some_and(|pane| pane.finding().is_some());
-        !covered && !finding && !self.shipping.typing() && !self.seeks_in_tree()
+        !covered && !finding && !self.shipping.typing() && !self.seeks_in_tree() && !self.pull_has_keys()
     }
 
     /// A picture pasted with no text: it lies in a file now, whose path is

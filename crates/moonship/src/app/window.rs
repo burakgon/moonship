@@ -1899,7 +1899,7 @@ impl Viewer {
             return;
         }
         self.cross_panel(view, &event);
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -1911,8 +1911,9 @@ impl Viewer {
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
         if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
+        self.step_from_pull(&event);
         if self.document_input(view,&event) {return;}
-        if self.explorer_input(view, &event) { return; }
+        if self.explorer_input(view, &event) || self.pull_page_input(view, &event) { return; }
         if self.file_input(view, &event)
             || self.changes_input(view, &event)
         {
@@ -3616,7 +3617,7 @@ impl Viewer {
             .panes
             .iter()
             .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
-            .chain(self.panes.get(self.focused).filter(|_| self.pane_has_keys()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
+            .chain(self.panes.get(self.focused).filter(|_| self.pane_has_keys() && !self.pull_has_keys()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
             .collect();
         let now = Instant::now();
         let scrollers: String = self
@@ -3823,7 +3824,7 @@ impl Viewer {
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
         let marked = if self.opening() { ("", 0) } else { (self.marked.0.as_str(), self.marked.1) };
-        let keys = self.pane_has_keys();
+        let keys = self.pane_has_keys() && !self.pull_has_keys();
         let mut views: Vec<_> = self
             .panes
             .iter()
@@ -3950,6 +3951,9 @@ impl Viewer {
             f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
+        if !middle {
+            self.draw_pull_page(view, &mut over, pull_files);
+        }
         self.draw_new_work(view, &mut over);
         if veiled && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
@@ -3989,7 +3993,6 @@ impl Viewer {
             framed = over.len();
         }
         self.draw_actions_page(view, &mut over);
-        self.draw_pull_page(view, &mut over, pull_files);
         if paged {
             self.draw_opening(&mut over);
         }

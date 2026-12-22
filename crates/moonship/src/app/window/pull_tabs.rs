@@ -66,6 +66,12 @@ impl Viewer {
     /// Brings the tab of `key` to the front: its page in the tab's room.
     pub(super) fn show_pull_tab(&mut self, view: View, key: u64) {
         let Some(tab) = self.pull_tabs.iter().find(|tab| tab.tab == key).cloned() else { return };
+        // It has the keys from now, and no field of the panel.
+        self.shipping.let_go();
+        self.explorer.focused = false;
+        if let Some(find) = &mut self.project_find {
+            find.keys = false;
+        }
         if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
             self.pull_focus = true;
             return;

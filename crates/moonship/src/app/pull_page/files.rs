@@ -453,7 +453,7 @@ impl PullPage {
     /// Review's card stands over it.
     pub fn draw_files(&mut self, view: View, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'static>>) {
         let Some(body) = self.files_room(room, scale) else { return };
-        let keys = self.focus.is_none() && self.review.is_none();
+        let keys = self.keys.get() && self.focus.is_none() && self.review.is_none();
         Paint { marks: &mut *marks, scale }.fill(body, 0., tint(theme.background, 0xff));
         if let Some(files) = &mut self.files {
             // Its notes are kept in the store of notes, as a diff's are
