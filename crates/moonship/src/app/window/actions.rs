@@ -50,7 +50,8 @@ enum Done {
     /// What a computer answered for the Edit Actions page; after a
     /// refusal, what it says now. `changes` where more than the list was
     /// asked for.
-    Page { root: String, answer: Result<String, String>, now: Option<String>, changes: bool },
+    /// `of` is that computer's name and the project's root there.
+    Page { of: (String, String), answer: Result<String, String>, now: Option<String>, changes: bool },
     /// What went wrong, in words for the person.
     Said(String),
 }
@@ -74,12 +75,13 @@ pub(super) struct Desk {
     addresses: HashMap<u32, String>,
     /// The Edit Actions page, while it shows.
     pub(super) page: Option<crate::app::actions::page::Page>,
-    /// The end of the page's last request: the next one is worked out from
-    /// what it left, and waits for it.
-    asking: Option<mpsc::Receiver<()>>,
+    /// The end of the page's last request to each computer, by its name: the
+    /// next one there is worked out from what it left, and waits for it.
+    asking: HashMap<String, mpsc::Receiver<()>>,
     /// The name and command of a new action typed in a project's page that
-    /// closed before it was added, by the project's root.
-    unadded: HashMap<String, (String, String)>,
+    /// closed before it was added, by the project's computer and root: the
+    /// same folder can be a project on two.
+    unadded: HashMap<(String, String), (String, String)>,
 }
 
 impl Viewer {
@@ -146,13 +148,14 @@ impl Viewer {
                 self.desk.addresses.insert(terminal, url.clone());
                 self.open_address(view, terminal, &url);
             }
-            Done::Page { root, answer, now, changes } => {
+            Done::Page { of, answer, now, changes } => {
                 if let Ok(body) = &answer
-                    && self.desk.unadded.get(&root).is_some_and(|words| Page::holds(body, words))
+                    && self.desk.unadded.get(&of).is_some_and(|words| Page::holds(body, words))
                 {
-                    self.desk.unadded.remove(&root);
+                    self.desk.unadded.remove(&of);
                 }
-                if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
+                let here = of.0 == self.connection.name();
+                if let Some(page) = self.desk.page.as_mut().filter(|page| here && page.root == of.1) {
                     let next = match answer {
                         Ok(body) => {
                             page.told(&body);
@@ -799,7 +802,7 @@ impl Viewer {
         self.agents_card = None;
         self.usage_popover = None;
         self.finding = None;
-        let unadded = self.desk.unadded.get(&root).cloned();
+        let unadded = self.desk.unadded.get(&(self.connection.name().to_owned(), root.clone())).cloned();
         self.desk.page = Some(Page::new(root, project, workspace, chosen, unadded));
         self.pressed = None;
         self.forget_pointer(view);
@@ -812,9 +815,10 @@ impl Viewer {
         let kept = self.desk.page.as_mut()?.goes();
         self.page_asks(view, kept);
         let page = self.desk.page.take()?;
+        let of = (self.connection.name().to_owned(), page.root.clone());
         match page.unadded() {
-            Some(words) => self.desk.unadded.insert(page.root.clone(), words),
-            None => self.desk.unadded.remove(&page.root),
+            Some(words) => self.desk.unadded.insert(of, words),
+            None => self.desk.unadded.remove(&of),
         };
         if page.tipped {
             view.tool_tip(None);
@@ -854,7 +858,8 @@ impl Viewer {
                 let (tx, rx) = mpsc::channel();
                 let waker = view.waker();
                 let (ends, end) = mpsc::channel();
-                let before = self.desk.asking.replace(end);
+                let of = (route.name().to_owned(), root.clone());
+                let before = self.desk.asking.insert(of.0.clone(), end);
                 let spawned = std::thread::Builder::new().name("actions-page".into()).spawn(move || {
                     // Dropped with this thread: the next request goes then.
                     let _ends: mpsc::Sender<()> = ends;
@@ -872,7 +877,7 @@ impl Viewer {
                     }
                     // A refusal shows what the project says now.
                     let now = answer.is_err().then(|| crate::app::projects::request(&route, &["actions", root.as_str()]).ok()).flatten();
-                    if tx.send(Done::Page { root, answer, now, changes }).is_ok() {
+                    if tx.send(Done::Page { of, answer, now, changes }).is_ok() {
                         waker.wake();
                     }
                 });

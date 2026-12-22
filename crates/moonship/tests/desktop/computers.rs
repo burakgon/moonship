@@ -458,6 +458,56 @@ fn new_work_half_written_leaves_with_its_computer_and_starts_on_the_one_it_is_op
     assert!(!pair.here.ok(&["projects", "list"]).contains("Fix the paste"));
 }
 
+/// A new action half typed waits with its project: the same folder on another
+/// computer has its own, and one computer that does not answer keeps no
+/// other's sheet waiting.
+#[test]
+fn an_action_not_added_yet_stays_with_its_computer_and_one_that_hangs_holds_up_no_other() {
+    let pair = Pair::new();
+    let folder = pair.here.0.join("Both");
+    std::fs::create_dir_all(&folder).unwrap();
+    for host in [&pair.here, &pair.there] {
+        let out = host.command(&["open", "--", "cat"]).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        host.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Dev", "pnpm dev"]);
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Both").is_some_and(|row| row.front) && app.row("studio.Both").is_some());
+    let answered = |app: &mut App| until(|| app.scene().lines().any(|line| line.starts_with("actions-page sheet ") && !line.ends_with(" waiting")));
+    let name = |app: &mut App| app.scene().lines().find(|line| line.starts_with("actions-field name ")).and_then(|line| line.rsplit(" | ").next()).unwrap_or_default().to_owned();
+    let close = |app: &mut App| {
+        app.click("actions-button close");
+        until(|| !app.scene().contains("\nactions-page sheet "));
+    };
+    app.ask("command 212");
+    answered(&mut app);
+    app.click("actions-button new");
+    until(|| name(&mut app).is_empty());
+    app.ask("commit Serve");
+    until(|| name(&mut app) == "Serve");
+    close(&mut app);
+    choose_computer(&mut app, "studio");
+    see(&mut app, "active-computer studio ");
+    app.ask("command 212");
+    answered(&mut app);
+    assert_eq!(name(&mut app), "Dev");
+    close(&mut app);
+    // Studio stops answering just as its sheet asks.
+    let held = pause_bridge(&pair);
+    app.ask("command 212");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-page sheet ") && line.ends_with(" waiting")));
+    close(&mut app);
+    choose_computer(&mut app, THIS);
+    see(&mut app, "active-computer local ");
+    app.ask("command 212");
+    let asked = std::time::Instant::now();
+    answered(&mut app);
+    assert!(asked.elapsed() < std::time::Duration::from_millis(1500), "it waited for studio: {:?}", asked.elapsed());
+    until(|| name(&mut app) == "Serve");
+    drop(held);
+}
+
 /// The pages of the middle close with their computer, and a file waits in
 /// its tab, with what was written in it and is not saved.
 #[test]
