@@ -381,6 +381,29 @@ internal class FrameTest : Tour() {
         folded()
     }
 
+    @Test fun thatItsComputerIsAwayIsSaidOnceOverAFileAndNotOnItsTools() {
+        begin()
+        open("notes")
+        main { checkNotNull(host.selectedSession).openFileTab("notes.md") }
+        wait("project-find")
+        ui.waitForIdle()
+        main { host.disconnect() }
+        wait("connection")
+        ui.waitForIdle()
+        shot("frame-file-away")
+        assertTrue("${bounds("connection")} over ${bounds("project-find")}", bounds("connection").bottom <= bounds("project-find").top)
+        ui.onNodeWithText(context.getString(R.string.project_offline)).assertDoesNotExist()
+        // What is said in passing stands over both, and right over the file's tools again once the line has gone.
+        main { fleet.notice = R.string.copied }
+        assertTrue(told().bottom <= bounds("connection").top)
+        main { fleet.notices.turn(); fleet.connect(host) }
+        waitFor("the computer again", 30_000) { host.interactive }
+        ui.waitUntil(8_000) { !exists("connection") }
+        main { fleet.notice = R.string.copied }
+        val again = told()
+        assertTrue("$again over ${bounds("project-find")}", bounds("project-find").top - again.bottom in 0f..dp(16))
+    }
+
     /** Until the computers are read, and behind the lock, one thing fills the window. What is said once that has gone stands over the
      * foot of what is there then. */
     @Test fun whatIsSaidOverTheListAloneNeverLiesOnThePlaces() {

@@ -171,10 +171,12 @@ internal fun ProjectEditorScreen(
         if (editor.comparing) {
             CompareControls(editor, page.canRequest) { unfocus(); dialog = SourceDialog.Compare }
         } else if (!source.editable) CopyText(t(R.string.doc_read_only), Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        if (page.message != null && (!editor.comparing || page.problem != null || !page.online)) {
+        // That its computer is away is said by the session over a file that is a tab of it, with the way back.
+        val message = page.message?.takeUnless { it == R.string.project_offline && page.tab != null }
+        if (message != null && (!editor.comparing || page.problem != null || !page.online)) {
             Box(Modifier.fillMaxWidth().heightIn(max = if (largeText) 142.dp else 98.dp)
                 .verticalScroll(rememberScrollState())) {
-                ErrorNote(page.message?.let { t(it) })
+                ErrorNote(t(message))
             }
         }
         if (finding) SourceFind(buffer, editor.editable, ::closeSearch)

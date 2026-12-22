@@ -1,8 +1,9 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,18 +11,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.LocalFootEdge
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
 import com.bgnresearch.moonship.kit.Notice
 import com.bgnresearch.moonship.kit.NoticeOther
 import com.bgnresearch.moonship.kit.Notices
+import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.foot
+import com.bgnresearch.moonship.kit.topOfFoot
 import kotlinx.coroutines.delay
 
 /** What is in the way of typing into a Terminal, the most pressing first. */
@@ -139,11 +145,17 @@ internal fun lasting(so: Boolean, of: Any, already: Boolean = false): Boolean {
     return so && late
 }
 
-/** What stands between the person and the computer, over a file or a chat. A Terminal says it over its own keys. */
+/** What stands between the person and the computer, where the foot does not say it: over the first lines of an older chat, and over the tools
+ * at the end of a file. A Terminal says it over its own keys, and a chat over its field. */
 @Composable
-internal fun Status(fleet: Fleet, host: Computer) {
-    if (!lasting(!host.online, host) || host.selectedSession?.let(host::hasKeys) == true) return
-    Box(Modifier.fillMaxWidth().padding(horizontal = Measure.margin, vertical = Measure.gap)) { ConnectionLine(fleet, host) }
+internal fun BoxScope.Status(fleet: Fleet, host: Computer) {
+    val session = host.selectedSession
+    if (!lasting(!host.online, host) || session?.let(host::hasKeys) == true) return
+    val edge = LocalFootEdge.current
+    val place = if (session?.document != null && edge != null) Modifier.topOfFoot(edge)
+        else Modifier.align(Alignment.TopCenter).padding(horizontal = Measure.margin, vertical = Measure.gap)
+    // It lies on what is read there, whose ground may have its own colour.
+    ConnectionLine(fleet, host, place.border(1.dp, Plane.line, RoundedCornerShape(Measure.corner)))
 }
 
 /** Whether the foot of [session] is a Terminal's: not under a file, nor where a chat stands in the Terminal's place. */

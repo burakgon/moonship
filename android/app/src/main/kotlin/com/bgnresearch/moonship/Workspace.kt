@@ -5,7 +5,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
@@ -72,9 +71,8 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
                     TerminalCanvas(state, tree, Modifier.fillMaxSize())
                 } else NoTab(state)
                 // What stands between the person and the computer lies over the session and moves nothing in it: a line that came into the
-                // column would give a program another size, and take the words from under the eyes of who reads.
-                // A file has its own tools at the top: there it lies at the bottom. A chat says it at its foot, over the field.
-                if (active != null && room == null) Box(Modifier.align(if (document == null) Alignment.TopCenter else Alignment.BottomCenter)) { Status(fleet, host) }
+                // column would give a program another size, and take the words from under the eyes of who reads. A chat says it at its foot.
+                if (active != null && room == null) Status(fleet, host)
             }
             if (active != null && active.document == null && room == null) SessionFoot(state, active)
         }

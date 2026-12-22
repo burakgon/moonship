@@ -32,7 +32,10 @@ internal class FootEdge {
     var pane by mutableStateOf(Rect.Zero)
     private val feet = mutableStateMapOf<Any, Float>()
     /** The upper edge of its foot; its own end where nothing stands there. */
-    val top: Float get() = feet.values.minOrNull() ?: pane.bottom
+    val top: Float get() = under(null)
+
+    /** The same without [line], which stands over the rest of the foot. */
+    fun under(line: Any?): Float = feet.entries.filter { it.key !== line }.minOfOrNull { it.value } ?: pane.bottom
 
     fun stands(foot: Any, top: Float) { if (feet[foot] != top) feet[foot] = top }
     fun gone(foot: Any) { feet.remove(foot) }
@@ -47,6 +50,15 @@ internal fun Modifier.foot(): Modifier {
     val foot = remember { Any() }
     DisposableEffect(edge) { onDispose { edge.gone(foot) } }
     return onGloballyPositioned { edge.stands(foot, it.positionInWindow().y) }
+}
+
+/** Puts a line over the foot of a page and makes it a part of that: the page goes on under the line, and what comes in passing stands over
+ * both. What it stands in has to fill its part of the window. */
+@Composable
+internal fun Modifier.topOfFoot(edge: FootEdge): Modifier {
+    val line = remember { Any() }
+    DisposableEffect(edge) { onDispose { edge.gone(line) } }
+    return overFoot(edge, line = line).onGloballyPositioned { edge.stands(line, it.positionInWindow().y) }
 }
 
 /** How high the system's bar is at the end of the part of the window a page stands in; nothing where something else of the app stands
@@ -71,9 +83,10 @@ internal fun Modifier.toEnd(): Modifier {
 
 /** Stands [gap] over the foot of [edge]'s part of the window, or over the keyboard where that hides the foot: in its middle, or at its
  * end. It keeps [margin] from both sides and leaves [spare] free at the end, for which it moves out of the middle only as far as it has
- * to. What it stands in has to fill that part or the window. */
+ * to. What it stands in has to fill that part or the window. A [line] of the foot itself stands over the rest of it. */
 @Composable
-internal fun Modifier.overFoot(edge: FootEdge, gap: Dp = Measure.gap, margin: Dp = Measure.margin, spare: Dp = 0.dp, atEnd: Boolean = false): Modifier {
+internal fun Modifier.overFoot(edge: FootEdge, gap: Dp = Measure.gap, margin: Dp = Measure.margin, spare: Dp = 0.dp, atEnd: Boolean = false,
+    line: Any? = null): Modifier {
     val window = LocalWindowInfo.current.containerSize.height
     val keys = WindowInsets.ime
     return layout { measurable, constraints ->
@@ -85,7 +98,7 @@ internal fun Modifier.overFoot(edge: FootEdge, gap: Dp = Measure.gap, margin: Dp
             val origin = coordinates?.positionInWindow() ?: Offset.Zero
             val last = pane.left + margin.toPx() + room - placed.width
             val x = if (atEnd) last else minOf(last, pane.left + (pane.width - placed.width) / 2f)
-            val y = minOf(edge.top, (window - keys.getBottom(density)).toFloat()) - gap.toPx() - placed.height
+            val y = minOf(edge.under(line), (window - keys.getBottom(density)).toFloat()) - gap.toPx() - placed.height
             placed.place((x - origin.x).roundToInt(), (y - origin.y).roundToInt())
         }
     }
