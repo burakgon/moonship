@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship.kit
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
@@ -56,17 +58,20 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.MoonTheme
 import com.bgnresearch.moonship.Preferences
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.saidOfKeyboard
 import com.bgnresearch.moonship.sheetEdge
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -1034,6 +1039,56 @@ internal class KitTest {
         assertFalse(open)
     }
 
+    /** The keyboard that is on the screen. Other windows than the app's own are told only to a service that asks for them. */
+    private fun keys(): AccessibilityWindowInfo? {
+        val automation = instrumentation.uiAutomation
+        val asks = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        val info = automation.serviceInfo
+        if (info.flags and asks == 0) automation.serviceInfo = info.apply { flags = flags or asks }
+        return automation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    }
+    private fun within(limit: Long, met: () -> Boolean): Boolean {
+        val end = SystemClock.uptimeMillis() + limit
+        while (!met()) {
+            if (SystemClock.uptimeMillis() > end) return false
+            Thread.sleep(40)
+            ui.waitForIdle()
+        }
+        return true
+    }
+
+    /** The system puts the keyboard away as a window comes to the front that says nothing of it, and its order can reach the app after the
+     * field asked for the keyboard: then there is a caret and nothing to type with. That happens about one time in ten, so what the window
+     * said as it came there is judged each time. The keyboard itself may stay away once: a busy device now and then starts it and never
+     * puts it on the screen. */
+    private fun comesWithTheKeyboardEachTime(asked: @Composable (close: () -> Unit) -> Unit) {
+        var open by mutableStateOf(false)
+        val plain = TextFieldState()
+        draw {
+            BasicTextField(plain, Modifier.fillMaxWidth().height(48.dp).testTag("plain"))
+            if (open) asked { open = false }
+        }
+        ui.onNodeWithTag("plain").performClick()
+        assumeTrue("this device has no keyboard on its screen", within(10_000) { keys() != null })
+        ui.runOnUiThread {
+            ui.activity.currentFocus?.clearFocus()
+            WindowCompat.getInsetsController(ui.activity.window, ui.activity.window.decorView).hide(WindowInsetsCompat.Type.ime())
+        }
+        val came = List(6) {
+            assertTrue("the keyboard stays", within(10_000) { keys() == null })
+            settle()
+            ui.runOnUiThread { open = true }
+            within(10_000) { keys() != null }.also {
+                val said = saidOfKeyboard()
+                assertTrue("the window came with $said", said == null || "STATE_VISIBLE" in said)
+                ui.runOnUiThread { open = false }
+            }
+        }
+        assertTrue("$came", came.count { it } >= 5)
+    }
+
+    @Test fun aNameIsAskedForWithTheKeyboard() = comesWithTheKeyboardEachTime { NameAlert("Rename Tab", "Bench", "Claude Code", {}, it) }
+
     @Test fun aLongNameIsWrappedAtItsHyphensAndReadAsItIs() {
         // More than one line in a dialog on a wide screen too.
         val title = "Delete “moonship-navigation-and-list-rework-and-cleanup-of-every-page-its-foot-and-what-stands-over-the-keyboard”?"
@@ -1140,11 +1195,9 @@ internal class KitTest {
         ui.onNodeWithTag("foot").assertIsDisplayed()
         ui.onNodeWithTag("words").performClick()
         val view = ui.activity.window.decorView
-        fun keyboard() = instrumentation.uiAutomation.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        var rests = 0
-        while (keyboard() == null && rests++ < 20) settle()
+        within(6_000) { keys() != null }
         repeat(3) { settle() }
-        val screen = keyboard()
+        val screen = keys()
         if (screen != null) {
             val keys = android.graphics.Rect().also(screen::getBoundsInScreen)
             assertTrue("foot ${bounds("foot")} keys $keys of ${view.height}", bounds("foot").bottom <= keys.top + 1 || shortWindow())
@@ -1193,7 +1246,7 @@ internal class KitTest {
     private fun told(block: () -> Unit): List<String> {
         val told = CopyOnWriteArrayList<String>()
         val automation = instrumentation.uiAutomation
-        automation.serviceInfo = automation.serviceInfo.apply { flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS }
+        automation.serviceInfo = automation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS }
         // Compose tells changes to a service that is on; in a test that has to be asked for.
         checkNotNull(ui.onRoot().fetchSemanticsNode().root).forceAccessibilityForTesting(true)
         settle()

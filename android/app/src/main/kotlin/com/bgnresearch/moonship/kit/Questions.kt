@@ -1,5 +1,8 @@
 package com.bgnresearch.moonship.kit
 
+import android.view.ViewTreeObserver
+import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
+import android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -31,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -41,9 +46,28 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.t
+
+/** The field of [focus] is written in at once: for a dialog or a sheet that opens with it, called in its content. Its window says that it
+ * comes with the keyboard. For a window that says nothing of one the system puts the keyboard away as it comes to the front, and that order
+ * can reach the app after the field asked for the keyboard: then there is a caret and nothing to type with. */
+@Composable
+internal fun WrittenAtOnce(focus: FocusRequester) {
+    val view = LocalView.current
+    val window = (view.parent as? DialogWindowProvider)?.window
+    if (window != null) DisposableEffect(view, window) {
+        // The system asks just as the window comes to the front. Said before, it is lost: a sheet sets this itself each time it is composed.
+        val front = ViewTreeObserver.OnWindowFocusChangeListener { there ->
+            if (there) window.setSoftInputMode(window.attributes.softInputMode and SOFT_INPUT_MASK_STATE.inv() or SOFT_INPUT_STATE_VISIBLE)
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(front)
+        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(front) }
+    }
+    LaunchedEffect(focus) { focus.requestFocus() }
+}
 
 /** Asks for a name in one field. Its words are chosen, so typing replaces them; the keyboard's Done gives the answer. Left empty it
  * means the name the thing has by itself, which stands as the [hint]. A name that was not changed is not saved again.
@@ -64,7 +88,7 @@ internal fun NameAlert(title: String, value: String, hint: String, save: (String
         if (name != value.trim()) save(name)
     }
     val written: @Composable () -> Unit = {
-        LaunchedEffect(Unit) { focus.requestFocus() }
+        WrittenAtOnce(focus)
         Column(verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
             BasicTextField(field, Modifier.fillMaxWidth().focusRequester(focus).semantics {
                 contentDescription = title
