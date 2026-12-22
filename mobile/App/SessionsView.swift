@@ -270,6 +270,7 @@ struct SessionsView: View {
                 Text(
                     "Named sessions stay on the computer after you close the tab. The selected program must be installed there."
                 )
+                .foregroundStyle(Ink.secondary)
             }
         }
         .disabled(!host.canInteract)

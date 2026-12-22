@@ -208,6 +208,7 @@ struct ChatPanelLook: View {
                     Button("Compact") { feed.ask(["do": "compact"]) }
                 } footer: {
                     Text("Compact sums the conversation up, to free its room for what comes.")
+                        .foregroundStyle(Ink.secondary)
                 }
             }
         }

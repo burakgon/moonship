@@ -326,7 +326,10 @@ struct PullRequestForm: View {
                 TextField("Description", text: $draft.text, axis: .vertical).lineLimit(5...14)
                     .focused($typing, equals: .text).accessibilityIdentifier("pull-request-body")
             } footer: {
-                if tooLong { Text("The description is too long. Shorten it to open the pull request.") }
+                if tooLong {
+                    Text("The description is too long. Shorten it to open the pull request.")
+                        .foregroundStyle(Ink.waitingText)
+                }
             }
             Section {
                 LabeledContent("Repository") { Text(verbatim: draft.preview.repo).lineLimit(1).truncationMode(.middle) }
@@ -338,6 +341,7 @@ struct PullRequestForm: View {
                     .accessibilityIdentifier("pull-request-draft")
             }
         }
+        .labeledContentStyle(ValueRow())
         .navigationTitle("Open Pull Request").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

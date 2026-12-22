@@ -403,7 +403,7 @@ struct PatchView: View {
         } else if gone {
             ContentUnavailableView(
                 "This file has no change any more", systemImage: "checkmark.circle",
-                description: Text("It was committed or put back meanwhile."))
+                description: Text("It was committed or put back meanwhile.").foregroundStyle(Ink.secondary))
         } else if let diff {
             let draft = book.notes.draft(on: source)
             let notes = book.notes.notes(on: source).filter { $0.id != draft?.id }

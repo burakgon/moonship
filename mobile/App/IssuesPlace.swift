@@ -509,7 +509,7 @@ private struct IssuesList: View {
         } else if hosts.isEmpty {
             ContentUnavailableView(
                 "No open issues", systemImage: HomeTab.issues.symbol,
-                description: Text("These come from computers that run Moonship."))
+                description: Text("These come from computers that run Moonship.").foregroundStyle(Ink.secondary))
         } else if hosts.contains(where: { $0.online && $0.projects.catalog == nil && $0.projects.failure == nil }) {
             ProgressView()
         } else if hosts.contains(where: \.online) {
@@ -521,7 +521,8 @@ private struct IssuesList: View {
     private var noProject: some View {
         ContentUnavailableView(
             "No project on GitHub", systemImage: HomeTab.issues.symbol,
-            description: Text("Open a folder of a project on GitHub first: its issues show here."))
+            description: Text("Open a folder of a project on GitHub first: its issues show here.")
+                .foregroundStyle(Ink.secondary))
     }
 
     @ViewBuilder private func refused(_ why: Refusal, _ project: IssueProject, on host: Computer) -> some View {
@@ -532,7 +533,7 @@ private struct IssuesList: View {
                         "\(fleet.issueProjectName(project, alone: true)) is not on GitHub",
                         systemImage: HomeTab.issues.symbol)
                 } description: {
-                    Text(verbatim: IssueWords.refusal(why.words))
+                    Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary)
                 } actions: {
                     if fleet.issueProjects.count > 1 {
                         Menu("Choose a Project") { projects }.buttonStyle(PlainAnswer())
@@ -552,7 +553,7 @@ private struct IssuesList: View {
                     Image(systemName: HomeTab.issues.symbol)
                 }
             } description: {
-                if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)) }
+                if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
                 Button("Try Again", action: again).accessibilityIdentifier("issues-again")
             }
@@ -750,7 +751,7 @@ struct IssuePage: View {
                     Image(systemName: HomeTab.issues.symbol)
                 }
             } description: {
-                if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)) }
+                if !why.unanswered { Text(verbatim: IssueWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
                 Button("Try Again", action: again).accessibilityIdentifier("issue-again")
             }

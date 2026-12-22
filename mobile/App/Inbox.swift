@@ -803,11 +803,13 @@ struct InboxPage: View {
         } else if let old = shown.first(where: \.online), !shown.contains(where: \.keepsList) {
             ContentUnavailableView(
                 "No notifications yet", systemImage: "tray",
-                description: Text("Update Moonship on \(fleet.computerName(old)) to see its notifications here."))
+                description: Text("Update Moonship on \(fleet.computerName(old)) to see its notifications here.")
+                    .foregroundStyle(Ink.secondary))
         } else if shown.contains(where: \.online) || shown.isEmpty {
             ContentUnavailableView(
                 "No notifications yet", systemImage: "tray",
-                description: Text("What an agent finishes, asks or fails at is listed here, newest first."))
+                description: Text("What an agent finishes, asks or fails at is listed here, newest first.")
+                    .foregroundStyle(Ink.secondary))
         }
     }
 

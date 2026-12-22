@@ -112,7 +112,7 @@ struct ChangesView: View {
                 ContentUnavailableView {
                     Label("This folder is not a Git repository yet", systemImage: "arrow.triangle.branch")
                 } description: {
-                    Text(verbatim: ChatWords.sentences(ship.about))
+                    Text(verbatim: ChatWords.sentences(ship.about)).foregroundStyle(Ink.secondary)
                 }
             } else if ship.files == 0, commits.isEmpty, ship.pr == nil, ship.paused == nil {
                 ContentUnavailableView("No changes since the last commit", systemImage: "checkmark.circle")

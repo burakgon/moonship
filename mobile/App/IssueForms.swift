@@ -356,6 +356,7 @@ struct IssueFormSheet: View {
                         }
                     }
                 }
+                .labeledContentStyle(ValueRow())
                 .disabled(writing.sending)
                 .onChange(of: writing.refused) { _, refused in
                     if refused != nil { withAnimation { scroll.scrollTo("refused", anchor: .top) } }

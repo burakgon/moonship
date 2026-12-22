@@ -395,6 +395,7 @@ struct TaskFormSheet: View {
                     place
                     manners
                 }
+                .labeledContentStyle(ValueRow())
                 .disabled(draft.sending || reading)
                 .onChange(of: draft.refused) { _, refused in
                     if refused != nil { withAnimation { scroll.scrollTo("refused", anchor: .top) } }
@@ -525,9 +526,10 @@ struct TaskFormSheet: View {
         } footer: {
             // A phone names no file of the computer: those it has stay.
             if draft.editing != nil, draft.files > 0 {
-                draft.files == 1
+                (draft.files == 1
                     ? Text("This task has 1 file. Files can be changed on the computer only.")
-                    : Text("This task has \(draft.files) files. Files can be changed on the computer only.")
+                    : Text("This task has \(draft.files) files. Files can be changed on the computer only."))
+                    .foregroundStyle(Ink.secondary)
             }
         }
     }
@@ -574,13 +576,16 @@ struct TaskFormSheet: View {
                         "Cron Line", text: Binding(get: { draft.form.cron }, set: { draft.form.cron = $0 }),
                         prompt: Text(verbatim: "0 9 * * 1-5")
                     )
-                    .font(.body.monospaced()).multilineTextAlignment(.trailing).literalInput()
+                    .font(.body.monospaced()).literalInput()
                     .accessibilityIdentifier("task-form-cron")
                 }
+                .labeledContentStyle(FieldRow())
             }
             next
         } footer: {
-            if let host, let apart = TaskTime.apart(zone, name: fleet.computerName(host)) { Text(verbatim: apart) }
+            if let host, let apart = TaskTime.apart(zone, name: fleet.computerName(host)) {
+                Text(verbatim: apart).foregroundStyle(Ink.secondary)
+            }
         }
     }
 
@@ -667,7 +672,7 @@ struct TaskFormSheet: View {
                 .accessibilityIdentifier("task-form-next")
             case nil:
                 LabeledContent("Next") {
-                    (host?.canInteract == true ? Text("Reading…") : Text("Offline")).foregroundStyle(Ink.secondary)
+                    host?.canInteract == true ? Text("Reading…") : Text("Offline")
                 }
             }
         }
@@ -709,9 +714,10 @@ struct TaskFormSheet: View {
                             "Branch", text: Binding(get: { draft.form.branch }, set: { draft.form.branch = $0 }),
                             prompt: Text("The usual one")
                         )
-                        .multilineTextAlignment(.trailing).literalInput()
+                        .literalInput()
                         .accessibilityIdentifier("task-form-branch")
                     }
+                    .labeledContentStyle(FieldRow())
                 }
                 agent
                 Picker("Permission", selection: Binding(get: { draft.form.may }, set: { draft.form.may = $0 })) {
@@ -746,6 +752,7 @@ struct TaskFormSheet: View {
                     }
                 }
             }
+            .foregroundStyle(Ink.secondary)
         }
     }
 
@@ -778,11 +785,7 @@ struct TaskFormSheet: View {
         let talks = rows.map { TaskForm.Talk(agent: $0.agent, id: $0.id, title: $0.title) }
         if talks.isEmpty, draft.form.talk == nil {
             LabeledContent("Conversation") {
-                if host?.conversations.rows == nil {
-                    Text("Reading…").foregroundStyle(Ink.secondary)
-                } else {
-                    Text("No conversation there goes on as a chat")
-                }
+                host?.conversations.rows == nil ? Text("Reading…") : Text("No conversation there goes on as a chat")
             }
         } else {
             Picker("Conversation", selection: Binding(get: { draft.form.talk }, set: { draft.form.talk = $0 })) {
@@ -822,7 +825,7 @@ struct TaskFormSheet: View {
                     Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium)).accessibilityHidden(
                         true)
                 }
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
             } label: {
                 Text("Agent")
             }
@@ -875,9 +878,10 @@ struct TaskFormSheet: View {
                     prompt: Text("None")
                 )
                 .font(draft.form.check.isEmpty ? .body : .body.monospaced())
-                .multilineTextAlignment(.trailing).literalInput()
+                .literalInput()
                 .accessibilityIdentifier("task-form-check")
             }
+            .labeledContentStyle(FieldRow())
             Toggle(
                 "Catch Up After Sleep", isOn: Binding(get: { draft.form.catchUp }, set: { draft.form.catchUp = $0 })
             )
@@ -887,6 +891,7 @@ struct TaskFormSheet: View {
             CardTitle("While it runs")
         } footer: {
             Text("Check First is a command run in the project’s folder: the run goes only where it succeeds.")
+                .foregroundStyle(Ink.secondary)
         }
     }
 

@@ -568,7 +568,7 @@ struct WorkspaceList: View {
                 ContentUnavailableView {
                     Label("Nothing to show", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
-                    filter.named
+                    filter.named.foregroundStyle(Ink.secondary)
                 } actions: {
                     Button("Show All") { filterWord = ListShows.all.rawValue }
                         .accessibilityIdentifier("list-filter-all")

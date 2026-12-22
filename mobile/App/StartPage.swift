@@ -334,7 +334,7 @@ private struct StartRoom: View {
             ContentUnavailableView {
                 Label("No project yet", systemImage: "folder")
             } description: {
-                Text("Open a folder on \(fleet.computerName(computer)) to work in.")
+                Text("Open a folder on \(fleet.computerName(computer)) to work in.").foregroundStyle(Ink.secondary)
             } actions: {
                 Button("Open Folder…") { fleet.openFolder(on: computer) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)

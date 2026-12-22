@@ -242,12 +242,12 @@ private struct TasksList: View {
         if stands.isEmpty {
             ContentUnavailableView(
                 "No tasks", systemImage: HomeTab.tasks.symbol,
-                description: Text("These come from computers that run Moonship."))
+                description: Text("These come from computers that run Moonship.").foregroundStyle(Ink.secondary))
         } else if stands.contains(.empty) {
             ContentUnavailableView {
                 Label("No tasks", systemImage: HomeTab.tasks.symbol)
             } description: {
-                Text("Run an agent on a schedule.")
+                Text("Run an agent on a schedule.").foregroundStyle(Ink.secondary)
             } actions: {
                 Button("New Task", action: make)
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue)
@@ -259,7 +259,7 @@ private struct TasksList: View {
             if stands == [.older] {
                 ContentUnavailableView(
                     "No tasks", systemImage: HomeTab.tasks.symbol,
-                    description: Text("Update Moonship there to schedule tasks on it."))
+                    description: Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.secondary))
             } else if stands == [.away], lone.state != .dialing {
                 // The way to reach it is at the foot.
                 ContentUnavailableView("\(fleet.computerName(lone)) is offline", systemImage: "wifi.slash")
@@ -412,6 +412,7 @@ struct TaskPage: View {
                     place(task)
                     manners(task)
                 }
+                .labeledContentStyle(ValueRow())
             } else {
                 missing
             }
@@ -472,7 +473,7 @@ struct TaskPage: View {
             ContentUnavailableView {
                 Label("\(fleet.computerName(host)) did not answer", systemImage: HomeTab.tasks.symbol)
             } description: {
-                if !why.unanswered { Text(verbatim: TaskWords.refusal(why.words)) }
+                if !why.unanswered { Text(verbatim: TaskWords.refusal(why.words)).foregroundStyle(Ink.secondary) }
             } actions: {
                 Button("Try Again") { Task { await fleet.taskBook(host).read(host) } }.accessibilityIdentifier(
                     "task-again")
@@ -515,7 +516,7 @@ struct TaskPage: View {
             if !warnings.isEmpty || apart != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(warnings, id: \.self) { warning($0) }
-                    if let apart { Text(verbatim: apart) }
+                    if let apart { Text(verbatim: apart).foregroundStyle(Ink.secondary) }
                 }
             }
         }
@@ -609,6 +610,7 @@ struct TaskPage: View {
                     Text("\(TaskWords.madeBy(task.by, start: true)): its agent asks first at most")
                 }
             }
+            .foregroundStyle(Ink.secondary)
         }
     }
 

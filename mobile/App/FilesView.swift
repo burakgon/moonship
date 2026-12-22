@@ -11,7 +11,7 @@ struct RetryNotice: View {
         ContentUnavailableView {
             Label("Couldn’t load", systemImage: "exclamationmark.triangle")
         } description: {
-            Text(verbatim: error).textSelection(.enabled)
+            Text(verbatim: error).textSelection(.enabled).foregroundStyle(Ink.secondary)
         } actions: {
             Button("Try Again", action: retry).buttonStyle(.bordered)
         }
@@ -555,16 +555,16 @@ struct FolderPage: View {
                 case .tooMany:
                     ContentUnavailableView(
                         "Too many files to list", systemImage: "folder",
-                        description: Text("Find one by its name, or go to its path."))
+                        description: Text("Find one by its name, or go to its path.").foregroundStyle(Ink.secondary))
                 case .gone:
                     ContentUnavailableView(
                         "This folder is no longer there", systemImage: "questionmark.folder",
-                        description: Text(verbatim: host.abbreviate(listing.path)))
+                        description: Text(verbatim: host.abbreviate(listing.path)).foregroundStyle(Ink.secondary))
                 case .closed(let reason):
                     ContentUnavailableView {
                         Label("This folder can’t be opened", systemImage: "folder.badge.minus")
                     } description: {
-                        Text(verbatim: ProjectCopy.message(BridgeFailure.remote(reason)))
+                        Text(verbatim: ProjectCopy.message(BridgeFailure.remote(reason))).foregroundStyle(Ink.secondary)
                     } actions: {
                         Button("Try Again") { Task { await files.read(listing) } }.buttonStyle(.bordered)
                     }

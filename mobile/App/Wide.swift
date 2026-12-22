@@ -137,7 +137,7 @@ private struct WideAbout: View {
             } else {
                 ContentUnavailableView(
                     "Nothing to show", systemImage: "info.circle",
-                    description: Text("\(feed.agentName) tells nothing of itself here."))
+                    description: Text("\(feed.agentName) tells nothing of itself here.").foregroundStyle(Ink.secondary))
             }
         }
     }

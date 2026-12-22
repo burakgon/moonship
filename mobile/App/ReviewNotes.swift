@@ -235,7 +235,8 @@ struct ReviewNotes: View {
         .overlay {
             if notes.notes.isEmpty {
                 ContentUnavailableView(
-                    "No notes", systemImage: "text.bubble", description: Text("Tap a line of a diff to write one."))
+                    "No notes", systemImage: "text.bubble",
+                    description: Text("Tap a line of a diff to write one.").foregroundStyle(Ink.secondary))
             }
         }
         .pageFoot {

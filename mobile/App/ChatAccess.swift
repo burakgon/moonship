@@ -195,7 +195,7 @@ struct ChatShowsSheet: View {
                         .accessibilityIdentifier("chat-shows-" + choice.rawValue)
                     }
                 } footer: {
-                    Text("For every chat on this phone.")
+                    Text("For every chat on this phone.").foregroundStyle(Ink.secondary)
                 }
             }
             .sheetTitle("Chats Show")

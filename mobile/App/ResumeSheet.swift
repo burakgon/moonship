@@ -73,7 +73,7 @@ struct ResumeSheet: View {
         ContentUnavailableView {
             Label("\(fleet.computerName(host)) is offline", systemImage: "wifi.slash")
         } description: {
-            Text("Its conversations are here again once it is reached.")
+            Text("Its conversations are here again once it is reached.").foregroundStyle(Ink.secondary)
         } actions: {
             if host.state == .dialing {
                 ProgressView()

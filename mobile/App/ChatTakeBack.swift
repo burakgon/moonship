@@ -220,6 +220,7 @@ struct ChatContinueSheet: View {
                     }
                 } footer: {
                     Text("A new chat begins with this conversation so far; this one stays as it is.")
+                        .foregroundStyle(Ink.secondary)
                 }
             }
             .sheetTitle("Continue with Another Agent")
