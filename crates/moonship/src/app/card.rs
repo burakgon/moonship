@@ -4,11 +4,6 @@ use super::renderer::Mark;
 use super::sidebar::Rect;
 use super::theme::{Rgba, Theme};
 
-/// Its corners, in points: a card's and a group's of the one scale. Cards
-/// made before 0.29 name it.
-#[allow(dead_code)]
-pub const RADIUS: f64 = super::theme::scale::GROUP;
-
 /// A rectangle filled with `color`, its corners `radius` points round.
 pub fn filled<'a>(rect: Rect, radius: f64, scale: f64, color: Rgba) -> Mark<'a> {
     let radius = (radius * scale).round().max(0.0) as u16;

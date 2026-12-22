@@ -233,28 +233,12 @@ pub const THEMES: [Theme; 4] = [LIGHT, DARK, SLATE, OLED];
 const FOUND: Rgb = [0xff, 0xd6, 0x0a];
 
 /// The one scale everything that floats and every control is measured by:
-/// gaps, type, radii and heights, in points. A vocabulary for every screen:
-/// not every step is used by every one.
-#[allow(dead_code)]
+/// type, radii and heights, in points.
 pub mod scale {
     use super::super::glyphs::Style;
 
-    /// Gaps: between a control and its label, in a row, around a group,
-    /// between groups, around a page.
-    pub const XS: f64 = 4.;
-    pub const S: f64 = 8.;
-    pub const M: f64 = 12.;
-    pub const L: f64 = 16.;
-    pub const XL: f64 = 24.;
-
-    /// Type: captions 11, a dim second line and a key 12, rows 13, a
-    /// group's title 15, a page's title 20.
-    pub const CAPTION: Style = Style::Caption;
+    /// Type: a dim second line and a key.
     pub const DIM: Style = Style::Message;
-    pub const ROW: Style = Style::Quiet;
-    pub const STRONG: Style = Style::Title;
-    pub const TITLE: Style = Style::Headline;
-    pub const PAGE: Style = Style::Page;
 
     /// Radii: a menu, a group or a card, a dialog, a control, and the
     /// highlight of a row inside a menu.
@@ -263,7 +247,6 @@ pub mod scale {
     pub const DIALOG: f64 = 14.;
     pub const CONTROL: f64 = 7.;
     pub const HIGHLIGHT: f64 = 6.;
-    pub const TOOLTIP: f64 = 6.;
 
     /// Heights: a control in a row, a menu's row, and the padding a menu
     /// keeps around its rows.

@@ -185,17 +185,16 @@ impl Filler for Comments {
         gaps
     }
 
-    fn open(&mut self, chosen: Chosen) -> bool {
+    fn open(&mut self, chosen: Chosen) {
         let mut shared = self.0.borrow_mut();
         // Words being written for another line stay theirs, unless that line
         // is gone: they go to the one chosen now.
         if shared.field.as_ref().is_some_and(|field| !field.lost && !field.editor.field.value.trim().is_empty()) || shared.sending {
-            return true;
+            return;
         }
         let editor = shared.field.take().filter(|field| field.lost).map_or_else(|| Editor::commit(String::new()), |field| field.editor);
-        shared.field = Some(Field { path: chosen.path, after: chosen.last, line: chosen.numbers.1, old: chosen.old, lost: false, editor });
+        shared.field = Some(Field { path: chosen.path, after: chosen.at, line: chosen.number, old: chosen.old, lost: false, editor });
         shared.says = None;
-        true
     }
 
     fn settle(&mut self, file: &File, before: Option<&Diff>, diff: &Diff) {
@@ -451,7 +450,7 @@ impl PullPage {
                         FilesView { head, ticks, ..files }
                     }
                     None => {
-                        let home = Home { terminal: 0, workspace: self.id.clone(), project: String::new(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
+                        let home = Home { terminal: 0, workspace: self.id.clone(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
                         // Comments are on lines as all commits leave them,
                         // which are others in one commit's diff.
                         let filler = of.is_none().then(|| Box::new(Comments(self.shared.clone())) as Box<dyn Filler>);

@@ -28,18 +28,13 @@ pub struct Gap {
     pub height: f64,
 }
 
-/// Lines chosen for a gap to open under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A line chosen for a gap to open under.
 pub struct Chosen {
     pub path: String,
-    /// Indexes in the file's `Diff::lines`.
-    pub first: u32,
-    pub last: u32,
-    /// The lines as the page shows them, each with its mark.
-    pub quote: String,
-    /// The file's own line numbers, of the side the last line is on, and
-    /// whether that is the side before the change.
-    pub numbers: (u32, u32),
+    /// Its index in the file's `Diff::lines`.
+    pub at: u32,
+    /// Its number in the file, and whether that is from before the change.
+    pub number: u32,
     pub old: bool,
 }
 
@@ -51,10 +46,8 @@ pub trait Filler {
     /// The file was read again, where `before` was shown: what follows lines
     /// goes along with them.
     fn settle(&mut self, _file: &File, _before: Option<&Diff>, _diff: &Diff) {}
-    /// A gap is asked for under chosen lines; whether one opened.
-    fn open(&mut self, _chosen: Chosen) -> bool {
-        false
-    }
+    /// A gap is asked for under a chosen line.
+    fn open(&mut self, chosen: Chosen);
     /// Draws the gap `key` at `at`, of which only `clip` is in sight; gives
     /// back where the caret is while it has the keys.
     #[allow(clippy::too_many_arguments)]
@@ -72,7 +65,6 @@ pub trait Filler {
 pub struct Given {
     /// What the head says the page is of: no source menu goes with it.
     pub title: String,
-    #[allow(dead_code, reason = "the page is made of them once, as given")]
     pub patches: Vec<crate::review::Patch>,
     /// Viewed ticks on the files' heads, where given.
     pub viewed: Option<Viewed>,

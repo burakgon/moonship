@@ -19,7 +19,7 @@ const LATER: &str = "@@ -1,7 +1,9 @@\n one\n+two\n+three\n-old\n+new\n same\n mo
 const OTHER: &str = "@@ -3,3 +3,3 @@ fn draw() {\n-old\n+newer\n same\n";
 
 fn empty() -> Changes {
-    let home = Home { terminal: 4, workspace: "orbit".into(), project: "orbit".into(), folder: "/orbit".into(), call: Call::list(4, "/orbit") };
+    let home = Home { terminal: 4, workspace: "orbit".into(), folder: "/orbit".into(), call: Call::list(4, "/orbit") };
     Changes::new(home, Connection::default(), 0)
 }
 
@@ -386,7 +386,7 @@ fn a_note_on_a_pull_requests_diff_comes_back_with_it() {
     let folder = own_store("pull-request");
     let text = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,2 @@\n one\n+two\n";
     let page = || {
-        let home = Home { terminal: 0, workspace: "orbit-pr".into(), project: String::new(), folder: String::new(), call: Call::list(0, "") };
+        let home = Home { terminal: 0, workspace: "orbit-pr".into(), folder: String::new(), call: Call::list(0, "") };
         let given = Given { title: "9f3c1a2 Skip frames".into(), patches: split(text), viewed: None, comments: false, filler: None };
         Changes::given(home, Connection::default(), given)
     };

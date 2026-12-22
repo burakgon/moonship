@@ -8,7 +8,6 @@
 //! A page maps `Part` onto its own spots in one `match`, and passes its
 //! seam names the same way: the closure it gives as `say` writes its own
 //! ids (`pr merge`, `button Refresh`, …), so the tests' names stay.
-#![allow(dead_code, reason = "the pages adopt these one group at a time; the look sheet shows them all")]
 
 use super::{
     card::{Paint, tint},
@@ -24,10 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A head of one line; of two, its state under its name; a file's.
+/// A head of one line; of two, its state under its name.
 pub const HEAD: f64 = 40.;
 pub const HEAD_TWO: f64 = 56.;
-pub const HEAD_FILE: f64 = 32.;
 /// The row of tools; the list pages' row of tabs.
 pub const ROW: f64 = 38.;
 pub const TAB_ROW: f64 = 40.;

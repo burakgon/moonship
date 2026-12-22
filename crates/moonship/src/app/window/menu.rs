@@ -243,7 +243,6 @@ impl Menu {
     }
 
     /// The last item's icon, in the column before the words.
-    #[allow(dead_code)]
     pub(super) fn icon(&mut self, icon: crate::app::icons::Icon) {
         if let Some(look) = self.last_look() {
             look.icon = Some(icon);
@@ -251,7 +250,6 @@ impl Menu {
     }
 
     /// The last item's key or value, dim at its right, as "⌘D" or "19:00".
-    #[allow(dead_code)]
     pub(super) fn key(&mut self, key: &str) {
         if let Some(look) = self.last_look() {
             look.key = Some(key.to_owned());
@@ -259,7 +257,6 @@ impl Menu {
     }
 
     /// The last item destroys something: in red.
-    #[allow(dead_code)]
     pub(super) fn danger(&mut self) {
         if let Some(look) = self.last_look() {
             look.danger = true;
@@ -268,7 +265,6 @@ impl Menu {
 
     /// The last item, a choice that needs saying, says what it does under
     /// its name.
-    #[allow(dead_code)]
     pub(super) fn line(&mut self, line: &str) {
         if let Some(look) = self.last_look() {
             look.line = line.to_owned();
@@ -303,7 +299,6 @@ impl Menu {
     }
 
     /// The last item is shown, not to be chosen now.
-    #[allow(dead_code)]
     pub(super) fn off(&mut self) {
         if let Some(look) = self.last_look() {
             look.off = true;

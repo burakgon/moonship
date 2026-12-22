@@ -552,7 +552,6 @@ impl Merge {
     }
 
     /// Blocks left of each file, of how many, for the panel's rows.
-    #[allow(dead_code, reason = "the changes part's panel rows read the counts so")]
     pub fn counts(&self) -> Vec<(String, usize, usize)> {
         self.files.iter().map(|file| {
             let (left, all) = file.left();

@@ -11,7 +11,6 @@ use desktop::window::{Key, Mouse, View};
 pub enum Do {
     /// A request to the chat's program, as `{"do":…}`: its answer comes
     /// back to `Panel::heard`.
-    #[allow(dead_code, reason = "the panels of the parity part ask; the drafts do not")]
     Ask(J),
     /// Anything else, done to the chat once the event is through: fill
     /// the field (`talk.fill`), ask the window (`talk.wants.push`).

@@ -121,7 +121,6 @@ fn hearing(mut stream: UnixStream, id: &str, language: &str, translate: bool) {
 // The window's voice rows (part `voice`) ask with these.
 /// A request but `listen` to the computer at the other end of `stream`:
 /// its JSON, or why not. An older Moonship there is said to be older.
-#[allow(dead_code)]
 pub fn ask(stream: &mut UnixStream, words: &[&str]) -> Result<String, String> {
     stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
     wire::send(stream, &Request::Hear(words.iter().map(|w| (*w).to_owned()).collect()).encode()).map_err(|e| e.to_string())?;
@@ -134,7 +133,6 @@ pub fn ask(stream: &mut UnixStream, words: &[&str]) -> Result<String, String> {
 }
 
 /// A Core or host before 0.30 does not know the request.
-#[allow(dead_code)]
 fn older(reason: String) -> String {
     if reason == "malformed request" || reason.starts_with("hearing is served") {
         "That computer's Moonship is older: it cannot hear with a model of its own.".into()
@@ -144,16 +142,12 @@ fn older(reason: String) -> String {
 }
 
 /// One person heard by the computer at the other end of a stream.
-#[allow(dead_code)]
 pub struct Remote {
     stream: UnixStream,
-    /// What it runs on, as it said.
-    pub backend: String,
     heard: mpsc::Receiver<Heard>,
     done: bool,
 }
 
-#[allow(dead_code)]
 impl Remote {
     /// Begins: answered once the model there is loaded.
     pub fn begin(mut stream: UnixStream, id: &str, language: &str, translate: bool) -> Result<Remote, String> {
@@ -169,7 +163,6 @@ impl Remote {
         if let Some(why) = j.str("error") {
             return Err(why.to_owned());
         }
-        let backend = j.get("listening").and_then(|l| l.str("backend")).unwrap_or_default().to_owned();
         // Frames are read whole on a thread of their own: a wait that ended
         // inside one would lose the rest of the stream.
         let mut incoming = stream.try_clone().map_err(|e| e.to_string())?;
@@ -193,7 +186,7 @@ impl Remote {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Remote { stream, backend, heard, done: false })
+        Ok(Remote { stream, heard, done: false })
     }
 
     pub fn send(&mut self, samples: &[f32]) -> Result<(), String> {
@@ -228,7 +221,6 @@ impl Remote {
 }
 
 /// One line of a hearing, as the helper and a host say it.
-#[allow(dead_code)]
 pub fn read(text: &str) -> Heard {
     let Some(j) = J::parse_agent(text) else { return Heard::Error("The answer could not be read.".into()) };
     if let Some(words) = j.get("heard") {

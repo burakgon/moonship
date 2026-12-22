@@ -1191,18 +1191,6 @@ impl Viewer {
 
     // For the other parts.
 
-    /// The browser profile a project's pages open in, by its name and its
-    /// colour (none for Default and Private): for a project's row or page
-    /// to show. None on another computer, or where the browser has no
-    /// profiles (Linux).
-    #[allow(dead_code)]
-    pub(super) fn project_browser_profile(&self, computer: &str, root: &str) -> Option<(String, Option<[u8; 3]>)> {
-        let has = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "profiles"));
-        let profiles = self.browser_more.profiles.as_ref().filter(|_| has && computer == "local")?;
-        let id = profiles.of_project(computer, root).unwrap_or(&profiles.new_pages);
-        Some((profiles.name(id), profiles.colour(id)))
-    }
-
     /// The item of a project's menu that leads to its browser profile: of
     /// this computer's projects, where the browser has profiles.
     pub(super) fn project_browser_item(&self, menu: &mut Menu, computer: &str, root: &str) {

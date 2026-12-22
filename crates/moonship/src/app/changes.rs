@@ -202,11 +202,7 @@ pub enum Outcome {
     /// `road-0310/w2/diff/SEAMS.md`).
     Stage(Staging),
     /// A pull request's file was ticked as viewed, or the tick taken off.
-    #[allow(dead_code, reason = "read by the pulls part's Files tab")]
     Viewed { path: String, viewed: bool },
-    /// Lines of a pull request's file were chosen for a review comment.
-    #[allow(dead_code, reason = "read by the pulls part's Files tab")]
-    Comment(Chosen),
     /// Another source of the workspace is to be shown.
     Show(Option<Shown>, String),
     /// A step of a paused merge, rebase or cherry-pick (the conflict view).
@@ -291,8 +287,6 @@ pub struct Offered {
 pub struct Home {
     pub terminal: u32,
     pub workspace: String,
-    #[allow(dead_code, reason = "kept with the workspace it is of")]
-    pub project: String,
     pub folder: String,
     pub call: Call,
 }
@@ -302,7 +296,7 @@ impl Home {
     pub fn of(bar: &Bar, terminal: u32, older: bool) -> Option<Home> {
         let ws = bar.workspace_of(terminal)?;
         let call = Call::workspace(&ws.id).filter(|_| !older).unwrap_or_else(|| Call::list(terminal, bar.works_in(terminal).unwrap_or_default()));
-        Some(Home { terminal, workspace: ws.id.clone(), project: ws.project.clone(), folder: ws.folder.clone(), call })
+        Some(Home { terminal, workspace: ws.id.clone(), folder: ws.folder.clone(), call })
     }
 }
 
@@ -522,7 +516,6 @@ impl Changes {
     /// A page of patches given to it, as a pull request's Files tab has
     /// them: no source menu, the given title in its head (seam 2 of
     /// `road-0310/w2/diff/SEAMS.md`).
-    #[allow(dead_code, reason = "the pulls part's Files tab opens the page so")]
     pub fn given(home: Home, connection: Connection, given: Given) -> Self {
         let mut page = Self::new(home, connection, 0);
         let files: Vec<File> = given.patches.iter().map(|patch| patch.file.clone()).collect();
@@ -607,7 +600,6 @@ impl Changes {
     }
 
     /// Puts a Viewed tick back, as GitHub has it.
-    #[allow(dead_code, reason = "the pulls part's Files tab puts a tick back so")]
     pub fn set_viewed(&mut self, path: &str, viewed: bool) {
         if let Some(given) = &mut self.given {
             let files = &mut given.viewed.get_or_insert_default().files;
@@ -1346,11 +1338,11 @@ impl Changes {
                 self.focus(spot.file as usize);
                 self.select(spot.line as usize, false);
                 if self.given.as_ref().is_some_and(|given| given.comments) {
-                    return self.comment();
+                    self.comment();
                 }
                 self.write(None);
             }
-            Comment if self.given.as_ref().is_some_and(|given| given.comments) => return self.comment(),
+            Comment if self.given.as_ref().is_some_and(|given| given.comments) => self.comment(),
             Comment => self.write(None),
             Note(at) => {
                 let path = self.review.notes.get(at).map(|note| note.place.path.clone());
@@ -1425,24 +1417,18 @@ impl Changes {
         Outcome::Stay
     }
 
-    /// The chosen lines, for a pull request's review comment.
-    fn comment(&mut self) -> Outcome {
-        let (Some(diff), Some((first, last)), Some(file)) = (&self.diff, self.span(), &self.file) else { return Outcome::Stay };
-        let Ok((_, quote)) = diff.selection(first, last) else { return Outcome::Stay };
+    /// Opens a pull request's comment under the chosen lines.
+    fn comment(&mut self) {
+        let (Some(diff), Some((first, last)), Some(file)) = (&self.diff, self.span(), &self.file) else { return };
         // A comment is on a line of the file: for a change's head on the
         // last of the change, for what Git says before them on the first.
-        let Some(last) = diff.numbered(first, last).or_else(|| diff.first_numbered()) else { return Outcome::Stay };
-        let first = first.min(last);
-        let old = diff.lines[last].new.is_none();
-        let number = |at: usize| diff.lines.get(at).and_then(|line| if old { line.old } else { line.new.or(line.old) }).unwrap_or(0);
-        let chosen = Chosen { path: file.path.clone(), first: first as u32, last: last as u32, quote, numbers: (number(first), number(last)), old };
-        if let Some(filler) = self.given.as_mut().and_then(|given| given.filler.as_mut())
-            && filler.open(chosen.clone())
-        {
+        let Some(at) = diff.numbered(first, last).or_else(|| diff.first_numbered()) else { return };
+        let line = &diff.lines[at];
+        let chosen = Chosen { path: file.path.clone(), at: at as u32, number: line.new.or(line.old).unwrap_or(0), old: line.new.is_none() };
+        if let Some(filler) = self.given.as_mut().and_then(|given| given.filler.as_mut()) {
+            filler.open(chosen);
             self.dirty = true;
-            return Outcome::Stay;
         }
-        Outcome::Comment(chosen)
     }
 
     /// The change of file `at` whose head is its line `line`, from its `@@`
@@ -1629,7 +1615,6 @@ fn turn_name(name: &str) -> String {
 
 /// The diff of the page's files as Git would print them all, cut into one
 /// patch for each file (for a pull request's `gh pr diff`).
-#[allow(dead_code, reason = "the pulls part's Files tab cuts gh pr diff so")]
 pub fn split(text: &str) -> Vec<crate::review::Patch> {
     review::split(text)
 }

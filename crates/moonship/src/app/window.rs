@@ -1838,7 +1838,7 @@ impl Viewer {
                 self.notes_press(view, id, place, press);
             }
             // Only a pull request's Files tab has these.
-            Outcome::Viewed { .. } | Outcome::Comment(_) => {}
+            Outcome::Viewed { .. } => {}
         }
     }
 
