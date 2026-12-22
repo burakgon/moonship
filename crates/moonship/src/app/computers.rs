@@ -1390,6 +1390,15 @@ impl Computers {
                 });
                 self.hover = spot;
             }
+            // A right press on a computer's row: what its "…" offers, where
+            // the pointer is.
+            MouseKind::Down if mouse.second() => {
+                if let Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) = spot
+                    && layout.rect(&Spot::More(name.clone())).is_some()
+                {
+                    return Outcome::Menu(name, Rect::default());
+                }
+            }
             MouseKind::Down if mouse.button == 0 => {
                 if !layout.card.contains(mouse.x, mouse.y) {
                     // In Settings the rest is Settings'.

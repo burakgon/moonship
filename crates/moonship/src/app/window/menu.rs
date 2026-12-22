@@ -398,8 +398,10 @@ impl Viewer {
         self.offer_at(view, menu, None);
     }
 
-    /// The menu goes under a button, or where the pointer is.
+    /// The menu goes under a button, or where the pointer is: also where
+    /// the button takes no room, as for a right press on a page's row.
     pub(super) fn offer_at(&mut self, view: View, mut menu: Menu, under: Option<Rect>) {
+        let under = under.filter(|r| r.width > 0);
         while matches!(menu.items.last(), Some(MenuItem::Separator)) {
             menu.items.pop();
         }

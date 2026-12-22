@@ -2546,7 +2546,7 @@ impl Shipping {
             return Some(Outcome::Stay);
         }
         let at = scene.at(mouse.x, mouse.y);
-        let second = mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0;
+        let second = mouse.second();
         match mouse.kind {
             MouseKind::Moved | MouseKind::Dragged => {
                 let over = at.filter(|_| inside);

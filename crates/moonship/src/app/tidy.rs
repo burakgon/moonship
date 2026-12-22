@@ -397,7 +397,7 @@ impl Floating {
                         // Its own button puts it away; another lets it go.
                         return if self.anchor.is_some_and(|r| r.contains(mouse.x, mouse.y)) { Outcome::Close } else { Outcome::Through };
                     }
-                    MouseKind::Down if mouse.button == 1 || mouse.modifiers & desktop::window::modifiers::CONTROL != 0 => {
+                    MouseKind::Down if mouse.second() => {
                         if let Some(Spot::Row(at) | Spot::First(at) | Spot::Other(at)) = spot {
                             return Outcome::Menu(at);
                         }

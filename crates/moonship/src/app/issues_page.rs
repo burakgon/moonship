@@ -606,6 +606,9 @@ pub struct IssuesPage {
     /// still coming, and what it starts once they are in.
     starting: Option<u64>,
     started: Option<(String, String, Vec<String>)>,
+    /// What was chosen in the menu of an issue's row before the issue was
+    /// read: it is done once it is.
+    wished: Option<(usize, u64, String)>,
     /// The words of the issue read laid out, for a width.
     laid: RefCell<Option<(u64, i32, Vec<Laid>)>>,
     tell: mpsc::Sender<Answer>,
@@ -856,6 +859,7 @@ impl IssuesPage {
             budget: (0, 0),
             starting: None,
             started: None,
+            wished: None,
             laid: RefCell::new(None),
             tell,
             answers,
@@ -1634,7 +1638,7 @@ impl IssuesPage {
             // its closing, and GitHub's own page of it.
             Which::Actions => {
                 let mut lines: Vec<Line> = self.folded.iter().filter_map(|spot| self.folded_line(spot)).collect();
-                if let Some(issue) = self.issue().filter(|_| self.new.is_none() && self.editing.is_none()) {
+                if let Some(issue) = self.known().filter(|_| self.new.is_none() && self.editing.is_none()) {
                     if !lines.is_empty() {
                         lines.push(Line::Rule);
                     }
@@ -1719,6 +1723,11 @@ impl IssuesPage {
                 let Some((key, value)) = value.split_once(':') else { return Outcome::Stay };
                 let Some((which, ..)) = FILTERS.iter().find(|(_, k, _)| *k == key) else { return Outcome::Stay };
                 return self.pick(waker, *which, value);
+            }
+            // Of a row whose issue is still being read: these need its words.
+            Which::Actions if self.issue().is_none() && matches!(value, "ask" | "start" | "edit" | "web") => {
+                self.wished = self.chosen.map(|n| (self.project, n, value.to_owned()));
+                return Outcome::Stay;
             }
             Which::Actions | Which::Page => {
                 let spot = match value {
@@ -1881,6 +1890,27 @@ impl IssuesPage {
         match &self.shown {
             Some(((at, n), Ok(told))) if Some(*n) == self.chosen && *at == self.project => told.get("issue"),
             _ => None,
+        }
+    }
+
+    /// The issue chosen as it was read, or as its row has it until it is.
+    fn known(&self) -> Option<&J> {
+        let row = || self.lists.get(self.project)?.issues.iter().find(|issue| issue.num("number").map(|n| n as u64) == self.chosen);
+        self.issue().or_else(row)
+    }
+
+    /// What was chosen for an issue before it was read, once it is: let go
+    /// with another issue chosen, or with this one not read after all.
+    pub fn take_wished(&mut self, waker: &Waker) -> Outcome {
+        let Some((at, n, _)) = &self.wished else { return Outcome::Stay };
+        let here = (*at, Some(*n)) == (self.project, self.chosen);
+        let failed = self.shown.as_ref().is_some_and(|(_, told)| told.is_err());
+        if here && !failed && self.issue().is_none() {
+            return Outcome::Stay;
+        }
+        match self.wished.take() {
+            Some((.., value)) if here && !failed => self.pick(waker, Which::Actions, &value),
+            _ => Outcome::Stay,
         }
     }
 
@@ -2496,6 +2526,11 @@ impl IssuesPage {
                         });
                         self.hover = spot;
                     }
+                    MouseKind::Down if m.second() => {
+                        if let Some(Spot::Row(at, n)) = spot {
+                            return self.row_menu(&waker, at, n);
+                        }
+                    }
                     MouseKind::Down if m.button == 0 => {
                         if !l.sheet.contains(m.x, m.y) {
                             return Outcome::Stay;
@@ -2773,6 +2808,16 @@ impl IssuesPage {
             }
             spot => self.press_on(waker, spot),
         }
+    }
+
+    /// A right press on an issue's row: it opens as by a press, and all that
+    /// can be done with it is offered where the pointer is.
+    fn row_menu(&mut self, waker: &Waker, at: usize, n: u64) -> Outcome {
+        if self.new.is_some() || self.editing.is_some() || (self.project, self.chosen) != (at, Some(n)) {
+            self.press_on(waker, Spot::Row(at, n));
+        }
+        self.folded = if self.working_here() { vec![Spot::OpenWorkspace, Spot::Start, Spot::Ask] } else { vec![Spot::Start, Spot::Ask] };
+        Outcome::Menu(Which::Actions, Rect::default())
     }
 
     fn press_on(&mut self, waker: &Waker, spot: Spot) -> Outcome {

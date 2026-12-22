@@ -105,7 +105,10 @@ impl Viewer {
                 if let Some((root, words, files)) = page.take_start() {
                     self.close_issues_page(view);
                     self.new_workspace_with(view, &root, words, files);
+                    return false;
                 }
+                let wished = page.take_wished(&view.waker());
+                self.issues_outcome(view, wished);
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {

@@ -2311,9 +2311,7 @@ impl Viewer {
             // A right click, or Control-click on macOS, shows a menu where no
             // program takes the mouse.
             Event::Mouse(mouse)
-                if mouse.kind == MouseKind::Down
-                    && (mouse.button == 1 || cfg!(target_os = "macos") && mouse.button == 0 && mouse.modifiers & modifiers::CONTROL != 0)
-                    && self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) => {}
+                if mouse.kind == MouseKind::Down && mouse.second() && self.context_menu(view, mouse.x, mouse.y, mouse.modifiers) => {}
             Event::Mouse(mouse) => {
                 // A press puts away the menu a right click showed.
                 if mouse.kind == MouseKind::Down {

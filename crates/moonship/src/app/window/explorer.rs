@@ -1281,10 +1281,7 @@ impl Viewer {
                 native::set_pointer(if hit.is_some_and(|a| a != Action::Told) { Pointer::Link } else { Pointer::Arrow });
                 self.forget_pointer(view);
             }
-            MouseKind::Down
-                if m.button == 1
-                    || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0 =>
-            {
+            MouseKind::Down if m.second() => {
                 tree.focused = true;
                 match hit {
                     Some(Action::Row(i)) => {

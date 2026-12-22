@@ -2526,6 +2526,10 @@ impl TasksPage {
                         self.hover = spot;
                         Outcome::Stay
                     }
+                    MouseKind::Down if m.second() => match spot {
+                        Some(Spot::Row(at, id)) => self.row_menu(view, at, id, &layout),
+                        _ => Outcome::Stay,
+                    },
                     MouseKind::Down if m.button == 0 => {
                         if !layout.sheet.contains(m.x, m.y) {
                             return Outcome::Stay;
@@ -2804,6 +2808,18 @@ impl TasksPage {
         self.deleting = None;
         self.detail_scroll = 0;
         self.ask_history(waker);
+    }
+
+    /// A right press on a task's row: it opens as by a press, and all that
+    /// can be done with it is offered where the pointer is.
+    fn row_menu(&mut self, view: View, at: usize, id: String, layout: &Layout) -> Outcome {
+        if self.form.is_some() || self.deleting.is_some() || self.chosen.as_ref() != Some(&(at, id.clone())) {
+            self.press(view, Spot::Row(at, id.clone()), layout);
+        }
+        let Some(running) = self.chosen_task().map(|(_, task)| task.flag("running")) else { return Outcome::Stay };
+        self.folded = vec![Spot::Switch(at, id), if running { Spot::Stop } else { Spot::RunNow }, Spot::Edit];
+        self.offered.clone_from(&self.chosen);
+        Outcome::Menu(S::Actions, Rect::default())
     }
 
     fn press(&mut self, view: View, spot: Spot, layout: &Layout) -> Outcome {

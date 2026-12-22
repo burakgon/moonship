@@ -213,6 +213,14 @@ pub struct Mouse {
     pub clicks: usize,
 }
 
+impl Mouse {
+    /// Whether it is of the button that asks for a menu: the right one, or
+    /// on macOS the left with Control held.
+    pub fn second(&self) -> bool {
+        self.button == 1 || cfg!(target_os = "macos") && self.button == 0 && self.modifiers & modifiers::CONTROL != 0
+    }
+}
+
 /// A scroll of the wheel or the trackpad.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scroll {

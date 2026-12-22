@@ -587,8 +587,7 @@ impl Talks {
                 }
                 // A right click on what is selected: Copy, and Add to Chat,
                 // which quotes it in this chat's field (0.29).
-                let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
-                if m.kind == MouseKind::Down && right && !in_dock {
+                if m.kind == MouseKind::Down && m.second() && !in_dock {
                     if talk.selection.is_some() {
                         let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
                         talk.wants.push(Want::Pick(talk.terminal, lines, None));

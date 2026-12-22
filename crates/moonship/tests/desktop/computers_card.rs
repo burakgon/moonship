@@ -302,8 +302,14 @@ fn changing_an_address_keeps_the_name_and_removing_asks_and_leaves_its_terminals
     app.click("computers-more build");
     // Itself, how it stands, its settings, and last what takes it away: no
     // red, as nothing there is deleted.
-    assert_eq!(app.menu(), ["Show", "Connect", "Edit…", "Remove…"]);
+    let offered = app.menu();
+    assert_eq!(offered, ["Show", "Connect", "Edit…", "Remove…"]);
     assert!(!app.scene().contains(" danger "), "{}", app.scene());
+    // A right press on its row offers the same, where the pointer is.
+    let (x, y) = app.center_of("computers-row build");
+    assert_eq!(app.menu_of("computers-row build"), offered);
+    let shown = app.scene();
+    assert!(shown.contains(&format!("\nmenu shown {x} {y} ")), "{x} {y}: {shown}");
     app.choose("Edit…");
     says(&mut app, "computers card", " edit");
     says(&mut app, "computers-field name", "fixed text build");

@@ -87,7 +87,7 @@ impl Viewer {
         // the menu of what can be done there.
         if let Event::Mouse(m) = event
             && m.kind == MouseKind::Down
-            && (m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0)
+            && m.second()
             && let Some(f) = self.files.as_deref_mut()
             && {
                 f.lies_in(area, self.glyphs.scale);

@@ -320,6 +320,69 @@ fn what_a_tasks_menu_offers_is_never_done_to_the_task_that_took_its_place() {
     until(|| host.ok(&["tasks", "list"]).matches(r#""name":"Nightly review"#).count() == 2);
 }
 
+/// A right press on a task's row opens it, and offers where the pointer is
+/// all that can be done with that one.
+#[test]
+fn a_right_press_on_a_tasks_row_offers_all_that_can_be_done_with_it() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "daily 09:00");
+    task(&host, "Nightly review", "daily 22:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    let menu = app.menu_of("tasks row Nightly review");
+    assert_eq!(menu, ["Turn Off", "Run Now", "Edit", "Duplicate", "Delete…"]);
+    see(&mut app, "\ntasks title Nightly review ");
+    app.choose("Turn Off");
+    let off = |host: &Client| host.ok(&["tasks", "list"]).split(r#""id":"#).filter(|task| task.contains(r#""on":false"#)).map(|task| task.contains(r#""name":"Nightly review""#)).collect::<Vec<_>>();
+    until(|| !off(&host).is_empty());
+    assert_eq!(off(&host), [true]);
+    // Asked of the row, Delete… still asks, in the head of that task.
+    app.menu_of("tasks row Backup");
+    app.choose("Delete…");
+    see(&mut app, "Delete “Backup”?");
+}
+
+/// A right press on an issue's row offers what can be done with it before
+/// it is read too: what needs its words is done once they are here, and
+/// never to another issue.
+#[test]
+fn a_right_press_on_an_issues_row_offers_what_can_be_done_also_before_it_is_read() {
+    let host = Client::new();
+    orbit(&host);
+    let gh = include_str!("../projects/issues-gh");
+    let read = "  printf('{\"data\":{\"viewer\":{\"login\":\"mira\",\"id\":\"U_mira\"},\"repository\":{\"id\":\"R_shop\",\"issue\":%s,";
+    let slow = gh.replace(read, &format!("  while ($n != 41 && -f \"$ENV{{HOME}}/held\") {{ select(undef, undef, undef, 0.05); }}\n{read}"));
+    assert_eq!(slow.matches("/held").count(), 1);
+    install_in(&host, "gh", &slow);
+    std::fs::write(host.0.join("held"), "").unwrap();
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    let menu = app.menu_of("issues row #38");
+    assert_eq!(menu, ["Start a Workspace", "Ask the Agent to Look Into It", "Edit", "Close as Done", "Close as Not Planned", "Open on GitHub"]);
+    app.choose("Edit");
+    // Another one chosen meanwhile is not the one to be edited.
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.menu_of("issues row #35");
+    app.choose("Edit");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!app.scene().contains("\nissues title Edit Issue "), "{}", app.scene());
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    see(&mut app, "\nissues title Edit Issue ");
+    see(&mut app, "Images load slowly on the product list");
+    app.click("issues button Cancel");
+    // Closed from its row, without its words.
+    app.menu_of("issues row #38");
+    app.choose("Close as Done");
+    until(|| host.0.join("gh-state/closed-38").exists());
+    assert!(!host.0.join("gh-state/closed-35").exists() && !host.0.join("gh-state/closed-41").exists());
+}
+
 #[test]
 fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
     let host = Client::new();
