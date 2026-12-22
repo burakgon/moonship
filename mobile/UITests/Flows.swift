@@ -4910,7 +4910,9 @@ final class Flows: XCTestCase {
         let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
         photo.tap()
-        let chosen = app.navigationBars.buttons["Add"].firstMatch
+        // In its bar, or on a cover in the column at the side; the field's own "+" is behind it.
+        let chosen = app.buttons.matching(NSPredicate(format: "label == 'Add' AND identifier != 'chat-attach'"))
+            .firstMatch
         XCTAssertTrue(chosen.waitForExistence(timeout: 5), app.debugDescription)
         chosen.tap()
         let message = element("chat-field")
@@ -7258,6 +7260,8 @@ final class Flows: XCTestCase {
                 field.typeText("Keep this draft while the phone folds")
                 sleep(1)
                 capture("15 Chat, keyboard", fold: false)
+                // Put away again: on an open Duo it stands over the places.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.2)).tap()
             }
         }
 
