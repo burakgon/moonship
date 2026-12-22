@@ -4566,6 +4566,110 @@ fn what_was_written_after_a_command_that_is_refused_is_in_the_field_again() {
     assert_eq!(composer(&mut app), "/side what is dirty?", "{}", app.scene());
 }
 
+/// A chat in a window with a stand-in for the microphone, which hears
+/// `said` from the first moment on; talking sends what it heard by itself.
+fn a_chat_that_hears(host: &Client, script: &str, said: &str) -> (App, String) {
+    std::fs::write(host.0.join("voice.txt"), format!("microphone allowed\nrecognition allowed\nkeyboard en\npreferred en-US\nregion US\nlanguage en-US English (United States)\n0 level 0.2 0.3\n0 partial {said}\n")).unwrap();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "voice-hears = apple\nvoice-sends = on\n").unwrap();
+    let id = play(host, script);
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_VOICE_SCRIPT", host.0.join("voice.txt")));
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nvoice-mic mic ");
+    (app, id)
+}
+
+/// Words being said as an approval comes were begun before it: they are a
+/// message of their own, which waits, also where talking sends what it heard
+/// by itself. They went as its no. Thrown away, they are none, and what is
+/// written then is written for it.
+#[test]
+fn what_was_being_said_as_an_approval_came_is_no_answer_to_it() {
+    for kept in [true, false] {
+        let host = Client::new();
+        let (mut app, id) = a_chat_that_hears(&host, &approval(4000), "Read the notes too");
+        app.ask("command 390");
+        until(|| app.scene().lines().any(|line| line.starts_with("voice listening ") && line.contains("Read the notes too")));
+        assert!(!app.scene().contains("\ntalk-ask "), "the approval came before the words: {}", app.scene());
+        see(&mut app, "\ntalk-card choice-deny ");
+        if kept {
+            app.ask("command 390");
+            see(&mut app, "\nvoice idle ");
+            until(|| host.ok(&["chat", "read", &id]).contains("Read the notes too"));
+            assert_eq!(answer_of(&host, &id, "i3"), None, "{}", host.ok(&["chat", "read", &id, "--json"]));
+            see(&mut app, "\ntalk-warning 1 0 0 0 0 It waits its turn");
+        } else {
+            app.click("voice-cancel cancel");
+            see(&mut app, "\nvoice idle ");
+            app.ask("commit Run only the idle bench");
+            press(&mut app, 0x24, 0, ["\r"; 3]);
+            until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#) && a.contains(r#""words":"Run only the idle bench""#)));
+        }
+    }
+}
+
+/// What is said with a question in front is the answer to it in one's own
+/// words, after what was typed of that: it went in a field nobody saw, and
+/// what was typed so far was the answer. What was being said as the question
+/// came is a message, which waits.
+#[test]
+fn what_is_said_answers_the_question_that_was_there_as_it_was_begun() {
+    for after in [0, 4000] {
+        let host = Client::new();
+        let script = format!(
+            r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue","steer","move"],"form":"chat"}}}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Paint it","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}}]}}
+{{"after":{after},"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{{"id":"q1","title":"Which shade?","own":true,"choices":[{{"id":"red","name":"Red"}},{{"id":"blue","name":"Blue"}}]}}],"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i4","kind":"text","turn":"i2","text":"Took it."}}]}}
+"#
+        );
+        let (mut app, id) = a_chat_that_hears(&host, &script, "a little paler");
+        let first = after == 0;
+        if first {
+            see(&mut app, "\ntalk-card option-2 ");
+            app.ask("commit Blue, but");
+            see(&mut app, "\ntalk-own i3 ");
+        }
+        app.ask("command 390");
+        until(|| app.scene().lines().any(|line| line.starts_with("voice listening ") && line.contains("a little paler")));
+        see(&mut app, "\ntalk-card option-2 ");
+        // Its bars and its buttons are over the field, whichever that is.
+        see(&mut app, "\nvoice-cancel cancel ");
+        app.ask("command 390");
+        see(&mut app, "\nvoice idle ");
+        if first {
+            until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["Blue, but a little paler"]"#)));
+            assert!(!host.ok(&["chat", "read", &id, "--json"]).contains(r#""kind":"user","text":"a little paler""#));
+        } else {
+            until(|| host.ok(&["chat", "read", &id]).contains("a little paler"));
+            see(&mut app, "Your message waits its turn: it goes once this question is answered.");
+            assert_eq!(answer_of(&host, &id, "i3"), None);
+        }
+    }
+}
+
+/// Return after what was said sends that, and nothing else: with a line half
+/// written in an open panel it was that line's.
+#[test]
+fn the_return_after_what_was_said_adds_no_line_of_an_open_panel() {
+    let host = Client::new();
+    let (mut app, id) = a_chat_that_hears(&host, &DONE.replace(r#""compact""#, r#""compact","memory""#), "Read the notes too");
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+    app.click("parity-field");
+    until(|| app.scene().contains(" writing true"));
+    app.ask("commit Run the te");
+    app.ask("command 390");
+    until(|| app.scene().lines().any(|line| line.starts_with("voice listening ") && line.contains("Read the notes too")));
+    app.ask("command 390");
+    until(|| host.ok(&["chat", "read", &id]).contains("Read the notes too"));
+    assert!(!host.0.join("Orbit/CLAUDE.md").exists(), "{:?}", std::fs::read_to_string(host.0.join("Orbit/CLAUDE.md")));
+    assert!(app.scene().contains("text Run the te"), "{}", app.scene());
+}
+
 /// The words from before an approval sent to wait their turn, by Return or by
 /// the button, what is pasted then is written under it: it is its no.
 #[test]

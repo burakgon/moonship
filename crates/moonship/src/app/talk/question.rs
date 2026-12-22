@@ -154,9 +154,84 @@ impl Talk {
         ask.j.arr("questions").get(self.asking.as_ref()?.question).cloned()
     }
 
-    /// Whether words of one's own are being written on the card.
+    /// Whether words of one's own are being written on the card: the field
+    /// shows them, and they have its keys.
     pub fn writing_own(&self) -> bool {
-        self.asking.as_ref().is_some_and(|a| a.writing)
+        self.asking.as_ref().is_some_and(|a| a.writing) && !self.field_taken()
+    }
+
+    /// Whether the field shows a message, one that stands there or one that
+    /// is being said, and no answer to the question in one's own words.
+    fn field_taken(&self) -> bool {
+        !self.composer.empty() || self.saying && !self.asking.as_ref().is_some_and(|a| !a.told && a.hears == Some(a.question))
+    }
+
+    /// What is said from now on is for what the field shows now: the answer
+    /// to the question in front in one's own words, or a message. A recording
+    /// heard again was begun before what stands there, and is a message.
+    pub(super) fn begins_saying(&mut self, again: bool) {
+        self.follow_ask();
+        let own = !again && self.own_field().is_some() && !self.held_back() && !self.on_its_way() && !self.under_the_press();
+        self.saying = true;
+        if let Some(a) = &mut self.asking {
+            a.hears = own.then_some(a.question);
+            a.before |= again;
+        }
+    }
+
+    /// Nothing is said into it any more: what was heard has landed, or went.
+    pub(super) fn ends_saying(&mut self) {
+        self.saying = false;
+        if let Some(a) = &mut self.asking {
+            a.hears = None;
+        }
+        self.written_anew();
+    }
+
+    /// Shows nothing of what was being said, in none of its fields.
+    pub(super) fn shows_nothing_said(&mut self) {
+        self.composer.editor.heard = None;
+        for own in self.asking.iter_mut().flat_map(|a| &mut a.own) {
+            own.words.heard = None;
+        }
+    }
+
+    /// The field that what is said goes in: the one that is shown.
+    pub(super) fn hears_in(&mut self) -> &mut Editor {
+        let own = self.own_field().is_some();
+        match self.asking.as_mut().filter(|_| own).and_then(|a| a.own.get_mut(a.question)) {
+            Some(own) => &mut own.words,
+            None => &mut self.composer.editor,
+        }
+    }
+
+    /// What was said goes in, at the cursor. Whether there was room for it.
+    pub(super) fn takes_said(&mut self, words: &str) -> bool {
+        self.follow_ask();
+        if self.own_field().is_some() {
+            self.write_own();
+        }
+        let own = self.writing_own();
+        let taken = crate::app::voice::land(self.hears_in(), words);
+        if own {
+            self.own_written(taken);
+        } else {
+            self.composer.recall = None;
+            self.after_edit();
+        }
+        taken
+    }
+
+    /// Return after what was said, for that alone: no menu, panel or row of a
+    /// card that stands open takes it.
+    pub(super) fn sends_what_was_said(&mut self) {
+        if self.writing_own() {
+            self.answer_question();
+        } else if self.question_shown() {
+            self.send_over_question();
+        } else if self.open_ask().is_none() || self.a_message() || !self.held_back() {
+            self.send_or_answer();
+        }
     }
 
     /// The field the keys write in: the row for words of one's own, or the
@@ -176,7 +251,7 @@ impl Talk {
     /// question takes them and nothing of the field's own stands there.
     pub(super) fn own_field(&self) -> Option<&Editor> {
         self.question().filter(|q| q.flag("own"))?;
-        let a = self.asking.as_ref().filter(|_| self.composer.empty())?;
+        let a = self.asking.as_ref().filter(|_| !self.field_taken())?;
         a.own.get(a.question).map(|own| &own.words)
     }
 
@@ -200,7 +275,7 @@ impl Talk {
     /// Opens the field for words of one's own, if the question takes them
     /// and nothing of the field's own stands there.
     pub(super) fn write_own(&mut self) {
-        if !self.composer.empty() {
+        if self.field_taken() {
             return;
         }
         let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
@@ -217,7 +292,7 @@ impl Talk {
     /// is typed on as its card comes is for the composer, as it was, and so
     /// is what is typed to words of the field's own that stand there.
     pub fn over_question(&mut self) {
-        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() && self.composer.empty() {
+        if self.question_shown() && !self.writing_own() && !self.held_back() && !self.on_its_way() && !self.under_the_press() && !self.field_taken() {
             self.write_own();
         }
     }
@@ -349,7 +424,7 @@ impl Talk {
             return true;
         }
         let Some(q) = self.question() else { return false };
-        let stands = !self.composer.empty();
+        let stands = self.field_taken();
         let Some(a) = &mut self.asking else { return false };
         let (choices, many) = (q.arr("choices").len(), q.flag("many"));
         let rows = choices + usize::from(q.flag("own"));
@@ -415,7 +490,7 @@ impl Talk {
                 } else if !command && !key.text.is_empty() && !key.text.chars().any(char::is_control) {
                     self.over_question();
                     // Typed to the field's own words, it is theirs.
-                    return !self.writing_own() && self.composer.empty();
+                    return !self.writing_own() && !self.field_taken();
                 }
             }
         }

@@ -221,6 +221,8 @@ pub struct Talk {
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
     pub typed: Option<Instant>,
+    /// Whether something is being said into it now.
+    pub(super) saying: bool,
     /// Where the person is in the card the agent asks with, and what of
     /// it can be pressed.
     pub(super) asking: Option<super::asking::Asking>,
@@ -450,6 +452,7 @@ impl Talk {
             seen: Instant::now(),
             wants: vec![],
             held_by: None,
+            saying: false,
             keys: 0,
             opened_at: Instant::now(),
             ready: None,

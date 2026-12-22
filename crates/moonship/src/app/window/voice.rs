@@ -670,6 +670,8 @@ impl Viewer {
         for words in self.voice.take_aloud() {
             self.toast(view, None, words, None);
         }
+        let into = self.voice.saying().and_then(|(target, again)| if let talking::Target::Chat(route, id) = target { Some((route, *id, again)) } else { None });
+        self.talks.saying(into);
         self.voice.schedule(&view.waker(), now);
         self.voice_sync(view);
     }
@@ -699,7 +701,7 @@ impl Viewer {
     /// The field words go in, if it is still there.
     fn voice_editor(&mut self, target: &talking::Target) -> Option<&mut Editor> {
         match target {
-            talking::Target::Chat(route, id) => self.talks.composer(route, *id).map(|c| &mut c.editor),
+            talking::Target::Chat(route, id) => self.talks.hears_in(route, *id),
             talking::Target::NewWork => self.starting.card_mut().map(|card| &mut card.composer.editor),
             talking::Target::Terminal(..) | talking::Target::Test => None,
         }
@@ -736,19 +738,10 @@ impl Viewer {
                     None => false,
                 }
             }
-            field => match self.voice_editor(field) {
-                Some(editor) => {
-                    editor.heard = None;
-                    let f = &editor.field;
-                    let (start, end) = f.selection().unwrap_or((f.cursor, f.cursor));
-                    let before = f.value.get(..start).unwrap_or_default();
-                    let after = f.value.get(end..).unwrap_or_default();
-                    let (lead, trail) = talking::words::spacing(before, &text, after);
-                    let spaced = format!("{lead}{text}{trail}");
-                    editor.insert(&spaced)
-                }
-                None => false,
-            },
+            // Where Return sends, and the field is still the one in front, it
+            // goes as if pressed there.
+            talking::Target::Chat(route, id) => self.talks.said(route, *id, &text, then_return && in_front),
+            field => self.voice_editor(field).is_some_and(|editor| talking::land(editor, &text)),
         };
         if !landed {
             if let Err(reason) = view.set_pasteboard_text(&text) {
@@ -757,27 +750,11 @@ impl Viewer {
             self.voice.lost(now);
             return;
         }
-        match &target {
-            talking::Target::Chat(route, id) => {
-                if let Some(composer) = self.talks.composer(route, *id) {
-                    composer.keep();
-                }
-            }
-            talking::Target::NewWork => self.starting.keep(),
-            talking::Target::Terminal(..) | talking::Target::Test => {}
-        }
-        // Where Return sends, and the field is still the one in front, it
-        // goes as if pressed.
-        if then_return && in_front {
-            let enter = native::Key { kind: Some(KeyKind::Down), code: 0x24, ..native::Key::default() };
-            match target {
-                talking::Target::NewWork => {
-                    self.starting_input(view, &Event::Key(enter));
-                }
-                talking::Target::Chat(..) => {
-                    self.chat_input(view, &Event::Key(enter));
-                }
-                talking::Target::Terminal(..) | talking::Target::Test => {}
+        if matches!(target, talking::Target::NewWork) {
+            self.starting.keep();
+            if then_return && in_front {
+                let enter = native::Key { kind: Some(KeyKind::Down), code: 0x24, ..native::Key::default() };
+                self.starting_input(view, &Event::Key(enter));
             }
         }
         view.request_frame();
@@ -792,11 +769,14 @@ impl Viewer {
         let now = Instant::now();
         self.voice.frame(now);
         let ghost = self.voice.ghost(now);
-        if let Some(was) = self.voice.shown.take()
-            && ghost.as_ref().is_none_or(|(target, _)| !target.same(&was))
-            && let Some(editor) = self.voice_editor(&was)
-        {
-            editor.heard = None;
+        match self.voice.shown.take() {
+            Some(talking::Target::Chat(route, id)) => self.talks.shows_nothing_said(&route, id),
+            Some(was) if ghost.as_ref().is_none_or(|(target, _)| !target.same(&was)) => {
+                if let Some(editor) = self.voice_editor(&was) {
+                    editor.heard = None;
+                }
+            }
+            _ => {}
         }
         if let Some((target, shown)) = ghost {
             if let Some(editor) = self.voice_editor(&target) {

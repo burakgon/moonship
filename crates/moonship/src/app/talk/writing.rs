@@ -679,7 +679,7 @@ impl Talk {
 
     /// With the field empty, what is written from now on is written with the
     /// card in front of the person, typed or pasted.
-    fn written_anew(&mut self) {
+    pub(super) fn written_anew(&mut self) {
         if self.composer.empty()
             && let Some(asking) = &mut self.asking
         {
@@ -1224,7 +1224,7 @@ impl Talk {
         });
     }
 
-    fn after_edit(&mut self) {
+    pub(super) fn after_edit(&mut self) {
         self.written_anew();
         super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {

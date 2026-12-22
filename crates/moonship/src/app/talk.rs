@@ -431,13 +431,48 @@ impl Talks {
         redraw
     }
 
-    /// Whether the chat in front has the keys for its text.
     /// The field of the chat of Terminal `terminal`, on a computer: talking
     /// writes in it (voice, 0.29).
     pub fn composer(&mut self, route: &Connection, terminal: u32) -> Option<&mut composer::Composer> {
         self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| &mut t.composer)
     }
 
+    /// The field of the chat in Terminal `terminal` that what is said goes in.
+    pub fn hears_in(&mut self, route: &Connection, terminal: u32) -> Option<&mut crate::app::multiline::Editor> {
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)).map(view::Talk::hears_in)
+    }
+
+    /// What was said into the chat in Terminal `terminal` goes in its field,
+    /// and with `sends` it goes to the agent, as by Return. Whether it went in.
+    pub fn said(&mut self, route: &Connection, terminal: u32, words: &str, sends: bool) -> bool {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) else { return false };
+        let taken = talk.takes_said(words);
+        if taken && sends {
+            talk.sends_what_was_said();
+        }
+        taken
+    }
+
+    /// The chat in Terminal `terminal` shows nothing of what was being said.
+    pub fn shows_nothing_said(&mut self, route: &Connection, terminal: u32) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.shows_nothing_said();
+        }
+    }
+
+    /// Which chat something is being said into now, and whether that is a
+    /// recording of before, heard again.
+    pub fn saying(&mut self, into: Option<(&Connection, u32, bool)>) {
+        for talk in self.talks.get_mut() {
+            match into.filter(|(route, terminal, _)| talk.terminal == *terminal && talk.route.same(route)) {
+                Some((.., again)) if !talk.saying => talk.begins_saying(again),
+                None if talk.saying => talk.ends_saying(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether the chat in front has the keys for its text.
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
     }

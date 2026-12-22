@@ -482,6 +482,17 @@ const HEARING_MOST: Duration = Duration::from_secs(180);
 /// A recording shorter than this is no talking.
 const SHORTEST: usize = crate::hearing::RATE as usize * 3 / 10;
 
+/// Puts what was said in a field at its cursor, as a step of its own to undo,
+/// apart from the words it would touch there. Whether there was room for it.
+pub(in crate::app) fn land(editor: &mut crate::app::multiline::Editor, said: &str) -> bool {
+    editor.heard = None;
+    let f = &editor.field;
+    let (start, end) = f.selection().unwrap_or((f.cursor, f.cursor));
+    let (before, after) = (f.value.get(..start).unwrap_or_default(), f.value.get(end..).unwrap_or_default());
+    let (lead, trail) = words::spacing(before, said, after);
+    editor.insert(&format!("{lead}{said}{trail}"))
+}
+
 /// Listening, into one place.
 struct Session {
     target: Target,
@@ -498,6 +509,8 @@ struct Session {
     held: Option<Instant>,
     /// Return is pressed once the words land.
     then_return: bool,
+    /// A recording of before, heard again.
+    again: bool,
     /// When words last came or changed.
     changed: Option<Instant>,
     /// When the microphone's level last changed, and the time of the
@@ -1091,6 +1104,15 @@ impl Voice {
         }
     }
 
+    /// Where what is being said now goes, until it has landed; and whether
+    /// it is a recording of before, heard again.
+    pub fn saying(&self) -> Option<(&Target, bool)> {
+        match &self.phase {
+            Phase::Listening(s) | Phase::Finishing(s, _) => Some((&s.target, s.again)),
+            Phase::Idle | Phase::Asking(_) => None,
+        }
+    }
+
     /// The language the keyboard has now, by its name, as the settings
     /// say what following it means.
     pub fn keyboard_language(&self) -> Option<String> {
@@ -1251,6 +1273,7 @@ impl Voice {
                     moments: 0,
                     held: held.then_some(now),
                     then_return: false,
+                    again: false,
                     changed: None,
                     leveled: now,
                     bar_at: now,
@@ -1421,6 +1444,7 @@ impl Voice {
             moments: 0,
             held: None,
             then_return: kept.then_return,
+            again: true,
             changed: None,
             leveled: now,
             bar_at: now,

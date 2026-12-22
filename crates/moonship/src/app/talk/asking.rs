@@ -79,9 +79,13 @@ pub struct Asking {
     pub guarded: bool,
     /// Whether it follows one answered here.
     pub next: bool,
-    /// Words stood in the field when it came: written before it, they are
-    /// a message that waits its turn, and never its answer.
+    /// Words stood in the field when it came, or were being said into it:
+    /// begun before it, they are a message that waits its turn, and never its
+    /// answer.
     pub before: bool,
+    /// The question whose answer in one's own words is being said: it stood
+    /// there as that began.
+    pub hears: Option<usize>,
     /// Why the answer given was not taken.
     pub said: Option<String>,
     /// An approval's command: the first of its rows in sight, how many
@@ -284,7 +288,7 @@ impl Talk {
             return;
         }
         let (now, guarded, next) = self.coming();
-        let before = !self.composer.empty();
+        let before = !self.composer.empty() || self.saying;
         self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
     }
 

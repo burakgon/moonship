@@ -150,7 +150,7 @@ impl Talk {
             if self.left.len() >= LEFT_MOST {
                 self.left.remove(0);
             }
-            self.left.push(Left { print: over.print.clone(), asking: over, moved, kept: false });
+            self.left.push(Left { print: over.print.clone(), asking: Asking { hears: None, ..over }, moved, kept: false });
         }
         None
     }
