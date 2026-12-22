@@ -373,8 +373,17 @@ impl Talk {
         self.open_ask().map_or(0., |ask| card_height(ask, self.asking.as_ref(), width, scale, self.code_room.get()) + 8.)
     }
 
-    /// Answers an approval with one of its choices. With a no goes what is
-    /// written, as what to do instead; a yes leaves it there.
+    /// Whether what stands in the field is a message of its own and no answer
+    /// to an approval, as on the phones: written before that came, one that
+    /// waits, being changed, or with a quote or a file beside it, which no
+    /// answer takes along.
+    pub(super) fn a_message(&self) -> bool {
+        let of = &self.composer;
+        of.editing.is_some() || !of.quotes.is_empty() || !of.files.is_empty() || self.asking.as_ref().is_some_and(|a| a.before)
+    }
+
+    /// Answers an approval with one of its choices. With a no go the words
+    /// begun under it, as what to do instead; a yes leaves them there.
     pub fn allow(&mut self, choice: &str) {
         let Some((ask, trust)) = self.open_ask().map(|a| (a.id.clone(), of_trust(a))) else { return };
         if choice == TERMINAL {
@@ -384,9 +393,7 @@ impl Talk {
             return;
         }
         // What is written for the agent itself is no part of such an answer.
-        // Nor is what was written before the card came.
-        let before = self.asking.as_ref().is_some_and(|a| a.before);
-        let no = !trust && !before && self.choices().iter().any(|c| c.0 == choice && c.3);
+        let no = !trust && !self.a_message() && self.choices().iter().any(|c| c.0 == choice && c.3);
         let words = if no { self.composer.text().trim().to_owned() } else { String::new() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !words.is_empty() {
@@ -410,10 +417,10 @@ impl Talk {
     }
 
     /// Words instead of an answer: the approval's "no", with them. Not
-    /// about trust, which takes none, and not those written before the card
-    /// came: a no without them would answer it in their place.
+    /// about trust, which takes none, and not those that are a message of
+    /// their own: a no without them would answer it in their place.
     pub fn instead(&mut self) -> bool {
-        if self.open_ask().is_some_and(of_trust) || self.asking.as_ref().is_some_and(|a| a.before) {
+        if self.open_ask().is_some_and(of_trust) || self.a_message() {
             return false;
         }
         let Some(no) = self.choices().into_iter().find(|c| c.3).map(|c| c.0) else { return false };
@@ -424,12 +431,12 @@ impl Talk {
         true
     }
 
-    /// Words written before an approval came are a message of their own:
-    /// they go to wait their turn, by Return and by the button. Whether the
-    /// field holds such words.
+    /// A message of its own goes to wait its turn while an approval asks, by
+    /// Return and by the button; words for a card that has no "no" here, too.
+    /// Whether the field holds one.
     pub fn behind_the_card(&mut self) -> bool {
-        let before = self.asking.as_ref().is_some_and(|a| a.before) && self.open_ask().is_some_and(|a| a.str("of") == "allow");
-        if !before || self.composer.empty() {
+        let waits = self.open_ask().is_some_and(|a| a.str("of") == "allow" && (self.a_message() || !of_trust(a) && !self.refusable()));
+        if !waits || self.composer.empty() {
             return false;
         }
         self.send(true);
@@ -516,7 +523,12 @@ impl Talk {
                 }
                 return true;
             }
-            if enter && held & modifiers::SHIFT == 0 && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
+            // The menu of files or of commands has Return first, as without
+            // a card: what is written is not whole yet.
+            if enter && held & modifiers::SHIFT == 0 && self.composer.menu.as_ref().is_some_and(|menu| !menu.items.is_empty()) {
+                return false;
+            }
+            if enter && held & modifiers::SHIFT == 0 && self.a_message() && !self.composer.empty() {
                 if !key.repeat {
                     self.behind_the_card();
                 }
@@ -524,7 +536,7 @@ impl Talk {
             }
             if enter && held & modifiers::SHIFT == 0 && !of_trust(&ask) {
                 if !self.held_back() && !key.repeat {
-                    self.instead();
+                    self.send_or_answer();
                 }
                 return true;
             }

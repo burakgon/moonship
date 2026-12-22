@@ -242,7 +242,7 @@ impl Talk {
         let asks = if self.can("shell") { "Ask anything · @ files · / commands · ! run a line" } else { "Ask anything · @ files · / commands" };
         let placeholder = if own {
             "Or answer in your own words"
-        } else if approval && self.refusable() {
+        } else if approval && self.refusable() && !self.a_message() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
             "Change what waits"
@@ -664,6 +664,16 @@ impl Talk {
             .iter()
             .filter_map(|f| if f.there { Some(J::obj().with("path", f.path.display().to_string()).with("name", f.name.as_str()).with("type", f.kind.as_str()).with("bytes", f.bytes)) } else { f.id.clone().map(J::from) })
             .collect()
+    }
+
+    /// Return in the field, and the button at its end: over an approval a
+    /// message of its own waits its turn, and words begun under it are its
+    /// no.
+    pub(super) fn send_or_answer(&mut self) {
+        if !self.behind_the_card() && !self.instead() {
+            let adds = self.return_adds() || !self.working();
+            self.send(!adds);
+        }
     }
 
     /// Sends what is written: now, read at the agent's next step while it
@@ -1662,14 +1672,7 @@ impl Talk {
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.
             Press::Send if self.question_shown() => self.send_over_question(),
-            // Over an approval, as Return does: words begun under it are its
-            // no, those from before it wait their turn.
-            Press::Send => {
-                if !self.behind_the_card() && !self.instead() {
-                    let adds = self.return_adds() || !self.working();
-                    self.send(!adds);
-                }
-            }
+            Press::Send => self.send_or_answer(),
             // As ⌘Return does: the other way.
             Press::Other => {
                 let adds = self.return_adds() || !self.working();

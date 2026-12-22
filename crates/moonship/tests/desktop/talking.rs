@@ -3834,6 +3834,126 @@ fn the_send_button_over_an_approval_does_as_return_does() {
     }
 }
 
+/// Under an approval too Return chooses in the menu of files or of commands
+/// while it is open: what was written so far was sent as the no, cut in the
+/// middle of a file's name.
+#[test]
+fn return_under_an_approval_chooses_in_the_menu_that_is_open_before_it_says_no() {
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    std::fs::write(host.0.join("Orbit/README.md"), "Orbit\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.ask("commit No, do as @READ");
+    see(&mut app, "\ntalk-dock menu-0 ");
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-dock menu-0 ") && l.contains("README.md")));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| composer(&mut app).contains("README.md"));
+    assert_eq!(answer_of(&host, &id, "i3"), None, "half of it went as the no");
+    app.ask("commit says");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""choice":"deny""#) && answer.contains(r#""words":"No, do as @README.md says""#), "{answer}");
+}
+
+/// Words with a quote or a file beside them are a message of their own, which
+/// waits its turn: as the approval's no they went without the picture they
+/// were about, and that was gone. Don't Allow goes without them, and they stay.
+#[test]
+fn words_with_a_quote_or_a_file_beside_them_are_no_answer_to_an_approval() {
+    let asks = r#"{"after":0,"hold":true,"set":[{"id":"i7","kind":"user","text":"And now?","files":[],"state":"sent"},{"id":"i8","kind":"turn","began":0},{"id":"i9","kind":"ask","turn":"i8","of":"allow","title":"Run this command?","code":"cargo bench","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}"#;
+    for (quote, how) in [(true, "Return"), (false, "the button"), (false, "Don’t Allow")] {
+        let host = Client::new();
+        let id = play(&host, &format!("{DONE}{asks}\n"));
+        let picture = host.0.join("window.png");
+        std::fs::write(&picture, vec![7u8; 3_000]).unwrap();
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask i9 0 0 0 0 allow");
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        if quote {
+            app.click("talk-under i5/reply");
+            see(&mut app, "\nwrite-quote ");
+        } else {
+            let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+            app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+            see(&mut app, "| files window.png");
+            until(|| !app.scene().contains("(on its way)"));
+        }
+        app.ask("commit Do it like this");
+        match how {
+            "Return" => press(&mut app, 0x24, 0, ["\r"; 3]),
+            "the button" => app.click("talk-dock send"),
+            _ => app.click("talk-card choice-deny"),
+        }
+        let message = |host: &Client| host.ok(&["chat", "read", &id, "--json"]).lines().find(|l| l.contains("Do it like this")).map(str::to_owned);
+        if how == "Don’t Allow" {
+            until(|| answer_of(&host, &id, "i9").is_some());
+            let (answer, scene) = (answer_of(&host, &id, "i9").unwrap(), app.scene());
+            assert!(answer.contains(r#""choice":"deny""#) && !answer.contains("words"), "{answer}");
+            assert!(message(&host).is_none() && written(&scene).is_some_and(|w| w.starts_with("Do it like this")) && scene.contains("| files window.png"), "{scene}");
+            continue;
+        }
+        see(&mut app, "It waits its turn: it goes once the question above is answered.");
+        until(|| message(&host).is_some());
+        let sent = message(&host).unwrap();
+        assert!(sent.contains(r#""state":"waiting""#) && sent.contains(if quote { "> Idle frames cost" } else { r#""name":"window.png""# }), "{how}: {sent}");
+        assert_eq!(answer_of(&host, &id, "i9"), None, "{how}: it was the no");
+        assert_eq!(composer(&mut app), "", "{how}");
+        // What is written from then on is written under the card.
+        app.ask("commit No");
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        until(|| answer_of(&host, &id, "i9").is_some_and(|a| a.contains(r#""choice":"deny""#) && a.contains(r#""words":"No""#)));
+    }
+}
+
+/// A message that waits, changed while an approval asks, goes back to its
+/// place by Return: its words were given as the approval's no, and those that
+/// had stood in the field were gone.
+#[test]
+fn a_waiting_message_changed_under_an_approval_is_no_answer_to_it() {
+    let host = Client::new();
+    let id = play(&host, &approval(0).replace(r#"["stop","queue","steer"]"#, r#"["stop","queue","steer","move"]"#));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    host.ok(&["chat", "give", &id, "Then the changelog"]);
+    until(|| waiting(&mut app).len() == 1);
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.ask("commit No, only");
+    let first = waiting(&mut app)[0].0.clone();
+    app.click(&format!("talk-dock edit-{first}"));
+    until(|| composer(&mut app).starts_with("Then the changelog"));
+    app.ask("commit , in short");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| composer(&mut app) == "No, only");
+    assert_eq!(answer_of(&host, &id, "i3"), None, "the message went as the no");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""text":"Then the changelog, in short""#) && l.contains(r#""state":"waiting""#)));
+    app.ask("commit  the bench");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""words":"No, only the bench""#)));
+}
+
+/// Words for an approval that only its Terminal can refuse wait their turn by
+/// Return, which did nothing with them.
+#[test]
+fn words_under_an_approval_without_a_no_wait_their_turn() {
+    let host = Client::new();
+    let id = play(&host, &approval(0).replace(r#",{"id":"deny","name":"Don’t Allow","no":true}"#, ""));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.ask("commit Only the idle bench");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "It waits its turn: it goes once the question above is answered.");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains("Only the idle bench") && l.contains(r#""state":"waiting""#)));
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+}
+
 /// The words from before an approval sent to wait their turn, by Return or by
 /// the button, what is pasted then is written under it: it is its no.
 #[test]
