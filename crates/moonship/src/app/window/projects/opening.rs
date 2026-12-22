@@ -80,6 +80,12 @@ pub(in super::super) struct Opening {
     /// The workspace it opens in, where the window names it, and what keeps
     /// a new Terminal in front taken for it there until its number comes.
     into: Option<(String, Arc<()>)>,
+    /// The ended run of an action that this one takes the place of: its tab
+    /// goes once this one is there.
+    instead_of: Option<u32>,
+    /// A run was closed for it: where the focus went with that is nobody's
+    /// choice.
+    closed: bool,
 }
 
 impl Opening {
@@ -158,7 +164,8 @@ impl Opening {
     }
 
     fn expected(&self, focus: Option<u32>) -> bool {
-        focus == self.from
+        self.closed
+            || focus == self.from
             || self
                 .earlier
                 .iter()
@@ -234,6 +241,8 @@ impl Viewer {
             update: None,
             chat: false,
             into: None,
+            instead_of: None,
+            closed: false,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -329,6 +338,15 @@ impl Viewer {
     pub(in super::super) fn opening_for_running_agent(&mut self) {
         if let Some(job) = &mut self.project_actions.opening {
             job.running = true;
+        }
+    }
+
+    /// The launch on its way takes the place of an action's earlier run:
+    /// one that ended gives its tab up once this one is there, one that ran
+    /// was `closed` for it.
+    pub(in super::super) fn opening_instead_of(&mut self, run: u32, closed: bool) {
+        if let Some(job) = &mut self.project_actions.opening {
+            (job.instead_of, job.closed) = ((!closed).then_some(run), closed);
         }
     }
 
@@ -671,6 +689,9 @@ impl Viewer {
                     {
                         self.opening_failed(view, "Could not select new terminal.");
                         return;
+                    }
+                    if let Some(run) = job.instead_of.take() {
+                        let _ = self.requests.send((Request::Close { id: run, helpers: false }, None));
                     }
                     id
                 }

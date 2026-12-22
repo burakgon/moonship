@@ -235,7 +235,8 @@ impl Viewer {
     }
 
     /// Runs an action in a workspace's folder, in a tab named after it: a
-    /// run of it that ended gives its tab up. One running comes in front.
+    /// run of it that ended gives its tab up once the new one is there. One
+    /// running comes in front.
     pub(super) fn run_action(&mut self, view: View, ws: Workspace, action: Action) {
         let Some(bar) = &self.bar else { return };
         let state = bar.action_state(&ws, &action.id);
@@ -245,11 +246,11 @@ impl Viewer {
             self.running_menu(view, &ws, &action, terminal);
             return;
         }
-        if let Some(old) = state.terminal() {
-            let _ = self.requests.send((Request::Close { id: old, helpers: false }, None));
-            self.desk.addresses.remove(&self.numbered(old));
-        }
         self.start_action(view, &ws, &action);
+        if let Some(old) = state.terminal() {
+            self.desk.addresses.remove(&self.numbered(old));
+            self.opening_instead_of(old, false);
+        }
     }
 
     fn start_action(&mut self, view: View, ws: &Workspace, action: &Action) {
@@ -276,14 +277,19 @@ impl Viewer {
         }
     }
 
-    /// Ends a run and starts it again, in the same place.
+    /// Ends a run and starts it again, in the same place. It is ended
+    /// first: a server gives up its port only then.
     fn restart_action(&mut self, view: View, workspace: &str, id: &str) {
         let Some((ws, action)) = self.found_action(workspace, id) else { return };
-        if let Some(terminal) = self.bar.as_ref().and_then(|bar| bar.action_state(&ws, id).terminal()) {
+        let run = self.bar.as_ref().and_then(|bar| bar.action_state(&ws, id).terminal());
+        if let Some(terminal) = run {
             let _ = self.requests.send((Request::Close { id: terminal, helpers: false }, None));
             self.desk.addresses.remove(&self.numbered(terminal));
         }
         self.start_action(view, &ws, &action);
+        if let Some(terminal) = run {
+            self.opening_instead_of(terminal, true);
+        }
     }
 
     /// A Terminal of the computer in front, among those of every computer.

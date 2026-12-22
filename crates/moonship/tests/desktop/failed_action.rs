@@ -81,3 +81,29 @@ fn an_action_that_fails_at_once_is_not_still_being_opened() {
     let mut app = failed(&host);
     until(|| !app.scene().contains("\nopening "));
 }
+
+/// A new run of an action comes in front in place of the one before it:
+/// after Run Again, whose tab goes only then, and after Restart, which ends
+/// the run first. The tab beside it was in front, the new run behind it.
+#[test]
+fn a_new_run_of_an_action_comes_in_front_in_place_of_the_one_before_it() {
+    let host = Client::new();
+    let mut app = failed(&host);
+    let ran = |app: &mut App, times: usize| {
+        until(|| runs(&host) == times);
+        until(|| {
+            let scene = app.scene();
+            let tabs: Vec<&str> = scene.lines().filter(|line| line.starts_with("tab ") && line.ends_with(" Test")).collect();
+            matches!(tabs[..], [tab] if tab.contains(" front ")) && !scene.contains("\nopening ")
+        });
+    };
+    app.click("failure-button again");
+    ran(&mut app, 2);
+    std::fs::write(host.0.join("Orbit/fail.sh"), "echo run >> runs.txt\nexec cat\n").unwrap();
+    app.click("failure-button again");
+    ran(&mut app, 3);
+    app.ask("command 210");
+    until(|| app.menu().iter().any(|item| item.contains("Restart Test")));
+    app.choose("Restart Test");
+    ran(&mut app, 4);
+}
