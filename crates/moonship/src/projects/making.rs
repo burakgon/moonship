@@ -22,7 +22,7 @@ pub const IGNORES: [(&str, &str); 7] = [
 ];
 
 /// A folder's name of `name` as typed: itself where it is a fine one.
-fn folder_name(name: &str) -> Option<String> {
+pub(crate) fn folder_name(name: &str) -> Option<String> {
     let name = name.trim();
     let fine = !name.is_empty() && name.len() <= 100 && !name.starts_with(['.', '-']) && !name.chars().any(|c| c.is_control() || "/\\:".contains(c));
     if fine {

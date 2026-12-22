@@ -1626,7 +1626,7 @@ impl ProjectsPage {
         let name = self.fields.get(&Control::NewName).map(|field| field.value.trim().to_owned()).filter(|name| !name.is_empty())?;
         let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
         let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        Some(format!("{}/{}", parent.trim_end_matches('/'), crate::review::workspaces::slug(&name)))
+        Some(format!("{}/{}", parent.trim_end_matches('/'), crate::projects::folder_name(&name)?))
     }
 
     /// What was sent of a field was done, and goes from it: what was typed

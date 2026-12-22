@@ -36,6 +36,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
 pub(crate) use deletion::Facts;
+pub(crate) use making::folder_name;
 pub(crate) use shipping::{CHANGED, TEXT, UNPUSHED, UNSURE};
 pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;

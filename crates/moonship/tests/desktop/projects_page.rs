@@ -497,3 +497,17 @@ fn what_stays_of_a_long_list_of_workspaces_is_in_sight_as_the_others_are_deleted
     until(|| ticks(&mut app).len() == 1);
     until(|| ticks(&mut app)[0].starts_with("projects-tick Task-12 ") && !ticks(&mut app)[0].contains(" hidden"));
 }
+
+#[test]
+fn add_project_names_the_folder_a_new_project_gets() {
+    let host = Client::new();
+    project(&host, "Orbit");
+    let mut app = page(&host, &["local.Orbit"]);
+    app.click("button projects-add");
+    app.click("projects-choice mode-new");
+    app.click("projects-field new-name");
+    type_keys(&mut app, "My Lantern");
+    until(|| app.scene().lines().any(|line| line.contains(" | It is made at ~/") && line.contains("/My Lantern, with a README")));
+    app.click("button projects-make");
+    until(|| app.scene().lines().any(|line| line.contains(" done | Made ~/") && line.contains("/My Lantern.")));
+}
