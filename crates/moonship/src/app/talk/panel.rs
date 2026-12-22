@@ -67,6 +67,9 @@ pub trait Panel {
     fn field(&mut self) -> Option<&mut TextField> {
         None
     }
+    /// The message's field was pressed: the keys go there again, and what is
+    /// written in the panel's own stays.
+    fn leave(&mut self) {}
     /// The wheel over it, `dy` points down; whether it moved.
     fn scroll(&mut self, _dy: f64) -> bool {
         false

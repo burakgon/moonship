@@ -1642,6 +1642,10 @@ impl Talk {
         match m.kind {
             MouseKind::Down if m.button == 0 => {
                 if at == Some(Press::Field) {
+                    // The line of a panel over it gives the keys back.
+                    if let Some(open) = &mut self.panel {
+                        open.panel.leave();
+                    }
                     // One's own answer the field shows is written in once
                     // it is pressed.
                     if self.own_field().is_some() && !self.writing_own() {

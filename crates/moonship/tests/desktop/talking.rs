@@ -4392,6 +4392,32 @@ fn a_press_meant_for_what_was_there_before_answers_nothing() {
     until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains(r#""choice":"allow""#)));
 }
 
+/// A press in the message's field takes the keys from the line of a panel
+/// open over it: what was typed then went on in the panel's line, which
+/// Return adds to what the agent remembers.
+#[test]
+fn a_press_in_the_field_takes_the_keys_from_an_open_panels_line() {
+    let host = Client::new();
+    let id = play(&host, &DONE.replacen(r#""steer""#, r#""steer","memory""#, 1));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("command 263");
+    see(&mut app, "\nparity-panel-memory ready");
+    app.click("parity-field");
+    until(|| app.scene().contains(" writing true"));
+    type_keys(&mut app, "Run", std::time::Duration::from_millis(10));
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-composer ");
+    app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+    type_keys(&mut app, "Go on", std::time::Duration::from_millis(10));
+    until(|| composer(&mut app) == "Go on");
+    let scene = app.scene();
+    assert!(scene.contains(" writing false") && scene.lines().any(|l| l.starts_with("parity-field ") && l.ends_with("text Run")), "{scene}");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"Go on""#));
+    assert!(!host.0.join("Orbit/CLAUDE.md").exists());
+}
+
 /// What was written after a command that could not be done is in the field
 /// again, as it was written, with why over it: the question of a side
 /// question asked before the first answer, or that the agent has no record

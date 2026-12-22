@@ -703,6 +703,10 @@ impl Panel for Sheet {
         self.writing.then_some(&mut self.field)
     }
 
+    fn leave(&mut self) {
+        self.writing = false;
+    }
+
     fn scroll(&mut self, dy: f64) -> bool {
         let before = self.top;
         self.top = (self.top + dy).clamp(0., (self.tall - self.room).max(0.));
