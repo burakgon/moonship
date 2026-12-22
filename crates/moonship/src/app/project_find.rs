@@ -17,6 +17,7 @@ use super::{
     glyphs::Style,
     icons::Icon,
     look::{self as the, Kind, State},
+    pane::thousands,
     place_keys,
     projects::Projects,
     renderer::{Align, Mark},
@@ -1541,19 +1542,6 @@ pub fn said(answer: &Answer, pattern: bool) -> String {
         false if answer.why == "more than 2,000 lines" => "Stopped after 2,000 results. Narrow the words or the files.".into(),
         false => format!("{found}. Stopped: {}. Narrow the words or the files.", answer.why),
     }
-}
-
-/// A count with its thousands apart: "2,403".
-pub(super) fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// What is said where the project's computer has a Moonship from before

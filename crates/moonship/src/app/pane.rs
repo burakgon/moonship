@@ -14,7 +14,6 @@ mod copy_mode;
 
 use super::find_bar::{FindBar, Says};
 use super::keys;
-use super::project_find::thousands;
 use super::renderer;
 use super::sidebar::Rect;
 use super::text_field::TextField;
@@ -181,6 +180,19 @@ fn short(n: u32) -> String {
         many if many >= 1000.0 => format!("{}K", tenths(many / 1000.0)),
         _ => n.to_string(),
     }
+}
+
+/// A count with its thousands apart: "2,403".
+pub(super) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// The text the find bar looks for in a Pane's Terminal, and what it found.

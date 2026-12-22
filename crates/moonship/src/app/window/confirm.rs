@@ -310,7 +310,7 @@ impl Viewer {
 fn paste_asked(lines: usize) -> (String, &'static str) {
     match lines {
         1 => ("Paste this line?".into(), "It ends with a Return, so it may run as a command at once"),
-        _ => (format!("Paste {} lines?", crate::app::project_find::thousands(lines)), "Each line may run as a command"),
+        _ => (format!("Paste {} lines?", crate::app::pane::thousands(lines)), "Each line may run as a command"),
     }
 }
 
