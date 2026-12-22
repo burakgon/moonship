@@ -710,7 +710,7 @@ struct InboxPage: View {
         .animation(.snappy, value: waiting.map(\.id) + happened.map(\.id))
         .overlay { if waiting.isEmpty && happened.isEmpty { emptiness } }
         .accessibilityIdentifier("inbox-page")
-        .pageFoot { PlaceFoot(lone: lone, said: $said) }
+        .pageFoot { PlaceFoot(lone: fleet.workConnects(lone) ? nil : lone, said: $said) }
         .navigationTitle("Inbox").navigationBarTitleDisplayMode(.inline)
         .barSubtitle(PlaceFoot.subtitle(lone) ?? chosen.map { fleet.computerName($0) })
         .toolbar {

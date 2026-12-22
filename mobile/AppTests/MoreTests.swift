@@ -152,6 +152,27 @@ import UIKit
         #expect(fleet.homeTab == .inbox && fleet.showsDetail)
     }
 
+    /// Of a computer that is not reached one Connect is in sight: the page
+    /// beside the list has it, and the list where that page is of another
+    /// computer, of another place, or not beside it.
+    @Test func aListLeavesConnectToTheWorkBesideIt() {
+        let (fleet, hosts) = window("Studio", "Atlas")
+        defer { fleet.shutdown() }
+        fleet.show(hosts[0])
+        #expect(!fleet.workConnects(hosts[0]), "The list stands alone, or the work does")
+        fleet.resize(true)
+        #expect(fleet.workConnects(hosts[0]) && !fleet.workConnects(hosts[1]) && !fleet.workConnects(nil))
+        fleet.go(to: .inbox)
+        #expect(fleet.workConnects(hosts[0]))
+        fleet.go(to: .tasks)
+        #expect(!fleet.workConnects(hosts[0]))
+        // New work is about the computer it starts on.
+        fleet.go(to: .agents)
+        fleet.startDraft.computer = hosts[1].id
+        fleet.newWork = true
+        #expect(fleet.workConnects(hosts[1]) && !fleet.workConnects(hosts[0]))
+    }
+
     @Test func aPageOfMoreOpensFromAnywhereWithTheOnesUnderIt() throws {
         let (fleet, hosts) = window("Studio")
         defer { fleet.shutdown() }

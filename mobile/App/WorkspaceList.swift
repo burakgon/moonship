@@ -586,12 +586,12 @@ struct WorkspaceList: View {
 
     /// The list's foot: a computer that was sent to this phone; what was done
     /// last, with Undo; where the one computer is not reached, the way to
-    /// reach it.
+    /// reach it, but where its work beside the list has that already.
     private var foot: some View {
         VStack(spacing: 0) {
             DeliveredLine().padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
             ListSaid(marking: marking).padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
-            if let host = lone, !host.online {
+            if let host = lone, !host.online, !fleet.workConnects(host) {
                 MainAction("Connect", busy: host.state == .dialing) { fleet.connect(host) }
                     .accessibilityIdentifier("list-connect")
             }

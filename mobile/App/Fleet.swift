@@ -201,6 +201,12 @@ final class Fleet {
     /// Whether the session is in sight: in a place that holds it, beside the
     /// list or over it, and not under the page of new work.
     var showsDetail: Bool { homeTab.holdsWork && (expanded || compactColumn == .detail) && !newWork }
+    /// The work beside the list is this computer's, and has the way to it
+    /// where it is not reached: a list of that one computer needs none.
+    func workConnects(_ host: Computer?) -> Bool {
+        guard expanded, homeTab.holdsWork, let host else { return false }
+        return (newWork ? StartNow(self).computer : current) === host
+    }
 
     /// What a compact window shows of a place that holds the work. Out of
     /// sight it stays as it was left: the system tells of a change made there
