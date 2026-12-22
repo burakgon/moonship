@@ -465,7 +465,8 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(book.tasks[1].waits && book.tasks[1].place == .conversation(agent: "codex", id: "s-1", title: "Review"))
         // An unreadable file comes first; a clock that runs says nothing.
         let unreadable = try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":false,"clockWhy":"off","unreadable":"The tasks file could not be read."}"#))))
-        #expect(unreadable.warning == "The tasks file could not be read.")
+        #expect(unreadable.unreadable && unreadable.warning == "The tasks file could not be read.")
+        #expect(!book.unreadable)
         #expect(try #require(ScheduledTasks(.object(line(#"{"version":1,"tasks":[],"clock":true,"clockWhy":"x"}"#)))).warning == "")
         #expect(ScheduledTasks(.object(line(#"{"version":2,"tasks":[]}"#))) == nil)
 

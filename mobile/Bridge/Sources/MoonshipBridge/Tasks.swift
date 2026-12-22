@@ -12,12 +12,17 @@ public struct ScheduledTasks: Equatable, Sendable {
     /// Why the computer runs none now, or why its tasks file is not read:
     /// said before anything else, in its words.
     public let warning: String
+    /// Its tasks file is not read: which tasks it has is not known, and the
+    /// list is empty for that.
+    public let unreadable: Bool
 
     public init?(_ value: ChatValue) {
         guard value["version"]?.int == 1, let list = value["tasks"]?.array else { return nil }
         tasks = Array(list.prefix(ScheduledTask.most).compactMap(ScheduledTask.init))
         let said = { (key: String) in (value[key]?.string).map { String($0.prefix(600)) }.flatMap { $0.isEmpty ? nil : $0 } }
-        warning = said("unreadable") ?? (value["clock"]?.bool == false ? said("clockWhy") : nil) ?? ""
+        let unread = said("unreadable")
+        unreadable = unread != nil
+        warning = unread ?? (value["clock"]?.bool == false ? said("clockWhy") : nil) ?? ""
     }
 }
 

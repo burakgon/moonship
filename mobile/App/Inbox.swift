@@ -846,13 +846,20 @@ struct InboxPage: View {
         case .task(let known, let name):
             Task {
                 let book = fleet.taskBook(host)
-                if known == nil { await book.read(host) }
+                var told = true
+                if known == nil { told = await book.read(host) }
                 // Left meanwhile: nothing is taken from under the person.
                 guard fleet.homeTab == .inbox else { return }
                 if let id = known ?? book.tasks.first(where: { $0.name == name })?.id {
                     fleet.openTask(id, on: host)
+                } else if book.unreadable {
+                    say(ChatWords.sentences(book.warning))
                 } else {
-                    say(String(localized: "This task is no longer there."))
+                    // Only a list that came tells that it is gone.
+                    say(
+                        told
+                            ? String(localized: "This task is no longer there.")
+                            : String(localized: "\(fleet.computerName(host)) did not answer."))
                 }
             }
         case .usage: usage = host

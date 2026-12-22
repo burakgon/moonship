@@ -40,6 +40,8 @@ final class TaskBook {
 
     var tasks: [ScheduledTask] { if case .ready(let book) = state { book.tasks } else { [] } }
     var warning: String { if case .ready(let book) = state { book.warning } else { "" } }
+    /// That there are none is not known: its computer could not read them.
+    var unreadable: Bool { if case .ready(let book) = state { book.unreadable } else { false } }
     func task(_ id: String) -> ScheduledTask? { tasks.first { $0.id == id } }
 
     /// How its switch stands: as the person set it, before the computer

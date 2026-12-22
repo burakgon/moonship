@@ -123,6 +123,8 @@ private struct TasksList: View {
     /// What a computer has to show here.
     private enum Stand: Equatable {
         case tasks, empty, asking, away, older
+        /// Which it has is not known: its file of them could not be read.
+        case unread
         case failed(Refusal)
     }
 
@@ -131,7 +133,10 @@ private struct TasksList: View {
     /// Where New Task begins: a computer that takes tasks, the one on screen
     /// first. Its form offers the others.
     private var maker: Computer? {
-        let able = hosts.filter { $0.canInteract && fleet.taskBooks[$0.id]?.older != true }
+        let able = hosts.filter { host in
+            let book = fleet.taskBooks[host.id]
+            return host.canInteract && book?.older != true && book?.unreadable != true
+        }
         return able.first { $0 === fleet.current } ?? able.first
     }
 
@@ -142,7 +147,7 @@ private struct TasksList: View {
         switch book?.state {
         case nil, .asking?: return .asking
         case .failed(let why)?: return book?.older == true ? .older : .failed(why)
-        case .ready?: return .empty
+        case .ready(let book)?: return book.unreadable ? .unread : .empty
         }
     }
 
@@ -153,7 +158,7 @@ private struct TasksList: View {
         List {
             ForEach(stands, id: \.0.id) { host, stand in
                 Section {
-                    if lone == nil, stand != .away, !(bare && stand == .empty) {
+                    if lone == nil, stand != .away, !(bare && stand == .empty && warning(of: host).isEmpty) {
                         TitleRow(Text(verbatim: fleet.computerName(host)), first: host === stands.first?.0)
                     }
                     section(host, stand, bare: bare)
@@ -162,8 +167,9 @@ private struct TasksList: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 30)
-        .overlay { if bare { emptiness(stands.map(\.1)) } }
         .accessibilityIdentifier("tasks-page")
+        // Over the list's name: under it, its button would go by that too.
+        .overlay { if bare { emptiness(stands.map(\.1)) } }
         .pageFoot { PlaceFoot(lone: lone, said: said) }
         .navigationTitle("Tasks").navigationBarTitleDisplayMode(.inline)
         .barSubtitle(PlaceFoot.subtitle(lone))
@@ -188,22 +194,25 @@ private struct TasksList: View {
                     if lone == nil { AwayLine(host: host).planeRow() }
                 } else if book.stale {
                     silent(host)
-                } else if !book.warning.isEmpty {
-                    sentence(Text(verbatim: ChatWords.sentences(book.warning)), Ink.waitingText)
+                } else {
+                    warned(host)
                 }
                 ForEach(book.tasks) { row($0, on: host, book) }
             }
         case .away: if lone == nil { AwayLine(host: host).planeRow() }
-        case .empty: if !bare { sentence(Text("No tasks"), Ink.secondary) }
+        case .empty:
+            if lone == nil { warned(host) }
+            if !bare { sentence(Text("No tasks"), Ink.secondary) }
+        case .unread:
+            if lone == nil {
+                failed(Text("The tasks could not be read"), host)
+                warned(host)
+            }
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:
             if lone == nil || !bare { sentence(Text("Update Moonship there to schedule tasks on it."), Ink.secondary) }
         case .failed(let why):
-            if why.unanswered {
-                silent(host)
-            } else {
-                sentence(Text(verbatim: TaskWords.refusal(why.words)), Ink.failedText)
-            }
+            if why.unanswered { silent(host) } else { failed(Text(verbatim: TaskWords.refusal(why.words)), host) }
         }
     }
 
@@ -211,11 +220,22 @@ private struct TasksList: View {
         words.font(.subheadline).foregroundStyle(ink).planeRow()
     }
 
+    /// Why it runs none of its tasks now, or why they could not be read.
+    private func warning(of host: Computer) -> String {
+        ChatWords.sentences(fleet.taskBooks[host.id]?.warning ?? "")
+    }
+
+    @ViewBuilder private func warned(_ host: Computer) -> some View {
+        let words = warning(of: host)
+        if !words.isEmpty { sentence(Text(verbatim: words), Ink.waitingText) }
+    }
+
     private func silent(_ host: Computer) -> some View {
-        NetLine(
-            .failed, text: Text("\(fleet.computerName(host)) did not answer"), actionTitle: Text("Try Again"),
-            actionID: "tasks-again"
-        ) {
+        failed(Text("\(fleet.computerName(host)) did not answer"), host)
+    }
+
+    private func failed(_ words: Text, _ host: Computer) -> some View {
+        NetLine(.failed, text: words, actionTitle: Text("Try Again"), actionID: "tasks-again") {
             Task { await fleet.taskBook(host).read(host) }
         }
         .planeRow()
@@ -243,10 +263,11 @@ private struct TasksList: View {
                 "No tasks", systemImage: HomeTab.tasks.symbol,
                 description: Text("These come from computers that run Moonship.").foregroundStyle(Ink.secondary))
         } else if stands.contains(.empty) {
+            let why = lone.map(warning(of:)) ?? ""
             ContentUnavailableView {
                 Label("No tasks", systemImage: HomeTab.tasks.symbol)
             } description: {
-                Text("Run an agent on a schedule.").foregroundStyle(Ink.secondary)
+                (why.isEmpty ? Text("Run an agent on a schedule.") : Text(verbatim: why)).foregroundStyle(Ink.secondary)
             } actions: {
                 Button("New Task", action: make).mainWay()
                     .disabled(maker == nil).accessibilityIdentifier("task-first")
@@ -254,7 +275,9 @@ private struct TasksList: View {
         } else if stands.contains(.asking) {
             ProgressView()
         } else if let lone {
-            if stands == [.older] {
+            if stands == [.unread] {
+                TasksUnread(host: lone, id: "tasks-again")
+            } else if stands == [.older] {
                 ContentUnavailableView(
                     "No tasks", systemImage: HomeTab.tasks.symbol,
                     description: Text("Update Moonship there to schedule tasks on it.").foregroundStyle(Ink.secondary))
@@ -262,6 +285,45 @@ private struct TasksList: View {
                 // The way to reach it is at the foot.
                 ContentUnavailableView("\(fleet.computerName(lone)) is offline", systemImage: "wifi.slash")
             }
+        }
+    }
+}
+
+/// In the place of a computer's tasks where its file of them could not be
+/// read: that, and why, in its words. It is no page without tasks.
+private struct TasksUnread: View {
+    let host: Computer
+    let id: String
+    @Environment(Fleet.self) private var fleet
+    @State private var asking = false
+
+    var body: some View {
+        // In the largest text it is taller than a cover, and scrolls.
+        ViewThatFits(in: .vertical) {
+            said
+            ScrollView { said }
+        }
+    }
+
+    private var said: some View {
+        ContentUnavailableView {
+            Label("The tasks could not be read", systemImage: HomeTab.tasks.symbol)
+        } description: {
+            Text(verbatim: ChatWords.sentences(fleet.taskBooks[host.id]?.warning ?? "")).foregroundStyle(Ink.secondary)
+        } actions: {
+            Button(action: again) {
+                Text("Try Again").opacity(asking ? 0 : 1)
+                    .overlay { if asking { ProgressView().controlSize(.small) } }
+            }
+            .quietWay().disabled(asking).accessibilityIdentifier(id)
+        }
+    }
+
+    private func again() {
+        Task {
+            asking = true
+            await fleet.taskBook(host).read(host)
+            asking = false
         }
     }
 }
@@ -414,11 +476,12 @@ struct TaskPage: View {
                     manners(task)
                 }
                 .labeledContentStyle(ValueRow())
+                .accessibilityIdentifier("task-page")
             } else {
+                // Named by itself: a name over it would take that of its button.
                 missing
             }
         }
-        .accessibilityIdentifier("task-page")
         .pageFoot(cards: true) {
             VStack(spacing: 0) {
                 PlaceFoot(lone: host, said: said)
@@ -469,7 +532,12 @@ struct TaskPage: View {
 
     @ViewBuilder private var missing: some View {
         switch book?.state {
-        case .ready?: ContentUnavailableView("This task is no longer there", systemImage: HomeTab.tasks.symbol)
+        case .ready(let book)?:
+            if book.unreadable {
+                TasksUnread(host: host, id: "task-again")
+            } else {
+                ContentUnavailableView("This task is no longer there", systemImage: HomeTab.tasks.symbol)
+            }
         case .failed(let why)? where host.online:
             ContentUnavailableView {
                 Label("\(fleet.computerName(host)) did not answer", systemImage: HomeTab.tasks.symbol)
