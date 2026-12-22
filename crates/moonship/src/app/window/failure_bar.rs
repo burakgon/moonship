@@ -22,6 +22,16 @@ pub(super) struct Failure {
     reading: Option<mpsc::Receiver<Option<(u32, u32)>>>,
     /// Where the pointer rests on the bar.
     over: Option<(f64, f64)>,
+    /// The button a press began on.
+    pressed: Option<Part>,
+}
+
+/// What can be pressed on the bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Ask,
+    Others,
+    Again,
 }
 
 /// Where its parts are.
@@ -30,6 +40,12 @@ struct Placed {
     ask: Rect,
     caret: Rect,
     again: Rect,
+}
+
+impl Placed {
+    fn part(&self, x: f64, y: f64) -> Option<Part> {
+        [(Part::Ask, self.ask), (Part::Others, self.caret), (Part::Again, self.again)].into_iter().find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
+    }
 }
 
 impl Viewer {
@@ -88,7 +104,7 @@ impl Viewer {
             }
             return;
         }
-        *failure = Failure { terminal, counted: None, reading: None, over: None };
+        *failure = Failure { terminal, ..Failure::default() };
         let (tx, rx) = mpsc::channel();
         let (route, waker) = (self.connection.clone(), view.waker());
         let spawned = std::thread::Builder::new().name("failure-count".into()).spawn(move || {
@@ -128,7 +144,10 @@ impl Viewer {
         the::button(&mut p, at.again, "Run Again", Some(Icon::Refresh), the::Kind::Plain, Face::hover(lit(at.again)), theme);
     }
 
-    /// A press on the bar: Ask, the other agents, Run Again.
+    /// A press on the bar: Ask, the other agents, Run Again. It acts where
+    /// it began, on the same button: words chosen in the output above and
+    /// let go over the bar are the Terminal's. What stands over the bar has
+    /// the event before it.
     pub(super) fn failure_bar_input(&mut self, view: View, event: &Event) -> bool {
         if matches!(event, Event::Frame | Event::Wake)
             && let Some((_, _, terminal, _)) = self.failed_in_front()
@@ -136,31 +155,38 @@ impl Viewer {
             self.count_failure(view, terminal);
         }
         let Event::Mouse(m) = event else { return false };
-        let Some((ws, action, _, _)) = self.failed_in_front() else { return false };
-        let Some(at) = self.failure_placed(&action) else { return false };
-        if !at.bar.contains(m.x, m.y) {
-            if self.desk.failure.over.take().is_some() {
-                view.request_frame();
-            }
+        if self.pressed.is_some() || self.held.is_some() {
             return false;
         }
-        if m.kind == MouseKind::Moved {
-            self.desk.failure.over = Some((m.x, m.y));
-            native::set_pointer(Pointer::Arrow);
-            view.request_frame();
-            return true;
+        let Some((ws, action, _, _)) = self.failed_in_front() else { return false };
+        let Some(at) = self.failure_placed(&action) else { return false };
+        let inside = at.bar.contains(m.x, m.y);
+        let part = at.part(m.x, m.y);
+        match m.kind {
+            MouseKind::Moved if inside => {
+                self.desk.failure.over = Some((m.x, m.y));
+                native::set_pointer(Pointer::Arrow);
+                view.request_frame();
+            }
+            MouseKind::Moved => {
+                if self.desk.failure.over.take().is_some() {
+                    view.request_frame();
+                }
+            }
+            MouseKind::Down if m.button == 0 && !m.second() => self.desk.failure.pressed = part,
+            MouseKind::Up if m.button == 0 => {
+                let Some(pressed) = self.desk.failure.pressed.take() else { return inside };
+                match part.filter(|part| *part == pressed) {
+                    Some(Part::Ask) => self.read_failure(view, &ws.id, &action.id, false),
+                    Some(Part::Others) => self.read_failure(view, &ws.id, &action.id, true),
+                    Some(Part::Again) => self.run_action(view, ws, action),
+                    None => {}
+                }
+                return true;
+            }
+            _ => {}
         }
-        if m.kind != MouseKind::Up || m.button != 0 {
-            return true;
-        }
-        if at.ask.contains(m.x, m.y) {
-            self.read_failure(view, &ws.id, &action.id, false);
-        } else if at.caret.contains(m.x, m.y) {
-            self.read_failure(view, &ws.id, &action.id, true);
-        } else if at.again.contains(m.x, m.y) {
-            self.run_action(view, ws, action);
-        }
-        true
+        inside || self.desk.failure.pressed.is_some()
     }
 
     /// The bar in the window's scene.
