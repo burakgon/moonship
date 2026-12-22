@@ -353,7 +353,8 @@ import Testing
         // Blank words are no answer: without one a question is passed over.
         #expect(ChatAsk.words(" \n ") == nil && ChatAsk.words(nil) == nil)
         #expect(ChatAsk.words(" Water \n") == "Water")
-        #expect(ChatAsk.settle(typing: false) == .zero)
+        // Any other takes no press that was meant for what stood in its place.
+        #expect(ChatAsk.settle(typing: false) == .milliseconds(400))
     }
 
     /// Android's table of the engine's words (res/raw/engine_words.tsv), which

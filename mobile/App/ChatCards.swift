@@ -115,8 +115,10 @@ enum ChatAsk {
         return written
     }
 
-    /// A card that comes while someone types takes nothing for a moment.
-    static func settle(typing: Bool) -> Duration { typing ? .milliseconds(1500) : .zero }
+    /// How long a card takes nothing once it came. While someone types that
+    /// is longer, and shows. Else it is the moment in which a press was meant
+    /// for what stood in its place: the card before it, answered twice.
+    static func settle(typing: Bool) -> Duration { .milliseconds(typing ? 1500 : 400) }
 
     /// Lines of the command, not of the screen, that start below what is in
     /// view. `shown` holds "line-N" and, past the command, "after-…".
@@ -236,7 +238,10 @@ struct ChatApprovalCard: View {
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
     @State private var known = ChatAllowState()
+    /// It has stood for the moment in which it takes nothing.
     @State private var ready = false
+    /// It came into someone's typing, and shows that it waits.
+    @State private var settles = false
     @State private var whole: ChatItem?
     /// The height of all of what is asked, laid out.
     @State private var content: CGFloat = 0
@@ -335,7 +340,7 @@ struct ChatApprovalCard: View {
     }
 
     private func press(_ choice: ChatValue) {
-        guard let id = choice["id"]?.string else { return }
+        guard ready, let id = choice["id"]?.string else { return }
         // The no takes the words written for it along, and no others.
         if choice["no"]?.bool == true {
             send(id, words: feed.instead)
@@ -422,11 +427,12 @@ struct ChatApprovalCard: View {
             }
             notes(choices: choices.isEmpty)
         }
-        .disabled(!ready || sending)
+        .disabled(settles || sending)
         .task(id: item.id) {
             if item["cut"]?.bool == true { fetch() }
+            settles = typing
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
-            ready = true
+            (ready, settles) = (true, false)
             #if DEBUG
                 // Pictures: -MoonshipTestCardEnd shows the command's last line.
                 if ProcessInfo.processInfo.arguments.contains("-MoonshipTestCardEnd") {
@@ -592,7 +598,10 @@ struct ChatQuestionCard: View {
     @ScaledMetric(relativeTo: .body) private var fiveRows: CGFloat = 200
     @Environment(\.chatHeight) private var chat
     private var room: CGFloat { min(fiveRows, max(96, chat / 3)) }
+    /// It has stood for the moment in which it takes nothing.
     @State private var ready = false
+    /// It came into someone's typing, and shows that it waits.
+    @State private var settles = false
     @State private var rows = ScrollPosition(edge: .top)
     @State private var content: CGFloat = 0
 
@@ -622,7 +631,7 @@ struct ChatQuestionCard: View {
                         let choiceID = choice["id"]?.string ?? ""
                         let on = chosen.contains(choiceID)
                         Button {
-                            feed.choose(choiceID, of: item)
+                            if ready { feed.choose(choiceID, of: item) }
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Image(
@@ -674,10 +683,10 @@ struct ChatQuestionCard: View {
                 // With nothing to go on to, passing it over stops the agent.
                 plain: item["skip"]?.string == "stop" ? Text("Stop") : Text(String(localized: "ask.skip", defaultValue: "Skip")),
                 main: Text("Answer"), mainEnabled: !none, plainID: "ask-skip", mainID: "ask-answer",
-                onPlain: { feed.finish(item, skip: true) }, onMain: { feed.finish(item) }
+                onPlain: { finish(skip: true) }, onMain: { finish() }
             )
             .background {
-                Button("") { feed.finish(item) }.keyboardShortcut(.defaultAction).disabled(none || folded).opacity(0)
+                Button("") { finish() }.keyboardShortcut(.defaultAction).disabled(none || folded).opacity(0)
                     .accessibilityHidden(true)
             }
             if item["action"]?["id"]?.string == "terminal" {
@@ -690,11 +699,16 @@ struct ChatQuestionCard: View {
                 .accessibilityIdentifier("ask-terminal")
             }
         }
-        .disabled(!ready || feed.answering.contains(item.id))
+        .disabled(settles || feed.answering.contains(item.id))
         .task(id: item.id) {
+            settles = typing
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
-            ready = true
+            (ready, settles) = (true, false)
         }
+    }
+
+    private func finish(skip: Bool = false) {
+        if ready { feed.finish(item, skip: skip) }
     }
 }
 
