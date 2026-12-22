@@ -981,6 +981,10 @@ impl Page {
                 Outcome::Stay
             }
             Spot::Keep => {
+                // Pressed again: they are on their way.
+                if self.flying > 0 && self.keeping == Some(Spot::Keep) {
+                    return Outcome::Stay;
+                }
                 let Some(told) = &self.told else { return Outcome::Stay };
                 let ticked: Vec<Action> = told.proposed.iter().filter(|p| self.ticks.contains(&p.id)).cloned().collect();
                 let mut taken = vec![];
@@ -993,7 +997,8 @@ impl Page {
                 if asks.is_empty() {
                     return Outcome::Stay;
                 }
-                self.ticks.clear();
+                // Each tick goes as its action comes into the list: those that
+                // were not taken keep theirs.
                 self.choose_name = ticked.first().map(|a| a.name.clone());
                 self.ask(Spot::Keep, asks)
             }
@@ -1632,6 +1637,25 @@ mod tests {
         page.command = TextField::new("pnpm serve".into(), false);
         let Outcome::Ask(asks) = page.press(Spot::Main) else { panic!("nothing asked") };
         assert_eq!(asks[0][..3], ["add", "Serve", "pnpm serve"]);
+    }
+
+    #[test]
+    fn what_was_ticked_and_not_taken_keeps_its_tick() {
+        let mut page = page();
+        page.press(Spot::Tick("lint".into()));
+        page.press(Spot::Tick("build".into()));
+        let Outcome::Ask(asks) = page.press(Spot::Keep) else { panic!("nothing asked") };
+        assert_eq!(asks.len(), 2);
+        page.asked();
+        // Pressed again while they are on their way: they are asked for once.
+        assert!(matches!(page.press(Spot::Keep), Outcome::Stay));
+        // The first was taken, the second refused.
+        let now = TOLD.replace(r#"],"last""#, r#",{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","source":"own","on":true}],"last""#).replace(r#"{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","from":"package.json"},"#, "");
+        page.refused("A project keeps up to 50 actions.".into(), Some(&now));
+        assert_eq!(page.ticks.iter().collect::<Vec<_>>(), ["build"]);
+        assert_eq!(page.button_words(&Spot::Keep), "Keep 1 Ticked");
+        let Outcome::Ask(asks) = page.press(Spot::Keep) else { panic!("nothing asked") };
+        assert_eq!(asks.iter().map(|ask| ask[1].as_str()).collect::<Vec<_>>(), ["Build"]);
     }
 
     #[test]
