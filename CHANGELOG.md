@@ -3,7 +3,8 @@
 ## 0.35.0 · 2026-12-22
 
 - Copying what you choose in a chat no longer closes the window, and gives just those letters. A “ş” or a “—” on a line before them in the same paragraph was enough for it. Terminals and agents went on.
-- Settings, Scheduled Tasks and New Workspace have room in a narrow window: a list stands as tiles or over what was chosen, and every field keeps a width it can be read in. They were squeezed to a few letters there, and ran out of the page.
+- Answering a question of Claude Code no longer closes the window. It did where the question stood in the chat before its answers had been read from the Terminal, as on a busy computer.
+- Settings, Scheduled Tasks and New Workspace have room in a narrow window: a list stands as tiles or over what was chosen, and every field keeps a width it can be read in. They were squeezed to a few letters there, and ran out of the page. The bar at the bottom leaves out what matters least there, and nothing in it stands over anything else.
 - Settings shows and changes what a project of another computer starts with on that computer. It told this one’s, and a choice did nothing or changed the project of the same folder here.
 - Every workspace ticked for Delete in Settings goes also as you leave the page, and the window names each that stayed. The rest were left where they were, and nothing said so.
 - A press on the file and line of a comment in a pull request shows the lines it is about, and says which are from before the change.
@@ -16,6 +17,7 @@
 - Only words begun under an approval go with its no. With a quote or a file beside them they are a message that waits its turn. They went as the no, and the picture they were about was gone.
 - While an approval asks, Return chooses in the open menu of files or commands, and a waiting message you changed goes back to its place. Both went as the no.
 - An edit of Codex’s that was refused opens also where its place is told in words, and Changes with Find open goes on as a new file comes before the others. An emoji or a “ğ” at the wrong place closed the window there.
+- While a file goes to a chat of a slow computer, you can type on and turn to other tabs. The window stood still until each part of it was sent.
 
 ### Settings
 
