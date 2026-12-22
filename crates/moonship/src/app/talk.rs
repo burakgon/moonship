@@ -67,6 +67,21 @@ fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
     Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left, said })
 }
 
+/// Copy and Select All by Control alone, as in every program on Linux: the
+/// menus' own keys have Shift there, and these come as any other.
+fn of_the_menu(event: &Event) -> Option<Event> {
+    let Event::Key(key) = event else { return None };
+    let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+    if key.kind != Some(KeyKind::Down) || key.composing || held != modifiers::CONTROL {
+        return None;
+    }
+    match key.base.to_ascii_lowercase().as_str() {
+        "c" => Some(Event::Copy),
+        "a" => Some(Event::Command(Command::SelectAll as isize)),
+        _ => None,
+    }
+}
+
 /// What the window asks of a chat from its menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -508,7 +523,8 @@ impl Talks {
             return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
         }
         let mut focus = None;
-        match event {
+        let by_control = if cfg!(target_os = "linux") { of_the_menu(event) } else { None };
+        match by_control.as_ref().unwrap_or(event) {
             Event::Mouse(m) => {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
@@ -608,6 +624,7 @@ impl Talks {
                     return Some(None);
                 }
                 if m.button == 0 && talk.point_in_name(&frame, m) {
+                    talk.selection = None;
                     view.request_frame();
                     return Some(focus);
                 }
@@ -697,7 +714,10 @@ impl Talks {
                 return Some(None);
             }
             Event::Command(n) => match Command::numbered(*n)? {
-                Command::SelectAll if let Some(line) = talk.line_written() => line.select_all(),
+                Command::SelectAll if let Some(line) = talk.line_written() => {
+                    line.select_all();
+                    talk.selection = None;
+                }
                 Command::SelectAll => {
                     let empty = if talk.writing_own() { talk.field().field.value.is_empty() } else { talk.composer.empty() };
                     if empty || talk.selection.is_some() {

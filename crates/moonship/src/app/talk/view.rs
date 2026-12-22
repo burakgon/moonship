@@ -1073,6 +1073,7 @@ impl Talk {
                 self.selection = Some(taken.clone());
                 self.selecting = Some((grain, taken));
                 self.pressed = None;
+                self.nothing_in_the_fields();
             }
             other => {
                 self.pressed = other;
@@ -1081,6 +1082,16 @@ impl Talk {
                 }
             }
         }
+    }
+
+    /// Words chosen in the conversation are all that is chosen: Copy takes
+    /// those of a field first.
+    fn nothing_in_the_fields(&mut self) {
+        if let Some(line) = self.line_written() {
+            line.set_cursor(line.cursor, false);
+        }
+        let field = &mut self.field().field;
+        field.set_cursor(field.cursor, false);
     }
 
     /// Whether a selection in the text goes on with the pointer.
@@ -1268,6 +1279,7 @@ impl Talk {
             Point { row: last, line, char: laid.lines.last().map_or(0, |l| feed::line_text(l).chars().count()) }
         });
         self.selection = Some((Point { row: 0, line: 0, char: 0 }, end));
+        self.nothing_in_the_fields();
     }
 
     /// Draws the chat over its pane.

@@ -1618,6 +1618,9 @@ impl Talk {
             }
             let place = open.place;
             let reply = open.panel.mouse(m, place);
+            if m.kind == MouseKind::Down && open.panel.field().is_some() {
+                self.selection = None;
+            }
             self.panel_did(reply);
             return true;
         }
@@ -1642,6 +1645,9 @@ impl Talk {
         match m.kind {
             MouseKind::Down if m.button == 0 => {
                 if at == Some(Press::Field) {
+                    // Words chosen in the conversation are let go of: Copy
+                    // and Select All are the field's from here on.
+                    self.selection = None;
                     // The line of a panel over it gives the keys back.
                     if let Some(open) = &mut self.panel {
                         open.panel.leave();

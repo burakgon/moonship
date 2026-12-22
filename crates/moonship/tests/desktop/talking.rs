@@ -487,6 +487,58 @@ fn a_word_of_an_answer_is_copied_whole_whatever_letters_stand_before_it() {
     }
 }
 
+/// What was chosen last is what is copied and what is typed over, whether it
+/// stands in the conversation or in the message's field: the field's words
+/// were copied though words of an answer had been chosen after them, and
+/// Select All took the whole conversation though the field had been pressed.
+/// On Linux Control and C copied nothing of an answer.
+#[test]
+fn what_was_chosen_last_is_copied_of_an_answer_and_of_the_message() {
+    const LINE: &str = "Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.";
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let words = |app: &mut App| {
+        let [x, y, ..] = rect_of(&app.scene(), "talk-text i5 ");
+        let (x, y) = (x + 1, y + 12);
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {} {y}", x + 220), format!("mouse up 0 {} {y}", x + 220)]);
+    };
+    app.ask("commit alpha beta");
+    app.ask("command 21");
+    assert_eq!(app.ask("copy").trim(), "ok alpha beta");
+    words(&mut app);
+    let copied = app.ask("copy").trim().trim_start_matches("ok ").to_owned();
+    assert!(copied.len() > 12 && LINE.starts_with(&copied), "{copied}");
+    // A press in the field: all is the field's again.
+    let [x, y, _, height] = rect_of(&app.scene(), "talk-composer ");
+    let (x, y) = (x + 2, y + height / 2);
+    app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+    app.ask("command 21");
+    assert_eq!(app.ask("copy").trim(), "ok alpha beta");
+    // Nothing of it is typed over once other words are chosen.
+    words(&mut app);
+    type_keys(&mut app, "!", std::time::Duration::from_millis(20));
+    until(|| composer(&mut app) == "alpha beta!");
+    if cfg!(target_os = "linux") {
+        const CONTROL: usize = 1 << 18;
+        words(&mut app);
+        press(&mut app, 0x08, CONTROL, ["\x03", "c", "C"]);
+        assert_eq!(app.ask("pasteboard").trim(), format!("ok {copied}"));
+        // Chosen still; with the field empty, all is the conversation.
+        assert_eq!(app.ask("copy").trim(), format!("ok {copied}"));
+        send_key(&mut app, 0x77, 0);
+        app.ask("command 21");
+        send_key(&mut app, 0x33, 0);
+        until(|| composer(&mut app).is_empty());
+        press(&mut app, 0x00, CONTROL, ["\x01", "a", "A"]);
+        press(&mut app, 0x08, CONTROL, ["\x03", "c", "C"]);
+        let all = app.ask("pasteboard");
+        assert!(all.starts_with("ok Skip the frames nothing changed in") && all.contains(LINE), "{all}");
+    }
+}
+
 /// A pointer held from the middle of a chat is followed where it leaves it,
 /// over the Sidebar, the panel and the message's field, and what is pressed
 /// after it was let go there is pressed.
