@@ -13,6 +13,7 @@ use super::super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::visible,
+    text_keys,
     look::{self as the, State as Face_},
     theme::{Rgb, Theme, scale as the_scale},
 };
@@ -2195,7 +2196,7 @@ impl Agents {
             Some(Spot::Field(control)) => Some(control),
             _ => None,
         };
-        match event {
+        match &*text_keys::made(event) {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
                 match (key.code, held) {

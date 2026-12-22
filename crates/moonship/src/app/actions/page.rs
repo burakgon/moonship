@@ -12,6 +12,7 @@ use super::super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
+    text_keys,
     theme::{Rgb, Theme, scale},
 };
 use super::{Action, Told, icon_name};
@@ -742,8 +743,8 @@ impl Page {
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let layout = self.lay_out(size, scale);
-        match event {
-            Event::Key(key) if key.kind == Some(KeyKind::Down) => {
+        match &*text_keys::made(event) {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
                 match key.code {
                     // What was changed in the field is given up; a new
                     // action's words stay.
@@ -788,11 +789,9 @@ impl Page {
                 if let Some(field) = self.focus
                     && self.editable()
                 {
-                    let field = self.field(field);
-                    field.clear_composing();
                     // A command pasted on several lines stays one line here:
                     // its shell takes it as written.
-                    field.insert(text, matches!(event, Event::Paste(_)));
+                    self.field(field).insert(text, matches!(event, Event::Paste(_)));
                 }
                 Outcome::Stay
             }

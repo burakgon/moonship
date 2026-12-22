@@ -17,6 +17,7 @@ use crate::app::{
     projects::request,
     renderer::{Align, Mark},
     sidebar::Rect,
+    text_keys,
     theme::Theme,
 };
 use crate::chat::js::J;
@@ -275,7 +276,7 @@ impl Filler for Comments {
         let Some(field) = shared.field.as_mut() else { return Some(Seen::Stay) };
         let ready = !field.editor.field.value.trim().is_empty() && !sending && !field.lost;
         let mut send = None;
-        match event {
+        match &*text_keys::made(event) {
             Event::Mouse(mouse) => {
                 if field.editor.mouse(mouse, text, scale) {
                     return Some(Seen::Stay);

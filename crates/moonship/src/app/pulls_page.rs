@@ -912,7 +912,7 @@ impl PullsPage {
     fn sheet_input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Option<Outcome> {
         let rects = self.sheet(room, scale)?;
         let [card, name_r, agent_r, ..] = rects;
-        match event {
+        match &*text_keys::made(event) {
             Event::Mouse(m) => {
                 let spot = self.sheet_at(room, scale, m.x, m.y);
                 match m.kind {
@@ -1712,7 +1712,7 @@ impl PullsPage {
         }
         let l = self.lay_out(list, room, scale);
         self.scroll = l.scrolled;
-        match event {
+        match &*text_keys::made(event) {
             Event::Mouse(m) => {
                 let spot = self.at(list, &l, m.x, m.y, scale);
                 match m.kind {

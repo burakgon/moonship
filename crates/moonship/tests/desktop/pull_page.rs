@@ -1703,6 +1703,24 @@ fn a_right_press_on_a_saved_view_offers_its_new_name_and_its_end() {
     until(|| views_are(&mut app, &[]));
 }
 
+/// What is being made of two keys in a comment on a line shows there, and
+/// what an input method offers for it stands at that line: not at the
+/// Terminal behind the page.
+#[test]
+fn a_letter_made_of_two_keys_is_typed_in_a_lines_comment() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), "diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n@@ -1 +1,3 @@\n-one\n+two\n+three\n+four\n").unwrap();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-files");
+    see(&mut app, "\nchange-line 3 ");
+    app.menu_of("change-line 3");
+    app.choose("Comment…");
+    see(&mut app, "\npr-files field ");
+    type_keys(&mut app, "Caf");
+    type_made(&mut app, &host);
+    see(&mut app, " text Café\n");
+}
+
 /// A press in the name of a new workspace, and in that of a saved view,
 /// puts the caret where it falls.
 #[test]

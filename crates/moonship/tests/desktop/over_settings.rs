@@ -170,6 +170,52 @@ fn the_keys_of_text_edit_the_fields_of_settings_pages_and_of_a_projects_actions(
     write_over(&mut app, "agents-field add");
 }
 
+/// A letter of two keys, as é where ´ is a dead key, and what an input
+/// method makes are typed in the fields of Settings' pages and of a
+/// project's actions as in every other. The key that ends it does nothing
+/// else there: Return adds no action whose name it only confirms.
+#[test]
+fn a_letter_made_of_two_keys_is_typed_on_settings_pages_and_in_a_projects_actions() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", "#!/bin/sh\necho '2.1.0 (Claude Code)'\n");
+    let mut app = orbit(&host);
+    let says = |app: &mut App, field: &str, words: &str| until(|| app.scene().lines().any(|line| line.starts_with(&format!("{field} ")) && line.contains(&format!("| {words}"))));
+    let write = |app: &mut App, field: &str| {
+        app.click(field);
+        type_keys(app, "Caf");
+        type_made(app, &host);
+        type_keys(app, " noir");
+        says(app, field, "Café noir");
+    };
+    at_orbits_actions(&mut app);
+    app.click("button projects-add-action");
+    see(&mut app, "\nactions-page sheet ");
+    write(&mut app, "actions-field name");
+    write(&mut app, "actions-field command");
+    app.click("actions-field name");
+    app.ask("select-all");
+    // On a Mac no input method is at work in a window that is not in front.
+    let made = if cfg!(target_os = "linux") {
+        app.ask("mark 2 にほん");
+        app.ask("key down 24 0 e697a5e69cac 0d 0d");
+        "日本"
+    } else {
+        type_keys(&mut app, "Night");
+        "Night"
+    };
+    says(&mut app, "actions-field name", made);
+    assert!(app.scene().lines().any(|line| line.starts_with("actions-field name ") && line.contains(" focused")), "{}", app.scene());
+    let folder = host.0.join("Orbit");
+    assert!(!host.ok(&["projects", "actions", folder.to_str().unwrap()]).contains("noir"));
+    app.click("actions-button close");
+    until(|| !app.scene().contains("\nactions-page sheet "));
+    app.click("projects-part setup");
+    write(&mut app, "projects-field setup");
+    app.ask("settings agents");
+    app.click("button agents-add local");
+    write(&mut app, "agents-field add");
+}
+
 /// What is typed on a page of Settings is kept as another section shows and
 /// as Settings closes, as it is by a press elsewhere on the page. What its
 /// computer or the page itself would not take is said in the window then:

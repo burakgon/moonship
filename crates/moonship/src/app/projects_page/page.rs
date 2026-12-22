@@ -12,6 +12,7 @@ use super::super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
+    text_keys,
     theme::{Rgb, Theme, scale},
 };
 use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told, Var, IGNORES, size};
@@ -1804,7 +1805,7 @@ impl ProjectsPage {
             Some(Spot::Field(control)) => Some(control),
             _ => None,
         };
-        match event {
+        match &*text_keys::made(event) {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
                 match (key.code, held) {
@@ -1897,11 +1898,8 @@ impl ProjectsPage {
             Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && self.paste_env(words, &waker) => {}
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
-                if let Some(text) = self.field_of(control) {
-                    text.clear_composing();
-                    if text.insert(words, matches!(event, Event::Paste(_))) {
-                        self.typed(control);
-                    }
+                if self.field_of(control).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {
+                    self.typed(control);
                 }
             }
             Event::Marked { text, selected } if field.is_some() => {
