@@ -614,6 +614,16 @@ pub struct Start {
     pub failed: Option<String>,
 }
 
+/// Where the words of a new workspace's name stand in its field, and those
+/// of a view's.
+fn start_name_room(field: Rect, scale: f64) -> Rect {
+    Rect { x: field.x + px(10., scale), width: field.width - px(20., scale), ..field }
+}
+
+fn view_name_room(field: Rect, scale: f64) -> Rect {
+    Rect { x: field.x + px(8., scale), width: field.width - px(16., scale), ..field }
+}
+
 impl Start {
     fn of(&self, row: &Row) -> bool {
         self.row.root == row.root && self.row.number == row.number
@@ -853,7 +863,7 @@ impl PullsPage {
     /// The sheet's own events: true where it took them.
     fn sheet_input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Option<Outcome> {
         let rects = self.sheet(room, scale)?;
-        let [card, _, agent_r, ..] = rects;
+        let [card, name_r, agent_r, ..] = rects;
         match event {
             Event::Mouse(m) => {
                 let spot = self.sheet_at(room, scale, m.x, m.y);
@@ -873,6 +883,9 @@ impl PullsPage {
                         }
                         if spot == Some(Spot::StartName) {
                             self.focus = Some(Spot::StartName);
+                            if let Some(start) = &mut self.start {
+                                start.name.locate_in(Style::Quiet, m.x, start_name_room(name_r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                            }
                         }
                         self.pressed = spot;
                     }
@@ -962,7 +975,7 @@ impl PullsPage {
         caption(p, name.y - p.px(24.), "Name", "");
         let focused = self.focus == Some(Spot::StartName);
         the::field(p, name, State::REST.focused(focused), theme);
-        let caret = start.name.paint_in(Style::Quiet, p, theme, Rect { x: name.x + p.px(10.), width: name.width - p.px(20.), ..name }, focused, "The workspace's name");
+        let caret = start.name.paint_in(Style::Quiet, p, theme, start_name_room(name, scale), focused, "The workspace's name");
         p.marks.push(Mark::Clip(None));
         // Its branch: whose it is, and where its commits go.
         let whose = if start.row.mine { "Your branch".to_owned() } else { format!("{}'s branch", start.row.author) };
@@ -1636,6 +1649,9 @@ impl PullsPage {
                         }
                         if spot == Some(Spot::ViewName) {
                             self.focus = Some(Spot::ViewName);
+                            if let (Some(field), Some((r, ..))) = (&mut self.naming, l.naming) {
+                                field.locate_in(Style::Note, m.x, view_name_room(r, scale), scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                            }
                             return Outcome::Stay;
                         }
                         self.pressed = spot;
@@ -1852,8 +1868,7 @@ impl PullsPage {
         if let (Some(field), Some((r, keep, cancel))) = (&self.naming, l.naming) {
             let has = self.focus == Some(Spot::ViewName);
             the::field(&mut p, r, State::REST.focused(has), theme);
-            let inside = Rect { x: r.x + p.px(8.), width: r.width - p.px(16.), ..r };
-            if let Some(at) = field.paint_in(Style::Note, &mut p, theme, inside, has, "This view's name") {
+            if let Some(at) = field.paint_in(Style::Note, &mut p, theme, view_name_room(r, scale), has, "This view's name") {
                 caret = Some(at);
             }
             the::button(&mut p, keep, "Save", None, the::Kind::Plain, State::hover(lit(&Spot::ViewKeep)), theme);

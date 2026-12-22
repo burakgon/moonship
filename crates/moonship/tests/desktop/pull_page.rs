@@ -1008,6 +1008,33 @@ fn offered_a_workspace(app: &mut App, number: u32) {
     until(|| app.scene().lines().any(|line| line.starts_with("pulls start-agent ") && line.ends_with(' ')));
 }
 
+/// A press in the name of a new workspace, and in that of a saved view,
+/// puts the caret where it falls.
+#[test]
+fn a_press_in_a_name_on_the_pull_requests_page_puts_the_caret_there() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    let press_its_start = |app: &mut App, name: &str| {
+        app.still();
+        let [x, y, _, high] = rect_of(&app.scene(), &format!("{name} "));
+        let (x, y) = (x + 6, y + high / 2);
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+    };
+    offered_a_workspace(&mut app, 119);
+    press_its_start(&mut app, "pulls start-name");
+    app.ask("commit My ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls start-name ") && line.ends_with(" My Review: Bump the renderer")));
+    app.click("pulls start-cancel");
+    until(|| !app.scene().contains("\npulls start "));
+    app.click("pulls picker-author");
+    app.choose("sam");
+    app.click("pulls button Save This View");
+    see(&mut app, "\npulls view-name ");
+    press_its_start(&mut app, "pulls view-name");
+    app.ask("commit My ");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls view-name ") && line.ends_with(" My sam")));
+}
+
 /// Puts Orbit's GitHub in a folder, where it has both branches.
 fn with_its_branch(host: &Client) {
     let folder = host.0.join("Orbit");
