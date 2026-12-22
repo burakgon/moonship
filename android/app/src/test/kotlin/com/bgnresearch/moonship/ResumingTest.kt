@@ -8,7 +8,7 @@ import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import org.junit.Assert.*
 import org.junit.Test
 
-/** "Resume a conversation" as the window has it (`app/finder.rs`, `app/window/resuming.rs`), on the phone. */
+/** "Resume a Conversation" as the window has it (`app/finder.rs`, `app/window/resuming.rs`), on the phone. */
 class ResumingTest {
     private val now = 1_797_000_000_000L
     private val minute = 60_000L
@@ -38,14 +38,17 @@ class ResumingTest {
         val shelf = shelf(told, Belongs.of(listing, flaky), "")
         assertEquals(listOf("Flaky bridge test on Linux", "Skip idle frames", "Rename the socket"), titles(shelf.here))
         assertEquals(listOf("Profile the startup", "Smaller previews", "Outline the talk", "Orbital mechanics"), titles(shelf.other))
-        assertTrue("a heading between the two", shelf.divided)
+        assertEquals("its name stands over its own", "orbit", Belongs.of(listing, flaky).front)
         // Without a project in front, one list and no heading.
-        val all = shelf(told, Belongs.of(listing, null), "")
-        assertEquals(titles(told), titles(all.here + all.other))
-        assertFalse(all.divided)
-        // All of one kind: no heading either.
-        assertFalse(shelf(told.take(2), Belongs.of(listing, orbit), "").divided)
-        assertFalse(shelf(told.drop(2).take(1), Belongs.of(listing, orbit), "").divided)
+        val alone = Belongs.of(listing, null)
+        val all = shelf(told, alone, "")
+        assertEquals(emptyList<String>(), titles(all.here))
+        assertEquals(titles(told), titles(all.other))
+        assertNull(alone.front)
+        // Nothing told, or nothing found.
+        assertFalse(all.empty)
+        assertTrue(shelf(emptyList(), alone, "").empty)
+        assertTrue(shelf(told, Belongs.of(listing, orbit), "socket notes").empty)
     }
 
     @Test fun anotherProjectIsNamedByTheWorkspaceItIsInElseByItsFolder() {
@@ -102,11 +105,12 @@ class ResumingTest {
         assertEquals(Press.Resume(false), press(told[4], chat = true))
     }
 
-    @Test fun whatALongPressOffersIsWhatTheConversationCanDo() {
-        assertEquals(listOf(true, false), told[0].offers)
-        assertEquals(listOf(false), told[4].offers)
-        assertEquals(emptyList<Boolean>(), told[1].offers)
-        assertEquals(emptyList<Boolean>(), told[2].offers)
+    /** What a press does already is not offered a second time. */
+    @Test fun aLongPressOffersTheTerminalWhereAPressGoesOnAsAChat() {
+        assertEquals(listOf(false), told[0].offers)
+        assertEquals("it goes on in a Terminal anyway", emptyList<Boolean>(), told[4].offers)
+        assertEquals("open", emptyList<Boolean>(), told[1].offers)
+        assertEquals("elsewhere", emptyList<Boolean>(), told[2].offers)
     }
 
     @Test fun aRefusalIsTheComputersSentenceAndALostAnswerAsksToLookFirst() {

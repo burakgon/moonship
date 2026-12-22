@@ -1,25 +1,25 @@
 package com.bgnresearch.moonship
 
 import android.os.SystemClock
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import java.io.Closeable
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
-/** Where a computer's conversations belong: the folders of the project in front, and the projects of its workspaces. */
-internal class Belongs(private val here: List<String>, private val projects: List<Pair<String, String>>) {
+/** Where a computer's conversations belong: the folders of the project in [front], which is given by its name, and the projects of its
+ * workspaces. */
+internal class Belongs(private val here: List<String>, private val projects: List<Pair<String, String>>, val front: String? = null) {
     /** Of the project in front: in its root, one of its workspaces' folders, or below one of them. */
     fun here(folder: String) = here.any(folder::within)
 
@@ -31,7 +31,7 @@ internal class Belongs(private val here: List<String>, private val projects: Lis
         fun of(listing: ProjectListing, front: WorkspaceInfo?): Belongs {
             val rows = listing.workspaces
             val here = front?.let { rows.filter { row -> row.root == it.root }.map { row -> row.folder } + it.root }.orEmpty()
-            return Belongs(here, rows.flatMap { listOf(it.folder to it.project, it.root to it.project) })
+            return Belongs(here, rows.flatMap { listOf(it.folder to it.project, it.root to it.project) }, front?.project)
         }
     }
 }
@@ -40,8 +40,7 @@ private fun String.within(folder: String) = this == folder || startsWith(folder.
 
 /** What the sheet shows: those of the project in front, then the others, each newest first as the computer told them. */
 internal class Shelf(val here: List<Conversation>, val other: List<Conversation>) {
-    /** "Other projects" stands only between the two. */
-    val divided get() = here.isNotEmpty() && other.isNotEmpty()
+    val empty get() = here.isEmpty() && other.isEmpty()
 }
 
 /** Those that have every word typed in their title, agent, project or folder, found as the app finds words. */
@@ -95,10 +94,9 @@ internal fun Conversation.press(shown: (Int) -> Boolean, chat: Boolean? = null):
     }
 }
 
-/** What a long press offers, as far as it can: going on as a chat (true), in a Terminal (false). One open or running
- * offers nothing. */
-internal val Conversation.offers: List<Boolean>
-    get() = if (terminal != null || elsewhere) emptyList() else listOfNotNull(true.takeIf { chat }, false)
+/** What a long press offers: as a chat (true), in a Terminal (false). A press goes on with it as a chat where it can be one, so only
+ * the Terminal is left to be asked for; one that goes on in a Terminal anyway, is open or runs elsewhere offers nothing. */
+internal val Conversation.offers: List<Boolean> get() = if (chat && terminal == null && !elsewhere) listOf(false) else emptyList()
 
 /** What is said in the engine's words when a running one is pressed (`conversations::RUNNING`). */
 internal const val RUNNING = "This conversation is running outside Moonship. Resume it once it has ended there."
@@ -152,7 +150,7 @@ internal class ConversationBook(private val host: Computer) {
         }
         host.scope.launch {
             try {
-                val rows = ProjectDirectory(host::request).conversations()
+                val rows = ProjectDirectory(host::answerTo).conversations()
                 if (ticket != serial || connection != host.connectionId) return@launch
                 told = rows
                 link = connection
@@ -163,7 +161,11 @@ internal class ConversationBook(private val host: Computer) {
             } catch (error: Exception) {
                 if (ticket == serial) {
                     failedOn = connection
-                    if (!quiet) unread = error.unread()
+                    // The person asked for them as they are now: what was told before is not it.
+                    if (!quiet) {
+                        told = null
+                        unread = error.unread()
+                    }
                 }
             } finally {
                 if (ticket == serial) {
@@ -192,20 +194,26 @@ internal class ConversationBook(private val host: Computer) {
         }
     }
 
-    /** Asked once. Its tab comes to the front only where the person still is, as after New workspace. */
+    /** Asked once, and never again before its answer. Its tab comes to the front where the person still waits for it: on the sheet, which
+     * then goes, also behind the app's lock or after they were in another app; from a row of a list only where nothing else was done
+     * since. */
     private fun resume(fleet: Fleet, row: Conversation, chat: Boolean, refused: (ResumeNote) -> Unit) {
         val attempt = host.beginOpening() ?: return
         val panel = fleet.panel
         val moves = fleet.moves
+        fun waits() = fleet.panel === panel && (panel is ResumeSheet || attempt.current && fleet.moves == moves)
         opening = row
         host.scope.launch {
             try {
-                val resumed = ProjectDirectory(host::request).resume(row, chat)
-                told = told?.map { if (it.agent == row.agent && it.id == row.id) it.copy(terminal = resumed.terminal) else it }
-                host.projects.refresh()
-                withTimeoutOrNull(8_000) { snapshotFlow { host.sessions[resumed.terminal] }.first { it != null } }
-                if (attempt.current && fleet.panel === panel && fleet.moves == moves && host.sessions[resumed.terminal] != null)
-                    fleet.show(host, resumed.terminal)
+                val terminal = ProjectDirectory(host::answerTo).resume(row, chat).terminal
+                told = told?.map { if (it.agent == row.agent && it.id == row.id) it.copy(terminal = terminal) else it }
+                host.scope.launch { host.projects.refresh() }
+                host.awaitBack { terminal in host.sessions || !waits() }
+                host.awaitOpened(terminal, chat)
+                if (waits()) {
+                    fleet.show(host)
+                    host.selectOpened(terminal)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -219,10 +227,32 @@ internal class ConversationBook(private val host: Computer) {
     }
 }
 
-/** The sheet "Resume a conversation" of one computer, over the screen it was opened from. */
-internal class ResumeSheet(val host: Computer, val front: WorkspaceInfo?) : Panel, Overlay {
+/** The sheet "Resume a Conversation" of one computer, over the screen it was opened from. What is typed in it and what was refused stand
+ * here and not in what draws it: they live through a turn, a fold and the app's lock. */
+internal class ResumeSheet(val host: Computer, val front: WorkspaceInfo?) : Panel, Overlay, Closeable {
     val query = TextFieldState()
+    val list = LazyListState()
+    /** The words whose rows the list showed last, and which of those was the first. */
+    var found: Pair<String, String?>? = null
+    /** Why the one that was pressed did not go on. */
     var note by mutableStateOf<ResumeNote?>(null)
+        private set
+    private var gone = false
+
+    /** Where the sheet was put away meanwhile, the app says it where it says what has no page of its own. */
+    fun refused(fleet: Fleet, why: ResumeNote) {
+        if (!gone) note = why
+        else host.scope.launch {
+            when (why) {
+                is ResumeNote.Said -> fleet.tellRefused(host, why.words, answered = true)
+                is ResumeNote.Own -> fleet.tellRefused(host, host.app.getString(why.words), answered = false)
+            }
+        }
+    }
+
+    fun understood() { note = null }
+
+    override fun close() { gone = true }
 }
 
 /** Opens the sheet, reading the conversations anew. The project in front is that of the workspace on screen. */
