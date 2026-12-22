@@ -347,7 +347,10 @@ private struct TaskLine: View {
             }
             .font(.subheadline)
             .foregroundStyle(task.asks ? Ink.waitingText : Ink.secondary)
-            if !added.isEmpty { Text(verbatim: added).font(.subheadline).foregroundStyle(Ink.waitingText) }
+            if !added.isEmpty {
+                // Why it does not run, and what lets it: whole at any size.
+                Text(verbatim: added).font(.subheadline).foregroundStyle(Ink.waitingText).lineLimit(nil)
+            }
         }
         .lineLimit(type.isAccessibilitySize ? 3 : 2)
         // The row grows with its words instead of cutting them.
