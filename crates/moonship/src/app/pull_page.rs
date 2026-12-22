@@ -336,6 +336,8 @@ struct Scene {
     caret: Option<Rect>,
     sheet: Rect,
     body: Rect,
+    /// How far the body is scrolled here, and how far it can be.
+    scroll: f64,
     most: f64,
     /// Where the first comment from outside the repository begins.
     outside_at: Option<i32>,
@@ -1104,7 +1106,7 @@ impl PullPage {
                                 0x79 => f64::from(scene.body.height) / scale * 0.9,
                                 _ => -f64::from(scene.body.height) / scale * 0.9,
                             };
-                            self.scroll = (self.scroll + by * scale).clamp(0., scene.most);
+                            self.scroll = (scene.scroll + by * scale).clamp(0., scene.most);
                             return Outcome::Stay;
                         }
                         _ => {}
@@ -1144,7 +1146,7 @@ impl PullPage {
             }
             Event::Scroll(scroll) => {
                 let by = if scroll.precise { scroll.dy * scale } else { scroll.dy * 30. * scale };
-                self.scroll = (self.scroll - by).clamp(0., scene.most);
+                self.scroll = (scene.scroll - by).clamp(0., scene.most);
                 self.hover = None;
                 view.request_frame();
             }
@@ -1214,9 +1216,9 @@ impl PullPage {
         let Some(rect) = scene.place(spot) else { return };
         let (top, bottom) = (scene.body.y, scene.body.y + scene.body.height);
         if rect.y < top {
-            self.scroll = (self.scroll - f64::from(top - rect.y)).clamp(0., scene.most);
+            self.scroll = (scene.scroll - f64::from(top - rect.y)).clamp(0., scene.most);
         } else if rect.y + rect.height > bottom {
-            self.scroll = (self.scroll + f64::from(rect.y + rect.height - bottom)).clamp(0., scene.most);
+            self.scroll = (scene.scroll + f64::from(rect.y + rect.height - bottom)).clamp(0., scene.most);
         }
     }
 
@@ -1704,7 +1706,15 @@ impl PullPage {
         Rooms { head, notices, row, body }
     }
 
+    /// The page as it stands. What it shows can get shorter than it was
+    /// scrolled, as where a long log goes once its check runs again: it
+    /// stands at its end then.
     fn scene(&self, room: Rect, scale: f64, theme: &Theme, step: u8) -> Scene {
+        let scene = self.scene_at(room, scale, theme, step, self.scroll);
+        if self.scroll > scene.most { self.scene_at(room, scale, theme, step, scene.most) } else { scene }
+    }
+
+    fn scene_at(&self, room: Rect, scale: f64, theme: &Theme, step: u8, scroll: f64) -> Scene {
         let px = |n: f64| (n * scale).round() as i32;
         // The tab's room: under the strip, or its part beside the chat
         // (0.31).
@@ -1730,7 +1740,7 @@ impl PullPage {
         let mut most = 0.;
         if let Some(page) = &self.page {
             d.marks.push(Mark::Clip(Some(body)));
-            let top = body.y + px(14.) - self.scroll.round() as i32;
+            let top = body.y + px(14.) - scroll.round() as i32;
             let at = Rect { x: left, y: top, width: right - left, height: 0 };
             let end = match self.tab {
                 Tab::Checks => self.checks_body(&mut d, page, at, body, step),
@@ -1784,10 +1794,10 @@ impl PullPage {
         if most > 0. && body.height > px(40.) {
             let all = f64::from(body.height) + most;
             let bar = (f64::from(body.height) * f64::from(body.height) / all).max(f64::from(px(24.)));
-            let at = (f64::from(body.height) - bar) * self.scroll.min(most) / most;
+            let at = (f64::from(body.height) - bar) * scroll.min(most) / most;
             d.fill(Rect { x: sheet.x + sheet.width - px(9.), y: body.y + at.round() as i32, width: px(4.), height: bar.round() as i32 }, 2., tint(c.secondary, 0x70));
         }
-        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most, outside_at: d.outside_at, scale }
+        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, scroll, most, outside_at: d.outside_at, scale }
     }
 
     /// The lines under the head while the eye is open: what the agent was

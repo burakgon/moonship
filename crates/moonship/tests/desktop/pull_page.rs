@@ -196,6 +196,36 @@ fn a_log_left_open_is_the_new_one_once_its_check_ran_again() {
     assert!(!app.scene().contains("\npr log-0 "), "{}", app.scene());
 }
 
+/// A long log read to its end goes as its check runs again: the checks are
+/// in sight then, and a turn of the wheel goes on from there.
+#[test]
+fn a_long_log_that_goes_leaves_the_checks_in_sight() {
+    let host = Client::new();
+    std::fs::write(host.0.join("ran"), (0..300).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-checks");
+    app.click("pr check-0");
+    see(&mut app, " | line 299");
+    let [x, y, wide, high] = rect_of(&app.scene(), "pr page ");
+    let (x, y) = (x + wide / 2, y + high * 3 / 4);
+    let head = |scene: &str| {
+        let [_, y, _, high] = rect_of(scene, "pr tab-checks ");
+        y + high
+    };
+    app.ask(&format!("wheel {x} {y} -500"));
+    until(|| {
+        let scene = app.scene();
+        rect_of(&scene, "pr check-0 ")[1] < head(&scene)
+    });
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page"), page.replace("4711", "4712").replace(r#""status":"COMPLETED","conclusion":"FAILURE""#, r#""status":"IN_PROGRESS","conclusion":null"#)).unwrap();
+    app.click("pr more");
+    app.ask("context-choose Refresh");
+    until(|| app.scene().lines().any(|line| line.starts_with("pr check-0 ") && line.contains(" running ")));
+    let scene = app.scene();
+    assert!(!scene.contains("\npr log-0 ") && rect_of(&scene, "pr check-0 ")[1] >= head(&scene), "{scene}");
+}
+
 /// Which tab of the strip is in front: its line's first words.
 fn front(scene: &str) -> String {
     scene.lines().filter(|line| line.starts_with("tab ") || line.starts_with("pull-tab ")).find(|line| line.contains(" front ")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_default()
