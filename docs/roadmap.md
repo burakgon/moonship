@@ -19,8 +19,8 @@ order can change. Tell us in an
   model and access chips.
 - A card of the computer’s processor, memory and disk, what uses them and
   how to clean up, with Servers in it.
-- On the phones: notifications while the app is closed, Find in Files,
-  talking, and the pictures an agent made.
+- On the phones: notifications while the app is closed, talking, and the
+  pictures an agent made.
 - Hearing with a model on a graphics card on Linux, and the speech engines
   beside Whisper, such as Parakeet.
 - Folding in the editor.

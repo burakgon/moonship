@@ -161,7 +161,7 @@ Moonship’s version, beside what each account has left. A wide screen, an iPad
 or a folding phone open, has the list beside the session and, where there is
 room, a third column with Changes, the pull request, the agent’s panels and
 files. The phones get no notification while their app is closed, and have no
-Find in Files, talking or pictures an agent made yet.
+talking or pictures an agent made yet.
 
 Settings › Computers and Phones lists each phone that may open terminals and
 files here, until the date it shows; **Revoke** takes that back at once.

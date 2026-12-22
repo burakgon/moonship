@@ -68,7 +68,7 @@ _Avoid_: caffeinated, no sleep
 
 **Search**:
 The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer; an issue's number or address offers the issue. A **Sign** typed first keeps it to one kind of thing.
-_Avoid_: quick open, command palette, switcher; **Find in Project** (words in the files)
+_Avoid_: quick open, command palette, switcher
 
 **Development server**:
 A program of the work on a computer that listens on one of its ports: one that runs in a Terminal there, or below one, or works in the folder of a project or workspace there. What a computer runs for itself, such as the build daemons of Gradle and Kotlin, is none.
@@ -366,10 +366,6 @@ _Avoid_: gutter mark, diff marker
 **Shortcut**:
 The keys of a command. The user's own are `keybind` lines in the settings file, shown and changed on Keyboard Shortcuts….
 _Avoid_: hotkey; keybinding (for the user's word)
-
-**Find in Project**:
-Words found in the files of the **Project** in front, on its computer, each at its line. Not **Search**, which finds no words in files.
-_Avoid_: grep, global search
 
 **Sign**:
 A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab by its number, as `#3`, `:` a Development server, `?` the signs.

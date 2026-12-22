@@ -89,9 +89,7 @@ Conflicts** hands them over.
 A note on lines opens in the gap under them, "⌘⏎ adds it", and stands as a
 card with Edit, Delete and Resolve. **Notes 3** in the head lists them, and
 **Send 3 Notes to Claude Code** hands them to the agent; its arrow has a new
-chat with each agent and **Copy Notes as Text**. **Find in Files** (⇧⌘F)
-finds and replaces in the right panel, with **Match case**, **Whole word**
-and **Regular expression**.
+chat with each agent and **Copy Notes as Text**.
 
 ## Commit and push
 

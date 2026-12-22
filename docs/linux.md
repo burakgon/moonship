@@ -78,14 +78,14 @@ PATH if needed. Start Moonship from the app menu or run the command below.
 ```
 
 The window is the same as on a Mac: the list of your computers and workspaces
-at the left, the tabs and the terminal in the middle, **Changes**, **Files**
-and **Find in Files** at the right. Moonship's own strip is the top of the
-window: the system's title bar is gone, and the main menu (**F10**, also in
-full screen), **Minimize**, **Maximize or restore** and **Close the window**
-stand in it, in the order the desktop gives them. A drag on its empty room
-moves the window, a double press maximizes or restores it, and a right press
-opens the system's window menu. **Settings** and the computer in front stand
-at the foot of the list. The [workspace guide](projects.md) covers starting,
+at the left, the tabs and the terminal in the middle, **Changes** and
+**Files** at the right. Moonship's own strip is the top of the window: the
+system's title bar is gone, and the main menu (**F10**, also in full screen),
+**Minimize**, **Maximize or restore** and **Close the window** stand in it,
+in the order the desktop gives them. A drag on its empty room moves the
+window, a double press maximizes or restores it, and a right press opens the
+system's window menu. **Settings** and the computer in front stand at the
+foot of the list. The [workspace guide](projects.md) covers starting,
 reviewing and shipping work.
 
 On Wayland, moving a window between displays updates the terminal grid
