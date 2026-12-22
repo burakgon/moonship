@@ -421,9 +421,16 @@ impl Viewer {
         if !self.starting.in_front() {
             return false;
         }
-        // Settings, a page over the page, has what is pressed and typed.
-        if self.screen.is_some() && !matches!(event, Event::Command(_)) {
-            return false;
+        // Settings, a page over the page, has what is pressed and typed, and
+        // the commands that are its own; any other puts both away.
+        if self.screen.is_some() {
+            let its = match event {
+                Event::Command(number) => Command::numbered(*number).is_none_or(super::setting_card::answers),
+                _ => true,
+            };
+            if its {
+                return false;
+            }
         }
         if self.connection.retired() {
             self.starting.folders = None;

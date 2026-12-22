@@ -41,6 +41,48 @@ fn at_orbits_actions(app: &mut App) -> [i32; 4] {
     rect_of(&app.scene(), "button projects-add-action ")
 }
 
+/// What is typed in Settings' search.
+fn searched(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("setting search ")).unwrap_or_else(|| panic!("{scene}"));
+    let words = line.splitn(5, ' ').nth(4).unwrap_or_default();
+    words.strip_prefix("focus").unwrap_or(words).trim_start().to_owned()
+}
+
+/// The setup of a project is changed from the New Workspace page in Settings,
+/// which stands over the page and has the commands that are its own: Select
+/// All is of its field, Find of its search, Close closes Settings, and what
+/// was written on the page stands there whole.
+#[test]
+fn settings_over_the_new_workspace_page_has_select_all_find_and_close() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let folder = host.0.join("Orbit");
+    super::shipping::git_in(&folder, &host.0, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "Start"]);
+    host.ok(&["projects", "setup", folder.to_str().unwrap(), "--set", "pnpm install"]);
+    app.ask("focus in");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    type_keys(&mut app, "Fix the login");
+    until(|| app.scene().contains("Fix the login"));
+    app.ask("command 43"); // the card of where the work goes, at its setup
+    see(&mut app, "\nbutton new-setup-edit ");
+    app.click("button new-setup-edit");
+    let setup = |app: &mut App, command: &str| until(|| app.scene().lines().any(|line| line.starts_with("projects-field setup ") && line.split(" | ").nth(1) == Some(command)));
+    setup(&mut app, "pnpm install");
+    app.click("projects-field setup");
+    app.ask("select-all");
+    type_keys(&mut app, "make deps");
+    setup(&mut app, "make deps");
+    app.ask("command 8");
+    type_keys(&mut app, "dark");
+    until(|| searched(&mut app) == "dark");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nsetting card "));
+    let scene = app.scene();
+    assert!(scene.contains("new-workspace page ") && scene.contains("Fix the login"), "{scene}");
+}
+
 /// A right click presses nothing on a page: no tab of a project's nor a
 /// button of the agents' in Settings, and no step of Welcome.
 #[test]
