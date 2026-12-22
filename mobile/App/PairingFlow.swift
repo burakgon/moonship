@@ -595,7 +595,10 @@ struct ConfirmStep: View {
             .frame(maxWidth: 440).frame(maxWidth: .infinity)
             .padding(.horizontal, Measure.margin).padding(.vertical, 24)
         }
-        .defaultScrollAnchor(.center, for: .alignment)
+        // A little over the middle, where the eye looks for it; what is
+        // longer than the page begins at its top.
+        .defaultScrollAnchor(UnitPoint(x: 0.5, y: 0.36), for: .alignment)
+        .defaultScrollAnchor(.top, for: .sizeChanges)
         .scrollBounceBehavior(.basedOnSize)
         .pageFoot {
             if case .failed(_, let again, _) = stand {
