@@ -26,6 +26,8 @@ enum ChatOutbox {
         var plan: String?
         /// Words after "/compact": what it keeps.
         var compacts: Bool?
+        /// The computer its chat is on.
+        var home: UUID?
         var id: String { key }
 
         /// The words as they were typed.
@@ -42,8 +44,20 @@ enum ChatOutbox {
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
-    static func save(_ entries: [Entry], _ chat: String) {
+    @MainActor static func save(_ entries: [Entry], _ chat: String) {
+        if entries.isEmpty { chats.remove(chat) } else { chats.insert(chat) }
         UserDefaults.standard.set(entries.isEmpty ? nil : try? JSONEncoder().encode(entries), forKey: name(chat))
+    }
+
+    /// The conversations messages wait for on this phone.
+    @MainActor private static var chats: Set<String> = {
+        let kept = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(name("")) }
+        return Set(kept.map { String($0.dropFirst(name("").count)) })
+    }()
+
+    /// Those of them that were on this computer.
+    @MainActor static func waiting(on home: UUID) -> [String] {
+        chats.filter { ChatWriting.of($0).outbox.contains { $0.home == home } }.sorted()
     }
 
     // MARK: Files chosen here
@@ -59,8 +73,7 @@ enum ChatOutbox {
     /// Files of messages that have gone, where a run ended before it took
     /// them away: they go once, before others are written.
     @MainActor private static let swept: Void = {
-        let kept = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(name("")) }
-        let keys = Set(kept.flatMap { entries(String($0.dropFirst(name("").count))) }.map(\.key))
+        let keys = Set(chats.flatMap(entries).map(\.key))
         disk.async {
             let left = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             for folder in left where !keys.contains(folder.lastPathComponent) {
@@ -152,6 +165,8 @@ extension ChatFeed {
     /// The same for a waiting message that was changed, and for a command
     /// with words after it.
     func send(_ entry: ChatOutbox.Entry) {
+        var entry = entry
+        entry.home = home
         writing.outbox.append(entry)
         deliver(entry)
     }
@@ -162,6 +177,7 @@ extension ChatFeed {
         let writing = writing, before = delivery
         delivery = Task {
             await before?.value
+            guard !ended else { return }
             await heard(entry, writing) {
                 guard let line = try await line(of: entry) else { return done(entry, writing) }
                 // What the chat says to it is heard while the next one goes.
@@ -252,6 +268,14 @@ extension ChatFeed {
     func writeAgain(_ words: String, files: [Attachment], chat: String) {
         goOn(with: chat)
         giveBack(ChatShared(words), files: files)
+    }
+
+    /// Its Terminal is gone: nothing goes from here any more, and what did
+    /// not go stays kept.
+    func end() {
+        ended = true
+        detach()
+        session.giveUp(CancellationError())
     }
 
     /// After the app started again: what waited goes, with its keys. Once

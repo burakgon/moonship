@@ -251,14 +251,29 @@ import Testing
         try await until { self.feed.session.ready }
     }
 
+    /// The computer is reached again and tells what is open there, over
+    /// another connection where one was lost. That opens no chat. `closed`:
+    /// this one's tab was closed there.
+    func back(closed: Bool = false) async throws {
+        if !reached { computer = try await ScriptedComputer([:], host: host) }
+        reached = true
+        open()
+        var layout = host.layout
+        if closed {
+            layout.rows = [.terminal(1)]
+            layout.chats[5] = nil
+            layout.talks[5] = nil
+        }
+        host.accept(layout)
+    }
+
     /// The app closed and was started again: only what is kept on the phone
     /// is there.
     func startAnew() {
         shown.terminal = nil
         lose()
-        feed.detach()
         // What was under way ended with the app.
-        feed.session.giveUp(CancellationError())
+        feed.end()
         ChatWriting.read[chat] = nil
         ChatOutbox.held = [:]
         terminal = Terminal(id: 5, host: host)

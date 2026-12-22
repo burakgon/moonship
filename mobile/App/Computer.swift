@@ -104,6 +104,7 @@ final class Computer: Identifiable {
     }
     let projects = Projects()
     let conversations = ComputerConversations()
+    let unsent = UnsentMessages()
     var inspectorTool: InspectorTool = .changes
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
@@ -1175,7 +1176,7 @@ final class Computer: Identifiable {
         lostAt = nil
     }
 
-    private func accept(_ update: Sidebar) {
+    func accept(_ update: Sidebar) {
         var update = update
         #if DEBUG
             // A stand-in for a computer of 0.19: its chats are followed conversations.
@@ -1215,12 +1216,12 @@ final class Computer: Identifiable {
         for (key, value) in terminals where !ids.contains(key) {
             value.browser.reset()
             value.detach()
+            value.openChat?.end()
             terminals[key] = nil
             facts[key] = nil
         }
         for id in order where terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
-        // What is written in a chat is for the conversation its Terminal shows now.
-        for terminal in terminals.values { terminal.openChat?.goOn(with: terminal.conversation) }
+        chatsGoOn()
         if selected == nil || !ids.contains(selected ?? 0) {
             selected = update.focus.flatMap { ids.contains($0) ? $0 : nil } ?? order.first
             saveSelection()

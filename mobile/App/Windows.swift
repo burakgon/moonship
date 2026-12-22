@@ -154,6 +154,7 @@ extension Computer {
         for terminal in terminals.values {
             terminal.browser.reset()
             terminal.detach()
+            terminal.openChat?.end()
         }
         shells = ShellLayout()
         terminals = [:]

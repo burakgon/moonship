@@ -277,6 +277,7 @@ struct WindowRoot: View {
         } message: {
             Text(verbatim: fleet.notice ?? fleet.current?.notice ?? "")
         }
+        .modifier(UnsentQuestion(fleet: fleet))
         .environment(fleet)
         .environment(preferences)
         .environment(\.theme, theme)

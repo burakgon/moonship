@@ -202,7 +202,7 @@ final class Terminal: Identifiable {
     var openChat: ChatFeed? { chat }
     func chatFeed() -> ChatFeed {
         if let chat { return chat }
-        let feed = ChatFeed(terminal: id)
+        let feed = ChatFeed(terminal: id, home: host?.id)
         feed.goOn(with: conversation)
         chat = feed
         return feed
@@ -211,8 +211,8 @@ final class Terminal: Identifiable {
     /// the Terminal is read from its start. What was being written stays.
     func forgetEndedChat() {
         guard let ended = chat, ended.gone || ended.state?.phase == "ended" else { return }
-        ended.detach()
-        let feed = ChatFeed(terminal: id)
+        ended.end()
+        let feed = ChatFeed(terminal: id, home: host?.id)
         feed.writing = ended.writing
         feed.goOn(with: conversation)
         chat = feed

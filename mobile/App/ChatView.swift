@@ -102,21 +102,9 @@ struct ChatView: View {
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }
-        .onAppear {
-            feed.attach(host.bridge)
-            let id = terminal.id
-            weak let computer = host
-            feed.showTerminal = { computer?.showTalk(id, as: .terminal, choosing: false) }
-            feed.followed = {
-                guard let terminal = computer?.terminals[id], terminal.chatID == nil else { return nil }
-                return terminal.followed
-            }
-            // What waited on this phone goes, also where a question stands in
-            // the composer's place.
-            resume()
-        }
+        .onAppear { terminal.goOnWithChat() }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
-        .onChange(of: terminal.conversation) { resume() }
+        .onChange(of: terminal.conversation) { terminal.goOnWithChat() }
         // A followed conversation that ended gives the Terminal back.
         // What was not sent stays to be read, until Show Terminal.
         .onChange(of: terminal.chatID == nil && feed.over && feed.unsent.isEmpty, initial: true) {
@@ -235,14 +223,6 @@ struct ChatView: View {
         } else {
             ChatBlocked(host: host, terminal: terminal, feed: feed, folded: composing, unfold: unfold)
         }
-    }
-
-    /// What is asked from here on is meant for the conversation shown now.
-    private func resume() {
-        guard let chat = terminal.conversation else { return }
-        feed.goOn(with: chat)
-        feed.session.meant = terminal.followed ? chat : nil
-        feed.resume(chat: chat)
     }
 }
 

@@ -131,6 +131,8 @@ final class ChatWriting {
     var shared: ChatShared { ChatShared(text, extras) }
     /// The computer was not told yet what the field holds.
     var untold: Bool { shared != agreed && !Self.pictured }
+    /// Something written here is not with the computer yet.
+    var waits: Bool { !outbox.isEmpty || untold || editing?.leaves == true }
 
     /// The mark of words that the computer was not told yet.
     private struct Untold: Codable {

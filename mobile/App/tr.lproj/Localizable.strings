@@ -2075,3 +2075,9 @@
 "Two versions of this draft differed: both stand here." = "Bu taslağın iki sürümü farklıydı: ikisi de burada.";
 "Or answer in your own words" = "Ya da kendi sözlerinle yanıtla";
 "It went to the agent before it could be changed." = "Değiştirilemeden ajana gitti.";
+
+/* A message whose conversation ended before it could go. */
+"Your message was not sent" = "Mesajın gönderilmedi";
+"%lld messages were not sent" = "%lld mesaj gönderilmedi";
+"The conversation on %@ ended before Moonship reached it." = "%@ üzerindeki konuşma, Moonship ona ulaşmadan sona erdi.";
+"Not Now" = "Şimdi Değil";

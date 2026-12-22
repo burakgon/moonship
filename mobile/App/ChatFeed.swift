@@ -86,6 +86,10 @@ final class ChatFeed {
     @ObservationIgnored private var questionsKey: String?
     /// The conversation for which what this phone kept was sent again.
     @ObservationIgnored var resumed: String?
+    /// Its Terminal is gone.
+    @ObservationIgnored var ended = false
+    /// The computer the Terminal is on.
+    @ObservationIgnored let home: UUID?
     /// The agent's name, as the chat's hello gives it: "Claude Code".
     var agentName: String { hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent") }
     /// The Terminal holds no conversation to show any more: a followed one
@@ -112,8 +116,9 @@ final class ChatFeed {
     @ObservationIgnored private var retry: Task<Void, Never>?
     private(set) var paging = false
 
-    init(terminal: TerminalID) {
+    init(terminal: TerminalID, home: UUID? = nil) {
         self.terminal = terminal
+        self.home = home
         #if DEBUG
             // Pictures: -MoonshipTestOpenSteps opens every step as it comes.
             openSteps = ProcessInfo.processInfo.arguments.contains("-MoonshipTestOpenSteps")
