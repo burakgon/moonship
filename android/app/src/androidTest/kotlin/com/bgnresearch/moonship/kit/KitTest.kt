@@ -61,9 +61,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.Field
 import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.MoonTheme
 import com.bgnresearch.moonship.Preferences
+import com.bgnresearch.moonship.Sheet
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.saidOfKeyboard
 import com.bgnresearch.moonship.sheetEdge
@@ -1088,6 +1090,13 @@ internal class KitTest {
     }
 
     @Test fun aNameIsAskedForWithTheKeyboard() = comesWithTheKeyboardEachTime { NameAlert("Rename Tab", "Bench", "Claude Code", {}, it) }
+
+    @Test fun aSheetThatOpensWithItsFieldComesWithTheKeyboard() = comesWithTheKeyboardEachTime { close ->
+        Sheet("Go to Folder", close) {
+            var folder by remember { mutableStateOf("/work") }
+            Field(folder, "Folder", focus = true) { folder = it }
+        }
+    }
 
     @Test fun aLongNameIsWrappedAtItsHyphensAndReadAsItIs() {
         // More than one line in a dialog on a wide screen too.

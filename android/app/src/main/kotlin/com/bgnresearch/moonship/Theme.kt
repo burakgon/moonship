@@ -65,6 +65,7 @@ import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.LocalAtRoot
 import com.bgnresearch.moonship.kit.LocalContrast
 import com.bgnresearch.moonship.kit.WholeWords
+import com.bgnresearch.moonship.kit.WrittenAtOnce
 import com.bgnresearch.moonship.kit.systemContrast
 import com.bgnresearch.moonship.kit.yields
 import com.bgnresearch.moonship.terminal.TerminalStyle
@@ -324,7 +325,7 @@ internal fun Field(
         keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
         colors = fieldColors(),
     )
-    LaunchedEffect(focus) { if (focus) requester.requestFocus() }
+    if (focus) WrittenAtOnce(requester)
 }
 
 @Composable

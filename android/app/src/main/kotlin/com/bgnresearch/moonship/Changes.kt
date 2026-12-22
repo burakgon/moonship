@@ -39,6 +39,7 @@ import com.bgnresearch.moonship.bridge.conflictHas
 import com.bgnresearch.moonship.bridge.PullAnswer
 import com.bgnresearch.moonship.bridge.PullRequest
 import com.bgnresearch.moonship.bridge.Shipping
+import com.bgnresearch.moonship.kit.WrittenAtOnce
 
 /** Changes of a workspace, from top to bottom as on the desktop: the branch,
  * the pull request, the one button that names the next step, the changed
@@ -537,15 +538,13 @@ private fun CommitSheet(page: ReviewPage, choice: CommitChoice) {
     val chosen = remember(choice) { mutableStateListOf<String>().apply { addAll(if (partly || !choice.choosable) choice.staged else paths) } }
     var touched by remember(choice) { mutableStateOf(false) }
     val message = rememberTextFieldState(desk.message)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(choice) {
-        message.edit { selectAll() }
-        focus.requestFocus()
-    }
+    val focus = remember(choice) { FocusRequester() }
+    LaunchedEffect(choice) { message.edit { selectAll() } }
     LaunchedEffect(message.text) { desk.message = message.text.toString() }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet({ desk.committing = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
         modifier = Modifier.sheetEdge().testTag("commit-sheet")) {
+        WrittenAtOnce(focus)
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 18.dp).imePadding()) {
             if (desk.amending) Text(t(R.string.git_amend), Modifier.padding(start = 4.dp, bottom = 4.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -625,14 +624,12 @@ private fun PullSheet(page: ReviewPage, answer: PullAnswer) {
     val title = rememberTextFieldState(form.title)
     val body = rememberTextFieldState(form.body)
     var draft by remember(answer) { mutableStateOf(form.draft) }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(answer) {
-        title.edit { selectAll() }
-        focus.requestFocus()
-    }
+    val focus = remember(answer) { FocusRequester() }
+    LaunchedEffect(answer) { title.edit { selectAll() } }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet({ desk.pulling = null }, sheetState = sheet, containerColor = ink.sheet, contentColor = ink.text,
         modifier = Modifier.sheetEdge().testTag("pull-sheet")) {
+        WrittenAtOnce(focus)
         Column(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
             val titleHint = t(R.string.ship_title)
             BasicTextField(title, Modifier.fillMaxWidth().focusRequester(focus).padding(horizontal = 4.dp, vertical = 6.dp)

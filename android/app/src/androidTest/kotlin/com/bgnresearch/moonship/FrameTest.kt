@@ -404,6 +404,27 @@ internal class FrameTest : Tour() {
         assertTrue("$again over ${bounds("project-find")}", bounds("project-find").top - again.bottom in 0f..dp(16))
     }
 
+    /** For a window that says nothing of a keyboard the system puts it away as the window comes to the front, now and then after its field
+     * asked for one. */
+    @Test fun aSheetThatOpensWithItsFieldComesWithTheKeyboard() {
+        fun comes() = saidOfKeyboard()?.contains("STATE_VISIBLE")
+        begin()
+        assertEquals(false, comes())
+        tap("new-workspace")
+        wait("new-workspace-sheet")
+        // Beside a list it is a page, in the app's own window.
+        if (ui.runOnUiThread { !fleet.frame.panes }) ui.waitUntil(5_000) { comes() == true }
+        main { fleet.panel?.let(fleet::close) }
+        ui.waitUntil(8_000) { !exists("new-workspace-sheet") }
+        open("Flaky test")
+        main { fleet.open(ReviewPage(session)) }
+        waitFor("what there is to commit", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
+        tap("next-step")
+        wait("commit-message")
+        ui.waitUntil(5_000) { comes() == true }
+        leaveCommit()
+    }
+
     /** Until the computers are read, and behind the lock, one thing fills the window. What is said once that has gone stands over the
      * foot of what is there then. */
     @Test fun whatIsSaidOverTheListAloneNeverLiesOnThePlaces() {

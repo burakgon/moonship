@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.*
+import com.bgnresearch.moonship.kit.WrittenAtOnce
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -404,8 +405,8 @@ internal fun StartColumn(fleet: Fleet, form: StartForm) {
 
 @Composable
 private fun Form(fleet: Fleet, form: StartForm) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(form) { focus.requestFocus() }
+    val focus = remember(form) { FocusRequester() }
+    WrittenAtOnce(focus)
     val host = form.host
     val hint = if (form.takesTask) t(R.string.start_hint, form.profile?.title ?: AgentProgram.named(form.agent)?.label ?: form.agent)
         else t(R.string.start_name)
