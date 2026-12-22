@@ -171,6 +171,47 @@ fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
     see(&mut app, "says \"Drag a box");
 }
 
+/// Words are written on a picture with the keyboard, a letter of two keys as
+/// any other: only what was pasted was.
+#[test]
+fn words_are_written_on_a_picture_with_the_keyboard() {
+    let host = Client::new();
+    play(&host, &format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{}",
+        format_args!(r#"{{"after":0,"set":[{{"id":"u1","kind":"user","text":"Look at it","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-70000}},{}]}}"#,
+            looked("one", "/tmp/Orbit/shots/first run.png", &[(800, 500)]))
+    ));
+    let mut app = open(&host);
+    app.ask("resize 1300 900");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-picture one/0 ");
+    app.click("talk-picture one/0");
+    app.click("talk-look-button mark-up");
+    see(&mut app, "says \"Drag a box");
+    app.click("write-markup-words");
+    app.click("write-markup");
+    let words = |app: &mut App, what: &str| until(|| app.scene().lines().any(|line| line.starts_with("write-markup ") && line.contains(what)));
+    words(&mut app, " typing \"\" ");
+    let gap = std::time::Duration::ZERO;
+    type_keys(&mut app, "A cafx", gap);
+    send_key(&mut app, 0x33, 0);
+    words(&mut app, " typing \"A caf\" ");
+    // What is being made of two keys shows with them, and Esc in it is the
+    // input method's.
+    app.ask("mark 1 ´");
+    words(&mut app, " typing \"A caf´\" ");
+    send_key(&mut app, 0x35, 0);
+    app.ask("key down e 0 c3a9 65 45");
+    words(&mut app, " typing \"A café\" ");
+    type_keys(&mut app, " here", gap);
+    send_key(&mut app, 0x24, 0);
+    words(&mut app, " marks 1 ");
+    assert!(!app.scene().contains(" typing "), "{}", app.scene());
+    app.click("write-markup-done");
+    until(|| !app.scene().contains("\nwrite-markup "));
+    see(&mut app, "first run");
+}
+
 /// From a button of the window straight onto a chat, as a quick hand goes:
 /// the window's own parts know where the pointer is over a chat too, so
 /// what it left is not lit there any more and says nothing.

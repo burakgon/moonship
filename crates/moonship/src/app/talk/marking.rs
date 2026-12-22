@@ -16,6 +16,7 @@ use crate::app::{
     look,
     renderer::{self, Align, Mark},
     sidebar::Rect,
+    text_keys,
     theme::Theme,
 };
 use desktop::window::{Event, KeyKind, MouseKind, Pointer, View, modifiers};
@@ -119,6 +120,9 @@ pub struct Marking {
     undone: Vec<Stroke>,
     drawing: Option<Stroke>,
     typing: Option<Stroke>,
+    /// How many bytes at the end of the words being typed an input method
+    /// still composes: seen, and not typed yet.
+    composed: usize,
     tool: Tool,
     ink: usize,
     /// The picture given to the renderer with the marks on it, and whether
@@ -530,6 +534,7 @@ impl Marking {
             undone: Vec::new(),
             drawing: None,
             typing: None,
+            composed: 0,
             tool: Tool::Box,
             ink: 0,
             shown: None,
@@ -570,6 +575,7 @@ impl Marking {
     }
 
     fn end_words(&mut self) {
+        self.compose("");
         if let Some(typing) = self.typing.take()
             && !typing.words.trim().is_empty()
         {
@@ -579,7 +585,31 @@ impl Marking {
         self.stale = true;
     }
 
+    /// Adds to the words being typed, before what is still composed: one
+    /// line, as long as a line of the picture goes.
+    fn write(&mut self, text: &str) {
+        let Some(typing) = &mut self.typing else { return };
+        let line: String = text.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control() && !matches!(c, '\u{f700}'..='\u{f8ff}')).collect();
+        if typing.words.chars().count() + line.chars().count() <= 200 {
+            typing.words.insert_str(typing.words.len() - self.composed, &line);
+            self.stale = true;
+        }
+    }
+
+    /// Shows what an input method composes at the end of the words being
+    /// typed, in the place of what it composed before.
+    fn compose(&mut self, text: &str) {
+        let Some(typing) = &mut self.typing else { return };
+        if self.composed + text.len() > 0 {
+            typing.words.truncate(typing.words.len() - self.composed);
+            typing.words.push_str(text);
+            self.composed = text.len();
+            self.stale = true;
+        }
+    }
+
     fn undo(&mut self) {
+        self.composed = 0;
         if self.typing.take().is_some() {
         } else if let Some(mark) = self.marks.pop() {
             self.undone.push(mark);
@@ -766,7 +796,7 @@ impl Talk {
         let places = places(frame, marking.size());
         let busy = marking.keeping.is_some() || marking.loaded.is_none();
         let mut close = false;
-        match event {
+        match &*text_keys::made(event) {
             Event::Mouse(m) => {
                 let spot = marking.spot(&places, m.x, m.y);
                 match m.kind {
@@ -853,11 +883,12 @@ impl Talk {
                     _ => return true,
                 }
             }
-            Event::Key(k) if k.kind == Some(KeyKind::Down) => {
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
                 let primary = k.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && k.modifiers & modifiers::CONTROL != 0;
                 let shift = k.modifiers & modifiers::SHIFT != 0;
                 let base = k.base.to_ascii_lowercase();
                 let leaving = std::mem::take(&mut marking.leaving);
+                marking.compose("");
                 if let Some(typing) = &mut marking.typing {
                     match k.code {
                         ESCAPE => {
@@ -866,10 +897,13 @@ impl Talk {
                         }
                         RETURN | ENTER => marking.end_words(),
                         DELETE => {
-                            typing.words.pop();
+                            let left = typing.words.len() - vt::graphemes(&typing.words).last().map_or(0, str::len);
+                            typing.words.truncate(left);
                             marking.stale = true;
                         }
                         _ if primary && base == "z" => marking.undo(),
+                        // What a key types comes with it.
+                        _ if !primary && k.modifiers & modifiers::CONTROL == 0 => marking.write(&k.text),
                         _ => return true,
                     }
                 } else {
@@ -900,16 +934,9 @@ impl Talk {
                     }
                 }
             }
-            Event::Text(text) | Event::Paste(text) => {
-                let Some(typing) = &mut marking.typing else { return true };
-                // Words on one line, as long as a line of the picture goes.
-                let line: String = text.lines().next().unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
-                if typing.words.chars().count() + line.chars().count() <= 200 {
-                    typing.words.push_str(&line);
-                    marking.stale = true;
-                }
-            }
-            Event::Key(_) | Event::Scroll(_) | Event::Copy | Event::Marked { .. } => return true,
+            Event::Text(text) | Event::Paste(text) => marking.write(text),
+            Event::Marked { text, .. } => marking.compose(text),
+            Event::Key(_) | Event::Scroll(_) | Event::Copy => return true,
             _ => return false,
         }
         if close {

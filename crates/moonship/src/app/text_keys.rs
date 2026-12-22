@@ -1,6 +1,6 @@
 //! Control and a letter in text: the same in a file, a message and a field.
 use desktop::window::{
-    Key,
+    Event, Key, KeyKind,
     modifiers::{COMMAND, CONTROL, OPTION},
 };
 use std::borrow::Cow;
@@ -39,6 +39,16 @@ pub(super) fn plain(key: &Key, prompt: bool) -> Cow<'_, Key> {
         _ => return Cow::Borrowed(key),
     };
     Cow::Owned(stands_for(key, code, held))
+}
+
+/// What a page with fields of its own takes an event for. A letter that a
+/// dead key or an input method made comes with the key that ended it, and is
+/// text as any other: it means nothing else that this key does.
+pub(super) fn made(event: &Event) -> Cow<'_, Event> {
+    match event {
+        Event::Key(key) if key.composing && key.kind == Some(KeyKind::Down) && !key.text.is_empty() => Cow::Owned(Event::Text(key.text.clone())),
+        _ => Cow::Borrowed(event),
+    }
 }
 
 /// Whether a key types something to be seen: a list that nothing has the
