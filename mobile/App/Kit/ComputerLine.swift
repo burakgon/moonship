@@ -32,7 +32,7 @@ extension NetLine {
             case .connect: (.offline, Text("\(name) is offline"))
             case .signIn: (.needsYou, named ? Text("\(name) needs a sign-in") : Text("Sign-in needed"))
             case .verify: (.needsYou, named ? Text("\(name) is not verified") : Text("Not verified"))
-            case .review: (.needsYou, named ? Text("\(name) was restarted") : Text("Restarted"))
+            case .review: (.needsYou, named ? Text("Moonship restarted on \(name)") : Text("Moonship restarted"))
             }
         self.init(state, text: text, actionTitle: need.title.map { Text($0) }, actionID: id, action: connect)
     }

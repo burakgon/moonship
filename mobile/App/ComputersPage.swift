@@ -144,7 +144,6 @@ struct ComputerStand: Equatable {
     var short: String {
         switch need {
         case .verify: String(localized: "Not verified")
-        case .review: String(localized: "Restarted")
         default: words
         }
     }
@@ -195,7 +194,7 @@ struct ComputerStand: Equatable {
             words = String(localized: "Its identity is not verified")
         case .replaced:
             need = .review
-            words = String(localized: "Restarted: its Terminals are new")
+            words = String(localized: "Moonship restarted")
         }
     }
 

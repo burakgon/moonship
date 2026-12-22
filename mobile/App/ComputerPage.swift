@@ -89,7 +89,7 @@ struct ComputerPage: View {
         if case .verify(let key) = host.state { Verification(host: host, key: key) }
         if case .replaced = host.state {
             Section {
-                Text("Moonship was started anew there. The Terminals this phone knew are gone.")
+                Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
                 Button("Review New Terminals") { host.resumeNewKeeper() }.accessibilityIdentifier("review-terminals")
             }
         }

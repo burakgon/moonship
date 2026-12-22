@@ -271,7 +271,9 @@ import Testing
         #expect(changed.words == said("Not connected") && changed.need == .connect)
         // In More's own row there is room for a word or two.
         #expect(stand(.idle).short == stand(.idle).words && stand(.login).short == stand(.login).words)
-        #expect(stand(.verify("k")).short == said("Not verified") && stand(.replaced).short == said("Restarted"))
+        #expect(stand(.verify("k")).short == said("Not verified"))
+        let anew = stand(.replaced)
+        #expect(anew.short == said("Moonship restarted") && anew.words == anew.short)
         #expect(
             ComputerStand.symbol("Luna’s MacBook Air") == "laptopcomputer"
                 && ComputerStand.symbol("Studio") == "desktopcomputer")

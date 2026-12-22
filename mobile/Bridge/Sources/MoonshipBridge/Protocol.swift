@@ -19,7 +19,7 @@ public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
         case .changedDevice:
             String(localized: "The Moonship identity has changed. Verify this computer and pair it again.")
         case .changedKeeper:
-            String(localized: "Moonship restarted. Choose this computer again to open its new terminals.")
+            String(localized: "Moonship restarted on this computer. Choose it again to see its new Terminals.")
         case .ended: String(localized: "The computer closed the connection.")
         case .timeout: String(localized: "The computer did not answer in time.")
         case .overflow: String(localized: "Too much data in flight. No input was replayed.")

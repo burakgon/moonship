@@ -201,7 +201,7 @@
 "Moonship" = "Moonship";
 "Moonship Bridge exited with code %lld." = "Moonship Bridge %lld koduyla sonlandı.";
 "Moonship Direct" = "Moonship Direct";
-"Moonship restarted. Choose this computer again to open its new terminals." = "Moonship yeniden başladı. Yeni Terminallerini görmek için bu bilgisayarı yeniden seçin.";
+"Moonship restarted on this computer. Choose it again to see its new Terminals." = "Moonship bu bilgisayarda yeniden başladı. Yeni Terminallerini görmek için bu bilgisayarı yeniden seçin.";
 "Moonship verifies both computers. The jump host must allow SSH port forwarding." = "Moonship her iki bilgisayarın kimliğini doğrular. Ara sunucuda SSH port yönlendirmeye izin verilmelidir.";
 "Mosh requires a direct SSH connection." = "Mosh için doğrudan SSH bağlantısı gerekiyor.";
 "Move Controls" = "Denetimleri Taşı";
@@ -1824,7 +1824,7 @@
 "Moonship forgets this project, its rows in the list and its settings here. It does not delete the folder or its workspaces." = "Moonship bu projeyi, listedeki satırlarını ve buradaki ayarlarını unutur. Klasörü ve çalışma alanlarını silmez.";
 "Moonship is open, the computer is awake" = "Moonship açık, bilgisayar uyanık";
 "Moonship there lost touch with its background program, and reconnects." = "Oradaki Moonship arka plan programıyla bağını yitirdi, yeniden bağlanıyor.";
-"Moonship was started anew there. The Terminals this phone knew are gone." = "Moonship orada yeniden başlatıldı. Bu telefonun bildiği Terminaller artık yok.";
+"Moonship restarted on this computer. The Terminals that were open there are closed." = "Moonship bu bilgisayarda yeniden başladı. Orada açık olan Terminaller kapandı.";
 "Name and Address" = "Ad ve Adres";
 "Needs mosh-server on the computer." = "Bilgisayarda mosh-server kurulu olmalı.";
 "No account names, addresses, keys or Terminal contents are in it." = "İçinde hesap adı, adres, anahtar ya da Terminal içeriği yoktur.";
@@ -1860,8 +1860,7 @@
 "Renews %@" = "%@ yenilenir";
 "Report" = "Rapor";
 "Reset Keys…" = "Tuşları Sıfırla…";
-"Restarted" = "Yeniden başladı";
-"Restarted: its Terminals are new" = "Yeniden başladı: Terminalleri yeni";
+"Moonship restarted" = "Moonship yeniden başladı";
 "Review New Terminals" = "Yeni Terminalleri İncele";
 "Review…" = "İncele…";
 "Right of the hinge" = "Menteşenin sağı";
@@ -1941,4 +1940,4 @@
 
 /* A computer that is not reached, named in a list of several. */
 "%@ is not verified" = "%@ doğrulanmadı";
-"%@ was restarted" = "%@ yeniden başladı";
+"Moonship restarted on %@" = "%@ üzerinde Moonship yeniden başladı";

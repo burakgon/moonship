@@ -479,7 +479,7 @@ struct ComputerState: View {
                     case .login:
                         Button("Sign In with SSH") { fleet.panel = .login(host.id) }.prominentAction()
                     case .replaced:
-                        Text("Moonship was started anew there. The Terminals this phone knew are gone.")
+                        Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
                             .foregroundStyle(Ink.secondary)
                         Button("Review New Terminals") { host.resumeNewKeeper() }.prominentAction()
                     case .idle, .suspended, .stopped:
