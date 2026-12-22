@@ -146,9 +146,9 @@ enum PlanWords {
         }
         switch (window.used >= 100, when) {
         case (true, nil): return String(localized: "used up", bundle: bundle)
-        case (true, let when?): return String(localized: "used up · resets \(when)", bundle: bundle)
+        case (true, let when?): return String(localized: "used up · renews \(when)", bundle: bundle)
         case (false, nil): return String(localized: "\(window.left)% left", bundle: bundle)
-        case (false, let when?): return String(localized: "\(window.left)% left · resets \(when)", bundle: bundle)
+        case (false, let when?): return String(localized: "\(window.left)% left · renews \(when)", bundle: bundle)
         }
     }
 }

@@ -609,9 +609,9 @@
 "signed out" = "oturum kapalı";
 "%lld%% left" = "%%%lld kaldı";
 "%lld%%" = "%%%lld";
-"%lld%% left · resets %@" = "%%%1$lld kaldı · %2$@ sıfırlanır";
+"%lld%% left · renews %@" = "%%%1$lld kaldı · %2$@ yenilenir";
 "used up" = "bitti";
-"used up · resets %@" = "bitti · %@ sıfırlanır";
+"used up · renews %@" = "bitti · %@ yenilenir";
 "Signed out on this computer. Start it in a Terminal to sign in." = "Bu bilgisayarda oturum kapalı. Giriş yapmak için onu bir Terminal’de başlatın.";
 "5 h" = "5 sa";
 "%@ 5 h" = "%@ 5 sa";
@@ -688,7 +688,7 @@
 "Begin a new conversation in this chat" = "Bu sohbette yeni bir konuşma başlat";
 "Compact the conversation to free its room" = "Konuşmayı özetleyip yer aç";
 "Plan first, and change nothing until you agree" = "Önce planla, onaylayana kadar hiçbir şeyi değiştirme";
-"Choose the model and effort" = "Modeli ve çaba düzeyini seç";
+"Choose the model and effort" = "Modeli ve eforu seç";
 "A new chat that goes on from the last answer" = "Son yanıttan süren yeni bir sohbet";
 "The changes in this workspace" = "Bu çalışma alanındaki değişiklikler";
 

@@ -346,7 +346,7 @@ struct OptionsSheet: View {
         }
     }
 
-    /// "62% left"; where little is, "10% left · resets 14:30".
+    /// "62% left"; where little is, "10% left · renews 14:30".
     nonisolated static func left(
         _ window: PlanWindow, now: UInt64, zone: TimeZone = .current, bundle: Bundle = .main
     ) -> String {

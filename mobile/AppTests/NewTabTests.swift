@@ -83,14 +83,14 @@ import Testing
         let gb = Locale(identifier: "en_GB")
         func inEnglish(_ w: PlanWindow) -> String { PlanWords.left(w, now: now, zone: zone, locale: gb, bundle: english) }
         func inTurkish(_ w: PlanWindow) -> String { PlanWords.left(w, now: now, zone: zone, locale: gb, bundle: tr) }
-        #expect(inEnglish(window(76, saturday)) == "24% left · resets Sat 00:00")
-        #expect(inTurkish(window(76, saturday)) == "%24 kaldı · Cmt 00:00’da sıfırlanır")
-        #expect(inEnglish(window(100, saturday)) == "used up · resets Sat 00:00")
-        #expect(inTurkish(window(100, saturday)) == "bitti · Cmt 00:00’da sıfırlanır")
-        #expect(inEnglish(window(76, today)) == "24% left · resets 18:00")
-        #expect(inTurkish(window(76, today)) == "%24 kaldı · 18:00’de sıfırlanır")
-        #expect(inEnglish(window(76, later)) == "24% left · resets 28 Dec")
-        #expect(inTurkish(window(76, later)) == "%24 kaldı · 28 Aralık’ta sıfırlanır")
+        #expect(inEnglish(window(76, saturday)) == "24% left · renews Sat 00:00")
+        #expect(inTurkish(window(76, saturday)) == "%24 kaldı · Cmt 00:00’da yenilenir")
+        #expect(inEnglish(window(100, saturday)) == "used up · renews Sat 00:00")
+        #expect(inTurkish(window(100, saturday)) == "bitti · Cmt 00:00’da yenilenir")
+        #expect(inEnglish(window(76, today)) == "24% left · renews 18:00")
+        #expect(inTurkish(window(76, today)) == "%24 kaldı · 18:00’de yenilenir")
+        #expect(inEnglish(window(76, later)) == "24% left · renews 28 Dec")
+        #expect(inTurkish(window(76, later)) == "%24 kaldı · 28 Aralık’ta yenilenir")
         #expect(inEnglish(window(76, nil)) == "24% left" && inTurkish(window(100, nil)) == "bitti")
         #expect(PlanWords.name(window(1, nil), bundle: tr) == "Haftalık")
     }
@@ -162,8 +162,8 @@ import Testing
         }
         let time = Clock.time(Date(timeIntervalSince1970: TimeInterval(now + 3600)), zone: zone)
         #expect(said(38, english) == "62% left" && said(38, tr) == "%62 kaldı")
-        #expect(said(90, english) == "10% left · resets \(time)")
-        #expect(said(100, english) == "used up · resets \(time)")
+        #expect(said(90, english) == "10% left · renews \(time)")
+        #expect(said(100, english) == "used up · renews \(time)")
         #expect(said(90, tr).hasPrefix("%10 kaldı · \(time)"))
     }
 
