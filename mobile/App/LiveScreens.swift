@@ -357,13 +357,15 @@ private struct ClosesWith: ViewModifier {
     }
 }
 
-/// One of them: whose it is, what it shows, and how large. Its size stands
-/// beside the name, or under it where the two have no room in one line.
+/// One of them: whose it is, what it shows, and how large. The words come
+/// first: the size stands beside them only where some fifteen letters have
+/// room there, in every row alike, and under a name that is longer.
 struct LiveRow: View {
     let surface: SharedSurface
     /// It opens over the list, not beside it.
     let opens: Bool
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .body) private var fifteen: CGFloat = 128
 
     var body: some View {
         let large = type.isAccessibilitySize
@@ -377,7 +379,10 @@ struct LiveRow: View {
                 words(over: true)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    words(over: false)
+                    ZStack {
+                        least.hidden()
+                        words(over: false)
+                    }
                     words(over: true)
                 }
             }
@@ -403,9 +408,19 @@ struct LiveRow: View {
         }
     }
 
+    /// The room that every row asks for, whatever its own letters and digits.
+    private var least: some View {
+        HStack(spacing: 12) {
+            Color.clear.frame(width: fifteen, height: 1)
+            Spacer(minLength: 4)
+            Text(verbatim: "0000 × 0000").font(Self.digits).fixedSize()
+        }
+    }
+
+    private static let digits = Font.system(.footnote, design: .monospaced)
+
     private var size: some View {
-        Text(verbatim: "\(surface.width) × \(surface.height)").font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(Ink.secondary)
+        Text(verbatim: "\(surface.width) × \(surface.height)").font(Self.digits).foregroundStyle(Ink.secondary)
             // Whole, however narrow the list and large the text.
             .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
     }

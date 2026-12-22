@@ -43,25 +43,29 @@ import Testing
         #expect(bare == .nothing)
     }
 
-    @Test func aNameIsNotCutForTheSizeBesideIt() {
+    @Test func theWordsOfAScreenComeBeforeItsSize() {
         // As narrow as the list beside a picture on an open Duo.
         func height(
-            _ name: String, _ type: DynamicTypeSize, title: String = "orbit", width: CGFloat = 300
+            _ name: String, _ type: DynamicTypeSize, title: String = "orbit", width: CGFloat = 300,
+            _ pixels: (Int, Int) = (2560, 1440)
         ) -> CGFloat {
             let surface = SharedSurface(
-                id: "window-1", kind: .window, name: name, title: title, width: 2560, height: 1440)
+                id: "window-1", kind: .window, name: name, title: title, width: pixels.0, height: pixels.1)
             let row = LiveRow(surface: surface, opens: false).dynamicTypeSize(type)
             return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 1000)).height
         }
-        #expect(height("Studio Display", .large) == height("Safari", .large))
-        for type in [DynamicTypeSize.xxLarge, .xxxLarge] {
-            // Under the name, a third line.
-            #expect(height("Studio Display", type) > height("Safari", type) + 10)
-            #expect(height("Studio Display", type, width: 500) == height("Safari", type, width: 500))
-        }
-        // A long title is cut, and leaves the size where it is.
+        let beside = height("Safari", .large)
+        #expect(height("Studio Display", .large) == beside)
+        // Under a longer name, a third line. A long title is cut instead.
+        #expect(height("Microsoft PowerPoint", .large) > beside + 10)
         let title = "A window's title that is far longer than any list on a phone is wide"
-        #expect(height("Safari", .large, title: title) == height("Safari", .large))
+        #expect(height("Safari", .large, title: title) == beside)
+        // Under every name at larger text, however short it and its size are.
+        for type in [DynamicTypeSize.xLarge, .xxLarge, .xxxLarge] {
+            let under = height("Studio Display", type)
+            #expect(under > height("Studio Display", type, width: 500) + 10)
+            #expect(height("Safari", type, (456, 972)) == under)
+        }
     }
 
     @Test func aPictureThatEndedSaysWhatTheComputerKnowsOfIt() {
