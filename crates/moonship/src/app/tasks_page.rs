@@ -625,6 +625,8 @@ pub struct TasksPage {
     /// Whether the window shows a tip of this page, to take it away once
     /// the pointer leaves the page.
     pub tipped: bool,
+    /// What the window's own buttons take of its head (`Head::clear`).
+    pub clear: (i32, i32),
 }
 
 /// What the page lays out: its parts, each where it is.
@@ -657,6 +659,7 @@ struct Top {
     /// The search has the keys or holds words in a head too narrow for
     /// it beside the name: the name gives way.
     nameless: bool,
+    clear: (i32, i32),
 }
 
 impl Top {
@@ -670,6 +673,7 @@ impl Top {
             main: (!self.plain_new).then(|| Main { icon: Some(Icon::Plus), key: &key, ..Main::new(NEW) }),
             close: true,
             rule: true,
+            clear: self.clear,
             ..Head::default()
         })
     }
@@ -909,6 +913,7 @@ impl TasksPage {
             opened: None,
             folded: Vec::new(),
             tipped: false,
+            clear: (0, 0),
         }
     }
 
@@ -1971,7 +1976,7 @@ impl TasksPage {
         // No task anywhere: the templates take the whole body, and there
         // is nothing to search or count.
         let empty = none && self.form.is_none();
-        let mut top = Top { search: !empty, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), plain_new: self.form.is_some(), nameless: false };
+        let mut top = Top { search: !empty, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), plain_new: self.form.is_some(), nameless: false, clear: self.clear };
         let mut head = top.with(|h| page::head_at(Rect { height: p(page::HEAD), ..sheet }, h, scale));
         if head.folded.contains(&page::Part::Search) {
             let searching = Top { nameless: true, typed: true, ..top };

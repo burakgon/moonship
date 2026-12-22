@@ -688,6 +688,7 @@ struct Top {
     nameless: bool,
     /// Not even then is there room for the search.
     searchless: bool,
+    clear: (i32, i32),
 }
 
 impl Top {
@@ -707,6 +708,7 @@ impl Top {
             plain: &refresh,
             close: true,
             rule: true,
+            clear: self.clear,
             ..Head::default()
         })
     }
@@ -775,6 +777,8 @@ pub struct PullsPage {
     offered: Option<Row>,
     /// A tip of the page is shown.
     pub tipped: bool,
+    /// What the window's own buttons take of its head (`Head::clear`).
+    pub clear: (i32, i32),
 }
 
 impl PullsPage {
@@ -800,6 +804,7 @@ impl PullsPage {
             start: None,
             offered: None,
             tipped: false,
+            clear: (0, 0),
         }
     }
 
@@ -1159,7 +1164,7 @@ impl PullsPage {
         // A narrow page says only when it was read, as its row folds.
         let narrow = !row.folded.is_empty();
         let left = left.filter(|_| !narrow || when.is_empty());
-        let mut top = Top { left, when, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), narrow, ..Top::default() };
+        let mut top = Top { left, when, typed: !self.search.value.is_empty() || !self.search.composing.is_empty(), narrow, clear: self.clear, ..Top::default() };
         let mut head = top.with(|h| page::head_at(head_r, h, scale));
         // Where the two do not both show whole, when it was read stays.
         if top.left.is_some() && !top.when.is_empty() && !top.whole(&head) {

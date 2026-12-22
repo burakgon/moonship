@@ -19,6 +19,21 @@ impl Viewer {
         self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some()
     }
 
+    /// Tells the page in the middle what the window's own buttons take of
+    /// its head: it has the strip's place.
+    pub(super) fn clear_middle(&mut self) {
+        let clear = self.bar.as_ref().map_or((0, 0), |bar| bar.frame_middle_room());
+        if let Some(page) = &mut self.tasks_page {
+            page.clear = clear;
+        }
+        if let Some(page) = &mut self.issues_page {
+            page.clear = clear;
+        }
+        if let Some(page) = &mut self.pulls_page {
+            page.clear = clear;
+        }
+    }
+
     /// Whether an event is the page's: a press, a move or a turn of the
     /// wheel in its room, and every other event while it stands. One
     /// outside it goes to the sidebar and the bar as always.

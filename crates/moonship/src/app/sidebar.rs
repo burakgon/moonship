@@ -552,6 +552,8 @@ pub struct Bar {
     /// Where Moonship's strip is the window's top (Linux): the window's own
     /// buttons as the desktop asks for them.
     pub frame: Option<Frame>,
+    /// Where something lies over those buttons, as drawn.
+    frame_covered: RefCell<Vec<Rect>>,
     /// Whether the Main area shows the page new work is written on: the
     /// strip has its one tab, and the list lights "New workspace".
     pub new_work: bool,
@@ -630,6 +632,7 @@ impl Bar {
             chat_lines: RefCell::new(Vec::new()),
             pressed: Cell::new(None),
             frame: None,
+            frame_covered: RefCell::new(Vec::new()),
             new_work: false,
             numbered: HashSet::new(),
             widths: Widths::default(),
@@ -3522,6 +3525,74 @@ mod tests {
             let (x, y) = middle(tabs[2]);
             assert_eq!(bar.button_at(x, y), Some(Button::Section(Panel::FindInFiles)));
         }
+    }
+
+    fn meet(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    #[test]
+    fn the_panels_tabs_end_before_the_windows_own_buttons_in_its_head() {
+        let mut bar = window(&[1], (1600, 800));
+        for layout in [":minimize,maximize,close", "close:minimize", ":close", "close,minimize,maximize:"] {
+            bar.frame = Some(Frame::from_layout(layout, false));
+            for width in [panel::WIDTH, 0., 270., 520.] {
+                bar.resize_panel(width);
+                bar.lay_out((1600, 800), 1.0);
+                let tabs: Vec<Rect> = ["changes", "files", "find-in-files"].iter().map(|name| place(&bar, &format!("button {name}")).expect(name)).collect();
+                assert!(tabs.windows(2).all(|two| two[0].x + two[0].width < two[1].x), "{layout} {width}: {tabs:?}");
+                let own: Vec<Rect> = bar.frame_buttons().into_iter().map(|(_, rect)| rect).collect();
+                assert!(tabs.iter().all(|tab| own.iter().all(|button| !meet(*tab, *button))), "{layout} {width}: {tabs:?} {own:?}");
+                for (tab, panel) in tabs.into_iter().zip([Panel::Changes, Panel::Files, Panel::FindInFiles]) {
+                    let (x, y) = middle(tab);
+                    assert_eq!(bar.button_at(x, y), Some(Button::Section(panel)), "{layout} {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_in_the_middle_leaves_the_windows_own_buttons_free_on_its_head() {
+        use super::super::page::{self, Head, Part};
+        for hidden in [false, true] {
+            let mut bar = window(&[1], (1600, 800));
+            bar.hidden = hidden;
+            let mut layouts = vec![None];
+            layouts.extend([":minimize,maximize,close", "close:minimize", "close,minimize,maximize:", ":"].map(Some));
+            for layout in layouts {
+                bar.frame = layout.map(|layout| Frame::from_layout(layout, false));
+                bar.lay_out((1600, 800), 1.0);
+                let head = Head { name: "Pull Requests", close: true, clear: bar.frame_middle_room(), ..Head::default() };
+                let laid = page::head_at(Rect { height: 40, ..bar.middle() }, &head, 1.0);
+                let (name, close) = (laid.spots.rect(Part::Name).unwrap(), laid.spots.rect(Part::Close).unwrap());
+                for (button, own) in bar.frame_buttons() {
+                    assert!(!meet(name, own) && !meet(close, own), "{hidden} {layout:?} {button:?}: {name} {close} {own}");
+                }
+                // The Mac's lights are where the strip's first button is not.
+                assert!(!hidden || f64::from(name.x) >= bar.lights(), "{layout:?}: {name}");
+                // With nothing there, its parts stand as in any head.
+                if !hidden && layout.is_none_or(|layout| layout.ends_with(':')) {
+                    assert_eq!((name.x, close.x + close.width), (bar.middle().x + 18, 1600 - 6 - 14));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_lies_over_the_windows_own_buttons_has_the_press() {
+        let mut bar = window(&[1], (640, 460));
+        bar.frame = Some(Frame::from_layout(":minimize,maximize,close", false));
+        bar.lay_out((640, 460), 1.0);
+        let own = |control| Some(Button::Window(control));
+        let (left, right) = ((610., 26.), (630., 26.));
+        assert_eq!((bar.button_at(left.0, left.1), bar.button_at(right.0, right.1)), (own(Control::Close), own(Control::Close)));
+        // A card that ends in the middle of Close, over the dimmed window.
+        let card = filled(Rect { x: 8, y: 8, width: 612, height: 440 }, 12., 1.0, [40, 40, 40, 255]);
+        bar.cover_frame(&[filled(Rect { x: 0, y: 0, width: 640, height: 460 }, 0., 1.0, [0, 0, 0, 90]), card]);
+        assert_eq!((bar.button_at(left.0, left.1), bar.button_at(right.0, right.1)), (None, own(Control::Close)));
+        assert_eq!(bar.button_at(570., 26.), None);
+        bar.cover_frame(&[]);
+        assert_eq!(bar.button_at(left.0, left.1), own(Control::Close));
     }
 
     #[test]

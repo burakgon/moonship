@@ -438,6 +438,9 @@ pub struct Head<'a> {
     /// Lines added and removed, after the state: "+32" in the good ink,
     /// "−10" in the bad, each where it is not nought (a diff's).
     pub counts: Option<(usize, usize)>,
+    /// What it leaves free at its start and at its end, in pixels: the
+    /// window's own buttons stand there (a page's in the window's middle).
+    pub clear: (i32, i32),
 }
 
 impl Head<'_> {
@@ -545,8 +548,8 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     let top = r.y + (r.height - px(between + 16.)) / 2;
     let mid = if item_two { top + px(10.) } else { r.y + r.height / 2 };
     let at = |x: i32, width: i32| Rect { x, y: mid - ctl / 2, width, height: ctl };
-    let left = r.x + px(LEFT);
-    let mut right = r.x + r.width - px(RIGHT);
+    let left = r.x + px(LEFT) + h.clear.0;
+    let mut right = r.x + r.width - px(RIGHT) - h.clear.1;
     let mut laid = HeadLaid { rect: r, ..HeadLaid::default() };
     if h.close {
         right -= ctl;
@@ -735,7 +738,7 @@ pub fn head_at(r: Rect, h: &Head<'_>, scale_: f64) -> HeadLaid {
     // An item's controls, and its question, stand in its name's line: its
     // state runs on under them.
     if item_two {
-        limit = r.x + r.width - px(RIGHT);
+        limit = r.x + r.width - px(RIGHT) - h.clear.1;
     }
     if h.ahead > 0. && limit - state_line.x >= px(h.ahead) {
         let high = px(20.);

@@ -73,6 +73,8 @@ mod temp;
 mod upkeep;
 #[path = "versions.rs"]
 mod versions;
+#[path = "window_buttons.rs"]
+mod window_buttons;
 #[path = "welcome.rs"]
 mod welcome;
 

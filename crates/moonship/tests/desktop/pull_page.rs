@@ -406,9 +406,9 @@ fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it
     // The selects with no room are in "Filters", after the others.
     let mut selects: Vec<[i32; 4]> = scene.lines().filter(|line| line.starts_with("pulls picker-")).map(|line| rect_of(line, &format!("{} ", line.splitn(3, ' ').take(2).collect::<Vec<_>>().join(" ")))).collect();
     selects.sort();
-    let [needs, open, merged, _] = row;
+    let ([needs, open, merged, _], page) = (row, rect_of(&scene, "pulls page "));
     assert!(needs[0] + needs[2] <= open[0] && merged[0] + merged[2] <= selects[0][0], "{scene}");
-    assert!(selects.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]) && selects.iter().all(|s| s[0] + s[2] <= close[0] + close[2]), "{scene}");
+    assert!(selects.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]) && selects.iter().all(|s| s[0] + s[2] <= page[0] + page[2]), "{scene}");
     assert!(scene.lines().any(|line| line.starts_with("pulls filter-open ") && line.ends_with(" chosen 2")), "{scene}");
     // The projects read are not named in the head.
     assert!(scene.lines().filter(|line| line.starts_with("pulls says ")).all(|line| !line.contains("Orbit")), "{scene}");

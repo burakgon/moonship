@@ -183,6 +183,7 @@ struct Top {
     /// The search has the keys or holds words in a head too narrow for
     /// it beside the name: the name gives way.
     nameless: bool,
+    clear: (i32, i32),
 }
 
 impl Top {
@@ -198,6 +199,7 @@ impl Top {
             plain: &new,
             close: true,
             rule: true,
+            clear: self.clear,
             ..Head::default()
         })
     }
@@ -555,6 +557,8 @@ pub struct IssuesPage {
     /// What the agent of the workspace in front is called, as the window
     /// tells it: its button names it.
     pub agent: Option<String>,
+    /// What the window's own buttons take of its head (`Head::clear`).
+    pub clear: (i32, i32),
     label: Option<String>,
     milestone: Option<String>,
     search: TextField,
@@ -846,6 +850,7 @@ impl IssuesPage {
             editing: None,
             began: Default::default(),
             agent: None,
+            clear: (0, 0),
             label: None,
             milestone: None,
             search: TextField::new(String::new(), false),
@@ -2131,7 +2136,7 @@ impl IssuesPage {
         // Issue and ×. Where the search has no room beside the name, it
         // takes the name's while it has the keys or holds words.
         let typed = !self.search.value.is_empty() || !self.search.composing.is_empty();
-        let mut top = Top { said: self.head_bits(), search: true, typed, nameless: false };
+        let mut top = Top { said: self.head_bits(), search: true, typed, nameless: false, clear: self.clear };
         let head_r = Rect { height: p(page::HEAD), ..sheet };
         let mut head = top.with(|h| page::head_at(head_r, h, scale));
         if head.folded.contains(&page::Part::Search) {

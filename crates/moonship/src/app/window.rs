@@ -1879,6 +1879,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        self.clear_middle();
         #[cfg(target_os = "linux")]
         if self.frame_input(view, &event) {
             return;
@@ -3754,6 +3755,7 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         #[cfg(target_os = "linux")]
         self.sync_frame(view);
+        self.clear_middle();
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
         // The bar shows the account of the session in front (0.31).
@@ -3859,6 +3861,8 @@ impl Viewer {
         // In a narrow window the panel lies over everything the card shows.
         let veiled = self.bar.as_ref().is_some_and(|bar| bar.panel_over().is_some());
         let mut over = Vec::new();
+        // After how many of them the window's own buttons are drawn.
+        let mut framed = 0;
         // First of what is over the Terminals, and so under every card: only
         // there do the panel's lists end where they are to.
         if !veiled {
@@ -3878,6 +3882,7 @@ impl Viewer {
                 }
             }
             over.extend(bar.over(&self.theme));
+            framed = over.len();
             if !waiting {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
@@ -3945,6 +3950,7 @@ impl Viewer {
         self.draw_new_work(view, &mut over);
         if veiled && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
+            framed = over.len();
             self.draw_panel(view, behind, &mut over);
         }
         self.draw_welcome(&mut over);
@@ -3971,6 +3977,11 @@ impl Viewer {
         self.draw_tasks_page(view, &mut over);
         self.draw_issues_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
+        // They stand on the head of a page in the middle as on the strip.
+        if self.middle_open() && let Some(bar) = &self.bar {
+            bar.frame_marks(&self.theme, &mut over);
+            framed = over.len();
+        }
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over, pull_files);
         self.draw_agent_picker_over_page(view, &mut over);
@@ -3986,6 +3997,9 @@ impl Viewer {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         self.draw_floating(&mut over);
+        if let Some(bar) = &self.bar {
+            bar.cover_frame(&over[framed..]);
+        }
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() {
