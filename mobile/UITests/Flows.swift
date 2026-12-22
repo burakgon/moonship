@@ -4139,8 +4139,9 @@ final class Flows: XCTestCase {
     /// keyboard stays up for the program it goes to.
     func testHardwareNavigation() throws {
         try start()
-        connectSimulatedKeyboard()
         func press(_ key: String, _ flags: XCUIElement.KeyModifierFlags = .command, shows id: String) {
+            // ⌘ goes down before the number, as on a keyboard one has.
+            connectSimulatedKeyboard()
             app.typeKey(key, modifierFlags: flags)
             let canvas = element("terminal-canvas-" + id)
             XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
@@ -4153,7 +4154,6 @@ final class Flows: XCTestCase {
         press("[", [.command, .shift], shows: "1")
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
-        connectSimulatedKeyboard()
         press("2", shows: "2")
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
         press("1", shows: "1")
@@ -4376,7 +4376,7 @@ final class Flows: XCTestCase {
         }
         capture("New tab", fold: false)
         menuButton("Open with Options…").tap()
-        XCTAssertTrue(element("new-tab-terminal").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element("new-tab-start").waitForExistence(timeout: 5), app.debugDescription)
         putAway()
     }
 
