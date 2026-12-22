@@ -174,7 +174,9 @@ final class TerminalInput: UITextView, UITextViewDelegate {
             terminal.inputOwner = nil
             // The field over the keys took it, and the keyboard is still up;
             // or what stands over the session, which gives it back.
-            if terminal.keyboard && !terminal.composing && fleet?.covered != true { terminal.keyboard = false }
+            if terminal.keyboard && !terminal.composing && fleet?.covered != true && !isAsked {
+                terminal.keyboard = false
+            }
         }
     }
 
@@ -454,6 +456,10 @@ final class GridView: UIView {
 
     private func applyKeyboard() {
         guard window != nil, fleet?.covered != true else { return }
+        if isAsked {
+            // What the session wants meanwhile, it has once that is answered.
+            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.applyKeyboard() }
+        }
         isAccessibilityElement = !wantsKeyboard
         input.isAccessibilityElement = wantsKeyboard
         if wantsKeyboard && !input.isFirstResponder {
@@ -840,4 +846,17 @@ final class GridView: UIView {
         default: break
         }
     }
+}
+
+extension UIView {
+    /// The controller over all others in this view's window.
+    private var topmost: UIViewController? {
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
+    /// The system asks something over the window. The keyboard is only lent
+    /// to that: nobody put it away, and the system gives it back by itself.
+    var isAsked: Bool { (topmost as? UIAlertController)?.isBeingDismissed == false }
 }

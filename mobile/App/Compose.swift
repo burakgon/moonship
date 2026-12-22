@@ -98,7 +98,8 @@ struct ComposeField: UIViewRepresentable {
             guard let view = view as? ComposeView, let terminal = view.terminal else { return }
             DispatchQueue.main.async { [weak view, weak terminal] in
                 guard let view, let terminal, view.window != nil, !view.isFirstResponder,
-                    view.terminal === terminal, terminal.composing, terminal.keyboard, view.fleet?.covered != true
+                    view.terminal === terminal, terminal.composing, terminal.keyboard,
+                    view.fleet?.covered != true, !view.isAsked
                 else { return }
                 terminal.keyboard = false
             }
@@ -164,7 +165,7 @@ final class ComposeView: UITextView {
 
     /// As it is wanted now: it may have been put away, or the field closed, since this was asked.
     private func applyKeyboard() {
-        guard window != nil, let terminal, terminal.composing, fleet?.covered != true else { return }
+        guard window != nil, let terminal, terminal.composing, fleet?.covered != true, !isAsked else { return }
         if terminal.keyboard && !isFirstResponder {
             becomeFirstResponder()
         } else if !terminal.keyboard && isFirstResponder {

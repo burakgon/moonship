@@ -153,6 +153,18 @@ final class WindowTests: XCTestCase {
         XCTAssertTrue(interior.becomeFirstResponder())
         XCTAssertTrue(terminal.keyboard)
 
+        // Taken for a question of the system's, it is back once that is answered.
+        let question = UIAlertController(title: "Question", message: nil, preferredStyle: .alert)
+        root.present(question, animated: false)
+        for _ in 0..<80 where interior.isFirstResponder { try await Task.sleep(for: .milliseconds(50)) }
+        await drainFocusEvents()
+        XCTAssertTrue(!interior.isFirstResponder && terminal.keyboard)
+        root.dismiss(animated: false)
+        for _ in 0..<80 where !interior.isFirstResponder || root.presentedViewController != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(interior.isFirstResponder && terminal.keyboard)
+
         // Closed, the program has the keyboard before the field is gone.
         terminal.closeCompose()
         XCTAssertTrue(grid.input.isFirstResponder)
@@ -209,6 +221,19 @@ final class WindowTests: XCTestCase {
         field.removeFromSuperview()
         fleet.panel = nil
         try await wait { input.isFirstResponder }
+        XCTAssertTrue(input.isFirstResponder && terminal.keyboard)
+
+        // So does a question of the system's, whatever goes on meanwhile.
+        let question = UIAlertController(title: "Question", message: nil, preferredStyle: .alert)
+        root.present(question, animated: false)
+        try await wait { !input.isFirstResponder }
+        terminal.ready = false
+        try await Task.sleep(for: .milliseconds(200))
+        terminal.ready = true
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(terminal.keyboard && !input.isFirstResponder)
+        root.dismiss(animated: false)
+        try await wait { input.isFirstResponder && root.presentedViewController == nil }
         XCTAssertTrue(input.isFirstResponder && terminal.keyboard)
 
         // Put away by the person, it stays away.
