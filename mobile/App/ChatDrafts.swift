@@ -211,13 +211,16 @@ extension ChatFeed {
         restore(editing)
     }
 
-    func ask(_ line: [String: Any]) {
+    /// Whether the chat took it: its refusal is said over the field.
+    @discardableResult func ask(_ line: [String: Any]) -> Task<Bool, Never> {
         Task {
             do {
                 try await session.request(line)
+                return true
             } catch ChatFailure.refused(let why) {
                 problemWithSend = why
             } catch {}
+            return false
         }
     }
 }

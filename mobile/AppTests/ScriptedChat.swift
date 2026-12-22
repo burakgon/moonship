@@ -85,7 +85,15 @@ import Testing
         [
             "phase": asks.isEmpty ? working ? "working" : "quiet" : "asking", "can": can, "form": "chat", "asks": asks,
             "queue": queue, "options": options,
-        ]
+        ].merging(plan) { $1 }
+    }
+
+    /// How its plan stands, as its state tells it.
+    private var plan = [String: Any]()
+    func plan(_ told: [String: Any]) {
+        plan = told
+        open()
+        if reached { say(line(["n": 0, "state": state])) }
     }
 
     private func answer(_ line: [String: Any]) -> [String] {

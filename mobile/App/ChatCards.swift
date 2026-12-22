@@ -813,6 +813,11 @@ struct ChatBlocked: View {
     let feed: ChatFeed
     var folded = false
     var unfold: (() -> Void)?
+    /// The case whose ways on have stood for a moment. One takes another's
+    /// place as it is pressed, and a second tap was meant for the first.
+    @State private var stands: String?
+    /// "continue" went: a second tap sends no second one.
+    @State private var sent = false
 
     /// What stops it, if anything does.
     enum Block: Equatable {
@@ -900,6 +905,10 @@ struct ChatBlocked: View {
             default: long
             }
         let carries = (presses.contains(.carry) || presses.contains(.at)) && feed.lastWholeTurn != nil
+        let stood = stands == (state?.rawValue ?? "")
+        let taken = { (way: @escaping () -> Void) -> () -> Void in { if stood { way() } } }
+        let goOn = taken(goOnNow)
+        let carry = taken(carryOn)
         AskPlane(
             sign: .limit, title: Text(verbatim: title),
             trailing: state == .usedUp ? until.map { Text("Renews at \(read($0))") } : nil,
@@ -910,50 +919,60 @@ struct ChatBlocked: View {
                 if let until, can {
                     // Goes on by itself once the plan renews.
                     pair(
-                        carries: carries,
+                        carry: carries ? carry : nil,
                         main: String(localized: "Go On at \(read(until))"),
-                        id: "chat-going-at"
-                    ) { feed.ask(["do": "go-on", "at": "reset"]) }
+                        id: "chat-going-at", act: taken { feed.ask(["do": "go-on", "at": "reset"]) })
                 } else {
-                    pair(carries: carries, main: String(localized: "Go On Now"), id: "chat-going-now") { goOnNow() }
+                    pair(
+                        carry: carries ? carry : nil,
+                        main: String(localized: "Go On Now"), id: "chat-going-now", act: goOn)
                 }
             case .goesOn?:
                 AnswerPair(
                     plain: Text("Don’t Go On"), main: Text("Go On Now"), plainID: "chat-going-off",
                     mainID: "chat-going-now",
-                    onPlain: { feed.ask(["do": "go-on", "at": "off"]) }, onMain: { goOnNow() })
+                    onPlain: taken { feed.ask(["do": "go-on", "at": "off"]) }, onMain: goOn)
             default:
                 if presses.contains(.now) {
-                    pair(carries: carries, main: String(localized: "Go On Now"), id: "chat-going-now") { goOnNow() }
+                    pair(
+                        carry: carries ? carry : nil,
+                        main: String(localized: "Go On Now"), id: "chat-going-now", act: goOn)
                 } else if carries {
-                    carry(main: true)
+                    Button(action: carry) { Text(verbatim: carryWords).frame(maxWidth: .infinity, minHeight: 30) }
+                        .buttonStyle(ProminentWhen(main: true)).buttonBorderShape(.capsule)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("chat-going-carry")
                 }
             }
+        }
+        .task(id: state) {
+            (stands, sent) = (nil, false)
+            try? await Task.sleep(for: ChatAsk.settle(typing: false))
+            if !Task.isCancelled { stands = state?.rawValue ?? "" }
         }
     }
 
     private func goOnNow() {
-        feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
+        guard !sent else { return }
+        sent = true
+        let asked = feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
+        Task { if await !asked.value { sent = false } }
     }
 
     /// Continue With… beside the way on, where there is a turn to go on from.
-    @ViewBuilder private func pair(carries: Bool, main: String, id: String, act: @escaping () -> Void) -> some View {
-        if carries {
+    @ViewBuilder private func pair(
+        carry: (() -> Void)?, main: String, id: String, act: @escaping () -> Void
+    ) -> some View {
+        if let carry {
             AnswerPair(
                 plain: Text(verbatim: carryWords), main: Text(verbatim: main), plainID: "chat-going-carry", mainID: id,
-                onPlain: carryOn, onMain: act)
+                onPlain: carry, onMain: act)
         } else {
             Button(action: act) { Text(verbatim: main).frame(maxWidth: .infinity, minHeight: 30) }
                 .buttonStyle(.borderedProminent).tint(Brand.blue).buttonBorderShape(.capsule)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier(id)
         }
-    }
-
-    private func carry(main: Bool) -> some View {
-        Button(action: carryOn) { Text(verbatim: carryWords).frame(maxWidth: .infinity, minHeight: 30) }
-            .buttonStyle(ProminentWhen(main: main)).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
-            .accessibilityIdentifier("chat-going-carry")
     }
 
     /// The profile that goes on in its place, or one the person chooses.
