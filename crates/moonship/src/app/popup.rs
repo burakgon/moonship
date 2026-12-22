@@ -539,11 +539,11 @@ impl Popup {
         if fresh {
             self.typed.0.clear();
         }
-        self.typed = (format!("{}{}", self.typed.0, words.to_lowercase()), Some(Instant::now()));
+        self.typed = (format!("{}{words}", self.typed.0), Some(Instant::now()));
         let wanted = self.typed.0.trim_start().to_owned();
         let count = self.lines.len();
         let start = self.on.map_or(0, |at| if fresh { at + 1 } else { at });
-        let found = (0..count).map(|i| (start + i) % count).find(|&at| self.usable(at) && self.row(at).is_some_and(|row| row.title.to_lowercase().starts_with(&wanted)));
+        let found = (0..count).map(|i| (start + i) % count).find(|&at| self.usable(at) && self.row(at).is_some_and(|row| crate::letters::begins(&row.title, &wanted)));
         if found.is_some() {
             self.on = found;
             self.reveal(size, scale_);

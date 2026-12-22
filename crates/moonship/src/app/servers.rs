@@ -97,13 +97,7 @@ impl Servers {
             .iter()
             .enumerate()
             .filter_map(|(index, row)| {
-                let name = format!(
-                    "{} localhost:{} {} {}",
-                    row.runtime.to_ascii_lowercase(),
-                    row.port,
-                    row.endpoint(),
-                    self.route.name().to_ascii_lowercase()
-                );
+                let name = search::fold(&format!("{} localhost:{} {} {}", row.runtime, row.port, row.endpoint(), self.route.name()));
                 query
                     .split_whitespace()
                     .all(|word| name.contains(word))

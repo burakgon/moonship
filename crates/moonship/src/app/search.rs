@@ -1,30 +1,6 @@
 //! Query normalization shared by the terminal and computer pickers.
 
-pub(super) fn fold(value: &str) -> String {
-    if value.is_ascii() {
-        return value.to_ascii_lowercase();
-    }
-    value
-        .chars()
-        .flat_map(char::to_lowercase)
-        .filter_map(|c| {
-            Some(match c {
-                '\u{300}'..='\u{36f}' => return None,
-                'ç' => 'c',
-                'ğ' => 'g',
-                'ı' => 'i',
-                'ş' => 's',
-                'ä' | 'á' | 'â' | 'à' | 'ã' | 'å' => 'a',
-                'é' | 'ë' | 'ê' | 'è' => 'e',
-                'í' | 'ï' | 'î' | 'ì' => 'i',
-                'ñ' => 'n',
-                'ö' | 'ó' | 'ô' | 'ò' | 'õ' => 'o',
-                'ü' | 'ú' | 'û' | 'ù' => 'u',
-                other => other,
-            })
-        })
-        .collect()
-}
+pub(super) use crate::letters::folded as fold;
 
 /// How well `word` is found in a name, where it belongs or what else is said
 /// of it, all folded: the less, the better; None if it is not.
@@ -73,42 +49,25 @@ fn in_order(word: &str, text: &str) -> bool {
     ends.contains(&true)
 }
 
-/// Retain grapheme boundaries when matching normalized Unicode.
-pub(super) fn search_line(
-    text: &str,
-    term: &str,
-    mut add: impl FnMut(std::ops::Range<usize>) -> bool,
-) {
-    if term.is_empty() {
-        return;
+/// Where what was typed is in a text, as `same` tells a letter of it from one
+/// there: each of whole characters as a person sees them, a face with the
+/// colour of its skin. Until `add` has enough.
+pub(super) fn search_line(text: &str, typed: &str, same: fn(char, char) -> bool, mut add: impl FnMut(std::ops::Range<usize>) -> bool) {
+    let found = crate::letters::places(text, typed, same, |_, _| true);
+    // Where each character ends, the first at the start: ASCII is its bytes.
+    let mut ends = vec![0];
+    if !found.is_empty() && !text.is_ascii() {
+        ends.extend(vt::graphemes(text).scan(0, |at, character| {
+            *at += character.len();
+            Some(*at)
+        }));
     }
-    let normalized = fold(text);
-    if !normalized.contains(term) {
-        return;
-    }
-    if text.is_ascii() {
-        for (at, part) in normalized.match_indices(term) {
-            if !add(at..at + part.len()) {
-                break;
-            }
-        }
-        return;
-    }
-    // A match in folded text must address the *original* character, even
-    // when lowercasing expands it or a combining accent is stripped.
-    let mut offsets = Vec::new();
-    let mut start = 0;
-    for cluster in vt::graphemes(text) {
-        offsets.extend(std::iter::repeat_n(
-            start..start + cluster.len(),
-            fold(cluster).len(),
-        ));
-        start += cluster.len();
-    }
-    for (i, part) in normalized.match_indices(term) {
-        if let (Some(a), Some(b)) = (offsets.get(i), offsets.get(i + part.len() - 1))
-            && !add(a.start..b.end)
-        {
+    for (at, end) in found {
+        let whole = match ends.partition_point(|e| *e < end) {
+            last if last < ends.len() => ends[ends.partition_point(|e| *e <= at) - 1]..ends[last],
+            _ => at..end,
+        };
+        if !add(whole) {
             break;
         }
     }

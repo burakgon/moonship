@@ -2,10 +2,11 @@
 //! for this window. Reflow cannot change a copy, edit or line reference.
 use crate::{
     app::{
-        search::{fold, search_line},
+        search::search_line,
         text_field::TextField,
         undo::Run,
     },
+    letters,
     review::files::{Document, MAX},
 };
 use std::ops::Range;
@@ -180,6 +181,14 @@ pub(super) struct Find {
     /// field, rather than the query, has the keys.
     pub replace: Option<TextField>,
     pub on_replace: bool,
+}
+impl Find {
+    /// How a letter that was typed is told in the file. With a Replace under
+    /// it what is found is what goes, letter for letter: "kir" there is no
+    /// "kır".
+    fn letters(&self) -> fn(char, char) -> bool {
+        if self.replace.is_some() { letters::same } else { letters::meant }
+    }
 }
 
 pub(super) struct Editor {
@@ -625,11 +634,7 @@ impl Editor {
         let Some(f) = &mut self.find else { return };
         f.hits.clear();
         f.index = None;
-        let key = fold(&f.query.value);
-        if key.is_empty() {
-            return;
-        }
-        search_line(&self.field.value, &key, |span| {
+        search_line(&self.field.value, &f.query.value, f.letters(), |span| {
             f.hits.push(span);
             f.hits.len() < 10000
         });
@@ -669,11 +674,10 @@ impl Editor {
     pub fn replace_all(&mut self) -> Result<usize, &'static str> {
         let Some(f) = &self.find else { return Ok(0) };
         let with = f.replace.as_ref().map_or("", |r| r.value.as_str());
-        let key = fold(&f.query.value);
         let text = &self.field.value;
         let mut out = String::with_capacity(text.len());
         let (mut at, mut count) = (0, 0);
-        search_line(text, &key, |span| {
+        search_line(text, &f.query.value, letters::same, |span| {
             if span.start >= at && let Some(before) = text.get(at..span.start) {
                 out.push_str(before);
                 out.push_str(with);
@@ -769,6 +773,29 @@ mod tests {
         assert_eq!(e.field.cursor, e.field.value.len());
         assert!(e.quote().is_err())
     }
+    #[test]
+    fn replace_writes_over_the_letters_that_were_typed_and_find_shows_what_goes() {
+        let looked = |e: &mut Editor, typed: &str| {
+            e.find.get_or_insert_default().query = TextField::new(typed.to_owned(), false);
+            e.reindex(false);
+            e.find.iter().flat_map(|f| f.hits.clone()).map(|r| e.field.value[r].to_owned()).collect::<Vec<_>>()
+        };
+        let mut e = sample("This is an iş.\nKır, kir\n");
+        // Only found, a letter typed without its mark has any.
+        assert_eq!(looked(&mut e, "is"), ["is", "is", "iş"]);
+        assert_eq!(looked(&mut e, "kir"), ["Kır", "kir"]);
+        // To be replaced, it is that letter.
+        e.find.get_or_insert_default().replace = Some(TextField::new("görev".into(), false));
+        assert_eq!(looked(&mut e, "kir"), ["kir"]);
+        assert_eq!(looked(&mut e, "iş"), ["iş"]);
+        assert_eq!(e.replace_all(), Ok(1));
+        assert_eq!(e.field.value, "This is an görev.\nKır, kir\n");
+        assert_eq!(looked(&mut e, "KIR"), ["Kır", "kir"]);
+        assert_eq!(looked(&mut e, "kır"), ["Kır"]);
+        assert_eq!(e.replace_all(), Ok(1));
+        assert_eq!(e.field.value, "This is an görev.\ngörev, kir\n");
+    }
+
     #[test]
     fn selection_replacement_undo_and_redo_preserve_bytes_and_anchor() {
         let mut e = sample("At\nβ\nγ");

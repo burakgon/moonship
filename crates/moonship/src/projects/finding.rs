@@ -11,6 +11,7 @@
 //! match, files over a megabyte left out, a cap on matches in all and in
 //! one file, and a time after which what was found is answered as it is.
 use crate::chat::js::J;
+use crate::letters;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::UnixStream;
@@ -148,23 +149,30 @@ fn search(root: &Path, git: bool, query: &Query, stop: &Stop, found: &mut Found)
         return search_by_pattern(root, git, query, stop, found);
     }
     if let Some(rg) = crate::agents::program_path("rg") {
-        found.by = "ripgrep";
-        let ended = run(ripgrep(&rg, root, query), stop, |line| match parse_ripgrep(line) {
-            Some((path, number, text)) => found.add(&path, number, &text, query, true),
-            None => true,
-        })?;
-        return Ok(ended);
+        return by_ripgrep(&rg, root, query, stop, found);
     }
     if git {
-        found.by = "git grep";
-        let ended = run(git_grep(root, query)?, stop, |line| match parse_git(line) {
-            Some((path, number, text)) => found.add(&path, number, &text, query, true),
-            None => true,
-        })?;
-        return Ok(ended);
+        return by_git(root, query, stop, found);
     }
     found.by = "Moonship";
     walk(root, query, stop, found)
+}
+
+fn by_ripgrep(rg: &Path, root: &Path, query: &Query, stop: &Stop, found: &mut Found) -> Result<Option<&'static str>, String> {
+    found.by = "ripgrep";
+    run(ripgrep(rg, root, query), stop, |line| match parse_ripgrep(line) {
+        Some((path, number, text)) => found.add(&path, number, &text, query, true),
+        None => true,
+    })
+}
+
+fn by_git(root: &Path, query: &Query, stop: &Stop, found: &mut Found) -> Result<Option<&'static str>, String> {
+    found.by = "git grep";
+    let marked = git_words(query).is_none();
+    run(git_grep(root, query)?, stop, |line| match parse_git(line) {
+        Some((path, number, text)) => found.add(&path, number, &text, query, marked),
+        None => true,
+    })
 }
 
 fn ripgrep(rg: &Path, root: &Path, query: &Query) -> Command {
@@ -183,17 +191,35 @@ fn ripgrep(rg: &Path, root: &Path, query: &Query) -> Command {
         "--max-count=100",
         "--max-columns=4096",
         "--max-columns-preview",
-        "--fixed-strings",
     ]);
     command.arg(if query.case { "--case-sensitive" } else { "--ignore-case" });
+    let words = i_in_any_case(query, |c| match c {
+        'I' => "[iİı]".into(),
+        'ı' => "(?-i:[ıI])".into(),
+        'i' | 'İ' => "[iİ]".into(),
+        c if r"\.+*?()|[]{}^$#&-~".contains(c) => format!(r"\{c}"),
+        c => c.into(),
+    });
+    if words.is_none() {
+        command.arg("--fixed-strings");
+    }
     if query.word {
         command.arg("--word-regexp");
     }
     for pattern in &query.files {
         command.arg("--glob").arg(pattern.trim_start_matches("./"));
     }
-    command.arg("--regexp").arg(&query.words).arg("--").arg(".");
+    command.arg("--regexp").arg(words.as_ref().unwrap_or(&query.words)).arg("--").arg(".");
     command
+}
+
+/// The words as a regular expression of a tool's, `written` a character at a
+/// time, where they have an i whose case is left aside: a tool takes i and I
+/// for one another alone, not İ and i nor ı and I. None where it is to look
+/// for the words as they are.
+fn i_in_any_case(query: &Query, written: impl Fn(char) -> String) -> Option<String> {
+    let i = |c: char| matches!(c, 'i' | 'I' | 'İ' | 'ı');
+    (!query.case && query.words.contains(i)).then(|| query.words.chars().map(written).collect())
 }
 
 /// `path NUL number : text`, as ripgrep writes with `--null`.
@@ -208,14 +234,16 @@ fn parse_ripgrep(line: &[u8]) -> Option<(String, usize, String)> {
 
 fn git_grep(root: &Path, query: &Query) -> Result<Command, String> {
     let mut command = git(root)?;
-    command.args(["grep", "--line-number", "-I", "--null", "--no-color", "--fixed-strings", "--untracked", "--exclude-standard"]);
+    command.args(["grep", "--line-number", "-I", "--null", "--no-color", "--untracked", "--exclude-standard"]);
     if !query.case {
         command.arg("--ignore-case");
     }
+    let words = git_words(query);
+    command.arg(if words.is_some() { "--extended-regexp" } else { "--fixed-strings" });
     if query.word {
         command.arg("--word-regexp");
     }
-    command.arg("-e").arg(&query.words).arg("--");
+    command.arg("-e").arg(words.as_ref().unwrap_or(&query.words)).arg("--");
     for pattern in &query.files {
         let (out, pattern) = match pattern.strip_prefix('!') {
             Some(rest) => (true, rest),
@@ -227,6 +255,18 @@ fn git_grep(root: &Path, query: &Query) -> Result<Command, String> {
         command.arg(format!("{magic}{anywhere}{pattern}")).arg(format!("{magic}{anywhere}{pattern}/**"));
     }
     Ok(command)
+}
+
+/// The words as Git's own regular expression, where they need one: each
+/// letter that is not ASCII by its bytes, as Git may know nothing else of it.
+/// It takes ı for i there too: its lines are looked through again.
+fn git_words(query: &Query) -> Option<String> {
+    i_in_any_case(query, |c| match c {
+        'I' | 'ı' => "(I|ı|İ)".into(),
+        'i' | 'İ' => "(i|İ)".into(),
+        c if r"\.+*?()|[]{}^$".contains(c) => format!(r"\{c}"),
+        c => c.into(),
+    })
 }
 
 /// `path NUL number NUL text`, as `git grep --null` writes.
@@ -475,8 +515,11 @@ fn walk(root: &Path, query: &Query, stop: &Stop, found: &mut Found) -> Result<Op
                 continue;
             }
             let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+            // Letters of ASCII whose other case may not be of it: İ, ı, and
+            // the sign of a Kelvin.
             if let Some(quick) = &quick
                 && !text.to_ascii_lowercase().contains(quick.as_str())
+                && !text.contains(['İ', 'ı', '\u{212a}'])
             {
                 continue;
             }
@@ -575,36 +618,8 @@ pub(crate) fn spots(line: &str, query: &Query) -> Vec<(usize, usize)> {
         let found = pattern.all(line).into_iter().map(|f| (f.start, f.end));
         return found.filter(|&(at, end)| !query.word || alone(line, at, end)).collect();
     }
-    let fold = |c: char| if query.case { c } else { c.to_lowercase().next().unwrap_or(c) };
-    let want: Vec<char> = query.words.chars().map(fold).collect();
-    let mut found = Vec::new();
-    if want.is_empty() {
-        return found;
-    }
-    let alone = |at: usize, end: usize| {
-        let inside = |c: char| c.is_alphanumeric() || c == '_';
-        !line[..at].chars().next_back().is_some_and(inside) && !line[end..].chars().next().is_some_and(inside)
-    };
-    let mut from = 0;
-    for (at, _) in line.char_indices() {
-        if at < from {
-            continue;
-        }
-        let mut end = at;
-        let mut rest = line[at..].chars();
-        let all = want.iter().all(|w| match rest.next() {
-            Some(c) if fold(c) == *w => {
-                end += c.len_utf8();
-                true
-            }
-            _ => false,
-        });
-        if all && (!query.word || alone(at, end)) {
-            found.push((at, end));
-            from = end;
-        }
-    }
-    found
+    let same = |want: char, c: char| if query.case { want == c } else { letters::same(want, c) };
+    letters::places(line, &query.words, same, |at, end| !query.word || alone(line, at, end))
 }
 
 /// Whether the words at `at..end` stand alone in `line`.
@@ -808,6 +823,65 @@ mod tests {
         assert_eq!(spots("İstanbul ışık", &q("ışık", false, false)), [(10, 17)]);
         assert_eq!(spots("aaaa", &q("aa", false, false)), [(0, 2), (2, 4)]);
         assert!(spots("", &q("a", false, false)).is_empty());
+        // Letter for letter, as Replace writes over it.
+        assert_eq!(spots("kır kir KIR KİR", &q("kır", false, false)), [(0, 4), (9, 12)]);
+        assert_eq!(spots("kır kir KIR KİR", &q("kir", false, false)), [(5, 8), (9, 12), (13, 17)]);
+        assert_eq!(spots("İ i I ı", &q("i", true, false)), [(3, 4)]);
+    }
+
+    /// Whichever of them a computer has: the same lines, and each with its
+    /// places marked.
+    #[test]
+    fn ripgrep_git_and_the_walk_find_the_same_lines_whatever_the_case_of_an_i() {
+        let dir = std::env::temp_dir().join(format!("ms-find-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lines = ["İstanbul’da", "istanbul", "ISTANBUL", "Istanbul", "kır çiçeği", "KIR", "kir", "KİR", "fix it. (İ) [i] {i} $i ^i| i\\ i*i+i?", "fixxit (i)", "DİKKAT", "a.b (c)", "aXb (c)", "ünlü İŞ, iş", "this is"];
+        std::fs::write(dir.join("a.txt"), lines.join("\n") + "\n").unwrap();
+        let begun = Command::new("git").args(["init", "-q"]).current_dir(&dir).status();
+        let has_git = begun.is_ok_and(|status| status.success());
+        let stop = Stop::begin("tools-test");
+        let read = |found: Found| -> Vec<usize> {
+            let hits = found.files.into_values().flat_map(|(hits, _)| hits);
+            hits.map(|hit| if hit.spots.is_empty() { 0 } else { hit.line }).collect()
+        };
+        for (words, case, word, want) in [
+            ("istanbul", false, false, vec![1, 2, 3, 4]),
+            ("İstanbul", false, false, vec![1, 2, 3, 4]),
+            ("ISTANBUL", false, false, vec![1, 2, 3, 4]),
+            ("istanbul", true, false, vec![2]),
+            ("İstanbul", true, false, vec![1]),
+            ("kır", false, false, vec![5, 6]),
+            ("kir", false, false, vec![6, 7, 8]),
+            ("KIR", false, false, vec![5, 6, 7, 8]),
+            ("it. (İ) [i] {i} $i ^i| i\\ i*i+i?", false, false, vec![9]),
+            ("fix it.", false, true, vec![9]),
+            ("dikkat", false, false, vec![11]),
+            ("a.b (c)", false, false, vec![12]),
+            ("iş", false, false, vec![14]),
+            ("is", false, false, vec![1, 2, 3, 4, 15]),
+            ("is", false, true, vec![15]),
+        ] {
+            let query = q(words, case, word);
+            let mut by = Vec::new();
+            let mut found = Found::default();
+            assert_eq!(walk(&dir, &query, &stop, &mut found), Ok(None));
+            by.push(("the walk", read(found)));
+            if let Some(rg) = crate::agents::program_path("rg") {
+                let mut found = Found::default();
+                assert_eq!(by_ripgrep(&rg, &dir, &query, &stop, &mut found), Ok(None));
+                by.push(("ripgrep", read(found)));
+            }
+            if has_git {
+                let mut found = Found::default();
+                assert_eq!(by_git(&dir, &query, &stop, &mut found), Ok(None));
+                by.push(("git", read(found)));
+            }
+            for (tool, lines) in by {
+                assert_eq!(lines, want, "{words} by {tool}, case {case}, word {word}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -725,9 +725,11 @@ impl Finder {
     /// computer's newest first.
     fn take_hits(&mut self) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        // Where it is open, its find bar looks for what was found of the
+        // longest of them.
+        let longest = |words: &mut dyn Iterator<Item = &str>| words.max_by_key(|words| words.chars().count()).map(crate::letters::typed);
         let terms = crate::conversations::said::Words::of(prefixed(self.typed()).1).0;
-        // Where it is open, its find bar looks for the longest of them.
-        let look = terms.iter().max_by_key(|term| term.chars().count()).cloned().unwrap_or_default();
+        let term = longest(&mut terms.iter().map(String::as_str)).unwrap_or_default();
         let mut hits = Vec::new();
         for (at, said) in self.said.iter().enumerate() {
             let Some(found) = &said.found else { continue };
@@ -742,8 +744,9 @@ impl Finder {
                 };
                 for hit in told {
                     let who = if hit.you { "You" } else { agent };
+                    let look = longest(&mut hit.spots.iter().filter_map(|&(at, end)| hit.line.get(at..end)));
                     hits.push(Entry {
-                        goal: Goal::Said(said.route().clone(), c.clone(), look.clone()),
+                        goal: Goal::Said(said.route().clone(), c.clone(), look.unwrap_or_else(|| term.clone())),
                         face: Face::Icon(Icon::agent(&c.agent)),
                         name: hit.line.clone(),
                         aside: format!("{who} · {}{computer}", c.title),

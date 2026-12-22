@@ -1,7 +1,8 @@
 //! Find through every file of the page: its count, the files it is in, a
 //! folded file opening when its match is gone to.
-use super::{Changes, Diff, Kind, TextField, View, fold, page::Load};
+use super::{Changes, Diff, Kind, TextField, View, page::Load};
 use crate::app::search::search_line;
+use crate::letters::meant;
 use std::ops::Range;
 
 const MOST: usize = 10_000;
@@ -21,7 +22,7 @@ fn find(diff: &Diff, file: usize, query: &str, limit: usize) -> Vec<Hit> {
             break;
         }
         if !matches!(row.kind, Kind::Hunk | Kind::Info) {
-            search_line(&row.text, query, |span| {
+            search_line(&row.text, query, meant, |span| {
                 hits.push(Hit { file, line, span });
                 hits.len() < limit
             });
@@ -128,7 +129,7 @@ impl Changes {
         let current = self.find.current().cloned();
         self.find.reveal = false;
         self.clear_choice();
-        let term = fold(&self.find.field.value);
+        let term = self.find.field.value.clone();
         let mut hits = Vec::new();
         let mut partly = false;
         for (at, section) in self.sections.iter().enumerate() {
@@ -166,7 +167,7 @@ impl Changes {
 
     /// A file came while find is open: its matches join the others.
     pub(super) fn find_more(&mut self, at: usize) {
-        let term = fold(&self.find.field.value);
+        let term = self.find.field.value.clone();
         if term.is_empty() {
             return;
         }
@@ -223,11 +224,14 @@ mod tests {
             ("İSTANBUL ve İstanbul", "istanbul", vec!["İSTANBUL", "İstanbul"]),
             ("Öğe Şağ Ğöl", "go l", vec![]),
             ("Öğe Şağ Ğöl", "gol", vec!["Ğöl"]),
+            ("Öğe Şag\u{306} G\u{306}öl", "gol", vec!["G\u{306}öl"]),
             ("HelloHello", "hello", vec!["Hello", "Hello"]),
             ("文🌙文", "文", vec!["文", "文"]),
+            ("a 👩🏽‍💻 b", "👩", vec!["👩🏽‍💻"]),
+            ("a 👩🏽‍💻 b", "💻 b", vec!["👩🏽‍💻 b"]),
         ] {
             let mut matches = vec![];
-            search_line(text, term, |r| {
+            search_line(text, term, meant, |r| {
                 matches.push(&text[r]);
                 true
             });

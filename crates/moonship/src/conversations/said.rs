@@ -14,6 +14,7 @@
 //! conversation, and the messages that have most of them are its hits.
 use super::{Conversation, Elsewhere, Place, places};
 use crate::chat::js::J;
+use crate::letters::{self, meant};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -160,18 +161,18 @@ fn antigravity_said(record: &J) -> Option<Said> {
 pub struct Words(pub Vec<String>);
 
 impl Words {
-    /// `"two words" more`: the quoted words as one, the others each, in
-    /// small letters.
+    /// `"two words" more`: the quoted words as one, the others each, as they
+    /// were typed but for their case.
     pub fn of(typed: &str) -> Words {
         let mut terms: Vec<String> = Vec::new();
         for (i, part) in typed.split('"').enumerate() {
             if i % 2 == 1 {
                 let phrase = part.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !phrase.is_empty() {
-                    terms.push(phrase.to_lowercase());
+                    terms.push(letters::typed(&phrase));
                 }
             } else {
-                terms.extend(part.split_whitespace().map(str::to_lowercase));
+                terms.extend(part.split_whitespace().map(letters::typed));
             }
         }
         let mut seen = Vec::new();
@@ -205,7 +206,8 @@ pub struct Searched {
     pub of: usize,
 }
 
-/// A message as it is kept: its words, and in small letters.
+/// A message as it is kept: its words, and the same in small letters and
+/// without their marks.
 struct Message {
     said: Said,
     folded: String,
@@ -330,7 +332,7 @@ fn read(reader: &Reader, file: &Path) -> Vec<Message> {
             continue;
         }
         size += said.text.len();
-        let folded = said.text.to_lowercase();
+        let folded = letters::folded(&said.text);
         messages.push(Message { said, folded });
         if size > most {
             break;
@@ -342,7 +344,10 @@ fn read(reader: &Reader, file: &Path) -> Vec<Message> {
 /// The messages that have the words, best first: none unless every word
 /// is in the conversation.
 fn hits(messages: &[&Message], words: &Words) -> Vec<Hit> {
-    let has: Vec<Vec<bool>> = messages.iter().map(|m| words.0.iter().map(|word| m.folded.contains(word.as_str())).collect()).collect();
+    let bare: Vec<String> = words.0.iter().map(|word| letters::folded(word)).collect();
+    // Words with marks are read again as they stand there: "iş" is no "is".
+    let in_it = |m: &Message, word: &String, bare: &String| m.folded.contains(bare.as_str()) && (word == bare || !letters::places(&m.said.text, word, meant, |_, _| true).is_empty());
+    let has: Vec<Vec<bool>> = messages.iter().map(|m| words.0.iter().zip(&bare).map(|(word, bare)| in_it(m, word, bare)).collect()).collect();
     let every = (0..words.0.len()).all(|w| has.iter().any(|message| message[w]));
     if !every {
         return Vec::new();
@@ -360,7 +365,7 @@ fn hit(said: &Said, at: usize, words: &Words) -> Option<Hit> {
         let mut spots: Vec<(usize, usize)> = words
             .0
             .iter()
-            .flat_map(|word| crate::projects::finding::spots(line, &crate::projects::finding::Query { words: word.clone(), case: false, word: false, files: Vec::new(), pattern: None }))
+            .flat_map(|word| letters::places(line, word, meant, |_, _| true))
             .collect();
         spots.sort_unstable();
         spots.dedup_by(|later, earlier| later.0 < earlier.1);
@@ -407,7 +412,7 @@ mod tests {
     use super::*;
 
     fn message(you: bool, text: &str) -> Message {
-        Message { said: Said { you, text: text.into(), of: String::new() }, folded: text.to_lowercase() }
+        Message { said: Said { you, text: text.into(), of: String::new() }, folded: letters::folded(text) }
     }
 
     #[test]
@@ -428,6 +433,24 @@ mod tests {
         assert!(hits(&talk, &Words::of("socket kernel")).is_empty());
         assert!(hits(&talk, &Words::of(r#""bridge fails""#)).is_empty());
         assert_eq!(hits(&talk, &Words::of(r#""bridge test""#)).len(), 1);
+    }
+
+    #[test]
+    fn words_are_found_in_any_case_with_their_marks_where_they_were_typed_with_them() {
+        let talk = [message(true, "İstanbul’daki ışık"), message(false, "This is ISTANBUL"), message(true, "Bir iş var")];
+        let talk: Vec<&Message> = talk.iter().collect();
+        let found = |typed: &str| hits(&talk, &Words::of(typed)).iter().map(|hit| hit.spots.iter().map(|(at, end)| hit.line[*at..*end].to_owned()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+        for typed in ["istanbul", "İstanbul", "ISTANBUL", "İSTANBUL"] {
+            assert_eq!(found(typed), ["ISTANBUL", "İstanbul"], "{typed}");
+        }
+        for typed in ["isik", "ışık", "IŞIK", "İSİK"] {
+            assert_eq!(found(typed), ["ışık"], "{typed}");
+        }
+        // "This is" has no ş, and "ışık" begins with an i of some kind.
+        assert_eq!(found("iş"), ["iş", "ış"]);
+        assert_eq!(found("is"), ["iş", "is is IS", "İs ış"]);
+        assert_eq!(found("ısı"), ["ışı"]);
+        assert!(found("ıslak").is_empty() && found("istanbul çok").is_empty());
     }
 
     #[test]

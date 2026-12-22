@@ -875,7 +875,7 @@ impl NewWorkspace {
         let key = self.naming_key();
         let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files);
         let items = match named {
-            Some(Ok(files)) => composer::files_named(files, &query.to_lowercase()),
+            Some(Ok(files)) => composer::files_named(files, &query),
             // A computer before 0.19 names no files: no menu there.
             Some(Err(why)) if why == crate::projects::UNKNOWN => {
                 self.composer.menu = None;

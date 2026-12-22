@@ -33,6 +33,7 @@ use super::text_field::TextField;
 use super::text_keys;
 use super::theme::{Rgb, Theme, scale as the_scale};
 use crate::chat::js::J;
+use crate::letters;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -229,22 +230,22 @@ impl Query {
         let mut words = Vec::new();
         for part in typed.split_whitespace() {
             match part.split_once(':') {
-                Some(("label", value)) if !value.is_empty() => query.labels.push(value.to_lowercase()),
-                Some(("author", value)) if !value.is_empty() => query.author = Some(value.trim_start_matches('@').to_lowercase()),
-                Some(("project", value)) if !value.is_empty() => query.project = Some(value.to_lowercase()),
+                Some(("label", value)) if !value.is_empty() => query.labels.push(letters::folded(value)),
+                Some(("author", value)) if !value.is_empty() => query.author = Some(letters::folded(value.trim_start_matches('@'))),
+                Some(("project", value)) if !value.is_empty() => query.project = Some(letters::folded(value)),
                 _ => words.push(part),
             }
         }
-        query.words = words.join(" ").trim_start_matches('#').to_lowercase();
+        query.words = words.join(" ").trim_start_matches('#').to_owned();
         query
     }
 
     fn matches(&self, row: &Row) -> bool {
         let words = &self.words;
-        (words.is_empty() || row.number.to_string() == *words || [&row.title, &row.branch, &row.base, &row.author, &row.project].iter().any(|field| field.to_lowercase().contains(words.as_str())))
-            && self.labels.iter().all(|wanted| row.labels.iter().any(|(name, _)| name.to_lowercase() == *wanted))
-            && self.author.as_ref().is_none_or(|author| row.author.to_lowercase() == *author)
-            && self.project.as_ref().is_none_or(|project| row.project.to_lowercase() == *project)
+        (words.is_empty() || row.number.to_string() == *words || [&row.title, &row.branch, &row.base, &row.author, &row.project].iter().any(|field| letters::has(field, words)))
+            && self.labels.iter().all(|wanted| row.labels.iter().any(|(name, _)| letters::folded(name) == *wanted))
+            && self.author.as_ref().is_none_or(|author| letters::folded(&row.author) == *author)
+            && self.project.as_ref().is_none_or(|project| letters::folded(&row.project) == *project)
     }
 }
 

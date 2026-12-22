@@ -88,8 +88,9 @@ struct Reader<'a> {
     _text: &'a str,
 }
 
-fn fold(c: char, case: bool) -> char {
-    if case { c } else { c.to_lowercase().next().unwrap_or(c) }
+/// Whether `c` is the character a pattern has, its case aside or not.
+fn is(want: char, c: char, case: bool) -> bool {
+    want == c || !case && crate::letters::same(want, c)
 }
 
 fn wordy(c: char) -> bool {
@@ -111,7 +112,9 @@ impl Item {
 impl Class {
     fn has(&self, c: char, case: bool) -> bool {
         let any = |c: char| self.items.iter().any(|item| item.has(c));
-        let found = if case { any(c) } else { any(c) || c.to_lowercase().any(any) || c.to_uppercase().any(any) };
+        // The other cases of an i are not all told by its own two.
+        let i = |c: char| ['i', 'I', 'İ', 'ı'].into_iter().any(|i| any(i) && is(i, c, false));
+        let found = any(c) || !case && (c.to_lowercase().any(any) || c.to_uppercase().any(any) || i(c));
         found != self.not
     }
 }
@@ -476,7 +479,7 @@ impl Pattern {
             let c = line.get(at).copied();
             for (pc, slots) in now.drain(..) {
                 let takes = match &self.steps[pc] {
-                    Step::Char(want) => c.is_some_and(|c| fold(c, self.case) == fold(*want, self.case)),
+                    Step::Char(want) => c.is_some_and(|c| is(*want, c, self.case)),
                     Step::Any => c.is_some(),
                     Step::Class(class) => c.is_some_and(|c| class.has(c, self.case)),
                     Step::Match => {
@@ -578,6 +581,9 @@ mod tests {
         assert_eq!(spans("a|ab", true, "ab"), ["a"]);
         assert_eq!(spans("(?:ab)+?", true, "ababab"), ["ab", "ab", "ab"]);
         assert_eq!(spans(r"\bİş\b", false, "iş İŞ işte"), ["iş", "İŞ"]);
+        assert_eq!(spans("ışık", false, "IŞIK ışık isik"), ["IŞIK", "ışık"]);
+        assert_eq!(spans("k[ı]r|[İ]ş", false, "KIR kır kir iş İŞ"), ["KIR", "kır", "iş", "İŞ"]);
+        assert_eq!(spans("k[^ı]r", false, "KIR kır kir KİR"), ["kir", "KİR"]);
         assert_eq!(spans("[^a-c]{2,3}", true, "abxyzwq"), ["xyz", "wq"]);
         assert_eq!(spans("^a|b$", true, "aab"), ["a", "b"]);
         assert_eq!(spans("x*", true, "abc"), Vec::<&str>::new());

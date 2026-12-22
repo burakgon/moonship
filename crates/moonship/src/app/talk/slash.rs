@@ -4,6 +4,7 @@
 
 use crate::app::{menus::Command, shortcuts};
 use crate::chat::js::J;
+use crate::letters;
 
 /// What a chat tells of itself, for whether it has a command.
 pub struct Facts<'a> {
@@ -99,7 +100,7 @@ pub fn typed<'t>(text: &'t str, facts: &Facts<'_>) -> Option<(&'static Slash, &'
 /// Moonship's that the chat has, then the agent's own, those that begin so
 /// first, then those that have it inside; one name once, Moonship's going
 /// first. Each: its name, what it does, what may follow it.
-pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, lower: &str) -> Vec<(String, String, String)> {
+pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, typed: &str) -> Vec<(String, String, String)> {
     let mut ours: Vec<(String, String, String)> = vec![];
     for s in all().filter(|s| s.here(facts)) {
         if !ours.iter().any(|(name, _, _)| name == s.name) {
@@ -110,11 +111,11 @@ pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, lower: &s
     }
     let theirs: Vec<(String, String, String)> = agents.iter().filter(|(name, _, _)| !ours.iter().any(|(o, _, _)| o == name)).cloned().collect();
     let all: Vec<(String, String, String)> = ours.into_iter().chain(theirs).collect();
-    let bare = |name: &str| name.trim_start_matches('/').to_lowercase();
-    let mut found: Vec<&(String, String, String)> = all.iter().filter(|(name, _, _)| bare(name).starts_with(lower)).collect();
+    let begins = |name: &str| letters::begins(name.trim_start_matches('/'), typed);
+    let mut found: Vec<&(String, String, String)> = all.iter().filter(|(name, _, _)| begins(name)).collect();
     // What it does is looked in too, for a word of three letters or more.
-    let about = |about: &str| lower.chars().count() >= 3 && about.to_lowercase().contains(lower);
-    found.extend(all.iter().filter(|(name, said, _)| !bare(name).starts_with(lower) && !lower.is_empty() && (bare(name).contains(lower) || about(said))));
+    let about = |about: &str| typed.chars().count() >= 3 && letters::has(about, typed);
+    found.extend(all.iter().filter(|(name, said, _)| !begins(name) && (letters::has(name.trim_start_matches('/'), typed) || about(said))));
     found.into_iter().cloned().collect()
 }
 

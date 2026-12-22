@@ -182,9 +182,9 @@ impl NewWorkspace {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && text_keys::types(key) => &key.text,
             _ => "",
         };
-        if let Some(letter) = typed.chars().next().map(|c| c.to_lowercase().to_string()) {
+        if let Some(letter) = typed.chars().next().map(String::from) {
             let at = choices.iter().position(|&n| n == lit).unwrap_or(0);
-            let next = (1..=choices.len()).map(|step| choices[(at + step) % choices.len()]).find(|&n| ways[n].as_ref().is_some_and(|way| way.title.to_lowercase().starts_with(&letter)));
+            let next = (1..=choices.len()).map(|step| choices[(at + step) % choices.len()]).find(|&n| ways[n].as_ref().is_some_and(|way| crate::letters::begins(&way.title, &letter)));
             if next.is_some() {
                 self.place_menu = next;
             }

@@ -5,26 +5,17 @@
 use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
 use super::text::Laid;
+use crate::letters;
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// A character as find compares it: its case left aside, one character
-/// for one, so that places in the folded text are places in the text.
-pub fn fold(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
-}
-
-pub fn folded(text: &str) -> String {
-    text.chars().map(fold).collect()
-}
-
 #[derive(Debug, Default)]
 pub struct Find {
-    /// What the bar says, and that folded.
+    /// What the bar says, and that as it is looked for: nothing for blanks.
     typed: String,
     pub query: String,
-    /// Each item's words, folded, by its id, with the change they are of.
-    texts: HashMap<String, (u64, String)>,
+    /// What each item says, by its id.
+    texts: HashMap<String, Text>,
     /// Every match, in the order of the conversation: an item, and which of
     /// its matches.
     pub hits: Vec<(String, usize)>,
@@ -33,12 +24,21 @@ pub struct Find {
     version: u64,
 }
 
+/// An item's words, the change they are of, and how many matches they have:
+/// none where they were not looked through for what is looked for now.
+#[derive(Debug)]
+struct Text {
+    rev: u64,
+    words: String,
+    hits: Option<usize>,
+}
+
 impl Find {
     /// Looks for `typed` again where it or the conversation changed; the
     /// match shown stays where it still is, else the last is shown.
     /// Whether what is looked for changed.
     pub fn look(&mut self, conv: &Conversation, typed: &str) -> bool {
-        let query = if typed.trim().is_empty() { String::new() } else { folded(typed) };
+        let query = if typed.trim().is_empty() { String::new() } else { letters::typed(typed) };
         let new = query != self.query;
         if !new && conv.version() == self.version && typed == self.typed {
             return false;
@@ -50,12 +50,16 @@ impl Find {
             self.at = None;
             return new;
         }
+        if new {
+            self.texts.values_mut().for_each(|text| text.hits = None);
+        }
         for item in &conv.items {
-            let entry = self.texts.entry(item.id.clone()).or_insert((u64::MAX, String::new()));
-            if entry.0 != item.rev {
-                *entry = (item.rev, folded(&words(item)));
+            let read = || Text { rev: item.rev, words: words(item), hits: None };
+            let text = self.texts.entry(item.id.clone()).or_insert_with(read);
+            if text.rev != item.rev {
+                *text = read();
             }
-            let n = entry.1.matches(self.query.as_str()).count();
+            let n = *text.hits.get_or_insert_with(|| places(&text.words, &self.query).len());
             self.hits.extend((0..n).map(|k| (item.id.clone(), k)));
         }
         self.at = kept.and_then(|hit| self.hits.iter().position(|h| *h == hit)).or_else(|| self.hits.len().checked_sub(1));
@@ -149,44 +153,31 @@ fn shown(blocks: &[Block], out: &mut String) {
     }
 }
 
-/// Where `query` is in `text`, both folded: the characters of each match.
-fn places(text: &[char], query: &str) -> Vec<Range<usize>> {
-    let q: Vec<char> = query.chars().collect();
-    let mut out = vec![];
-    if q.is_empty() {
-        return out;
-    }
-    let mut k = 0;
-    while k + q.len() <= text.len() {
-        if text[k..k + q.len()] == q[..] {
-            out.push(k..k + q.len());
-            k += q.len();
-        } else {
-            k += 1;
-        }
-    }
-    out
+/// Where what is looked for is, as `letters::meant` tells it.
+fn places(text: &str, query: &str) -> Vec<(usize, usize)> {
+    letters::places(text, query, letters::meant, |_, _| true)
 }
 
-/// Where `query`, folded, is in text laid out in lines, a match after
-/// another as they are counted: each line it is on, and its characters
-/// there. One where a line was full is on two or more.
+/// Where `query` is in text laid out in lines, a match after another as they
+/// are counted: each line it is on, and its characters there. One where a
+/// line was full is on two or more.
 pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
     // The text as it was before it was broken, and each line's part of it.
-    let (mut text, mut lines) = (Vec::new(), Vec::with_capacity(laid.lines.len()));
+    let (mut text, mut lines) = (String::new(), Vec::with_capacity(laid.lines.len()));
     for line in &laid.lines {
         match line.goes_on {
             Some(blanks) => text.extend(std::iter::repeat_n(' ', blanks)),
             None => text.push('\n'),
         }
         let start = text.len();
-        text.extend(line.runs.iter().flat_map(|run| run.text.chars()).map(fold));
+        text.extend(line.runs.iter().map(|run| run.text.as_str()));
         lines.push(start..text.len());
     }
-    let parts = |found: Range<usize>| {
-        let first = lines.partition_point(|line| line.end <= found.start);
-        let on = lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < found.end);
-        on.map(|(n, line)| (n, found.start.max(line.start) - line.start..found.end.min(line.end) - line.start)).filter(|(_, part)| !part.is_empty()).collect()
+    let parts = |(from, to): (usize, usize)| {
+        let first = lines.partition_point(|line| line.end <= from);
+        let on = lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < to);
+        let chars = |line: &Range<usize>, at: usize| text[line.start..at.clamp(line.start, line.end)].chars().count();
+        on.map(|(n, line)| (n, chars(line, from)..chars(line, to))).filter(|(_, part)| !part.is_empty()).collect()
     };
     places(&text, query).into_iter().map(parts).collect()
 }
@@ -235,11 +226,20 @@ mod tests {
     }
 
     #[test]
-    fn places_in_a_text_are_counted_in_characters() {
-        let at = |text: &str, query: &str| places(&folded(text).chars().collect::<Vec<_>>(), query);
-        assert_eq!(at("Şu İdle, şu idle", "idle"), [3..7, 12..16]);
-        assert_eq!(at("aaaa", "aa"), [0..2, 2..4]);
-        assert!(at("abc", "").is_empty());
+    fn a_word_is_found_as_it_was_typed_in_any_case_and_its_place_is_counted_in_characters() {
+        let laid = super::super::text::markdown("Şu Işık, bu isik ve IŞIK, this is iş", false, 700., super::super::text::Ink::Label);
+        let on = |query: &str| on_lines(&laid, query).into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(on("isik"), [(0, 3..7), (0, 12..16), (0, 20..24)]);
+        assert_eq!(on("ışık"), [(0, 3..7), (0, 20..24)]);
+        // An I is the great i too; "this" and "is" have no ş.
+        assert_eq!(on("iş"), [(0, 3..5), (0, 20..22), (0, 34..36)]);
+        assert!(on("").is_empty());
+        let mut find = Find::default();
+        let c = conversation(&[r#"{"set":[{"id":"i1","kind":"user","text":"Şu Işık, bu isik ve IŞIK, this is iş"}]}"#]);
+        for (typed, n) in [("isik", 3), ("IŞIK", 2), ("ışık", 2), ("iş", 3), ("İŞ", 3), ("is", 6)] {
+            find.look(&c, typed);
+            assert_eq!(find.hits.len(), n, "{typed}");
+        }
     }
 
     /// Every match that is counted is on the lines, however narrow they are:
@@ -259,9 +259,9 @@ mod tests {
                 let found = on_lines(&laid, query);
                 assert_eq!(found.len(), find.hits.len(), "{query} in {room}");
                 for lines in found {
-                    let read = |(n, part): &(usize, Range<usize>)| laid.lines[*n].runs.iter().flat_map(|run| run.text.chars()).skip(part.start).take(part.len()).map(fold).collect::<String>();
+                    let read = |(n, part): &(usize, Range<usize>)| laid.lines[*n].runs.iter().flat_map(|run| run.text.chars()).skip(part.start).take(part.len()).collect::<String>();
                     let read: Vec<String> = lines.iter().map(read).collect();
-                    assert_eq!(read.concat().replace(' ', ""), query.replace(' ', ""), "{query} in {room}: {read:?}");
+                    assert_eq!(letters::typed(&read.concat()).replace(' ', ""), query.replace(' ', ""), "{query} in {room}: {read:?}");
                 }
             }
         }

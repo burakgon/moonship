@@ -139,8 +139,8 @@ impl Import {
     }
 
     fn shown_sites<'a>(&self, sites: &'a [Site]) -> Vec<&'a Site> {
-        let typed = self.search.value.trim().to_lowercase();
-        sites.iter().filter(|site| typed.is_empty() || site.name.contains(&typed)).collect()
+        let typed = self.search.value.trim();
+        sites.iter().filter(|site| crate::letters::has(&site.name, typed)).collect()
     }
 }
 

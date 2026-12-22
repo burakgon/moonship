@@ -19,6 +19,7 @@ use crate::app::{
 pub use crate::app::attached::{File, THUMB};
 use crate::app::attached;
 use crate::chat::js::J;
+use crate::letters;
 use std::path::PathBuf;
 
 /// The field's rows: at least two, at most eight before it scrolls.
@@ -593,13 +594,12 @@ impl Composer {
             self.menu = None;
             return;
         };
-        let lower = query.to_lowercase();
         let mut hints = Vec::new();
         let items: Vec<(String, String, String)> = if is_files {
-            files_named(files.unwrap_or_default(), &lower)
+            files_named(files.unwrap_or_default(), &query)
         } else {
             let agents = self.commands.clone().unwrap_or_default();
-            super::slash::offered(&agents, facts, &lower)
+            super::slash::offered(&agents, facts, &query)
                 .into_iter()
                 .take(10)
                 // One that takes nothing after it goes as it is chosen.
@@ -669,19 +669,19 @@ pub fn token_in(f: &TextField) -> Option<(bool, usize, String)> {
     None
 }
 
-/// The files whose names have what was written after "@", in lower case:
-/// those that begin so first, the shortest first; at most eight. What each
-/// shows, beside it, and what goes in the field.
-pub fn files_named(files: &[String], lower: &str) -> Vec<(String, String, String)> {
+/// The files whose names have what was written after "@": those that begin so
+/// first, the shortest first; at most eight. What each shows, beside it, and
+/// what goes in the field.
+pub fn files_named(files: &[String], typed: &str) -> Vec<(String, String, String)> {
     let mut found: Vec<(usize, &String)> = files
         .iter()
         .filter_map(|path| {
-            let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
-            let rank = if name.starts_with(lower) {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let rank = if letters::begins(name, typed) {
                 0
-            } else if name.contains(lower) {
+            } else if letters::has(name, typed) {
                 1
-            } else if path.to_lowercase().contains(lower) {
+            } else if letters::has(path, typed) {
                 2
             } else {
                 return None;

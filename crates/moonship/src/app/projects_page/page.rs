@@ -1255,8 +1255,8 @@ impl ProjectsPage {
             }
             match &section.repositories {
                 Some(Ok(repositories)) if !repositories.is_empty() => {
-                    let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_lowercase()).unwrap_or_default();
-                    let found: Vec<_> = repositories.iter().filter(|repo| typed.is_empty() || repo.name.to_lowercase().contains(&typed)).take(5).collect();
+                    let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+                    let found: Vec<_> = repositories.iter().filter(|repo| crate::letters::has(&repo.name, &typed)).take(5).collect();
                     let (cx, cw) = form.column();
                     if !found.is_empty() && !repositories.iter().any(|repo| repo.name.eq_ignore_ascii_case(&typed)) {
                         form.push(Part::Column(if typed.is_empty() { "Your repositories, last pushed first".into() } else { "Your repositories".into() }), Rect { x: cx, y: form.y - form.px(4.), width: cw, height: form.px(14.) });

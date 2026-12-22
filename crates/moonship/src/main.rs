@@ -32,6 +32,7 @@ mod launch;
 #[cfg(target_os = "macos")]
 mod launchd;
 mod layout;
+mod letters;
 mod link;
 mod mcp;
 mod models;

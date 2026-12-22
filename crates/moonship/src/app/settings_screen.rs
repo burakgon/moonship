@@ -27,6 +27,7 @@ use super::{
     updater::Mode,
 };
 use crate::agents;
+use crate::letters::folded;
 use crate::settings::{self, Problem, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, Waker, modifiers};
 use std::fmt::Write as _;
@@ -747,12 +748,12 @@ impl Row {
     /// The field inside this row's page that `query` names, and where on
     /// the page it is: Search finds a page's fields, not only its name.
     fn inside(self, query: &str) -> Option<(&'static str, &'static str)> {
-        let query = query.trim().to_lowercase();
+        let query = folded(query.trim());
         if query.len() < 3 {
             return None;
         }
         INSIDE.iter().filter(|(row, ..)| *row == self).find(|(_, field, _, words)| {
-            let all = format!("{} {words}", field.to_lowercase());
+            let all = format!("{} {words}", folded(field));
             all.contains(&query) || query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word)))
         }).map(|(_, field, place, _)| (*field, *place))
     }
@@ -760,12 +761,12 @@ impl Row {
     /// How well it answers a search: 0 not at all; more for words in its
     /// name than in its line or the words for it.
     fn rank(self, query: &str, settings: &Settings) -> u8 {
-        let query = query.trim().to_lowercase();
+        let query = folded(query.trim());
         if query.is_empty() {
             return 0;
         }
-        let title = self.label().to_lowercase();
-        let all = format!("{title} {} {} {}", self.line(settings).unwrap_or_default().to_lowercase(), self.words(), Section::of(self).title().to_lowercase());
+        let title = folded(self.label());
+        let all = format!("{title} {} {} {}", folded(&self.line(settings).unwrap_or_default()), self.words(), folded(Section::of(self).title()));
         // A field inside the row's page, by its name (0.31).
         let inside = self.inside(&query).is_some();
         if title == query {

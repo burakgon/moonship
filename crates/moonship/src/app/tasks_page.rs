@@ -2025,8 +2025,9 @@ fn run_answer(run: &J, whole: bool) -> String {
 impl TasksPage {
     /// Which tasks the list shows, and how many each filter holds.
     fn visible(&self, section: &Section, task: &J) -> bool {
-        let wanted = self.search.value.trim().to_lowercase();
-        let found = wanted.is_empty() || [task.str("name").unwrap_or_default().to_lowercase(), task.str("words").unwrap_or_default().to_lowercase(), project_name(section, task).to_lowercase()].iter().any(|text| text.contains(&wanted));
+        let typed = self.search.value.trim();
+        let has = |words: &str| crate::letters::has(words, typed);
+        let found = has(task.str("name").unwrap_or_default()) || has(task.str("words").unwrap_or_default()) || has(&project_name(section, task));
         found && self.shown.holds(task)
     }
 

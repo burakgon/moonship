@@ -1246,9 +1246,9 @@ impl Files {
                 if self.outside.is_none()
                     && let Some(e) = &mut self.editor
                 {
+                    e.find.get_or_insert_default().replace.get_or_insert_with(|| TextField::new(String::new(), false));
                     e.search();
                     if let Some(f) = &mut e.find {
-                        f.replace.get_or_insert_with(|| TextField::new(String::new(), false));
                         f.on_replace = !f.query.value.is_empty();
                         if let Some(r) = f.replace.as_mut().filter(|_| f.on_replace) {
                             r.select_all();
