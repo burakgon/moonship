@@ -649,7 +649,8 @@ internal class FootTest : Tour() {
         seen("question-i24")
         assertEquals(0, ime())
         assertEquals("Also measure the visible panes", words())
-        // An answer is chosen, the phone is opened, and both are there.
+        // An answer is chosen, the phone is opened, and both are there. What only just opened takes no press.
+        settle(12)
         scroll("choice-keep")
         tap("choice-keep")
         unfold(951, 669)
@@ -924,7 +925,7 @@ internal class FootTest : Tour() {
         hints(R.string.card_own)
         node(FIELD).performTextInput("and lint")
         settle()
-        if (exists("card-folded")) { tap("card-folded"); settle() }
+        if (exists("card-folded")) { tap("card-folded"); settle(12) }
         tap("question-answer")
         asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
         tap("choice-choice-1")
@@ -948,7 +949,7 @@ internal class FootTest : Tour() {
         // What to change in it goes with the no.
         node(FIELD).performTextInput("Leave out 2.")
         settle()
-        if (exists("card-folded")) { tap("card-folded"); settle() }
+        if (exists("card-folded")) { tap("card-folded"); settle(12) }
         seen("deny-$card")
         tap("deny-$card")
         told("Told: to change: Leave out 2.")
