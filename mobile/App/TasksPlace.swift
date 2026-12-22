@@ -167,7 +167,7 @@ private struct TasksList: View {
         .accessibilityIdentifier("tasks-page")
         .pageFoot { PlaceFoot(lone: lone, said: said) }
         .navigationTitle("Tasks").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(lone))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("New Task", systemImage: "plus", action: make)
@@ -425,7 +425,7 @@ struct TaskPage: View {
             }
         }
         .navigationTitle(Text(verbatim: task?.name ?? "")).navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(host) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(host))
         .toolbar { if let task { menu(task) } }
         .alert(
             Text("Delete “\(deleting?.name ?? "")”?"),

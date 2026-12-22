@@ -47,7 +47,7 @@ struct ProjectsPage: View {
         .overlay { if bare { emptiness(stands.map(\.1)) } }
         .pageFoot { PlaceFoot(lone: lone, said: $place.said) }
         .navigationTitle("Projects").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(lone))
         .toolbar { ToolbarItem(placement: .topBarTrailing) { adds } }
         .refreshable { for host in able { host.projects.refresh(on: host) } }
     }

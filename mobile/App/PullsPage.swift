@@ -52,7 +52,7 @@ struct PullsPage: View {
         .overlay { if bare { emptiness(stands.map(\.1)) } }
         .pageFoot { PlaceFoot(lone: lone, said: $place.said) }
         .navigationTitle("Pull Requests").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(lone))
         .refreshable { for host in hosts { await place.read(host) } }
     }
 

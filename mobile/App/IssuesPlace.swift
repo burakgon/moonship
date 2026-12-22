@@ -277,7 +277,7 @@ private struct IssuesList: View {
         .pageFoot { PlaceFoot(lone: host, said: said) }
         .clearTop()
         .navigationTitle("Issues").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: subtitle))
+        .barSubtitle(subtitle)
         .searchable(text: $typed, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search"))
         .onSubmit(of: .search) { find() }
         .background { SearchFieldName(id: "issues-search").frame(width: 0, height: 0) }
@@ -314,15 +314,11 @@ private struct IssuesList: View {
 
     /// "orbit · Open": whose issues, and which of them.
     private var subtitle: String {
-        guard let project = place.project else {
-            return host.map { $0.online ? "" : String(localized: $0.state == .dialing ? "Connecting" : "Offline") }
-                ?? ""
-        }
+        guard let project = place.project else { return PlaceFoot.subtitle(host) ?? "" }
         let filter = place.filter
         let shows =
-            host?.online == false
-            ? [String(localized: host?.state == .dialing ? "Connecting" : "Offline")]
-            : [Self.state(filter.state), filter.who == "all" ? "" : Self.whose(filter.who), filter.label ?? ""]
+            PlaceFoot.subtitle(host).map { [$0] }
+            ?? [Self.state(filter.state), filter.who == "all" ? "" : Self.whose(filter.who), filter.label ?? ""]
         return ([fleet.issueProjectName(project, alone: true)] + shows).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -717,7 +713,7 @@ struct IssuePage: View {
             }
         }
         .navigationTitle(Text(verbatim: "#\(at.number)")).navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(host) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(host))
         .toolbar { if let issue { menu(issue, read?.view, work) } }
         .task(id: host.canInteract) { if host.canInteract { await look() } }
         .task(id: starting) {

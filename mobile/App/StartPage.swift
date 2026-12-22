@@ -53,7 +53,7 @@ struct StartPage: View {
         }
         .background(Color(rgb: theme.background))
         .navigationTitle(Text(verbatim: title(now))).navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(subtitle(now))
+        .barSubtitle(subtitle(now))
         .toolbarBackground(.hidden, for: .navigationBar)
         .background {
             // The projects, while one can be chosen.
@@ -98,11 +98,11 @@ struct StartPage: View {
     }
 
     /// What it is, and on which computer where there are several.
-    private func subtitle(_ now: StartNow) -> Text {
+    private func subtitle(_ now: StartNow) -> String {
         let place = fleet.computers.count > 1 ? now.computer.map { fleet.computerName($0) } : nil
         let what =
             now.source == nil ? nil : String(localized: "new-workspace.subtitle", defaultValue: "New workspace")
-        return Text(verbatim: [what, place].compactMap { $0 }.joined(separator: " · "))
+        return [what, place].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func foot(_ now: StartNow) -> some View {

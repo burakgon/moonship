@@ -36,7 +36,7 @@ struct AddProject: View {
             }
         }
         .navigationTitle("Open Folder").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: fleet.computerName(host)))
+        .barSubtitle(fleet.computerName(host))
         .closesSheet { fleet.forms[.folder(host.id)] = nil }
         // A path that was written does not go by a slip of the finger.
         .interactiveDismissDisabled(!folder.isEmpty)

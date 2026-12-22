@@ -714,7 +714,7 @@ struct InboxPage: View {
         .accessibilityIdentifier("inbox-page")
         .pageFoot { PlaceFoot(lone: lone, said: $said) }
         .navigationTitle("Inbox").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: chosen.map { fleet.computerName($0) } ?? ""))
+        .barSubtitle(PlaceFoot.subtitle(lone) ?? chosen.map { fleet.computerName($0) })
         .toolbar {
             PageMenu {
                 Button("Mark All Read", systemImage: "checkmark.circle", action: readAll)

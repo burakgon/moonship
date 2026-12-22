@@ -73,7 +73,7 @@ struct UsagePage: View {
         }
         .pageFoot(cards: true) { PlaceFoot(lone: lone, said: $place.said) }
         .navigationTitle("Usage").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: ""))
+        .barSubtitle(PlaceFoot.subtitle(lone))
         .modifier(ReadsPlans(hosts: hosts, asked: $asked))
     }
 }
@@ -88,7 +88,7 @@ struct UsageSheet: View {
         NavigationStack {
             Form { UsageRows(host: host, asked: !asked.isEmpty) }
                 .navigationTitle("Usage").navigationBarTitleDisplayMode(.inline)
-                .navigationSubtitle(Text(verbatim: name))
+                .barSubtitle(name)
                 .closesSheet()
         }
         .modifier(ReadsPlans(hosts: [host], asked: $asked))

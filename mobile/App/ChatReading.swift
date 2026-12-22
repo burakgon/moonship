@@ -283,7 +283,7 @@ struct ChatAboutPage: View {
             }
         }
         .navigationTitle("About")
-        .navigationSubtitle(Text(verbatim: terminal.facts.displayName))
+        .barSubtitle(terminal.facts.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             PageMenu {

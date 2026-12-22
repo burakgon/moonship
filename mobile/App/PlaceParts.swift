@@ -110,8 +110,8 @@ struct PlaceFoot: View {
     }
 
     /// Under the place's title, while its one computer is not reached.
-    static func subtitle(_ lone: Computer?) -> Text? {
+    static func subtitle(_ lone: Computer?) -> String? {
         guard let lone, !lone.online else { return nil }
-        return lone.state == .dialing ? Text("Connecting") : Text("Offline")
+        return lone.state == .dialing ? String(localized: "Connecting") : String(localized: "Offline")
     }
 }

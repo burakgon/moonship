@@ -276,11 +276,11 @@ struct HelperLine: Layout {
 
 /// What the filter shows, by name: the rows it keeps, as a group.
 extension ListShows {
-    fileprivate var named: Text {
+    fileprivate var named: String {
         switch self {
         // "Working" alone says a row's state.
-        case .working: Text(verbatim: String(localized: "list.shows.working", defaultValue: "Working"))
-        default: Text(title)
+        case .working: String(localized: "list.shows.working", defaultValue: "Working")
+        default: String(localized: title)
         }
     }
 }
@@ -431,7 +431,7 @@ struct WorkspaceList: View {
         // The title is the computer's name, a menu of the computers; of
         // several, the place's name, each computer named by its heading.
         .navigationTitle(Text(verbatim: lone.map { fleet.computerName($0) } ?? String(localized: "Agents")))
-        .navigationSubtitle(subtitle)
+        .barSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -568,7 +568,7 @@ struct WorkspaceList: View {
                 ContentUnavailableView {
                     Label("Nothing to show", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
-                    filter.named.foregroundStyle(Ink.secondary)
+                    Text(verbatim: filter.named).foregroundStyle(Ink.secondary)
                 } actions: {
                     Button("Show All") { filterWord = ListShows.all.rawValue }
                         .accessibilityIdentifier("list-filter-all")
@@ -579,14 +579,12 @@ struct WorkspaceList: View {
 
     /// Under the title: where the one computer is not reached, the filter
     /// that holds, or how an SSH computer is reached.
-    private var subtitle: Text {
+    private var subtitle: String? {
         if let host = lone {
-            if host.state == .dialing { return Text("Connecting") }
-            if !host.online { return Text("Offline") }
-            if host.profile.mode != .moonship { return Text(verbatim: host.profile.mode.rawValue) }
+            if let stands = PlaceFoot.subtitle(host) { return stands }
+            if host.profile.mode != .moonship { return host.profile.mode.rawValue }
         }
-        if filter != .all, fleet.computers.contains(where: \.keepsList) { return filter.named }
-        return Text(verbatim: "")
+        return filter != .all && fleet.computers.contains(where: \.keepsList) ? filter.named : nil
     }
 
     /// The list's foot: a computer that was sent to this phone; what was done
@@ -734,7 +732,7 @@ struct WorkspaceList: View {
         let on = filter != .all || hideDone
         return Menu {
             Picker("Show", selection: $filterWord) {
-                ForEach(ListShows.allCases) { choice in choice.named.tag(choice.rawValue) }
+                ForEach(ListShows.allCases) { choice in Text(verbatim: choice.named).tag(choice.rawValue) }
             }
             .pickerStyle(.inline)
             Toggle("Hide Done", isOn: $hideDone)
@@ -743,7 +741,7 @@ struct WorkspaceList: View {
         }
         .tint(on ? Brand.blue : nil)
         .accessibilityLabel(Text("Filter"))
-        .accessibilityValue(filter.named)
+        .accessibilityValue(Text(verbatim: filter.named))
         .accessibilityIdentifier("list-filter")
     }
 

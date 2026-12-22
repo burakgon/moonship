@@ -39,7 +39,7 @@ struct PullFilesPage: View {
             }
         }
         .navigationTitle("Files").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: book.page.map { "#\($0.number)" } ?? ""))
+        .barSubtitle(book.page.map { "#\($0.number)" })
         .toolbar {
             PageMenu {
                 Toggle("Hide Viewed", systemImage: "eye.slash", isOn: $hideViewed)
@@ -127,7 +127,7 @@ struct PullFileView: View {
                 .onChange(of: diff == nil) { if diff != nil, let line { show(line, reader) } }
         }
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
-        .navigationSubtitle(Text(verbatim: PatchWords.subtitle(path, diff)))
+        .barSubtitle(PatchWords.subtitle(path, diff))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PullIssue(book: book))
         .task(id: reading) { await read(book) }
@@ -359,7 +359,7 @@ struct PullCommitsPage: View {
             }
         }
         .navigationTitle("Commits").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: book.page.map { "#\($0.number)" } ?? ""))
+        .barSubtitle(book.page.map { "#\($0.number)" })
         .refreshable {
             book.refresh()
             await book.settled()
@@ -392,7 +392,7 @@ struct PullChecksPage: View {
             }
         }
         .navigationTitle("Checks").navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: book.page.map { "#\($0.number)" } ?? ""))
+        .barSubtitle(book.page.map { "#\($0.number)" })
         .refreshable {
             book.refresh()
             await book.settled()
@@ -445,9 +445,10 @@ struct PullCheckPage: View {
             // Run again meanwhile, it is another check of the same name.
             .navigationTitle(Text(verbatim: check?.name ?? String(self.check.prefix { $0 != "\u{1}" })))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationSubtitle(
-                Text(verbatim: [book.page.map { "#\($0.number)" }, check.map(PullLook.detail)?.nilIfEmpty].compactMap { $0 }
-                    .joined(separator: " · ")))
+            .barSubtitle(
+                [book.page.map { "#\($0.number)" }, check.map(PullLook.detail)?.nilIfEmpty]
+                    .compactMap { $0 }.joined(separator: " · ")
+            )
             .toolbar {
                 PageMenu {
                     PrintedText.Copy(log ?? "")
@@ -521,7 +522,7 @@ struct PullThreadPage: View {
         }
         .pageFoot { if let thread, let page = book.page { foot(thread, page, book) } }
         .navigationTitle(Text(verbatim: thread.map(PullLook.place) ?? "")).navigationBarTitleDisplayMode(.inline)
-        .navigationSubtitle(Text(verbatim: subtitle(thread, book.page)))
+        .barSubtitle(subtitle(thread, book.page))
         .toolbar {
             PageMenu {
                 if let thread, !thread.outdated, !book.older {

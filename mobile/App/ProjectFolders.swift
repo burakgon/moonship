@@ -91,7 +91,7 @@ private struct FolderChoice: View {
         .scrollDismissesKeyboard(.immediately)
         .clearTop()
         .navigationTitle(Text(verbatim: title(location)))
-        .navigationSubtitle(folders.map { ReviewSource.visible(host.abbreviate($0.path)) } ?? "")
+        .barSubtitle(folders.map { ReviewSource.visible(host.abbreviate($0.path)) })
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu { way }
         .searchable(
