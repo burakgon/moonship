@@ -58,11 +58,56 @@ struct PlaceSplit<List: View, Detail: View>: View {
             detail.navigationSplitViewColumnWidth(min: 320, ideal: 640)
         }
         .navigationSplitViewStyle(.balanced)
+        .ignoresSafeArea(.container, edges: size == .regular ? .top : [])
+        .background { RoomUnderPlaces() }
         .tint(.primary)
         // A window that folds has its list again as it opens. The system sees
         // to that, but not under a cover or a question: there it puts the list
         // away as the width goes, before the window is narrow, and leaves it so.
         .onChange(of: size) { if $1 == .compact { visibility = .all } }
+    }
+}
+
+/// The places along a tablet's top stand over the ground of the list and of
+/// the page, which reach up under them. The system counts that room before
+/// what the place shows is there, and got it right for the place shown first
+/// alone: every other began lower, below a band of the window's ground, until
+/// one came back to it. As the places go and come within one pass, unseen, it
+/// counts again. A view, for the system looks at the first controller of a
+/// place: with one of its own here it would not find the split view.
+private struct RoomUnderPlaces: UIViewRepresentable {
+    func makeUIView(context: Context) -> Asker { Asker() }
+    func updateUIView(_ view: Asker, context: Context) {}
+
+    final class Asker: UIView {
+        /// The size it asked at: once for each, or it would ask without end
+        /// where the system counts no other way.
+        private var asked: CGSize?
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            asked = nil
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard window != nil, asked != bounds.size else { return }
+            asked = bounds.size
+            let above = sequence(first: self as UIResponder, next: \.next)
+            guard let places = above.lazy.compactMap({ $0 as? UITabBarController }).first, !places.isTabBarHidden,
+                let shown = places.selectedViewController?.viewIfLoaded,
+                shown.safeAreaInsets.top > places.view.safeAreaInsets.top
+            else { return }
+            places.setTabBarHidden(true, animated: false)
+            places.setTabBarHidden(false, animated: false)
+        }
     }
 }
 
