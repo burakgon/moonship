@@ -1706,7 +1706,6 @@ impl Viewer {
         }
     }
 
-    /// Where a document is in the card.
     /// The card's round corners, over a page or a bar on `part` of it.
     fn round_off(&self, part: Rect, marks: &mut Vec<Mark<'_>>) {
         if let Some(bar) = &self.bar {
@@ -1714,6 +1713,7 @@ impl Viewer {
         }
     }
 
+    /// Where a document is in the card.
     fn review_area(&self) -> Rect {
         self.bar.as_ref().map(Bar::file_area).unwrap_or_else(|| self.main_workspace())
     }

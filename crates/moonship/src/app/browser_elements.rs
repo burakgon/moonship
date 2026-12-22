@@ -843,7 +843,6 @@ mod tests {
         assert!(!quoted.chars().any(|c| matches!(c, '\u{200b}' | '\u{202e}' | '\u{2066}' | '\u{e0041}' | '\u{ad}' | '\u{7}')), "{quoted:?}");
     }
 
-    /// Whom the elements go to is said whole where there is room for it.
     /// The × of an element over the one whose note is being written: what
     /// is typed goes on into that note, wherever its row is now.
     #[test]
@@ -867,6 +866,7 @@ mod tests {
         assert_eq!(card.focus, None);
     }
 
+    /// Whom the elements go to is said whole where there is room for it.
     #[test]
     fn a_name_that_fits_is_not_cut_short_beside_send() {
         let element = read(r#"[{"number":1,"tag":"p"}]"#);
