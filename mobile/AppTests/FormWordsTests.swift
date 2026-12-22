@@ -285,6 +285,30 @@ final class FormWordsTests: XCTestCase {
         XCTAssertTrue(fleet.forms.pages.path.isEmpty)
     }
 
+    /// One more computer is added in a sheet over the page Computers, which
+    /// stands in a sheet itself: both are there again.
+    func testAComputerAddedOverThePageOfTheOthersComesBackWithIt() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.panel = .connections
+        try await stage.sheet()
+        fleet.addComputer(by: .address)
+        try await stage.write("studio.invalid", in: stage.field("mac.local"))
+        try await stage.until("It is not the window's") { fleet.adding.profile.endpoint.host == "studio.invalid" }
+
+        try await stage.leave()
+        stage.enter()
+        let address = try await stage.field("mac.local")
+        XCTAssertEqual(address.text, "studio.invalid")
+        // Closed by its own button, it leaves the page under it.
+        fleet.adding.putAway()
+        fleet.adding.over = false
+        try await stage.until("The form is still there") { !stage.fields.contains { $0.placeholder == "mac.local" } }
+        try await stage.sheet()
+        XCTAssertEqual(fleet.panel?.id, Panel.connections.id)
+    }
+
     /// The browser covers the screen, and a picture of its page the browser.
     func testWordsOnAPictureOfAPageOutliveTheAppLock() async throws {
         let stage = try await Stage()

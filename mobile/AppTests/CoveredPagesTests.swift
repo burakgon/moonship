@@ -40,6 +40,41 @@ final class CoveredPagesTests: XCTestCase {
         try await stage.until("The sheet is still there though it was reached") { stage.over == nil }
     }
 
+    /// So it does in the settings of a computer that is there, and in the sheet
+    /// that asks for its sign-in alone.
+    func testThePageAboutAKeyGoesWhereverItsComputerIsSignedInTo() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        let host = fleet.add(Profile(name: "Studio", endpoint: Endpoint(host: "studio.invalid", user: "sam")))
+        let (signIn, asked) = (String(localized: "Sign In"), String(localized: "First Connection"))
+
+        func reach() async throws {
+            try await stage.until("There is no sign-in") { stage.title == signIn }
+            host.state = .verify("SHA256:" + String(repeating: "A", count: 43))
+            try await stage.until("The key is not asked about") { stage.title == asked }
+            host.state = .dialing
+            try await Task.sleep(for: .seconds(1))
+            host.state = .online
+        }
+        host.state = .login
+        fleet.panel = .connection(host.id)
+        try await stage.sheet()
+        let page = stage.title
+        fleet.forms.pages.open(.signIn(host.id))
+        try await reach()
+        try await stage.until("The computer's page is not in front again") { stage.title == page }
+        XCTAssertTrue(fleet.forms.pages.path.isEmpty)
+
+        fleet.panel = nil
+        try await stage.until("The settings are still there") { stage.over == nil }
+        host.state = .login
+        fleet.panel = .login(host.id)
+        try await reach()
+        try await stage.until("The sheet is still there though it was reached") { stage.over == nil }
+        XCTAssertNil(fleet.panel)
+    }
+
     /// The pages over a pull request read it again, as its own does, once an
     /// agent's turn has ended: it may have pushed.
     func testThePagesOverAPullRequestReadItAgainAfterATurn() async throws {
