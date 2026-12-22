@@ -1755,6 +1755,47 @@ fn words_written_while_an_approval_waits_go_with_its_no() {
     assert_eq!(composer(&mut app), "");
 }
 
+/// What Claude Code asks in its Terminal is told first in the words of its
+/// Status, and as a question with its answers under the same number once the
+/// screen was read: an answer given then ended the window.
+#[test]
+fn a_question_told_in_words_before_its_answers_are_read_is_answered_here() {
+    let words = r#""of":"allow","title":"Which panes count?","why":"Tabs · Split","choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#;
+    let question = r#""of":"choose","title":"Which panes count?","questions":[{"id":"q1","title":"Which panes count?","own":true,"choices":[{"id":"tabs","name":"Tabs"},{"id":"split","name":"Split"}]}]"#;
+    for (how, given) in [("a number", r#""q1":["tabs"]"#), ("a press", r#""q1":["split"]"#), ("own words", r#""q1":["Both"]"#), ("Escape", r#""answers":{}"#)] {
+        let host = Client::new();
+        let script = format!(
+            r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue"],"form":"chat"}}}}
+{{"after":0,"set":[{{"id":"i1","kind":"user","text":"Go","files":[],"state":"sent"}},{{"id":"i2","kind":"turn","began":0}},{{"id":"i3","kind":"ask","turn":"i2",{words},"state":"open"}}]}}
+{{"after":3000,"hold":true,"set":[{{"id":"i3","kind":"ask","turn":"i2",{question},"state":"open"}}]}}
+{{"after":0,"set":[{{"id":"i4","kind":"text","turn":"i2","text":"Thanks."}}]}}
+"#
+        );
+        let id = play(&host, &script);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+        see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+        see(&mut app, "\ntalk-card option-2 ");
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        match how {
+            "a number" => press(&mut app, 0x12, 0, ["1", "1", "!"]),
+            "a press" => app.click("talk-card option-2"),
+            "own words" => {
+                app.ask("commit Both");
+                see(&mut app, "\ntalk-own i3 ");
+                press(&mut app, 0x24, 0, ["\r"; 3]);
+            }
+            _ => press(&mut app, 0x35, 0, ["\u{1b}"; 3]),
+        }
+        until(|| answer_of(&host, &id, "i3").is_some());
+        let answer = answer_of(&host, &id, "i3").unwrap();
+        assert!(answer.contains(given), "{how}: {answer}");
+        see(&mut app, "\ntalk-text i4 ");
+    }
+}
+
 #[test]
 fn a_question_is_answered_by_its_numbers_one_at_a_time() {
     let host = Client::new();

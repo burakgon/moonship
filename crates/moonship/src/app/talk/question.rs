@@ -60,6 +60,13 @@ impl Asking {
         self.chosen.get(self.question).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(self.question).is_some_and(|own| own.on && !own.blank())
     }
 
+    /// Nothing is chosen for the question shown.
+    fn choose_none(&mut self) {
+        if let Some(chosen) = self.chosen.get_mut(self.question) {
+            chosen.clear();
+        }
+    }
+
     /// The field for one's own words is left: they stay the answer, beside
     /// what is chosen, or wait there for another time.
     fn leave(&mut self, stay: bool) {
@@ -198,11 +205,12 @@ impl Talk {
         }
         let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
         let Some(a) = &mut self.asking else { return };
+        let Some(own) = a.own.get_mut(a.question) else { return };
+        own.on = true;
         (a.at, a.reveal, a.writing) = (q.arr("choices").len(), true, true);
         if !q.flag("many") {
-            a.chosen[a.question].clear();
+            a.choose_none();
         }
-        a.own[a.question].on = true;
     }
 
     /// Words that come over a question are an answer of one's own; but what
@@ -246,7 +254,7 @@ impl Talk {
         let Some(a) = &mut self.asking else { return };
         a.leave(q.flag("many"));
         (a.at, a.reveal) = (n, true);
-        let list = &mut a.chosen[a.question];
+        let Some(list) = a.chosen.get_mut(a.question) else { return };
         match list.iter().position(|c| *c == id) {
             Some(at) if q.flag("many") => {
                 list.remove(at);
@@ -282,7 +290,7 @@ impl Talk {
     pub(super) fn skip_question(&mut self) {
         let stops = self.open_ask().is_some_and(|ask| ask.str("skip") == "stop");
         let Some(a) = &mut self.asking else { return };
-        a.chosen[a.question].clear();
+        a.choose_none();
         a.leave(false);
         let words = a.own.get(a.question).filter(|own| stops && !own.blank()).map(|own| own.words.field.value.trim().to_owned());
         self.next_question();
@@ -366,7 +374,7 @@ impl Talk {
                 } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
                     self.write_own();
                 } else {
-                    if !a.writing && !many && a.chosen[a.question].is_empty() {
+                    if !a.writing && !many && a.chosen.get(a.question).is_none_or(Vec::is_empty) {
                         let at = a.at;
                         self.pick(at);
                     }

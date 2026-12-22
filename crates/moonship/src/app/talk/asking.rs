@@ -246,7 +246,14 @@ impl Talk {
             }
         }
         let now = self.open_ask().map(|ask| (ask.id.clone(), ask.j.arr("questions").len(), super::answers::print(&ask.j)));
-        if self.asking.as_ref().map(|a| &a.ask) == now.as_ref().map(|(id, ..)| id) {
+        // The same id can come to ask something else: what is asked in a
+        // Terminal is first told in its Status's words, and is a question
+        // with its answers once the screen was read.
+        let same = match (&self.asking, &now) {
+            (Some(a), Some((id, _, print))) => a.ask == *id && a.print == print.as_deref().unwrap_or_default(),
+            (over, now) => over.is_none() && now.is_none(),
+        };
+        if same {
             return;
         }
         // The rows on the screen are another card's until this one is
