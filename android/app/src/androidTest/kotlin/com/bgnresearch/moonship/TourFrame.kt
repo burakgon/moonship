@@ -27,6 +27,8 @@ internal class TourFrame : Tour() {
         ui.waitForIdle()
     }
 
+    private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
+
     /** Asks for the open tab to be closed, and says yes where it is asked back. */
     private fun close() = close(ui.runOnUiThread { session })
 
@@ -111,18 +113,21 @@ internal class TourFrame : Tour() {
             main { fleet.notice = R.string.copied }
             shot("frame-file-told", 400)
             main { fleet.notices.turn(); host.disconnect() }
-            shot("frame-away-file", 900)
+            wait("connection")
+            shot("frame-away-file", 700)
             main { fleet.notice = R.string.copied }
             shot("frame-away-file-told", 400)
             main { fleet.notices.turn(); host.select(host.projects.tabs.first()) }
-            shot("frame-away-terminal", 900)
+            wait("terminal-line")
+            shot("frame-away-terminal", 700)
             main { fleet.notice = R.string.copied }
             shot("frame-away-terminal-told", 400)
             main { fleet.notices.turn(); fleet.connect(host) }
             waitFor("the computer again", 30_000) { host.interactive }
             chat("Measure the hidden panes")
             main { host.disconnect() }
-            shot("frame-away-chat", 900)
+            wait("net")
+            shot("frame-away-chat", 700)
             main { fleet.notice = R.string.copied }
             shot("frame-away-chat-told", 400)
             main { fleet.notices.turn(); fleet.connect(host) }

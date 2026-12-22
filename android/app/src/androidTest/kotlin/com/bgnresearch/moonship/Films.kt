@@ -120,6 +120,12 @@ class FilmsWatch {
                 shell("input swipe ${row.right - row.width() / 6} ${row.centerY()} ${row.left + row.width() / 6} ${row.centerY()} 250")
                 Thread.sleep(1_800); back(); Thread.sleep(1_500)
             }
+            // The question for a name is a window of its own, and the keyboard comes with it.
+            film("rename", 7) {
+                shell("input swipe ${row.centerX()} ${row.centerY()} ${row.centerX()} ${row.centerY()} 700")
+                Thread.sleep(900); tap(R.string.home_rename); Thread.sleep(2_500); back(); Thread.sleep(700)
+            }
+            if (things().any { it.isEditable && it.text?.toString() == "Flaky test" }) { back(); Thread.sleep(700) }
             open("notes")
             val view = main { checkNotNull(host.selectedSession?.view) }
             val at = IntArray(2).also { main { view.getLocationOnScreen(it) } }
