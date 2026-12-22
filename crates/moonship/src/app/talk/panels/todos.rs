@@ -2,22 +2,15 @@
 //! this conversation, the last it wrote, each step done, under way or to
 //! come.
 
+use super::super::model::Conversation;
 use super::super::panel::Do;
-use super::super::view::Talk;
 use super::sheet::{Kind, Line, Row, Tone};
 use crate::app::icons::Icon;
 use crate::chat::js::J;
 
+#[derive(Default)]
 pub struct Todos {
     steps: Vec<(String, String)>,
-}
-
-impl Todos {
-    pub fn new(talk: &Talk) -> Todos {
-        let plan = talk.conv.items.iter().rev().find(|i| i.kind == "plan");
-        let steps = plan.map(|p| p.j.arr("steps").iter().map(|s| (s.str("text").unwrap_or_default().to_owned(), s.str("state").unwrap_or_default().to_owned())).collect()).unwrap_or_default();
-        Todos { steps }
-    }
 }
 
 impl Kind for Todos {
@@ -36,6 +29,10 @@ impl Kind for Todos {
 
     fn took(&mut self, _answer: &J) {}
 
+    fn follows(&mut self, conv: &Conversation) {
+        let plan = conv.items.iter().rev().find(|i| i.kind == "plan");
+        self.steps = plan.map(|p| p.j.arr("steps").iter().map(|s| (s.str("text").unwrap_or_default().to_owned(), s.str("state").unwrap_or_default().to_owned())).collect()).unwrap_or_default();
+    }
 
     fn lines(&self) -> Vec<Line> {
         if self.steps.is_empty() {

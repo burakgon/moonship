@@ -974,6 +974,21 @@ fn over_the_field_stands_one_row_at_most_and_none_while_the_chat_rests() {
     assert!(over(&scene).is_empty(), "{:?}\n{scene}", over(&scene));
 }
 
+/// The list of to-dos goes on with the agent while it lies open: it stayed
+/// as it was when it was opened, with nothing done of what was.
+#[test]
+fn an_open_list_of_to_dos_goes_on_with_the_agent() {
+    let host = Client::new();
+    let done = BUSY.replace(r#""after":60000,"set":["#, r#""after":4000,"set":[{"id":"i5","kind":"plan","turn":"i2","steps":[{"text":"Read the redirect","state":"done"},{"text":"Keep the query string","state":"done"},{"text":"Run the suite","state":"doing"}]},"#);
+    play(&host, &done);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-line-todos ");
+    app.ask("command 266");
+    until(|| app.scene().lines().any(|line| line.starts_with("parity-name ") && line.ends_with(" To-dos · 1 of 3 done")));
+    until(|| app.scene().lines().any(|line| line.starts_with("parity-name ") && line.ends_with(" To-dos · 2 of 3 done")));
+}
+
 /// The chat's "…" finds in it, holds what can be done with the conversation,
 /// and the steps shown and the agent's panels as menus of their own; the
 /// find card it opens stands under the head, never over its controls.

@@ -174,6 +174,13 @@ impl Kind for Mcp {
         }
     }
 
+    /// No sign-in began: nothing to do in the browser.
+    fn refused(&mut self, request: &J) {
+        if request.str("act") == Some("signin") {
+            self.signing = None;
+        }
+    }
+
     fn done(&mut self, request: &J, answer: &J) -> Option<String> {
         let server = request.str("server").unwrap_or_default().to_owned();
         match request.str("act") {
@@ -202,5 +209,21 @@ impl Kind for Mcp {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_that_does_not_begin_sends_nobody_to_the_browser() {
+        let mut mcp = Mcp::new("claude");
+        let says = |mcp: &Mcp| mcp.lines().iter().any(|line| matches!(line, Line::Say(words, ..) if words.contains("in your browser")));
+        let asked = mcp.act("signin:linear", "");
+        assert!(says(&mcp));
+        let [Do::Ask(request)] = &asked[..] else { panic!() };
+        mcp.refused(request);
+        assert!(!says(&mcp));
     }
 }

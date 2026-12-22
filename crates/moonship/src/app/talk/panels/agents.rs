@@ -4,6 +4,7 @@
 //! what it is for and its model; opened to change, named in the field to
 //! use, and a new one made in the project from a beginning to fill in.
 
+use super::super::model::Conversation;
 use super::super::panel::Do;
 use super::super::chips::Fill;
 use super::sheet::{Kind, Line, Row, Tone, button};
@@ -14,13 +15,13 @@ use crate::chat::js::J;
 pub struct Agents {
     place: Place,
     told: Option<J>,
-    /// Those at work as it opened: what each does.
+    /// Those at work now: what each does.
     working: Vec<String>,
 }
 
 impl Agents {
-    pub fn new(place: Place, working: Vec<String>) -> Agents {
-        Agents { place, told: None, working }
+    pub fn new(place: Place) -> Agents {
+        Agents { place, told: None, working: vec![] }
     }
 }
 
@@ -49,6 +50,10 @@ impl Kind for Agents {
         if answer.get("agents").is_some() {
             self.told = Some(answer.clone());
         }
+    }
+
+    fn follows(&mut self, conv: &Conversation) {
+        self.working = crate::app::talk::reading::works(conv).into_iter().filter(|w| w.agent).map(|w| if w.what.is_empty() { w.title } else { w.what }).collect();
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -108,5 +113,27 @@ impl Kind for Agents {
         self.took(answer);
         let made = answer.get("made")?;
         Some(format!("Made {}: press Open beside it to say what it does.", made.str("name").unwrap_or("a new sub-agent")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn those_at_work_go_from_an_open_list_as_they_end() {
+        let mut agents = Agents::new(Place::default());
+        agents.took(&J::obj().with("agents", J::Arr(vec![])));
+        let mut conv = Conversation::default();
+        let told = |conv: &mut Conversation, n: u32, state: &str| {
+            conv.apply(&J::parse(&format!(r#"{{"n":{n},"set":[{{"id":"a","kind":"step","verb":"agent","title":"Asking a sub-agent","what":"Survey the tests","state":"{state}"}}]}}"#)).unwrap());
+        };
+        let working = |agents: &Agents| agents.lines().iter().any(|line| matches!(line, Line::Row(row) if row.title == "Survey the tests"));
+        told(&mut conv, 1, "doing");
+        agents.follows(&conv);
+        assert!(working(&agents));
+        told(&mut conv, 2, "done");
+        agents.follows(&conv);
+        assert!(!working(&agents) && !agents.lines().iter().any(|line| matches!(line, Line::Heading(words) if words == "Working now")));
     }
 }

@@ -350,6 +350,7 @@ impl Talks {
                 self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..))));
                 if let Some(open) = &mut talk.panel {
                     open.panel.state(&talk.conv.state);
+                    open.panel.follows(&talk.conv);
                 }
             }
             talk.composer.return_waits = self.return_waits;

@@ -1426,6 +1426,7 @@ impl Talk {
     /// `of` names it, for the control channel and for whether it is open.
     pub fn open_panel(&mut self, of: &'static str, mut panel: Box<dyn Panel>) {
         panel.state(&self.conv.state);
+        panel.follows(&self.conv);
         self.composer.menu = None;
         self.panel = Some(panel::Open { of, panel, keys: vec![], place: Rect::default(), pressed: false, reading: false });
     }

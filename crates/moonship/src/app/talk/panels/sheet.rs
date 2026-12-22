@@ -148,6 +148,10 @@ pub trait Kind {
         None
     }
     fn state(&mut self, _state: &J) {}
+    /// What the conversation holds now.
+    fn follows(&mut self, _conv: &crate::app::talk::model::Conversation) {}
+    /// One of its acts was refused.
+    fn refused(&mut self, _request: &J) {}
     /// What it holds now, in a few words beside its name ("2 of 3
     /// connected"); none where it has nothing to count.
     fn said(&self) -> Option<String> {
@@ -735,7 +739,10 @@ impl Panel for Sheet {
         self.busy = false;
         self.changing = None;
         match error {
-            Some(why) => self.notice = Some((why, Tone::Bad)),
+            Some(why) => {
+                self.kind.refused(request);
+                self.notice = Some((why, Tone::Bad));
+            }
             None => {
                 if let Some(said) = self.kind.done(request, answer) {
                     self.notice = Some((said, Tone::Good));
@@ -749,6 +756,10 @@ impl Panel for Sheet {
 
     fn state(&mut self, state: &J) {
         self.kind.state(state);
+    }
+
+    fn follows(&mut self, conv: &crate::app::talk::model::Conversation) {
+        self.kind.follows(conv);
     }
 
     fn tick(&mut self) -> (bool, Option<Instant>) {
@@ -789,7 +800,11 @@ impl Panel for Sheet {
                 Spot::Act(act) => format!("parity-act-{}", act.replace(char::is_whitespace, "_").trim_start_matches('\u{1}')),
                 Spot::Field => "parity-field".to_owned(),
             };
-            let said = if *spot == Spot::Field { format!(" text {}", self.field.value) } else { String::new() };
+            let said = match spot {
+                Spot::Field => format!(" text {}", self.field.value),
+                Spot::Name => format!(" {}", self.kind.title()),
+                _ => String::new(),
+            };
             let _ = writeln!(out, "{name} {} {} {} {}{said}", b.x, b.y, b.width, b.height);
         }
     }

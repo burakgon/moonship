@@ -93,8 +93,8 @@ pub fn open(talk: &mut Talk, of: &'static str) {
         MCP => Box::new(mcp::Mcp::new(&agent)),
         MEMORY => Box::new(memory::Memory::new(&name, place)),
         RULES => Box::new(rules::Rules::new(&agent, &talk.conv.state)),
-        AGENTS => Box::new(agents::Agents::new(place, super::reading::works(&talk.conv).into_iter().filter(|w| w.agent).map(|w| if w.what.is_empty() { w.title } else { w.what }).collect())),
-        TODOS => Box::new(todos::Todos::new(talk)),
+        AGENTS => Box::new(agents::Agents::new(place)),
+        TODOS => Box::new(todos::Todos::default()),
         REVIEW => Box::new(review::Review::new()),
         _ => return,
     };

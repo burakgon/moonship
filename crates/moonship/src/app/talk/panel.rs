@@ -80,6 +80,9 @@ pub trait Panel {
     }
     /// The chat's state changed: what its program now tells of itself.
     fn state(&mut self, _state: &J) {}
+    /// What the conversation holds now, as the panel opens and with every
+    /// change after.
+    fn follows(&mut self, _conv: &super::model::Conversation) {}
     /// Time passed: whether what it shows changed, and when it would next
     /// change by itself, as an answer that does not come.
     fn tick(&mut self) -> (bool, Option<std::time::Instant>) {
