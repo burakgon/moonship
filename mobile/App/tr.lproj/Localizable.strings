@@ -355,7 +355,7 @@
 "The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrula ve yeniden eşle.";
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
 "The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
-"The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutun gönderilmedi.";
+"The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutunuz gönderilmedi.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
@@ -1601,8 +1601,8 @@
 "%@ waits for you" = "%@ sizi bekliyor";
 "%@ stopped with an error" = "%@ bir hatayla durdu";
 "has a workspace" = "çalışma alanı var";
-"An agent wrote it; it waits for you to send it" = "Bir ajan yazdı; göndermeni bekliyor";
-"A program wrote it; it waits for you to send it" = "Bir program yazdı; göndermeni bekliyor";
+"An agent wrote it; it waits for you to send it" = "Bir ajan yazdı; göndermenizi bekliyor";
+"A program wrote it; it waits for you to send it" = "Bir program yazdı; göndermenizi bekliyor";
 "Give to an Agent" = "Ajana Ver";
 "No open issues" = "Açık issue yok";
 "No project on GitHub" = "GitHub’da proje yok";
@@ -1800,7 +1800,7 @@
 "Device Key" = "Aygıt Anahtarı";
 "Direct Address" = "Direct Adresi";
 "Direct Only" = "Yalnızca Direct";
-"Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminallerin Mac’te açık kalır.";
+"Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminalleriniz Mac’te açık kalır.";
 "Direct did not answer. Check the address, and UDP on the Mac." = "Direct yanıt vermedi. Adresi ve Mac’te UDP’yi denetleyin.";
 "Every workspace of every computer is in one list; the one that waits for you says so." = "Her bilgisayarın her çalışma alanı tek listede; sizi bekleyen bunu söyler.";
 "Expired" = "Süresi doldu";
