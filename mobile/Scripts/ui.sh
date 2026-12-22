@@ -21,6 +21,7 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
       "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ||
       "${MS_TEST_PROJECT_FILES:-}" == 1 || -n "${MS_TEST_RELEASE_PREVIEW:-}" ||
       "${MS_TEST_LONG_LIST:-}" == 1 || "${MS_TEST_LOAD:-}" == question || "${MS_TEST_LOAD:-}" == feedback ||
+      "${MS_TEST_LOAD:-}" == offline-question ||
       -n "${MS_TEST_CHAT_AGENT:-}" || -n "${MS_TEST_CHAT_PLAY:-}" || "${MS_TEST_CONVERSATIONS:-}" == 1 ||
       -n "${MS_TEST_SCENE:-}" || "${MS_TEST_PROFILES:-}" == 1 || "${MS_TEST_PROFILES:-}" == 2 ]]; then
     # Keep the test runner in sync with this temporary computer.
@@ -74,6 +75,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
     case "${MS_TEST_LOAD:-}" in
         question) plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_QUESTION -string 1 "$tests" ;;
         feedback) plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_FEEDBACK -string 1 "$tests" ;;
+        offline-question)
+            plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_OFFLINE_CHOICES -string 1 "$tests"
+            ;;
     esac
 fi
 runner=(xcodebuild)

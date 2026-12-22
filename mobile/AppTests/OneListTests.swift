@@ -29,6 +29,16 @@ import Testing
         #expect(names.map { many["/" + $0] } == [7, 1, 6, 3, 4, 5, 0, 2, 5])
     }
 
+    /// Typed without the marks of its letters a word finds the one that has them, and what an
+    /// agent does is found as its name is.
+    @Test func aSearchNeedsNoMarksOnItsLetters() {
+        #expect(CommandSearch("ISTANBUL").score("İstanbul") == 0 && CommandSearch("igd").score("Iğdır") == 1)
+        #expect(CommandSearch("calisiyor").score("Klavye", "Çalışıyor") == 3)
+        #expect(CommandSearch("inceleme bekliyor").score("İnceleme", "Yanıtınızı bekliyor Claude Code") == 3)
+        #expect(CommandSearch("inceleme calisiyor").score("İnceleme", "Yanıtınızı bekliyor") == nil)
+        #expect(CommandSearch("  ").isEmpty && CommandSearch("  ").score("İnceleme") == 0)
+    }
+
     @Test func aProjectsRowsStandTogetherWhereItFirstAppearsAndPinnedRowsComeFirst() {
         func listed(_ rows: [Projects.Row], ordered: [TerminalID], pins: Set<TerminalID>) -> [[TerminalID]] {
             var layout = Sidebar()

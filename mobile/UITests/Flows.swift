@@ -337,20 +337,6 @@ final class Flows: XCTestCase {
         return element
     }
 
-    private func showProjects() { showList() }
-
-    /// The list opens at the terminal in front. With many projects its
-    /// computer is above, where a touch goes to the bar that covers it.
-    private func tapAddProject() {
-        let add = button("project-add")
-        let list = app.scrollViews["terminal-list-scroll"].firstMatch
-        let bar = app.navigationBars.firstMatch
-        for _ in 0..<8 where !add.isHittable || bar.exists && add.frame.midY < bar.frame.maxY {
-            list.swipeDown(velocity: .slow)
-        }
-        add.tap()
-    }
-
     // A sheet may live entirely on one side of a hinge. Start the swipe
     // inside the frontmost scrollable surface instead of the screen center.
     private func presentedContent() -> XCUIElement {
@@ -468,58 +454,44 @@ final class Flows: XCTestCase {
         endTestTerminal(grid)
     }
 
-    func testKeyboardDismissalRestoresLiveOutputAcrossToolsAndProjects() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives project-disclosure-Projects, terminal-2, workspace-commands."
-        )
+    /// The keyboard takes lines from the Terminal and gives every one of them back, however it goes:
+    /// by its key, after a message's field has had it, and as the person opens another tab from the list.
+    func testTheTerminalHasItsLinesBackHoweverTheKeyboardGoes() throws {
         try start()
-        let toggle = button("keyboard")
-        let bottom = toggle.frame.maxY
-        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        let height = grid.frame.height
-        let rows = try XCTUnwrap(grid.value as? String).components(separatedBy: "\n").count
-        XCTAssertGreaterThan(rows, 12)
         let keyboard = app.keyboards.firstMatch
-        func open() {
-            toggle.tap()
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-            XCTAssertLessThan(toggle.frame.maxY, bottom - 40)
+        let grid = element("terminal-canvas-1")
+        func lines(_ canvas: XCUIElement) -> Int {
+            (canvas.value as? String ?? "").components(separatedBy: "\n").count
         }
-        func restored(on canvas: XCUIElement) {
-            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
-            XCTAssertTrue(toggle.isHittable)
-            XCTAssertEqual(toggle.frame.maxY, bottom, accuracy: 2)
-            XCTAssertEqual(canvas.frame.height, height, accuracy: 2)
-            let full = NSPredicate { _, _ in
-                (canvas.value as? String ?? "").components(separatedBy: "\n").count == rows
-            }
-            wait(for: [expectation(for: full, evaluatedWith: canvas)], timeout: 4)
+        let (height, rows) = (grid.frame.height, lines(grid))
+        XCTAssertGreaterThan(rows, 12)
+        func up() {
+            button("keyboard").tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 4), app.debugDescription)
+            let fewer = NSPredicate { _, _ in lines(grid) < rows }
+            wait(for: [expectation(for: fewer, evaluatedWith: grid)], timeout: 4)
         }
-        open()
+        func whole(_ canvas: XCUIElement) {
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+            let back = NSPredicate { _, _ in lines(canvas) == rows && abs(canvas.frame.height - height) <= 2 }
+            wait(for: [expectation(for: back, evaluatedWith: canvas)], timeout: 5)
+        }
+        up()
         capture("Terminal keyboard")
-        toggle.tap()
-        restored(on: grid)
-        open()
-        sessionMenu().tap()
-        XCTAssertTrue(button("workspace-commands").isHittable)
-        button("Close").tap()
-        restored(on: grid)
-        open()
+        button("keyboard").tap()
+        whole(grid)
+        up()
         openCompose()
-        let message = app.textViews["compose-message"].firstMatch
-        XCTAssertTrue(message.waitForExistence(timeout: 4))
-        message.tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.textViews["compose-message"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         button("compose-close").tap()
-        toggle.tap()
-        restored(on: grid)
-        open()
-        button("BackButton").tap()
-        button("project-disclosure-Projects").tap()
-        button("terminal-2").tap()
-        let other = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 4))
-        restored(on: other)
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 4), app.debugDescription)
+        button("keyboard").tap()
+        whole(grid)
+        up()
+        showList()
+        button("agent-row-2").tap()
+        whole(element("terminal-canvas-2"))
         capture("Terminal height after switching")
     }
 
@@ -994,53 +966,6 @@ final class Flows: XCTestCase {
         capture("Original tab after the late reply")
     }
 
-    func testSlowSavedProjectOpenHonorsATapOnThePreviousTab() throws {
-        try XCTSkipIf(
-            true,
-            "Not yet on the one-list screens: drives project-add, project-workspace-Sketchbook, terminal-list-scroll.")
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("Requires the wide workspace.") }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
-        try startSlowOpen()
-        tapAddProject()
-        let folder = app.textFields["project-path"].firstMatch
-        XCTAssertTrue(folder.waitForExistence(timeout: 4))
-        folder.tap()
-        folder.typeText("~/Sketchbook")
-        button("project-save").tap()
-        // Return to a project saved in a previous session. This also
-        // separates the keyboard in the folder sheet from the terminal.
-        XCTAssertTrue(app.buttons["project-workspace-Sketchbook"].waitForExistence(timeout: 4))
-        try startSlowOpen()
-        let saved = button("project-workspace-Sketchbook")
-        let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
-        connectSimulatedKeyboard()
-        app.typeText("checkpoint")
-        let typed = NSPredicate(format: "value CONTAINS 'checkpoint'")
-        wait(for: [expectation(for: typed, evaluatedWith: old)], timeout: 4)
-        saved.tap()
-        let opening = app.descendants(matching: .any)["terminal-opening"].firstMatch
-        XCTAssertTrue(opening.waitForExistence(timeout: 3))
-        app.typeKey("x", modifierFlags: [])
-        capture("Opening the saved project beside a split")
-        let tab = button("workspace-tab-1")
-        tab.tap()
-        XCTAssertTrue(opening.waitForNonExistence(timeout: 2))
-        let ready = app.buttons["workspace-new-terminal"].firstMatch
-        XCTAssertTrue(ready.wait(for: \.isEnabled, toEqual: true, timeout: 12))
-        XCTAssertTrue(tab.isSelected)
-        XCTAssertFalse(saved.isSelected)
-        let text = try XCTUnwrap(old.value as? String)
-        XCTAssertTrue(text.contains("checkpoint"))
-        XCTAssertFalse(text.contains("checkpointx"))
-        capture("Staying in the previous split")
-        saved.tap()
-        XCTAssertTrue(saved.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        capture("Explicitly selecting the opened project")
-    }
-
     func testSiblingTabReturnsToTheSameHistoryRow() throws {
         try start()
         let grid = try newTestTerminal()
@@ -1286,8 +1211,10 @@ final class Flows: XCTestCase {
         try finishDeleteHold()
     }
 
+    /// A question of the computer's own Codex, asked through a model of ours that needs no account
+    /// (MS_TEST_LOAD=offline-question): its choices are gone through with the arrows, a scroll moves
+    /// none of them, and Return answers.
     func testOfflineInteractiveChoices() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives arrow-key-10, arrow-key-2, arrow-key-9.")
         guard ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_CHOICES"] == "1" else {
             throw XCTSkip("Use the local interactive provider.")
         }
@@ -1761,7 +1688,6 @@ final class Flows: XCTestCase {
         try tapWrappedAddress(direct: false)
     }
     func testDirectWrappedWebAddress() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live, terminal-overview.")
         try tapWrappedAddress(direct: true)
     }
 
@@ -1853,6 +1779,19 @@ final class Flows: XCTestCase {
         return first
     }
 
+    /// The website's second page, by the link of its first.
+    private func openNextStory() -> XCUIElement {
+        let link = app.webViews.links["Next story →"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 6), app.debugDescription)
+        // The page passes under the address: what lies there is scrolled clear of it first.
+        let foot = button("browser-address").frame.minY
+        for _ in 0..<4 where link.frame.maxY > foot { app.webViews.firstMatch.swipeUp(velocity: .slow) }
+        link.tap()
+        let second = app.webViews.staticTexts["After the last ferry"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 8), app.debugDescription)
+        return second
+    }
+
     /// A server of the computer opens through a tunnel that is asked about.
     /// The page has the whole screen, its history goes back and forth, and
     /// closing the browser leaves the session as it was.
@@ -1887,14 +1826,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertGreaterThanOrEqual(page.frame.maxY, window.frame.maxY - 1, app.debugDescription)
         capture("After the keyboard", fold: false)
-        let link = app.webViews.links["Next story →"].firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        // The page passes under the address: what lies there is scrolled clear of it first.
-        let foot = button("browser-address").frame.minY
-        for _ in 0..<4 where link.frame.maxY > foot { page.swipeUp(velocity: .slow) }
-        link.tap()
-        let second = app.webViews.staticTexts["After the last ferry"].firstMatch
-        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        let second = openNextStory()
         XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 4))
         back.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 6))
@@ -2101,72 +2033,6 @@ final class Flows: XCTestCase {
             if close.exists && !app.buttons["BackButton"].firstMatch.exists { close.tap() } else { button("BackButton").tap() }
         }
         XCTAssertTrue(sessionInFront(), app.debugDescription)
-    }
-
-    func testFileTabsKeepUnsavedWorkWithoutSendingTextToTheTerminal() throws {
-        try XCTSkipIf(true, "Out of the set: Files opens a file as a page; as a tab, a chat's link and a wide window's column do.")
-        let wide = UIDevice.current.userInterfaceIdiom == .pad
-        if wide { XCUIDevice.shared.orientation = .landscapeLeft }
-        defer { if wide { XCUIDevice.shared.orientation = .portrait } }
-        try startProjectFixture()
-        let source = app.textViews["source-editor"].firstMatch
-        func open(_ path: String) -> XCUIElement {
-            if wide {
-                button("inspector-file-" + path).tap()
-            } else {
-                openFiles()
-                let search = element("project-search")
-                if search.waitForExistence(timeout: 5) {
-                    search.tap()
-                    search.typeText((path as NSString).lastPathComponent)
-                }
-                button("project-file-" + path).tap()
-            }
-            let tab = button("workspace-file-" + path)
-            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 4))
-            XCTAssertTrue(source.waitForExistence(timeout: 5))
-            XCTAssertFalse(app.buttons["keyboard"].exists)
-            XCTAssertFalse(app.textViews["terminal-input"].exists)
-            return tab
-        }
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
-        // Guide changes on the baseline branch. The working file is
-        // independent so saving it doesn't block a later branch switch.
-        let working = open("Window.swift")
-        source.tap()
-        source.typeText("// Keep this local ")
-        let edited = try XCTUnwrap(source.value as? String)
-        XCTAssertTrue(edited.contains("Keep this local"))
-        XCTAssertTrue(button("project-save").isEnabled)
-        capture("Work on a project file", fold: false, fullDisplay: wide)
-        button("project-hide").tap()
-        let guide = open("Guide.md")
-        XCTAssertFalse(working.isSelected)
-        XCTAssertTrue((source.value as? String)?.contains("Review together") == true)
-        XCTAssertFalse(button("project-save").isEnabled)
-        capture("Two open files and working terminals", fold: false, fullDisplay: wide)
-        let tabs = app.scrollViews["workspace-tabs"].firstMatch
-        capture("Scroll across project work", fold: false, fullDisplay: wide)
-        let home = button("workspace-tab-1")
-        home.tap()
-        XCTAssertTrue(button("keyboard").isHittable)
-        XCTAssertTrue(source.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
-        if !wide { tabs.swipeLeft() }
-        working.tap()
-        XCTAssertTrue(source.waitForExistence(timeout: 4))
-        XCTAssertEqual(source.value as? String, edited)
-        XCTAssertTrue(button("project-save").isEnabled)
-        capture("Return to unsaved work", fold: false, fullDisplay: wide)
-        closeFile()
-        XCTAssertTrue(working.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(button("workspace-tab-1").isSelected)
-        XCTAssertTrue(guide.exists)
-        _ = open("Window.swift")
-        XCTAssertEqual(source.value as? String, edited)
-        button("project-save").tap()
-        XCTAssertTrue(button("project-save").wait(for: \.isEnabled, toEqual: false, timeout: 4))
     }
 
     /// Found by a part of its name and a line, changed, saved, and asked
@@ -2482,7 +2348,6 @@ final class Flows: XCTestCase {
     }
 
     func testProjectFilesOverDirect() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live.")
         try useDirectOnly()
         let source = try openProjectFile("Field.txt", query: "fiel")
         XCTAssertEqual(source.value as? String, "The first line\nThe second line\n")
@@ -2551,7 +2416,6 @@ final class Flows: XCTestCase {
     }
 
     func testEditFileOverDirect() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live.")
         try useDirectOnly()
         try editRemoteFile()
     }
@@ -2863,17 +2727,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
+    /// A server of the computer, reached over Moonship Direct alone.
     func testDirectOnlyDevelopmentServer() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live.")
         try useDirectOnly()
         openBrowser()
         _ = openServerPage()
         capture("Preview over Direct")
-        let link = app.webViews.links["Next story →"].firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 6))
-        if !link.isHittable { app.webViews.firstMatch.swipeUp() }
-        link.tap()
-        XCTAssertTrue(app.webViews.staticTexts["After the last ferry"].firstMatch.waitForExistence(timeout: 8))
+        _ = openNextStory()
         button("browser-close").tap()
     }
 
@@ -3469,180 +3329,43 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
-    func testSingleWorkspaceReturnsToItsLastTerminal() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives project-disclosure-Projects, rail-projects, terminal-1.")
+    /// A workspace opens at the tab that was last in front in it.
+    func testAWorkspaceOpensAtTheTabLastSeenInIt() throws {
         try start()
-        let project = app.buttons.matching(identifier: "project-workspace-Projects")
-        showProjects()
-        XCTAssertTrue(project.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(project.count, 1)
-        XCTAssertTrue(project.firstMatch.label.contains("Studio"))
-        XCTAssertFalse(app.buttons["terminal-2"].exists)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            let ids = [
-                "rail-agents", "rail-board", "rail-tasks", "rail-bots", "rail-activity", "list-computers",
-                "rail-settings",
-            ]
-            // On the open display they stand under each other.
-            let column = app.buttons["rail-projects"].exists
-            var edge = column ? app.frame.minY : app.frame.minX
-            for id in ids {
-                let action = app.buttons[id].firstMatch
-                XCTAssertTrue(action.isHittable, id)
-                let frame = action.frame
-                XCTAssertGreaterThanOrEqual((column ? frame.minY : frame.minX) + 0.001, edge, id)
-                XCTAssertGreaterThanOrEqual(frame.width + 0.001, 44, id)
-                XCTAssertGreaterThanOrEqual(frame.height + 0.001, 44, id)
-                edge = column ? frame.maxY : frame.maxX
-            }
-            XCTAssertLessThanOrEqual(edge, column ? app.frame.maxY : app.frame.maxX)
+        for id in ["2", "1"] {
+            tapTab("workspace-tab-" + id)
+            let canvas = element("terminal-canvas-" + id)
+            XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+            showList()
+            button("workspace-row-Projects").tap()
+            XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(canvas.isSelected, app.debugDescription)
         }
-        capture("One workspace row", fold: false, fullDisplay: true)
-        let disclosure = button("project-disclosure-Projects")
-        XCTAssertEqual(disclosure.label, "Show terminals")
-        XCTAssertTrue((disclosure.value as? String)?.contains("Moonship") == true)
-        XCTAssertGreaterThanOrEqual(disclosure.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
-        disclosure.tap()
-        XCTAssertTrue(button("terminal-1").isSelected)
-        capture("Projects and terminals")
-        button("terminal-2").tap()
-        let title = app.buttons["terminal-overview"].firstMatch
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5))
-        showProjects()
-        XCTAssertTrue(button("terminal-2").isSelected)
-        XCTAssertEqual(disclosure.label, "Hide terminals")
-        XCTAssertTrue((disclosure.value as? String)?.contains("Keyboard") == true)
-        disclosure.tap()
-        XCTAssertFalse(app.buttons["terminal-1"].exists)
-        XCTAssertTrue(project.firstMatch.isSelected)
-        project.firstMatch.tap()
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5))
-        XCTAssertTrue(button("keyboard").isHittable)
     }
 
-    func testWorkspaceIdentityIncludesTheComputerAndBranchForEachCheckout() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives overview-computer, overview-workspace, project-add.")
-        guard ProcessInfo.processInfo.environment["MS_TEST_PROJECTS"] == "1" else {
-            throw XCTSkip("Use the isolated project fixture.")
-        }
-        continueAfterFailure = false
-        let wide = UIDevice.current.userInterfaceIdiom == .pad
-        if wide { XCUIDevice.shared.orientation = .landscapeLeft }
-        defer { if wide { XCUIDevice.shared.orientation = .portrait } }
-        func connect(_ name: String) {
-            app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
-            app.launchEnvironment["MS_TEST_COMPUTER_NAME"] = name
-            app.launch()
-            let overview = app.buttons["terminal-overview"].firstMatch
-            XCTAssertTrue(overview.waitForExistence(timeout: 12) && overview.label.contains(name))
-        }
-        func open(_ path: String, row: String) {
-            showProjects()
-            tapAddProject()
-            let field = app.textFields["project-path"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 4))
-            field.tap()
-            field.typeText(path)
-            button("project-save").tap()
-            button("project-workspace-" + row).tap()
-            XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8))
-        }
-        let first = "Mac · Deneme"
-        connect(first)
-        open("~/Orbit", row: "Orbit")
-        let overview = app.buttons["terminal-overview"].firstMatch
-        XCTAssertTrue(overview.label.contains(first))
-        XCTAssertTrue((overview.value as? String)?.contains("review/navigation") == true)
-        capture("Orbit and review navigation", fold: false, fullDisplay: true)
-        let long = "Mac · İstanbul çalışma bilgisayarı"
-        let branch = "feature/mobile/preserve-navigation-after-changing-workspaces"
-        connect(long)
-        open("~/Orbit-linked", row: branch)
-        capture("Long computer and linked branch", fold: false, fullDisplay: true)
-        XCTAssertTrue(overview.label.contains(long))
-        XCTAssertGreaterThanOrEqual(overview.frame.height, 44)
-        let context = try XCTUnwrap(overview.value as? String)
-        XCTAssertTrue(context.contains("Orbit") && context.contains(branch), context)
-        overview.tap()
-        capture("Full computer project and branch", fold: false, fullDisplay: true)
-        let active = app.staticTexts["overview-workspace"].firstMatch
-        XCTAssertTrue(active.waitForExistence(timeout: 5))
-        XCTAssertTrue(active.label.contains("Orbit") && active.label.contains(branch))
-        let computer = app.descendants(matching: .any)["overview-computer"].firstMatch
-        XCTAssertEqual(computer.label, long, app.debugDescription)
-        XCTAssertLessThanOrEqual(computer.frame.maxY, active.frame.minY)
-        let original = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-' AND value CONTAINS 'review/navigation'")
-        ).firstMatch
-        // Other flows can leave terminals open before this one.
-        for _ in 0..<4 where !original.exists || !original.isHittable {
-            presentedContent().swipeUp(velocity: .slow)
-        }
-        XCTAssertTrue(original.isHittable && !original.isSelected, app.debugDescription)
-        original.tap()
-        let switched = NSPredicate(format: "value CONTAINS 'review/navigation'")
-        wait(for: [expectation(for: switched, evaluatedWith: overview)], timeout: 5)
-        XCTAssertFalse((overview.value as? String)?.contains(branch) == true)
-    }
-
+    /// A new Terminal opens in the workspace's folder, also from a shell that went elsewhere.
     func testNewTerminalKeepsWorkspaceAfterChangingDirectory() throws {
-        try XCTSkipIf(
-            true,
-            "Not yet on the one-list screens: drives project-disclosure-Projects, terminal-new, terminal-overview.")
-        try siblingAfterChangingDirectory(split: false)
-    }
-
-    private func siblingAfterChangingDirectory(split: Bool) throws {
         try start()
         let source = try newTestTerminal()
-        let sourceID = source.identifier
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
-        // Short output stays on one line even if the fixture HOME wraps.
-        let directory = "basename \"$PWD\" | tr a-z A-Z\n"
-        app.typeText("cd ../Sketchbook && " + directory)
-        let changed = expectation(for: NSPredicate(format: "value CONTAINS 'SKETCHBOOK'"), evaluatedWith: source)
-        wait(for: [changed], timeout: 5)
-        button("keyboard").tap()
-        if split {
-            connectSimulatedKeyboard()
-            app.typeKey("d", modifierFlags: .command)
-        } else {
-            sessionMenu().tap()
-            button("terminal-new").tap()
-            XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+        // Short output stays on one line even if the fixture's home wraps.
+        let folder = "basename \"$PWD\" | tr a-z A-Z\n"
+        func run(_ words: String, in canvas: XCUIElement, until said: String) {
+            button("keyboard").tap()
+            XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
+            app.typeText(words)
+            let told = NSPredicate(format: "value CONTAINS %@", said)
+            wait(for: [expectation(for: told, evaluatedWith: canvas)], timeout: 6)
+            button("keyboard").tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
         }
-        let other = app.descendants(matching: .any).matching(
-            NSPredicate(
-                format: "identifier BEGINSWITH 'terminal-canvas-' AND NOT (identifier IN %@)",
-                ["terminal-canvas-1", "terminal-canvas-2", "terminal-canvas-3", sourceID])
-        ).firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 5))
-        button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
-        app.typeText(directory)
-        let anchored = expectation(for: NSPredicate(format: "value CONTAINS 'PROJECTS'"), evaluatedWith: other)
-        wait(for: [anchored], timeout: 5)
-        button("keyboard").tap()
-        if split {
-            // Verify it really joined the original pane. A separate
-            // tab could also have opened in the correct folder.
-            connectSimulatedKeyboard()
-            app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
-            XCTAssertTrue(source.waitForExistence(timeout: 5))
-            app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
-            XCTAssertTrue(other.waitForExistence(timeout: 5))
-            capture("Split after changing directory", fold: false, fullDisplay: true)
-        }
+        run("cd ../Sketchbook && " + folder, in: source, until: "SKETCHBOOK")
+        newTab("Terminal")
+        XCTAssertTrue(source.waitForNonExistence(timeout: 8), app.debugDescription)
+        let other = try waitForTestTerminal(timeout: 6)
+        run(folder, in: other, until: "PROJECTS")
         endTestTerminal(other, immediately: true)
-        if !source.exists {
-            showProjects()
-            revealProjectTerminals()
-            button(sourceID.replacingOccurrences(of: "terminal-canvas-", with: "terminal-")).tap()
-        }
+        tapTab(source.identifier.replacingOccurrences(of: "terminal-canvas-", with: "workspace-tab-"))
+        XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
         endTestTerminal(source, immediately: true)
     }
 
@@ -3714,11 +3437,6 @@ final class Flows: XCTestCase {
         XCTAssertFalse(field.exists)
         button("change-form").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func revealProjectTerminals() {
-        let disclosure = button("project-disclosure-Projects")
-        if ["Show terminals", "Terminalleri göster"].contains(disclosure.label) { disclosure.tap() }
     }
 
     private func visibleButton(_ identifier: String) -> XCUIElement {
@@ -3990,77 +3708,32 @@ final class Flows: XCTestCase {
         capture("Invalid port TR", fold: false)
     }
 
-    func testKeyboardToWorkspaceInTurkish() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives terminal-settings, workspace-commands, workspace-computers.")
-        continueAfterFailure = false
-        app.launchArguments = ["-MoonshipTestHost", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR"]
-        app.launch()
-        XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
+    /// In Turkish: the keys over the keyboard keep a finger's height, and the session's menu, the
+    /// page it leads to, Settings and Computers say their names.
+    func testTheSessionAndItsPagesInTurkish() throws {
+        try start(turkish: true)
         button("keyboard").tap()
         let escape = button("strip-key-1")
-        XCTAssertTrue(escape.isHittable)
-        XCTAssertGreaterThanOrEqual(escape.frame.width, 44)
+        XCTAssertTrue(escape.isHittable, app.debugDescription)
         XCTAssertGreaterThanOrEqual(escape.frame.height, 44)
-        capture("Key strip TR")
+        capture("Key strip TR", fold: false)
+        button("keyboard").tap()
         sessionMenu().tap()
-        let commands = button("workspace-commands")
-        XCTAssertTrue(commands.isHittable)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
-        capture("Workspace tools TR")
-        let settings = visibleButton("terminal-settings")
-        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["Ayarlar"].waitForExistence(timeout: 4), app.debugDescription)
-        capture("Settings TR")
-        button("Kapat").tap()
-        sessionMenu().tap()
-        // The iPad rail has its own Computers button behind the sheet.
-        let computers = visibleButton("workspace-computers")
-        XCTAssertEqual(computers.label, "Bilgisayarlar")
-        XCTAssertGreaterThanOrEqual(computers.frame.height, 44)
-        capture("Workspace destinations TR")
-        computers.tap()
+        for words in [
+            "Değişiklikler", "Dosyalar", "Bul", "Tarayıcı", "Ekranlar", "Tam Ekran", "Yeniden Adlandır…",
+            "Sekmeyi Kapat",
+        ] {
+            XCTAssertTrue(menuButton(words).exists, words)
+        }
+        capture("Session menu TR", fold: false)
+        menuButton("Değişiklikler").tap()
+        XCTAssertTrue(app.navigationBars["Değişiklikler"].waitForExistence(timeout: 5), app.debugDescription)
+        openMore("list-settings")
+        XCTAssertTrue(app.navigationBars["Ayarlar"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("Settings TR", fold: false)
+        openComputers()
         XCTAssertTrue(app.navigationBars["Bilgisayarlar"].waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    func testFindWaitingAgentInTurkish() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives overview-close-3, overview-field, overview-filter.")
-        try start(turkish: true)
-        let active = button("terminal-overview")
-        active.tap()
-        button("overview-filter").tap()
-        let field = app.descendants(matching: .any)["overview-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("studio bekliyor")
-        let review = button("overview-terminal-3")
-        XCTAssertTrue(review.isHittable)
-        XCTAssertFalse(app.buttons["overview-terminal-1"].exists)
-        XCTAssertFalse(app.buttons["overview-terminal-2"].exists)
-        XCTAssertFalse(app.buttons["overview-close-3"].exists)
-        capture("Waiting search TR")
-        review.tap()
-        XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
-
-        connectSimulatedKeyboard()
-        app.typeKey("p", modifierFlags: [.command, .shift])
-        let search = app.textFields["command-search"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
-        search.tap()
-        search.typeText("studio calisiyor")
-        let working = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Keyboard'")).firstMatch
-        XCTAssertTrue(working.waitForExistence(timeout: 5) && working.isHittable, app.debugDescription)
-        capture("Agent search TR")
-        search.typeText("\n")
-        XCTAssertTrue(search.waitForNonExistence(timeout: 4), app.debugDescription)
-        XCTAssertTrue(active.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 5), app.debugDescription)
-        // typeText uses the on-screen keyboard. Switch the simulator back to hardware keys.
-        connectSimulatedKeyboard()
-        app.typeKey("j", modifierFlags: [.shift, .command])
-        XCTAssertTrue(active.wait(for: \.label, toEqual: "Review, Studio", timeout: 5), app.debugDescription)
-        capture("Waiting terminal TR")
+        capture("Computers TR", fold: false)
     }
 
     func testWaitingAgentHardwareShortcut() throws {
@@ -4141,164 +3814,23 @@ final class Flows: XCTestCase {
         endTestTerminal(grid, immediately: true)
     }
 
-    func testReturnToDraftInSelectedTerminal() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives overview-terminal-1, overview-terminal-3, terminal-overview."
-        )
+    /// On a screen that shows no panes beside one another each is a tab of its own, which says how
+    /// it goes there; a press shows it.
+    func testEveryPaneIsATabThatSaysHowItGoes() throws {
         try start()
-        button("terminal-overview").tap()
-        // The same name also appears on a workspace tab behind the sheet.
-        let review = button("overview-terminal-3")
-        XCTAssertTrue(review.isHittable)
-        review.tap()
-        let title = button("terminal-overview")
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
-        openCompose()
-        let field = app.textViews["compose-message"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        let draft = "Review after leaving the app"
-        field.typeText(draft)
-        for _ in 0..<2 {
-            backgroundAndReturn()
-            XCTAssertTrue(field.waitForExistence(timeout: 6))
-            waitForValue(draft, of: field)
-            field.tap()
+        try XCTSkipUnless(app.buttons["workspace-tab-2"].exists, "This screen shows the panes beside one another.")
+        let canvases = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'"))
+        for (id, says) in [("2", "Working"), ("3", "Needs your answer"), ("1", "Projects")] {
+            tapTab("workspace-tab-" + id)
+            let tab = button("workspace-tab-" + id)
+            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 4), app.debugDescription)
+            XCTAssertTrue((tab.value as? String ?? "").contains(says), tab.debugDescription)
+            let canvas = element("terminal-canvas-" + id)
+            XCTAssertTrue(canvas.waitForExistence(timeout: 5) && canvas.isHittable, app.debugDescription)
+            counted(canvases, 1)
         }
-        capture("Return to draft")
-        button("compose-close").tap()
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Review, Studio", timeout: 4), title.label)
-        let grid = app.descendants(matching: .any)["terminal-canvas-3"].firstMatch
-        XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        let body = try XCTUnwrap(grid.value as? String)
-        XCTAssertFalse(body.contains(draft))
-        button("terminal-overview").tap()
-        let first = button("overview-terminal-1")
-        XCTAssertTrue(first.isHittable)
-        first.tap()
-    }
-
-    func testKeyboardShortcutReview() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives digit-, edit-shortcut-pwd, more-keys.")
-        try start()
-        connectSimulatedKeyboard()
-        func assign(_ digit: String) {
-            button("more-keys").tap()
-            button("Edit shortcuts").tap()
-            button("edit-shortcut-pwd").tap()
-            let menu = button("shortcut-digit")
-            if !menu.isHittable { presentedContent().swipeUp() }
-            menu.tap()
-            button("digit-" + digit).tap()
-            button("Save").tap()
-            button("Close").tap()
-            XCTAssertTrue(button("terminal-overview").exists)
-        }
-        assign("4")
-        connectSimulatedKeyboard()
-        app.typeKey("4", modifierFlags: [.control, .command])
-        XCTAssertTrue(button("send-shortcut").isEnabled)
-        capture("Keyboard shortcut")
-        button("Close").tap()
-        XCTAssertTrue(button("terminal-overview").exists)
-        connectSimulatedKeyboard()
-        app.typeKey("p", modifierFlags: [.command, .shift])
-        let field = app.textFields["command-search"]
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.tap()
-        field.typeText("pwd\n")
-        XCTAssertTrue(button("send-shortcut").isEnabled)
-        button("Close").tap()
-        assign("none")
-    }
-
-    func testDirectionalPaneKeys() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives terminal-overview.")
-        try start()
-        connectSimulatedKeyboard()
-        let title = button("terminal-overview")
-        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        XCTAssertTrue(title.label.contains("Moonship"))
-        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 3), title.label)
-        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
-        XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
-        button("keyboard").tap()
-        let input = app.textViews["terminal-input"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout: 4))
-        connectSimulatedKeyboard()
-        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Keyboard, Studio", timeout: 3), title.label)
-        XCTAssertTrue(input.waitForExistence(timeout: 4))
-        capture("Keyboard in adjacent pane")
-        let marker = Int.random(in: 1000...9999)
-        app.typeText("right-\(marker)\n")
-        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
-        XCTAssertTrue(input.waitForExistence(timeout: 4))
-        app.typeText("echo left-$((\(marker)+1))\n")
-        button("keyboard").tap()
-        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
-        let left = try XCTUnwrap(grid.value as? String)
-        XCTAssertTrue(left.contains("left-\(marker + 1)"))
-        XCTAssertFalse(left.contains("right-\(marker)"))
-        app.typeKey(.rightArrow, modifierFlags: [.command, .alternate])
-        let other = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 5), app.debugDescription)
-        let right = try XCTUnwrap(other.value as? String)
-        XCTAssertTrue(right.contains("right-\(marker)"))
-        XCTAssertFalse(right.contains("echo left-"))
-        app.typeKey(.leftArrow, modifierFlags: [.command, .alternate])
-        XCTAssertTrue(title.wait(for: \.label, toEqual: "Moonship, Studio", timeout: 3), title.label)
-    }
-
-    func testSplitKeepsWorkspaceAfterChangingDirectory() throws {
-        try XCTSkipIf(
-            true,
-            "Not yet on the one-list screens: drives project-disclosure-Projects, terminal-new, terminal-overview.")
-        try siblingAfterChangingDirectory(split: true)
-    }
-
-    func testPhoneWorkspaceTabsReachEveryPaneWithoutOpeningASheet() throws {
-        try XCTSkipIf(
-            true,
-            "Not yet on the one-list screens: drives active-close-terminal, project-file-Guide.md, terminal-overview.")
-        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Use a phone display.") }
-        try start()
-        let overview = button("terminal-overview")
-        let home = button("workspace-tab-1")
-        let working = button("workspace-tab-2")
-        let review = button("workspace-tab-3")
-        XCTAssertTrue(home.isSelected)
-        let context = try XCTUnwrap(overview.value as? String)
-        XCTAssertTrue(context.contains("Projects") && context.contains("main"))
-        for tab in [home, working, review, button("workspace-new-terminal")] {
-            XCTAssertTrue(tab.isHittable, tab.identifier)
-            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
-            XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
-        }
-        XCTAssertTrue((working.value as? String)?.contains("Working") == true)
-        XCTAssertTrue((review.value as? String)?.contains("Needs a reply") == true)
-        capture("Workspace with three tabs")
-        working.tap()
-        XCTAssertTrue(working.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        XCTAssertTrue(overview.label.contains("Keyboard"))
-        let grid = app.descendants(matching: .any)["terminal-canvas-2"].firstMatch
-        XCTAssertTrue(grid.isHittable)
-        review.tap()
-        XCTAssertTrue(review.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        XCTAssertTrue(overview.label.contains("Review"))
-        XCTAssertFalse(grid.exists)
-        XCTAssertEqual(button("active-close-terminal").value as? String, "Review")
-        capture("Agent waiting in selected tab")
-        button("workspace-files").tap()
-        XCTAssertTrue(button("project-file-Guide.md").isHittable)
-        button("Close").tap()
-        home.tap()
-        XCTAssertTrue(home.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        XCTAssertTrue(overview.label.contains("Moonship"))
+        capture("Workspace with three tabs", fold: false)
     }
 
     func testDraftSurvivesFoldingTheDuo() throws {
@@ -4368,72 +3900,28 @@ final class Flows: XCTestCase {
         waitForValue(message, of: field)
     }
 
-    private func cardsInDisplayOrder() -> [XCUIElement] {
-        // A test that started an agent can leave a helper between panes.
-        // Compare the shortcut with the real Sidebar order, including helpers.
-        button("terminal-overview").tap()
-        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-terminal-'"))
-        XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5), app.debugDescription)
-        // The AX tree can put the selected card before other cells in
-        // a grid. Check the same visual order the keyboard user sees.
-        return cards.allElementsBoundByIndex.filter { !$0.frame.isEmpty }.sorted { a, b in
-            let left = a.frame
-            let right = b.frame
-            // A title can wrap or a secondary label can change height.
-            // Overlapping vertical ranges identify cards in the same row.
-            let overlap = min(left.maxY, right.maxY) - max(left.minY, right.minY)
-            return overlap > min(left.height, right.height) * 0.5 ? left.minX < right.minX : left.minY < right.minY
-        }
-    }
-
+    /// ⌘ with a number shows the tab at that place, ⇧⌘ with a bracket the one beside it, and the
+    /// keyboard stays up for the program it goes to.
     func testHardwareNavigation() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives terminal-overview.")
         try start()
         connectSimulatedKeyboard()
-        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        XCTAssertTrue(try XCTUnwrap(grid.value as? String).contains("Build succeeded"))
-        app.typeKey("2", modifierFlags: .command)
-        let second = button("terminal-overview").label
-        // A wide workspace exposes several canvases at once.
-        let canvases = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'"))
-        let selected = canvases.allElementsBoundByIndex.filter(\.isSelected)
-        XCTAssertEqual(selected.count, 1, app.debugDescription)
-        let active = try XCTUnwrap(selected.first).identifier.replacingOccurrences(of: "terminal-canvas-", with: "")
-        let ordered = cardsInDisplayOrder()
-        guard ordered.count > 1 else { return XCTFail(app.debugDescription) }
-        XCTAssertEqual(ordered[1].identifier, "overview-terminal-" + active, app.debugDescription)
-        XCTAssertTrue(ordered[1].isSelected, app.debugDescription)
-        // The browser fixture can append its own shell after Review.
-        let last = try XCTUnwrap(ordered.last).identifier.replacingOccurrences(
-            of: "overview-terminal-", with: "terminal-canvas-")
-        button("Close").tap()
-        XCTAssertTrue(button("terminal-overview").exists)
-        app.typeKey("9", modifierFlags: .command)
-        let finalCanvas = app.descendants(matching: .any)[last].firstMatch
-        XCTAssertTrue(finalCanvas.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(finalCanvas.isSelected, app.debugDescription)
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        func press(_ key: String, _ flags: XCUIElement.KeyModifierFlags = .command, shows id: String) {
+            app.typeKey(key, modifierFlags: flags)
+            let canvas = element("terminal-canvas-" + id)
+            XCTAssertTrue(canvas.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(canvas.wait(for: \.isSelected, toEqual: true, timeout: 4), app.debugDescription)
+        }
+        press("2", shows: "2")
+        press("3", shows: "3")
+        press("1", shows: "1")
+        press("]", [.command, .shift], shows: "2")
+        press("[", [.command, .shift], shows: "1")
         button("keyboard").tap()
-        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4))
-        app.typeKey("2", modifierFlags: .command)
-        XCTAssertEqual(button("terminal-overview").label, second)
-        app.typeKey("1", modifierFlags: .command)
-        openCompose()
-        let editor = app.textViews["compose-message"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 4))
-        editor.tap()
-        editor.typeText("Review")
-        // The words wait with their own terminal.
-        app.typeKey("2", modifierFlags: .command)
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
-        app.typeKey("1", modifierFlags: .command)
-        XCTAssertTrue(editor.waitForExistence(timeout: 4))
-        XCTAssertEqual(editor.value as? String, "Review")
-        button("compose-close").tap()
-        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
+        connectSimulatedKeyboard()
+        press("2", shows: "2")
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 4), app.debugDescription)
+        press("1", shows: "1")
     }
 
     // MARK: The one-list screens
