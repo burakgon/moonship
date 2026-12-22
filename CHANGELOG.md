@@ -1,5 +1,38 @@
 # Moonship release notes
 
+## 0.33.1 · 2026-12-22
+
+- On Linux, the × of Pull Requests, Issues and Scheduled Tasks closes the page again. It lay under the window’s own buttons, and a press on it closed Moonship.
+- A right click offers what can be done with a row, where the pointer is: on a pull request, an issue, a scheduled task, a computer, a project in Settings, and on a link or a file in a chat.
+- A comment, a reply or a review you write stays with its pull request, and is kept until you send or cancel it.
+- Times, counts and the names of keys can be read in every look: their gray was too faint.
+
+### Pull requests
+
+- What you write on one pull request no longer stands in the fields of the next one you open. After a comment goes, only what you wrote on after it stays.
+- A comment on a line is sent or put away only by its own buttons. A selection of lines that ended on them did it too.
+- A press on a review’s words writes there, also with a reply open behind its card.
+- The log of a check that failed again after a rerun is read anew. “Reading its log…” used to stay.
+- A workspace started on a pull request’s branch comes to the front as soon as it is there, on the computer it was started on. One you cancelled stays away.
+- A project you take off the Sidebar takes its pull requests out of the list.
+
+### Issues and tasks
+
+- Close as Done in an issue’s menu closes that issue, also when a new one was made while the menu was open. It closed the new one on GitHub.
+- A workspace that waits for its issue’s pictures starts on that issue alone.
+- A new task that its computer refuses comes back with New Task, also when you had closed its form.
+- The arrow keys keep the issue they go to in sight, and a list that gets shorter no longer stands empty.
+
+### Everywhere else
+
+- A link to a server in a chat on another computer opens that computer’s server. It opened whatever this computer had on the same port.
+- An action opens the address its server says, not one named in its command, and only while its own computer is in front.
+- A quit asks first while words on a pull request’s page or a new scheduled task are not sent, and the restart after an update waits for them.
+- A notification you marked as unread stays so until you go to its Terminal again.
+- A command you change while its action’s new name is being saved is kept.
+- A tab moved into a split from its agent’s row comes to the front.
+- On Linux, the tabs of the right panel end before the window’s own buttons.
+
 ## 0.33.0 · 2026-12-22
 
 - In Changes: one list of files with ticks, one blue button that commits them, and a view of a merge’s conflicts that says what is left and hands it to your agent.
