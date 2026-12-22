@@ -111,9 +111,7 @@ internal class FrameFaultsTest : Tour() {
         chat("Measure the hidden panes")
         val owner = ui.runOnUiThread { session }
         val computer = ui.runOnUiThread { host }
-        main { fleet.closeAsked = Target(owner) }
-        ui.waitUntil(10_000) { exists("confirm-action") }
-        tap("confirm-action")
+        close(owner)
         ui.waitUntil(3_000) { exists("undo-close-${owner.id}") }
         node("undo-close-${owner.id}").assertIsDisplayed()
         assertTrue(ui.runOnUiThread { owner.closing })
@@ -147,7 +145,7 @@ internal class FrameFaultsTest : Tour() {
         assertFalse(ui.runOnUiThread { host.fullScreen })
         assertFalse(exists("exit-full"))
         open("notes")
-        main { checkNotNull(host.selectedSession).openFileTab("README.md") }
+        main { checkNotNull(host.selectedSession).openFileTab("notes.md") }
         waitFor("the file's tab") { host.selectedSession?.document != null }
         main { host.full() }
         ui.waitForIdle()

@@ -328,12 +328,6 @@ internal class FrameTest : Tour() {
         val computer = ui.runOnUiThread { host }
         val two = ui.runOnUiThread { host.projects.active!!.terminals.mapNotNull(host.sessions::get).take(2) }
         assumeTrue(two.size == 2)
-        fun close(session: Session) {
-            main { fleet.closeAsked = Target(session) }
-            wait("confirm-action")
-            tap("confirm-action")
-            ui.waitForIdle()
-        }
         close(two[0])
         assertSame(two[0], ui.runOnUiThread { computer.pendingClose?.session })
         close(two[1])

@@ -27,13 +27,8 @@ internal class TourFrame : Tour() {
         ui.waitForIdle()
     }
 
-    /** Asks for the open tab to be closed and says yes. */
-    private fun close() {
-        main { fleet.closeAsked = Target(session) }
-        ui.waitUntil(8_000) { exists("confirm-action") }
-        tap("confirm-action")
-        ui.waitForIdle()
-    }
+    /** Asks for the open tab to be closed, and says yes where it is asked back. */
+    private fun close() = close(ui.runOnUiThread { session })
 
     @Test fun tour() {
         begin()
@@ -106,6 +101,32 @@ internal class TourFrame : Tour() {
             main { host.full() }
             shot("frame-chat-full", 700)
             main { host.full() }
+        }
+        part("away") {
+            // What is in the way of the computer, over each kind of foot, and what is said in passing over that.
+            open("notes")
+            main { host.selectedSession?.openFileTab("notes.md") }
+            waitFor("the file's tab") { host.selectedSession?.document != null }
+            shot("frame-file", 900)
+            main { fleet.notice = R.string.copied }
+            shot("frame-file-told", 400)
+            main { fleet.notices.turn(); host.disconnect() }
+            shot("frame-away-file", 900)
+            main { fleet.notice = R.string.copied }
+            shot("frame-away-file-told", 400)
+            main { fleet.notices.turn(); host.select(host.projects.tabs.first()) }
+            shot("frame-away-terminal", 900)
+            main { fleet.notice = R.string.copied }
+            shot("frame-away-terminal-told", 400)
+            main { fleet.notices.turn(); fleet.connect(host) }
+            waitFor("the computer again", 30_000) { host.interactive }
+            chat("Measure the hidden panes")
+            main { host.disconnect() }
+            shot("frame-away-chat", 900)
+            main { fleet.notice = R.string.copied }
+            shot("frame-away-chat-told", 400)
+            main { fleet.notices.turn(); fleet.connect(host) }
+            waitFor("the computer again", 30_000) { host.interactive }
         }
         part("form") {
             chat("Measure the hidden panes")
