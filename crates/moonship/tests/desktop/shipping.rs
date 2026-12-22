@@ -1536,11 +1536,19 @@ fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
     see(&mut ship.app, " M README.md +1 −1\n");
 }
 
-/// A merge that stopped at a conflict: the panel says what is left and
-/// hands it to an agent in blue, Continue dim beside Abort; the conflict
-/// view's head says how many are left, and its "…" goes from one to the
-/// next. Once the last is taken, Continue Merge is the blue in both, and it
-/// goes on.
+/// A merge of main into the branch that stopped at README.md.
+fn in_conflict(host: &Client, folder: &Path) {
+    std::fs::write(folder.join("README.md"), "topic\n").unwrap();
+    git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
+    git_in(folder, &host.0, &["switch", "-q", "main"]);
+    std::fs::write(folder.join("README.md"), "main\n").unwrap();
+    std::fs::write(folder.join("src/draw.rs"), "one\nmain\n").unwrap();
+    git_in(folder, &host.0, &["commit", "-qam", "Main"]);
+    git_in(folder, &host.0, &["switch", "-q", "topic"]);
+    let merged = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["merge", "-q", "main"]).output().unwrap();
+    assert!(!merged.status.success(), "a conflict");
+}
+
 /// Presses a file in conflict on its name, which opens the conflict view:
 /// the ways to settle it stand at the row's right.
 fn open_on_name(ship: &mut Ship, row: &str) {
@@ -1548,19 +1556,14 @@ fn open_on_name(ship: &mut Ship, row: &str) {
     ship.app.ask(&format!("click {} {}", x + height * 3 / 2, y + height / 2));
 }
 
+/// A merge that stopped at a conflict: the panel says what is left and
+/// hands it to an agent in blue, Continue dim beside Abort; the conflict
+/// view's head says how many are left, and its "…" goes from one to the
+/// next. Once the last is taken, Continue Merge is the blue in both, and it
+/// goes on.
 #[test]
 fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
-    let mut ship = Ship::with(|host, folder| {
-        std::fs::write(folder.join("README.md"), "topic\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
-        git_in(folder, &host.0, &["switch", "-q", "main"]);
-        std::fs::write(folder.join("README.md"), "main\n").unwrap();
-        std::fs::write(folder.join("src/draw.rs"), "one\nmain\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Main"]);
-        git_in(folder, &host.0, &["switch", "-q", "topic"]);
-        let merged = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["merge", "-q", "main"]).output().unwrap();
-        assert!(!merged.status.success(), "a conflict");
-    });
+    let mut ship = Ship::with(in_conflict);
     ship.see("\nship paused ");
     let panel = ship.panel();
     let has = |panel: &[String], line: &str| panel.iter().any(|said| said == line);
@@ -1593,6 +1596,23 @@ fn a_paused_merge_says_what_is_left_and_continue_is_the_blue_once_nothing_is() {
     until(|| ship.panel().iter().any(|line| line.starts_with("commit 0 Merge branch 'main' into topic |")));
     assert!(!ship.app.scene().contains("\nship paused "), "{}", ship.app.scene());
     assert_eq!(ship.git(&["show", "HEAD:README.md"]), "topic");
+}
+
+/// The lines written for a conflict are selected and copied, by their keys
+/// and by the Edit menu, as in every other field.
+#[test]
+fn the_lines_written_for_a_conflict_are_selected_and_copied() {
+    let mut ship = Ship::with(in_conflict);
+    ship.see("\nship-file 0 ");
+    open_on_name(&mut ship, "ship-file 0");
+    see(&mut ship.app, "\nmerge ours 0 0 ");
+    ship.app.click("merge side 0 0 ours");
+    type_keys(&mut ship.app, " and more");
+    see(&mut ship.app, " topic and more\n");
+    ship.app.ask("select-all");
+    assert_eq!(ship.app.ask("copy"), "ok topic and more\n");
+    type_keys(&mut ship.app, "Ours");
+    see(&mut ship.app, " Ours\n");
 }
 
 /// A list longer than the panel ends at its edges: nothing of it is drawn
@@ -1633,17 +1653,7 @@ fn a_long_list_of_changes_stays_between_commit_and_the_foot_as_it_is_gone_throug
 /// under it, and it is there again as it was once Settings goes (0.31).
 #[test]
 fn settings_over_a_diff_or_the_conflict_view_draws_whole_and_gives_them_back() {
-    let mut ship = Ship::with(|host, folder| {
-        std::fs::write(folder.join("README.md"), "topic\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
-        git_in(folder, &host.0, &["switch", "-q", "main"]);
-        std::fs::write(folder.join("README.md"), "main\n").unwrap();
-        std::fs::write(folder.join("src/draw.rs"), "one\nmain\n").unwrap();
-        git_in(folder, &host.0, &["commit", "-qam", "Main"]);
-        git_in(folder, &host.0, &["switch", "-q", "topic"]);
-        let merged = Command::new("/usr/bin/git").current_dir(folder).env_clear().env("HOME", &host.0).env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_NOSYSTEM", "1").args(["merge", "-q", "main"]).output().unwrap();
-        assert!(!merged.status.success(), "a conflict");
-    });
+    let mut ship = Ship::with(in_conflict);
     // The conflict view, with lines typed in a block.
     ship.see("\nship-file 0 ");
     open_on_name(&mut ship, "ship-file 0");

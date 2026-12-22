@@ -10,6 +10,7 @@ use crate::app::{
     glyphs::Style,
     icons::Icon,
     look::{self, Kind as Look, State},
+    menus::Command,
     multiline,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -1230,6 +1231,20 @@ impl Merge {
                 if let Some((_, _, editor)) = &mut self.editing {
                     editor.field.composing.clone_from(text);
                     editor.field.composing_cursor = *selected;
+                    view.request_frame();
+                }
+                Done::Stay
+            }
+            Event::Copy => {
+                if let Some(text) = self.editing.as_ref().and_then(|(_, _, editor)| editor.field.selected_text()) {
+                    let _ = view.set_pasteboard_text(text);
+                }
+                Done::Stay
+            }
+            Event::Command(number) if Command::numbered(*number) == Some(Command::SelectAll) => {
+                if let Some((_, _, editor)) = &mut self.editing {
+                    editor.select_all();
+                    view.request_frame();
                 }
                 Done::Stay
             }
