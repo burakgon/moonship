@@ -40,8 +40,9 @@ struct StandLine: View {
     @ScaledMetric private var scale: CGFloat = 1
 
     var body: some View {
-        let (size, middle) = (7 * min(scale, 2), 5.5 * scale)
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let (grown, middle) = (min(scale, 2), 5.5 * scale)
+        let size = 7 * grown
+        HStack(alignment: .firstTextBaseline, spacing: 6 * grown) {
             Circle().fill(dot).frame(width: size, height: size)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + middle }
             Text(verbatim: words).foregroundStyle(ink)
