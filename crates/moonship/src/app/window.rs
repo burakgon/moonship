@@ -1223,7 +1223,7 @@ struct Viewer {
     pulls_page: Option<super::pulls_page::PullsPage>,
     /// The workspaces being started on pull requests' branches: what comes
     /// of each, on which computer, and what was asked (0.31).
-    pulls_begun: Vec<(std::sync::mpsc::Receiver<Result<u32, String>>, Connection, super::pulls_page::Begin)>,
+    pulls_begun: Vec<pulls_page::Begun>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,

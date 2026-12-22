@@ -3,6 +3,16 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::pulls_page::{Begin, Outcome, Project, PullsPage, Row};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+/// A workspace being started on a pull request's branch.
+pub(super) struct Begun {
+    /// Its Terminal, or why there is none.
+    made: Receiver<Result<u32, String>>,
+    /// The computer it is made on.
+    route: Connection,
+    begin: Begin,
+}
 
 impl Viewer {
     /// The projects on GitHub the list reads: one each, with the workspace
@@ -282,7 +292,7 @@ impl Viewer {
                 waker.wake();
             }
         });
-        self.pulls_begun.push((rx, route, begin));
+        self.pulls_begun.push(Begun { made: rx, route, begin });
     }
 
     /// What came of the workspaces started on pull requests' branches. The
@@ -291,10 +301,9 @@ impl Viewer {
     /// another computer, and finds it in the Sidebar. Why one was not made
     /// is said wherever they are.
     pub(super) fn tend_pull_begun(&mut self, view: View) {
-        use std::sync::mpsc::TryRecvError;
         let mut ended = Vec::new();
-        self.pulls_begun.retain_mut(|(rx, route, begin)| {
-            let made = match rx.try_recv() {
+        self.pulls_begun.retain(|Begun { made, route, begin }| {
+            let made = match made.try_recv() {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => Err("It stopped before it was answered.".into()),
                 Ok(made) => made,
