@@ -29,6 +29,8 @@ internal object Measure {
     val head = 56.dp
     /** Where the keyboard leaves less than this over it (a phone on its side), what is written and what it is about have it all. */
     val crowded = 300.dp
+    /** A window lower than this is a phone on its side: one thing has hardly any room under the other there, but beside it. */
+    val low = 480.dp
     /** The list beside the work. */
     val pane = 296.dp
     /** A form or a page of rows is never wider, however wide the window. */

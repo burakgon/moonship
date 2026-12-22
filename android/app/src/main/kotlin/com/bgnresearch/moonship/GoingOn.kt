@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.PlanStop
+import com.bgnresearch.moonship.kit.BodyAndFoot
 import kotlinx.coroutines.delay
 
 // The line of a plan that ran out (0.29, going_on.rs): over the field while the chat is quiet. It waits for its plan, which
@@ -51,7 +52,7 @@ internal fun planStopTitle(room: ChatRoom): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun GoingOn(room: ChatRoom) {
+internal fun GoingOn(room: ChatRoom, modifier: Modifier) {
     val chat = room.state ?: return
     val stop = chat.planStop ?: return
     if (chat.working || room.follows) return
@@ -97,31 +98,37 @@ internal fun GoingOn(room: ChatRoom) {
     val under = if (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn)
         (listOfNotNull(profile?.name?.ifEmpty { null }, stop.limit.ifEmpty { null }).joinToString(" · ").let { if (it.isEmpty()) "" else "$it. " } +
             t(R.string.going_waits)) else null
-    BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
+    BoxWithConstraints(modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
         val narrow = maxWidth < 360.dp
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.warning.copy(alpha = if (ink.dark) .13f else .09f))
             .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 8.dp).testTag("going-on")) {
-            Row(verticalAlignment = Alignment.Top) {
-                Box(Modifier.padding(top = 2.dp)) { Glyph(G.Clock3, tint = ink.warning, size = 15.dp) }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (narrow) short else long, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-                    under?.let { Text(it, Modifier.padding(top = 2.dp), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp) }
+            // What can be done stays in sight, however little room there is over the field.
+            BodyAndFoot(Modifier.weight(1f, fill = false).fillMaxWidth(), fade = 16.dp, beside = true, foot = {
+                Column(Modifier.fillMaxWidth()) {
+                    if (switchable && until != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 44.dp)
+                        .toggleable(case == PlanStop.Case.GoesOn, role = Role.Switch) { on -> room.goOn(if (on) "reset" else "off") }
+                        .testTag("going-switch"), verticalAlignment = Alignment.CenterVertically) {
+                        Text(t(R.string.going_by_itself, time(until)), Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp)
+                        androidx.compose.material3.Switch(case == PlanStop.Case.GoesOn, onCheckedChange = null)
+                    }
+                    if (buttons.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((index, button) in buttons.withIndex()) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                            .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button, onClick = button.second)
+                            .padding(horizontal = 13.dp).testTag("going-$index"), contentAlignment = Alignment.Center) {
+                            Text(button.first, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
-            }
-            if (switchable && until != null) Row(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 44.dp)
-                .toggleable(case == PlanStop.Case.GoesOn, role = Role.Switch) { on -> room.goOn(if (on) "reset" else "off") }
-                .testTag("going-switch"), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(R.string.going_by_itself, time(until)), Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp)
-                androidx.compose.material3.Switch(case == PlanStop.Case.GoesOn, onCheckedChange = null)
-            }
-            if (buttons.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((index, button) in buttons.withIndex()) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
-                    .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button, onClick = button.second)
-                    .padding(horizontal = 13.dp).testTag("going-$index"), contentAlignment = Alignment.Center) {
-                    Text(button.first, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
+            }) {
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(Modifier.padding(top = 2.dp)) { Glyph(G.Clock3, tint = ink.warning, size = 15.dp) }
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (narrow) short else long, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                        under?.let { Text(it, Modifier.padding(top = 2.dp), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp) }
+                    }
                 }
             }
         }

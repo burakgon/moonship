@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -20,22 +21,32 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.BodyAndFoot
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.Type
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -143,5 +154,114 @@ internal class FootPiecesTest {
         asks = true
         ui.waitForIdle()
         assertTrue(says(), "Asks you" in says() && "Compare both builds" in says() && ui.activity.getString(R.string.kit_working) !in says())
+    }
+
+    // A window with little height.
+
+    /** All of [tag], in the window: nothing over it, nothing beyond an edge. */
+    private fun whole(tag: String): Rect {
+        val node = ui.onNodeWithTag(tag).fetchSemanticsNode()
+        val all = Rect(node.positionInRoot, Size(node.size.width.toFloat(), node.size.height.toFloat()))
+        val seen = node.boundsInRoot
+        assertTrue("$tag is cut: $seen of $all", seen.height >= all.height - 1.5f && seen.width >= all.width - 1.5f)
+        return all
+    }
+
+    /** On a phone on its side what stands over the field has what the head, the field and the system's bar leave of the window: none of them covers
+     * another, a card's answers are whole and in sight, and what they answer scrolls. */
+    @Test fun inAWindow360HighACardsAnswersTheFieldAndTheSystemsBarDoNotMeet() {
+        lateinit var chat: ToldChat
+        ui.runOnUiThread { chat = ToldChat(ui.activity, "queue", "steer", "stop") }
+        // The bars of the emulator the app is looked at on, which are high; the head is one line there.
+        draw { InWindow(840.dp, 360.dp) { chat.Page(over = 100.dp, under = 24.dp) } }
+        val cards = listOf(
+            question("c1", "Keep its last frame", "Drop its frame", "Ask each time") to listOf("question-skip", "question-answer"),
+            approval("a1", 40, standing("always", "Always allow cp in this chat")) to listOf("deny-a1", "allow-main-a1", "standing-always"),
+        )
+        for ((card, answers) in cards) {
+            ui.runOnUiThread { chat.asks(card) }
+            ui.waitForIdle()
+            val field = whole("chat-composer")
+            val asked = whole(if (answers.size == 2) "question-c1" else "allow-a1")
+            for (answer in answers) {
+                val at = whole(answer)
+                assertTrue("$answer $at in its card $asked", at.top >= asked.top && at.bottom <= asked.bottom + 1)
+            }
+            assertTrue("the card $asked is over the field $field", asked.bottom <= field.top + 1)
+            assertTrue("the field $field is over the system's bar", field.bottom <= whole("under").top + 1)
+            assertTrue("the card $asked is under the head", asked.top >= whole("over").bottom - 1)
+        }
+        // What is asked goes on under the edge of the card, which says so.
+        ui.onNodeWithTag("allow-more-a1").assertExists()
+        // A card takes no press in its first moment.
+        Thread.sleep(500)
+        ui.onNodeWithTag("deny-a1").performClick()
+        ui.waitUntil(3_000) { chat.heard("answer").isNotEmpty() }
+        assertEquals("deny", chat.heard("answer").single().getString("choice"))
+    }
+
+    /** The field has its room first: a line over it is there whole, or not at all. */
+    @Test fun aLineOverTheFieldIsThereWholeOrNotAtAll() {
+        lateinit var chat: ToldChat
+        ui.runOnUiThread {
+            chat = ToldChat(ui.activity, "queue", "steer", "stop")
+            chat.tells(more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1)))
+        }
+        var high by mutableStateOf(360.dp)
+        draw { InWindow(840.dp, high) { chat.Page(over = 100.dp, under = 24.dp) } }
+        assertTrue(whole("chat-step").bottom <= whole("chat-composer").top + 1)
+        // Thirty are left over the field.
+        ui.runOnUiThread { high = 202.dp }
+        ui.waitForIdle()
+        ui.onNodeWithTag("chat-step").assertIsNotDisplayed()
+        assertTrue(whole("chat-composer").bottom <= whole("under").top + 1)
+    }
+
+    /** Answers stand under what they answer, and beside it only where the window is low and wide. */
+    @Test fun answersStandBesideWhatTheyAnswerOnlyInALowAndWideWindow() {
+        var window by mutableStateOf(DpSize(411.dp, 923.dp))
+        draw {
+            InWindow(window.width, window.height) {
+                BodyAndFoot(Modifier.width(window.width - 60.dp).heightIn(max = 220.dp).testTag("card"), gap = 12.dp, beside = true, head = { Box(Modifier.fillMaxWidth().height(20.dp).testTag("head")) },
+                    foot = { Column(Modifier.testTag("answers")) { repeat(2) { Box(Modifier.fillMaxWidth().height(48.dp)) } } }) { Box(Modifier.fillMaxWidth().height(300.dp).testTag("asked")) }
+            }
+        }
+        for (size in listOf(DpSize(411.dp, 923.dp), DpSize(411.dp, 380.dp), DpSize(951.dp, 669.dp))) {
+            ui.runOnUiThread { window = size }
+            ui.waitForIdle()
+            assertTrue("$size: under", whole("answers").top >= bounds("head").bottom && whole("answers").left < bounds("head").right)
+        }
+        ui.runOnUiThread { window = DpSize(840.dp, 360.dp) }
+        ui.waitForIdle()
+        val beside = whole("answers")
+        assertTrue("beside", beside.left >= whole("head").right)
+        assertTrue("at its foot", beside.bottom >= bounds("card").bottom - 1)
+        // It has all the height the card has.
+        assertEquals(bounds("card").bottom, bounds("asked").bottom, 1f)
+    }
+
+    /** A title stands still over what is read under it. Where that would have no row left, both scroll: nothing of either is out of reach. */
+    @Test fun aHeadGoesAlongWhereWhatIsUnderItHasNoRoom() {
+        var high by mutableStateOf(200.dp)
+        draw {
+            Column {
+                BodyAndFoot(Modifier.width(360.dp).height(high).testTag("card"), gap = 12.dp, head = { Box(Modifier.fillMaxWidth().height(80.dp).testTag("head")) }, foot = null) {
+                    Column { repeat(12) { Box(Modifier.fillMaxWidth().height(40.dp).testTag("row-$it")) } }
+                }
+            }
+        }
+        ui.onNodeWithTag("row-11").performScrollTo()
+        whole("row-11")
+        whole("head")
+        ui.runOnUiThread { high = 110.dp }
+        ui.waitForIdle()
+        fun turn(up: Boolean) = repeat(4) {
+            ui.onNodeWithTag("card").performTouchInput { if (up) swipeUp() else swipeDown() }
+            ui.waitForIdle()
+        }
+        turn(up = true)
+        whole("row-11")
+        turn(up = false)
+        whole("head")
     }
 }

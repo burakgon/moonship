@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -21,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -40,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.AskPlane
+import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
@@ -157,7 +154,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val found = if (focused) suggestions(room, session) else null
     val going = room.background()
     val ended = stood(room.ended)
-    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways, chat?.working == true || going.isNotEmpty())
+    val tight = crowded()
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways && !tight, chat?.working == true || going.isNotEmpty())
     var page by remember { mutableStateOf<FootPage?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val opens = { next: FootPage ->
@@ -168,16 +166,20 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
     LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
     Column(Modifier.fillMaxWidth()) {
-        val inside = Modifier.padding(start = FOOT_SIDE, end = FOOT_SIDE, bottom = 4.dp)
+        val margins = Modifier.padding(start = FOOT_SIDE, end = FOOT_SIDE, bottom = 4.dp)
+        // The field and what is said at it have their room first, and what stands over them has what that leaves: nothing pushes the field
+        // out of the window or under the system's bar.
+        val slot = Modifier.weight(1f, fill = false)
+        val line = slot.orAway().then(margins)
         when (over) {
-            Over.Net -> FootNet(state, session, room, ended, inside)
-            Over.Suggestions -> if (found != null) SuggestionList(found, inside) { does.choose(found, it) }
-            Over.Card -> if (card != null) CardSlot(room, card, typing, inside) { focuses.clearFocus() }
-            Over.Ways -> TwoWays(room, does, inside)
-            Over.Step -> WorkLine(room, saying.working, going, inside.yields()) { page = it }
+            Over.Net -> FootNet(state, session, room, ended, line)
+            Over.Suggestions -> if (found != null) SuggestionList(found, slot.orAway(scrolls = true).then(margins)) { does.choose(found, it) }
+            Over.Card -> if (card != null) CardSlot(room, card, typing, line, slot) { focuses.clearFocus() }
+            Over.Ways -> TwoWays(room, does, line)
+            Over.Step -> WorkLine(room, saying.working, going, line.yields()) { page = it }
             Over.Nothing -> Unit
         }
-        FootNotes(room, inside)
+        FootNotes(room, margins)
         // What is written stays in sight also where the conversation takes no words any more.
         if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens,
             // A question's own words have the keyboard: the room is theirs until it goes down.
@@ -255,6 +257,27 @@ internal fun keyboardUp(): Boolean {
     return up
 }
 
+/** Whether the keyboard leaves hardly any room over it ([Measure.crowded]), on a phone on its side: what is written has all of that. Two ways on
+ * have none over the field then: its round button says the words as Return does, and the two are there again once the keyboard is down. */
+@Composable
+private fun crowded(): Boolean {
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current.containerSize.height
+    val keys = WindowInsets.ime
+    val low by remember(density, window, keys) { derivedStateOf { keys.getBottom(density).let { it > 0 && window - it < with(density) { Measure.crowded.roundToPx() } } } }
+    return low
+}
+
+/** Is there only where there is room for all of it or, where it [scrolls], for one row: a strip of it would say nothing and take no press. It is
+ * not taken apart meanwhile. */
+private fun Modifier.orAway(scrolls: Boolean = false) = layout { measurable, constraints ->
+    val most = constraints.maxHeight
+    val row = (Measure.target + 4.dp).roundToPx()
+    val placed = measurable.measure(constraints.copy(minHeight = 0, maxHeight = if (scrolls) maxOf(most, row) else Constraints.Infinity))
+    val fits = if (scrolls) most >= row else placed.height <= most
+    layout(placed.width, if (fits) placed.height else 0) { if (fits) placed.place(0, 0) }
+}
+
 /** Gives its room up while it is [away], and is there again after it as it was: its field is not made anew. */
 private fun Modifier.awayWhile(away: () -> Boolean) = layout { measurable, constraints ->
     val placed = measurable.measure(constraints)
@@ -276,37 +299,28 @@ private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, end
 }
 
 /** What the agent waits on, in the plane's place. While one types in the field it is [folded] to its title, so that the words have the
- * room, and a press on that puts the keyboard down and has all of it back. */
+ * room, and a press on that puts the keyboard down and has all of it back. An open one has margins of its own and is given the [slot]
+ * alone: it is as high as that lets it, its answers are always in sight, and what they answer scrolls. */
 @Composable
-private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, modifier: Modifier, unfold: () -> Unit) {
+private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, modifier: Modifier, slot: Modifier, unfold: () -> Unit) {
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     when (card) {
         is FootCard.Asks -> when (val ask = card.ask) {
             is ChatAsk.Allow -> if (folded) FoldedCard(visible(said(ask.item.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) }, Status.Question, modifier, unfold)
-            else {
-                // Each card is met at its beginning, wherever the one before it was scrolled to.
-                val scroll = remember(ask.item.id) { ScrollState(0) }
-                Box(Modifier.atMost(.62f)) {
-                    Column(Modifier.verticalScroll(scroll)) { key(ask.item.id) { AllowCard(room, ask, window * .6f) } }
-                    // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
-                    if (room.codeBoxCut) HiddenLines(room, ask.item, Modifier.align(Alignment.BottomCenter))
-                }
-            }
+            // Each card is met at its beginning, wherever the one before it was scrolled to.
+            else key(ask.item.id) { AllowCard(room, ask, window * .6f, slot.atMost(.62f)) }
             is ChatAsk.Question -> if (folded) FoldedCard(visible(room.questionTitle(ask.item), breaks = false), Status.Question, modifier, unfold)
             else {
                 val density = LocalDensity.current
                 val keys = WindowInsets.ime
-                // Nearly all the room while one's own words are written for it. Where that is not enough for its title and its answers too,
-                // it scrolls whole.
+                // Nearly all the room while one's own words are written for it.
                 val own by remember(density, keys) { derivedStateOf { keys.getBottom(density) > 0 } }
-                val most = if (own) .92f else .74f
-                val whole by remember(density, keys, window, most) { derivedStateOf { (window - with(density) { keys.getBottom(density).toDp() }) * most < 280.dp } }
-                Column(Modifier.atMost(most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) { QuestionCard(room, ask.item, whole) }
+                QuestionCard(room, ask.item, slot.atMost(if (own) .92f else .74f))
             }
         }
         FootCard.PlanStopped -> if (folded) FoldedCard(planStopTitle(room), Status.Limit, modifier.yields(), unfold)
-            else Column(Modifier.atMost(.62f).verticalScroll(rememberScrollState())) { GoingOn(room) }
-        FootCard.Blocked -> Box(Modifier.yields()) { Blocked(room) }
+            else GoingOn(room, slot.atMost(.62f))
+        FootCard.Blocked -> Box(slot.yields()) { Blocked(room) }
     }
 }
 

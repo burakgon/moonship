@@ -6,10 +6,15 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect as Area
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextRange
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.bgnresearch.moonship.bridge.AgentProgram
 import java.io.File
 import kotlin.math.abs
@@ -29,8 +34,6 @@ internal class FootTest : Tour() {
     private val turkish get() = ask { context.resources.configuration.locales[0].language == "tr" }
     private fun <T> ask(what: () -> T): T = ui.runOnUiThread(what)
     private fun seen(tag: String, there: Boolean = true) = ui.waitUntil(12_000) { exists(tag) == there }
-    /** Frames go on meanwhile, as they do while a keyboard comes or a button turns. */
-    private fun settle(times: Int = 8) = repeat(times) { Thread.sleep(50); ui.waitForIdle() }
 
     private fun words() = node(FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
     private fun caret() = node(FIELD).fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
@@ -38,8 +41,21 @@ internal class FootTest : Tour() {
     private fun hints(words: Int) { node(FIELD).assert(hasContentDescription(context.getString(words))) }
     private fun type(text: String) { node(FIELD).performTextInput(text); settle() }
     private fun replace(text: String) { node(FIELD).performTextReplacement(text); settle() }
-    /** The field is the computer's too: what a case leaves in it is there for the next one. */
-    private fun ChatRoom.emptied() { main { writing.write("") }; settle() }
+    /** Nothing is written in the chat and nothing waits in it. Its field is the computer's too: what a case leaves there is there for the next one. */
+    private fun ChatRoom.emptied() {
+        main {
+            files.toList().forEach(writing::remove)
+            writing.write("")
+            waiting.forEach { drop(it.id) }
+        }
+        waitFor("nothing waits") { waiting.isEmpty() }
+        settle()
+    }
+    /** The conversation that is at work, with nothing in its field. */
+    private fun works(): ChatRoom {
+        begin()
+        return chat(WORKS).apply { emptied() }
+    }
 
     /** The phone as it was before it was opened or turned, with the chat on it again. */
     private fun refolded() {
@@ -79,6 +95,16 @@ internal class FootTest : Tour() {
     private fun ChatRoom.state(id: String) = ask { items.firstOrNull { it.id == id }?.state }
     private fun ChatRoom.answer(id: String) = ask { items.firstOrNull { it.id == id }?.json?.optJSONObject("answer") }
 
+    /** All of [tag], in sight: nothing over it, nothing beyond an edge of the window. */
+    private fun whole(tag: String): Area {
+        seen(tag)
+        val at = node(tag).fetchSemanticsNode()
+        val all = Area(at.positionInRoot, Size(at.size.width.toFloat(), at.size.height.toFloat()))
+        val sees = at.boundsInRoot
+        assertTrue("$tag is cut: $sees of $all", sees.height >= all.height - 1.5f && sees.width >= all.width - 1.5f)
+        return all
+    }
+
     /** Presses an answer of the card [id] until it is taken: a card takes none in its first moment, nor before its end was in view. */
     private fun ChatRoom.press(tag: String, id: String) {
         hide()
@@ -91,8 +117,7 @@ internal class FootTest : Tour() {
 
     /** Android makes the app anew each time a phone is opened, turned or folded. */
     @Test fun whatIsWrittenStaysThroughFoldsAndTurns() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         write(FIELD)
         type("Check the cover too")
         node(FIELD).performTextInputSelection(TextRange(6))
@@ -127,8 +152,7 @@ internal class FootTest : Tour() {
 
     /** A note that was handed over, a text that was shared with the app: they come while nobody sees the chat. */
     @Test fun wordsThatCameWhileTheChatWasOutOfSightAreInItsField() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         main { fleet.home() }
         seen(FIELD, there = false)
         main { room.write("From the review: the flag is read twice") }
@@ -148,8 +172,7 @@ internal class FootTest : Tour() {
     /** What is said without a connection stands at the conversation's end and goes once, also where nobody opens its chat again; what is written
      * after it stays in the field. */
     @Test fun aMessageSaidWithoutAConnectionGoesOnceAndWhatFollowsItStays() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         val computer = room.host
         main { computer.disconnect() }
         waitFor("no connection", 15_000) { !room.connected }
@@ -180,8 +203,7 @@ internal class FootTest : Tour() {
 
     /** Words of a waiting message come into the field to be changed: what stood there is there again afterwards, whether it was changed or left. */
     @Test fun aWaitingMessageIsChangedBesideWhatIsBeingWritten() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         fun line() = ask { room.waiting.map { it.text } }
         fun change(id: String) { hide(); tap("waiting-more-$id"); seen("waiting-change-$id"); tap("waiting-change-$id"); settle() }
         val first = room.queue("Measure the shown panes too")
@@ -222,6 +244,7 @@ internal class FootTest : Tour() {
         seen("waiting-change-$two")
         node("waiting-change-$two").assertIsNotEnabled()
         back()
+        write(FIELD)
         key(KeyEvent.KEYCODE_ESCAPE)
         waitFor("left by Esc") { room.editing == null && room.waiting.size == 2 }
         assertEquals("Half a thought", words())
@@ -233,15 +256,12 @@ internal class FootTest : Tour() {
         tap("waiting-now-$now")
         waitFor("sent now", 15_000) { room.waiting.size == 1 && room.items.any { it.text == "Measure the shown panes first" && it.state == "sent" } }
         assertEquals(1, room.said("Measure the shown panes first").size)
-        main { room.waiting.forEach { room.drop(it.id) } }
-        waitFor("nothing waits") { room.waiting.isEmpty() }
         room.emptied()
     }
 
     /** A keyboard's keys: Return says it, with Ctrl after the turn, with Shift it begins a line; ↑ brings back what was said. */
     @Test fun aKeyboardSaysItQueuesItAndBeginsALine() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         write(FIELD)
         type("Measure the hidden panes")
         key(KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
@@ -257,15 +277,12 @@ internal class FootTest : Tour() {
         key(KeyEvent.KEYCODE_DPAD_UP)
         assertTrue(words(), words().isNotEmpty())
         room.emptied()
-        main { room.waiting.forEach { room.drop(it.id) } }
-        waitFor("nothing waits") { room.waiting.isEmpty() }
     }
 
     /** What the chat would not take says why at the conversation's end; from there it is said again, or comes into the field before what is being
      * written. */
     @Test fun aRefusedMessageCanBeSaidAgainOrTakenBack() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         type("What comes next")
         main { room.writing.say("Go on with the bench", now = true, first = JSONObject().put("do", "option").put("id", "none").put("value", "x")) }
         hide()
@@ -289,8 +306,7 @@ internal class FootTest : Tour() {
     /** The phone's own page of files is turned while a file is looked for, and the app under it is made anew: the file still comes to the words it
      * was asked for with. */
     @Test fun aFileComesAlsoWhereThePhoneWasTurnedWhileItWasChosen() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         val name = "frames-${System.currentTimeMillis() % 100_000}.txt"
         val uri = checkNotNull(context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, "text/plain") }))
@@ -333,8 +349,7 @@ internal class FootTest : Tour() {
 
     /** The camera wrote its picture and the app was gone by then, so nobody told of it: it is with the words as soon as the chat is there again. */
     @Test fun aPhotoTheCameraTookIsThereThoughNobodyToldOfIt() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         type("Why is this red?")
         hide()
         val shot = File(File(context.cacheDir, "exports").apply { mkdirs() }, "Photo-1.jpg")
@@ -357,7 +372,7 @@ internal class FootTest : Tour() {
         assumeTrue("this device has no camera", context.getSystemService(android.hardware.camera2.CameraManager::class.java).cameraIdList.isNotEmpty())
         begin()
         shell("pm grant ${context.packageName} android.permission.CAMERA")
-        val room = chat(WORKS)
+        val room = chat(WORKS).apply { emptied() }
         type("Why is this red?")
         hide()
         tap("chat-add")
@@ -374,6 +389,9 @@ internal class FootTest : Tour() {
             }
             val at = Rect().also { done?.getBoundsInScreen(it) }
             shell("input tap ${at.centerX()} ${at.centerY()}")
+            // The app is made anew for the other size as it comes to the front again.
+            val end = SystemClock.uptimeMillis() + 20_000
+            while (runCatching { ui.activity }.isFailure && SystemClock.uptimeMillis() < end) Thread.sleep(200)
             waitFor("the photo is with the words", 25_000) { room.files.size == 1 }
         } finally { shell("wm size 822x1846") }
         settle(20)
@@ -386,8 +404,7 @@ internal class FootTest : Tour() {
 
     /** Lines that are read stay where they are while the foot grows under them; at the conversation's end its last line stays right over the foot. */
     @Test fun whatIsReadAboveStaysWhereItIsWhileTheFootGrows() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         hide()
         // By hand: whoever was only taken there still follows the end.
         node("chat-list").performTouchInput { swipeDown() }
@@ -431,8 +448,7 @@ internal class FootTest : Tour() {
 
     /** "/" lists what can be asked for and "@" the files of the workspace; what is chosen stands where the word was, and the keyboard stays. */
     @Test fun commandsAndFilesAreOfferedOverTheFieldAndTakeThePlaceOfTheWord() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         write(FIELD)
         type("/be")
         seen("suggest-/bench")
@@ -467,8 +483,7 @@ internal class FootTest : Tour() {
 
     /** At the largest text and in the longest words nothing of the foot is pushed out of the window or cut. For `font=large`, on the cover. */
     @Test fun nothingFallsOutOfTheFoot() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         val screen = ui.onAllNodes(isRoot())[0].fetchSemanticsNode().boundsInRoot
         fun whole(tag: String) {
             seen(tag)
@@ -494,8 +509,6 @@ internal class FootTest : Tour() {
         type("/")
         for (tag in listOf("chat-suggestions", FIELD, "chat-add")) whole(tag)
         room.emptied()
-        main { room.waiting.forEach { room.drop(it.id) } }
-        waitFor("nothing waits") { room.waiting.isEmpty() }
     }
 
     // A card, and the words that are written meanwhile.
@@ -643,6 +656,70 @@ internal class FootTest : Tour() {
         room.emptied()
     }
 
+    /** The foot's row, whole and over what the system has of the window: its bar, or the keyboard. */
+    private fun row(): Area {
+        settle(12)
+        val window = ui.onAllNodes(isRoot())[0].fetchSemanticsNode().boundsInRoot
+        val bar = ask { ViewCompat.getRootWindowInsets(ui.activity.window.decorView)?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0 }
+        return whole("chat-composer").also { assertTrue("the field $it is over what the system has of $window", it.bottom <= window.bottom - maxOf(bar, ime()) + 1) }
+    }
+
+    /** A phone on its side has little height for a card. The head, the field and the system's bar stand where they always do, over nothing of it, and
+     * its answers are whole and in sight; what they answer scrolls. With the keyboard up the field is whole over that. For `plain=yes`. */
+    @Test fun aCardOnAPhoneOnItsSideCoversNothingAndIsNotCovered() {
+        begin()
+        fun clear(card: String, vararg answers: String) {
+            val field = row()
+            val asked = whole(card)
+            assertTrue("the card $asked is over the field $field", asked.bottom <= field.top + 1)
+            for (answer in answers) assertTrue("$answer is in the card", whole(answer).let { it.top >= asked.top - 1 && it.bottom <= asked.bottom + 1 })
+        }
+        val long = chat("Approve a long command")
+        waitFor("the long approval", 30_000) { long.asking?.id == "a1" }
+        unfold(840, 360)
+        clear("allow-a1", "deny-a1", "allow-main-a1", "standing-always")
+        // The rest of what is asked is a turn of the finger away, and the answers stay where they are.
+        val deny = whole("deny-a1")
+        node("allow-a1").performTouchInput { swipe(Offset(width * .25f, height * .8f), Offset(width * .25f, height * .1f), 300) }
+        clear("allow-a1", "deny-a1", "allow-main-a1", "standing-always")
+        assertEquals(deny, whole("deny-a1"))
+        write(FIELD)
+        type("Copy them")
+        val field = row()
+        // The card is its title then: all of it, or none where the keyboard leaves no room for a line.
+        if (node("card-folded").isDisplayed()) assertTrue(whole("card-folded").bottom <= field.top + 1)
+        long.emptied()
+        hide()
+        val asks = chat("Skip idle frames")
+        waitFor("the approval", 40_000) { asks.state?.asks == listOf("i22") }
+        main { asks.host.scope.launch { asks.line.answer("i22", "allow") } }
+        waitFor("the question", 30_000) { asks.state?.asks == listOf("i24") }
+        clear("question-i24", "question-skip", "question-answer")
+    }
+
+    /** On a phone on its side the keyboard leaves the field no room for the two ways over it: its round button says the words, and once the keyboard is
+     * down both ways are there. For `twob`. */
+    @Test fun aMessageGoesByTheFieldsButtonWhereTheKeyboardLeavesNoRoom() {
+        val room = works()
+        unfold(840, 360)
+        write(FIELD)
+        type("And the shown ones")
+        row()
+        assertFalse(exists("chat-queue-button"))
+        whole("chat-send")
+        hide()
+        row()
+        whole("chat-queue-button")
+        whole("chat-send-now")
+        whole("chat-stop")
+        write(FIELD)
+        settle(12)
+        tap("chat-send")
+        waitFor("it was said once", 15_000) { room.items.count { it.kind == "user" && it.text == "And the shown ones" } == 1 }
+        assertEquals("", words())
+        hide()
+    }
+
     // The old walks through it.
 
     /** While it works a message waits, over an approval too; "@" lists files; what is typed is sent once; the model is changed; in a tunnel it waits in
@@ -691,8 +768,7 @@ internal class FootTest : Tour() {
     /** A waiting message changed and sent now; the turn stopped; the conversation gone back to an earlier message over words that are being written, and
      * the going back undone. */
     @Test fun theConversationGoesBackAndTheWordsStay() {
-        begin()
-        val room = chat(WORKS)
+        val room = works()
         waitFor("a turn at work", 30_000) { room.state?.working == true && room.items.any { it.id == "i18" } }
         val waiting = room.queue("Measure the hidden panes too")
         hide()
@@ -714,25 +790,30 @@ internal class FootTest : Tour() {
         waitFor("quiet", 20_000) { room.state?.working == false }
         settle(10)
         assertFalse("Stop is there only while it works", exists("chat-stop"))
+        // One that this phone said and that began a turn: what the agent's own record brought is no place to go back to.
+        type("Does a shown pane wake up then?")
+        tap("chat-send")
+        waitFor("said", 15_000) { room.said("Does a shown pane wake up then?").singleOrNull()?.state == "sent" }
+        val back = room.said("Does a shown pane wake up then?").single().id
         type("And one more thing")
         hide()
-        node("chat-list").performScrollToNode(hasTestTag("said-i12"))
-        tap("said-i12")
+        node("chat-list").performScrollToNode(hasTestTag("said-$back"))
+        tap("said-$back")
         seen("said-edit")
         tap("said-edit")
-        waitFor("the question") { room.rewinding?.id == "i12" }
+        waitFor("the question") { room.rewinding?.id == back }
         seen("rewind-keep")
         tap("rewind-keep")
-        waitFor("gone back", 20_000) { room.items.none { it.id == "i13" } && undo(room) != null }
-        assertFalse(ask { room.items.any { it.id == changed } })
+        waitFor("gone back", 20_000) { room.items.none { it.id == back } && undo(room) != null }
+        assertTrue(ask { room.items.any { it.id == changed } })
         settle()
-        assertEquals("Does a hidden pane wake up then? Measure it.\n\nAnd one more thing", words())
+        assertEquals("Does a shown pane wake up then?\n\nAnd one more thing", words())
         hide()
-        // Undo brings back what went, the message sent now with it, and takes its words out of the field again.
+        // Undo brings back what went, and takes its words out of the field again.
         val undo = checkNotNull(ask { undo(room) })
         node("chat-list").performScrollToNode(hasTestTag("act-$undo"))
         tap("act-$undo")
-        waitFor("undone", 20_000) { room.items.any { it.id == "i13" } && room.items.any { it.id == changed } }
+        waitFor("undone", 20_000) { room.items.any { it.id == back } }
         settle()
         assertEquals("And one more thing", words())
         room.emptied()

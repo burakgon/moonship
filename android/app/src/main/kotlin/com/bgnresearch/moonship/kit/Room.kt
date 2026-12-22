@@ -100,19 +100,45 @@ internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: D
 internal fun roomOver(foot: Int, room: Int, least: Int): Int = if (room == Constraints.Infinity) room else maxOf(room - foot, least)
 
 /** [body], which scrolls, over a [foot] that stands still and is always in sight: the answers under a question, what a form leads to.
- * Where the two have no room together (a phone on its side, three answers, very large words) the foot gives its place up and comes
- * at the end of what scrolls, so that neither is ever cut. [fill] keeps the foot at the bottom also under a short body. */
+ * Where the two have no room together (three answers in half a window, very large words) the foot gives its place up and comes
+ * at the end of what scrolls, so that neither is ever cut. [fill] keeps the foot at the bottom also under a short body. A body that is
+ * a list, or keeps where it was scrolled to, scrolls by itself ([own]): it is told how high it may be.
+ *
+ * A [head] stands still over the body, and goes along with it where the body has no room under it. [beside] is for answers: a low
+ * window has no height for them under what they answer, so there they stand at its side, as far as it is wide enough. */
 @Composable
-internal fun BodyAndFoot(modifier: Modifier = Modifier, gap: Dp = 0.dp, fade: Dp = 0.dp, fill: Boolean = false, foot: (@Composable () -> Unit)?, body: @Composable () -> Unit) {
+internal fun BodyAndFoot(modifier: Modifier = Modifier, gap: Dp = 0.dp, fade: Dp = 0.dp, fill: Boolean = false, own: Boolean = false, beside: Boolean = false,
+    head: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)?, body: @Composable () -> Unit) {
     // How much there is, told by the outer layout to the inner one, which has no end to its height for the scroll between them.
     var room by remember { mutableIntStateOf(0) }
     val whole = rememberScrollState()
     val inside = rememberScrollState()
-    Layout(listOf({ Box(Modifier.scrolls(inside, fade)) { body() } }, foot ?: {}), modifier.layout { measurable, constraints ->
+    val aside = beside && lowWindow
+    Layout(listOf({
+        if (head != null) HeadAndBody(head, gap, fade, own, body) else Box(if (own) Modifier else Modifier.scrolls(inside, fade)) { body() }
+    }, foot ?: {}), modifier.layout { measurable, constraints ->
         room = constraints.maxHeight
         val placed = measurable.measure(constraints)
         layout(placed.width, placed.height) { placed.place(0, 0) }
     }.scrolls(whole, fade)) { (bodies, feet), constraints ->
+        if (aside && feet.isNotEmpty() && constraints.hasBoundedWidth && constraints.maxWidth >= ASIDE.roundToPx()) {
+            val space = Measure.margin.roundToPx()
+            // Nearly half of it: two short answers still stand next to each other there.
+            val wide = ((constraints.maxWidth - space) * .48f).toInt()
+            val answers = feet.map { it.measure(Constraints.fixedWidth(wide)) }
+            val tall = answers.sumOf { it.height }
+            val left = if (tall == 0) constraints.maxWidth else constraints.maxWidth - space - wide
+            val asked = bodies.first().measure(Constraints(minWidth = left, maxWidth = left, maxHeight = maxOf(room, 72.dp.roundToPx())))
+            val high = maxOf(asked.height, tall)
+            return@Layout layout(constraints.maxWidth, high) {
+                asked.placeRelative(0, 0)
+                var y = high - tall
+                for (one in answers) {
+                    one.placeRelative(constraints.maxWidth - wide, y)
+                    y += one.height
+                }
+            }
+        }
         val loose = constraints.copy(minHeight = 0)
         val under = feet.map { it.measure(loose) }
         val low = if (under.isEmpty()) 0 else under.sumOf { it.height } + gap.roundToPx()
@@ -129,6 +155,40 @@ internal fun BodyAndFoot(modifier: Modifier = Modifier, gap: Dp = 0.dp, fade: Dp
         }
     }
 }
+
+/** [body], which scrolls, under a [head] that stands still. Where that leaves the body no more than a row, both scroll together: once the
+ * head is gone the body has all the room. */
+@Composable
+private fun HeadAndBody(head: @Composable () -> Unit, gap: Dp, fade: Dp, own: Boolean, body: @Composable () -> Unit) {
+    var room by remember { mutableIntStateOf(0) }
+    val whole = rememberScrollState()
+    val inside = rememberScrollState()
+    Layout(listOf(head, { Box(if (own) Modifier else Modifier.scrolls(inside, fade)) { body() } }), Modifier.layout { measurable, constraints ->
+        room = constraints.maxHeight
+        val placed = measurable.measure(constraints)
+        layout(placed.width, placed.height) { placed.place(0, 0) }
+    }.scrolls(whole, fade)) { (heads, bodies), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val over = heads.map { it.measure(loose) }
+        val top = over.sumOf { it.height } + gap.roundToPx()
+        val under = bodies.first().measure(loose.copy(maxHeight = if (room - top >= Measure.target.roundToPx()) room - top else room))
+        layout(maxOf(over.maxOfOrNull { it.width } ?: 0, under.width), top + under.height) {
+            var y = 0
+            for (one in over) {
+                one.placeRelative(0, y)
+                y += one.height
+            }
+            under.placeRelative(0, top)
+        }
+    }
+}
+
+/** How wide a low window has to be for answers beside what they answer. */
+private val ASIDE = 440.dp
+
+/** The window is a phone on its side ([Measure.low]). The keyboard does not change it. */
+internal val lowWindow: Boolean
+    @Composable get() = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { Measure.low.roundToPx() }
 
 /** Scrolls up and down; where it goes on beyond an end it fades out there. */
 @Composable

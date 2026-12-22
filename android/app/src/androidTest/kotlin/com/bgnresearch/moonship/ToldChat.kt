@@ -1,0 +1,167 @@
+package com.bgnresearch.moonship
+
+import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.ViewModelProvider
+import com.bgnresearch.moonship.bridge.ChatPipe
+import com.bgnresearch.moonship.bridge.Endpoint
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A chat that needs no computer: the test tells what its program tells, and what is asked of it is answered at once, with a refusal where the test
+ * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
+internal class ToldChat(activity: ComponentActivity, vararg can: String) {
+    val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
+    val room = ChatRoom(host, TERMINAL, "told")
+    private val session = Session(host, TERMINAL)
+    private val state = WorkspaceState(ViewModelProvider(activity)[Fleet::class.java], host)
+    /** What was asked of it, in its order, but for what stands in the field. */
+    val heard = mutableListOf<JSONObject>()
+    fun heard(what: String) = heard.filter { it.getString("do") == what }
+    /** What it refuses and with which words, by what is asked. */
+    val refuses = HashMap<String, String>()
+    private val can = can.toList()
+    private val items = LinkedHashMap<String, JSONObject>()
+    private val main = Handler(Looper.getMainLooper())
+    private var tell: ((ByteArray) -> Unit)? = null
+    private var n = 0
+
+    init {
+        // The foot of a chat whose computer is away shows the way to that. Only a connection makes a computer be there.
+        @Suppress("UNCHECKED_CAST")
+        (Computer::class.java.getDeclaredField("phase\$delegate").apply { isAccessible = true }.get(host) as MutableState<Phase>).value = Phase.Online
+        room.line.connect { _, receive, _ ->
+            tell = receive
+            object : ChatPipe {
+                override fun write(bytes: ByteArray): Boolean {
+                    hear(bytes)
+                    return true
+                }
+                override fun close() { tell = null }
+            }
+        }
+        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit"))
+        tells()
+        say(numbered().put("ready", true))
+    }
+
+    private fun say(json: JSONObject) { tell?.invoke((json.toString() + "\n").toByteArray()) }
+    private fun numbered() = JSONObject().put("n", ++n)
+
+    /** Tells [set], and the state it is in with them: [more] of it than what it can and asks. */
+    fun tells(vararg set: JSONObject, more: JSONObject = JSONObject()) {
+        for (item in set) items[item.getString("id")] = item
+        if (set.isNotEmpty()) say(numbered().put("set", JSONArray(set.toList())))
+        val open = items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { it.getString("id") }
+        val now = JSONObject().put("phase", if (open.isEmpty()) "quiet" else "asking").put("can", JSONArray(can)).put("queue", JSONArray()).put("asks", JSONArray(open))
+        if (open.isNotEmpty()) now.put("turn", JSONObject().put("began", 1))
+        for (name in more.keys()) now.put(name, more.get(name))
+        say(numbered().put("state", now))
+    }
+
+    /** It asks [card], and nothing else any more. */
+    fun asks(card: JSONObject) {
+        val over = items.values.filter { it.optString("kind") == "ask" && it.optString("state") == "open" }.map { JSONObject(it.toString()).put("state", "gone") }
+        tells(*over.toTypedArray(), card)
+    }
+
+    private fun hear(bytes: ByteArray) {
+        for (text in bytes.decodeToString().lines()) if (text.isNotBlank()) JSONObject(text).takeIf { it.has("do") }?.let { request ->
+            // As over a line: never before whoever asked has gone on.
+            main.post { take(request) }
+        }
+    }
+
+    private fun take(request: JSONObject) {
+        val what = request.getString("do")
+        if (what != "draft") heard += request
+        val answer = JSONObject().put("re", request.getString("key"))
+        val why = refuses[what]
+        if (why != null) return say(answer.put("error", why))
+        when (what) {
+            "answer" -> {
+                val given = JSONObject().put("by", "Ada’s phone")
+                for (name in listOf("choice", "answers", "words")) given.putOpt(name, request.opt(name))
+                tells(JSONObject(items.getValue(request.getString("ask")).toString()).put("state", "answered").put("answer", given))
+            }
+            "commands" -> answer.put("commands", JSONArray())
+            "item" -> answer.put("item", wholes[request.getString("id")] ?: items[request.getString("id")] ?: return say(answer.put("error", "There is no such item.")))
+        }
+        say(answer.put("ok", true))
+    }
+
+    /** What it tells whole only to whoever asks for it: an item too long for a line comes cut. */
+    val wholes = HashMap<String, JSONObject>()
+
+    /** The chat as it stands in a window: its foot under an empty conversation, between what takes [over] of the window's height at the top and
+     * [under] at its end. */
+    @Composable
+    fun Page(over: Dp, under: Dp) = Column(Modifier.fillMaxSize().background(chatGround())) {
+        Box(Modifier.fillMaxWidth().height(over).testTag("over"))
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+            OverFoot(rememberLazyListState(), { true }, Modifier.widthIn(max = chatColumn).fillMaxSize(), { Column { ChatFoot(state, session, room) } }) { Box(Modifier.fillMaxSize()) }
+        }
+        Box(Modifier.fillMaxWidth().height(under).testTag("under"))
+    }
+
+    private companion object {
+        const val TERMINAL = 7
+    }
+}
+
+/** [content] in a window of [width] by [height] with words [text] times as large as they are, however large the device's own window is: where that
+ * is too small, all of it is drawn smaller. */
+@Composable
+internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, content: @Composable () -> Unit) {
+    val now = LocalWindowInfo.current
+    val pixel = minOf(LocalDensity.current.density, now.containerSize.width / width.value, now.containerSize.height / height.value)
+    val window = object : WindowInfo by now {
+        override val containerSize get() = IntSize((width.value * pixel).toInt(), (height.value * pixel).toInt())
+    }
+    val settings = Configuration(LocalConfiguration.current).apply {
+        screenWidthDp = width.value.toInt()
+        screenHeightDp = height.value.toInt()
+        fontScale = text
+    }
+    CompositionLocalProvider(LocalDensity provides Density(pixel, text), LocalWindowInfo provides window, LocalConfiguration provides settings) {
+        Box(Modifier.size(width, height)) { content() }
+    }
+}
+
+/** What an agent asks to run: [lines] of a command, with [choices] beside its yes and its no. */
+internal fun approval(id: String, lines: Int, vararg choices: JSONObject): JSONObject = JSONObject().put("id", id).put("kind", "ask").put("at", 4).put("state", "open").put("of", "allow")
+    .put("title", "Run this command?").put("what", "in /srv/deploy").put("code", (1..lines).joinToString("\n") { "cp target/release/part-$it.bin /srv/deploy/releases/part-$it.bin" })
+    .put("why", "To put the new build in place and restart it.")
+    .put("choices", JSONArray(listOf(JSONObject().put("id", "allow").put("name", "Allow").put("main", true)) + choices + JSONObject().put("id", "deny").put("name", "Don’t Allow").put("no", true)))
+
+internal fun standing(id: String, name: String): JSONObject = JSONObject().put("id", id).put("name", name).put("standing", true)
+
+/** What an agent wants to know: one question with [choices], each with a word about it. */
+internal fun question(id: String, vararg choices: String): JSONObject = JSONObject().put("id", id).put("kind", "ask").put("at", 4).put("state", "open").put("of", "choose").put("skip", "stop")
+    .put("title", "How should a hidden pane behave?")
+    .put("questions", JSONArray(listOf(JSONObject().put("id", "q1").put("title", "How should a hidden pane behave?")
+        .put("choices", JSONArray(choices.map { JSONObject().put("id", it.lowercase().replace(' ', '-')).put("name", it).put("about", "What becomes of its memory") })))))

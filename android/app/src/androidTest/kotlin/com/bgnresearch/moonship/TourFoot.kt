@@ -12,7 +12,6 @@ import org.junit.Test
 /** The foot of a chat as it stands on a size of window: the one row, the one thing over it, what waits, and the menus that open from it.
  * Run with the sample work, `sample twob`. */
 internal class TourFoot : Tour() {
-    private fun settle(times: Int = 8) = repeat(times) { Thread.sleep(50); ui.waitForIdle() }
     private fun seen(tag: String) = ui.waitUntil(10_000) { exists(tag) }
     private fun type(text: String) { node(FIELD).performTextInput(text); settle() }
 
