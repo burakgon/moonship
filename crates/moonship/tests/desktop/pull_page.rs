@@ -187,13 +187,13 @@ fn a_double_click_on_merge_asks_and_does_not_answer() {
     app.ask(&press);
     let quick = began.elapsed() < std::time::Duration::from_millis(330);
     let scene = app.scene();
-    let [x2, y2, width2, height2] = rect_of(&scene, "pr merge ");
-    assert!((x2..x2 + width2).contains(&(x + width / 2)) && (y2..y2 + height2).contains(&(y + height / 2)), "the answer is elsewhere: {scene}");
     // On a computer too busy for a hand's double click the second press may
     // come late enough to be an answer, or not.
     let asks = scene.contains("\npr cancel ");
     assert!(asks || !quick, "{scene}");
     if asks {
+        let [x2, y2, width2, height2] = rect_of(&scene, "pr merge ");
+        assert!((x2..x2 + width2).contains(&(x + width / 2)) && (y2..y2 + height2).contains(&(y + height / 2)), "the answer is elsewhere: {scene}");
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!writes(&host).contains("mergePullRequest"));
         app.click("pr merge");
