@@ -79,7 +79,7 @@ bir sekmedir.
 Sekmeler üstte dizilir. **+**, o bilgisayardaki ajanların bütün profillerini,
 her birinin planında kalanla birlikte, sonra Terminal’i ve Tarayıcı’yı
 gösterir. Bir profile dokununca ajan ayarlandığı gibi başlar. **Seçeneklerle
-Aç…** önce tek bir sayfada sorar: ajan, bu başlatma için modeli ve eforu,
+Aç…** önce tek bir sayfada sorar: ajan, bu başlatma için modeli ve çabayı,
 telefonun hatırladığı **Sohbet** ya da **Terminal** seçimi ve planının bütün
 sınırları. Profiller bir bilgisayarda, **Agents**’ta eklenir ve değiştirilir.
 **Konuşmayı Sürdür…** o bilgisayardaki ajanların sakladığı konuşmaları, önce
@@ -116,7 +116,7 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 
 Listedeki **+** henüz başlamamış bir konuşma açar. Başlığı projedir:
 dokununca başka birini seçer veya bir klasör açarsınız. Ne yapılacağını yazın
-ve gönderin. Alanın üstünde ajan (profilleri, modeli ve eforuyla, sohbet veya
+ve gönderin. Alanın üstünde ajan (profilleri, modeli ve çabasıyla, sohbet veya
 terminal olarak) ve nerede başlayacağı durur: main’den yeni bir dal, başka
 bir daldan yeni bir dal veya projenin klasörü. Bu projede son başlatılan ajan
 seçili gelir. Üstte projenin son konuşmaları vardır; yeni iş yerine birini
