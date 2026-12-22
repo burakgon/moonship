@@ -208,13 +208,13 @@ impl Bar {
         &self.list.picked
     }
 
-    /// Lets go of the rows chosen: whether any were.
     /// Whether a press lands on a place of the list, where a plain one
     /// goes to that place alone.
     pub fn on_place(&self, x: f64, y: f64) -> bool {
         self.place_at(x, y).is_some()
     }
 
+    /// Lets go of the rows chosen: whether any were.
     pub fn let_go(&mut self) -> bool {
         self.list.anchor = None;
         let any = !std::mem::take(&mut self.list.picked).is_empty();

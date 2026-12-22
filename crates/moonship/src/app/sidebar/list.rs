@@ -1246,9 +1246,15 @@ impl Bar {
     }
 
     /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
-    /// computer gives no other row its number.
+    /// computer or what was put away gives no other row its number; what
+    /// left the list has none: an archived workspace, an archived project
+    /// while those are not shown, and what a task's row stands for.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| (0..group.rows.len()).map(move |row| Kind::Entry(at, row)));
+        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| {
+            let left = !self.list.archived.contains(&group.name);
+            let listed = move |entry: &Entry| !(left && entry.archived || entry.put.is_some_and(|mark| mark.put == Put::Archived) || self.task_hides(at, entry));
+            group.rows.iter().enumerate().filter(move |(_, entry)| listed(entry)).map(move |(row, _)| Kind::Entry(at, row))
+        });
         self.list.action(rows.nth(number)?)
     }
 
@@ -2841,6 +2847,29 @@ mod tests {
         assert!(!bar.describe().contains("workspace local.orbit"));
         let marks = bar.marks(&Theme::named("dark").unwrap());
         assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
+    #[test]
+    fn the_number_keys_count_no_row_that_left_the_list() {
+        use crate::rows::{Mark as Placed, Row, Told, Why};
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/old", "old", "old", &[2]), ("orbit", "/w/run", "run", "run", &[3]), ("orbit", "/w/fix", "fix", "fix", &[4]), ("atlas", "", "atlas", "main", &[5]), ("notes", "", "notes", "main", &[6])]);
+        let goes = |bar: &mut Bar| {
+            shown(bar);
+            (0..9).map_while(|n| bar.row_action(n)).map(|action| if let Action::Open { terminal, .. } = action { terminal.unwrap() } else { panic!() }).collect::<Vec<_>>()
+        };
+        assert_eq!(goes(&mut bar), [1, 2, 3, 4, 5, 6]);
+        // Archived, made by a task's run, and in an archived project: none
+        // of them is in the list, and the keys go to what is.
+        bar.sidebar.list = Told { marks: vec![(Row::Workspace("id-old".into()), Placed { put: Put::Archived, at: 100, why: Why::Person })], ..Told::default() };
+        bar.tasks = vec![crate::app::sidebar::task_lines::TaskLine { folder: "/code/orbit".into(), workspaces: vec!["id-run".into()], makes: true, ..Default::default() }];
+        bar.projects.archived_roots.insert("/code/atlas".into());
+        assert_eq!(goes(&mut bar), [1, 4, 6]);
+        assert_eq!(names(&mut bar), ["workspace orbit", "workspace fix", "workspace notes"]);
+        // Archived projects shown again have their numbers with them, and
+        // folding what is there takes no number away.
+        bar.show_archived("local");
+        bar.fold_project("local", "/code/orbit");
+        assert_eq!(goes(&mut bar), [1, 4, 5, 6]);
+    }
+
         bar.fold_computer("local");
         assert!(bar.describe().contains("workspace local.orbit"));
     }

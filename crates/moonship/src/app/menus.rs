@@ -50,7 +50,7 @@ pub enum Command {
     GoToTerminal = 25,
     /// Put the Sidebar away, or show it again.
     ToggleSidebar = 26,
-    /// Show the Sidebar's first to eighth Terminal, or its last.
+    /// Show the Sidebar's first to ninth workspace.
     Terminal1 = 27,
     Terminal2 = 28,
     Terminal3 = 29,

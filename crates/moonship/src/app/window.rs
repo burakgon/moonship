@@ -3189,13 +3189,11 @@ impl Viewer {
         native::set_pointer(self.pointer);
     }
 
-    /// Shows a Terminal's row, its keys going to it; the Core keeps where
-    /// the user looked.
     /// Does what a key the App keeps for itself does, whatever the program
     /// asked for, by the key's place on a U.S. keyboard, whatever the
-    /// layout: ⌘1 to ⌘8 show the Sidebar's Terminals by their places, ⌘9
-    /// its last; and the keys of the menus' commands, for a layout whose
-    /// characters the menus do not know them by. Whether it was such a key.
+    /// layout: ⌘1 to ⌘9 show the Sidebar's workspaces by their places; and
+    /// the keys of the menus' commands, for a layout whose characters the
+    /// menus do not know them by. Whether it was such a key.
     fn shortcut(&mut self, view: View, key: &native::Key) -> bool {
         let Some(command) = self.bar.as_ref().and_then(|_| shortcut_of(key)) else {
             return false;
@@ -3475,6 +3473,8 @@ impl Viewer {
         }
     }
 
+    /// Shows a Terminal's row, its keys going to it; the Core keeps where
+    /// the user looked.
     fn look_at(&mut self, view: View, id: u32) {
         self.select(view, id, true);
     }
