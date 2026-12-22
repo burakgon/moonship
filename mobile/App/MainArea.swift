@@ -447,7 +447,8 @@ struct ComputerState: View {
                 } description: {
                     said
                 } actions: {
-                    ways
+                    // The system parts two gray buttons farther than a blue one and a gray.
+                    VStack(spacing: 20) { ways }
                 }
             }
             .defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
