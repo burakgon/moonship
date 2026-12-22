@@ -3801,6 +3801,10 @@ impl Viewer {
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
+        // A selection held past its Terminal's edge goes on in the history.
+        if let Some(Pressed::Pane(i)) = self.pressed && let Some(pane) = self.panes.get_mut(i) {
+            pane.pull_on(view);
+        }
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver.

@@ -2932,6 +2932,54 @@ fn what_is_selected_is_copied_whole_though_its_rows_have_left_the_screen() {
 }
 
 #[test]
+fn a_selection_held_past_the_top_or_the_bottom_goes_on_in_the_history() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25l\\033[H\\033[2J'; i=1; while [ $i -le 40 ]; do echo \"line $i\"; i=$((i+1)); done; printf end; read y"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[4] == "end");
+    let (cw, ch) = Picture::render(&ms, &id, 20, 5).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    // The lines from one to another, as the pasteboard tells them.
+    let lines = |from: usize, to: usize| (from..=to).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\\n");
+    let until_copied = |app: &mut AppWindow, want: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.ask("copy");
+            std::thread::sleep(Duration::from_millis(20));
+            let held = app.ask("pasteboard");
+            if held == format!("ok {want}") {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the pasteboard holds {held:?}, not {want:?}");
+        }
+    };
+    // From the end of line 39, past the top, where the pointer stays: the
+    // history goes on to its first row, and the selection with it.
+    let (left, right) = (cw / 2, 6 * cw + cw / 2);
+    assert_eq!(app.ask(&format!("mouse down 0 {right} {}", 2 * ch + ch / 2)), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {left} -{}", 6 * ch)), "ok");
+    until_copied(&mut app, &lines(1, 39));
+    // Back within the Terminal it stands where it is, and past the bottom it
+    // goes on to the screen again.
+    assert_eq!(app.ask(&format!("mouse drag 0 {right} {}", ch + ch / 2)), "ok");
+    until_copied(&mut app, &format!("\\n{}", lines(3, 39)));
+    assert_eq!(app.ask(&format!("mouse drag 0 {right} {}", 40 * ch)), "ok");
+    until_copied(&mut app, "9\\nline 40\\nend");
+    // Let go, nothing moves any more.
+    assert_eq!(app.ask(&format!("mouse drag 0 {left} -{}", ch)), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {left} -{}", ch)), "ok");
+    app.ask("copy");
+    std::thread::sleep(Duration::from_millis(300));
+    let held = app.ask("pasteboard");
+    std::thread::sleep(Duration::from_millis(400));
+    app.ask("copy");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(app.ask("pasteboard"), held);
+}
+
+#[test]
 fn the_app_scrolls_back_through_the_history_and_returns_to_the_screen() {
     let ms = Moonship::new();
     // Thirty numbered lines on a screen of five: lines 1 to 26 go to its

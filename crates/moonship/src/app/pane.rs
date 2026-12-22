@@ -394,6 +394,23 @@ pub struct Selection {
     of: Rows,
 }
 
+/// A selection held past its Pane's top or bottom: where the pointer is,
+/// when the history last went on under it, and what of a row it has gone
+/// since.
+#[derive(Debug, Clone, Copy)]
+struct Pulled {
+    mouse: window::Mouse,
+    at: Instant,
+    gone: f64,
+}
+
+/// How many rows a second the history goes, on if positive, under a pointer
+/// held so many rows past the edge: at a pace to stop at a row by there, and
+/// the faster the further out.
+fn pull_pace(past: f64) -> f64 {
+    if past == 0.0 { 0.0 } else { past.signum() * (12.0 + 14.0 * past.abs()).min(160.0) }
+}
+
 /// A row, and the first and last columns of what is touched there: of a
 /// character, a word, or the line.
 type Touched = (u64, usize, usize);
@@ -513,6 +530,7 @@ pub struct Pane {
     /// held, in pixels from the thumb's top, while it is dragged.
     scroller: Option<Instant>,
     gripped: Option<f64>,
+    pulled: Option<Pulled>,
 }
 
 /// Attaches to Terminal `id`: the stream its changes come on, and the
@@ -770,6 +788,7 @@ impl Pane {
             oldest: None,
             laid: Laid::default(),
             scroller: None,
+            pulled: None,
             gripped: None,
         }
     }
@@ -1545,7 +1564,57 @@ impl Pane {
     /// its end, and so does a single press with Shift, as in Terminal.app,
     /// iTerm2 and Ghostty.
     fn select(&mut self, view: View, mouse: window::Mouse) {
+        self.hold_past_edge(mouse);
         self.select_with(mouse, || view.request_frame());
+    }
+
+    /// Notes a selection dragged past the Pane's top or bottom, or that it
+    /// no longer is. The alternate screen has no history to go on in.
+    fn hold_past_edge(&mut self, mouse: window::Mouse) {
+        let out = mouse.kind == MouseKind::Dragged && mouse.button == 0 && self.past_edge(mouse.y) != 0.0;
+        let drawn = self.selection.is_some_and(|s| s.unit != Unit::All) && !lock(&self.live).screen.modes().alt_screen;
+        let (at, gone) = self.pulled.map_or_else(|| (Instant::now(), 0.0), |pulled| (pulled.at, pulled.gone));
+        self.pulled = (out && drawn).then_some(Pulled { mouse, at, gone });
+    }
+
+    /// How far a pointer at `y` is past the Pane's bottom, or, less than 0,
+    /// past its top, in rows. Its last pixel is past it: a window may have
+    /// none outside on that side.
+    fn past_edge(&self, y: f64) -> f64 {
+        let (top, bottom) = (self.at.1 as f64, (self.at.1 + self.room.1) as f64 - 1.0);
+        let by = if y <= top { y - top - 1.0 } else if y >= bottom { y - bottom + 1.0 } else { 0.0 };
+        by / self.cell.1.max(1) as f64
+    }
+
+    /// The rows the history is to go now under a selection held past the
+    /// edge, on if positive: a frame that came late makes no leap.
+    fn pulled_rows(&mut self, now: Instant) -> i64 {
+        let Some(mut pulled) = self.pulled else { return 0 };
+        let passed = now.saturating_duration_since(pulled.at).min(Duration::from_millis(100));
+        pulled.gone += pull_pace(self.past_edge(pulled.mouse.y)) * passed.as_secs_f64();
+        let rows = pulled.gone.trunc();
+        pulled.gone -= rows;
+        pulled.at = now;
+        self.pulled = Some(pulled);
+        rows as i64
+    }
+
+    /// Goes on with a selection held past the Pane's top or bottom, a frame
+    /// at a time: the history goes under the pointer, and the selection's
+    /// end with it, as in every text on the Mac.
+    pub fn pull_on(&mut self, view: View) {
+        let Some(Pulled { mouse, .. }) = self.pulled else { return };
+        let rows = self.pulled_rows(Instant::now());
+        if rows != 0 {
+            self.scroll_back(view, -rows);
+        }
+        // The rows shown may have come since the pointer last moved.
+        self.select_with(mouse, || {});
+        let (top, start) = (lock(&self.live).top(), self.back.as_ref().map_or(0, |back| back.start));
+        let shown = self.wanted.unwrap_or(top);
+        if if self.past_edge(mouse.y) < 0.0 { shown > start } else { shown < top } {
+            self.bring_out_scroller(view);
+        }
     }
 
     fn select_with(&mut self, mouse: window::Mouse, request_frame: impl FnOnce()) {
@@ -2482,6 +2551,35 @@ mod tests {
         assert_eq!(pane.selects_beyond(), whole((3, 4), (10, 5)));
         pane.leave_history_with(|| {});
         assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("row 10"), whole((3, 4), (10, 5))));
+    }
+
+    #[test]
+    fn a_selection_held_past_the_edge_takes_the_history_along_the_faster_the_further_out() {
+        let (mut pane, live) = in_use();
+        lock(&live).first = 100;
+        lock(&live).screen.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        let at = |y: f64, kind| window::Mouse { kind, button: 0, x: 25., y, clicks: 1, modifiers: 0 };
+        press(&mut pane, (3, 2), 1);
+        pane.hold_past_edge(at(50., MouseKind::Dragged));
+        assert!(pane.pulled.is_none(), "within the Pane nothing goes on");
+        // A row past the top, then ten, then past the bottom: what a frame
+        // takes of a row is not lost.
+        pane.hold_past_edge(at(-19., MouseKind::Dragged));
+        let began = pane.pulled.unwrap().at;
+        let mut after = |pane: &mut Pane, ms| pane.pulled_rows(began + Duration::from_millis(ms));
+        assert_eq!([20, 40, 60, 80, 120].map(|ms| after(&mut pane, ms)), [0, -1, 0, -1, -1]);
+        pane.hold_past_edge(at(-199., MouseKind::Dragged));
+        assert_eq!(after(&mut pane, 220), -15);
+        // A frame that came late makes no leap.
+        assert_eq!(after(&mut pane, 9220), -15);
+        pane.hold_past_edge(at(118., MouseKind::Dragged));
+        assert!(after(&mut pane, 9320) > 0);
+        // Let go, back within the Pane, or where there is no history: no more.
+        pane.hold_past_edge(at(118., MouseKind::Up));
+        assert!(pane.pulled.is_none() && after(&mut pane, 9420) == 0);
+        lock(&live).screen.feed(b"\x1b[?1049h");
+        pane.hold_past_edge(at(-19., MouseKind::Dragged));
+        assert!(pane.pulled.is_none());
     }
 
     #[test]
