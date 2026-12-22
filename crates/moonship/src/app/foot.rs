@@ -151,15 +151,46 @@ pub enum Room {
     Bare,
 }
 
+/// What of the bar shows, where there is not room for all of it.
+#[derive(Debug, Clone, Copy)]
+struct Shows {
+    room: Room,
+    /// The account's own name, and its agent's beside the tile.
+    named: bool,
+    agent: bool,
+    /// "New work starts with", and "Kept awake" beside the cup.
+    new_work: bool,
+    awake: bool,
+    updates: bool,
+    servers: bool,
+}
+
+/// What goes while the rest has no room, what matters least first: when each
+/// limit resets, the limits' names and the account's own; the words whose
+/// matter the lit cup and the tip say too; the updates, the servers; and the
+/// agent's name, which its tile says. The limits themselves go last, from
+/// the end.
+const GOES: [fn(&mut Shows); 8] = [
+    |shows| shows.room = Room::NoReset,
+    |shows| shows.room = Room::Bare,
+    |shows| shows.named = false,
+    |shows| shows.awake = false,
+    |shows| shows.new_work = false,
+    |shows| shows.updates = false,
+    |shows| shows.servers = false,
+    |shows| shows.agent = false,
+];
+
 /// Where its pieces are, in pixels.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Laid {
     pub bar: Rect,
     /// "New work starts with", where no agent is in front.
     pub new_work: Option<Rect>,
-    /// The account: its agent's tile and its name, the name where there is
-    /// room for it.
+    /// The account: its agent's tile, the agent's name and its own, each
+    /// where there is room for it.
     pub account: Option<Rect>,
+    pub agent: bool,
     pub named: bool,
     /// Each limit of its plan, by its place among the windows, and how
     /// much of it shows.
@@ -171,10 +202,12 @@ pub struct Laid {
     pub minute: u64,
     /// A banked reset of the account in front in its last day (0.31).
     pub reset_ends: Option<Rect>,
-    /// At its end: how many updates, how many servers, and kept awake.
+    /// At its end: how many updates, how many servers, and kept awake, in
+    /// words where there is room for them.
     pub updates: Option<Rect>,
     pub servers: Option<Rect>,
     pub awake: Option<Rect>,
+    pub awake_said: bool,
 }
 
 /// A piece of the bar.
@@ -372,13 +405,10 @@ impl Foot {
         self.awake.map(|(cup, _)| cup)
     }
 
-    /// How wide the cup is, with its words where it holds.
-    fn cup_wide(&self, scale: f64) -> i32 {
+    /// How wide the cup is, with its words where they are `said`.
+    fn cup_wide(said: bool, scale: f64) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
-        match self.awake {
-            Some((Cup::Held, _)) => (Style::Note.wide(AWAKE) * scale).ceil() as i32 + px(6. + 14.),
-            _ => px(14.),
-        }
+        if said { (Style::Note.wide(AWAKE) * scale).ceil() as i32 + px(6. + 14.) } else { px(14.) }
     }
 
     /// What the cup's tip says, in one line.
@@ -415,97 +445,124 @@ impl Foot {
 
     /// Lays it out along the bottom of a window `size` pixels, `scale` to a
     /// point: the account in front at its start, each of its limits, and at
-    /// its end the updates, the servers and kept awake (0.31).
+    /// its end the updates, the servers and kept awake (0.31). What there is
+    /// no room for goes as `GOES` says, and nothing stands over another.
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64, _side: Option<i32>) {
         let px = |n: f64| (n * scale).round() as i32;
         let (width, height) = (size.0 as i32, size.1 as i32);
         let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
-        let square = px(SQUARE);
-        let y = bar.y + (bar.height - square) / 2;
-        let mut laid = Laid { bar, minute: crate::core::seconds() / 60, ..Laid::default() };
-        let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
-        let start = px(AIR);
-        // From the window's edge back: kept awake, the servers, then the
-        // updates, each where it fits, a dot between two.
-        let mut end = width - px(AIR);
-        let piece = |words: &str, end: &mut i32| {
-            let words = wide(words);
-            let r = Rect { x: *end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
-            *end = r.x + px(PAD) - px(DOT);
-            r
+        let now = crate::core::seconds();
+        let mut shows = Shows { room: Room::All, named: true, agent: true, new_work: true, awake: true, updates: true, servers: true };
+        let mut goes = GOES.iter();
+        self.laid = loop {
+            let mut laid = Laid { bar, minute: now / 60, ..Laid::default() };
+            let whole = self.lay_out_end(shows, scale, &mut laid) & self.lay_out_account(shows, now, scale, &mut laid);
+            match goes.next() {
+                Some(goes) if !whole => goes(&mut shows),
+                _ => break laid,
+            }
         };
-        if self.awake.is_some() && end - self.cup_wide(scale) - px(2. * PAD) >= start {
-            let width = self.cup_wide(scale) + px(2. * PAD);
-            let r = Rect { x: end - width, y, width, height: square };
-            end = r.x + px(PAD) - px(DOT);
-            laid.awake = Some(r);
+    }
+
+    /// Where a piece of the bar stands from top to bottom, in pixels.
+    fn row(bar: Rect, scale: f64) -> Rect {
+        let square = (SQUARE * scale).round() as i32;
+        Rect { y: bar.y + (bar.height - square) / 2, height: square, ..bar }
+    }
+
+    /// Puts what stands at the bar's end, from the window's edge back: kept
+    /// awake, the servers, then the updates, a dot between two. Whether there
+    /// was room for each that `shows`.
+    fn lay_out_end(&self, shows: Shows, scale: f64, laid: &mut Laid) -> bool {
+        let px = |n: f64| (n * scale).round() as i32;
+        let row = Self::row(laid.bar, scale);
+        let start = px(AIR);
+        let mut end = laid.bar.width - px(AIR);
+        let mut whole = true;
+        // Its words, or the cup, `wide` pixels, up to `to`.
+        let mut piece = |wide: i32, to: i32| {
+            let r = Rect { x: to - wide - px(PAD), width: wide + px(2. * PAD), ..row };
+            let fits = r.x + px(PAD) >= start;
+            whole &= fits;
+            fits.then_some(r)
+        };
+        let words = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        if self.awake.is_some() {
+            laid.awake_said = shows.awake && self.cup_state() == Some(Cup::Held);
+            // Its ground ends where the window's air begins.
+            laid.awake = piece(Self::cup_wide(laid.awake_said, scale), end - px(PAD));
+            end = laid.awake.map_or(end, |r| r.x + px(PAD) - px(DOT));
         }
-        if !self.servers.is_empty() && end - wide(&self.servers_word()) >= start {
-            laid.servers = Some(piece(&self.servers_word(), &mut end));
+        if shows.servers && !self.servers.is_empty() {
+            laid.servers = piece(words(&self.servers_word()), end);
+            end = laid.servers.map_or(end, |r| r.x + px(PAD) - px(DOT));
         }
-        if !self.updates.is_empty() && end - wide(&self.updates_word()) >= start {
-            laid.updates = Some(piece(&self.updates_word(), &mut end));
+        if shows.updates && !self.updates.is_empty() {
+            laid.updates = piece(words(&self.updates_word()), end);
         }
-        let end = end + px(DOT) - px(GAP);
-        // The account in front, and as much of its limits as there is room
-        // for: when each resets goes first, then their names, then the
-        // account's own name.
-        if let Some(front) = self.front_plan() {
-            let plan = &self.plans[front];
-            let now = crate::core::seconds();
-            let new_work = self.front.as_ref().is_some_and(|(_, new)| *new);
-            let can_work = self.can_work(front);
-            let shown: Vec<usize> = match plan.used_up() {
-                // Used up: the limit that holds it back alone.
-                Some(binding) => plan.windows().iter().position(|window| window == binding).into_iter().collect(),
-                None => (0..plan.windows().len()).collect(),
-            };
-            let (agent, name) = Self::account_words(plan);
-            let lead = if new_work { wide(NEW_WORK) + px(8.) } else { 0 };
-            let tile = px(MARK + AFTER_MARK);
-            let named = |named: bool| tile + wide(agent) + if named && !name.is_empty() { px(6.) + wide(name) } else { 0 };
-            let other = can_work.map_or(0, |at| px(GAP) + wide(&format!("{} can work", self.plans[at].called())));
-            let limits = |room: Room| shown.iter().map(|&at| px(GAP) + self.limit_wide(&plan.windows()[at], room, now, scale)).sum::<i32>();
-            let fits = |named_too: bool, room: Room| start + lead + named(named_too) + limits(room) + other <= end;
-            let (named_too, room) = [(true, Room::All), (true, Room::NoReset), (true, Room::Bare), (false, Room::Bare)].into_iter().find(|&(n, r)| fits(n, r)).unwrap_or((false, Room::Bare));
-            let mut x = start;
-            if new_work {
-                laid.new_work = Some(Rect { x, y, width: wide(NEW_WORK), height: square });
-                x += lead;
-            }
-            let account = Rect { x: x - px(PAD), y, width: named(named_too) + px(2. * PAD), height: square };
-            laid.account = Some(account);
-            laid.named = named_too;
-            x = account.x + account.width - px(PAD);
-            laid.room = room;
-            for at in shown {
-                let window_wide = self.limit_wide(&plan.windows()[at], room, now, scale);
-                x += px(GAP);
-                let r = Rect { x: x - px(PAD), y, width: window_wide + px(2. * PAD), height: square };
-                if r.x + r.width - px(PAD) > end {
-                    break;
-                }
-                laid.limits.push((at, r));
-                x += window_wide;
-            }
-            if let Some(at) = can_work {
-                let words = format!("{} can work", self.plans[at].called());
-                let r = Rect { x: x + px(GAP) - px(PAD), y, width: wide(&words) + px(2. * PAD), height: square };
-                if r.x + r.width - px(PAD) <= end {
-                    laid.can_work = Some((r, at));
-                    x = r.x + r.width - px(PAD);
-                }
-            }
-            // A banked reset in its last day: after its limits, in red.
-            if let Some(ends) = plan.reset_ends(now) {
-                let words = until(ends, now);
-                let r = Rect { x: x + px(GAP) - px(PAD), y, width: px(CLOCK + 3.) + wide(&words) + px(2. * PAD), height: square };
-                if r.x + r.width - px(PAD) <= end {
-                    laid.reset_ends = Some(r);
-                }
-            }
+        whole
+    }
+
+    /// Puts the account in front at the bar's start, its limits after it,
+    /// then the account that can work and a banked reset in its last day, all
+    /// before what stands at the end already. Whether there was room for each.
+    fn lay_out_account(&self, shows: Shows, now: u64, scale: f64, laid: &mut Laid) -> bool {
+        let Some(front) = self.front_plan() else { return true };
+        let px = |n: f64| (n * scale).round() as i32;
+        let row = Self::row(laid.bar, scale);
+        let words = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        let end = [laid.updates, laid.servers, laid.awake].into_iter().flatten().map(|r| r.x + px(PAD) - px(GAP)).min().unwrap_or(laid.bar.width - px(AIR));
+        let plan = &self.plans[front];
+        let (agent, name) = Self::account_words(plan);
+        (laid.room, laid.agent, laid.named) = (shows.room, shows.agent, shows.named);
+        let mut x = px(AIR);
+        if shows.new_work && self.front.as_ref().is_some_and(|(_, new)| *new) {
+            laid.new_work = Some(Rect { x, width: words(NEW_WORK), ..row });
+            x += words(NEW_WORK) + px(8.);
         }
-        self.laid = laid;
+        let mut wide = px(MARK);
+        if shows.agent {
+            wide += px(AFTER_MARK) + words(agent);
+        }
+        if shows.named && !name.is_empty() {
+            wide += px(6.) + words(name);
+        }
+        // Each piece ends before what stands at the bar's end: `wide` pixels,
+        // or cut to the room there is where that is at `least` so much.
+        let mut whole = true;
+        let mut piece = |x: &mut i32, wide: i32, least: i32| {
+            let room = wide.min(end - *x);
+            whole &= room == wide;
+            (room >= least).then(|| {
+                let r = Rect { x: *x - px(PAD), width: room + px(2. * PAD), ..row };
+                *x += room + px(GAP);
+                r
+            })
+        };
+        laid.account = piece(&mut x, wide, wide);
+        if laid.account.is_none() {
+            laid.new_work = None;
+            return false;
+        }
+        let shown: Vec<usize> = match plan.used_up() {
+            // Used up: the limit that holds it back alone.
+            Some(binding) => plan.windows().iter().position(|window| window == binding).into_iter().collect(),
+            None => (0..plan.windows().len()).collect(),
+        };
+        for at in shown {
+            let wide = self.limit_wide(&plan.windows()[at], shows.room, now, scale);
+            let Some(r) = piece(&mut x, wide, wide) else { break };
+            laid.limits.push((at, r));
+        }
+        if let Some(at) = self.can_work(front) {
+            laid.can_work = piece(&mut x, words(&format!("{} can work", self.plans[at].called())), px(56.)).map(|r| (r, at));
+        }
+        // A banked reset in its last day: after its limits, in red.
+        if let Some(ends) = plan.reset_ends(now) {
+            let wide = px(CLOCK + 3.) + words(&until(ends, now));
+            laid.reset_ends = piece(&mut x, wide, wide);
+        }
+        whole
     }
 
     /// Whether the times it says have moved on since it was laid out:
@@ -554,7 +611,11 @@ impl Foot {
             Piece::Plan(at) => {
                 let plan = self.plans.get(at)?;
                 let (agent, name) = Self::account_words(plan);
-                let head = [agent, name, plan.plan_name()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                let mut head = [agent, name, plan.plan_name()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                // What the bar had no room to say.
+                if self.laid.new_work.is_none() && self.front.as_ref().is_some_and(|(_, new)| *new) {
+                    head = format!("{NEW_WORK} {head}");
+                }
                 let limits = plan
                     .windows()
                     .iter()
@@ -611,8 +672,10 @@ impl Foot {
             super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
             let (agent, name) = Self::account_words(plan);
-            p.text(Rect { x, width: note(agent) + 1, ..account }, agent, Style::Note, Align::Start, c.label);
-            x += note(agent);
+            if laid.agent {
+                p.text(Rect { x, width: note(agent) + 1, ..account }, agent, Style::Note, Align::Start, c.label);
+                x += note(agent);
+            }
             if laid.named && !name.is_empty() {
                 x += p.px(6.);
                 p.text(Rect { x, width: note(name) + 1, ..account }, name, Style::Note, Align::Start, c.tertiary);
@@ -683,7 +746,7 @@ impl Foot {
                     _ => c.tertiary,
                 };
                 let icon = Rect { x: r.x + r.width - p.px(PAD) - p.px(14.), width: p.px(14.), ..*r };
-                if state == Cup::Held {
+                if laid.awake_said {
                     p.text(Rect { x: r.x + p.px(PAD), width: icon.x - r.x - p.px(PAD + 6.), ..*r }, AWAKE, Style::Note, Align::End, ink);
                 }
                 p.sized(icon, if state == Cup::Never { Icon::CupNever } else { Icon::Cup }, 14., ink);
@@ -1063,6 +1126,78 @@ mod tests {
         assert!(foot.laid().servers.is_none());
         foot.lay_out((20, 800), 1., None);
         assert!(foot.laid().awake.is_none());
+    }
+
+    /// From 320 points on nothing stands over anything else, and what
+    /// matters least goes first: the bar's end stood where it was and the
+    /// account was written over it.
+    #[test]
+    fn in_a_narrow_window_no_piece_stands_over_another_and_the_least_goes_first() {
+        let now = crate::core::seconds();
+        let windows = |used: [f32; 3]| {
+            let of = [(Kind::FiveHours, ""), (Kind::Week, ""), (Kind::Week, "Fable")];
+            let windows = of.iter().zip(used).map(|(&(kind, scope), used)| Window { kind, scope: scope.into(), used, resets: Some(now + 200_000), binds: false }).collect();
+            Told::Left(Usage { plan: "Max".into(), windows, ..Default::default() }, Some(0))
+        };
+        let profiles = [profile("claude", Agent::Claude, ""), profile("claude@long", Agent::Claude, "Nightly builds and reviews"), profile("claude@spent", Agent::Claude, "Errands")];
+        let reading = |id: &str| Some(windows(if id == "claude@spent" { [100., 40., 10.] } else { [38., 60., 95.] }));
+        for (front, new) in [("claude", true), ("claude", false), ("claude@long", true), ("claude@spent", false)] {
+            for awake in [Some((Cup::Held, true)), Some((Cup::Allowed, true)), None] {
+                for (updates, servers) in [(1, 0), (12, 3), (0, 1), (0, 0)] {
+                    let mut foot = Foot::default();
+                    foot.tell("local", plans(&profiles, reading));
+                    foot.tell_front(Some((front.into(), new)));
+                    foot.tell_end(Some(vec![("Vite", 5173); servers]), awake);
+                    foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(); updates]);
+                    for scale in [1., 2.] {
+                        let mut before = 0;
+                        for width in (320..1600).step_by(9).rev() {
+                            foot.lay_out(((f64::from(width) * scale) as usize, 1000), scale, None);
+                            let laid = foot.laid().clone();
+                            let about = format!("{front} {new} {awake:?} {updates} {servers} at {width} @{scale}: {laid:?}");
+                            let px = |n: f64| (n * scale).round() as i32;
+                            let words = |r: Rect| (r.x + px(PAD), r.x + r.width - px(PAD));
+                            let start = laid.new_work.map(|r| (r.x, r.x + r.width)).into_iter().chain(laid.account.map(words));
+                            let end = laid.can_work.map(|(r, _)| r).into_iter().chain([laid.updates, laid.servers, laid.awake].into_iter().flatten());
+                            let pieces: Vec<(i32, i32)> = start.chain(laid.limits.iter().map(|(_, r)| words(*r))).chain(end.map(words)).collect();
+                            assert!(pieces.windows(2).all(|two| two[0].1 + px(8.) <= two[1].0), "{about}");
+                            assert!(pieces[0].0 == px(AIR) && pieces.last().unwrap().1 <= laid.bar.width - px(AIR), "{about}");
+                            // Always the account and its limits, the one that
+                            // can go on, and the cup.
+                            let spent = front == "claude@spent";
+                            assert!(laid.account.is_some() && laid.limits.len() == if spent { 1 } else { 3 } && laid.can_work.is_some() == spent && laid.awake.is_some() == awake.is_some(), "{about}");
+                            // The rest in its order, and none comes back.
+                            let held = awake.is_some_and(|(cup, _)| cup == Cup::Held);
+                            let there: Vec<bool> = [
+                                (true, laid.room == Room::All),
+                                (true, laid.room < Room::Bare),
+                                (front != "claude", laid.named),
+                                (held, laid.awake_said),
+                                (new, laid.new_work.is_some()),
+                                (updates > 0, laid.updates.is_some()),
+                                (servers > 0, laid.servers.is_some()),
+                                (true, laid.agent),
+                            ]
+                            .into_iter()
+                            .filter_map(|(told, there)| told.then_some(there))
+                            .collect();
+                            let gone = there.iter().filter(|there| !**there).count();
+                            assert!(there.is_sorted() && gone >= before, "{about}");
+                            assert!(width < 1500 || gone == 0, "{about}");
+                            before = gone;
+                        }
+                    }
+                }
+            }
+        }
+        // Without its words the bar still says what new work starts with.
+        let mut foot = Foot::default();
+        foot.tell("local", plans(&profiles, reading));
+        foot.tell_front(Some(("claude".into(), true)));
+        foot.lay_out((1400, 800), 1., None);
+        assert!(foot.tip(Piece::Plan(0)).unwrap().starts_with("Claude Code · Max\n"));
+        foot.lay_out((320, 800), 1., None);
+        assert!(foot.laid().new_work.is_none() && foot.tip(Piece::Plan(0)).unwrap().starts_with("New work starts with Claude Code · Max\n"));
     }
 
     #[test]
