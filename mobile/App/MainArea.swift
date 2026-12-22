@@ -477,7 +477,7 @@ struct ComputerState: View {
                             Button("Sessions and Tabs") { fleet.panel = .sessions(host.id) }
                         }
                     case .login:
-                        Button("Sign In with SSH") { fleet.panel = .login(host.id) }.prominentAction()
+                        Button("Sign In") { fleet.panel = .login(host.id) }.prominentAction()
                     case .replaced:
                         Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
                             .foregroundStyle(Ink.secondary)

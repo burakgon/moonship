@@ -80,545 +80,553 @@ private struct PairingCamera: UIViewControllerRepresentable {
     }
 }
 
-struct PairingFlow: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var type
-    @State private var card: Pairing?
-    @State private var invitation: LinkInvitation?
-    @State private var joining: Task<Void, Never>?
-    @State private var comparison: String?
-    @State private var camera: Camera = .loading
-    @State private var importing = false
-    @State private var editing = false
-    @State private var text = ""
-    @State private var error: String?
-    @State private var generation = 0
-    @FocusState private var typing: Bool
-    @AccessibilityFocusState private var readingError: Bool
-    let completion: ((Pairing) -> Void)?
+/// The phone's camera, as far as it can be used to scan. Whether there is one
+/// is known at once; whether it may be used only once that was asked.
+enum PhoneCamera: Equatable {
+    /// It is being asked for.
+    case loading
+    case ready
+    /// The person does not allow it.
+    case denied
+    /// It cannot be used now: another app has it, or it stopped.
+    case taken
+    /// There is none, or none may be used on this phone.
+    case absent
 
-    /// typed: open on the field for a code, not the camera.
-    init(typed: Bool = false, completion: ((Pairing) -> Void)? = nil) {
-        self.completion = completion
-        _editing = State(initialValue: typed)
+    @MainActor static var now: PhoneCamera {
+        #if DEBUG && targetEnvironment(simulator)
+            if let sample { return sample }
+        #endif
+        guard DataScannerViewController.isSupported,
+            AVCaptureDevice.authorizationStatus(for: .video) != .restricted
+        else { return .absent }
+        return .loading
     }
 
-    private enum Camera { case loading, ready, denied, unsupported, unavailable }
-
-    private var mayScan: Bool {
-        phase == .active && !importing && !editing && card == nil && invitation == nil && error == nil
-    }
-
-    private func prepareCamera() async {
-        guard mayScan else { return }
-        guard DataScannerViewController.isSupported else {
-            camera = .unsupported
-            return
-        }
+    /// Asks for it where that was never done: called only while the step that
+    /// scans is in front.
+    @MainActor static func ask() async -> PhoneCamera {
+        #if DEBUG && targetEnvironment(simulator)
+            if let sample { return sample }
+        #endif
         if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .video)
         }
-        guard mayScan, !Task.isCancelled else { return }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: camera = DataScannerViewController.isAvailable ? .ready : .unavailable
-        case .denied: camera = .denied
-        case .restricted: camera = .unsupported
-        default: camera = .unavailable
+        return switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: DataScannerViewController.isAvailable ? .ready : .taken
+        case .denied: .denied
+        case .restricted: .absent
+        default: .taken
         }
     }
 
-    private func receive(_ string: String) {
-        receive(Data(string.utf8.prefix(Pairing.byteLimit)))
-    }
-
-    private func receive(_ data: Data) {
-        typing = false
-        do {
-            if data.count < Pairing.byteLimit, let offer = try? JSONDecoder().decode(LinkInvitation.self, from: data) {
-                try offer.validate()
-                invitation = offer
-            } else {
-                card = try Pairing.decode(data)
+    #if DEBUG && targetEnvironment(simulator)
+        /// `-MoonshipTestCamera ready|denied|taken|loading`: how a camera that
+        /// is not there stands, for pictures and tests.
+        static let sample: PhoneCamera? = {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-MoonshipTestCamera") else { return nil }
+            return switch arguments.dropFirst(at + 1).first {
+            case "ready": .ready
+            case "denied": .denied
+            case "taken": .taken
+            case "loading": .loading
+            default: .absent
             }
-            readingError = false
-            // Keep the disappearing field stable through the keyboard transition.
-            // Clearing a wrapping field here starts another layout animation.
-            error = nil
-            editing = false
-        } catch LinkFailure.expired {
-            self.error = String(localized: "This code has expired. Choose New code on your Mac.")
-            readingError = true
-        } catch {
-            self.error =
-                data.count >= Pairing.byteLimit
-                ? String(localized: "This code is too long. Copy a new code from Moonship.")
-                : String(localized: "Invalid code. Copy it again in Moonship.")
-            readingError = true
-        }
+        }()
+    #endif
+}
+
+/// The camera on the code that the computer shows. It is asked for only here,
+/// and is off again as soon as a code was read, the step was left or the app
+/// went behind. On a phone without one this is the step of a code's field.
+struct ScanStep: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var camera = PhoneCamera.now
+    /// Once more, after a camera that could not be used.
+    @State private var turn = 0
+    @State private var room = CGSize.zero
+    @AccessibilityFocusState private var hearing: Bool
+
+    private var adding: Adding { fleet.adding }
+    /// It looks only while this step is in front, and nothing was read yet.
+    private var looks: Bool {
+        phase == .active && !fleet.locked && adding.path.isEmpty && adding.found == nil && adding.problem == nil
+    }
+    /// Wide and low, as a phone on its side: the words stand beside it.
+    private var beside: Bool { room.width > 550 && room.height < 470 }
+
+    var body: some View {
+        if camera == .absent { CodeStep() } else { page }
     }
 
-    private func load(_ result: Result<URL, any Error>) {
-        do {
-            let url = try result.get()
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            receive(try file.read(upToCount: Pairing.byteLimit) ?? Data())
-        } catch {
-            guard !((error as? CocoaError)?.code == .userCancelled) else { return }
-            self.error = String(localized: "Couldn’t read the connection file. Choose a Moonship JSON file.")
-            readingError = true
-        }
-    }
-
-    private var instructions: some View {
-        VStack(spacing: 8) {
-            Text("On your computer").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Group {
-                if camera == .ready {
-                    Text(
-                        "In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…, then scan the code."
-                    )
-                } else {
-                    Text("In Moonship on your Mac: Settings › Computers and Phones › Connect a Phone… › Copy code.")
+    private var page: some View {
+        ScrollView {
+            let layout = beside ? AnyLayout(HStackLayout(spacing: 22)) : AnyLayout(VStackLayout(spacing: 16))
+            layout {
+                surface.frame(maxWidth: beside ? max(180, min(320, room.height - 32)) : .infinity)
+                VStack(spacing: 14) {
+                    CodePath().multilineTextAlignment(.center)
+                    PasteCode { adding.read($0, from: .text) }
                 }
-            }.font(.body).foregroundStyle(theme.muted)
-        }
-        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private var scanSurface: some View {
-        if let error {
-            VStack(spacing: 10) {
-                Image(systemName: "qrcode").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-                Text("Invalid Moonship pairing code.").font(.headline)
-                Text(verbatim: error).foregroundStyle(theme.muted)
-                Button("Try again") {
-                    self.error = nil
-                    generation += 1
-                }
-                .buttonStyle(.bordered).accessibilityIdentifier("pair-retry")
-            }
-            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity).padding(16)
-            .background(.thinMaterial, in: .rect(cornerRadius: 20))
-            .accessibilityElement(children: .contain).accessibilityFocused($readingError)
-        } else if camera == .ready && mayScan {
-            PairingCamera { value in
-                guard mayScan else { return }
-                if let value { receive(value) } else { camera = .unavailable }
-            }
-            .aspectRatio(1, contentMode: .fit).frame(maxWidth: 304)
-            .clipShape(.rect(cornerRadius: 24))
-            .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(0.14)) }
-            .accessibilityLabel("Scan pairing code")
-        } else if camera == .loading {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 144)
-        } else {
-            VStack(spacing: 12) {
-                Image(systemName: camera == .denied ? "camera.fill" : "laptopcomputer.and.iphone")
-                    .font(.system(size: 42)).foregroundStyle(theme.tint).accessibilityHidden(true)
-                switch camera {
-                case .denied:
-                    Text("Allow camera access to scan, or paste the code below.")
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }.buttonStyle(.bordered)
-                case .unavailable:
-                    Text("Camera unavailable. Try again or paste the code.")
-                    Button("Try again") { generation += 1 }.buttonStyle(.bordered)
-                default:
-                    if !type.isAccessibilitySize {
-                        Text("Paste the code here to check the computer before you sign in.")
-                    }
-                }
-            }
-            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity).padding(20)
-            .background(.thinMaterial, in: .rect(cornerRadius: 20))
-        }
-    }
-
-    @ViewBuilder private var codeButtons: some View {
-        // Use the system paste control. A new connection should never
-        // silently read the clipboard or trigger the paste permission alert.
-        PasteButton(payloadType: String.self) { values in
-            if let first = values.first { receive(first) }
-        }.controlSize(.large).buttonBorderShape(.capsule).tint(Color.commandAccent)
-            .accessibilityIdentifier("pair-clipboard")
-        Button {
-            text = ""
-            editing = true
-            error = nil
-        } label: {
-            Text("Enter code").fixedSize(horizontal: true, vertical: false)
-        }
-        .buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("pair-paste")
-    }
-
-    private var alternatives: some View {
-        VStack(spacing: 4) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { codeButtons }
-                VStack(spacing: 8) { codeButtons }
-            }
-            .padding(.bottom, 8)
-            Button("Import connection", systemImage: "square.and.arrow.down") { importing = true }
-                .frame(minHeight: 44).accessibilityIdentifier("pair-file")
-            if completion == nil {
-                Button("Enter address manually") { fleet.panel = .computer(nil) }
-                    .frame(minHeight: 44).accessibilityIdentifier("pair-manual")
-            }
-        }
-    }
-
-    private var scan: some View {
-        GeometryReader { space in
-            let columns = space.size.width > 550 && space.size.height < 470 && !type.isAccessibilitySize
-            ScrollView {
-                let layout = columns ? AnyLayout(HStackLayout(spacing: 22)) : AnyLayout(VStackLayout(spacing: 20))
-                layout {
-                    if !columns { instructions }
-                    if camera != .unsupported || error != nil || !type.isAccessibilitySize {
-                        scanSurface.frame(maxWidth: columns ? max(180, min(300, space.size.height - 40)) : .infinity)
-                    }
-                    VStack(spacing: 16) {
-                        if columns { instructions }
-                        alternatives
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: columns ? 800 : 430)
                 .frame(maxWidth: .infinity)
             }
-            .defaultScrollAnchor(.center, for: .alignment)
-            .scrollBounceBehavior(.basedOnSize)
-        }
-    }
-
-    private var paste: some View {
-        // All of the edited content remains mounted, even when a single
-        // line at the largest text size is as tall as a table row.
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 8) {
-                    TextField("Pairing code", text: $text, axis: .vertical)
-                        .font(.system(.body, design: .monospaced))
-                        .lineLimit(type.isAccessibilitySize ? 1...2 : 2...5)
-                        .frame(minHeight: 44).literalInput()
-                        .focused($typing).accessibilityIdentifier("pair-input")
-                        .onChange(of: text) { previous, value in
-                            if value.utf8.count >= Pairing.byteLimit {
-                                receive(value)
-                                text = ""
-                            } else if previous.utf8.count < Pairing.byteLimit {
-                                error = nil
-                            }
-                        }
-                    if !text.isEmpty {
-                        Button {
-                            text = ""
-                            typing = true
-                        } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title3)
-                                .frame(width: 44, height: 44).contentShape(.rect)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel("Clear").accessibilityIdentifier("pair-clear")
-                        .accessibilityShowsLargeContentViewer { Label("Clear", systemImage: "xmark.circle.fill") }
-                    }
-                }
-                .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 10)
-                .background(.thinMaterial, in: .rect(cornerRadius: 18))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18)
-                        .strokeBorder(error == nil ? Color.primary.opacity(0.12) : StatusInk.error.color)
-                        .allowsHitTesting(false)
-                }
-                if let error {
-                    Text(verbatim: error).foregroundStyle(StatusInk.error.color).accessibilityFocused($readingError)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("pair-error")
-                } else {
-                    if !typing || !type.isAccessibilitySize {
-                        Text("In Moonship on your Mac: Settings › Computers and Phones › Connect a Phone… › Copy code.")
-                            .font(.subheadline).foregroundStyle(theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                PasteButton(payloadType: String.self) { values in
-                    if let first = values.first { receive(first) }
-                }
-                .controlSize(.large).tint(Color.commandAccent)
-            }
-            .frame(maxWidth: 480, alignment: .leading)
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .frame(maxWidth: beside ? 800 : 430).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.margin).padding(.vertical, 12)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button {
-                receive(text)
-            } label: {
-                Group {
-                    if type.isAccessibilitySize { Text("Review") } else { Text("Review computer") }
-                }.frame(maxWidth: .infinity, minHeight: 28)
-            }
-            .prominentAction().controlSize(.large)
-            .disabled(text.isEmpty).accessibilityIdentifier("pair-review")
-            .frame(maxWidth: 480)
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(.bar)
-        }
-        .onAppear { typing = true }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private func pair(_ offer: LinkInvitation) {
-        guard joining == nil else { return }
-        let active = generation
-        error = nil
-        comparison = nil
-        joining = Task { @MainActor in
-            defer {
-                if generation == active {
-                    joining = nil
-                    comparison = nil
-                }
-            }
-            do {
-                let existing = try fleet.invitationTarget(offer)
-                let (ticket, device) = try await offer.pair { value in
-                    await MainActor.run {
-                        if generation == active && invitation == offer { comparison = value }
-                    }
-                }
-                try Task.checkCancellation()
-                guard active == generation && offer == invitation else { return }
-                try fleet.acceptDirect(offer, ticket: ticket, installation: device, expected: existing?.id)
-                dismiss()
-            } catch BridgeFailure.changedDevice {
-                error = String(localized: "This computer has a different saved identity.")
-            } catch BridgeFailure.remote(let reason) {
-                error = reason
-            } catch {
-                if !Task.isCancelled && active == generation {
-                    self.error = String(localized: "Check your network and scan a new code in Moonship on your Mac.")
-                }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+        .pageFoot {
+            // What was read is still there after the way back from its review.
+            if adding.found != nil {
+                MainAction("Review") { adding.review() }.accessibilityIdentifier("pair-review")
             }
         }
-    }
-
-    private func cancelInvitation() {
-        generation += 1
-        joining?.cancel()
-        joining = nil
-        comparison = nil
-        invitation = nil
-    }
-
-    private func reviewDirect(_ offer: LinkInvitation) -> some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                if !type.isAccessibilitySize {
-                    Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 45))
-                        .foregroundStyle(theme.tint).accessibilityHidden(true)
-                }
-                VStack(spacing: 7) {
-                    Text(verbatim: offer.name).font(.title2.bold())
-                    Text(verbatim: offer.user + "@" + offer.host)
-                        .font(.system(.callout, design: .monospaced)).foregroundStyle(theme.muted)
-                        .textSelection(.enabled).accessibilityIdentifier("pair-destination")
-                    if let other = offer.alternate {
-                        Text("Backup address · \(other)").font(.footnote).foregroundStyle(theme.muted)
-                    }
-                }
-                if let comparison {
-                    Text("Confirm on your computer").font(.headline)
-                    Text(verbatim: comparison.prefix(3) + " " + comparison.suffix(3))
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.52).padding(.vertical, 8)
-                        .accessibilityIdentifier("pair-code")
-                    Text("Allow terminal access on your computer only if both codes match.").foregroundStyle(theme.muted)
-                } else if joining != nil {
-                    ProgressView("Connecting…")
-                } else {
-                    Label("Moonship Direct", systemImage: "bolt.horizontal.circle.fill")
-                        .font(.headline).foregroundStyle(theme.tint)
-                    Text("Confirm a matching code on this Mac to connect without an SSH password.")
-                        .foregroundStyle(theme.muted)
-                }
-                if let error {
-                    Text(verbatim: error).foregroundStyle(StatusInk.error.color).accessibilityIdentifier("pair-error")
-                }
-            }
-            .multilineTextAlignment(.center).frame(maxWidth: 440)
-            .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 24)
+        .navigationTitle(AddWay.scan.title).navigationBarTitleDisplayMode(.inline)
+        .task(id: looks ? turn : -1) {
+            guard looks else { return }
+            let now = await PhoneCamera.ask()
+            if !Task.isCancelled { camera = now }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if joining == nil {
-                Button {
-                    if error == nil {
-                        pair(offer)
-                    } else {
-                        cancelInvitation()
-                        error = nil
-                        text = ""
-                    }
-                } label: {
-                    Text(error == nil ? "Connect" : "Scan again")
-                        .frame(maxWidth: .infinity, minHeight: 28)
-                }.prominentAction().controlSize(.large).accessibilityIdentifier("pair-continue")
-                    .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
-            }
-        }
+        .onChange(of: adding.problem) { _, problem in hearing = problem != nil }
     }
 
-    @State private var chosenAlternate: Fleet.PairingRoute?
-
-    private func accept(_ value: Pairing, _ match: Fleet.PairingMatch) {
-        if case .new = match, let completion {
-            completion(value)
-            dismiss()
+    /// What stands in the camera's place: its picture, or why there is none.
+    @ViewBuilder private var surface: some View {
+        if let found = adding.found {
+            plate {
+                Image(systemName: ComputerStand.symbol(found.name)).font(.largeTitle).foregroundStyle(Ink.secondary)
+                    .accessibilityHidden(true)
+                Text("The code of \(found.name) was read.").font(.headline)
+                Button("Scan Again") { adding.anew() }.plateButton().accessibilityIdentifier("pair-retry")
+            }
+        } else if let problem = adding.problem {
+            plate {
+                Text(verbatim: problem).accessibilityFocused($hearing).accessibilityIdentifier("pair-error")
+                Button("Try Again") { adding.anew() }.plateButton().accessibilityIdentifier("pair-retry")
+            }
+        } else if camera == .denied {
+            plate {
+                Text("Allow Moonship the camera in Settings to scan the code, or paste it here.")
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .plateButton().accessibilityIdentifier("pair-settings")
+            }
+        } else if camera == .taken {
+            plate {
+                Text("The camera cannot be used now. Try again, or paste the code here.")
+                Button("Try Again") {
+                    camera = .loading
+                    turn += 1
+                }
+                .plateButton().accessibilityIdentifier("pair-retry")
+            }
+        } else if camera == .ready && looks {
+            picture.aspectRatio(1, contentMode: .fit).clipShape(.rect(cornerRadius: 26))
+                .overlay {
+                    Finder().stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                        .padding(46).allowsHitTesting(false)
+                }
+                .accessibilityElement().accessibilityLabel("Camera").accessibilityIdentifier("pair-camera")
         } else {
-            do {
-                try fleet.acceptPairing(value, adding: chosenAlternate)
-            } catch { self.error = error.localizedDescription }
+            plate { if camera == .loading { ProgressView() } }
         }
     }
 
-    private func actionTitle(_ match: Fleet.PairingMatch) -> LocalizedStringKey {
-        switch match {
-        case .saved(let host): host.state == .login ? "Sign in" : "Open computer"
-        case .new: completion == nil ? "Sign in" : "Use these details"
-        case .differentIdentity: "Manage computers"
-        }
+    @ViewBuilder private var picture: some View {
+        #if DEBUG && targetEnvironment(simulator)
+            Color.black
+        #else
+            PairingCamera { value in
+                guard looks else { return }
+                if let value { adding.read(value, from: .camera) } else { camera = .taken }
+            }
+        #endif
     }
 
-    private func review(_ value: Pairing) -> some View {
-        let match = fleet.pairingMatch(value)
-        let candidate = fleet.pairingRoute(value)
-        return Form {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !type.isAccessibilitySize {
-                        Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(theme.tint)
-                            .accessibilityHidden(true)
-                    }
-                    Text(verbatim: value.name).font(.title2.weight(.semibold))
-                    let account = value.endpoint.user + "@" + value.endpoint.host
-                    Text(verbatim: account)
-                        .font(.system(type.isAccessibilitySize ? .footnote : .body, design: .monospaced))
-                        .textSelection(.enabled).foregroundStyle(theme.muted)
-                        .accessibilityIdentifier("pair-destination")
-                }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
-                if value.endpoint.port != 22 {
-                    LabeledContent("SSH port", value: String(value.endpoint.port))
-                }
-                if let alternate = value.alternate, !alternate.isEmpty {
-                    LabeledContent("Alternate address", value: alternate).accessibilityIdentifier("pair-alternate")
-                }
-            } footer: {
-                switch match {
-                case .new:
-                    Text("Only continue if you got this code from your computer.")
-                case .saved(let host):
-                    Text("Already saved as \(host.profile.name).")
-                case .differentIdentity:
-                    Text("This computer has a different saved identity.").foregroundStyle(StatusInk.error.color)
-                }
-            }
-            if let candidate {
-                Section {
-                    Toggle(
-                        isOn: Binding(
-                            get: { chosenAlternate == candidate },
-                            set: { chosenAlternate = $0 ? candidate : nil }
-                        )
-                    ) {
-                        Text("Add \(candidate.address) as an alternate address")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }.toggleStyle(GreenSwitch()).accessibilityIdentifier("pair-add-alternate")
-                } footer: {
-                    Text("If the first address is unavailable, Moonship can try this address with the saved host key.")
-                }
-            }
-            if case .differentIdentity = match {
-                Section { Text("Check the host key on the computer before making changes.") }
-            }
-            Section {
-                DisclosureGroup("SSH fingerprints") {
-                    ForEach(value.endpoint.fingerprints, id: \.self) { key in
-                        Text(verbatim: key).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                    }
-                }.accessibilityIdentifier("pair-fingerprints")
-            }
+    /// As large as the camera's picture, so that nothing moves as it comes;
+    /// larger where the words need more.
+    private func plate(@ViewBuilder _ content: () -> some View) -> some View {
+        ZStack {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+            VStack(spacing: 14, content: content).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).padding(24)
         }
-        .onChange(of: candidate) { _, _ in chosenAlternate = nil }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let error { Text(verbatim: error).foregroundStyle(StatusInk.error.color) }
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+    }
+}
+
+extension View {
+    /// The one thing to do where a camera's picture would be.
+    fileprivate func plateButton() -> some View {
+        buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+    }
+}
+
+/// The corners a code is held between.
+private struct Finder: Shape {
+    func path(in rect: CGRect) -> Path {
+        let arm: CGFloat = 26
+        var path = Path()
+        for (x, y) in [(rect.minX, rect.minY), (rect.maxX, rect.minY), (rect.maxX, rect.maxY), (rect.minX, rect.maxY)] {
+            path.move(to: CGPoint(x: x == rect.minX ? x + arm : x - arm, y: y))
+            path.addLine(to: CGPoint(x: x, y: y))
+            path.addLine(to: CGPoint(x: x, y: y == rect.minY ? y + arm : y - arm))
+        }
+        return path
+    }
+}
+
+/// Where a computer shows its code.
+private struct CodePath: View {
+    var body: some View {
+        Text("In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…")
+            .font(.footnote).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The system's own button: the clipboard is read as it is pressed and never
+/// before, so nothing is asked about it either.
+private struct PasteCode: View {
+    let take: (String) -> Void
+
+    var body: some View {
+        PasteButton(payloadType: String.self) { if let first = $0.first { take(first) } }
+            .labelStyle(.titleAndIcon).buttonBorderShape(.capsule).controlSize(.large).tint(Color(white: 0.22))
+            .accessibilityIdentifier("pair-clipboard")
+    }
+}
+
+/// A code that was copied on the computer: pasted, taken from a file, or
+/// written. What is pasted is read at once; what is no code stays in the
+/// field, with why under it.
+struct CodeStep: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var importing = false
+    @FocusState private var typing: Bool
+    @AccessibilityFocusState private var hearing: Bool
+
+    private var adding: Adding { fleet.adding }
+
+    var body: some View {
+        // All of the field stays mounted, even where one line of it at the
+        // largest text is as tall as a row.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                field
+                if let problem = adding.problem {
+                    Text(verbatim: problem).foregroundStyle(Ink.failedText).accessibilityFocused($hearing)
+                        .accessibilityIdentifier("pair-error")
+                } else if adding.code.isEmpty, let found = adding.found {
+                    Text("The code of \(found.name) was read.")
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { ways }
+                    VStack(alignment: .leading, spacing: 10) { ways }
+                }
+                // With the keys up there is room for the field and what is
+                // wrong with it, at the largest text for no more.
+                if !typing || !type.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        CodePath()
+                        Text("Copy its code there, and paste it here.").font(.footnote).foregroundStyle(Ink.secondary)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.margin).padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .pageFoot {
+            MainAction("Review") {
+                typing = false
+                if adding.code.isEmpty { adding.review() } else { adding.read(adding.code, from: .text) }
+            }
+            .disabled(adding.code.isEmpty && adding.found == nil).accessibilityIdentifier("pair-review")
+        }
+        .navigationTitle(AddWay.code.title).navigationBarTitleDisplayMode(.inline)
+        .onChange(of: adding.problem) { _, problem in hearing = problem != nil }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { adding.read($0) }
+    }
+
+    private var field: some View {
+        @Bindable var adding = fleet.adding
+        return HStack(alignment: .top, spacing: 4) {
+            TextField("Code", text: $adding.code, axis: .vertical)
+                .font(.body.monospaced()).lineLimit(type.isAccessibilitySize ? 1...2 : 3...6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading).literalInput()
+                .focused($typing).accessibilityIdentifier("pair-input")
+            if !adding.code.isEmpty {
                 Button {
-                    if case .differentIdentity = match {
-                        fleet.panel = .connections
-                    } else {
-                        accept(value, match)
-                    }
+                    adding.code = ""
+                    typing = true
                 } label: {
-                    Text(actionTitle(match)).frame(maxWidth: .infinity, minHeight: 28)
-                }.prominentAction().controlSize(.large).accessibilityIdentifier("pair-continue")
+                    Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Ink.tertiary)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                }
+                .buttonStyle(.plain).padding(.top, -10)
+                .accessibilityLabel("Clear").accessibilityIdentifier("pair-clear")
+                .accessibilityShowsLargeContentViewer { Label("Clear", systemImage: "xmark.circle.fill") }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
         }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: Measure.corner))
+        .overlay {
+            if adding.problem != nil {
+                RoundedRectangle(cornerRadius: Measure.corner).strokeBorder(Ink.failed).allowsHitTesting(false)
+            }
+        }
+        .contentShape(.rect).onTapGesture { typing = true }
     }
+
+    @ViewBuilder private var ways: some View {
+        PasteCode {
+            typing = false
+            adding.paste($0)
+        }
+        Button("From a File…", systemImage: "square.and.arrow.down") { importing = true }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+            .fixedSize(horizontal: true, vertical: false).accessibilityIdentifier("pair-file")
+    }
+}
+
+// MARK: - What a code says
+
+/// Which computer a code is of, and how it would be connected. Nothing goes
+/// out and nothing is kept before the person agrees here.
+struct ReviewStep: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
+    /// What the page says while it goes, once another code is asked for.
+    @State private var last: FoundCode?
+
+    private var adding: Adding { fleet.adding }
 
     var body: some View {
         Group {
-            if let invitation {
-                reviewDirect(invitation)
-            } else if let card {
-                review(card)
-            } else if editing {
-                paste
-            } else {
-                scan
-            }
+            if let code = adding.found ?? last { page(code) } else { Color.clear }
         }
-        .navigationTitle(
-            card != nil || invitation != nil
-                ? Text("Review computer")
-                : editing ? Text("Enter code") : camera == .ready ? Text("Scan pairing code") : Text("Connect computer")
-        )
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                if editing || card != nil || invitation != nil {
-                    Button("Back", systemImage: "chevron.backward") {
-                        typing = false
-                        if !editing { text = "" }
-                        editing = false
-                        card = nil
-                        cancelInvitation()
-                        chosenAlternate = nil
-                        error = nil
-                    }.accessibilityIdentifier("pair-back")
-                } else {
-                    Button("Close", systemImage: "xmark") { dismiss() }
-                        .keyboardShortcut(.cancelAction).accessibilityIdentifier("pair-close")
+        .navigationTitle("Review Computer").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: adding.found, initial: true) { _, found in if let found { last = found } }
+        .task(id: adding.found) { await adding.watch() }
+    }
+
+    private func match(_ code: FoundCode) -> Fleet.PairingMatch {
+        switch code {
+        case .card(let card): fleet.pairingMatch(card)
+        case .offer(let offer): fleet.invitationMatch(offer)
+        }
+    }
+
+    private func page(_ code: FoundCode) -> some View {
+        let match = match(code)
+        let route: Fleet.PairingRoute? = if case .card(let card) = code { fleet.pairingRoute(card) } else { nil }
+        return Form {
+            Section {
+                HStack(spacing: 14) {
+                    if !type.isAccessibilitySize {
+                        Image(systemName: ComputerStand.symbol(code.name)).font(.title2).foregroundStyle(Ink.secondary)
+                            .frame(width: 34).accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: code.name).font(.headline)
+                        Text(verbatim: code.account).font(.subheadline.monospaced()).foregroundStyle(Ink.secondary)
+                            .textSelection(.enabled).tint(Color.primary).accessibilityIdentifier("pair-destination")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+            } footer: {
+                words(code, match)
+            }
+            Section { way(code) }
+            if let route { second(route) }
+            if let problem = adding.problem {
+                Section {
+                    Text(verbatim: problem).foregroundStyle(Ink.failedText).accessibilityIdentifier("pair-error")
                 }
             }
         }
-        .onDisappear { if invitation != nil { cancelInvitation() } }
-        .onChange(of: phase) {
-            if phase == .background && invitation != nil { cancelInvitation() }
+        // It was chosen of what was saved then.
+        .onChange(of: route) { adding.alternate = nil }
+        .pageFoot(cards: true) { foot(match).accessibilityIdentifier("pair-continue") }
+    }
+
+    /// Whether it is new or known, and what comes next.
+    @ViewBuilder private func words(_ code: FoundCode, _ match: Fleet.PairingMatch) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if case .differentIdentity(let host) = match {
+                Text(
+                    "\(host.profile.name) is saved at this address with another identity. Nothing is changed. If it was set up anew, remove it on its page, then use its code again."
+                )
+                .foregroundStyle(Ink.failedText).accessibilityIdentifier("pair-other")
+            } else if adding.spent {
+                Text(verbatim: Adding.runOut).foregroundStyle(Ink.waitingText).accessibilityIdentifier("pair-spent")
+            } else {
+                if case .saved(let host) = match { Text("Already saved as \(host.profile.name).") }
+                if first(match) { Text("Connect only if this code is from your own computer.") }
+                switch code {
+                case .offer: Text("Both then show six digits to compare.")
+                case .card: if first(match) { Text("You then sign in with its password or a key.") }
+                }
+            }
         }
-        .task(id: mayScan ? generation : -1) { await prepareCamera() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json], onCompletion: load)
+        .foregroundStyle(Ink.secondary)
+    }
+
+    /// Its identity is taken from the code: no saved computer has one yet
+    /// that it was compared with.
+    private func first(_ match: Fleet.PairingMatch) -> Bool {
+        switch match {
+        case .new: true
+        case .saved(let host): host.profile.unmet
+        case .differentIdentity: false
+        }
+    }
+
+    @ViewBuilder private func way(_ code: FoundCode) -> some View {
+        LabeledContent("Connection") {
+            switch code {
+            case .card: Text(verbatim: "SSH")
+            case .offer: Text(verbatim: "Moonship Direct")
+            }
+        }
+        .accessibilityIdentifier("pair-way")
+        if case .card(let card) = code, card.endpoint.port != 22 {
+            LabeledContent("SSH Port", value: String(card.endpoint.port))
+        }
+        if let alternate = code.alternate {
+            LabeledContent("Backup Address", value: alternate).accessibilityIdentifier("pair-alternate")
+        }
+        if case .card(let card) = code {
+            SSHFingerprints(keys: card.endpoint.fingerprints).accessibilityIdentifier("pair-fingerprints")
+        }
+    }
+
+    /// A computer that is there can get its other address from its code.
+    private func second(_ route: Fleet.PairingRoute) -> some View {
+        Section {
+            Toggle(
+                isOn: Binding(get: { adding.alternate == route }, set: { adding.alternate = $0 ? route : nil })
+            ) {
+                Text("Add \(route.address) as its backup address").fixedSize(horizontal: false, vertical: true)
+            }
+            .toggleStyle(GreenSwitch()).accessibilityIdentifier("pair-add-alternate")
+        } footer: {
+            Text("Moonship tries it where the first one does not answer. The computer is known by the same key.")
+                .foregroundStyle(Ink.secondary)
+        }
+    }
+
+    @ViewBuilder private func foot(_ match: Fleet.PairingMatch) -> some View {
+        if case .differentIdentity(let host) = match {
+            MainAction("Open Computer") { fleet.leaveAdding(for: host) }
+        } else if adding.spent {
+            MainAction("Use Another Code") { adding.anew() }
+        } else {
+            MainAction(reached(match) ? "Open Computer" : "Connect") { adding.agree(in: fleet) }
+        }
+    }
+
+    /// It is connected already: its code has nothing to add but an address.
+    private func reached(_ match: Fleet.PairingMatch) -> Bool {
+        guard case .saved(let host) = match, case .card = adding.found else { return false }
+        return host.state == .online
+    }
+}
+
+// MARK: - The six digits
+
+/// The digits that both sides show, to be compared on the computer; before
+/// them that it is being reached, and in their place why it did not come about.
+struct ConfirmStep: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.openURL) private var openURL
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 56
+    /// What the page says while it goes.
+    @State private var last: Adding.Joining?
+    @AccessibilityFocusState private var hearing: Bool
+
+    private var adding: Adding { fleet.adding }
+    private var stand: Adding.Joining? { adding.joining ?? last }
+    private var name: String { adding.found?.name ?? "" }
+    private var asks: Bool { if case .asks = adding.joining { true } else { false } }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                switch stand {
+                case .reaching, nil: waiting(Text("Connecting to \(name)"))
+                case .asks(let digits):
+                    Text(verbatim: "\(digits.prefix(3)) \(digits.suffix(3))")
+                        .font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.4)
+                        // One by one, as they are compared.
+                        .accessibilityLabel(Text(verbatim: digits.map(String.init).joined(separator: " ")))
+                        .accessibilityFocused($hearing).accessibilityIdentifier("pair-code")
+                    Text("Allow it on the computer only if it shows the same digits.")
+                        .foregroundStyle(Ink.secondary)
+                    waiting(Text("Waiting for \(name)"))
+                case .failed(let why, _, let silent): failed(why, silent: silent)
+                }
+            }
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 440).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.margin).padding(.vertical, 24)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .pageFoot {
+            if case .failed(_, let again, _) = stand {
+                MainAction(again ? "Try Again" : "Use Another Code") {
+                    if again { adding.again(in: fleet) } else { adding.anew() }
+                }
+                .accessibilityIdentifier("pair-again")
+            }
+        }
+        .navigationTitle("Confirm on the Computer").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: adding.joining, initial: true) { _, now in
+            if let now { last = now }
+            hearing = now != nil && now != .reaching
+        }
+        // They are compared on two screens: this one stays lit meanwhile.
+        .task(id: asks) {
+            guard asks, !UIApplication.shared.isIdleTimerDisabled else { return }
+            UIApplication.shared.isIdleTimerDisabled = true
+            defer { UIApplication.shared.isIdleTimerDisabled = false }
+            try? await Task.sleep(for: .seconds(130))
+        }
+    }
+
+    private func waiting(_ words: Text) -> some View {
+        HStack(spacing: Measure.gap) {
+            ProgressView().controlSize(.small)
+            words.font(.subheadline).foregroundStyle(Ink.secondary)
+        }
+        .accessibilityElement(children: .combine).accessibilityIdentifier("pair-waiting")
+    }
+
+    @ViewBuilder private func failed(_ why: String, silent: Bool) -> some View {
+        Text(verbatim: why).font(.title3.weight(.semibold)).accessibilityFocused($hearing)
+            .accessibilityIdentifier("pair-error")
+        if silent {
+            Text(
+                "The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network."
+            )
+            .foregroundStyle(Ink.secondary)
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+            .accessibilityIdentifier("pair-settings")
+        }
     }
 }

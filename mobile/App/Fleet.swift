@@ -8,10 +8,10 @@ import UserNotifications
 
 enum Panel: Identifiable {
     case settings
-    case computer(UUID?)
-    case discover
-    case pairing
-    case pairingCode
+    /// Adding a computer, from its first step to its last: see ``Adding``.
+    case add(AddWay)
+    /// The name and address of a computer that is there.
+    case computer(UUID)
     case login(UUID)
     /// A new tab, asked first who works in it and with what.
     case options(UUID)
@@ -56,8 +56,8 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        // A page of More brings the pages under it.
-        case .live, .connections, .connection, .settings: true
+        // A page of More, or the first step of adding, brings the pages under it.
+        case .live, .connections, .connection, .settings, .add: true
         default: false
         }
     }
@@ -66,7 +66,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .addProject, .computer, .discover, .login: true
+        case .connections, .sessions, .addProject, .computer: true
         default: false
         }
     }
@@ -117,6 +117,8 @@ final class Fleet {
     let morePlace = MorePlace()
     /// What is being written in the window's sheets and questions.
     let forms = FormWords()
+    /// A computer that is being added, as far as that has come.
+    let adding = Adding()
     /// The place in front: the selection of the window's tab view (0.32).
     /// Only the agents' list and the inbox show the work beside them.
     var homeTab = HomeTab.agents {
@@ -134,12 +136,16 @@ final class Fleet {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
-            // One that is opened begins at its first page, with nothing chosen.
-            if !locked, let panel, panel.id != oldValue?.id {
-                forms.pages.path = []
+            if locked {
+                behindLock = nil
+            } else if panel?.id != oldValue?.id {
+                // One that is opened begins at its first page, with nothing chosen.
+                if panel != nil { forms.pages.path = [] }
                 if case .options = panel { forms.tab = TabChoice() }
+                // Adding ends with the sheet it stood in, or over.
+                adding.over = false
+                if case .add(let way) = panel { adding.begin(way) }
             }
-            if locked { behindLock = nil }
         }
     }
     /// What stood over the work as the app was locked: its place is empty
@@ -267,6 +273,7 @@ final class Fleet {
         guard !finished else { return }
         finished = true
         startDraft.close()
+        adding.stop()
         cancelClose()
         authentication?.invalidate()
         authentication = nil
@@ -350,6 +357,18 @@ final class Fleet {
     /// a fingerprint, share a password or replace a saved route on scan.
     func invitationTarget(_ offer: LinkInvitation) throws -> Computer? {
         try offer.validate()
+        switch invitationMatch(offer) {
+        case .new: return nil
+        case .saved(let host): return host
+        case .differentIdentity:
+            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+        }
+    }
+
+    /// Which saved computer an invitation is of, by the certificate it names
+    /// or by its account and address. One that is known by another identity,
+    /// or two that it could be, are never taken for it.
+    func invitationMatch(_ offer: LinkInvitation) -> PairingMatch {
         let names = [offer.host, offer.alternate].compactMap { $0 }
         var match: Computer?
         for host in computers
@@ -362,17 +381,19 @@ final class Fleet {
             }
             let known = saved.directAccess?.ticket.server == offer.server
             guard address || known else { continue }
-            guard known || (saved.direct == nil && saved.installation != nil),
-                match == nil
-            else {
-                throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+            guard known || saved.unmet || (saved.direct == nil && saved.installation != nil), match == nil else {
+                return .differentIdentity(host)
             }
             match = host
         }
-        return match
+        return match.map(PairingMatch.saved) ?? .new
     }
 
-    func acceptDirect(_ offer: LinkInvitation, ticket: LinkTicket, installation: Data, expected: UUID?) throws {
+    /// The computer that a pairing was made with: only after both sides
+    /// showed the same digits, and only if it is the one that was reviewed.
+    func acceptDirect(_ offer: LinkInvitation, ticket: LinkTicket, installation: Data, expected: UUID?) throws
+        -> Computer
+    {
         let saved = try invitationTarget(offer)
         guard !finished, !locked, ticket.valid, ticket.server == offer.server, installation.count == 16,
             saved?.id == expected, saved?.profile.installation.map({ $0 == installation }) ?? true
@@ -402,9 +423,7 @@ final class Fleet {
         target.requestDirect = false
         target.profile = profile
         if registered { windows.publish(self) }
-        panel = nil
-        bring(target)
-        target.connect()
+        return target
     }
 
     enum PairingMatch {
@@ -433,7 +452,9 @@ final class Fleet {
                 $0.host.caseInsensitiveCompare(card.alternate ?? "") == .orderedSame
             }
             guard primary || secondary else { continue }
-            guard !keys.isDisjoint(with: current.fingerprints) else { return .differentIdentity(host) }
+            guard host.profile.unmet || !keys.isDisjoint(with: current.fingerprints) else {
+                return .differentIdentity(host)
+            }
             if saved == nil || primary { saved = host }
         }
         return saved.map(PairingMatch.saved) ?? .new
@@ -458,8 +479,10 @@ final class Fleet {
         return PairingRoute(computer: host.id, address: other)
     }
 
-    /// Only called after the person has reviewed the account and address.
-    func acceptPairing(_ card: Pairing, adding alternate: PairingRoute? = nil) throws {
+    /// The computer of a card, added where it is new. Only called after the
+    /// person has reviewed the account and address.
+    @discardableResult
+    func acceptPairing(_ card: Pairing, adding alternate: PairingRoute? = nil) throws -> Computer {
         let validated = try Pairing.decode(JSONEncoder().encode(card))
         if let alternate, pairingRoute(validated) != alternate {
             throw BridgeFailure.remote(String(localized: "Saved addresses changed. Review the computer again."))
@@ -470,6 +493,12 @@ final class Fleet {
             throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
         case .saved(let host):
             target = host
+            if host.profile.unmet {
+                // Only its address was known: now it is known by these keys.
+                host.disconnect()
+                host.profile.endpoint.fingerprints = validated.endpoint.fingerprints
+                scheduleSave()
+            }
             if let alternate {
                 // Keep existing pins, account, sign-in and running channels.
                 host.profile.alternate = alternate.address
@@ -484,7 +513,7 @@ final class Fleet {
             scheduleSave()
         }
         bring(target)
-        panel = target.state == .login ? .login(target.id) : nil
+        return target
     }
 
     // This app-private file is delivered over the paired device service.
@@ -648,6 +677,7 @@ final class Fleet {
     func scene(_ phase: ScenePhase) {
         guard !finished else { return }
         activeScene = phase == .active
+        adding.scene(phase)
         if phase != .active {
             cancelClose()
             for host in computers { host.flushDrafts() }

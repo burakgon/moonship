@@ -799,7 +799,7 @@ struct WorkspaceList: View {
                 ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(host.id) }
             }
             Divider()
-            Button("Add a Computer…", systemImage: "plus") { fleet.panel = .pairing }
+            Menu("Add a Computer…", systemImage: "plus") { AddWays() }
         }
     }
 

@@ -13,6 +13,30 @@ enum ConnectionField: Hashable {
     }
 }
 
+/// The row of one of these fields: its name, and the field at the end; at the
+/// largest sizes under it. A touch anywhere in the row goes to its field.
+struct ConnectionRow<Field: View>: View {
+    let title: LocalizedStringKey
+    let place: ConnectionField
+    @FocusState.Binding var field: ConnectionField?
+    let content: Field
+
+    init(
+        _ title: LocalizedStringKey, _ place: ConnectionField, in field: FocusState<ConnectionField?>.Binding,
+        @ViewBuilder content: () -> Field
+    ) {
+        self.title = title
+        self.place = place
+        _field = field
+        self.content = content()
+    }
+
+    var body: some View {
+        LabeledContent(title) { content.focused($field, equals: place) }
+            .labeledContentStyle(FieldRow()).contentShape(.rect).onTapGesture { field = place }.id(place)
+    }
+}
+
 /// Keep numeric keyboard navigation and feedback above the keys, even on
 /// short displays where the section footer can be outside the viewport.
 struct ConnectionAccessory: View {
@@ -68,10 +92,24 @@ extension Profile {
             case .malformedAddress: "Use a hostname or IP address. Enter the username and port separately."
             case .malformedAccount: "Enter just your username, without spaces or a host."
             case .port: "Enter a port from 1 to 65535."
-            case .alternate: "Check the alternate address or leave it empty."
+            case .alternate: "Check the backup address, or leave it empty."
             case .proxy: "Check the proxy address, port and login."
             case .jump: "Choose a different computer as the jump host."
             case .session: "Check the session name or use the default."
+            }
+        }
+
+        /// It is not wrong, only not written yet.
+        var missing: Bool { self == .address || self == .account }
+
+        /// The field it is about; none where that stands in Advanced.
+        var field: ConnectionField? {
+            switch self {
+            case .address, .malformedAddress: .address
+            case .account, .malformedAccount: .user
+            case .port: .port
+            case .session: .session
+            case .alternate, .proxy, .jump: nil
             }
         }
     }
@@ -91,6 +129,12 @@ extension Profile {
         case .proxy(let settings): return settings.valid ? nil : .proxy
         case .jump(let hop): return hop == id ? .jump : nil
         }
+    }
+
+    /// Its second address is none, or one that can be used.
+    var validAlternate: Bool {
+        let second = alternate.trimmingCharacters(in: .whitespacesAndNewlines)
+        return second.isEmpty || Endpoint(host: second, user: "local").valid
     }
 
     static func connectionPort(_ text: String) -> Int {
@@ -158,15 +202,16 @@ struct RouteEditor: View {
 
     var body: some View {
         Section {
-            Picker("Connect via", selection: method) {
+            Picker("Connect Via", selection: method) {
                 Text("Direct").tag(0)
                 Text("Proxy").tag(1)
-                if !hosts.isEmpty || method.wrappedValue == 2 { Text("SSH jump host").tag(2) }
+                if !hosts.isEmpty || method.wrappedValue == 2 { Text("SSH Jump Host").tag(2) }
             }
+            .accessibilityIdentifier("connection-way")
             switch profile.route {
             case nil: EmptyView()
             case .jump(let hop):
-                Picker("Jump host", selection: Binding(get: { hop }, set: { profile.route = .jump($0) })) {
+                Picker("Jump Host", selection: Binding(get: { hop }, set: { profile.route = .jump($0) })) {
                     if !hosts.contains(where: { $0.id == hop }) { Text("Unavailable").tag(hop) }
                     ForEach(hosts) { host in Text(verbatim: host.profile.name).tag(host.id) }
                 }
@@ -183,14 +228,18 @@ struct RouteEditor: View {
             case nil: EmptyView()
             case .jump:
                 Text("Moonship verifies both computers. The jump host must allow SSH port forwarding.")
+                    .foregroundStyle(Ink.secondary)
             case .proxy(let settings):
-                if settings.kind == .https {
-                    Text("TLS protects the connection to the proxy. SSH verifies the computer.")
-                } else {
-                    Text(
-                        "This proxy can receive its own login in plain text. Use a trusted network or choose HTTPS CONNECT."
-                    )
+                Group {
+                    if settings.kind == .https {
+                        Text("TLS protects the connection to the proxy. SSH verifies the computer.")
+                    } else {
+                        Text(
+                            "This proxy can receive its own login in plain text. Use a trusted network or choose HTTPS CONNECT."
+                        )
+                    }
                 }
+                .foregroundStyle(Ink.secondary)
             }
         }
     }
@@ -216,10 +265,14 @@ private struct ProxyForm: View {
                 port = String(proxy.port)
             }
         }
-        TextField("Proxy address", text: $proxy.host).keyboardType(.URL).literalInput()
-            .focused(field, equals: .proxyHost).submitLabel(.next).onSubmit { field.wrappedValue = .proxyPort }.id(
-                ConnectionField.proxyHost)
-        LabeledContent("Proxy port") {
+        ConnectionRow("Proxy Address", .proxyHost, in: field) {
+            TextField(
+                "Proxy Address", text: $proxy.host,
+                prompt: Text(verbatim: "proxy.local").foregroundStyle(Ink.tertiary)
+            )
+            .keyboardType(.URL).literalInput().submitLabel(.next).onSubmit { field.wrappedValue = .proxyPort }
+        }
+        ConnectionRow("Port", .proxyPort, in: field) {
             TextField(
                 "Port",
                 text: Binding(
@@ -229,16 +282,19 @@ private struct ProxyForm: View {
                         proxy.port = Profile.connectionPort($0)
                     }), selection: $portSelection
             )
-            .focused(field, equals: .proxyPort).accessibilityIdentifier("proxy-port")
+            .accessibilityIdentifier("proxy-port")
             .onChange(of: field.wrappedValue) { _, current in
                 portSelection = current == .proxyPort ? TextSelection(range: port.startIndex..<port.endIndex) : nil
             }
-            .multilineTextAlignment(.trailing).numericInput()
-        }.contentShape(.rect).onTapGesture { field.wrappedValue = .proxyPort }.id(ConnectionField.proxyPort)
-        TextField("Proxy username", text: $proxy.username).literalInput()
-            .focused(field, equals: .proxyUser).submitLabel(.next).onSubmit { field.wrappedValue = .proxyPassword }.id(
-                ConnectionField.proxyUser)
-        SecureField("Proxy password", text: $proxy.password).focused(field, equals: .proxyPassword).id(
-            ConnectionField.proxyPassword)
+            .numericInput()
+        }
+        ConnectionRow("User", .proxyUser, in: field) {
+            TextField("User", text: $proxy.username, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
+                .literalInput().submitLabel(.next).onSubmit { field.wrappedValue = .proxyPassword }
+        }
+        ConnectionRow("Password", .proxyPassword, in: field) {
+            SecureField("Password", text: $proxy.password, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
+                .submitLabel(.done).onSubmit { field.wrappedValue = nil }
+        }
     }
 }

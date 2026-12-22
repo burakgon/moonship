@@ -248,20 +248,10 @@ enum ComputerVersion {
     }
 }
 
-/// "Add a Computer": the ways to reach one, in one place.
+/// "Add a Computer": the four ways, in one place.
 struct AddComputer: View {
-    @Environment(Fleet.self) private var fleet
-
     var body: some View {
-        Menu("Add a Computer", systemImage: "plus") {
-            Button("Scan a Code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
-                .accessibilityIdentifier("computer-pair")
-            Button("Enter a Code", systemImage: "keyboard") { fleet.panel = .pairingCode }
-            Button("Find One Nearby", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
-                .accessibilityIdentifier("discover-computers")
-            Button("Enter an Address (SSH)", systemImage: "network") { fleet.panel = .computer(nil) }
-        }
-        .accessibilityIdentifier("add-computer")
+        Menu("Add a Computer", systemImage: "plus") { AddWays() }.accessibilityIdentifier("add-computer")
     }
 }
 

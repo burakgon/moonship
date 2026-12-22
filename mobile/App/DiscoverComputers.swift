@@ -1,373 +1,348 @@
 import MoonshipBridge
 import MoonshipLink
 import SwiftUI
+import UniformTypeIdentifiers
 
-struct DiscoverComputers: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(Fleet.self) private var fleet
-    @State private var nearby = Nearby()
-    @State private var tailscale = false
-    @State private var source: UUID?
-    @State private var loading = false
-    @State private var importing = false
-    @State private var failure: String?
-    @State private var list: [TailComputer]?
-    private struct Confirmation: Sendable {
+/// The computers of a Tailscale network, as one that is connected here lists
+/// them, or as a file says that was saved there.
+@MainActor @Observable
+final class Tailnet {
+    /// A saved computer answered by the key it is known by.
+    private struct Answer: Sendable {
         let peer: String
         let route: DirectDestination
-        let latency: Double
     }
-    @State private var checked = [UUID: Confirmation]()
-    @State private var query = ""
-    @State private var verifiedOnly = false
-    @State private var request: Task<Void, Never>?
-    @State private var origin: UUID?
-    let choose: (ComputerHint) -> Void
 
-    private var candidates: [Computer] {
+    /// Nil until one was read.
+    private(set) var list: [TailComputer]?
+    private(set) var loading = false
+    private(set) var failure: String?
+    /// The computer that the list is of; none where it is a file's.
+    private(set) var origin: UUID?
+    private var answers = [UUID: Answer]()
+    @ObservationIgnored private var request: Task<Void, Never>?
+
+    /// The computers that can be asked, those in reach first.
+    static func sources(in fleet: Fleet) -> [Computer] {
         let available = fleet.computers.filter(\.canInspectServices)
         return available.filter(\.canInteract) + available.filter { !$0.canInteract }
     }
-    private var provider: Computer? { candidates.first { $0.id == source } ?? candidates.first }
 
-    private var canFilter: Bool {
-        tailscale ? list?.isEmpty == false : nearby.busy && (!nearby.offers.isEmpty || !query.isEmpty)
+    /// What is being read is given up; what was read stays.
+    func stop() {
+        request?.cancel()
+        (request, loading) = (nil, false)
     }
+
+    /// Whether this one is known to answer for itself: by a session that is
+    /// signed in, or by a check with the key it was paired with.
+    func verified(_ item: TailComputer, in fleet: Fleet) -> Bool {
+        guard let origin else { return false }
+        return Self.sources(in: fleet).contains { host in
+            if Self.reached(item, by: host, origin: origin) { return true }
+            guard let answer = answers[host.id] else { return false }
+            return answer.peer == item.id && host.pairedDestinations.contains(answer.route)
+        }
+    }
+
+    /// It is connected here: its session is signed in.
+    private static func reached(_ item: TailComputer, by host: Computer, origin: UUID) -> Bool {
+        host.canInspectServices
+            && (item.source && origin == host.id || host.canInteract && item.matches(host.address))
+    }
+
+    func read(from source: Computer, in fleet: Fleet) {
+        begin(source.id) { [weak self, weak source, weak fleet] in
+            guard let self, let source, let fleet else { return }
+            let peers = try await ComputerDirectory.online(through: source)
+            try Task.checkCancellation()
+            (list, origin, loading) = (peers, source.id, false)
+            await check(peers, of: source, in: fleet)
+        }
+    }
+
+    func read(_ file: URL) {
+        begin(nil) { [weak self] in
+            let peers = try await ComputerDirectory.load(file)
+            try Task.checkCancellation()
+            // Never make network requests based on untrusted files.
+            guard let self else { return }
+            (list, origin, loading) = (peers, nil, false)
+        }
+    }
+
+    private func begin(_ next: UUID?, _ work: @escaping @MainActor () async throws -> Void) {
+        stop()
+        // The same one's list stays in sight until it is read again.
+        if next == nil || next != origin { (list, origin, answers) = (nil, nil, [:]) }
+        (loading, failure) = (true, nil)
+        request = Task { [weak self] in
+            do { try await work() } catch {
+                guard !Task.isCancelled, let self else { return }
+                loading = false
+                failure =
+                    next == nil
+                    ? String(localized: "This file is not Tailscale’s status. Save it again on the computer.")
+                    : String(localized: "Its list could not be read. Tailscale must be running on that computer.")
+            }
+        }
+    }
+
+    /// Only check saved addresses for which we already hold a pinned mutual
+    /// TLS pairing.
+    private func check(_ peers: [TailComputer], of source: Computer, in fleet: Fleet) async {
+        var targets = [(UUID, String, DirectDestination)]()
+        for host in Self.sources(in: fleet) where host.id != source.id {
+            for route in host.pairedDestinations {
+                guard let match = peers.first(where: { !$0.source && $0.matches(route.host) }) else { continue }
+                if !Self.reached(match, by: host, origin: source.id) { targets.append((host.id, match.id, route)) }
+                break
+            }
+        }
+        await withTaskGroup(of: (UUID, Answer?).self) { group in
+            var active = 0
+            for (id, peer, target) in targets {
+                if Task.isCancelled { break }
+                if active == 3, let (key, result) = await group.next() {
+                    guard !Task.isCancelled else { break }
+                    answers[key] = result
+                    active -= 1
+                }
+                group.addTask {
+                    guard !Task.isCancelled, (try? await target.ping()) != nil else { return (id, nil) }
+                    return (id, Answer(peer: peer, route: target))
+                }
+                active += 1
+            }
+            for await (key, result) in group where !Task.isCancelled { answers[key] = result }
+        }
+    }
+}
+
+/// The computers that can be found from here: those that announce themselves
+/// on this network, and those of a Tailscale network. It looks by itself while
+/// it is in front, which is one quiet row at the end; what is found comes in
+/// over that row, and nothing that is there moves.
+struct NearbyStep: View {
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var nearby = Nearby()
+    @State private var tailnet = Tailnet()
+    @State private var verifiedOnly = false
+    @State private var importing = false
+    @State private var query = ""
+
+    private var adding: Adding { fleet.adding }
+    /// This step is in front, and the app is.
+    private var front: Bool { phase == .active && !fleet.locked && adding.path.isEmpty }
+    /// More than a screen of them: only then they are worth a filter.
+    private var many: Bool { (adding.tailscale ? tailnet.list?.count ?? 0 : nearby.offers.count) > 8 }
 
     var body: some View {
+        @Bindable var adding = fleet.adding
         List {
-            Section {
-                Picker("Network", selection: $tailscale) {
-                    Text("Local network").tag(false)
-                    Text(verbatim: "Tailscale").tag(true)
-                }.pickerStyle(.segmented).accessibilityIdentifier("discovery-network")
-            }.listRowInsets(.init()).listRowBackground(Color.clear)
-            if tailscale { tailSection } else { lanSection }
-            Section {
-                Button("Enter an address", systemImage: "keyboard") { dismiss() }.labelStyle(FormActionLabel())
-            } footer: {
-                Text("Choosing a computer fills in its address. You’ll verify its identity before signing in.")
+            Picker("Network", selection: $adding.tailscale) {
+                Text("Local Network").tag(false)
+                Text(verbatim: "Tailscale").tag(true)
             }
+            .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("discovery-network")
+            .nearbyRow().listRowSeparator(.hidden)
+            if adding.tailscale { overTailscale } else { onNetwork }
         }
-        .listFilter("Filter computers", text: $query, id: "discovery", enabled: canFilter)
+        .listStyle(.plain).clearTop().scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        .listFilter("Filter computers", text: $query, id: "discovery", enabled: many)
         .scrollDismissesKeyboard(.immediately)
-        .navigationTitle("Find computers")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: tailscale) { reset() }
-        .onChange(of: phase) { if phase == .background { reset() } }
-        .onDisappear { reset() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { selection in
-            if case .success(let url) = selection { load(from: nil, url: url) }
+        .navigationTitle(AddWay.nearby.title).navigationBarTitleDisplayMode(.inline)
+        .onChange(of: front && !adding.tailscale, initial: true) { _, looks in
+            if looks { nearby.start() } else { nearby.stop() }
+        }
+        .onChange(of: front && adding.tailscale, initial: true) { _, looks in
+            if looks { readFirst() } else { tailnet.stop() }
+        }
+        .onChange(of: adding.tailscale) { query = "" }
+        .onDisappear {
+            nearby.stop()
+            tailnet.stop()
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) {
+            if case .success(let url) = $0 { tailnet.read(url) }
         }
     }
 
-    @ViewBuilder private var lanSection: some View {
-        Section {
-            if nearby.busy {
-                Button("Stop looking", systemImage: "stop.circle") { nearby.stop() }
-            } else {
-                Button {
-                    nearby.start()
-                } label: {
-                    Label("Search this network", systemImage: "dot.radiowaves.left.and.right").labelStyle(
-                        FormActionLabel())
-                }
-                .accessibilityIdentifier("lan-discover")
+    // MARK: On this network
+
+    @ViewBuilder private var onNetwork: some View {
+        let search = CommandSearch(query)
+        ForEach(nearby.offers.filter { search.score($0.name, service($0)) != nil }) { offer in
+            row(
+                offer.name, offer.gone ? Text("No longer on this network") : Text(verbatim: service(offer)),
+                symbol: offer.direct ? "bolt.horizontal.circle" : "terminal", busy: nearby.resolving == offer.id
+            ) {
+                nearby.resolve(offer) { adding.choose($0) }
             }
-            if let error = nearby.error {
-                Text(verbatim: error).font(.footnote).foregroundStyle(StatusInk.waiting.color)
-            }
-        } footer: {
-            Text("Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required.")
+            .disabled(offer.gone || nearby.resolving != nil).opacity(offer.gone ? 0.5 : 1)
+        }
+        if let error = nearby.error {
+            words(Text(verbatim: error), ink: Ink.waitingText).accessibilityIdentifier("lan-error")
         }
         if nearby.busy {
-            let search = CommandSearch(query)
-            let offers = nearby.offers.filter { search.score($0.name, service($0)) != nil }
-            Section {
-                if offers.isEmpty && !search.isEmpty {
-                    EmptySearch("No matching computers", text: $query, id: "discovery")
-                } else if nearby.offers.isEmpty {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text("Listening for computers…").foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(offers) { offer in
-                    Button {
-                        nearby.resolve(offer) { select($0) }
-                    } label: {
-                        HStack {
-                            if !type.isAccessibilitySize {
-                                Image(
-                                    systemName: offer.direct ? "bolt.horizontal.circle" : "terminal"
-                                )
-                                .font(.title2).foregroundStyle(StatusInk.working.color)
-                            }
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: offer.name).font(.headline)
-                                Text(verbatim: service(offer)).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if offer.id == nearby.resolving {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }.frame(minHeight: 48).contentShape(.rect)
-                    }.buttonStyle(.plain).disabled(nearby.resolving != nil)
-                }
-            } header: {
-                Text("Nearby")
+            quiet("Searching")
+        } else if nearby.error != nil {
+            again("Search Again", id: "lan-discover") { nearby.start() }
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
+            .buttonStyle(.plain).nearbyRow().listRowSeparator(.hidden)
+        }
+        if nearby.silent {
+            words(
+                Text(
+                    "A Mac shows up here while Moonship Direct runs on it, and any computer that announces SSH. Others are reached by their address."
+                ), ink: Ink.secondary)
+            again("Enter an Address", id: "discovery-address") { adding.path = [.address] }
         }
     }
 
-    private func service(_ offer: Nearby.Offer) -> String {
-        offer.direct ? "Moonship Direct" : "SSH"
+    private func service(_ offer: Nearby.Offer) -> String { offer.direct ? "Moonship Direct" : "SSH" }
+
+    // MARK: Over Tailscale
+
+    /// Reads the list of the first computer that can be asked, once.
+    private func readFirst() {
+        guard tailnet.list == nil, !tailnet.loading, tailnet.failure == nil,
+            let source = Tailnet.sources(in: fleet).first
+        else { return }
+        tailnet.read(from: source, in: fleet)
     }
 
-    @ViewBuilder private var tailSection: some View {
-        if list == nil { tailProvider }
-        if let list {
-            let search = CommandSearch(query)
-            let rows = list.filter { item in
-                search.matches(item) && (!verifiedOnly || verified(item) != nil)
-            }
-            Section {
-                HStack(spacing: 12) {
-                    let current = candidates.first { $0.id == origin }
-                    Button {
-                        reset()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: origin == nil ? "doc" : "desktopcomputer")
-                            if let current {
-                                Text(verbatim: current.profile.name).lineLimit(1)
-                            } else if origin == nil {
-                                Text("Imported status")
-                            } else {
-                                Text("Change source")
-                            }
-                            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-                        }
-                        .frame(minHeight: 44).contentShape(.rect)
-                    }.accessibilityHint("Change source").accessibilityIdentifier("tailnet-source")
-                    Spacer(minLength: 0)
-                    if let current {
-                        Button {
-                            load(from: current, url: nil)
-                        } label: {
-                            Label("Refresh", systemImage: "arrow.clockwise")
-                                .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                        }.accessibilityIdentifier("tailnet-refresh")
-                    }
-                }.buttonStyle(.borderless).listRowInsets(.init(top: 0, leading: 18, bottom: 0, trailing: 8))
-                if !list.isEmpty && origin != nil {
-                    Toggle("Verified servers only", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
-                        .accessibilityIdentifier("verified-servers")
-                }
-                if rows.isEmpty {
-                    if !search.isEmpty {
-                        EmptySearch("No matching computers", text: $query, id: "discovery")
-                    } else if verifiedOnly {
-                        Text("No verified servers").foregroundStyle(.secondary)
-                    } else {
-                        Text("No matching computers").foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(rows) { item in row(item) }
-            } header: {
-                if origin != nil { Text("Online computers") } else { Text("Online when exported") }
-            } footer: {
-                if origin == nil {
-                    Text("Imported results reflect the time of export. No services have been checked.")
-                } else {
-                    Text(
-                        "Online means connected to Tailscale. A verified server has an authenticated session or answered a signed-in Direct check. An SSH key alone doesn’t confirm availability."
-                    )
-                }
-            }.listSectionSpacing(12)
-        }
-    }
-
-    private var tailProvider: some View {
-        Section {
-            if let selected = provider {
-                if candidates.count > 1 {
-                    Picker(
-                        "Read from",
-                        selection: Binding(
-                            get: { source ?? selected.id },
-                            set: {
-                                source = $0
-                                reset()
-                            })
-                    ) {
-                        ForEach(candidates) { host in Text(verbatim: host.profile.name).tag(host.id) }
-                    }
-                } else {
-                    LabeledContent("Read from", value: selected.profile.name)
-                }
+    @ViewBuilder private var overTailscale: some View {
+        let sources = Tailnet.sources(in: fleet)
+        let origin = sources.first { $0.id == tailnet.origin }
+        Menu {
+            ForEach(sources) { host in
                 Button {
-                    load(from: selected, url: nil)
+                    tailnet.read(from: host, in: fleet)
                 } label: {
-                    Label("Find online computers", systemImage: "arrow.clockwise")
-                }.disabled(loading).accessibilityIdentifier("tailnet-refresh")
-            }
-            Button("Import status file", systemImage: "square.and.arrow.down") { importing = true }
-                .disabled(loading)
-            if loading {
-                HStack {
-                    ProgressView()
-                    Text("Checking paired servers…").font(.footnote)
+                    Text(verbatim: fleet.computerName(host))
                 }
             }
-            if let failure {
-                Text(verbatim: failure).font(.callout).foregroundStyle(StatusInk.waiting.color)
-            }
-        } footer: {
-            if provider == nil {
-                Text(
-                    "Connect to a computer running Tailscale, or import a JSON file from tailscale status --json. You don’t need an API key."
-                )
-            } else {
-                Text(
-                    "Read the selected computer’s Tailscale list or import a status file. Imported results reflect the time of export."
-                )
-            }
-        }
-    }
-
-    private func confirmation(_ item: TailComputer, on host: Computer) -> String? {
-        guard let origin, host.canInspectServices else { return nil }
-        if item.source && origin == host.id { return host.serviceName }
-        if host.canInteract && item.matches(host.address) { return host.transportName }
-        if let response = checked[host.id], response.peer == item.id,
-            host.pairedDestinations.contains(response.route)
-        {
-            return "Direct · " + TimingSamples.time(response.latency)
-        }
-        return nil
-    }
-
-    private func verified(_ item: TailComputer) -> String? {
-        guard origin != nil else { return nil }
-        for host in candidates {
-            if let value = confirmation(item, on: host) { return value }
-        }
-        return nil
-    }
-
-    private func row(_ item: TailComputer) -> some View {
-        let confirmed = verified(item)
-        return Button {
-            select(
-                .init(
-                    name: item.name, address: item.address, shell: confirmed == nil && item.publishedSSH,
-                    system: item.system))
+            Button("Status File…", systemImage: "doc") { importing = true }
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                if !type.isAccessibilitySize {
-                    Image(systemName: confirmed == nil ? "desktopcomputer" : "checkmark.shield.fill")
-                        .font(.title3).frame(width: 32, height: 32)
-                        .foregroundStyle(confirmed == nil ? StatusInk.working.color : StatusInk.finished.color)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: item.name).font(.headline).lineLimit(3)
-                    Text(verbatim: [item.address, item.system].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
-                    if let confirmed {
-                        Text("Verified · \(confirmed)").font(.caption.weight(.semibold))
-                            .foregroundStyle(StatusInk.finished.color)
-                    } else if item.publishedSSH {
-                        Text("SSH key advertised").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text("Online · service unverified").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary).padding(.top, 6)
-            }.padding(.vertical, 3).contentShape(.rect)
-        }.buttonStyle(.plain)
-    }
-
-    private func select(_ hint: ComputerHint) {
-        choose(hint)
-        dismiss()
-    }
-
-    private func reset() {
-        nearby.stop()
-        request?.cancel()
-        request = nil
-        loading = false
-        checked = [:]
-        list = nil
-        failure = nil
-        origin = nil
-        query = ""
-        verifiedOnly = false
-    }
-
-    private func load(from source: Computer?, url: URL?) {
-        reset()
-        loading = true
-        request = Task {
-            defer { if !Task.isCancelled { loading = false } }
-            do {
-                let peers: [TailComputer]
-                if let source {
-                    peers = try await ComputerDirectory.online(through: source)
-                } else if let url {
-                    peers = try await ComputerDirectory.load(url)
+            WayRow(name: "Read From", sign: "chevron.up.chevron.down") {
+                if let origin {
+                    Text(verbatim: origin.profile.name)
+                } else if tailnet.list != nil, tailnet.origin == nil {
+                    Text("Status File")
+                } else if let first = sources.first {
+                    Text(verbatim: first.profile.name)
                 } else {
-                    return
+                    Text("Choose")
                 }
-                try Task.checkCancellation()
-                origin = source?.id
-                list = peers
-                // Never make network requests based on untrusted files.
-                // Only check saved addresses for which we already hold a
-                // pinned mutual TLS pairing.
-                guard let source else { return }
-                var targets = [(UUID, String, DirectDestination)]()
-                for host in candidates where host.id != source.id {
-                    for route in host.pairedDestinations {
-                        guard let match = peers.first(where: { !$0.source && $0.matches(route.host) }) else { continue }
-                        if confirmation(match, on: host) == nil {
-                            targets.append((host.id, match.id, route))
-                        }
-                        break
-                    }
-                }
-                await withTaskGroup(of: (UUID, Confirmation?).self) { group in
-                    var active = 0
-                    for (id, peer, target) in targets {
-                        if Task.isCancelled { break }
-                        if active == 3, let (key, result) = await group.next() {
-                            guard !Task.isCancelled else { break }
-                            checked[key] = result
-                            active -= 1
-                        }
-                        group.addTask {
-                            guard !Task.isCancelled, let latency = try? await target.ping() else { return (id, nil) }
-                            return (id, Confirmation(peer: peer, route: target, latency: latency))
-                        }
-                        active += 1
-                    }
-                    for await (key, result) in group where !Task.isCancelled { checked[key] = result }
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                failure = String(
-                    localized:
-                        "Couldn’t read Tailscale status. Check that Tailscale is running on the selected computer or choose a current JSON export."
-                )
+            }
+            .frame(minHeight: Measure.target)
+        }
+        .buttonStyle(.plain).nearbyRow().accessibilityIdentifier("tailnet-source")
+        if let list = tailnet.list {
+            if tailnet.origin != nil {
+                Toggle("Verified Only", isOn: $verifiedOnly).toggleStyle(GreenSwitch()).nearbyRow()
+                    .accessibilityIdentifier("verified-servers")
+            }
+            found(list)
+        }
+        if let failure = tailnet.failure {
+            words(Text(verbatim: failure), ink: Ink.waitingText).accessibilityIdentifier("tailnet-error")
+        }
+        if tailnet.loading {
+            quiet("Reading")
+        } else if let source = origin ?? sources.first, tailnet.origin != nil || tailnet.failure != nil {
+            again("Read Again", id: "tailnet-refresh") { tailnet.read(from: source, in: fleet) }
+        } else if tailnet.list == nil {
+            words(
+                Text(
+                    "A computer that is connected here and runs Tailscale can list the others. Or save what “tailscale status --json” says there as a file, and choose that."
+                ), ink: Ink.secondary)
+        } else {
+            words(Text("These were online as the file was saved."), ink: Ink.secondary)
+        }
+    }
+
+    @ViewBuilder private func found(_ list: [TailComputer]) -> some View {
+        let search = CommandSearch(query)
+        let rows = list.filter { search.matches($0) && (!verifiedOnly || tailnet.verified($0, in: fleet)) }
+        ForEach(rows) { item in
+            let verified = tailnet.verified(item, in: fleet)
+            let under = [item.address, said(item, verified: verified)].filter { !$0.isEmpty }
+            row(
+                item.name, Text(verbatim: under.joined(separator: " · ")),
+                symbol: verified ? "checkmark.shield" : item.publishedSSH ? "key" : "circle"
+            ) {
+                adding.choose(
+                    .init(
+                        name: item.name, address: item.address, shell: !verified && item.publishedSSH,
+                        system: item.system))
             }
         }
+        if rows.isEmpty { words(Text("No matching computers"), ink: Ink.secondary) }
+    }
+
+    /// What is known of one: that it answers for itself, that it announces an
+    /// SSH key, or only that it is there.
+    private func said(_ item: TailComputer, verified: Bool) -> String {
+        if verified { return String(localized: "Verified") }
+        if item.publishedSSH { return String(localized: "SSH key announced") }
+        return tailnet.origin == nil ? item.system : String(localized: "Online")
+    }
+
+    // MARK: Rows
+
+    private func row(
+        _ name: String, _ under: Text, symbol: String, busy: Bool = false, act: @escaping () -> Void
+    ) -> some View {
+        Button(action: act) {
+            HStack(spacing: 14) {
+                if !type.isAccessibilitySize {
+                    Image(systemName: symbol).foregroundStyle(Ink.secondary).frame(width: 26).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: name).lineLimit(2)
+                    under.font(.subheadline).foregroundStyle(Ink.secondary)
+                }
+                Spacer(minLength: 4)
+                if busy { ProgressView().controlSize(.small) } else { WaySign() }
+            }
+            .frame(minHeight: Measure.target).contentShape(.rect)
+        }
+        .buttonStyle(.plain).nearbyRow().accessibilityIdentifier("nearby-" + name)
+    }
+
+    /// Something is going on: the last row, and never more than one.
+    private func quiet(_ words: LocalizedStringKey) -> some View {
+        HStack(spacing: 14) {
+            ProgressView().controlSize(.small).frame(width: 26)
+            Text(words).foregroundStyle(Ink.secondary)
+        }
+        .frame(minHeight: Measure.target).accessibilityElement(children: .combine)
+        .nearbyRow().listRowSeparator(.hidden).accessibilityIdentifier("nearby-busy")
+    }
+
+    private func again(_ title: LocalizedStringKey, id: String, act: @escaping () -> Void) -> some View {
+        Button(title, action: act).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            .nearbyRow().listRowSeparator(.hidden).accessibilityIdentifier(id)
+    }
+
+    private func words(_ words: Text, ink: Color) -> some View {
+        words.font(.subheadline).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+            .nearbyRow().listRowSeparator(.hidden)
+    }
+}
+
+extension View {
+    /// A row of this list, which stands on the sheet's own ground.
+    fileprivate func nearbyRow() -> some View {
+        listRowInsets(.init(top: 6, leading: Measure.margin, bottom: 6, trailing: Measure.margin))
+            .listRowBackground(Color.clear)
     }
 }

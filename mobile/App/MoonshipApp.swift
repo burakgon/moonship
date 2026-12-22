@@ -433,11 +433,11 @@ struct PanelContent: View {
     private func host(_ id: UUID) -> Computer? { fleet.computers.first { $0.id == id } }
     var body: some View {
         switch panel {
-        case .discover: ComputerEditor(nil, find: true, draft: fleet.forms.computer)
-        case .pairing: PairingFlow()
-        case .pairingCode: PairingFlow(typed: true)
-        case .computer(let id): ComputerEditor(id.flatMap(host), draft: fleet.forms.computer)
-        case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
+        case .add: AddSheet()
+        case .computer(let id):
+            if let host = host(id) { ComputerEditor(host, draft: fleet.forms.computer) } else { removed }
+        case .login(let id):
+            if let host = host(id) { SignIn(computer: host) { fleet.close(panel) } } else { removed }
         case .connections: MoreSheet(first: .row(.computers))
         case .connection(let id): MoreSheet(first: .computer(id))
         case .sessions(let h):
@@ -465,6 +465,12 @@ struct PanelContent: View {
 
     private var unavailable: some View {
         ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")
+            .sheetTitle("Moonship")
+    }
+
+    /// In a sheet about the computer itself.
+    private var removed: some View {
+        ContentUnavailableView("This computer was removed", systemImage: MoreRow.computers.symbol)
             .sheetTitle("Moonship")
     }
 }

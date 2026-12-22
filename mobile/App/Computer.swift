@@ -210,6 +210,8 @@ final class Computer: Identifiable {
     @ObservationIgnored let heldAlerts = HeldAlerts()
     #if DEBUG && targetEnvironment(simulator)
         @ObservationIgnored var testFrame: ((Terminal) -> Void)?
+        /// The lab's computer takes keys alone: the words that stand for one.
+        static var testPassword: (words: String, key: Credential)?
     #endif
     @ObservationIgnored private var link: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
@@ -299,6 +301,11 @@ final class Computer: Identifiable {
         if let credential {
             closeForwards()
             temporaryCredential = credential
+            #if DEBUG && targetEnvironment(simulator)
+                if case .password(let words) = credential, let known = Self.testPassword, known.words == words {
+                    temporaryCredential = known.key
+                }
+            #endif
             pendingStorage = remember
         }
         do {

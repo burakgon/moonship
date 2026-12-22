@@ -1,0 +1,144 @@
+#if DEBUG && targetEnvironment(simulator)
+    import Foundation
+    import MoonshipBridge
+    import MoonshipLink
+
+    /// Adding a computer, for pictures and tests: a step of it as it stands at
+    /// one moment. Apart from `lab`, none of them reaches anything.
+    extension Fleet {
+        /// The computer of the lab, as its file has it.
+        private struct Lab: Decodable {
+            let port: Int
+            let user, key: String
+
+            static var here: Lab? {
+                let file = URL.temporaryDirectory.appending(path: "TestHost.json")
+                return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Lab.self, from: $0) }
+            }
+        }
+
+        /// `-MoonshipTestPairing STAND`: how a pairing goes once Connect is
+        /// pressed (see ``Adding/standIn(_:)``); none: as in the app.
+        /// `-MoonshipTestPassword WORDS`: a password the lab's computer takes.
+        /// It takes keys alone, so these words stand for its key; any others
+        /// it is asked with, and refuses.
+        func prepareAdding() {
+            let arguments = ProcessInfo.processInfo.arguments
+            func value(_ name: String) -> String? {
+                arguments.firstIndex(of: name).flatMap { arguments.dropFirst($0 + 1).first }
+            }
+            if let stand = value("-MoonshipTestPairing") { adding.pair = Adding.standIn(stand) }
+            if let words = value("-MoonshipTestPassword"), let lab = Lab.here,
+                let key = try? Credential.importing(lab.key)
+            {
+                Computer.testPassword = (words, key)
+            }
+        }
+
+        /// `sheet:STEP` of a route, also with `-MoonshipBlank`:
+        /// - `pairing`, `code`, `discover`, `tailscale`, `address`: the first
+        ///   step of a way. `-MoonshipTestCamera` and `-MoonshipTestNearby` say
+        ///   what its camera and its network have;
+        /// - `review`, `review-ssh`: what a code says;
+        /// - `connecting`, `digits`, `unanswered`, `refused`: its pairing;
+        /// - `advanced`: how a new one is reached; `lab`: the lab's own, its
+        ///   address written and nothing else done;
+        /// - `signin`, `signin-refused`, `signin-silent`, `signin-stopped`,
+        ///   `trust`: one that was added by its address.
+        ///
+        /// Nil once it is taken, else why not.
+        func openAdding(_ step: String) -> String? {
+            let name = String(step.prefix { $0 != "-" })
+            switch step {
+            case "pairing": addComputer(by: .scan)
+            case "code": addComputer(by: .code)
+            case "discover", "tailscale":
+                addComputer(by: .nearby)
+                adding.tailscale = step == "tailscale"
+            case "address": addComputer(by: .address)
+            case "advanced":
+                addComputer(by: .address)
+                adding.path = [.advanced]
+            case "lab":
+                guard let lab = Lab.here else { return "the lab is not up" }
+                addComputer(by: .address)
+                adding.profile.endpoint = Endpoint(host: "127.0.0.1", user: lab.user)
+                adding.port = String(lab.port)
+            case "review", "review-ssh", "connecting", "digits", "unanswered", "refused":
+                addComputer(by: .code)
+                adding.pair = Adding.standIn(step)
+                guard let code = try? Adding.sample(ssh: step == "review-ssh") else { return "no code" }
+                adding.read(code, from: .text)
+                if name != "review" { adding.agree(in: self) }
+            case "signin", "signin-refused", "signin-silent", "signin-stopped", "trust":
+                addComputer(by: .address)
+                adding.profile = Profile(name: "Studio", endpoint: Endpoint(host: "studio.local", user: "sam"))
+                adding.add(in: self)
+                guard let host = computers.first(where: { $0.id == adding.added }) else { return "it was not added" }
+                switch step {
+                case "signin-refused": host.detail = BridgeFailure.authentication.localizedDescription
+                case "signin-silent":
+                    host.detail = BridgeFailure.timeout.localizedDescription
+                    host.state = .suspended
+                case "signin-stopped": host.state = .stopped(BridgeFailure.incompatible.localizedDescription)
+                case "trust":
+                    host.offeredKind = "ssh-ed25519"
+                    host.state = .verify("SHA256:Q7b2mVn0c1kX9uY4s8RtL3pA6dE5fGhJ2wZxCvBnM0")
+                default: break
+                }
+            default: return "no sheet \(step)"
+            }
+            return nil
+        }
+
+        /// The steps of a route on a phone that has no computer yet.
+        func openAdding(_ steps: [String]) async {
+            try? await Task.sleep(for: .milliseconds(600))
+            for step in steps {
+                let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+                if parts.first == "wait" {
+                    try? await Task.sleep(for: .milliseconds(parts.last.flatMap(Int.init) ?? 0))
+                } else if parts.first == "sheet", let name = parts.last {
+                    if let why = openAdding(name) { notice = why }
+                }
+            }
+        }
+    }
+
+    extension Adding {
+        /// A computer that answers as a picture or a test needs it: `digits`
+        /// shows them and waits, `refused` lets go of them, `unanswered` says
+        /// nothing at all, and any other is still being reached.
+        static func standIn(_ stand: String) -> Pair {
+            { _, show in
+                switch stand {
+                case "digits": await show("482913")
+                case "refused":
+                    await show("482913")
+                    try await Task.sleep(for: .milliseconds(1500))
+                    throw LinkFailure.disconnected
+                case "unanswered": throw LinkFailure.timeout
+                default: break
+                }
+                try await Task.sleep(for: .seconds(600))
+                throw LinkFailure.timeout
+            }
+        }
+
+        /// A code as a computer shows it: of an address that no network has.
+        static func sample(ssh: Bool) throws -> Data {
+            guard ssh else {
+                return try LinkInvitation(
+                    name: "Studio", user: "sam", host: "192.0.2.15", port: 7447,
+                    server: Data(repeating: 9, count: 32), alternate: "100.64.0.12"
+                ).encoded
+            }
+            let key = "SHA256:" + String(repeating: "A", count: 43)
+            return try JSONEncoder().encode(
+                Pairing(
+                    name: "Studio",
+                    endpoint: Endpoint(host: "studio.local", port: 2222, user: "sam", fingerprints: [key]),
+                    alternate: "100.64.0.12"))
+        }
+    }
+#endif

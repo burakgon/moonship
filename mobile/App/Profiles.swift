@@ -111,6 +111,10 @@ struct Profile: Identifiable, Equatable, Codable {
         return other.valid && alternate != endpoint.host ? [endpoint, other] : [endpoint]
     }
 
+    /// It was written down and never reached: no identity is known of it yet,
+    /// so none can differ from it.
+    var unmet: Bool { installation == nil && direct == nil && endpoint.fingerprints.isEmpty }
+
     mutating func forgetSession() {
         keeper = nil
         selected = nil

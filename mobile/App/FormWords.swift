@@ -22,8 +22,7 @@ final class FormWords {
     }
 
     private var fields = [Field: String]()
-    /// The name and address of a computer, as a sheet has them: of a new one
-    /// where it names none.
+    /// The name and address of a computer that is there, as a sheet has them.
     @ObservationIgnored var computer: MorePages.Draft?
     /// The pages that one of More's opens over itself in a sheet.
     let pages = MorePages()

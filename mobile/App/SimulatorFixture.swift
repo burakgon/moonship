@@ -19,8 +19,17 @@
             if let at = arguments.firstIndex(of: "-MoonshipTestPlace"), at + 1 < arguments.count {
                 startDraft.place = .from(arguments[at + 1])
             }
-            if ProcessInfo.processInfo.arguments.contains("-MoonshipBlank") {
+            prepareAdding()
+            let route = arguments.firstIndex(of: "-MoonshipTestOpen").flatMap {
+                $0 + 1 < arguments.count ? arguments[$0 + 1] : nil
+            }
+            if arguments.contains("-MoonshipBlank") {
                 started = true
+                if let route {
+                    Task { @MainActor [weak self] in
+                        await self?.openAdding(route.split(separator: ",").map { String($0) })
+                    }
+                }
                 return true
             }
             struct Fixture: Decodable {
@@ -142,9 +151,6 @@
                 }
             }
             let direct = ProcessInfo.processInfo.arguments.contains("-MoonshipTestDirect")
-            let route = arguments.firstIndex(of: "-MoonshipTestOpen").flatMap {
-                $0 + 1 < arguments.count ? arguments[$0 + 1] : nil
-            }
             if direct || route != nil {
                 Task { @MainActor [weak self, weak host] in
                     if direct, let host { await self?.pairDirect(host, as: f.user, on: f.fingerprint) }
@@ -217,9 +223,9 @@
         ///   `acknowledgements`, or the name of a kind of key.
         /// - `direct:paired|ssh|expired|none`: how the computer in front stands
         ///   with Moonship Direct, for a picture: nothing is asked of it.
-        /// - `sheet:settings|computers|address|computer|pairing|code|discover|
-        ///   resume|options|new-workspace|add-project|browser|screens`.
-        ///   `discover` browses the network around (Bonjour): not for the lab.
+        /// - `sheet:settings|computers|computer|resume|options|new-workspace|
+        ///   add-project|browser|screens`, and the steps of adding a computer
+        ///   (`openAdding`).
         /// - `net:connecting|offline|sign-in|verify|replaced`: what the computer
         ///   in front says of its connection, for a picture: the connection
         ///   itself stands. `net:stopped`: with words of why; `net:gone`: none
@@ -384,11 +390,7 @@
                 switch value {
                 case "settings": panel = .settings
                 case "computers": panel = .connections
-                case "address": panel = .computer(nil)
                 case "computer": panel = .computer(host.id)
-                case "pairing": panel = .pairing
-                case "code": panel = .pairingCode
-                case "discover": panel = .discover
                 case "resume": panel = .resume(host.id)
                 case "options": panel = .options(host.id)
                 case "new-workspace": startWorkspace()
@@ -409,7 +411,7 @@
                 case "comment":
                     guard let issue = issuesPlace.chosen else { return "no issue is open" }
                     issuesPlace.writing.openComment(on: issue)
-                default: return "no sheet \(value)"
+                default: return openAdding(value)
                 }
             case "task":
                 let tasks = taskBook(host).tasks
@@ -436,7 +438,9 @@
                 case "connecting": host.state = .dialing
                 case "offline": host.state = .stopped("")
                 case "sign-in": host.state = .login
-                case "verify": host.state = .verify(host.profile.endpoint.fingerprints.first ?? "")
+                case "verify":
+                    host.offeredKind = "ssh-ed25519"
+                    host.state = .verify(host.profile.endpoint.fingerprints.first ?? "")
                 case "replaced": host.state = .replaced
                 case "stopped": host.state = .stopped(BridgeFailure.incompatible.localizedDescription)
                 case "gone": for each in computers { each.state = .stopped("") }

@@ -212,7 +212,7 @@ struct DirectSettings: View {
     // MARK: The pairing
 
     @ViewBuilder private var pairing: some View {
-        Button("Scan Pairing Code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+        Button("Scan a Code", systemImage: AddWay.scan.symbol) { fleet.addComputer(by: .scan) }
             .labelStyle(FormActionLabel()).accessibilityIdentifier("direct-scan")
         if reached {
             step("Pair This iPhone or iPad", .pair) { asked = .pair }

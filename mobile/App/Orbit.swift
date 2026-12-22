@@ -30,215 +30,159 @@ struct Horizon: View {
     }
 }
 
+/// The page of a window that has nothing to show yet. On a new phone: what
+/// this is, and the four ways to add a computer. With one computer that needs
+/// its person before its work can be shown: that computer, and what it needs.
 struct Welcome: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
-    @Environment(\.dynamicTypeSize) private var type
     var computer: Computer?
+    @Environment(Fleet.self) private var fleet
+    /// Where the page lies across the fold of a half opened screen.
+    @State private var division: DisplayDivision?
 
-    private var settings: some View {
-        Button {
-            fleet.panel = .settings
-        } label: {
-            Image(systemName: "gearshape").font(.title3).frame(width: 44, height: 44)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain).glassEffect()
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel("Settings")
-        .accessibilityIdentifier("welcome-settings")
-        .accessibilityShowsLargeContentViewer { Label("Settings", systemImage: "gearshape") }
-    }
-
-    private func identity(short: Bool, compact: Bool = false) -> some View {
-        VStack(spacing: short ? 5 : 10) {
-            MoonMark().frame(width: short ? 76 : type.isAccessibilitySize ? 92 : 160)
-                .accessibilityHidden(true)
-            Text("Moonship")
-                .font(.system(.largeTitle, design: .rounded, weight: .bold)).tracking(-0.9)
-                .lineLimit(1).minimumScaleFactor(0.67).accessibilityAddTraits(.isHeader)
-            let subtitle: LocalizedStringKey =
-                computer == nil ? "Add the computer your agents run on." : "Connect to your computer"
-            if !compact || type < .accessibility3 {
-                Text(subtitle)
-                    .font(.body).foregroundStyle(theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 294)
-            }
-        }
-        .padding(.horizontal, type.isAccessibilitySize ? 12 : 24)
-    }
-
-    private func option(
-        _ title: LocalizedStringKey, _ icon: String, _ hint: LocalizedStringKey, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) { optionLabel(title, icon, hint) }
-            .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityHint(Text(hint))
-    }
-
-    private func optionLabel(_ title: LocalizedStringKey, _ icon: String, _ hint: LocalizedStringKey) -> some View {
-            HStack(spacing: 14) {
-                if !type.isAccessibilitySize {
-                    Image(systemName: icon).font(.title3).foregroundStyle(.primary)
-                        .frame(width: 26).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.body.weight(.medium))
-                    if type < .accessibility3 {
-                        Text(hint).font(.subheadline).foregroundStyle(theme.muted)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                if !type.isAccessibilitySize {
-                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary).accessibilityHidden(true)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .padding(.horizontal, 16).padding(.vertical, 10).contentShape(.rect)
-    }
-
-    private func credentials(_ computer: Computer) -> some View {
-        HStack(spacing: 12) {
-            if !type.isAccessibilitySize {
-                Image(systemName: "laptopcomputer").font(.title2).foregroundStyle(theme.tint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: computer.profile.name).font(.headline).lineLimit(2)
-                Text(verbatim: computer.profile.accountLabel)
-                    .font(.system(.footnote, design: .monospaced)).foregroundStyle(theme.muted)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            if computer.profile.directAccess != nil {
-                Image(systemName: "lock.shield").foregroundStyle(theme.tint).accessibilityLabel("Moonship Direct")
-            } else if !computer.profile.endpoint.fingerprints.isEmpty {
-                Image(systemName: "lock.shield").foregroundStyle(theme.tint).accessibilityLabel("Pinned host key")
-            }
-        }
-        .padding(16).background(.ultraThinMaterial, in: .rect(cornerRadius: 20))
-    }
-
-    private var actions: some View {
-        VStack(spacing: 14) {
-            if let computer { credentials(computer) }
-            if computer != nil {
-                Button {
-                    if let computer {
-                        fleet.panel = .login(computer.id)
-                    } else {
-                        fleet.panel = .computer(nil)
-                    }
-                } label: {
-                    let title: LocalizedStringKey = computer == nil ? "Add a computer" : "Sign in with SSH"
-                    Group {
-                        if type.isAccessibilitySize {
-                            Text(title)
-                        } else {
-                            Label(title, systemImage: computer == nil ? "plus" : "key.fill")
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                }
-                .prominentAction().controlSize(.large)
-                .accessibilityIdentifier(computer == nil ? "add-first-computer" : "sign-in-ssh")
-            }
-            VStack(spacing: 0) {
-                if computer != nil {
-                    option("Manage computers", "laptopcomputer", "Connections and sign-in") {
-                        fleet.panel = .connections
-                    }
-                } else {
-                    // Two ways first (0.31); SSH, keys and fingerprints behind the third.
-                    option(
-                        "Scan the Code on Your Computer", "qrcode.viewfinder",
-                        "In Moonship there: Settings › Computers and Phones › Connect a Phone…"
-                    ) {
-                        fleet.panel = .pairing
-                    }
-                    .accessibilityIdentifier("welcome-pair")
-                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    option("Type the Code", "keyboard", "Copy Code there, then paste it here") {
-                        fleet.panel = .pairingCode
-                    }
-                    Divider().padding(.leading, type.isAccessibilitySize ? 16 : 56)
-                    Menu {
-                        Button("Find One Nearby", systemImage: "dot.radiowaves.left.and.right") { fleet.panel = .discover }
-                            .accessibilityIdentifier("discover-computers")
-                        Button("Enter an Address (SSH)", systemImage: "network") { fleet.panel = .computer(nil) }
-                    } label: {
-                        optionLabel("Connect Another Way (SSH)…", "network", "Nearby, or an address, an account and a key")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("add-first-computer")
-                }
-            }
-            .background(.ultraThinMaterial, in: .rect(cornerRadius: 23))
-            .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(.primary.opacity(0.075)) }
-        }
-        .frame(maxWidth: 370)
-        .padding(.horizontal, type.isAccessibilitySize ? 14 : 22)
-    }
-
-    private func column<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ScrollView {
-            content().padding(.vertical, 14).frame(maxWidth: .infinity)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .defaultScrollAnchor(.top, for: .sizeChanges)
-        .defaultScrollAnchor(.center, for: .alignment)
-    }
+    /// Its pairing has run out: a new code is the short way back.
+    private var expired: Bool { computer.map { DirectStand($0.profile) == .expired } ?? false }
 
     var body: some View {
-        ZStack {
-            Horizon()
-            VStack(alignment: .trailing, spacing: 0) {
-                settings.padding(.horizontal, 16).padding(.vertical, 10)
-                GeometryReader { space in
-                    let size = space.size
-                    let division = DisplayDivision.active(in: space, minimum: CGSize(width: 224, height: 138))
-                    let short = size.height < (computer == nil && size.width < 580 ? 630 : 520)
-                    let separate =
-                        (size.width >= 740 && size.width >= size.height * 0.90) || (short && size.width >= 580)
-                    if let division {
-                        let layout =
-                            division.horizontal
-                            ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-                        layout {
-                            column { identity(short: short || !division.horizontal) }
-                                .frame(
-                                    width: division.horizontal ? division.firstEnd : nil,
-                                    height: division.horizontal ? nil : division.firstEnd)
-                            Color.clear.frame(
-                                width: division.horizontal ? division.secondStart - division.firstEnd : nil,
-                                height: division.horizontal ? nil : division.secondStart - division.firstEnd
-                            )
-                            .allowsHitTesting(false)
-                            column { actions }
-                        }
-                    } else if separate {
-                        HStack(spacing: 0) {
-                            column { identity(short: short) }
-                            column { actions }
-                        }.frame(maxWidth: 900).frame(maxWidth: .infinity)
-                    } else {
-                        column {
-                            VStack(spacing: short ? 16 : 30) {
-                                identity(short: short, compact: true)
-                                actions
-                            }
-                            .padding(.bottom, short || type.isAccessibilitySize ? 0 : 44)
-                        }
-                    }
+        NavigationStack {
+            ZStack {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                if let division { parted(division) } else { list(under: true).frame(maxWidth: 600) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: DisplayDivision?.self) {
+                DisplayDivision.active(in: $0, minimum: CGSize(width: 224, height: 138))
+            } action: {
+                division = $0
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { fleet.panel = .settings }
+                        .accessibilityIdentifier("welcome-settings")
                 }
-                .clipped()
             }
         }
+    }
+
+    /// The name on one side of the fold, what can be done on the other.
+    private func parted(_ division: DisplayDivision) -> some View {
+        let beside = division.horizontal
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let fold = division.secondStart - division.firstEnd
+        return layout {
+            ScrollView {
+                heading.padding(.horizontal, 2 * Measure.margin).padding(.vertical, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(beside ? .top : .bottom, for: .alignment)
+            .frame(width: beside ? division.firstEnd : nil, height: beside ? nil : division.firstEnd)
+            Color.clear.frame(width: beside ? fold : nil, height: beside ? nil : fold).allowsHitTesting(false)
+            list(under: false)
+        }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "Moonship").font(.largeTitle.bold()).foregroundStyle(Color.primary)
+                .lineLimit(1).minimumScaleFactor(0.6).accessibilityAddTraits(.isHeader)
+            Text(line).font(.body).foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .textCase(nil)
+    }
+
+    private var line: LocalizedStringKey {
+        if computer == nil { return "Add the computer your agents run on." }
+        return expired
+            ? "This phone’s access to your computer has run out. Scan a new code there."
+            : "Sign in to your computer to see its work."
+    }
+
+    private func list(under name: Bool) -> some View {
+        List {
+            Section {
+                if let computer { row(of: computer) } else { ForEach(AddWay.allCases) { row($0) } }
+            } header: {
+                if name { heading.padding(.top, 28).padding(.bottom, 14) }
+            }
+            if let computer {
+                Section {
+                    if expired { signIn(computer) } else { row(.scan) }
+                    row("Computers", "Add another, or change this one", symbol: MoreRow.computers.symbol) {
+                        fleet.panel = .connections
+                    }
+                    .accessibilityIdentifier("welcome-computers")
+                }
+            }
+        }
+        .listStyle(.insetGrouped).scrollBounceBehavior(.basedOnSize)
+        .pageFoot(cards: true) {
+            if let computer {
+                if expired {
+                    MainAction(AddWay.scan.title) { fleet.addComputer(by: .scan) }
+                        .accessibilityIdentifier(AddWay.scan.row)
+                } else {
+                    MainAction("Sign In") { fleet.panel = .login(computer.id) }.accessibilityIdentifier("sign-in-ssh")
+                }
+            }
+        }
+    }
+
+    private func row(_ way: AddWay) -> some View {
+        row(way.title, way.takes, symbol: way.symbol) { fleet.addComputer(by: way) }.accessibilityIdentifier(way.row)
+    }
+
+    private func signIn(_ computer: Computer) -> some View {
+        row("Sign In", "Over SSH, with its password or a key", symbol: "key") { fleet.panel = .login(computer.id) }
+            .accessibilityIdentifier("sign-in-ssh")
+    }
+
+    private func row(
+        _ title: LocalizedStringKey, _ under: LocalizedStringKey, symbol: String, act: @escaping () -> Void
+    ) -> some View {
+        Button(action: act) {
+            WelcomeRow(title: Text(title), under: Text(under).foregroundStyle(Ink.secondary), symbol: symbol)
+        }
+        .accessibilityLabel(Text(title)).accessibilityHint(Text(under))
+    }
+
+    /// The computer itself: its page says how it stands, and changes it.
+    private func row(of computer: Computer) -> some View {
+        Button {
+            fleet.panel = .connection(computer.id)
+        } label: {
+            WelcomeRow(
+                title: Text(verbatim: computer.profile.name),
+                under: Text(verbatim: computer.profile.accountLabel).font(.subheadline.monospaced())
+                    .foregroundStyle(Ink.secondary),
+                symbol: ComputerStand.symbol(computer.profile.name))
+        }
+        .accessibilityIdentifier("welcome-computer")
+    }
+}
+
+/// A row of this page: what it is, what it takes, and that it leads on. At
+/// the largest sizes the words have all of it.
+private struct WelcomeRow: View {
+    let title, under: Text
+    let symbol: String
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if !type.isAccessibilitySize {
+                Image(systemName: symbol).font(.title3).foregroundStyle(Ink.secondary).frame(width: 30)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                title.font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                under.font(.subheadline)
+            }
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !type.isAccessibilitySize { WaySign() }
+        }
+        .padding(.vertical, 4).contentShape(.rect)
     }
 }
 

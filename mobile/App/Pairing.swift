@@ -2,225 +2,370 @@ import MoonshipBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// How a sign-in goes, as its page says it.
+enum SignInStand: Equatable {
+    case quiet
+    /// It is on its way for the first time.
+    case reaching
+    /// The computer was reached, and took neither the password nor the key.
+    case refused
+    /// It has not answered yet, and is tried again by itself.
+    case silent
+    /// It is not tried again: why.
+    case stopped(String)
+
+    /// `tried`: this is the sign-in it is on its way with.
+    init(_ state: ConnectionState, detail: String?, tried: Bool) {
+        switch state {
+        case .dialing where tried: self = detail == nil ? .reaching : .silent
+        case .suspended where tried: self = .silent
+        case .login where tried && detail != nil: self = .refused
+        case .stopped(let why): self = .stopped(why)
+        default: self = .quiet
+        }
+    }
+
+    var busy: Bool { self == .reaching || self == .silent }
+}
+
+/// Signing in to a computer over SSH, with its password or a key. The page
+/// stays until it is reached and says how that goes; what was written is still
+/// there after a try that was refused.
 struct SignIn: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.dismiss) private var dismiss
     let computer: Computer
-    @Environment(\.theme) private var theme
-    @State private var method = 0
+    /// It was added a moment ago: this is what comes next for it, also where
+    /// the app was locked meanwhile.
+    var added = false
+    /// It is signed in.
+    let finished: () -> Void
+
+    private enum Method { case password, key }
+
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var method = Method.password
     @State private var password = ""
     @State private var remember = true
-    @State private var requestDirect = true
+    @State private var direct = true
+    @State private var key: Credential?
+    @State private var importing = false
+    /// Why a key could not be made, or taken from a file.
+    @State private var problem: String?
+    @State private var copied = false
+    /// Connect was pressed here, and whether something was changed since.
+    @State private var tried = false
+    @State private var edited = false
+    /// The key that the computer shows is asked about, on a page over this one.
+    @State private var verifying = false
+    @FocusState private var typing: Bool
 
+    private var stand: SignInStand {
+        SignInStand(computer.state, detail: computer.detail, tried: tried || added)
+    }
+    /// What was tried is what stands here: the words about it are of that.
+    private var refused: Bool { stand == .refused && !edited }
+    private var ready: Bool { method == .password ? !password.isEmpty : key != nil }
+
+    /// Its Moonship could be paired in the same go.
     private var offersDirect: Bool {
         let profile = computer.profile
         return profile.mode == .moonship && profile.route == nil && profile.direct == nil
-            && profile.installation == nil
-    }
-    @State private var key: Credential?
-    @State private var importing = false
-    @State private var error: String?
-    @State private var started = false
-    @State private var copied = false
-    @FocusState private var enteringPassword: Bool
-
-    @Environment(\.dynamicTypeSize) private var type
-
-    private var account: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if computer.profile.name != computer.profile.endpoint.host {
-                Text(verbatim: computer.profile.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-            }
-            Text(verbatim: computer.profile.accountLabel)
-                .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }.textSelection(.enabled)
-    }
-
-    private var credentials: some View {
-        Form {
-            Section {
-                if type.isAccessibilitySize {
-                    account
-                } else {
-                    Label {
-                        account
-                    } icon: {
-                        Image(
-                            systemName: computer.profile.endpoint.fingerprints.isEmpty
-                                ? "laptopcomputer" : "lock.shield")
-                    }
-                }
-            }
-            if case .verify(let key) = computer.state {
-                Verification(host: computer, key: key)
-            } else {
-                Section {
-                    if offersDirect && (method == 1 || remember) {
-                        Toggle("Use Direct when available", isOn: $requestDirect).toggleStyle(GreenSwitch())
-                            .accessibilityIdentifier("prefer-direct")
-                        if requestDirect {
-                            Text("Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    Picker("Sign in with", selection: $method) {
-                        Text("Password").tag(0)
-                        Text("SSH key").tag(1)
-                    }.pickerStyle(.segmented)
-                    if method == 0 {
-                        Toggle("Save in Keychain", isOn: $remember).toggleStyle(GreenSwitch())
-                            .accessibilityIdentifier("save-ssh-login")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("SSH password").font(.subheadline.weight(.medium)).accessibilityHidden(true)
-                            HStack(spacing: 8) {
-                                SecureField(
-                                    "SSH password", text: $password,
-                                    prompt: Text("Account password").foregroundStyle(theme.muted)
-                                )
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("ssh-password")
-                                .textContentType(.password)
-                                .focused($enteringPassword)
-                                .submitLabel(.go)
-                                .onSubmit(connect)
-                                if enteringPassword {
-                                    // The cover keyboard can occupy half the screen.
-                                    // Keep submit and the save toggle within reach.
-                                    Button(action: connect) {
-                                        Image(systemName: "arrow.forward.circle.fill").font(.title)
-                                            .frame(width: 48, height: 48).contentShape(.rect).accessibilityLabel(
-                                                "Connect")
-                                    }.buttonStyle(.plain)
-                                        .foregroundStyle(
-                                            password.isEmpty || computer.state == .dialing
-                                                ? theme.muted.opacity(0.5) : theme.tint
-                                        )
-                                        .accessibilityIdentifier("submit-ssh")
-                                        .disabled(password.isEmpty || computer.state == .dialing)
-                                }
-                            }
-                        }.padding(.top, 4).id("password-row")
-                    } else {
-                        if let publicKey = key?.publicKey {
-                            Text(verbatim: publicKey).font(.system(.caption, design: .monospaced)).textSelection(
-                                .enabled)
-                            Button(
-                                copied ? "Copied" : "Copy public key", systemImage: copied ? "checkmark" : "doc.on.doc"
-                            ) {
-                                UIPasteboard.general.string = publicKey
-                                copied = true
-                            }
-                        } else {
-                            Button("Generate device key", systemImage: "key") {
-                                do {
-                                    let generated = try Credential.generate()
-                                    try Vault.save(generated, computer.profile.deviceKey)
-                                    key = generated
-                                } catch { self.error = error.localizedDescription }
-                            }
-                        }
-                        Button("Import private key", systemImage: "doc") { importing = true }
-                    }
-                } footer: {
-                    if method == 1 {
-                        Text(
-                            "Add the public key to ~/.ssh/authorized_keys on this computer. Import supports unencrypted Ed25519 OpenSSH and P-256 PEM keys."
-                        )
-                    } else {
-                        Text("Saved logins stay on this device and are available only while it’s unlocked.")
-                    }
-                }
-                if let message = error ?? computer.detail {
-                    Text(verbatim: message).foregroundStyle(StatusInk.error.color)
-                }
-                if !enteringPassword || method != 0 {
-                    Button(action: connect) {
-                        Group {
-                            if computer.state == .dialing {
-                                ProgressView().tint(.white)
-                            } else {
-                                Label("Connect", systemImage: "arrow.forward").bold()
-                            }
-                        }.frame(maxWidth: .infinity)
-                    }.prominentAction().controlSize(.large)
-                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-                        .accessibilityIdentifier("submit-ssh")
-                        .disabled((method == 0 ? password.isEmpty : key == nil) || computer.state == .dialing)
-                }
-            }
-        }
-        .safeAreaPadding(.bottom, enteringPassword ? 20 : 0)
-        .scrollDismissesKeyboard(.interactively)
+            && profile.installation == nil && (method == .key || remember)
     }
 
     var body: some View {
         ScrollViewReader { reader in
-            credentials
-                .onChange(of: enteringPassword) { _, active in
-                    if active { reader.scrollTo("password-row", anchor: .center) }
+            Form {
+                account
+                switch method {
+                case .password: byPassword
+                case .key: byKey
                 }
-                .onChange(of: method) { _, new in enteringPassword = new == 0 }
-                .onAppear {
-                    if let saved = try? Vault.read(Credential.self, computer.profile.key), saved.publicKey != nil {
-                        key = saved
-                        method = 1
-                    } else if let generated = try? Vault.read(Credential.self, computer.profile.deviceKey) {
-                        key = generated
-                        method = 1
-                    } else if computer.state == .login {
-                        // A lazy form may not have mounted this field at all at
-                        // large text sizes. Reveal the row before requesting focus.
-                        if type.isAccessibilitySize { reader.scrollTo("password-row", anchor: .center) }
-                        enteringPassword = true
+                if offersDirect {
+                    Section {
+                        Toggle("Use Direct Where Available", isOn: $direct).toggleStyle(GreenSwitch())
+                            .accessibilityIdentifier("prefer-direct")
+                    } footer: {
+                        if direct {
+                            Text("Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.")
+                                .foregroundStyle(Ink.secondary)
+                        }
                     }
                 }
-        }
-        .sheetTitle("Sign in")
-        .onChange(of: computer.state) { _, state in
-            if state == .online && started { dismiss() }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 65536 else {
-                    throw BridgeFailure.overflow
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: typing) { if typing { reader.scrollTo("password", anchor: .center) } }
+            .onAppear {
+                guard key == nil, password.isEmpty else { return }
+                if let known = Self.key(of: computer.profile) {
+                    (key, method) = (known, .key)
+                } else if computer.state == .login {
+                    // A lazy form may not have made this row at all at the
+                    // largest text: it is brought in sight before it is asked
+                    // to take the keys.
+                    if type.isAccessibilitySize { reader.scrollTo("password", anchor: .center) }
+                    typing = true
                 }
-                key = try Credential.importing(String(contentsOf: url, encoding: .utf8))
-                error = nil
-            } catch { self.error = error.localizedDescription }
+            }
+        }
+        .labeledContentStyle(ValueRow())
+        .pageFoot(cards: true) {
+            MainAction("Connect", busy: stand.busy && !edited, action: connect)
+                .disabled(!ready).accessibilityIdentifier("submit-ssh")
+        }
+        .sheetTitle("Sign In")
+        .interactiveDismissDisabled(!password.isEmpty)
+        .navigationDestination(isPresented: $verifying) {
+            FirstConnection(computer: computer).environment(\.pushedPage, true)
+        }
+        .onChange(of: computer.state, initial: true) { _, state in follow(state) }
+        .onChange(of: verifying) {
+            // The way back from the question is no to it.
+            if !verifying, !fleet.locked, case .verify = computer.state { computer.disconnect() }
+        }
+        .onChange(of: password) { edited = true }
+        .onChange(of: method) {
+            edited = true
+            typing = method == .password
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data], onCompletion: take)
+    }
+
+    // MARK: Its cards
+
+    private var account: some View {
+        Section {
+            LabeledContent("Account") {
+                Text(verbatim: computer.profile.accountLabel).textSelection(.enabled)
+                    .lineLimit(type.isAccessibilitySize ? nil : 2)
+            }
+            .accessibilityIdentifier("sign-in-account")
+            switch stand {
+            case .silent:
+                words(
+                    Text(
+                        "It has not answered yet; Moonship keeps trying. It must be awake, and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing."
+                    ), ink: Ink.waitingText, id: "sign-in-silent")
+            case .stopped(let why):
+                words(Text(verbatim: why), ink: Ink.failedText, id: "sign-in-stopped")
+                if why == BridgeFailure.incompatible.localizedDescription {
+                    words(
+                        Text("Moonship must be installed there. Without it, choose Shell as its connection."),
+                        ink: Ink.secondary, id: "sign-in-shell")
+                }
+            case .quiet, .reaching, .refused: EmptyView()
+            }
+            Picker("Sign in with", selection: $method) {
+                Text("Password").tag(Method.password)
+                Text("SSH Key").tag(Method.key)
+            }
+            .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("sign-in-method")
         }
     }
 
+    private var byPassword: some View {
+        Section {
+            SecureField("Password", text: $password, prompt: Text("Password").foregroundStyle(Ink.tertiary))
+                .textContentType(.password).focused($typing).submitLabel(.go).onSubmit(connect)
+                .accessibilityIdentifier("ssh-password").id("password")
+            if refused {
+                words(
+                    Text("The computer refused it. Check the user and the password. Some computers take only a key."),
+                    ink: Ink.failedText, id: "sign-in-problem")
+            }
+            Toggle("Save in Keychain", isOn: $remember).toggleStyle(GreenSwitch())
+                .accessibilityIdentifier("save-ssh-login")
+        }
+    }
+
+    private var byKey: some View {
+        Section {
+            if let words = key?.publicKey {
+                Text(verbatim: words).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
+                    .textSelection(.enabled).tint(Color.primary).accessibilityIdentifier("ssh-public-key")
+                Button(copied ? "Copied" : "Copy Public Key", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    UIPasteboard.general.string = words
+                    copied = true
+                }
+                .accessibilityIdentifier("ssh-key-copy")
+                .task(id: copied) {
+                    guard copied, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+                    copied = false
+                }
+            } else {
+                Button("Create a Key", systemImage: "key", action: create).accessibilityIdentifier("ssh-key-create")
+            }
+            Button("Import Private Key…", systemImage: "square.and.arrow.down") { importing = true }
+                .accessibilityIdentifier("ssh-key-import")
+            if let problem {
+                words(Text(verbatim: problem), ink: Ink.failedText, id: "sign-in-problem")
+            } else if refused {
+                words(
+                    Text("The computer refused this key. Add its public key to ~/.ssh/authorized_keys there."),
+                    ink: Ink.failedText, id: "sign-in-problem")
+            }
+        } footer: {
+            if key == nil {
+                Text("A private key from a file must be Ed25519 (OpenSSH) or P-256 (PEM), without a passphrase.")
+                    .foregroundStyle(Ink.secondary)
+            } else {
+                Text("On the computer, the public key goes in ~/.ssh/authorized_keys").foregroundStyle(Ink.secondary)
+            }
+        }
+    }
+
+    private func words(_ words: Text, ink: Color, id: String) -> some View {
+        words.font(.subheadline).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(id)
+    }
+
+    // MARK: What it does
+
     private func connect() {
-        guard computer.state != .dialing, method == 0 ? !password.isEmpty : key != nil else { return }
-        started = true
-        enteringPassword = false
-        error = nil
-        computer.requestDirect = offersDirect && requestDirect && (method == 1 || remember)
+        guard ready, !stand.busy || edited else { return }
+        (tried, edited, problem, typing) = (true, false, nil, false)
+        // What was wrong with the try before is not of this one.
+        computer.detail = nil
+        computer.requestDirect = offersDirect && direct
         fleet.bring(computer)
-        computer.connect(credential: method == 0 ? .password(password) : key, remember: method == 1 || remember)
-        password = ""
+        computer.connect(
+            credential: method == .password ? .password(password) : key, remember: method == .key || remember)
+    }
+
+    private func follow(_ state: ConnectionState) {
+        switch state {
+        case .verify: verifying = true
+        case .online, .replaced: if tried || added { finished() }
+        // On its way with a key that was just trusted: that page says so.
+        case .dialing: break
+        case .idle, .suspended, .login, .stopped:
+            verifying = false
+            if state == .login, tried, method == .password { typing = true }
+        }
+    }
+
+    /// The key it is signed in with already, or that was made for it here.
+    private static func key(of profile: Profile) -> Credential? {
+        if let saved = try? Vault.read(Credential.self, profile.key), saved.publicKey != nil { return saved }
+        return try? Vault.read(Credential.self, profile.deviceKey)
+    }
+
+    private func create() {
+        do {
+            let made = try Credential.generate()
+            try Vault.save(made, computer.profile.deviceKey)
+            (key, problem, edited) = (made, nil, true)
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func take(_ file: Result<URL, any Error>) {
+        do {
+            let url = try file.get()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 65536 else {
+                throw BridgeFailure.overflow
+            }
+            key = try Credential.importing(String(contentsOf: url, encoding: .utf8))
+            (problem, edited) = (nil, true)
+        } catch {
+            guard (error as? CocoaError)?.code != .userCancelled else { return }
+            problem = String(
+                localized: "This key cannot be used. It must be Ed25519 (OpenSSH) or P-256 (PEM), without a passphrase.")
+        }
     }
 }
 
+// MARK: - The key a computer shows
+
+/// A host key's words: its kind as `ssh-keygen` names it, and where the
+/// computer keeps the one to compare it with.
+struct HostKeyKind {
+    let name: String
+    let file: String
+
+    init(_ kind: String) {
+        if kind.hasPrefix("ecdsa") {
+            (name, file) = ("ECDSA", "ssh_host_ecdsa_key.pub")
+        } else if kind.hasSuffix("rsa") {
+            (name, file) = ("RSA", "ssh_host_rsa_key.pub")
+        } else {
+            (name, file) = ("ED25519", "ssh_host_ed25519_key.pub")
+        }
+    }
+
+    /// Says the fingerprint of the computer's own key, in a Terminal there.
+    var command: String { "ssh-keygen -lf /etc/ssh/" + file }
+}
+
+/// The key of a computer that is reached over SSH for the first time, to be
+/// compared with the one it has. Nothing is signed in to before it is trusted.
+struct FirstConnection: View {
+    let computer: Computer
+    /// What the page says once it is trusted, and while it goes.
+    @State private var last = ""
+
+    private var asks: String? { if case .verify(let key) = computer.state { key } else { nil } }
+
+    var body: some View {
+        let kind = HostKeyKind(computer.offeredKind)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: computer.profile.endpoint.host).font(.headline)
+                    Text(verbatim: kind.name).font(.subheadline).foregroundStyle(Ink.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                Text(verbatim: asks ?? last).font(.body.monospaced()).textSelection(.enabled).tint(Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: Measure.corner)
+                    )
+                    .accessibilityIdentifier("host-key")
+                Text("It must match the fingerprint on the computer.").foregroundStyle(Ink.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Read it there in a Terminal:").foregroundStyle(Ink.secondary)
+                    Text(verbatim: kind.command).monospaced().textSelection(.enabled).tint(Color.primary)
+                        .foregroundStyle(Ink.secondary)
+                }
+                .font(.footnote)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.margin).padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .pageFoot {
+            // Until it is reached with that key: then the page before says more.
+            MainAction("Trust This Key", busy: [.dialing, .suspended, .online].contains(computer.state)) {
+                if let asks { computer.trust(asks) }
+            }
+            .accessibilityIdentifier("trust-key")
+        }
+        .navigationTitle("First Connection").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: asks, initial: true) { if let asks { last = asks } }
+    }
+}
+
+/// The same question on a page that stays: the computer's own, and the work's
+/// where there is none yet.
 struct Verification: View {
     let host: Computer
     let key: String
+
     var body: some View {
+        let kind = HostKeyKind(host.offeredKind)
         Section {
-            Text("Verify this fingerprint on the computer before trusting it.")
-            Text(verbatim: key).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-            Button("Trust this host key", systemImage: "checkmark.shield") {
-                host.profile.endpoint.fingerprints = [key]
-                host.changed?()
-                host.connect()
-            }
+            Text(verbatim: kind.name + "\n" + key).font(.footnote.monospaced()).textSelection(.enabled)
+                .tint(Color.primary).accessibilityIdentifier("host-key")
+            Text("It must match the fingerprint on the computer.").foregroundStyle(Ink.secondary)
+            Text(verbatim: kind.command).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
+                .textSelection(.enabled).tint(Color.primary)
+            Button("Trust This Key", systemImage: "checkmark.shield") { host.trust(key) }
+                .accessibilityIdentifier("trust-key")
             Button("Cancel", role: .cancel) { host.disconnect() }
         } header: {
-            CardTitle("First connection")
+            CardTitle("First Connection")
         }
     }
 }

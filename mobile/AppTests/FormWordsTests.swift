@@ -122,10 +122,10 @@ final class FormWordsTests: XCTestCase {
         let stage = try await Stage()
         defer { stage.close() }
         let fleet = stage.fleet
-        fleet.panel = .computer(nil)
+        fleet.panel = .add(.address)
         try await stage.write("studio.local", in: stage.field("mac.local"))
         try await stage.write("sam", in: stage.field("sam"))
-        try await stage.until("It is not the window's") { fleet.forms.computer?.profile.endpoint.user == "sam" }
+        try await stage.until("It is not the window's") { fleet.adding.profile.endpoint.user == "sam" }
 
         try await stage.leave()
         // The lock falls again where it was not taken away: what stood there is still known.

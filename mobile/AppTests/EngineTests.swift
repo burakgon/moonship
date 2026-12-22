@@ -2630,10 +2630,11 @@ struct EngineTests {
         // Scanning or inspecting a card alone never adds or connects a computer.
         if case .new = fleet.pairingMatch(card) {} else { Issue.record("expected a new profile") }
         #expect(fleet.computers.isEmpty)
-        try fleet.acceptPairing(card)
-        let saved = try #require(fleet.current)
+        let saved = try fleet.acceptPairing(card)
+        #expect(fleet.current === saved)
         #expect(fleet.computers.count == 1 && saved.state == .login)
-        if case .login(let id) = fleet.panel { #expect(id == saved.id) } else { Issue.record("sign-in missing") }
+        // Its sign-in is the next step of the sheet that asked: nothing else opens.
+        #expect(fleet.panel == nil)
         saved.profile.name = "Work"
         saved.profile.selected = 42
         var repeatCard = card

@@ -1,21 +1,17 @@
 import MoonshipBridge
 import SwiftUI
 
-/// A computer's name and address: how it is reached, what it is called, and
-/// what it runs. A new one is added with it, as a sheet; for one that is
-/// there it is a page of its own, or a sheet where no page of it is open.
+/// The name and address of a computer that is there: how it is reached, what
+/// it is called, and what it runs. It is a page of its own, or a sheet where
+/// no page of the computer is open.
 struct ComputerEditor: View {
-    let host: Computer?
+    let host: Computer
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pushedPage) private var pushed
     @Environment(\.morePages) private var pages
     @State private var profile: Profile
     @State private var port: String
-    @State private var portSelection: TextSelection?
-    @State private var scan = false
-    @State private var scanned: Pairing?
-    @State private var find: Bool
     @State private var advanced = false
     @State private var error: String?
     /// It was saved, or left: nothing is kept of it any more.
@@ -23,82 +19,35 @@ struct ComputerEditor: View {
     @FocusState private var field: ConnectionField?
 
     /// `draft`: what was written here before, and is not saved.
-    init(_ host: Computer?, find: Bool = false, draft: MorePages.Draft? = nil) {
+    init(_ host: Computer, draft: MorePages.Draft? = nil) {
         self.host = host
-        let draft = draft?.computer == host?.id ? draft : nil
-        _find = State(initialValue: find && draft == nil)
-        _scanned = State(initialValue: draft?.scanned)
-        _port = State(initialValue: draft?.port ?? String(host?.profile.endpoint.port ?? 22))
-        _profile = State(
-            initialValue: draft?.profile ?? host?.profile
-                ?? Profile(name: "", endpoint: Endpoint(host: "", user: "")))
+        let draft = draft?.computer == host.id ? draft : nil
+        _port = State(initialValue: draft?.port ?? String(host.profile.endpoint.port))
+        _profile = State(initialValue: draft?.profile ?? host.profile)
     }
 
     private var edited: Profile { profile.edited(port: port) }
     /// Whether something was written that is not saved.
     private var changed: Bool {
-        guard let host else {
-            return profile.route != nil
-                || [
-                    profile.name, profile.endpoint.host, profile.endpoint.user, profile.alternate,
-                    profile.firstSession ?? "",
-                ].contains { !$0.isEmpty }
-        }
-        return edited.name != host.profile.name || edited.automatic != host.profile.automatic
+        edited.name != host.profile.name || edited.automatic != host.profile.automatic
             || edited.alternate != host.profile.alternate || !edited.sameWay(as: host.profile)
     }
 
     var body: some View {
         ScrollViewReader { reader in
             Form {
-                account
-                if host == nil { otherWays }
-                Section {
-                    Picker("Connection", selection: $profile.mode) {
-                        ForEach(ConnectionMode.allCases) { Text(verbatim: $0.rawValue).tag($0) }
-                    }
-                    if profile.mode.multiplexer != nil {
-                        row("Session", .session) {
-                            TextField(
-                                "Session name",
-                                text: Binding(get: { profile.firstSession ?? "" }, set: { profile.firstSession = $0 }),
-                                prompt: Text("moonship").foregroundStyle(Ink.tertiary)
-                            ).literalInput()
-                        }
-                    }
-                    row("Name", .name) {
-                        TextField("Name", text: $profile.name, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
-                            .accessibilityIdentifier("computer-name")
-                    }
-                    Toggle("Connect on Launch", isOn: $profile.automatic).toggleStyle(GreenSwitch())
-                }
-                Section {
-                    Button {
-                        field = nil
-                        advanced = true
-                    } label: {
-                        WayRow(name: "Advanced") { Text(way).foregroundStyle(Ink.secondary) }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("connection-advanced")
+                AddressRows(profile: $profile, port: $port, field: $field, issue: edited.saveIssue) {
+                    field = nil
+                    advanced = true
                 }
                 if !profile.endpoint.fingerprints.isEmpty {
-                    Section {
-                        DisclosureGroup("SSH Fingerprints") {
-                            ForEach(profile.endpoint.fingerprints, id: \.self) { key in
-                                Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
-                                    .textSelection(.enabled).tint(Color.primary)
-                            }
-                        }
-                        // Its sign is that of the rows beside it.
-                        .tint(WaySign.ink)
-                    }
+                    Section { SSHFingerprints(keys: profile.endpoint.fingerprints) }
                 }
                 if let error { Text(verbatim: error).foregroundStyle(Ink.failedText) }
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let current = field, !find, !advanced {
+                if let current = field, !advanced {
                     ConnectionAccessory(
                         field: $field, current: current, fields: current.neighbors,
                         invalidPort: current == .port && Profile.connectionPort(port) == 0)
@@ -106,20 +55,10 @@ struct ComputerEditor: View {
             }
             // The password suggestion bar can appear when moving from address
             // to username. Give the active row room above both keyboard bars.
-            .onChange(of: field) { _, value in
-                if let value { reader.scrollTo(value, anchor: .center) }
-                portSelection = value == .port ? TextSelection(range: port.startIndex..<port.endIndex) : nil
-            }
+            .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
         }
         .navigationDestination(isPresented: $advanced) { AdvancedConnection(profile: $profile) }
-        .navigationDestination(isPresented: $find) {
-            DiscoverComputers { hint in
-                hint.fill(&profile)
-                port = String(profile.endpoint.port)
-                error = nil
-            }
-        }
-        .navigationTitle(host == nil ? "Add Computer" : "Name and Address")
+        .navigationTitle("Name and Address")
         .navigationBarTitleDisplayMode(.inline)
         // Nothing that was written goes by a slip of the finger: until it is
         // saved the way back is Cancel, a sheet is not drawn away, and both
@@ -127,7 +66,6 @@ struct ComputerEditor: View {
         // once the app is unlocked.
         .onChange(of: profile) { keep() }
         .onChange(of: port) { keep() }
-        .onChange(of: scanned) { keep() }
         .navigationBarBackButtonHidden(pushed && changed)
         .interactiveDismissDisabled(changed)
         .toolbar {
@@ -145,125 +83,13 @@ struct ComputerEditor: View {
                     .disabled(!changed || !edited.canSave).accessibilityIdentifier("save-computer")
             }
         }
-        .sheet(isPresented: $scan) {
-            NavigationStack { PairingFlow(completion: useCard) }
-        }
-    }
-
-    // MARK: Its rows
-
-    private var account: some View {
-        Section {
-            row("Address", .address) {
-                TextField(
-                    "Address", text: $profile.endpoint.host,
-                    prompt: Text(verbatim: "mac.local").foregroundStyle(Ink.tertiary)
-                )
-                .keyboardType(.URL).literalInput().accessibilityIdentifier("computer-address")
-                .submitLabel(.next).onSubmit { field = .user }
-            }
-            row("User", .user) {
-                TextField(
-                    "User", text: $profile.endpoint.user,
-                    prompt: Text(verbatim: "sam").foregroundStyle(Ink.tertiary)
-                )
-                .textContentType(.username).literalInput().accessibilityIdentifier("computer-user")
-                .submitLabel(.done).onSubmit { field = nil }
-            }
-            row("Port", .port) {
-                TextField(
-                    "Port", text: $port, selection: $portSelection,
-                    prompt: Text(verbatim: "22").foregroundStyle(Ink.tertiary)
-                )
-                .numericInput().accessibilityIdentifier("computer-port")
-            }
-        } footer: {
-            // What is left empty shows it by itself.
-            if let issue = edited.saveIssue, issue != .address, issue != .account, issue != .port || field != .port {
-                Text(issue.guidance).foregroundStyle(Ink.waitingText).accessibilityIdentifier("connection-hint")
-            }
-        }
-    }
-
-    /// A row's name, and its field at the end; at the largest sizes under it.
-    private func row(
-        _ title: LocalizedStringKey, _ focus: ConnectionField, @ViewBuilder _ content: () -> some View
-    ) -> some View {
-        LabeledContent(title) { content().focused($field, equals: focus) }
-            .labeledContentStyle(FieldRow()).contentShape(.rect).onTapGesture { field = focus }.id(focus)
-    }
-
-    /// How it is reached where its address alone does not do.
-    private var way: LocalizedStringKey {
-        switch profile.route {
-        case nil: "Direct"
-        case .proxy: "Proxy"
-        case .jump: "SSH jump host"
-        }
-    }
-
-    /// A new computer's address can also come from a code, or from the network.
-    private var otherWays: some View {
-        Section {
-            Button("Scan Pairing Code", systemImage: "qrcode.viewfinder") {
-                field = nil
-                scan = true
-            }
-            .labelStyle(FormActionLabel()).accessibilityIdentifier("editor-pair")
-            if scanned == nil {
-                discover
-            } else {
-                Button("Remove Pairing Code", systemImage: "xmark.circle") {
-                    // This is a new, unsaved draft. Never remove a saved computer’s pins.
-                    scanned = nil
-                    profile.endpoint.fingerprints = []
-                    error = nil
-                }
-                .labelStyle(FormActionLabel()).accessibilityIdentifier("editor-unpair")
-            }
-        }
-    }
-
-    private var discover: some View {
-        Button {
-            field = nil
-            find = true
-        } label: {
-            HStack(spacing: 10) {
-                Label {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Find Computers")
-                        Text("Local network or Tailscale").font(.subheadline).foregroundStyle(Ink.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                }
-                .labelStyle(FormActionLabel())
-                Spacer(minLength: 0)
-                WaySign()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain).accessibilityIdentifier("computer-find")
-    }
-
-    private func useCard(_ card: Pairing) {
-        // Replace only the fields supplied by the card. Custom connection
-        // methods, jump hosts and an existing session choice belong to the user.
-        scanned = card
-        profile.name = card.name
-        profile.endpoint = card.endpoint
-        port = String(card.endpoint.port)
-        profile.alternate = card.alternate ?? ""
-        error = nil
     }
 
     // MARK: Saving
 
     private func keep() {
         guard !done else { return }
-        store(changed ? .init(computer: host?.id, profile: profile, port: port, scanned: scanned) : nil)
+        store(changed ? .init(computer: host.id, profile: profile, port: port) : nil)
     }
 
     private func forget() {
@@ -282,50 +108,138 @@ struct ComputerEditor: View {
         if draft.name.isEmpty { draft.name = draft.endpoint.host }
         if !draft.usesMosh { draft.mosh = nil }
         profile = draft
-        if let host {
-            guard fleet.computers.contains(where: { $0 === host }) else { return dismiss() }
-            do { try host.take(draft) } catch {
-                self.error = error.localizedDescription
-                return
+        guard fleet.computers.contains(where: { $0 === host }) else { return dismiss() }
+        do { try host.take(draft) } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        fleet.scheduleSave()
+        forget()
+        // Back to where it was opened. A sign-in that is needed takes the
+        // sheet's place, or opens over the page.
+        if pushed || host.state != .login { dismiss() }
+        if host.state == .login { fleet.panel = .login(host.id) }
+    }
+}
+
+/// The rows of a computer's address: where it is, what runs there, what it is
+/// called, and the way to what is seldom asked for. What is wrong is said
+/// right under the row it is about.
+struct AddressRows: View {
+    @Binding var profile: Profile
+    @Binding var port: String
+    @FocusState.Binding var field: ConnectionField?
+    let issue: Profile.SaveIssue?
+    /// It was tried as it stands: what is still empty is said then, too.
+    var asked = false
+    let advanced: () -> Void
+    @State private var portSelection: TextSelection?
+
+    var body: some View {
+        Section {
+            ConnectionRow("Address", .address, in: $field) {
+                TextField(
+                    "Address", text: $profile.endpoint.host,
+                    prompt: Text(verbatim: "mac.local").foregroundStyle(Ink.tertiary)
+                )
+                .keyboardType(.URL).literalInput().accessibilityIdentifier("computer-address")
+                .submitLabel(.next).onSubmit { field = .user }
             }
-            fleet.scheduleSave()
-            forget()
-            leave(host)
-        } else {
-            if scanned != nil, draft.mode == .moonship, draft.route == nil {
-                let card = Pairing(name: draft.name, endpoint: draft.endpoint, alternate: draft.alternate)
-                // The account or address could have been edited after scanning.
-                // Another window can also have saved the computer in the meantime.
-                switch fleet.pairingMatch(card) {
-                case .saved, .differentIdentity:
-                    do {
-                        try fleet.acceptPairing(card)
-                        forget()
-                    } catch { self.error = error.localizedDescription }
-                    return
-                case .new: break
+            hint(under: .address)
+            ConnectionRow("User", .user, in: $field) {
+                TextField(
+                    "User", text: $profile.endpoint.user,
+                    prompt: Text(verbatim: "sam").foregroundStyle(Ink.tertiary)
+                )
+                .textContentType(.username).literalInput().accessibilityIdentifier("computer-user")
+                .submitLabel(.done).onSubmit { field = nil }
+            }
+            hint(under: .user)
+            ConnectionRow("Port", .port, in: $field) {
+                TextField(
+                    "Port", text: $port, selection: $portSelection,
+                    prompt: Text(verbatim: "22").foregroundStyle(Ink.tertiary)
+                )
+                .numericInput().accessibilityIdentifier("computer-port")
+                .onChange(of: field) { _, value in
+                    portSelection = value == .port ? TextSelection(range: port.startIndex..<port.endIndex) : nil
                 }
             }
-            let target = fleet.add(draft)
-            forget()
-            fleet.bring(target)
-            fleet.scheduleSave()
-            target.connect()
-            leave(target)
+            hint(under: .port)
+        }
+        Section {
+            Picker("Connection", selection: $profile.mode) {
+                ForEach(ConnectionMode.allCases) { Text(verbatim: $0.rawValue).tag($0) }
+            }
+            .accessibilityIdentifier("computer-mode")
+            if profile.mode.multiplexer != nil {
+                ConnectionRow("Session", .session, in: $field) {
+                    TextField(
+                        "Session name",
+                        text: Binding(get: { profile.firstSession ?? "" }, set: { profile.firstSession = $0 }),
+                        prompt: Text("moonship").foregroundStyle(Ink.tertiary)
+                    ).literalInput()
+                }
+                hint(under: .session)
+            }
+            ConnectionRow("Name", .name, in: $field) {
+                TextField("Name", text: $profile.name, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
+                    .accessibilityIdentifier("computer-name")
+            }
+            Toggle("Connect on Launch", isOn: $profile.automatic).toggleStyle(GreenSwitch())
+        }
+        Section {
+            Button(action: advanced) {
+                WayRow(name: "Advanced") { Text(way).foregroundStyle(Ink.secondary) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("connection-advanced")
+            hint(under: nil)
         }
     }
 
-    /// Back to where it was opened. A sign-in that is needed takes the
-    /// sheet's place, or opens over the page.
-    private func leave(_ target: Computer) {
-        if pushed || target.state != .login { dismiss() }
-        if target.state == .login { fleet.panel = .login(target.id) }
+    /// What is wrong with the field over it; `nil`: with what Advanced holds.
+    /// One that is being written in is not corrected before it is done.
+    @ViewBuilder private func hint(under place: ConnectionField?) -> some View {
+        if let issue, issue.field == place, asked || !issue.missing && (place == nil || field != place) {
+            Text(issue.guidance).font(.subheadline).foregroundStyle(asked ? Ink.failedText : Ink.waitingText)
+                .fixedSize(horizontal: false, vertical: true)
+                .listRowSeparator(.hidden, edges: .top)
+                .accessibilityIdentifier("connection-hint")
+        }
+    }
+
+    /// How it is reached where its address alone does not do.
+    private var way: LocalizedStringKey {
+        switch profile.route {
+        case nil: "Direct"
+        case .proxy: "Proxy"
+        case .jump: "SSH Jump Host"
+        }
+    }
+}
+
+/// The keys a computer is known by over SSH, behind a row.
+struct SSHFingerprints: View {
+    let keys: [String]
+
+    var body: some View {
+        DisclosureGroup("SSH Fingerprints") {
+            ForEach(keys, id: \.self) { key in
+                Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
+                    .textSelection(.enabled).tint(Color.primary)
+            }
+        }
+        // Its sign is that of the rows beside it.
+        .tint(WaySign.ink)
     }
 }
 
 /// How a computer is reached when its address alone does not do.
-private struct AdvancedConnection: View {
+struct AdvancedConnection: View {
     @Binding var profile: Profile
+    /// Of one that is there, its own page has the standby connection.
+    var new = false
     @FocusState private var field: ConnectionField?
 
     private var invalidPort: Bool {
@@ -337,22 +251,29 @@ private struct AdvancedConnection: View {
         ScrollViewReader { reader in
             Form {
                 Section {
-                    LabeledContent("Backup Address") {
+                    ConnectionRow("Backup Address", .alternate, in: $field) {
                         TextField(
                             "Backup Address", text: $profile.alternate,
                             prompt: Text("LAN or VPN").foregroundStyle(Ink.tertiary)
                         )
-                        .literalInput().keyboardType(.URL)
-                        .focused($field, equals: .alternate).accessibilityIdentifier("computer-alternate")
+                        .literalInput().keyboardType(.URL).accessibilityIdentifier("computer-alternate")
                     }
-                    .labeledContentStyle(FieldRow())
-                    .contentShape(.rect).onTapGesture { field = .alternate }.id(ConnectionField.alternate)
                 } footer: {
-                    if let issue = profile.edited(port: "22").saveIssue, issue == .alternate {
-                        Text(issue.guidance).foregroundStyle(Ink.waitingText)
+                    // As it is, apart from what else is still to be written.
+                    if !profile.validAlternate, field != .alternate {
+                        Text(Profile.SaveIssue.alternate.guidance).foregroundStyle(Ink.waitingText)
                     }
                 }
                 RouteEditor(profile: $profile, field: $field)
+                if new && profile.supportsStandby {
+                    Section {
+                        Toggle(
+                            "Keep a Standby Connection",
+                            isOn: Binding(get: { profile.usesStandby }, set: { profile.standby = $0 ? true : nil })
+                        )
+                        .toggleStyle(GreenSwitch()).accessibilityIdentifier("live-standby")
+                    }
+                }
                 if profile.mode != .moonship && profile.route == nil {
                     Section {
                         Toggle(

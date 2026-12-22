@@ -72,18 +72,20 @@ final class MorePages {
     @ObservationIgnored var draft: Draft?
 
     struct Draft: Equatable {
-        /// Nil where it is a new one's.
-        let computer: UUID?
+        let computer: UUID
         let profile: Profile
         let port: String
-        /// The code a new one was read from.
-        var scanned: Pairing?
     }
 
     /// Opens a page over the one in front; one that stands under it already
     /// is gone back to.
     func open(_ route: MoreRoute) {
         if let under = path.lastIndex(of: route) { path.removeSubrange((under + 1)...) } else { path.append(route) }
+    }
+
+    /// A page has done what it was opened for.
+    func close(_ route: MoreRoute) {
+        if let at = path.lastIndex(of: route) { path.removeSubrange(at...) }
     }
 
     /// Leaves the pages of a computer that was removed, and what stood over them.
@@ -433,7 +435,7 @@ private struct MoreRoutePage: View {
         switch route {
         case .computer(let id): OfComputer(id: id) { ComputerPage(host: $0) }
         case .address(let id): OfComputer(id: id) { ComputerEditor($0, draft: pages?.draft) }
-        case .signIn(let id): OfComputer(id: id) { SignIn(computer: $0) }
+        case .signIn(let id): OfComputer(id: id) { SignIn(computer: $0) { pages?.close(route) } }
         case .why(let id): OfComputer(id: id) { WhyPage(host: $0) }
         case .direct(let id): OfComputer(id: id) { DirectSettings(host: $0) }
         case .history(let id): OfComputer(id: id) { ConnectionHistory(host: $0) }
@@ -499,6 +501,7 @@ struct MoreSheet: View {
             }
             .closesSheet()
         }
+        .addsOver()
         .onAppear { waits = !reached }
         // What was asked here is answered once its computer is reached, or
         // gone: but not over what is being written.
@@ -507,7 +510,7 @@ struct MoreSheet: View {
 
     private var writing: Bool {
         guard case .computer(let id) = first else { return false }
-        return pages.draft != nil || fleet.forms[.direct(id)] != nil
+        return pages.draft != nil || fleet.forms[.direct(id)] != nil || fleet.adding.over
     }
 
     private var reached: Bool {

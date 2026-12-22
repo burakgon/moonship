@@ -170,6 +170,7 @@ struct LiveScreens: View {
         }
         .sheet(isPresented: $pairing) {
             NavigationStack { DirectSettings(host: host).modifier(ClosesWith(close: { pairing = false })) }
+                .addsOver().overSheet()
         }
     }
 
