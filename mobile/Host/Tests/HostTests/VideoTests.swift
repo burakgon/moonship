@@ -80,5 +80,24 @@ import Testing
             #expect(!ControlPacket(.key).valid)
             #expect(ControlPacket(.drag, x: 0.1, y: 0.1, dx: 0.9, dy: 0.2).valid)
         }
+
+        @Test func aLongTextIsTypedInPartsAndKeepsItsCharacters() {
+            let family = "👨‍👩‍👧‍👦"
+            #expect("".parts(atMost: 20).isEmpty)
+            #expect("bir\r\niki".parts(atMost: 20) == ["bir\r\niki"])
+            for text in [
+                String(repeating: "ağaç ", count: 300), String(repeating: family, count: 90),
+                "a" + String(repeating: "\u{301}", count: 700) + " b", " ", "\n\n",
+            ] {
+                for limit in [20, 512] {
+                    let parts = text.parts(atMost: limit)
+                    #expect(parts.joined().unicodeScalars.elementsEqual(text.unicodeScalars))
+                    #expect(parts.allSatisfy { !$0.isEmpty && $0.utf16.count <= limit })
+                    #expect(parts.allSatisfy { ControlPacket(.type, text: $0).valid })
+                }
+            }
+            // No character is cut in two where it fits.
+            #expect(String(repeating: family, count: 90).parts(atMost: 20).allSatisfy { $0 == family })
+        }
     }
 #endif

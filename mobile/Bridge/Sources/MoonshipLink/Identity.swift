@@ -5,6 +5,18 @@ import Security
 
 public enum LinkFailure: Error, Sendable, Equatable {
     case untrusted, rejected, changedKeeper, changedHost, expired, invalid, disconnected, timeout, overflow, unavailable
+
+    /// Whether the computer turned this device's key away, by what
+    /// `DirectStream.dial` threw. A handshake ends here first, so a key that
+    /// was revoked there is a connection closed before its first answer. One
+    /// that closes as the computer stops looks the same: ask once more before
+    /// saying so. A silence is never a refusal.
+    public static func refusesKey(_ error: any Error) -> Bool {
+        switch error {
+        case LinkFailure.untrusted, LinkFailure.expired, NWError.tls, NWError.posix(.ENOTCONN): true
+        default: false
+        }
+    }
 }
 
 public struct DeviceIdentity: Codable, Sendable, Equatable {

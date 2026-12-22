@@ -204,4 +204,31 @@ struct LinkTests {
             }
         }
     }
+
+    /// The phone tells a key that was revoked from a computer that is not
+    /// there, or is another one by now.
+    @Test func aRefusedKeyIsToldFromSilence() async throws {
+        let first = try Fixture()
+        defer { first.clean() }
+        let other = try Fixture()
+        defer { other.clean() }
+        let listener = try first.listener()
+        let port = try await listener.start()
+        func failure(_ ticket: LinkTicket) async -> (any Error)? {
+            do {
+                let stream = try await DirectStream.dial(
+                    "127.0.0.1", ticket: ticket, channel: .latency, port: port, timeout: .seconds(2))
+                stream.close()
+                return nil
+            } catch { return error }
+        }
+        #expect(await failure(first.ticket) == nil)
+        try first.store.revoke(first.ticket.identity.pin)
+        listener.revalidate()
+        for _ in 0..<3 { #expect(LinkFailure.refusesKey(try #require(await failure(first.ticket)))) }
+        #expect(!LinkFailure.refusesKey(try #require(await failure(other.ticket))))
+        listener.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!LinkFailure.refusesKey(try #require(await failure(first.ticket))))
+    }
 }

@@ -81,7 +81,7 @@
                                 observer.capture(terminal, in: host)
                                 if window != nil, host.directDestination?.host == "127.0.0.1" {
                                     window = nil
-                                    Task { @MainActor [weak self] in self?.panel = .live(host.id, nil) }
+                                    Task { @MainActor [weak self] in self?.panel = .live(host.id) }
                                 }
                             }
                             host.connect()
@@ -139,14 +139,55 @@
                     }
                 }
             }
-            if let at = arguments.firstIndex(of: "-MoonshipTestOpen"), at + 1 < arguments.count {
-                let steps = arguments[at + 1].split(separator: ",").map { String($0) }
+            let direct = ProcessInfo.processInfo.arguments.contains("-MoonshipTestDirect")
+            let route = arguments.firstIndex(of: "-MoonshipTestOpen").flatMap {
+                $0 + 1 < arguments.count ? arguments[$0 + 1] : nil
+            }
+            if direct || route != nil {
                 Task { @MainActor [weak self, weak host] in
-                    guard let self, let host else { return }
-                    await self.openRoute(steps, on: host)
+                    if direct, let host { await self?.pairDirect(host, as: f.user, on: f.fingerprint) }
+                    guard let self, let host, let route else { return }
+                    await self.openRoute(route.split(separator: ",").map { String($0) }, on: host)
                 }
             }
             return true
+        }
+
+        /// `-MoonshipTestDirect`: this device gets a key of the test
+        /// computer's own Moonship Direct over its connection, as the button
+        /// in Moonship Direct's settings gets one. The key is kept for the
+        /// next launch on the same computer, as a person's device keeps it:
+        /// revoked there, it is refused. `-MoonshipTestDirect new` gets another.
+        private func pairDirect(_ host: Computer, as user: String, on computer: String) async {
+            struct Key: Codable {
+                let computer: String
+                let access: DirectAccess
+            }
+            let file = URL.temporaryDirectory.appending(path: "TestDirect.json")
+            let arguments = ProcessInfo.processInfo.arguments
+            let anew = arguments.firstIndex(of: "-MoonshipTestDirect").map {
+                arguments.dropFirst($0 + 1).first == "new"
+            }
+            for _ in 0..<200 where !(host.online && host.ssh?.active == true && host.profile.supportsDirect) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if anew != true, let data = try? Data(contentsOf: file),
+                let kept = try? JSONDecoder().decode(Key.self, from: data), kept.computer == computer,
+                let device = host.profile.installation
+            {
+                // Its device is the one of this launch.
+                host.profile.direct = DirectAccess(ticket: kept.access.ticket, user: user, device: device)
+                return
+            }
+            guard let ssh = host.ssh, let device = host.profile.installation,
+                let access = try? await DirectAccess.enroll(session: ssh, user: user, installation: device),
+                host.ssh === ssh
+            else {
+                host.notice = "Direct fixture unavailable"
+                return
+            }
+            try? JSONEncoder().encode(Key(computer: computer, access: access)).write(to: file, options: .atomic)
+            host.profile.direct = access
         }
 
         /// The picture lab's routes (Scripts/pictures.sh): `-MoonshipTestOpen
@@ -305,7 +346,7 @@
                 case "new-workspace": startWorkspace()
                 case "add-project": panel = .addProject(host.id)
                 case "browser": panel = .browser(host.id)
-                case "screens": panel = .live(host.id, nil)
+                case "screens": panel = .live(host.id)
                 case "new-task":
                     homeTab = .tasks
                     newTask(on: host)
@@ -359,8 +400,15 @@
     /// Exercise the normal picker, video transport and renderer on a
     /// disposable loopback helper. No input, pixels or keys are recorded.
     @MainActor enum LiveFixture {
+        /// What Screens opens by itself: `-MoonshipTestWindow ID`, or what a
+        /// measurement times.
         static let source: String? = {
             let process = ProcessInfo.processInfo
+            if process.arguments.contains("-MoonshipTestHost"),
+                let at = process.arguments.firstIndex(of: "-MoonshipTestWindow"), at + 1 < process.arguments.count
+            {
+                return process.arguments[at + 1]
+            }
             guard process.arguments.contains("-MoonshipTestHost"),
                 process.arguments.contains("-MoonshipMeasureRecovery"),
                 process.environment["MS_RELAY_DIRECT"] != nil,
@@ -369,6 +417,39 @@
             else { return nil }
             return name
         }()
+
+        /// `-MoonshipTestControl STEP`: how far what was opened by itself is
+        /// taken: `bare` watches the picture alone; the others take control,
+        /// and then a finger drags (`drag`), the pad is chosen (`pad`), the
+        /// field is open (`type`, or `type:WORDS` with them in it), a key is
+        /// pressed (`press`), or the picture is cut off (`cut`).
+        static func goOn(in model: LiveScreensModel) async {
+            let arguments = ProcessInfo.processInfo.arguments
+            guard let at = arguments.firstIndex(of: "-MoonshipTestControl"), at + 1 < arguments.count else { return }
+            func until(_ ready: @MainActor () -> Bool) async -> Bool {
+                for _ in 0..<80 where !ready() { try? await Task.sleep(for: .milliseconds(100)) }
+                return ready() && !Task.isCancelled
+            }
+            guard await until({ model.playback.live }) else { return }
+            let step = arguments[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
+            if step[0] == "bare" {
+                model.bare = true
+                return
+            }
+            model.takeControl()
+            guard await until({ model.playback.controlling }) else { return }
+            switch step[0] {
+            case "drag": model.drags = true
+            case "pad": model.pad = true
+            case "type":
+                if step.count > 1 { model.draft = step[1] }
+                model.typing = true
+            case "press": model.press(.enter)
+            case "cut": model.playback.interruptFixture()
+            default: break
+            }
+        }
+
         private static var openings = 0
         static func rendered(_ live: LivePlayback, source id: String, stages: [String: Int]) {
             guard id == source, let elapsed = live.firstPicture else { return }

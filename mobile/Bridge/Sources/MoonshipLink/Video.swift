@@ -212,8 +212,47 @@ public struct ControlPacket: Codable, Sendable, Equatable {
         case .drag: return (0...1).contains(dx) && (0...1).contains(dy)
         case .scroll: return abs(dx) <= 1200 && abs(dy) <= 1200
         case .key: return key != nil
-        case .type: return !text.isEmpty && text.utf16.count <= 512 && !text.utf8.contains(0)
+        case .type: return !text.isEmpty && text.utf16.count <= Self.longestText && !text.utf8.contains(0)
         default: return true
         }
     }
+
+    /// The most UTF-16 units one message types.
+    public static let longestText = 512
+}
+
+extension String {
+    /// This text in parts of no more than `limit` UTF-16 units, for a message
+    /// or a key event that takes no more. A character stays whole, unless it
+    /// alone is longer: such a one is parted between its scalars.
+    public func parts(atMost limit: Int) -> [String] {
+        var parts = [String]()
+        var part = ""
+        func add(_ piece: String) {
+            if !part.isEmpty, part.utf16.count + piece.utf16.count > limit {
+                parts.append(part)
+                part = ""
+            }
+            part += piece
+        }
+        for character in self {
+            if character.utf16.count > limit {
+                for scalar in character.unicodeScalars { add(String(scalar)) }
+            } else {
+                add(String(character))
+            }
+        }
+        return part.isEmpty ? parts : parts + [part]
+    }
+}
+
+/// What the Mac answers to each control message, one byte.
+public enum ControlReceipt: UInt8, Sendable {
+    /// Not done, and nothing after it will be: the window is covered or gone,
+    /// or has another shape than its picture.
+    case refused = 0
+    case done = 1
+    /// Another device took control. A phone from before this one takes it for
+    /// a refusal, and stops as it should.
+    case taken = 2
 }

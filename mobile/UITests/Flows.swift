@@ -8,12 +8,16 @@ final class Flows: XCTestCase {
 
     /// Opens the app on the fixture computer, in the test shell's
     /// workspace (`list`: on the list of workspaces instead).
-    private func start(turkish: Bool = false, large: Bool = false, list: Bool = false, drafts: Bool = false) throws {
+    private func start(
+        turkish: Bool = false, large: Bool = false, list: Bool = false, drafts: Bool = false,
+        arguments: [String] = []
+    ) throws {
         continueAfterFailure = false
-        app.launchArguments = [
-            "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
-            turkish ? "tr_TR" : "en_US",
-        ]
+        app.launchArguments =
+            [
+                "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
+                turkish ? "tr_TR" : "en_US",
+            ] + arguments
         if list { app.launchArguments.append("-MoonshipTestList") }
         if drafts { app.launchArguments.append("-MoonshipTestDrafts") }
         // Midnight, Daylight or OLED, as the app keeps it.
@@ -2714,145 +2718,483 @@ final class Flows: XCTestCase {
         XCTAssertFalse(app.buttons["Open tunnel"].exists)
     }
 
-    func testLiveOptionsDuringFrameUpdates() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live, live-source-sample-mac.")
-        try pairDirect()
-        visibleButton("connection-live").tap()
-        visibleButton("live-source-sample-mac").tap()
-        let stats = app.staticTexts["live-stats"].firstMatch
-        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'fps'"), evaluatedWith: stats)
-        wait(for: [ready], timeout: 8)
-        let options = button("live-options")
-        for i in 0..<3 {
-            options.tap()
-            let choice = button(i == 1 ? "Fit screen" : "live-fill")
-            let label = choice.frame
-            // Keep the menu open across multiple stats updates. A menu
-            // that was reinstalled can momentarily survive in the AX tree
-            // but miss the tap or move the target underneath it.
+    // MARK: Screens
+
+    /// A screen or window the test computer shares, as its list has it.
+    private struct Screen {
+        let id, kind, name, title: String
+        var width: Int, height: Int
+
+        static let display = Screen(
+            id: "display-studio", kind: "display", name: "Studio Display", title: "", width: 2560, height: 1440)
+        static let window = Screen(
+            id: "window-notes", kind: "window", name: "Notes", title: "A day near the shore", width: 1280, height: 800)
+        /// These two show the pattern `checkLivePattern` knows.
+        static let page = Screen(
+            id: "sample-web", kind: "browser", name: "Browser", title: "Orbit", width: 1280, height: 720)
+        static let phone = Screen(
+            id: "sample-sim", kind: "simulator", name: "Simulator", title: "Duo", width: 720, height: 1248)
+        static let all = [display, window, page, phone]
+    }
+
+    /// The folder of the test computer's stand-in screens: its Moonship
+    /// Direct reads what it shares from `screens.json` there, each time anew,
+    /// and notes in `screens.log` what reached it. It shares no real screen.
+    private func screensFolder() throws -> URL {
+        guard let path = ProcessInfo.processInfo.environment["MS_TEST_SCREENS"] else {
+            throw XCTSkip("Needs the test computer's own Moonship Direct (Scripts/direct-fixture.sh).")
+        }
+        return URL(filePath: path, directoryHint: .isDirectory)
+    }
+
+    private func share(_ screens: [Screen], state: String = "available", input: Bool = true) throws {
+        let sources = screens.map {
+            [
+                "id": $0.id, "kind": $0.kind, "name": $0.name, "title": $0.title, "width": $0.width,
+                "height": $0.height,
+            ] as [String: Any]
+        }
+        let list: [String: Any] = ["state": state, "allowsInput": input, "sources": sources]
+        try JSONSerialization.data(withJSONObject: list)
+            .write(to: screensFolder().appending(path: "screens.json"), options: .atomic)
+    }
+
+    /// What reached the test computer so far, a message each.
+    private func reached() throws -> [[String: Any]] {
+        let log = try screensFolder().appending(path: "screens.log")
+        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+        }
+    }
+
+    /// The next message of a kind to reach it, after so many.
+    @discardableResult
+    private func waitForInput(_ kind: String, after count: Int) throws -> [String: Any] {
+        let limit = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < limit {
+            if let found = try reached().dropFirst(count).first(where: { $0["kind"] as? String == kind }) {
+                return found
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTFail("No \(kind) reached the computer: \(try reached().dropFirst(count))\n\(app.debugDescription)")
+        return [:]
+    }
+
+    /// Screens of the test computer, from the session's "…", on a device
+    /// that has a key of its Moonship Direct.
+    private func startScreens(_ screens: [Screen] = Screen.all, turkish: Bool = false, arguments: [String] = [])
+        throws
+    {
+        try share(screens)
+        try start(turkish: turkish, arguments: ["-MoonshipTestDirect"] + arguments)
+        sessionMenu().tap()
+        menuButton(turkish ? "Ekranlar" : "Screens").tap()
+    }
+
+    private var liveCanvas: XCUIElement { app.descendants(matching: .any)["live-canvas"].firstMatch }
+
+    /// Opens one from the list, and waits for its picture.
+    private func watch(_ screen: Screen) {
+        let row = app.buttons["live-source-" + screen.id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12), app.debugDescription)
+        if !row.isHittable { presentedContent().swipeUp() }
+        row.tap()
+        XCTAssertTrue(liveCanvas.waitForExistence(timeout: 10), app.debugDescription)
+        // Its size stands under its name, once the picture is there.
+        let size = NSPredicate(format: "label CONTAINS ' × ' AND label CONTAINS 'fps'")
+        XCTAssertTrue(app.staticTexts.matching(size).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    private func takeControl() {
+        let take = button("live-control")
+        XCTAssertTrue(take.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        take.tap()
+        XCTAssertTrue(app.buttons["live-release"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(app.buttons["live-control"].exists)
+    }
+
+    /// From the viewer to the list, where that is not beside it. The way back
+    /// of the session under it is found by the same name.
+    private func backToScreens() {
+        let list = app.collectionViews["live-list"].firstMatch
+        if !list.exists { button(app.buttons["live-back"].firstMatch.exists ? "live-back" : "BackButton").tap() }
+        XCTAssertTrue(list.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// What the computer shares is listed in its groups and found by a
+    /// word; one that is opened is seen, and the way back is the list again.
+    func testScreensAreListedFoundAndWatched() throws {
+        try startScreens()
+        XCTAssertTrue(app.buttons["live-source-display-studio"].waitForExistence(timeout: 12), app.debugDescription)
+        for screen in Screen.all { XCTAssertTrue(app.buttons["live-source-" + screen.id].exists, screen.id) }
+        for group in ["Screens", "Windows", "Browser Pages", "Simulators"] {
+            XCTAssertTrue(app.staticTexts[group].exists, group)
+        }
+        capture("Screens", fold: false)
+        let search = app.searchFields["live-search"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 4), app.debugDescription)
+        search.tap()
+        search.typeText("nothing like it")
+        XCTAssertTrue(app.staticTexts["No matching screens"].waitForExistence(timeout: 4), app.debugDescription)
+        capture("No matching screens", fold: false)
+        button("live-clear-search").tap()
+        XCTAssertTrue(app.buttons["live-source-window-notes"].waitForExistence(timeout: 4), app.debugDescription)
+        search.tap()
+        search.typeText("shore")
+        XCTAssertTrue(app.buttons["live-source-display-studio"].waitForNonExistence(timeout: 4), app.debugDescription)
+        watch(.window)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.navigationBars["Notes"].exists, app.debugDescription)
+        capture("Watched window", fold: false)
+        backToScreens()
+        // What was found is still there, and the keyboard stays away.
+        XCTAssertTrue(app.buttons["live-source-window-notes"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(app.buttons["live-source-display-studio"].exists, app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 2), app.debugDescription)
+        // While a search is shown an iPhone's bar holds nothing else.
+        let close = app.buttons["live-close"].firstMatch
+        if !close.exists { app.navigationBars.buttons["Close"].firstMatch.tap() }
+        XCTAssertTrue(close.waitForExistence(timeout: 4), app.debugDescription)
+        button("live-close").tap()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 6), app.debugDescription)
+    }
+
+    /// A menu that is open stays open and in its place while the numbers
+    /// under the title change, and each choice in it does what it says.
+    func testTheViewersMenuStaysOpenAsItsNumbersChange() throws {
+        try startScreens()
+        watch(.page)
+        try checkLivePattern(liveCanvas)
+        for round in 0..<3 {
+            sessionMenu().tap()
+            let fill = menuButton("Fill Screen")
+            let place = fill.frame
             for _ in 0..<10 {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.23))
-                XCTAssertTrue(choice.exists && choice.isHittable)
-                XCTAssertEqual(choice.frame.midY, label.midY, accuracy: 2)
+                XCTAssertTrue(fill.exists && fill.isHittable, app.debugDescription)
+                XCTAssertEqual(fill.frame.midY, place.midY, accuracy: 2)
             }
-            choice.tap()
-            XCTAssertTrue(choice.waitForNonExistence(timeout: 3), app.debugDescription)
-            XCTAssertTrue(options.isHittable)
+            if round == 0 { capture("Viewer menu", fold: false) }
+            fill.tap()
+            XCTAssertTrue(fill.waitForNonExistence(timeout: 3), app.debugDescription)
         }
-        button("live-close").tap()
+        capture("Filled", fold: false)
+        // Only the picture, and one circle that brings the rest back.
+        sessionMenu().tap()
+        menuButton("Hide Controls").tap()
+        let show = button("live-show")
+        XCTAssertTrue(app.buttons["live-control"].waitForNonExistence(timeout: 3))
+        XCTAssertFalse(app.navigationBars["Browser"].exists)
+        // It stands at the foot, and where a finger takes it.
+        let foot = show.frame
+        show.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.08, thenDragTo: liveCanvas.coordinate(withNormalizedOffset: .init(dx: 0.18, dy: 0.3)),
+            withVelocity: .slow, thenHoldForDuration: 0.08)
+        XCTAssertTrue(show.isHittable, app.debugDescription)
+        XCTAssertLessThan(show.frame.midX, liveCanvas.frame.midX)
+        XCTAssertLessThan(show.frame.maxY, foot.minY)
+        capture("Only the picture", fold: false)
+        show.tap()
+        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Browser"].exists)
+        // A tap on the picture does the same, there and back.
+        liveCanvas.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 3), app.debugDescription)
+        liveCanvas.tap()
+        XCTAssertTrue(show.waitForNonExistence(timeout: 3), app.debugDescription)
     }
 
-    func testLiveTrackpad() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live, live-source-sample-mac.")
-        try pairDirect()
-        let live = app.buttons["connection-live"].firstMatch
-        for _ in 0..<4 where !live.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(live.isHittable, app.debugDescription)
-        live.tap()
-        let item = button("live-source-sample-mac")
-        if !item.isHittable { presentedContent().swipeUp() }
-        item.tap()
-        let pad = app.descendants(matching: .any)["live-trackpad"].firstMatch
-        let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
-        XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(pad.exists)
-        button("live-control").tap()
-        XCTAssertTrue(app.buttons["live-toggle-pad"].waitForExistence(timeout: 6), app.debugDescription)
-        if !pad.exists { button("live-toggle-pad").tap() }
-        XCTAssertTrue(pad.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(pad.isHittable)
-        XCTAssertFalse(pad.frame.intersects(canvas.frame))
-        let origin = pad.coordinate(withNormalizedOffset: .init(dx: 0.28, dy: 0.62))
-        let end = pad.coordinate(withNormalizedOffset: .init(dx: 0.66, dy: 0.35))
-        origin.press(forDuration: 0.03, thenDragTo: end)
-        let stats = app.staticTexts["live-stats"].firstMatch
-        let confirmed = expectation(for: NSPredicate(format: "label CONTAINS 'ms'"), evaluatedWith: stats)
-        wait(for: [confirmed], timeout: 5)
-        try checkLivePattern(canvas)
-        capture("Trackpad on live window")
-        button("live-pad-click").tap()
-        button("live-pad-right").tap()
-        XCTAssertTrue(app.buttons["live-release"].isHittable)
+    /// Under control a tap, the pad, the Mac's keys and a written text reach
+    /// the computer as they were meant, and the stop ends it.
+    func testControlReachesTheComputer() throws {
+        try startScreens()
+        watch(.window)
+        let picture = liveCanvas.frame
+        takeControl()
+        // The picture is not another size for it, where no list went away.
+        if app.windows.firstMatch.frame.width < 600 {
+            XCTAssertEqual(liveCanvas.frame.midY, picture.midY, accuracy: 1)
+            XCTAssertEqual(liveCanvas.frame.height, picture.height, accuracy: 1)
+        }
+        var count = try reached().count
+        liveCanvas.coordinate(withNormalizedOffset: .init(dx: 0.7, dy: 0.4)).tap()
+        let click = try waitForInput("click", after: count)
+        XCTAssertEqual(try XCTUnwrap(click["x"] as? Double), 0.7, accuracy: 0.03)
+        XCTAssertEqual(try XCTUnwrap(click["y"] as? Double), 0.4, accuracy: 0.03)
+        capture("Control", fold: false)
+
+        // The pad: a finger moves the pointer there, and both clicks have a name.
         button("live-toggle-pad").tap()
+        capture("Pointer menu", fold: false)
+        menuButton("Trackpad").tap()
+        let pad = app.descendants(matching: .any)["live-trackpad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(pad.frame.intersects(liveCanvas.frame))
+        count = try reached().count
+        pad.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.7)).press(
+            forDuration: 0.03, thenDragTo: pad.coordinate(withNormalizedOffset: .init(dx: 0.7, dy: 0.3)))
+        try waitForInput("move", after: count)
+        button("live-pad-click").tap()
+        try waitForInput("click", after: count)
+        button("live-pad-right").tap()
+        try waitForInput("alternateClick", after: count)
+        capture("Trackpad", fold: false)
+        button("live-toggle-pad").tap()
+        menuButton("Direct Touch").tap()
         XCTAssertTrue(pad.waitForNonExistence(timeout: 4))
-        XCTAssertTrue(canvas.waitForExistence(timeout: 3))
+
+        // The Mac's keys; an arrow can be pressed again at once.
+        count = try reached().count
+        button("live-keys").tap()
+        capture("Mac keys", fold: false)
+        let down = menuButton("Down")
+        down.tap()
+        down.tap()
+        menuButton("Return").tap()
+        XCTAssertEqual(try waitForInput("key", after: count + 2)["key"] as? String, "enter")
+        XCTAssertEqual(try reached().dropFirst(count).map { $0["key"] as? String }, ["down", "down", "enter"])
+
+        // A text: Return makes a line in it, and it goes as it was written.
+        button("live-keyboard").tap()
+        let field = element("live-input")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["live-send"].isEnabled)
+        count = try reached().count
+        field.typeText("first line\nsecond ")
+        capture("Text for the Mac", fold: false)
+        button("live-send").tap()
+        try waitForInput("type", after: count)
+        XCTAssertEqual(
+            try reached().dropFirst(count).compactMap { $0["text"] as? String }.joined(), "first line\nsecond ")
+        XCTAssertTrue(app.buttons["live-send"].wait(for: \.isEnabled, toEqual: false, timeout: 4))
+        // Not sent: it waits there until the field is opened again.
+        field.typeText("kept")
         button("live-release").tap()
-        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 5))
-        XCTAssertFalse(pad.exists)
-        button("live-close").tap()
+        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(field.exists)
+        takeControl()
+        button("live-keyboard").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        waitForValue("kept", of: field)
     }
 
-    func testLiveWindows() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live.")
-        try pairDirect()
-        let live = app.buttons["connection-live"].firstMatch
-        for _ in 0..<4 where !live.exists || !live.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(live.isHittable, app.debugDescription)
-        live.tap()
-        XCTAssertTrue(app.navigationBars["Live screens"].waitForExistence(timeout: 5), app.debugDescription)
-        for label in ["sample-web", "sample-mac", "sample-sim"] {
-            let entry = app.buttons["live-source-" + label].firstMatch
-            XCTAssertTrue(entry.waitForExistence(timeout: 8), app.debugDescription)
-            if !entry.isHittable { presentedContent().swipeUp() }
-            if label == "sample-web" { capture("Live sources") }
-            entry.tap()
-            let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
-            XCTAssertTrue(canvas.waitForExistence(timeout: 7), app.debugDescription)
-            let rate = app.staticTexts["live-stats"].firstMatch
-            let ready = expectation(for: NSPredicate(format: "label CONTAINS 'fps'"), evaluatedWith: rate)
-            wait(for: [ready], timeout: 6)
-            print("CHECK viewer", label, rate.label)
-            capture("Live " + label)
-            try checkLivePattern(canvas)
-            button("live-control").tap()
-            XCTAssertTrue(app.buttons["live-release"].waitForExistence(timeout: 4), app.debugDescription)
-            canvas.coordinate(withNormalizedOffset: .init(dx: 0.74, dy: 0.5)).tap()
-            let response = expectation(for: NSPredicate(format: "label CONTAINS 'ms'"), evaluatedWith: rate)
-            wait(for: [response], timeout: 4)
-            print("CHECK control", rate.label)
-            capture(label == "sample-web" ? "Control ack" : "Control ack " + label)
-            button("live-options").tap()
-            button("cut-fixture-video").tap()
-            let control = app.buttons["live-control"].firstMatch
-            XCTAssertTrue(control.waitForExistence(timeout: 6), app.debugDescription)
-            let resumed = expectation(
-                for: NSPredicate(format: "label CONTAINS 'fps' AND NOT label CONTAINS 'ms'"), evaluatedWith: rate)
-            wait(for: [resumed], timeout: 8)
-            XCTAssertTrue(control.isEnabled)
-            XCTAssertFalse(app.buttons["live-release"].exists)
-            try checkLivePattern(canvas)
-            XCTAssertTrue(control.isHittable && canvas.isHittable, app.debugDescription)
-            XCTAssertFalse(app.alerts.firstMatch.exists)
-            let note = app.staticTexts["live-notice"].firstMatch
-            XCTAssertTrue(note.waitForExistence(timeout: 3))
-            XCTAssertFalse(canvas.frame.intersects(note.frame))
-            capture(label == "sample-web" ? "Restored view only" : "Restored view only " + label)
-            control.tap()
-            XCTAssertTrue(note.waitForNonExistence(timeout: 3))
-            XCTAssertTrue(app.buttons["live-release"].waitForExistence(timeout: 5), app.debugDescription)
-            button("live-release").tap()
-            XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 4))
-            if label == "sample-web" {
-                button("live-options").tap()
-                button("Low data").tap()
-                let reduced = expectation(
-                    for: NSPredicate(format: "label CONTAINS '960' AND label CONTAINS 'fps'"), evaluatedWith: rate)
-                wait(for: [reduced], timeout: 8)
-                capture("Live low data")
-                try checkLivePattern(canvas)
-                button("live-options").tap()
-                button("live-fill").tap()
-                capture("Live filled", fold: false)
-                canvas.tap()
-                let restore = button("Show controls")
-                try moveControls(restore, over: canvas)
-                restore.tap()
-                button("live-options").tap()
-                button("Fit screen").tap()
-                try checkLivePattern(canvas)
-            }
-            button("live-close").tap()
+    /// Control ends with the picture it was taken on, which is said and goes
+    /// on by itself; it ends as the app goes, and nothing stays pressed.
+    func testControlEndsWithItsPicture() throws {
+        try startScreens(arguments: ["-MoonshipCutVideo"])
+        watch(.page)
+        takeControl()
+        sessionMenu().tap()
+        menuButton("Interrupt Test Video").tap()
+        let notice = app.staticTexts["live-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(notice.label, "Control ended with the picture.")
+        XCTAssertFalse(app.buttons["live-release"].exists)
+        XCTAssertFalse(liveCanvas.frame.intersects(notice.frame), app.debugDescription)
+        capture("Control ended", fold: false)
+        try checkLivePattern(liveCanvas)
+        takeControl()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3))
+        let count = try reached().count
+        backgroundAndReturn()
+        XCTAssertTrue(notice.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.buttons["live-release"].exists)
+        XCTAssertEqual(try reached().count, count)
+        let take = app.buttons["live-control"].firstMatch
+        XCTAssertTrue(take.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        button("live-notice-dismiss").tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 3))
+    }
+
+    /// A window that is closed on the Mac is said to be, and is shown again
+    /// as it comes back; made another size it is shown anew.
+    func testAWindowClosesComesBackAndChangesItsSize() throws {
+        try startScreens()
+        watch(.window)
+        try share([.display, .page, .phone])
+        XCTAssertTrue(app.staticTexts["No longer open on the Mac"].waitForExistence(timeout: 12), app.debugDescription)
+        capture("Closed on the Mac", fold: false)
+        XCTAssertFalse(app.buttons["live-control"].exists)
+        try share(Screen.all)
+        let take = app.buttons["live-control"].firstMatch
+        XCTAssertTrue(take.waitForExistence(timeout: 12), app.debugDescription)
+        takeControl()
+        let shape = liveCanvas.frame.width / liveCanvas.frame.height
+        XCTAssertEqual(shape, 1.6, accuracy: 0.05)
+        var taller = Screen.window
+        (taller.width, taller.height) = (900, 1100)
+        try share([.display, taller, .page, .phone])
+        liveCanvas.tap()
+        let notice = app.staticTexts["live-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 6), app.debugDescription)
+        let changed = expectation(
+            for: NSPredicate(format: "label == %@", "The window changed size. Take control again."),
+            evaluatedWith: notice)
+        wait(for: [changed], timeout: 6)
+        XCTAssertTrue(take.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        XCTAssertEqual(liveCanvas.frame.width / liveCanvas.frame.height, 900.0 / 1100, accuracy: 0.05)
+        takeControl()
+        let count = try reached().count
+        liveCanvas.tap()
+        try waitForInput("click", after: count)
+    }
+
+    /// Where macOS has not allowed it the page says where that is done, and
+    /// the screens stand there by themselves once it is.
+    func testScreensComeByThemselvesOnceTheyAreAllowed() throws {
+        try share([], state: "permission")
+        try start(arguments: ["-MoonshipTestDirect"])
+        sessionMenu().tap()
+        menuButton("Screens").tap()
+        XCTAssertTrue(app.staticTexts["Screen permission needed"].waitForExistence(timeout: 12), app.debugDescription)
+        capture("Screen permission", fold: false)
+        try share(Screen.all)
+        XCTAssertTrue(app.buttons["live-source-window-notes"].waitForExistence(timeout: 12), app.debugDescription)
+        // Taken back while one is watched.
+        watch(.window)
+        try share([], state: "permission")
+        XCTAssertTrue(app.staticTexts["Screen permission needed"].waitForExistence(timeout: 12), app.debugDescription)
+        try share(Screen.all)
+        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 12), app.debugDescription)
+    }
+
+    /// What the test computer's Moonship Direct does wrong from now on:
+    /// `silent`, it answers nobody; `broken`, it hands over no picture.
+    private func misbehave(_ fault: String?) throws {
+        let file = try screensFolder().appending(path: "screens.fault")
+        if let fault {
+            try Data(fault.utf8).write(to: file, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: file)
         }
+    }
+
+    /// A page with nothing to see leads on: to a key for this device, to
+    /// another window, to a picture that stopped, and to a computer that did
+    /// not answer.
+    func testAPageWithNothingToSeeLeadsOn() throws {
+        defer { try? misbehave(nil) }
+        try share(Screen.all)
+        try start()
+        sessionMenu().tap()
+        menuButton("Screens").tap()
+        let pair = app.buttons["live-pair"].firstMatch
+        XCTAssertTrue(pair.waitForExistence(timeout: 12), app.debugDescription)
+        pair.tap()
+        XCTAssertTrue(pair.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
+        capture("Pairing from Screens", fold: false)
+        let close = app.buttons.matching(NSPredicate(format: "label == 'Close'"))
+        try XCTUnwrap(close.allElementsBoundByIndex.last { $0.isHittable }, app.debugDescription).tap()
+        XCTAssertTrue(pair.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+
+        try misbehave("broken")
+        try startScreens()
+        let row = app.buttons["live-source-window-notes"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12), app.debugDescription)
+        row.tap()
+        let resume = app.buttons["live-resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Live view stopped", fold: false)
+        // Beside the list there is no need of a way to it.
+        let list = app.collectionViews["live-list"].firstMatch
+        XCTAssertNotEqual(list.exists, app.buttons["live-another"].exists, app.debugDescription)
+        if !list.exists {
+            button("live-another").tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+            row.tap()
+            XCTAssertTrue(resume.waitForExistence(timeout: 20), app.debugDescription)
+        }
+        try misbehave(nil)
+        resume.tap()
+        let take = app.buttons["live-control"].firstMatch
+        XCTAssertTrue(take.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(take.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+
+        try misbehave("silent")
+        try startScreens()
+        let again = app.buttons["live-again"].firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Did not answer", fold: false)
+        // It is seen that it is asked again, and what it says then.
+        again.tap()
+        XCTAssertTrue(again.waitForNonExistence(timeout: 2), app.debugDescription)
+        XCTAssertTrue(again.waitForExistence(timeout: 12), app.debugDescription)
+        try misbehave(nil)
+        again.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    /// While the computer is out of reach, or on the way to it, the page says
+    /// so and can be left.
+    func testScreensCanBeLeftWhileTheComputerIsOutOfReach() throws {
+        continueAfterFailure = false
+        for (state, words) in [("offline", "is offline"), ("connecting", "Connecting to")] {
+            app.launchArguments = [
+                "-MoonshipTestHost", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-MoonshipTestDirect",
+                "-MoonshipTestOpen", "net:\(state),sheet:screens,wait:3000",
+            ]
+            app.launch()
+            let close = app.buttons["live-close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 20), app.debugDescription)
+            // The session under it has a line that says the same.
+            let said = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words))
+            XCTAssertTrue(said.allElementsBoundByIndex.contains(where: \.isHittable), app.debugDescription)
+            capture("Screens \(state)", fold: false)
+            button("live-close").tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 4), app.debugDescription)
+        }
+    }
+
+    /// Folded, opened and turned while a window is controlled, the control,
+    /// the pad and a text that is being written are as they were.
+    func testControlStaysThroughAFoldAndATurn() throws {
+        let device = XCUIDevice.shared
+        let initial = device.orientation
+        defer {
+            device.orientation =
+                [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(initial)
+                ? initial : .portrait
+        }
+        try startScreens()
+        watch(.window)
+        takeControl()
+        let release = app.buttons["live-release"].firstMatch
+        capture("Fold under control")
+        XCTAssertTrue(release.isHittable, app.debugDescription)
+        button("live-toggle-pad").tap()
+        menuButton("Trackpad").tap()
+        let pad = app.descendants(matching: .any)["live-trackpad"].firstMatch
+        XCTAssertTrue(pad.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Fold with the pad")
+        XCTAssertTrue(pad.isHittable && release.isHittable, app.debugDescription)
+        button("live-keyboard").tap()
+        let field = element("live-input")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(pad.exists)
+        field.typeText("preview")
+        capture("Fold with a text")
+        waitForValue("preview", of: field)
+        XCTAssertTrue(release.isHittable, app.debugDescription)
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(release.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        waitForValue("preview", of: field)
+        captureDisplay("Text on its side")
+        XCTAssertGreaterThan(liveCanvas.frame.height, 50)
+        // The row stands whole over the keyboard, however little that leaves.
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { XCTAssertLessThanOrEqual(release.frame.maxY, keyboard.frame.minY, app.debugDescription) }
+        XCTAssertFalse(liveCanvas.frame.intersects(field.frame), app.debugDescription)
+        let count = try reached().count
+        button("live-send").tap()
+        XCTAssertEqual(try waitForInput("type", after: count)["text"] as? String, "preview")
+        device.orientation = .portrait
+        XCTAssertTrue(release.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        release.tap()
+        XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testDirectPairingAndRevocation() throws {
@@ -3512,60 +3854,6 @@ final class Flows: XCTestCase {
         capture("Workspace destinations TR")
         computers.tap()
         XCTAssertTrue(app.navigationBars["Bilgisayarlar"].waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    func testLiveSearchAndKeyboardRotation() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live, live-clear-search, live-field.")
-        let device = XCUIDevice.shared
-        let initial = device.orientation
-        defer {
-            device.orientation =
-                [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(initial)
-                ? initial : .portrait
-        }
-        try pairDirect()
-        visibleButton("connection-live").tap()
-        XCTAssertTrue(app.buttons["live-filter"].waitForExistence(timeout: 8))
-        button("live-filter").tap()
-        let field = app.descendants(matching: .any)["live-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.tap()
-        field.typeText("nothing-matches")
-        let reset = button("live-clear-search")
-        XCTAssertTrue(reset.isHittable)
-        capture("No matching windows")
-        reset.tap()
-        XCTAssertTrue(button("live-source-sample-web").exists)
-        field.tap()
-        field.typeText("simulator")
-        let item = button("live-source-sample-sim")
-        XCTAssertTrue(item.isHittable)
-        XCTAssertFalse(app.buttons["live-source-sample-web"].exists)
-        capture("Filtered windows")
-        item.tap()
-        let canvas = app.descendants(matching: .any)["live-canvas"].firstMatch
-        XCTAssertTrue(canvas.waitForExistence(timeout: 8), app.debugDescription)
-        button("live-control").tap()
-        button("live-keyboard").tap()
-        let input = app.textFields["live-input"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout: 4), app.debugDescription)
-        input.tap()
-        input.typeText("preview")
-        let send = button("live-send")
-        XCTAssertTrue(send.isHittable && send.isEnabled)
-        capture("Live text")
-        device.orientation = .landscapeLeft
-        waitForValue("preview", of: input)
-        XCTAssertTrue(send.isHittable && button("live-release").isHittable, app.debugDescription)
-        XCTAssertGreaterThan(canvas.frame.height, 50)
-        XCTAssertFalse(canvas.frame.intersects(input.frame))
-        captureDisplay("Live text landscape")
-        send.tap()
-        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 3))
-        device.orientation = .portrait
-        button("live-release").tap()
-        XCTAssertTrue(input.waitForNonExistence(timeout: 4))
-        button("live-close").tap()
     }
 
     func testFindWaitingAgentInTurkish() throws {

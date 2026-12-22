@@ -141,6 +141,13 @@ servers running on the computer; opening one forwards it to the phone, and
 Terminal, lists the computer's screens, windows, browser pages and
 simulators, each shown live over Direct.
 
+**Take Control** turns a tap into a click, a held finger into a right click
+and a moving one into scrolling. The first button of the row changes that
+to dragging, or to a trackpad under the picture; the others are the Mac's
+keys, a field for text, and the end of control. One device controls the
+Mac at a time: the last that took it. Control ends with the picture and as
+you leave the app; nothing stays pressed on the Mac.
+
 ## Wide screens and keyboards
 
 On an iPad or an open foldable, the list stays at the left, and tabs and

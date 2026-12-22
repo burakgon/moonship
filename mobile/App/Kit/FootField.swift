@@ -21,8 +21,6 @@ struct FootField<Beside: View>: View {
     let confirm: () -> Void
     @ViewBuilder let beside: Beside
 
-    private var taken: Bool { ready && !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
     init(
         _ prompt: Text, text: Binding<String>, selection: Binding<TextSelection?> = .constant(nil),
         focused: FocusState<Bool>.Binding, symbol: String, name: Text, ready: Bool = true, busy: Bool = false,
@@ -46,7 +44,9 @@ struct FootField<Beside: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Measure.gap) {
             beside
-            field
+            SendField(
+                prompt: prompt, text: $text, selection: $selection, focused: focused, symbol: symbol, name: name,
+                ready: ready, busy: busy, fieldID: fieldID, confirmID: confirmID, confirm: confirm)
         }
         .padding(.horizontal, Measure.edge).padding(.top, 6)
         .padding(.bottom, focused.wrappedValue ? Measure.gap : -9)
@@ -54,11 +54,36 @@ struct FootField<Beside: View>: View {
         // Its ground fades in over the list, behind a line that stands over the field.
         .zIndex(-1)
     }
+}
 
-    private var field: some View {
+/// The field itself, with the round button in its end: at a page's foot, and
+/// over a row of keys.
+struct SendField: View {
+    let prompt: Text
+    @Binding var text: String
+    @Binding var selection: TextSelection?
+    var focused: FocusState<Bool>.Binding
+    let symbol: String
+    let name: Text
+    var ready = true
+    var busy = false
+    /// Spaces and new lines alone are something to send too.
+    var takesBlanks = false
+    /// How high it grows before its words scroll.
+    var lines = 1...5
+    var fieldID: String?
+    var confirmID: String?
+    let confirm: () -> Void
+
+    private var taken: Bool {
+        ready && !busy
+            && !(takesBlanks ? text.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
             TextField(text: $text, selection: $selection, prompt: prompt, axis: .vertical) { prompt }
-                .lineLimit(1...5).focused(focused)
+                .lineLimit(lines).focused(focused)
                 .padding(.vertical, 11).padding(.leading, 14)
                 .identified(fieldID)
             Button(action: confirm) {

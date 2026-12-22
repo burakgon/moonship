@@ -362,6 +362,7 @@ private struct WorkspaceSheet: View {
     @Environment(Preferences.self) private var preferences
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var phase
+    @State private var darkened = false
 
     var body: some View {
         Group {
@@ -378,12 +379,38 @@ private struct WorkspaceSheet: View {
             }
         }
         .modifier(Fit(fits: style == .sheet && fleet.panel?.fits == true))
-        .sheetGround(fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
+        .modifier(
+            Ground(
+                style: style,
+                sheet: fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
+        )
         .tint(Color.primary)
-        .preferredColorScheme(theme.isDark ? .dark : .light)
+        .preferredColorScheme(theme.isDark || darkened ? .dark : .light)
+        .onPreferenceChange(DarkCover.self) { [$darkened] in $darkened.wrappedValue = $0 }
         .presentationDragIndicator(style == .sheet ? .visible : .hidden)
         .privacySensitive()
         .overlay { if phase != .active && preferences.lock { theme.backdrop.ignoresSafeArea() } }
+    }
+}
+
+/// Asked for by a cover that stands on black in every look, as a watched
+/// screen does: the clock and the bars over it are white then.
+struct DarkCover: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+/// A sheet is a card over the work. What has the whole screen lies over
+/// nothing: it stands on the system's black or white, as the pages do.
+private struct Ground: ViewModifier {
+    let style: Panel.Presentation
+    let sheet: Color
+    func body(content: Content) -> some View {
+        if style == .fullScreen {
+            content.presentationBackground(Color(uiColor: .systemBackground))
+        } else {
+            content.sheetGround(sheet)
+        }
     }
 }
 
@@ -428,7 +455,7 @@ struct PanelContent: View {
             if let c = host(h) { AddProject(host: c) } else { unavailable }
         case .resume(let h):
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
-        case .live(let h, let kind): if let c = host(h) { LiveScreens(host: c, preferred: kind) } else { unavailable }
+        case .live(let h): if let c = host(h) { LiveScreens(host: c) } else { unavailable }
         case .browser(let h):
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
         case .send(let h, let id):

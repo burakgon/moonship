@@ -42,28 +42,49 @@ final class MediaHub: Sendable {
                 return
             }
             let id = try await stream.limited(to: .seconds(3)) { try await stream.message(UUID.self, maximum: 128) }
-            guard let view = active[id], view.viewer.owner == pin, view.source.header.allowsInput, view.video.active,
-                view.control == nil
+            guard let view = active[id], view.viewer.owner == pin, view.source.header.allowsInput, view.video.active
             else {
                 try await stream.reply(Data([0]))
                 return
             }
+            // Taken anew before this Mac saw the former way close.
+            view.control?.close()
             active[id]?.control = stream
             defer { if active[id]?.control === stream { active[id]?.control = nil } }
+            takeOver(for: pin)
             try await stream.confirm()
             stream.stayActive()
             while !Task.isCancelled {
                 let packet = try await stream.message(ControlPacket.self, maximum: 4096)
-                guard active[id]?.control === stream, view.video.active else { throw LinkFailure.rejected }
+                // Taken over by another device: nothing more is done for this
+                // one, which is being told.
+                guard active[id] == nil || active[id]?.control === stream else { continue }
+                guard active[id] != nil, view.video.active else { throw LinkFailure.rejected }
                 do {
                     try view.source.perform(packet)
-                    try await stream.send(Data([1]))
+                    try await stream.send(Data([ControlReceipt.done.rawValue]))
                 } catch {
-                    try await stream.reply(Data([0]))
+                    try await stream.reply(Data([ControlReceipt.refused.rawValue]))
                     return
                 }
             }
         default: throw LinkFailure.invalid
+        }
+    }
+
+    /// This Mac has one pointer and one keyboard: the device that takes
+    /// control last has them, and the one that had them is told, in the
+    /// place of its next receipt. The windows of one device go on as they are.
+    private func takeOver(for pin: Data) {
+        for (id, view) in active where view.viewer.owner != pin {
+            guard let former = view.control else { continue }
+            active[id]?.control = nil
+            Task {
+                try? await former.send(Data([ControlReceipt.taken.rawValue]))
+                // It hangs up once it has read this. One that does not is let go.
+                try? await Task.sleep(for: .seconds(2))
+                former.close()
+            }
         }
     }
 

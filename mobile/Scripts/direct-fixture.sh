@@ -31,6 +31,8 @@ printf '{"addresses":["127.0.0.1"],"port":%d,"advertise":false,"screens":true,"i
 "$host" serve >"$MS_TEST_DIR/direct.log" 2>&1 &
 server=$!
 cleanup() {
+    # A test may have left it standing still.
+    kill -CONT "$server" 2>/dev/null || true
     kill "$server" 2>/dev/null || true
     wait "$server" 2>/dev/null || true
 }
@@ -41,4 +43,7 @@ for i in {1..50}; do
 done
 grep -q "127.0.0.1:$port" "$MS_TEST_DIR/ports"
 if grep -q "\*:$port" "$MS_TEST_DIR/ports"; then exit 3; fi
+# A flow changes what is shared, and reads what reached this computer, in the
+# folder it stands in: the runner has this under the name without its prefix.
+export TEST_RUNNER_MS_TEST_SCREENS="$MS_TEST_DIR"
 "$@"

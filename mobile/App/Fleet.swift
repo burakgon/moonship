@@ -19,7 +19,7 @@ enum Panel: Identifiable {
     /// The conversations of a computer's agents, to go on with one.
     case resume(UUID)
     case browser(UUID)
-    case live(UUID, SharedSurface.Kind?)
+    case live(UUID)
     case send(UUID, TerminalID)
     case rename(UUID, TerminalID)
     case close(UUID, TerminalID)

@@ -1,414 +1,317 @@
 import MoonshipLink
 import SwiftUI
 
-/// Observe frequent render and input measurements here so an open
-/// options menu is never replaced because the frame rate changed.
-private struct LiveStatistics: View {
-    let playback: LivePlayback
-    private var stats: String {
-        var parts = [String]()
-        if let header = playback.header { parts.append("\(header.width) × \(header.height)") }
-        if let rate = playback.framesPerSecond { parts.append("\(rate) fps") }
-        if let time = playback.controlMs { parts.append(TimingSamples.time(time)) }
-        return parts.joined(separator: "  ·  ")
-    }
+/// Under the window's name: the size of its picture, how many arrive each
+/// second, and the time to the Mac. Only this reads what is measured, so a
+/// menu open on the page stays open as the numbers change.
+private struct LiveFacts: ViewModifier {
+    let model: LiveScreensModel
 
-    var body: some View {
-        if !stats.isEmpty {
-            Text(verbatim: stats).font(.system(.caption, design: .monospaced))
-                .foregroundStyle(Color(white: 0.79)).lineLimit(2).accessibilityIdentifier("live-stats")
+    func body(content: Content) -> some View { content.navigationSubtitle(Text(verbatim: words)) }
+
+    private var words: String {
+        let playback = model.playback
+        guard model.ended == nil, !model.isBare else { return "" }
+        guard playback.live, let header = playback.header else { return String(localized: "Connecting") }
+        var facts = ["\(header.width) × \(header.height)"]
+        // A picture that stands still sends none.
+        if let rate = playback.framesPerSecond, rate > 0 { facts.append("\(rate) fps") }
+        let host = model.host
+        if let time = playback.controlMs ?? (host.directDestination == nil ? nil : host.latency) {
+            facts.append("\(max(1, Int(time.rounded()))) ms")
         }
+        return facts.joined(separator: " · ")
     }
 }
 
-private struct LiveOptions: View {
-    let playback: LivePlayback
-    @Binding var quality: LiveQuality
-    @Binding var fit: LiveFraming
-    let hideControls: () -> Void
-
-    var body: some View {
-        Menu {
-            Picker("Video quality", selection: $quality) {
-                Text("Adaptive").tag(LiveQuality.adaptive)
-                Text("High detail").tag(LiveQuality.sharp)
-                Text("Low data").tag(LiveQuality.lowData)
-            }
-            if let time = playback.firstPicture {
-                Text("First frame · \(time) ms")
-            }
-            #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("-MoonshipTestHost") {
-                    Button("Interrupt test video") { playback.interruptFixture() }.accessibilityIdentifier(
-                        "cut-fixture-video")
-                }
-            #endif
-            Button("Fit screen", systemImage: "arrow.down.right.and.arrow.up.left") { fit = LiveFraming() }
-            Button("Fill screen", systemImage: "arrow.up.left.and.arrow.down.right") {
-                fit = LiveFraming(fill: true)
-            }.accessibilityIdentifier("live-fill")
-            Button("Hide controls", systemImage: "rectangle") {
-                hideControls()
-            }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect).glassEffect()
-        }.accessibilityLabel("Live view options").accessibilityIdentifier("live-options")
-    }
-}
-
+/// One screen or window, watched, and worked from the foot once control is
+/// taken. It stands on black in every look, as a picture does.
 struct LiveViewer: View {
-    let dismiss: () -> Void
+    @Bindable var model: LiveScreensModel
+    /// The list stands beside it: another one is a tap away.
+    let beside: Bool
+    let back: () -> Void
+    /// Where this device is paired anew.
+    let pair: () -> Void
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var type
-    let host: Computer
-    let source: SharedSurface
-    let origin: UUID
-    let initial: DirectDestination
-    @State private var playback = LivePlayback()
-    @State private var quality: LiveQuality = .adaptive
-    @State private var viewer = UUID()
-    @State private var fit = LiveFraming()
-    @State private var revision = UUID()
-    @State private var drag = false
-    @State private var pointer = LivePointer()
-    @State private var usePad: Bool?
-    @State private var minimal = false
-    @State private var typing = false
-    @State private var draft = ""
-    @FocusState private var focus: Bool
-    private struct Run: Equatable {
-        let revision: UUID
-        let quality: LiveQuality
-        let active: Bool
-        let alternate: String?
+    @FocusState private var focused: Bool
+
+    private var playback: LivePlayback { model.playback }
+
+    /// The size of what is shown; until it arrives, of what was listed.
+    private var source: CGSize {
+        if let header = playback.header { return CGSize(width: header.width, height: header.height) }
+        guard let surface = model.choice?.surface else { return CGSize(width: 16, height: 10) }
+        return CGSize(width: surface.width, height: surface.height)
     }
-    private var routes: VideoRoutes? { VideoRoutes(host: host, selection: initial, origin: origin) }
-    private var active: Bool { phase == .active && routes != nil }
+
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            GeometryReader { proxy in
-                let division = DisplayDivision.active(in: proxy, minimum: CGSize(width: 228, height: 170))
-                let layout = LiveDeckLayout(
-                    size: proxy.size, division: minimal || playback.header == nil || !playback.live ? nil : division,
-                    enabled: !minimal && playback.controlling && playback.live && playback.header != nil
-                        && active,
-                    preference: usePad, typing: typing)
-                VStack(spacing: 0) {
-                    if !minimal || !playback.live { top.dynamicTypeSize(...DynamicTypeSize.xxLarge) }
-                    Group {
-                        if phase != .active {
-                            Color.black
-                        } else if routes == nil || playback.ended {
-                            ContentUnavailableView {
-                                Label("Live view paused", systemImage: "pause.circle")
-                            } description: {
-                                Text("Check the Mac or choose an open window again. Control is off.")
-                            } actions: {
-                                if routes != nil {
-                                    Button("Resume live view") { revision = UUID() }.buttonStyle(.bordered)
-                                }
-                                Button("Choose another window") { dismiss() }
-                            }
-                        } else if let renderer = playback.renderer, let header = playback.header {
-                            LiveCanvas(
-                                renderer: renderer, header: header, controlling: playback.controlling, drag: drag,
-                                fit: fit, pointer: layout.pad == nil ? nil : pointer, send: playback.send,
-                                tapped: { minimal.toggle() }
-                            )
-                            .overlay(alignment: .bottom) {
-                                if !playback.live {
-                                    Label("Screen paused", systemImage: "pause.circle.fill").font(
-                                        .caption.weight(.medium)
-                                    )
-                                    .padding(10).background(.regularMaterial, in: .capsule).padding()
-                                }
-                            }
-                        } else {
-                            ProgressView()
-                        }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !minimal && playback.header != nil && layout.pad == nil && layout.input == nil
-                        && layout.inspector == nil
-                    {
-                        if typing && playback.controlling { keyboard }
-                        tools(pad: false)
+            deck.fullScreenSurface(model.isBare, source: source)
+            if model.isBare {
+                FloatingControls(
+                    start: .bottomTrailing,
+                    room: EdgeInsets(top: 108, leading: Measure.edge, bottom: Measure.edge, trailing: Measure.edge)
+                ) {
+                    GlassCircle("Show Controls", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        model.bare = false
                     }
-                }
-                .frame(width: layout.picture.width, height: layout.picture.height)
-                .position(x: layout.picture.midX, y: layout.picture.midY)
-                if let pane = layout.inspector {
-                    inspector(pane.size)
-                        .frame(width: pane.width, height: pane.height)
-                        .position(x: pane.midX, y: pane.midY)
-                }
-                if let input = layout.input {
-                    VStack(spacing: 0) {
-                        if input.height >= 250 && !type.isAccessibilitySize {
-                            Label("Type on Mac", systemImage: "keyboard").font(.headline)
-                                .foregroundStyle(.secondary).padding(.bottom, 10)
-                        }
-                        keyboard
-                        tools(pad: false)
-                    }
-                    .frame(width: input.width, height: input.height)
-                    .position(x: input.midX, y: input.midY)
-                }
-                if let pane = layout.pad, let header = playback.header {
-                    VStack(spacing: 0) {
-                        LiveDeck(pointer: pointer, header: header, send: playback.send)
-                        tools(pad: true)
-                    }
-                    .frame(width: pane.width, height: pane.height)
-                    .position(x: pane.midX, y: pane.midY)
-                }
-            }
-            .fullScreenSurface(
-                minimal && playback.live,
-                source: playback.header.map {
-                    CGSize(width: CGFloat($0.width), height: CGFloat($0.height))
-                })
-            if minimal && playback.live {
-                FloatingControls {
-                    HStack(spacing: 6) {
-                        if playback.controlling {
-                            Button("Stop control", systemImage: "stop.circle.fill", action: playback.turnOffInput)
-                                .buttonStyle(IconAction()).foregroundStyle(.white)
-                                .background(.black.opacity(0.72), in: .circle)
-                        }
-                        RestoreControls { minimal = false }
-                    }.labelStyle(.iconOnly)
+                    .accessibilityIdentifier("live-show")
                 }
             }
         }
-        .preferredColorScheme(.dark).tint(Theme.dark.interfaceTint)
-        .persistentSystemOverlays(minimal ? .hidden : .automatic)
-        .statusBarHidden(minimal)
-        .task(id: Run(revision: revision, quality: quality, active: active, alternate: routes?.other?.host)) {
-            guard active, let routes else {
-                playback.stop()
-                return
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { Color.black.ignoresSafeArea() }
+        .environment(\.colorScheme, .dark).environment(\.theme, .oled)
+        .environment(\.footMargin, Measure.edge)
+        .navigationTitle(Text(verbatim: model.isBare ? "" : model.choice?.surface.name ?? ""))
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(LiveFacts(model: model))
+        // The system's own way back answers a finger that moves anywhere on
+        // the page, which is the Mac's while it is controlled.
+        .navigationBarBackButtonHidden(playback.controlling)
+        .toolbar {
+            if playback.controlling {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Back", systemImage: "chevron.backward", action: back).accessibilityIdentifier("live-back")
+                }
             }
-            await playback.run(
-                .init(source: source.id, quality: quality, idleSignals: true, viewer: viewer), on: routes,
-                constrained: host.constrainedPath)
+            PageMenu { options }
         }
-        .onDisappear {
-            playback.stop()
-            draft = ""
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarVisibility(model.isBare ? .hidden : .automatic, for: .navigationBar)
+        .defersSystemGestures(on: model.isBare && playback.controlling ? .vertical : [])
+        .onChange(of: playback.controlling) { _, controlling in
+            guard !controlling else { return }
+            focused = false
+            model.controlEnded()
         }
-        .onChange(of: playback.controlling) {
-            if !playback.controlling {
-                typing = false
-                draft = ""
-                drag = false
-                pointer.cancel()
-            }
-        }
-        .onChange(of: phase) {
-            guard phase != .active else { return }
-            playback.stop()
-            typing = false
-            draft = ""
-            minimal = false
-        }
-        .onChange(of: playback.controlNotice) {
-            if playback.controlNotice != nil { minimal = false }
-        }
+        // What it says must be seen.
+        .onChange(of: playback.controlNotice) { _, notice in if notice != nil { model.bare = false } }
     }
 
-    /// In book and tabletop postures the other surface remains usable
-    /// even before the viewer opts into remote input.
-    private func inspector(_ size: CGSize) -> some View {
-        VStack(spacing: 4) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if size.height > 320 {
-                        Label {
-                            Text(verbatim: source.title.isEmpty ? source.name : source.title)
-                                .font(.headline).lineLimit(3)
-                        } icon: {
-                            Image(systemName: source.kind.icon).font(.title2).foregroundStyle(.tint)
-                        }
+    // MARK: The parts
+
+    private var deck: some View {
+        GeometryReader { proxy in
+            let bare = model.isBare
+            let ended = model.ended
+            let controlling = playback.controlling && ended == nil && !bare
+            let typing = controlling && model.typing
+            let division =
+                bare ? nil : DisplayDivision.active(in: proxy, minimum: CGSize(width: 228, height: 170))
+            let room = typing && division == nil ? above(the: proxy) : proxy.size
+            let pad =
+                controlling
+                && LiveFrames.hasPad(size: room, division: division, wanted: model.pad, typing: typing)
+            LiveDeck(division: division, source: source, typing: typing) {
+                Group {
+                    if let ended { self.ended(ended) } else { picture(pad: pad) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .livePart(.picture)
+                if pad, let header = playback.header {
+                    LivePad(pointer: model.pointer, header: header, send: playback.send).livePart(.pad)
+                }
+                if !bare {
+                    if let notice = playback.controlNotice, ended == nil {
+                        LiveNoticeLine(notice: notice) { playback.controlNotice = nil }
+                            .id(notice).livePart(.notice)
                     }
-                    if size.height > 245 {
-                        HStack {
-                            Text("Video quality").font(.subheadline)
-                            Spacer()
-                            Picker("Video quality", selection: $quality) {
-                                Text("Adaptive").tag(LiveQuality.adaptive)
-                                Text("High detail").tag(LiveQuality.sharp)
-                                Text("Low data").tag(LiveQuality.lowData)
-                            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("live-quality")
-                        }.frame(minHeight: 44)
-                    }
-                    let row = size.width > 350 && !type.isAccessibilitySize
-                    let axis = row ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
-                    axis {
-                        Button {
-                            fit = LiveFraming()
-                        } label: {
-                            Label("Fit screen", systemImage: "arrow.down.right.and.arrow.up.left")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }.accessibilityIdentifier("live-fit")
-                        Button {
-                            hideControls()
-                        } label: {
-                            Label("Hide controls", systemImage: "arrow.up.left.and.arrow.down.right")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }.accessibilityIdentifier("live-immersive")
-                    }.font(.subheadline.weight(.medium)).buttonStyle(.bordered)
+                    foot(pad: pad, low: typing && division == nil && room.height < 130, ended: ended)
+                        .livePart(.foot)
                 }
-                .padding(15)
-                .background(.white.opacity(0.085), in: .rect(cornerRadius: 22))
-                .padding(.horizontal, 10)
             }
-            .scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(.center, for: .alignment)
-            tools(pad: false)
-        }.frame(maxWidth: 500).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-    }
-
-    private func hideControls() {
-        typing = false
-        focus = false
-        minimal = true
-    }
-
-    private var top: some View {
-        HStack(spacing: 8) {
-            Button("Close", systemImage: "xmark") { dismiss() }
-                .labelStyle(.iconOnly).buttonStyle(IconAction()).glassEffect().accessibilityIdentifier("live-close")
-            VStack(spacing: 3) {
-                Text(verbatim: source.name).font(.headline).lineLimit(1)
-                LiveStatistics(playback: playback)
-            }.frame(maxWidth: .infinity)
-            LiveOptions(playback: playback, quality: $quality, fit: $fit, hideControls: hideControls)
-        }.padding(.horizontal, 12).padding(.vertical, 6)
-    }
-
-    @ViewBuilder private func controlStatus(_ notice: LivePlayback.ControlNotice) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: notice == .stopped ? "eye" : "exclamationmark.triangle")
-                .foregroundStyle(notice == .stopped ? Theme.dark.interfaceTint : StatusInk.waiting.color)
-                .accessibilityHidden(true)
-            Group {
-                switch notice {
-                case .stopped: Text("Control stopped. View only.")
-                case .window: Text("Control stopped. Make sure the shared window is visible and in front on the Mac.")
-                case .unconfirmed: Text("Input wasn’t confirmed. Check the shared window before repeating it.")
-                }
-            }.font(.footnote.weight(.medium)).multilineTextAlignment(.leading)
-                .accessibilityIdentifier("live-notice")
-            Button("Dismiss", systemImage: "xmark") { playback.controlNotice = nil }
-                .labelStyle(.iconOnly).buttonStyle(IconAction()).accessibilityIdentifier("live-notice-dismiss")
-        }
-        .padding(.leading, 12).padding(.trailing, 3)
-        .background(Color.white.opacity(0.11), in: .rect(cornerRadius: 16))
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).padding(.horizontal, 10)
-    }
-
-    @ViewBuilder private func tools(pad: Bool) -> some View {
-        if let notice = playback.controlNotice, !playback.controlling && playback.live {
-            controlStatus(notice)
-        }
-        if playback.header?.allowsInput != true {
-            Label("View only", systemImage: "eye").font(.subheadline).foregroundStyle(.secondary).padding(12)
-        } else if !playback.controlling {
-            Button("Take control", systemImage: "cursorarrow.click") {
-                playback.turnOnInput()
-            }.prominentAction().controlSize(.large).disabled(playback.requesting || !playback.live)
-                .accessibilityIdentifier("live-control").padding(.vertical, 8)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    Label("Control on", systemImage: "cursorarrow.click").labelStyle(.titleAndIcon).font(
-                        .subheadline.weight(.medium)
-                    )
-                    .foregroundStyle(StatusInk.finished.color).fixedSize()
-                    Spacer(minLength: 6)
-                    toolbar(pad: pad)
-                }
-                HStack(spacing: 3) { toolbar(pad: pad) }.fixedSize(horizontal: true, vertical: false)
-                ScrollView(.horizontal) { HStack(spacing: 4) { toolbar(pad: pad) } }
-            }.labelStyle(.iconOnly).font(.body.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .padding(.horizontal, 9).padding(.vertical, 4).background(
-                    Color.white.opacity(0.09), in: .rect(cornerRadius: 20)
-                )
-                .padding(.horizontal, 7).padding(.vertical, 4)
+            .frame(width: room.width, height: room.height)
         }
     }
 
-    @ViewBuilder private func toolbar(pad: Bool) -> some View {
-        Button {
-            typing = false
-            focus = false
-            drag = false
-            pointer.cancel()
-            usePad = !pad
-        } label: {
-            Image(systemName: pad ? "hand.tap" : "rectangle.and.hand.point.up.left")
-                .frame(width: 44, height: 44).contentShape(.rect)
-        }
-        .accessibilityLabel(pad ? "Use direct touch" : "Show trackpad")
-        .accessibilityIdentifier("live-toggle-pad")
-        Button {
-            drag.toggle()
-            if drag && pad { usePad = false }
-        } label: {
-            Image(systemName: drag ? "hand.draw.fill" : "arrow.up.and.down").frame(width: 44, height: 44)
-                .background(.tint.opacity(drag ? 0.18 : 0), in: .circle).contentShape(.rect)
-        }.accessibilityLabel(drag ? "Switch to scrolling" : "Switch to dragging")
-        Button {
-            typing.toggle()
-            focus = typing
-        } label: {
-            Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard").frame(width: 44, height: 44)
-                .contentShape(.rect)
-        }.accessibilityLabel(typing ? "Hide keyboard" : "Type on Mac").accessibilityIdentifier("live-keyboard")
-        Menu {
-            Button("Return") { playback.send(.init(.key, key: .enter)) }
-            Button("Escape") { playback.send(.init(.key, key: .escape)) }
-            Button("Tab") { playback.send(.init(.key, key: .tab)) }
-            Button("Delete") { playback.send(.init(.key, key: .delete)) }
-            Divider()
-            Button("Select all") { playback.send(.init(.key, key: .selectAll)) }
-            Button("Copy") { playback.send(.init(.key, key: .copy)) }
-            Button("Paste on Mac") { playback.send(.init(.key, key: .paste)) }
-            Button("Undo") { playback.send(.init(.key, key: .undo)) }
-            Divider()
-            Button("Left", systemImage: "arrow.left") { playback.send(.init(.key, key: .left)) }
-            Button("Right", systemImage: "arrow.right") { playback.send(.init(.key, key: .right)) }
-            Button("Up", systemImage: "arrow.up") { playback.send(.init(.key, key: .up)) }
-            Button("Down", systemImage: "arrow.down") { playback.send(.init(.key, key: .down)) }
-        } label: {
-            Image(systemName: "command").frame(width: 44, height: 44).contentShape(.rect)
-        }.accessibilityLabel("Mac keys")
-        Button("Stop control", systemImage: "stop.circle.fill", action: playback.turnOffInput)
-            .foregroundStyle(StatusInk.error.color).buttonStyle(IconAction()).accessibilityIdentifier("live-release")
+    /// All of the room, or what is above the hinge of a device that stands
+    /// half folded while its keyboard leaves too little below for a half.
+    private func above(the proxy: GeometryProxy) -> CGSize {
+        guard
+            let hinge = proxy.reservedRegions(kind: .division).first(where: {
+                $0.isActive && $0.frame.width > $0.frame.height
+            })
+        else { return proxy.size }
+        let top = hinge.frame.minY - max(4, hinge.margins.top)
+        guard top >= 170, top < proxy.size.height else { return proxy.size }
+        return CGSize(width: proxy.size.width, height: top)
     }
 
-    private var keyboard: some View {
-        HStack {
-            TextField(
-                "Text for the Mac", text: $draft, prompt: Text("Text for the Mac").foregroundStyle(Color(white: 0.7))
+    @ViewBuilder private func picture(pad: Bool) -> some View {
+        if let renderer = playback.renderer, let header = playback.header {
+            LiveCanvas(
+                renderer: renderer, header: header, controlling: playback.controlling, drag: model.drags,
+                fit: model.framing, pointer: pad ? model.pointer : nil, send: playback.send,
+                tapped: { model.bare.toggle() }
             )
-            .literalInput().textFieldStyle(.plain).padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Color.white.opacity(0.12), in: .rect(cornerRadius: 15)).focused($focus)
-            .onSubmit { submit() }.submitLabel(.send)
-            .accessibilityIdentifier("live-input")
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
-                .labelStyle(.iconOnly).font(.title).buttonStyle(IconAction())
-                .disabled(!ControlPacket(.type, text: draft).valid)
-                .accessibilityIdentifier("live-send")
-        }.padding(.horizontal, 10).padding(.top, 5).onAppear { focus = true }
+            // Its last picture stays, dimmed, while the next is on its way.
+            .opacity(playback.live ? 1 : 0.4)
+            .overlay { if !playback.live { waiting } }
+            // Not in the picture the system keeps of the app.
+            .overlay { if phase == .background { Color.black } }
+        } else {
+            waiting
+        }
     }
 
-    private func submit() {
-        let packet = ControlPacket(.type, text: draft)
-        guard packet.valid, playback.controlling else { return }
-        playback.send(packet)
-        draft = ""
-        focus = true
+    private var waiting: some View {
+        ProgressView().controlSize(.large).accessibilityLabel("Connecting").accessibilityIdentifier("live-waiting")
+    }
+
+    @ViewBuilder private func foot(pad: Bool, low: Bool, ended: LiveEnd?) -> some View {
+        if let ended {
+            if ended == .away {
+                AwayLine(host: model.host)
+                    .padding(.horizontal, Measure.edge).padding(.top, 6).padding(.bottom, Measure.gap)
+            }
+        } else if playback.controlling {
+            LiveControls(model: model, focused: $focused, pad: pad, low: low)
+        } else if playback.header?.allowsInput ?? model.catalog?.allowsInput ?? false {
+            MainAction("Take Control", busy: playback.requesting) { model.takeControl() }
+                .disabled(!playback.live)
+                .accessibilityIdentifier("live-control")
+        } else {
+            // Where it is allowed: the switch's own words on the Mac.
+            FootLine(
+                text: Text("View only. On the Mac: Moonship Direct › Allow keyboard and pointer control"),
+                id: "live-view-only"
+            )
+            .padding(.bottom, Measure.gap)
+        }
+    }
+
+    @ViewBuilder private func ended(_ end: LiveEnd) -> some View {
+        if end == .away, model.host.state == .dialing {
+            // On the way to the computer the line at the foot says so.
+            Color.clear
+        } else {
+            LiveSign(LiveReason(end), computer: model.host) {
+                switch end {
+                case .stopped:
+                    Button("Resume") { model.resume() }.mainWay().accessibilityIdentifier("live-resume")
+                    another
+                case .gone: another
+                case .refused: LivePair(action: pair)
+                case .off, .permission, .away: EmptyView()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var another: some View {
+        if !beside {
+            Button("Choose Another Window", action: back)
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+                .accessibilityIdentifier("live-another")
+        }
+    }
+
+    // MARK: The menu
+
+    @ViewBuilder private var options: some View {
+        Menu {
+            Picker("Picture Quality", selection: $model.quality) {
+                Text("Adaptive").tag(LiveQuality.adaptive)
+                Text("High Detail").tag(LiveQuality.sharp)
+                Text("Low Data").tag(LiveQuality.lowData)
+            }
+        } label: {
+            Label("Picture Quality", systemImage: "dial.medium")
+        }
+        Toggle(
+            "Fill Screen", systemImage: "arrow.up.left.and.arrow.down.right",
+            isOn: Binding(get: { model.framing.fill }, set: { model.framing = LiveFraming(fill: $0) }))
+        Button("Hide Controls", systemImage: "rectangle") {
+            focused = false
+            model.typing = false
+            model.bare = true
+        }
+        .disabled(model.ended != nil || playback.header == nil)
+        #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-MoonshipCutVideo") {
+                Button("Interrupt Test Video") { playback.interruptFixture() }
+                    .accessibilityIdentifier("cut-fixture-video")
+            }
+        #endif
+    }
+}
+
+/// Why there is nothing to list, or to see.
+enum LiveReason: Equatable {
+    case unpaired, refused, away, silent, off, permission, nothing, stopped, gone
+
+    init(_ end: LiveEnd) {
+        switch end {
+        case .stopped: self = .stopped
+        case .gone: self = .gone
+        case .off: self = .off
+        case .permission: self = .permission
+        case .refused: self = .refused
+        case .away: self = .away
+        }
+    }
+}
+
+/// The page that says so, with what brings it back.
+struct LiveSign<Ways: View>: View {
+    private let reason: LiveReason
+    private let computer: Computer
+    private let ways: Ways
+    @Environment(Fleet.self) private var fleet
+
+    init(_ reason: LiveReason, computer: Computer, @ViewBuilder ways: () -> Ways = { EmptyView() }) {
+        self.reason = reason
+        self.computer = computer
+        self.ways = ways()
+    }
+
+    var body: some View {
+        let name = fleet.computerName(computer)
+        ContentUnavailableView {
+            Group {
+                switch reason {
+                case .unpaired: Label("Screens come with Moonship Direct", systemImage: "display")
+                case .refused: Label("\(name) no longer accepts this device", systemImage: "key.slash")
+                case .away: Label("\(name) is offline", systemImage: "wifi.slash")
+                case .silent: Label("\(name) did not answer", systemImage: "display.trianglebadge.exclamationmark")
+                case .off: Label("Screens are not shared", systemImage: "display")
+                case .permission: Label("Screen permission needed", systemImage: "lock.display")
+                case .nothing: Label("Nothing to show", systemImage: "display")
+                case .stopped: Label("Live view stopped", systemImage: "pause.circle")
+                case .gone: Label("No longer open on the Mac", systemImage: "macwindow")
+                }
+            }
+            // On the whole page it would be the name of its buttons too.
+            .accessibilityIdentifier("live-sign")
+        } description: {
+            switch reason {
+            case .refused: Text("Pair it again with Moonship Direct.")
+            // The words of the Mac's own windows, one after the other.
+            case .off: Text("On the Mac: Moonship Direct › Share displays and windows")
+            case .permission: Text("On the Mac: Privacy & Security › Screen & System Audio Recording › Moonship")
+            case .gone: Text("It is shown here again once it is back.")
+            default: EmptyView()
+            }
+        } actions: {
+            ways
+        }
+    }
+}
+
+/// Opens where this device gets its key.
+struct LivePair: View {
+    let action: () -> Void
+    var body: some View {
+        Button("Moonship Direct…", action: action).mainWay().accessibilityIdentifier("live-pair")
+    }
+}
+
+extension View {
+    /// The one way on from a page with nothing on it.
+    func mainWay() -> some View {
+        buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Brand.blue).controlSize(.large)
+            .padding(.top, 10)
     }
 }

@@ -75,14 +75,21 @@ import MoonshipLink
             }
             return p
         }
-        func mouse(_ type: CGEventType, _ position: CGPoint, count: Int = 1, button: CGMouseButton = .left) throws {
+        func mouse(_ type: CGEventType, _ position: CGPoint, count: Int = 1, button: CGMouseButton = .left) throws
+            -> CGEvent
+        {
             guard
                 let event = CGEvent(
                     mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: button)
             else { throw LinkFailure.unavailable }
             event.flags = []
             event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-            event.post(tap: .cghidEventTap)
+            return event
+        }
+        // Every event of a gesture is made before its first is posted: a
+        // button that goes down on this Mac always comes up again.
+        func post(_ events: [CGEvent]) {
+            for event in events { event.post(tap: .cghidEventTap) }
         }
         func keyboard(_ code: CGKeyCode, flags: CGEventFlags = [], text: String? = nil) throws {
             if let focus {
@@ -104,14 +111,18 @@ import MoonshipLink
         }
 
         switch input.kind {
-        case .move: try mouse(.mouseMoved, point(input.x, input.y))
+        case .move: post([try mouse(.mouseMoved, point(input.x, input.y))])
         case .click, .alternateClick, .doubleClick:
             let p = try point(input.x, input.y)
             let right = input.kind == .alternateClick
-            for count in 1...(input.kind == .doubleClick ? 2 : 1) {
-                try mouse(right ? .rightMouseDown : .leftMouseDown, p, count: count, button: right ? .right : .left)
-                try mouse(right ? .rightMouseUp : .leftMouseUp, p, count: count, button: right ? .right : .left)
-            }
+            let button: CGMouseButton = right ? .right : .left
+            post(
+                try (1...(input.kind == .doubleClick ? 2 : 1)).flatMap { count in
+                    [
+                        try mouse(right ? .rightMouseDown : .leftMouseDown, p, count: count, button: button),
+                        try mouse(right ? .rightMouseUp : .leftMouseUp, p, count: count, button: button),
+                    ]
+                })
         case .drag:
             let from = try point(input.x, input.y)
             let path = try (1...12).map { index in
@@ -119,9 +130,9 @@ import MoonshipLink
                 return try point(input.x + (input.dx - input.x) * fraction, input.y + (input.dy - input.y) * fraction)
             }
             guard let end = path.last else { return }
-            try mouse(.leftMouseDown, from)
-            defer { try? mouse(.leftMouseUp, end) }
-            for p in path { try mouse(.leftMouseDragged, p) }
+            post(
+                try [mouse(.leftMouseDown, from)] + path.map { try mouse(.leftMouseDragged, $0) }
+                    + [mouse(.leftMouseUp, end)])
         case .scroll:
             let p = try point(input.x, input.y)
             guard
@@ -132,17 +143,8 @@ import MoonshipLink
             scroll.location = p
             scroll.flags = []
             scroll.post(tap: .cghidEventTap)
-        case .type:
-            var chunk = ""
-            for char in input.text {
-                guard char.utf16.count <= 20 else { throw LinkFailure.invalid }
-                if chunk.utf16.count + char.utf16.count > 20 {
-                    try keyboard(0, text: chunk)
-                    chunk = ""
-                }
-                chunk.append(char)
-            }
-            if !chunk.isEmpty { try keyboard(0, text: chunk) }
+        // A key event carries no more than 20 units.
+        case .type: for part in input.text.parts(atMost: 20) { try keyboard(0, text: part) }
         case .key:
             switch input.key {
             case .enter: try keyboard(36)

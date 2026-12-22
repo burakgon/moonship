@@ -74,6 +74,75 @@
         otherNext.close()
     }
 
+    /// A Mac has one pointer: the device that takes control last has it, and
+    /// the other is told so, and does nothing more.
+    @Test(.enabled(if: HostStore.fixtureDirectory != nil))
+    func theLastToTakeControlHasItAndTheOtherIsTold() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let key = P256.Signing.PrivateKey()
+        let other = try LinkTicket(grant: fixture.store.grant(key.publicKey.x963Representation), key: key)
+        let settings = HostStore.Settings(
+            addresses: ["127.0.0.1"], port: 47761, advertise: false, screens: true, input: true)
+        let hub = MediaHub()
+        let server = try LinkListener(store: fixture.store, address: "127.0.0.1", port: 0) { channel, stream, pin in
+            try await hub.handle(channel, stream: stream, pin: pin, settings: settings)
+        }
+        defer { server.stop() }
+        let port = try await server.start()
+        func watch(_ ticket: LinkTicket, _ source: String) async throws -> (DirectStream, UUID) {
+            let request = VideoRequest(source: source, quality: .lowData, idleSignals: true, viewer: UUID())
+            let video = try await DirectStream.dial(
+                "127.0.0.1", ticket: ticket, channel: .video, port: port, opening: LinkMessage.encode(request))
+            let header = try await video.limited(to: .seconds(2)) { try await video.message(VideoHeader.self) }
+            // Its pictures are taken, as a phone takes them, until it is closed.
+            Task {
+                let reader = VideoReader(stream: video, header: header)
+                while let frame = try? await reader.next() { video.write(frame.acknowledgement) }
+            }
+            return (video, header.id)
+        }
+        func control(_ ticket: LinkTicket, _ window: UUID) async throws -> DirectStream {
+            try await DirectStream.dial(
+                "127.0.0.1", ticket: ticket, channel: .input, port: port, opening: LinkMessage.encode(window))
+        }
+        func answer(_ input: DirectStream, _ packet: ControlPacket) async throws -> ControlReceipt? {
+            try await input.send(LinkMessage.encode(packet))
+            let byte = try await input.limited(to: .seconds(2)) { try await input.read(count: 1) }
+            return byte.first.flatMap(ControlReceipt.init)
+        }
+        let (one, web) = try await watch(fixture.ticket, "sample-web")
+        defer { one.close() }
+        // Another window of the same device goes on beside it.
+        let (two, mac) = try await watch(fixture.ticket, "sample-mac")
+        defer { two.close() }
+        let (three, others) = try await watch(other, "sample-web")
+        defer { three.close() }
+        let given = try await control(fixture.ticket, web)
+        let second = try await control(fixture.ticket, mac)
+        #expect(try await answer(given, ControlPacket(.click)) == .done)
+        #expect(try await answer(second, ControlPacket(.click)) == .done)
+        // Given up and taken again at once, before the Mac saw the first close.
+        let first = try await control(fixture.ticket, web)
+        #expect(try await answer(first, ControlPacket(.click)) == .done)
+        let third = try await control(other, others)
+        for former in [first, second] {
+            let told = try await former.limited(to: .seconds(1)) { try await former.read(count: 1) }
+            #expect(told.first.flatMap(ControlReceipt.init) == .taken)
+        }
+        // What was on its way is not done, and the way is closed.
+        try await first.send(LinkMessage.encode(ControlPacket(.click)))
+        await #expect(throws: (any Error).self) {
+            try await first.limited(to: .seconds(4)) { try await first.read(count: 1) }
+        }
+        #expect(try await answer(third, ControlPacket(.click)) == .done)
+        // It can be taken back.
+        let back = try await control(fixture.ticket, web)
+        #expect(try await answer(back, ControlPacket(.click)) == .done)
+        let told = try await third.limited(to: .seconds(2)) { try await third.read(count: 1) }
+        #expect(told.first.flatMap(ControlReceipt.init) == .taken)
+    }
+
     @Test(.enabled(if: HostStore.fixtureDirectory != nil))
     func measureEncryptedCapture() async throws {
         guard HostStore.fixtureDirectory != nil else { throw LinkFailure.rejected }

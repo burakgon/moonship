@@ -205,12 +205,18 @@ final class LivePlayback {
     // The input and video streams can close in either order. An unanswered
     // click must never be mistaken for an acknowledged one on the new stream.
     enum ControlNotice {
-        case stopped, window, unconfirmed
+        /// The picture or the way to the Mac ended under it.
+        case stopped, unconfirmed
+        /// The Mac took no more: the window is covered there, or gone.
+        case window
+        /// The window has another shape than its picture had: it is shown anew.
+        case reshaped
+        /// It was asked for, and not given.
+        case refused
+        /// Another device has it now.
+        case taken
 
-        static func interruption(unanswered: Bool, streamClosed: Bool) -> Self {
-            if unanswered { return .unconfirmed }
-            return streamClosed ? .stopped : .window
-        }
+        static func interruption(unanswered: Bool) -> Self { unanswered ? .unconfirmed : .stopped }
     }
     var controlNotice: ControlNotice?
     @ObservationIgnored private var generation = UUID()
@@ -219,7 +225,21 @@ final class LivePlayback {
     @ObservationIgnored private var prepared: VideoRoutes.Channel?
     @ObservationIgnored private var input: DirectStream?
     @ObservationIgnored private var commands: Task<Void, Never>?
-    @ObservationIgnored private var pending = [ContinuousClock.Instant]()
+    /// What was sent and is not answered yet, in order.
+    private struct Sent {
+        let time: ContinuousClock.Instant
+        /// Words the computer has not said it wrote.
+        var words: String?
+        /// The next in line goes once this one has arrived.
+        var leads = false
+    }
+    @ObservationIgnored private var pending = [Sent]()
+    /// Words wait behind those being written: a long text goes in pieces.
+    private(set) var writing = false
+    /// The rest of a text, and what was pressed since it was sent.
+    @ObservationIgnored private var line = [ControlPacket]()
+    @ObservationIgnored private var leading = false
+    @ObservationIgnored private var unwritten = ""
     @ObservationIgnored private var motion = PointerQueue()
     @ObservationIgnored private var previousReceipt = ContinuousClock.Instant.now
     @ObservationIgnored private var deadline: Task<Void, Never>?
@@ -236,11 +256,14 @@ final class LivePlayback {
 
     func run(_ request: VideoRequest, on routes: VideoRoutes, constrained: Bool) async {
         let reuse = endpoint?.ticket == routes.selected.ticket && source == request.source
+        // Started anew, for another quality or another shape, it is only
+        // watched again: the person is told.
+        let lost = controlling || requesting ? ControlNotice.interruption(unanswered: !pending.isEmpty) : nil
         stop(keepPicture: reuse)
         let token = generation
         source = request.source
         ended = false
-        controlNotice = nil
+        if let lost { controlNotice = lost }
         var recovery = VideoRecovery()
         while !Task.isCancelled && generation == token {
             let start = ContinuousClock.now
@@ -254,11 +277,7 @@ final class LivePlayback {
             )
             // A replacement capture always starts view-only. Never deliver
             // an input or an acknowledgement from the preceding one.
-            if controlling || requesting {
-                controlNotice = .interruption(unanswered: !pending.isEmpty, streamClosed: true)
-            } else if controlNotice == .window {
-                controlNotice = .stopped
-            }
+            if controlling || requesting { controlNotice = .interruption(unanswered: !pending.isEmpty) }
             pause()
             guard !Task.isCancelled else { return }
             guard let delay else {
@@ -416,6 +435,10 @@ final class LivePlayback {
     }
 
     func turnOffInput() {
+        unwritten += (pending.compactMap(\.words) + line.map { $0.kind == .type ? $0.text : "" }).joined()
+        line.removeAll()
+        leading = false
+        writing = false
         inputID = UUID()
         commands?.cancel()
         commands = nil
@@ -448,8 +471,18 @@ final class LivePlayback {
                 while !Task.isCancelled {
                     let reply = try await channel.read(count: 1)
                     guard !Task.isCancelled, inputID == id else { return }
-                    guard reply.first == 1, !pending.isEmpty else { throw LinkFailure.rejected }
-                    let elapsed = Self.milliseconds(pending.removeFirst().duration(to: .now))
+                    let receipt = reply.first.flatMap(ControlReceipt.init)
+                    if receipt == .refused || receipt == .taken {
+                        // Said outright: what was refused was not done, nor
+                        // what was sent after it.
+                        turnOffInput()
+                        controlNotice = receipt == .taken ? .taken : .window
+                        return
+                    }
+                    guard receipt == .done, !pending.isEmpty else { throw LinkFailure.rejected }
+                    let arrived = pending.removeFirst()
+                    let elapsed = Self.milliseconds(arrived.time.duration(to: .now))
+                    if arrived.leads { advance() }
                     if let fresh = motion.release(pending: pending.count) { send(fresh) }
                     if pending.isEmpty {
                         if controlMs == nil || previousReceipt.duration(to: .now) > .milliseconds(200) {
@@ -462,32 +495,78 @@ final class LivePlayback {
                 }
             } catch {
                 guard !Task.isCancelled, let self, inputID == id else { return }
-                controlNotice = .interruption(unanswered: !pending.isEmpty, streamClosed: false)
+                controlNotice = controlling ? .interruption(unanswered: !pending.isEmpty) : .refused
                 turnOffInput()
             }
         }
     }
 
     func send(_ packet: ControlPacket) {
-        guard controlling, live, let input, input.active, packet.valid else { return }
+        guard controlling, live, packet.valid else { return }
+        // Pressed after a text was sent: it comes after its last word too.
+        if leading, packet.kind != .move, packet.kind != .scroll {
+            line.append(packet)
+        } else {
+            deliver(packet)
+        }
+    }
+
+    /// Writes a text on the computer, in pieces it takes, each once the one
+    /// before it has arrived. What did not arrive is kept for `takeUnwritten`.
+    func write(_ text: String) {
+        guard controlling, live else {
+            unwritten += text
+            return
+        }
+        let pieces = text.filter { $0 != "\0" }.parts(atMost: ControlPacket.longestText)
+        line += pieces.map { ControlPacket(.type, text: $0) }
+        if !leading { advance() }
+    }
+
+    /// The words control ended before: they are not on the computer, or are
+    /// not known to be.
+    func takeUnwritten() -> String {
+        defer { unwritten = "" }
+        return unwritten
+    }
+
+    private func advance() {
+        leading = !line.isEmpty
+        guard leading else {
+            writing = false
+            return
+        }
+        // On a way that is closing it stays in line, and is given back.
+        guard input?.active == true else { return }
+        let next = line.removeFirst()
+        writing = line.contains { $0.kind == .type }
+        deliver(next, leads: true)
+    }
+
+    private func deliver(_ packet: ControlPacket, leads: Bool = false) {
+        guard controlling, live, let input, input.active else { return }
         guard let packet = motion.admit(packet, pending: pending.count) else { return }
         guard pending.count < 32, let data = try? LinkMessage.encode(packet) else {
+            line.insert(packet, at: 0)
             lostReceipt()
             return
         }
         let id = inputID
         if deadline == nil {
             deadline = Task { [weak self] in
-                while let self, inputID == id, let time = pending.first {
-                    do { try await Task.sleep(until: time + .seconds(2), clock: .continuous) } catch { return }
-                    if !Task.isCancelled, inputID == id, pending.first == time {
+                while let self, inputID == id, let time = pending.first?.time {
+                    // This thread may have been busy for longer than that: an
+                    // answer that is here already has its turn first.
+                    let limit = max(time + .seconds(2), .now + .milliseconds(250))
+                    do { try await Task.sleep(until: limit, clock: .continuous) } catch { return }
+                    if !Task.isCancelled, inputID == id, pending.first?.time == time {
                         lostReceipt()
                         return
                     }
                 }
             }
         }
-        pending.append(.now)
+        pending.append(Sent(time: .now, words: packet.kind == .type ? packet.text : nil, leads: leads))
         input.write(data)
     }
     private func lostReceipt() {

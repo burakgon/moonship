@@ -41,6 +41,15 @@ struct LiveFocus: Equatable {
     }
 }
 
+extension VideoHeader {
+    /// Whether this is a picture of a window of that size, or another picture
+    /// of the same: both are scaled, and their sides rounded. The Mac takes no
+    /// gesture on a picture whose window has another shape by now.
+    func hasShape(width other: Int, height: Int) -> Bool {
+        abs(Double(width) * Double(height) / (Double(self.height) * Double(other)) - 1) < 0.02
+    }
+}
+
 /// A deliberate fill can crop an edge without stretching the video.
 /// A fresh id lets Fit reset a manual pinch even if it was the last command.
 struct LiveFraming: Equatable {
@@ -73,6 +82,8 @@ struct LiveCanvas: UIViewRepresentable {
         private let marker = CALayer()
         private var model: LiveCanvas?
         private var original = CGSize.zero
+        /// What was looked at, for the same picture as it starts anew.
+        private var kept: LiveFocus?
         private var fill = false
         private var origin: CGPoint?
         private var panPoint: CGPoint?
@@ -117,9 +128,18 @@ struct LiveCanvas: UIViewRepresentable {
                 model?.renderer.layer.removeFromSuperlayer()
                 surface.layer.addSublayer(value.renderer.layer)
             }
-            if replace || model?.fit != value.fit || model?.header.id != value.header.id {
+            if model?.fit != value.fit {
                 original = .zero
+                kept = nil
                 fill = value.fit.fill
+            } else if replace || model?.header.id != value.header.id {
+                // After a break, or for another quality: the eye stays where
+                // it was. Of another shape it is another picture.
+                let next = value.header
+                if original != .zero, model?.header.hasShape(width: next.width, height: next.height) == true {
+                    kept = focus
+                }
+                original = .zero
             }
             if model?.controlling != value.controlling {
                 movement.isEnabled = value.controlling
@@ -182,9 +202,8 @@ struct LiveCanvas: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             guard let model, bounds.width > 0, bounds.height > 0, bounds.size != original else { return }
-            let focus = LiveFocus(
-                view: original, content: surface.frame.size, offset: contentOffset,
-                zoom: min(maximumZoomScale, zoomScale))
+            let focus = kept ?? focus
+            kept = nil
             original = bounds.size
             setZoomScale(1, animated: false)
             let x = CGFloat(model.header.width)
@@ -202,6 +221,11 @@ struct LiveCanvas: UIViewRepresentable {
             centerImage()
             contentOffset = focus.offset(view: bounds.size, content: surface.frame.size)
             refreshMarker()
+        }
+        private var focus: LiveFocus {
+            LiveFocus(
+                view: original, content: surface.frame.size, offset: contentOffset,
+                zoom: min(maximumZoomScale, zoomScale))
         }
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
         func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {

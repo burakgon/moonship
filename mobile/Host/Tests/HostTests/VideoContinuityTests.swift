@@ -205,6 +205,41 @@ struct VideoContinuityTests {
         #expect(second == next)
     }
 
+    /// A phone that folds, or brings up its keyboard for the first time, may
+    /// ask for the next picture only after a second and more. What was sent
+    /// meanwhile waits for it: that is no silence of the computer.
+    @Test func aBusyViewerKeepsItsStream() async throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let first = VideoFrame(number: 1, micros: 1, setup: [], payload: Data([0, 0, 0, 1, 1]))
+        let second = VideoFrame(number: 2, micros: 2, setup: [], payload: Data([0, 0, 0, 1, 2]))
+        let host = try LinkListener(store: fixture.store, address: "127.0.0.1", port: 0) { channel, stream, _ in
+            guard channel == .video else { return }
+            try await stream.confirm()
+            try await stream.send(first.encode())
+            try await stream.send(second.encode())
+            _ = try await stream.receive()
+        }
+        let port = try await host.start()
+        defer { host.stop() }
+        let stream = try await DirectStream.dial("127.0.0.1", ticket: fixture.ticket, channel: .video, port: port)
+        defer { stream.close() }
+        let header = VideoHeader(width: 640, height: 360, rate: 60, allowsInput: false)
+            .negotiating(.init(source: "busy", quality: .adaptive, idleSignals: true))
+        let reader = VideoReader(stream: stream, header: header)
+        #expect(try await reader.next() == first)
+        let standby = Task {
+            try await reader.alternative { _ in
+                Issue.record("A viewer that is busy itself should not look for another way")
+                return false
+            }
+        }
+        defer { standby.cancel() }
+        try await Task.sleep(for: .milliseconds(1600))
+        #expect(stream.active)
+        #expect(try await stream.limited(to: .seconds(2)) { try await reader.next() } == second)
+    }
+
     @Test func recoveredOriginalStreamDiscardsItsStandby() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }
@@ -246,6 +281,9 @@ struct VideoContinuityTests {
         defer { alternative.cancel() }
         let next = try await stream.limited(to: .seconds(3)) { try await reader.next() }
         #expect(next == second)
+        // A viewer goes on listening: now in vain.
+        let listening = Task { try await reader.next() }
+        defer { listening.cancel() }
         #expect(try await alternative.value == 2)
         #expect(stream.active)
     }

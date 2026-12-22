@@ -32,27 +32,35 @@ extension Computer {
         guard canInspectServices else { throw LinkFailure.untrusted }
         let id = connectionID
         let choices = directDestination.map { [$0] } ?? pairedDestinations
-        let answer: (Value, DirectDestination)? = await withTaskGroup(of: (Value, DirectDestination)?.self) { group in
+        typealias Answer = Result<(Value, DirectDestination), any Error>
+        let answer = await withTaskGroup(of: Answer.self) { group -> Answer in
             for (index, route) in choices.enumerated() {
                 group.addTask {
                     do {
                         if index > 0 { try await Task.sleep(for: .milliseconds(65)) }
                         try Task.checkCancellation()
                         let value = try await read(route)
-                        return (value, route)
-                    } catch { return nil }
+                        return .success((value, route))
+                    } catch { return .failure(error) }
                 }
             }
             defer { group.cancelAll() }
+            // A computer that does not take this device's key says so on
+            // either address; that is told from one that does not answer.
+            var failure: any Error = LinkFailure.unavailable
             for await value in group {
-                if let value { return value }
+                switch value {
+                case .success: return value
+                case .failure(let error): if LinkFailure.refusesKey(error) { failure = error }
+                }
             }
-            return nil as (Value, DirectDestination)?
+            return .failure(failure)
         }
         try Task.checkCancellation()
-        guard let answer, connectionID == id, canInspectServices, pairedDestinations.contains(answer.1)
+        let found = try answer.get()
+        guard connectionID == id, canInspectServices, pairedDestinations.contains(found.1)
         else { throw LinkFailure.unavailable }
-        return answer
+        return found
     }
 }
 

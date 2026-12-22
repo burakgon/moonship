@@ -153,12 +153,3 @@ struct FloatingControls<Content: View>: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { anchor = point }
     }
 }
-
-struct RestoreControls: View {
-    let action: () -> Void
-    var body: some View {
-        Button("Show controls", systemImage: "arrow.down.right.and.arrow.up.left", action: action)
-            .labelStyle(.iconOnly).foregroundStyle(.white).buttonStyle(IconAction())
-            .background(.black.opacity(0.72), in: .circle)
-    }
-}

@@ -23,24 +23,34 @@ struct SectionTitle: View {
 /// do. A header of the list's own comes into sight in front of the foot.
 struct TitleRow: View {
     let title: Text
+    let first, close: Bool
 
-    init(_ title: Text) { self.title = title }
-    init(_ title: LocalizedStringKey) { self.title = Text(title) }
+    init(_ title: Text, first: Bool = false, close: Bool = false) {
+        self.title = title
+        self.first = first
+        self.close = close
+    }
+    init(_ title: LocalizedStringKey, first: Bool = false, close: Bool = false) {
+        self.init(Text(title), first: first, close: close)
+    }
 
     var body: some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary).titleRow()
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary).titleRow(first: first, close: close)
     }
 }
 
 extension View {
     /// Makes this the row over a group of rows; the `first` of its page has
-    /// nothing over it to stand apart from.
-    func titleRow(first: Bool = false) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            .listRowInsets(
-                EdgeInsets(
-                    top: first ? 16 : 34, leading: Measure.margin, bottom: first ? 8 : 4, trailing: Measure.margin))
+    /// nothing over it to stand apart from, and is `close` to the bar and to
+    /// its rows where the screen is short and one row more counts. A list
+    /// makes no row lower than its `defaultMinListRowHeight`.
+    func titleRow(first: Bool = false, close: Bool = false) -> some View {
+        let room: (top: CGFloat, bottom: CGFloat) = !first ? (34, 4) : close ? (11, 3) : (16, 8)
+        let side = Measure.margin
+        return frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(.init(top: room.top, leading: side, bottom: room.bottom, trailing: side))
             .listRowSeparator(.hidden)
     }
 }

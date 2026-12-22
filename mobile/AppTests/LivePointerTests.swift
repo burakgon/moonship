@@ -7,12 +7,8 @@ import UIKit
 
 @MainActor struct LivePointerTests {
     @Test func unansweredCommandsAreNeverReportedAsViewOnly() {
-        typealias Notice = LivePlayback.ControlNotice
-        for videoEnded in [true, false] {
-            #expect(Notice.interruption(unanswered: true, streamClosed: videoEnded) == .unconfirmed)
-        }
-        #expect(Notice.interruption(unanswered: false, streamClosed: true) == .stopped)
-        #expect(Notice.interruption(unanswered: false, streamClosed: false) == .window)
+        #expect(LivePlayback.ControlNotice.interruption(unanswered: true) == .unconfirmed)
+        #expect(LivePlayback.ControlNotice.interruption(unanswered: false) == .stopped)
     }
 
     @Test func fitAndFillKeepAspectAndRespectThePinchLimit() {
@@ -45,24 +41,66 @@ import UIKit
         #expect(reset.zoom == 1 && reset.point == CGPoint(x: 0.5, y: 0.5))
     }
 
-    @Test func liveTextUsesTheSpaceNextToTheVideoOnWideScreens() throws {
+    @Test func aPictureThatComesBackIsSeenWhereItWas() {
+        let view = LiveCanvas.Viewport()
+        view.frame = CGRect(x: 0, y: 0, width: 400, height: 400)
+        func show(_ width: Int, _ height: Int, _ fit: LiveFraming) {
+            view.configure(
+                LiveCanvas(
+                    renderer: LiveRenderer(),
+                    header: VideoHeader(width: width, height: height, rate: 60, allowsInput: true), controlling: false,
+                    drag: false, fit: fit, pointer: nil, send: { _ in }, tapped: {}))
+            view.layoutIfNeeded()
+        }
+        let fit = LiveFraming()
+        show(1600, 1000, fit)
+        #expect(view.zoomScale == 1)
+        view.setZoomScale(3, animated: false)
+        view.contentOffset = CGPoint(x: 640, y: 210)
+        // For another quality, or after a break.
+        show(960, 600, fit)
+        #expect(abs(view.zoomScale - 3) < 0.01)
+        #expect(abs(view.contentOffset.x - 640) < 1 && abs(view.contentOffset.y - 210) < 1)
+        // Of another shape, or asked to fit, it is seen whole.
+        show(900, 1100, fit)
+        #expect(view.zoomScale == 1)
+        view.setZoomScale(2, animated: false)
+        show(900, 1100, LiveFraming())
+        #expect(view.zoomScale == 1)
+    }
+
+    /// A window as wide as a Mac's, a phone's tall one, a strip and a column.
+    private let shapes = [
+        CGSize(width: 1280, height: 800), CGSize(width: 456, height: 972), CGSize(width: 3440, height: 400),
+        CGSize(width: 300, height: 2000),
+    ]
+    /// The foot's height with a button or a row, and with the field over it.
+    private let foot: CGFloat = 45
+    private let field: CGFloat = 116
+
+    @Test func whileTypingTheFieldTakesTheSpaceNextToAWidePicture() throws {
         let wide = CGSize(width: 624, height: 176)
         let phone = CGSize(width: 375, height: 290)
         let fold = try #require(
             DisplayDivision(
                 frame: CGRect(x: 301, y: 0, width: 8, height: 176), in: wide, minimum: CGSize(width: 228, height: 100)))
-        for preference in [nil, false, true] as [Bool?] {
+        for source in shapes {
             for division in [nil, fold] {
-                let frames = LiveDeckLayout(
-                    size: wide, division: division, enabled: true, preference: preference, typing: true)
-                let controls = try #require(frames.input)
-                #expect(controls.width >= 264 && controls.height == wide.height)
-                #expect(!controls.intersects(frames.picture) && frames.picture.height == wide.height)
+                let width = LiveFrames.footWidth(size: wide, division: division, typing: true)
+                let frames = LiveFrames(
+                    size: wide, division: division, source: source, foot: field, pad: false, typing: true)
+                #expect(frames.foot.width == width && width >= 264 && frames.foot.maxY == wide.height)
+                #expect(!frames.foot.intersects(frames.picture) && frames.picture.height == wide.height)
                 #expect(frames.pad == nil)
-                if division != nil { #expect(frames.picture.maxX <= 301 && controls.minX >= 309) }
+                if division != nil { #expect(frames.picture.maxX <= 301 && frames.foot.minX >= 309) }
             }
-            let small = LiveDeckLayout(size: phone, division: nil, enabled: true, preference: preference, typing: true)
-            #expect(small.pad == nil && small.input == nil && small.picture.size == phone)
+            let small = LiveFrames(
+                size: phone, division: nil, source: source, foot: field, pad: false, typing: true)
+            #expect(small.foot.width == phone.width && small.picture.width == phone.width)
+            #expect(small.picture.maxY == small.foot.minY && small.foot.maxY == phone.height)
+        }
+        for wanted in [nil, false, true] as [Bool?] {
+            #expect(!LiveFrames.hasPad(size: wide, division: fold, wanted: wanted, typing: true))
         }
     }
 
@@ -120,40 +158,82 @@ import UIKit
         #expect(pointer.scroll(.init(width: 3900, height: -2000))?.valid == true)
     }
 
-    @Test func viewingWithoutControlKeepsThePictureOnOneSideOfTheHinge() throws {
+    @Test func nothingStraddlesAnActiveHinge() throws {
         let size = CGSize(width: 960, height: 680)
         for gap in [CGRect(x: 467, y: 0, width: 2, height: 680), CGRect(x: 0, y: 302, width: 960, height: 3)] {
             let fold = try #require(DisplayDivision(frame: gap, in: size, minimum: CGSize(width: 228, height: 170)))
-            for choice: Bool? in [nil, false, true] {
-                let view = LiveDeckLayout(size: size, division: fold, enabled: false, preference: choice)
-                #expect(!view.picture.intersects(gap))
-                #expect(view.pad == nil && view.input == nil)
-                let inspector = try #require(view.inspector)
-                #expect(!inspector.intersects(gap) && !inspector.intersects(view.picture))
-                let flat = LiveDeckLayout(size: size, division: nil, enabled: false, preference: choice)
-                #expect(flat.picture == CGRect(origin: .zero, size: size) && flat.inspector == nil)
+            for source in shapes {
+                for pad in [false, true] {
+                    let frames = LiveFrames(
+                        size: size, division: fold, source: source, foot: foot, pad: pad, typing: false)
+                    let notice = frames.noticed(40, source: source)
+                    // What was said stands in the half that is touched.
+                    if !pad { #expect(notice.picture == frames.picture) }
+                    let parts = [notice.picture, frames.foot, notice.notice] + (frames.pad.map { [$0] } ?? [])
+                    for part in parts {
+                        #expect(!part.intersects(gap) && CGRect(origin: .zero, size: size).contains(part))
+                    }
+                    #expect(!frames.picture.intersects(frames.foot))
+                    if let pad = frames.pad {
+                        #expect(!pad.intersects(frames.picture) && !pad.intersects(frames.foot))
+                        #expect(pad.width >= 228 && pad.height >= 170)
+                    }
+                }
             }
+            // The posture gives the pad, until the person chose.
+            #expect(LiveFrames.hasPad(size: size, division: fold, wanted: nil, typing: false))
+            #expect(!LiveFrames.hasPad(size: size, division: fold, wanted: false, typing: false))
+            #expect(!LiveFrames.hasPad(size: size, division: nil, wanted: nil, typing: false))
         }
     }
 
-    @Test func theTrackpadAndPictureNeverStraddleAnActiveHinge() throws {
-        let size = CGSize(width: 960, height: 680)
-        for gap in [CGRect(x: 467, y: 0, width: 2, height: 680), CGRect(x: 0, y: 302, width: 960, height: 3)] {
-            let fold = try #require(DisplayDivision(frame: gap, in: size, minimum: CGSize(width: 228, height: 170)))
-            let frames = LiveDeckLayout(size: size, division: fold, enabled: true, preference: nil)
-            let pad = try #require(frames.pad)
-            #expect(!pad.intersects(gap) && !frames.picture.intersects(gap) && !pad.intersects(frames.picture))
-            #expect(CGRect(origin: .zero, size: size).contains(pad))
-            #expect(LiveDeckLayout(size: size, division: fold, enabled: false, preference: true).pad == nil)
-            #expect(LiveDeckLayout(size: size, division: fold, enabled: true, preference: false).pad == nil)
+    @Test func aPadLeavesThePictureRoomOnEveryScreen() throws {
+        let sizes = [
+            CGSize(width: 393, height: 660), CGSize(width: 466, height: 600), CGSize(width: 680, height: 397),
+            CGSize(width: 320, height: 420), CGSize(width: 951, height: 580), CGSize(width: 669, height: 860),
+        ]
+        for size in sizes {
+            #expect(LiveFrames.hasPad(size: size, division: nil, wanted: true, typing: false))
+            for source in shapes {
+                let frames = LiveFrames(
+                    size: size, division: nil, source: source, foot: foot, pad: true, typing: false)
+                let pad = try #require(frames.pad)
+                #expect(pad.height >= 150 && CGRect(origin: .zero, size: size).contains(pad))
+                #expect(!pad.intersects(frames.picture) && !pad.intersects(frames.foot))
+                // A strip needs no more height than it has.
+                let natural = frames.picture.width * source.height / source.width
+                #expect(frames.picture.height >= min(160, natural.rounded(.down)))
+            }
         }
-        for size in [CGSize(width: 466, height: 600), CGSize(width: 680, height: 397), CGSize(width: 320, height: 420)]
-        {
-            #expect(LiveDeckLayout(size: size, division: nil, enabled: true, preference: nil).pad == nil)
-            let chosen = LiveDeckLayout(size: size, division: nil, enabled: true, preference: true)
-            let pad = try #require(chosen.pad)
-            #expect(pad.height >= 150 && chosen.picture.height >= 160)
-            #expect(CGRect(origin: .zero, size: size).contains(pad))
+        // Too low for both: the picture keeps it all.
+        let low = CGSize(width: 375, height: 290)
+        #expect(!LiveFrames.hasPad(size: low, division: nil, wanted: true, typing: false))
+        // Side by side the two are as wide as each other, and stand in from
+        // the edges as the foot under them does.
+        let wide = CGSize(width: 867, height: 520)
+        let frames = LiveFrames(
+            size: wide, division: nil, source: shapes[0], foot: foot, pad: true, typing: false)
+        let pad = try #require(frames.pad)
+        #expect(frames.picture.minX == Measure.edge && pad.maxX == wide.width - Measure.edge)
+        #expect(frames.picture.width == pad.width && pad.minX - frames.picture.maxX >= LiveFrames.between)
+    }
+
+    @Test func aNoticeNeverCoversThePicture() {
+        for (width, height) in [(393.0, 660.0), (466, 600), (951, 580)] {
+            let size = CGSize(width: width, height: height)
+            for source in shapes {
+                for typing in [false, true] {
+                    let frames = LiveFrames(
+                        size: size, division: nil, source: source, foot: foot, pad: false, typing: typing)
+                    let (picture, notice) = frames.noticed(52, source: source)
+                    let scale = min(picture.width / source.width, picture.height / source.height)
+                    let shown = CGRect(
+                        x: picture.midX - source.width * scale / 2, y: picture.midY - source.height * scale / 2,
+                        width: source.width * scale, height: source.height * scale)
+                    #expect(!notice.intersects(shown.insetBy(dx: 0.01, dy: 0.01)) && !notice.intersects(frames.foot))
+                    #expect(CGRect(origin: .zero, size: size).contains(notice))
+                }
+            }
         }
     }
 
@@ -186,7 +266,13 @@ import UIKit
     }
 
     @Test func controlsHaveSymbols() {
-        for name in ["hand.tap", "rectangle.and.hand.point.up.left", "cursorarrow.click.2", "dot.scope"] {
+        for name in [
+            "hand.tap", "hand.draw", "rectangle.and.hand.point.up.left", "dot.scope", "arrow.up.and.down", "command",
+            "return", "escape", "arrow.right.to.line", "delete.left", "character.textbox", "doc.on.doc",
+            "doc.on.clipboard", "arrow.uturn.backward", "keyboard", "keyboard.chevron.compact.down", "dial.medium",
+            "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left", "rectangle", "key.slash",
+            "lock.display", "display", "macwindow", "display.trianglebadge.exclamationmark",
+        ] {
             #expect(UIImage(systemName: name) != nil, "Missing symbol \(name)")
         }
     }

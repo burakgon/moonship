@@ -3,6 +3,7 @@
 # on the folding iPhone's cover, its inner screen, and a standard iPhone.
 #
 #   pictures.sh up [--tree DIR] [--app APP] [--bin MOONSHIP] [--scene main|gh] [--hours N] [--sim duo|phone]
+#                  [--direct]
 #       Starts the lab in the background: integration.sh and simulator.sh of
 #       DIR (default: the tree this script is in) on a loopback sshd, with
 #       stand-in agents only and the scene's believable data, then wires both
@@ -18,6 +19,17 @@
 #       with pull request #128 from a printing stand-in of gh). The lab ends
 #       by itself after N hours (default 4). --sim names the simulator the
 #       harness hands the lab to (default duo); the other is wired after it.
+#       --direct also runs the lab's own Moonship Direct (direct-fixture.sh,
+#       with the debug build of DIR/mobile/Host), on 127.0.0.1 and with
+#       stand-in screens alone. The app pairs with it when it is launched with
+#       -MoonshipTestDirect; the route sheet:screens lists what it shares, and
+#       -MoonshipTestWindow ID opens one of them.
+#   pictures.sh screens SET|off|on|revoked|stall|go|log
+#       What that computer shares from now on: a SET of lab-screens.py (main,
+#       the default, many, viewonly, none, permission, gone, resized, covered,
+#       broken, wide, tall); sharing itself off or on; every device's key
+#       revoked (-MoonshipTestDirect new gets another); the helper made to
+#       answer no one, and to go on; and what input reached it, a line each.
 #   pictures.sh shoot NAME cover|inner|phone [launch arguments...]
 #       Moves the hinge if needed, launches the app with -MoonshipTestHost and
 #       the arguments (routes: -MoonshipTestOpen STEP[,STEP...], see
@@ -116,6 +128,7 @@ picture() {
 
 up() {
     local tree=$here app= bin=${MS_TEST_BIN:-} scene=main hours=4 first=$duo second=$phone
+    local -a direct=()
     while [[ $# -gt 0 ]]; do
         case $1 in
         --tree) tree=$(cd "$2" && pwd); shift 2 ;;
@@ -124,9 +137,15 @@ up() {
         --scene) scene=$2; shift 2 ;;
         --hours) hours=$2; shift 2 ;;
         --sim) [[ $2 == phone ]] && first=$phone second=$duo; shift 2 ;;
+        --direct) direct=(yes); shift ;;
         *) die "unknown $1" ;;
         esac
     done
+    if [[ ${#direct[@]} -gt 0 ]]; then
+        [[ -x "$tree/mobile/Host/.build/debug/moonship-direct" ]] ||
+            die "build the helper first: swift build --package-path mobile/Host"
+        direct=("$tree/mobile/Scripts/direct-fixture.sh")
+    fi
     [[ ! -e "$state/lab.pid" ]] || die "a lab is up ($state); run down first"
     need "$first" "$([[ $first == "$phone" ]] && echo 'iPhone 17' || echo 'iPhone Duo')" "MS_DUO or MS_PHONE"
     [[ "$bin" == /* && -x "$bin" ]] || die "pass --bin with the absolute path of a desktop moonship"
@@ -166,7 +185,7 @@ up() {
         exec env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" PATH="$system_path" SHELL=/bin/sh \
             LANG=en_US.UTF-8 TMPDIR="${TMPDIR:-/tmp}" MS_TEST_BIN="$bin" "${vars[@]}" \
             /usr/bin/python3 -I -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' \
-            "$tree/mobile/Scripts/integration.sh" "$tree/mobile/Scripts/simulator.sh" "$first" \
+            "$tree/mobile/Scripts/integration.sh" ${direct[@]+"${direct[@]}"} "$tree/mobile/Scripts/simulator.sh" "$first" \
             /bin/sh -c 'echo "$MS_TEST_DIR" >"$1/lab.dir"; echo $$ >"$1/sleeper.pid"; exec /bin/sleep "$2"' \
             sleeper "$state" "$((hours * 3600))"
     ) >"$state/lab.log" 2>&1 </dev/null &
@@ -204,7 +223,40 @@ up() {
         down >/dev/null 2>&1 || true
         die "the lab's sshd listens beyond loopback: stopped"
     fi
+    if [[ ${#direct[@]} -gt 0 ]]; then
+        "$tree/mobile/Scripts/lab-screens.py" "$dir" main || die "the lab has no Moonship Direct; see $state/lab.log"
+        echo "  Moonship Direct with stand-in screens (pictures.sh screens)"
+    fi
     echo "wired; $state"
+}
+
+# The lab's own Moonship Direct, as its computer has it.
+helper() {
+    local dir=$1
+    shift
+    env -i HOME="$dir" MOONSHIP_RUNTIME_DIR="$dir/run" PATH="$system_path" \
+        "$dir/Applications/Moonship.app/Contents/Helpers/moonship-direct" "$@"
+}
+
+screens() {
+    [[ $# -eq 1 ]] || die "screens SET|off|on|revoked|stall|go|log"
+    local dir pid
+    dir=$(cat "$state/lab.dir" 2>/dev/null) || die "the lab is not up"
+    [[ -d "$dir/Direct" ]] || die "the lab is up without --direct"
+    # Its server alone: by the lab's folder in its environment.
+    pid=$(ps -E -U "$(id -u)" -o pid=,command= | grep -F "MS_DIRECT_FIXTURE=$dir" | grep -F 'moonship-direct serve' |
+        awk '{print $1}' | head -1)
+    case $1 in
+    off | on)
+        python3 -I -c 'import json, sys; s = json.load(open(sys.argv[1])); s["screens"] = sys.argv[2] == "on"; s["input"] = s["screens"]; print(json.dumps(s))' \
+            "$dir/Direct/settings.json" "$1" | helper "$dir" configure
+        ;;
+    revoked) helper "$dir" revoke-all ;;
+    stall) kill -STOP "$pid" ;;
+    go) kill -CONT "$pid" ;;
+    log) cat "$dir/screens.log" 2>/dev/null || true ;;
+    *) "$here/mobile/Scripts/lab-screens.py" "$dir" "$1" ;;
+    esac
 }
 
 # Waits for the app's route to be taken (its tmp/MoonshipRoute.txt).
@@ -339,8 +391,9 @@ shift || true
     up) up "$@" ;;
     shoot) shoot "$@" ;;
     tap) tap "$@" ;;
+    screens) screens "$@" ;;
     down) down ;;
-    *) sed -n 2,40p "$0"; exit 2 ;;
+    *) awk 'NR > 1 { if (!/^#/) exit; print }' "$0"; exit 2 ;;
     esac
     exit
 }

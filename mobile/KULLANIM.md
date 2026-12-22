@@ -139,6 +139,13 @@ gösterir; birini açmak onu telefona yönlendirir, **Durdur** kapatır.
 tarayıcı sayfalarını ve simülatörlerini listeler; her biri Direct
 üzerinden canlı görünür.
 
+**Denetimi Al** ile dokunuş tıklama, basılı tutulan parmak sağ tık,
+gezdirilen parmak kaydırma olur. Satırın ilk düğmesi bunu sürüklemeye ya da
+görüntünün altındaki bir izleme dörtgenine çevirir; ötekiler Mac’in
+tuşları, metin alanı ve denetimin sonudur. Mac’i aynı anda tek aygıt
+denetler: denetimi en son alan. Denetim, görüntü kesilince ve uygulamadan
+çıkınca biter; Mac’te hiçbir şey basılı kalmaz.
+
 ## Geniş ekranlar ve klavye
 
 iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve

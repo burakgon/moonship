@@ -40,7 +40,7 @@ final class LiveCapture {
         case display(CGDirectDisplayID)
         case window(CGWindowID, pid_t)
         #if DEBUG
-            case test
+            case test(String)
         #endif
     }
     let target: Target
@@ -58,16 +58,8 @@ final class LiveCapture {
         guard settings.screens else { return .init(state: .off) }
         #if DEBUG
             if HostStore.fixtureDirectory != nil {
-                return .init(
-                    state: .available, allowsInput: settings.input,
-                    sources: [
-                        .init(id: "sample-mac", kind: .display, name: "Studio", title: "", width: 1600, height: 1000),
-                        .init(
-                            id: "sample-web", kind: .browser, name: "Browser", title: "Orbit", width: 1280, height: 720),
-                        .init(
-                            id: "sample-sim", kind: .simulator, name: "Simulator", title: "Duo", width: 720,
-                            height: 1248),
-                    ])
+                try await TestScreens.hush()
+                return TestScreens.catalog(settings)
             }
         #endif
         guard CGPreflightScreenCaptureAccess() else { return .init(state: .permission) }
@@ -133,8 +125,8 @@ final class LiveCapture {
                     throw LinkFailure.invalid
                 }
                 return try LiveCapture(
-                    target: .test, filter: nil, size: CGSize(width: info.width, height: info.height),
-                    quality: request.quality, allowInput: settings.input)
+                    target: .test(info.id), filter: nil, size: CGSize(width: info.width, height: info.height),
+                    quality: request.quality, allowInput: list.allowsInput)
             }
         #endif
         guard CGPreflightScreenCaptureAccess() else { throw LinkFailure.rejected }
@@ -195,13 +187,17 @@ final class LiveCapture {
 
     func start() async throws {
         #if DEBUG
-            if case .test = target {
+            if case .test(let id) = target {
                 synthetic = Task.detached(priority: .userInitiated) { [output, header, pointer] in
                     do {
                         var number = 0
                         var deadline = ContinuousClock.now
+                        if TestScreens.isBroken(id) { throw LinkFailure.rejected }
                         while !Task.isCancelled {
-                            output.sink.yield(try TestPattern.sample(header, index: number, pointer: pointer.value))
+                            // Closed or hidden while it is shown, as a window's own stream ends.
+                            if number % 15 == 14, TestScreens.surface(id) == nil { throw LinkFailure.disconnected }
+                            output.sink.yield(
+                                try TestScreens.picture(of: id, header, index: number, pointer: pointer.value))
                             number += 1
                             deadline = max(.now, deadline + .nanoseconds(1_000_000_000 / header.rate))
                             try await Task.sleep(until: deadline, clock: .continuous)
@@ -227,8 +223,10 @@ final class LiveCapture {
     func perform(_ packet: ControlPacket) throws {
         guard header.allowsInput, packet.valid else { throw LinkFailure.rejected }
         #if DEBUG
-            if case .test = target {
+            if case .test(let id) = target {
+                try TestScreens.check(id, header: header)
                 pointer.set(.init(x: packet.x, y: packet.y))
+                TestScreens.note(packet)
                 return
             }
         #endif

@@ -408,7 +408,7 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("chat-menu-about")
             } else {
                 Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
-                Button("Screens", systemImage: "rectangle.on.rectangle") { fleet.panel = .live(host.id, nil) }
+                Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
                 Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                     host.toggleFullScreen(terminal.id)
                 }
