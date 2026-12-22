@@ -606,6 +606,11 @@ pub struct TasksPage {
     /// The task whose "…" was pressed last: its menu is that one's, though
     /// another is chosen while it stands open.
     offered: Option<(usize, String)>,
+    /// What the menu of a task's row in the Sidebar chose for it, done here
+    /// once its computer has told the task.
+    wanted: Option<(usize, String, &'static str)>,
+    /// Something was done to a task: the Sidebar's rows are read anew.
+    pub done: bool,
     list_scroll: i32,
     detail_scroll: i32,
     /// The task chosen is to be in sight in the list, until the wheel turns
@@ -630,6 +635,19 @@ pub struct TasksPage {
     pub tipped: bool,
     /// What the window's own buttons take of its head (`Head::clear`).
     pub clear: (i32, i32),
+}
+
+/// What the menu of a task's row in the Sidebar offers of what this page
+/// does with one, by whether it is on and whether it runs: the words, as
+/// the page has them, and what each does.
+pub fn row_offers(on: bool, running: bool) -> [(&'static str, &'static str); 5] {
+    [
+        if on { ("Turn Off", "off") } else { ("Turn On", "on") },
+        if running { ("Stop Run", "stop") } else { ("Run Now", "run") },
+        ("Edit", "edit"),
+        ("Duplicate", "duplicate"),
+        ("Delete…", "delete"),
+    ]
 }
 
 /// What the page lays out: its parts, each where it is.
@@ -923,6 +941,8 @@ impl TasksPage {
             notice: None,
             deleting: None,
             offered: None,
+            wanted: None,
+            done: false,
             list_scroll: 0,
             detail_scroll: 0,
             seek: false,
@@ -1015,6 +1035,7 @@ impl TasksPage {
                         self.chosen = self.sections.iter().enumerate().find_map(|(at, s)| s.tasks.first().and_then(|t| t.str("id")).map(|id| (at, id.to_owned())));
                         self.ask_history(&waker);
                     }
+                    self.do_wanted(&waker);
                 }
                 Answer::History(at, task, Ok(text)) => {
                     let runs = J::parse(&text).map(|told| told.arr("runs").to_vec()).unwrap_or_default();
@@ -1038,9 +1059,13 @@ impl TasksPage {
                         }
                         Err(why) => self.say(&why, Tone::Bad),
                     }
+                    self.done = true;
                     self.ask(&waker);
                 }
-                Answer::Saved => self.ask(&waker),
+                Answer::Saved => {
+                    self.done = true;
+                    self.ask(&waker);
+                }
                 Answer::Preview(stamp, result) => {
                     let Some(form) = &mut self.form else { continue };
                     if stamp != form.asked_preview {
@@ -1439,16 +1464,51 @@ impl TasksPage {
         form.send(section.connection.clone(), Some(self.tell.clone()), waker);
     }
 
-    /// Goes to a task of `computer`, from its row in the Sidebar.
-    pub fn go_to(&mut self, waker: &Waker, computer: &str, id: String) {
+    /// Does what a menu of a task chose to the one chosen, by its word
+    /// (`row_offers`).
+    fn do_to_chosen(&mut self, waker: &Waker, what: &str) {
+        match what {
+            "run" | "stop" | "duplicate" => self.act(waker, what),
+            "delete" => self.deleting.clone_from(&self.chosen),
+            "edit" => self.edit(waker),
+            // It may have been turned on or off elsewhere since it was told.
+            "on" | "off" => {
+                if let Some((at, id)) = self.chosen.clone()
+                    && self.chosen_task().is_some_and(|(_, task)| task.flag("on") == (what == "off"))
+                {
+                    self.switch(waker, at, id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Goes to a task of `computer`, from its row in the Sidebar, and does
+    /// what that row's menu chose for it.
+    pub fn go_to(&mut self, waker: &Waker, computer: &str, id: String, what: Option<&'static str>) {
         let Some(at) = self.sections.iter().position(|section| section.computer == computer) else { return };
         if self.let_go() {
             self.say(KEPT, Tone::Plain);
         }
         self.deleting = None;
-        self.chosen = Some((at, id));
+        self.chosen = Some((at, id.clone()));
         (self.detail_scroll, self.seek) = (0, true);
         self.ask_history(waker);
+        self.wanted = what.map(|what| (at, id, what));
+        self.do_wanted(waker);
+    }
+
+    /// Does what the menu of a row chose, once its task is told; where its
+    /// computer could not tell its tasks, the list says so.
+    fn do_wanted(&mut self, waker: &Waker) {
+        let Some((at, id, what)) = self.wanted.take() else { return };
+        let Some(section) = self.sections.get(at) else { return };
+        match section.state {
+            State::Asking => self.wanted = Some((at, id, what)),
+            State::Ready if section.task(&id).is_none() => self.say("That task is gone: nothing was done.", Tone::Warn),
+            State::Ready if self.chosen == Some((at, id)) => self.do_to_chosen(waker, what),
+            _ => {}
+        }
     }
 
     /// What a menu of the form chose, as `kind:value`.
@@ -1467,19 +1527,9 @@ impl TasksPage {
                 self.ask_history(waker);
             }
             match value {
-                "duplicate" => self.act(waker, "duplicate"),
-                "delete" => self.deleting.clone_from(&self.chosen),
-                "run" => self.act(waker, "run"),
-                "stop" => self.act(waker, "stop"),
-                "edit" => self.edit(waker),
-                "switch" => {
-                    if let Some(Spot::Switch(at, id)) = self.folded.iter().find(|spot| matches!(spot, Spot::Switch(..))).cloned() {
-                        self.switch(waker, at, id);
-                    }
-                }
                 "new" => self.new_task(waker, None),
                 "search" => self.focus = Some(Spot::Search),
-                _ => {}
+                _ => self.do_to_chosen(waker, value),
             }
             return;
         }
@@ -1541,8 +1591,8 @@ impl TasksPage {
         let on = self.chosen_task().is_some_and(|(_, task)| task.flag("on"));
         let folded = self.folded.iter().filter_map(|spot| {
             let (words, value) = match spot {
-                Spot::Switch(..) if on => ("Turn Off", "switch"),
-                Spot::Switch(..) => ("Turn On", "switch"),
+                Spot::Switch(..) if on => ("Turn Off", "off"),
+                Spot::Switch(..) => ("Turn On", "on"),
                 Spot::RunNow => ("Run Now", "run"),
                 Spot::Stop => ("Stop Run", "stop"),
                 Spot::Edit => ("Edit", "edit"),

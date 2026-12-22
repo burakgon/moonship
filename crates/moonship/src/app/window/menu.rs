@@ -127,6 +127,9 @@ pub(super) enum Offer {
     Resume(Connection, crate::app::conversations::Conversation, bool),
     /// A choice of the Scheduled Tasks page's form.
     TaskChoice(crate::app::tasks_page::S, String),
+    /// Of a scheduled task's row in the Sidebar, by the task's id
+    /// (`window/tasks_page.rs`).
+    Task(String, &'static str),
     /// A choice of the Issues page.
     IssueChoice(crate::app::issues_page::Which, String),
     /// What a menu of a project's actions or of Open In does.
@@ -1043,6 +1046,7 @@ impl Viewer {
                 rows[page as usize] = false;
                 menu.add("Hide from Sidebar", Offer::Setting("sidebar-rows", crate::settings::sidebar_rows_value(rows)));
             }
+            Action::Task(index) => return self.task_row_menu(index),
             Action::Starting(id) => {
                 menu.add("Try Again…", Offer::List(Action::Starting(id)));
                 menu.add("Dismiss", Offer::Dismiss(id));
@@ -1183,6 +1187,7 @@ impl Viewer {
             Offer::AgentsHead(word) => self.agents_head(view, word),
             Offer::Keys(word) => self.keys_more(view, word),
             Offer::TaskChoice(which, value) => self.task_choice(view, which, &value),
+            Offer::Task(id, what) => self.task_row_do(view, id, what),
             Offer::IssueChoice(which, value) => self.issue_choice(view, which, &value),
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),

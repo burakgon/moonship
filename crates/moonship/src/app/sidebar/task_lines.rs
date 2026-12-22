@@ -27,6 +27,14 @@ pub struct TaskLine {
     pub chat: bool,
 }
 
+impl TaskLine {
+    /// Whether there is a last run to open: its Terminal, or the
+    /// conversation it kept.
+    pub fn opens(&self) -> bool {
+        self.terminal.is_some() || !self.session.is_empty()
+    }
+}
+
 impl Bar {
     /// Whether Terminal `id` holds the conversation of a task's run, which
     /// went to `chat`, kept as `session`, in `workspace`. Most runs end

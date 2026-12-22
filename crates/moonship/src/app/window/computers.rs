@@ -1211,7 +1211,7 @@ impl Viewer {
             return;
         }
         if task.session.is_empty() {
-            return self.open_task(view, task.id);
+            return self.open_task(view, task.id, None);
         }
         let conversation = crate::app::conversations::Conversation {
             agent: task.agent.clone(),

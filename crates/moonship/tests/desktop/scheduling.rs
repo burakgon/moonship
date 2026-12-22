@@ -434,6 +434,54 @@ fn a_tasks_last_run_opens_its_conversation_and_no_terminal_that_has_its_number_s
     assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).count(), 3, "{layout}");
 }
 
+/// A right press on a task's row in the Sidebar offers its last run, the
+/// task on its page, and all that page can do with it; what is done there
+/// the row says at once.
+#[test]
+fn a_right_press_on_a_tasks_row_in_the_sidebar_offers_its_last_run_and_all_its_page_does() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    task(&host, "Backup", "daily 09:00");
+    let review = task(&host, "Nightly review", "daily 22:00");
+    let mut app = window(&host);
+    row_says(&mut app, &review, " Not run yet");
+    let row = format!("task {review}");
+    let own = ["Turn Off", "Run Now", "Edit", "Duplicate", "Delete…"];
+    let menu = app.menu_of(&row);
+    assert_eq!(menu, [&["Show in Scheduled Tasks"][..], &own].concat());
+    app.choose("Turn Off");
+    see(&mut app, "\ntasks title Nightly review ");
+    see(&mut app, "\ntasks switch Nightly review ");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks switch Nightly review ") && line.ends_with(" off")));
+    assert!(host.ok(&["tasks", "list"]).matches(r#""on":false"#).count() == 1);
+    row_says(&mut app, &review, " | Off");
+    // Off the page again, and once it has run.
+    ran(&host, &review, 1);
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\ntasks page "));
+    app.ask("focus out");
+    app.ask("focus in");
+    row_says(&mut app, &review, " | 1 run | ");
+    let menu = app.menu_of(&row);
+    assert_eq!(menu, ["Open Last Run", "Show in Scheduled Tasks", "Turn On", "Run Now", "Edit", "Duplicate", "Delete…"]);
+    // Turned on elsewhere while the menu stood open, it stays on.
+    host.ok(&["tasks", "resume", &review]);
+    app.choose("Turn On");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks switch Nightly review ") && line.ends_with(" on")));
+    assert!(!host.ok(&["tasks", "list"]).contains(r#""on":false"#));
+    app.menu_of(&row);
+    app.choose("Edit");
+    see(&mut app, "\ntasks title Edit Task ");
+    assert!(app.scene().lines().any(|line| line.starts_with("tasks field Name ") && line.ends_with(" Nightly review")), "{}", app.scene());
+    // Another choice while the page stands open is that task's too.
+    let backup = app.scene().lines().find(|line| line.starts_with("task ") && line.contains(" Backup | ")).map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap();
+    app.menu_of(&backup);
+    app.choose("Delete…");
+    see(&mut app, "Delete “Backup”?");
+    assert!(host.ok(&["tasks", "list"]).contains(r#""name":"Backup""#));
+}
+
 /// The task the arrow keys go to is always in sight in a list longer than
 /// the page, and as tasks are deleted elsewhere the ones left stand where
 /// one looks, not over it.

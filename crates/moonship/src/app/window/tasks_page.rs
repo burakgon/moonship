@@ -48,15 +48,50 @@ impl Viewer {
     }
 
     /// Opens the page on a task of the computer in front, as from its row
-    /// in the Sidebar.
-    pub(super) fn open_task(&mut self, view: View, id: String) {
+    /// in the Sidebar; `what` that row's menu chose for it is done there.
+    pub(super) fn open_task(&mut self, view: View, id: String, what: Option<&'static str>) {
         if self.tasks_page.is_none() {
             self.handle(view, Event::Command(Command::ScheduledTasks as isize));
         }
         if let Some(page) = &mut self.tasks_page {
-            page.go_to(&view.waker(), self.connection.name(), id);
+            page.go_to(&view.waker(), self.connection.name(), id, what);
         }
         view.request_frame();
+    }
+
+    /// The menu of a task's row in the Sidebar: its last run where there is
+    /// one to open, itself on its page, and what that page does with it.
+    pub(super) fn task_row_menu(&self, index: usize) -> Menu {
+        let mut menu = Menu::new();
+        let Some(line) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)) else { return menu };
+        let Some(row) = self.task_rows.rows().unwrap_or_default().iter().find(|row| row.id == line.id) else { return menu };
+        menu.caption(&line.name);
+        let offer = |what| Offer::Task(line.id.clone(), what);
+        if line.opens() {
+            menu.add("Open Last Run", offer("open"));
+        }
+        menu.add("Show in Scheduled Tasks", offer("show"));
+        menu.rule();
+        for (words, what) in crate::app::tasks_page::row_offers(row.on, row.running()) {
+            if what == "delete" {
+                menu.rule();
+                menu.add(words, offer(what));
+                menu.danger();
+            } else {
+                menu.add(words, offer(what));
+            }
+        }
+        menu
+    }
+
+    /// What was chosen in it.
+    pub(super) fn task_row_do(&mut self, view: View, id: String, what: &'static str) {
+        if what != "open" {
+            return self.open_task(view, id, Some(what).filter(|what| *what != "show"));
+        }
+        if let Some(at) = self.bar.as_ref().and_then(|bar| bar.tasks.iter().position(|task| task.id == id)) {
+            self.list_action(view, crate::app::sidebar::Action::Task(at));
+        }
     }
 
     /// "Repeat This…" of a message the person said in a chat: the form of
@@ -106,6 +141,9 @@ impl Viewer {
             }
             Event::Wake => {
                 page.wake(view);
+                if std::mem::take(&mut page.done) {
+                    self.task_rows.ask_again();
+                }
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {

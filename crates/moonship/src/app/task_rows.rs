@@ -67,6 +67,11 @@ impl TaskRow {
         }
     }
 
+    /// Whether a run of it is under way, or waits for the person.
+    pub fn running(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| matches!(last.end.as_str(), "running" | "asking"))
+    }
+
     pub fn last_words(&self) -> String {
         self.last.as_ref().map_or_else(String::new, |last| format!("{} · {}", last.when, short_end(&last.end, &last.words)))
     }
@@ -128,7 +133,7 @@ pub fn words(rows: &[TaskRow], next: String) -> (String, bool) {
     if failed > 0 {
         return (format!("{failed} failed"), true);
     }
-    let running = rows.iter().filter(|row| row.last.as_ref().is_some_and(|last| matches!(last.end.as_str(), "running" | "asking"))).count();
+    let running = rows.iter().filter(|row| row.running()).count();
     if running > 0 {
         return (format!("{running} running"), false);
     }
@@ -148,6 +153,11 @@ pub struct TaskRows {
 impl TaskRows {
     pub fn rows(&self) -> Option<&[TaskRow]> {
         self.rows.as_deref()
+    }
+
+    /// Something was done to a task: what the rows say of it is old.
+    pub fn ask_again(&mut self) {
+        self.asked = None;
     }
 
     /// Asks the computer in front, where it is time: at once where it is
