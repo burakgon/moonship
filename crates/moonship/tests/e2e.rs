@@ -3214,6 +3214,38 @@ fn keys_with_control_or_command_type_no_text() {
     wait_until_sent(&ms, &id, "^[[49;5u^[[49;9u1");
 }
 
+/// ⇧⌘F is nobody's, as ⇧⌘Y: a program that asks for such keys has them, and
+/// to one that does not they type nothing.
+#[test]
+fn the_letter_of_find_with_shift_is_the_programs_as_any_key_that_is_nobodys() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "printf '\\033[>1u'; stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    let plain = ms.open(&["sh", "-c", "stty raw -echo; printf 'ready\\r\\n'; exec cat -v"]);
+    for id in [&id, &plain] {
+        ms.wait_for_screen(id, |rows| rows[0] == "ready");
+    }
+    let press = |app: &mut AppWindow| {
+        key(app, "down", 0x03, COMMAND | SHIFT, ["F", "f", "F"]);
+        key(app, "down", 0x10, COMMAND | SHIFT, ["Y", "y", "Y"]);
+        key(app, "down", 0x07, 0, ["x", "x", "X"]);
+    };
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    press(&mut app);
+    // The key a Linux menu showed for it.
+    if cfg!(target_os = "linux") {
+        key(&mut app, "down", 0x03, CONTROL | SHIFT | OPTION, ["\u{6}", "f", "F"]);
+        wait_until_sent(&ms, &id, "^[[102;10u^[[121;10ux^[[102;8u");
+    } else {
+        wait_until_sent(&ms, &id, "^[[102;10u^[[121;10ux");
+    }
+    drop(app);
+    let mut app = AppWindow::open(&ms, &plain);
+    app.frame(&ms);
+    press(&mut app);
+    wait_until_sent(&ms, &plain, "x");
+}
+
 #[test]
 fn the_app_reports_every_key_to_a_program_that_asked() {
     let ms = Moonship::new();

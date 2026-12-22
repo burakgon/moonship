@@ -3,6 +3,7 @@
 //! reads its keys from the table does on a key what its row says.
 use super::*;
 
+const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const OPTION: usize = 1 << 19;
 const COMMAND: usize = 1 << 20;
@@ -157,6 +158,26 @@ fn the_shortcuts_head_holds_the_find_field_and_its_menu_asks_before_every_key_is
     until(|| !std::fs::read_to_string(&file).unwrap_or_default().contains("keybind"));
     until(|| line(&mut app, "keys-filter changed ").ends_with(" 0"));
     assert!(app.scene().contains("\nsetting-page keyboard-shortcuts "), "{}", app.scene());
+}
+
+/// A line of keys for a command there is no more, as Find in Files, is told
+/// where keys are set and does no more than that: the lines after it are
+/// read, and the keys that command came with are the command's a person gives
+/// them to.
+#[test]
+fn a_line_for_a_command_that_went_is_told_and_the_lines_after_it_give_their_keys() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "keybind = super+shift+j=find_in_files\nkeybind = super+shift+f=keyboard_shortcuts\n").unwrap();
+    let mut app = window(&host);
+    // Pressed as the menus show it: on Linux Ctrl+Shift+F is Find.
+    let (held, shown) = if cfg!(target_os = "linux") { (CONTROL | SHIFT | OPTION, "Ctrl+Alt+Shift+F") } else { (COMMAND | SHIFT, "⇧⌘F") };
+    key(&mut app, 0x3, held, "f");
+    see(&mut app, "\nkeys page ");
+    let told = line(&mut app, "keys problem ");
+    assert!(told.contains(" Line 1 of the settings file was skipped: ") && told.contains("find_in_files"), "{}", app.scene());
+    app.ask("commit keyboard shortcuts");
+    until(|| line(&mut app, "keys-row keyboard_shortcuts ").contains(shown));
 }
 
 /// A right press on a command's row offers what can be done with its keys:

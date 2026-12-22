@@ -287,6 +287,12 @@ fn a_second_device_answering_in_the_same_chat_never_silently_reuses_the_draft() 
     send_key(&mut app, 0x24, 0);
     app.click("chat 2.send");
     see(&mut app, "chat 2.draft ");
+    // The key of Find opens its field, and not the same with Shift.
+    press_find(&mut app, true);
+    assert!(!app.scene().contains("chat 2.close-search "), "{}", app.scene());
+    press_find(&mut app, false);
+    see(&mut app, "chat 2.close-search ");
+    app.click("chat 2.close-search");
     app.click("chat 2.find");
     app.ask("commit tablet");
     see(&mut app, "chat 2.matches.2");

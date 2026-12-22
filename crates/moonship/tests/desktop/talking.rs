@@ -3619,6 +3619,24 @@ fn select_all_and_copy_are_of_what_find_over_a_chat_looks_for() {
     assert!(app.ask("copy").starts_with("ok Idle"), "{}", app.scene());
 }
 
+/// The key of Find with Shift is nobody's over a conversation too: no Find
+/// opens, and the message being written stays as it is, none of it selected.
+#[test]
+fn the_key_of_find_with_shift_finds_nothing_in_a_conversation() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    app.ask("commit a draft");
+    press_find(&mut app, true);
+    app.ask("commit er");
+    assert_eq!(composer(&mut app), "a drafter");
+    assert!(!app.scene().contains("\nfind bar "), "{}", app.scene());
+    press_find(&mut app, false);
+    see(&mut app, "\nfind bar ");
+}
+
 #[test]
 fn an_approval_past_64_kb_is_fetched_whole_before_it_can_be_allowed() {
     let host = Client::new();

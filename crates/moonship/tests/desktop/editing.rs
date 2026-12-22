@@ -928,6 +928,71 @@ fn select_all_in_a_file_only_read_is_of_the_field_that_has_the_keys() {
     assert!(copied(&mut app).starts_with("a line of an old file\na line"), "{}", app.scene());
 }
 
+/// Where the key of Find opens a field, the same with Shift opens nothing and
+/// writes nothing; and in that field it selects nothing, so that what is
+/// typed next stands after the words.
+#[test]
+fn the_key_of_find_with_shift_finds_nothing_in_a_file_a_review_settings_and_a_terminal() {
+    let host = Client::new();
+    only_read(&host);
+    let mut app = start(&host);
+    // Room for the review's search field.
+    app.ask("resize 1736 1133");
+    for (place, field) in [("a file", "file find"), ("a file only read", "files seen big"), ("a review", "change search"), ("Settings", "setting search"), ("a Terminal", "find bar")] {
+        match place {
+            "a file only read" => {
+                app.click("explorer-file old.txt");
+                see(&mut app, "\nfiles seen big ");
+            }
+            "a review" => {
+                app.ask("review-changes");
+                see(&mut app, "\nchange-line 2 ");
+            }
+            "Settings" => {
+                app.ask("command 1");
+                see(&mut app, "\nsetting search ");
+            }
+            // With the review away, and the files.
+            "a Terminal" => {
+                press(&mut app, 0, ESCAPE);
+                until(|| !app.scene().contains("\nchange-line "));
+                app.ask("command 7");
+                until(|| !app.scene().contains("\nfiles seen big "));
+                app.ask("command 7");
+                until(|| !app.scene().contains("\nfiles-lines "));
+            }
+            _ => {}
+        }
+        // Settings has its field at all times, and it the keys once it finds.
+        let finds = |app: &mut App| {
+            let scene = app.scene();
+            scene.lines().find(|line| line.starts_with(&format!("{field} "))).is_some_and(|line| match place {
+                "Settings" => line.contains(" focus"),
+                "a file only read" => !line.contains(" find none "),
+                _ => true,
+            })
+        };
+        assert!(!finds(&mut app), "{place}: {}", app.scene());
+        press_find(&mut app, true);
+        assert!(!finds(&mut app), "{place}: {}", app.scene());
+        press_find(&mut app, false);
+        until(|| finds(&mut app));
+        app.ask("commit alpha");
+        press_find(&mut app, true);
+        app.ask("commit bet");
+        app.ask("select-all");
+        assert_eq!(copied(&mut app), "alphabet", "{place}");
+        // The words go, and then the field: with Settings, whose field it is.
+        while finds(&mut app) {
+            press(&mut app, 0, ESCAPE);
+        }
+        if place == "a file" {
+            app.ask("select-all");
+            assert_eq!(copied(&mut app), "Original");
+        }
+    }
+}
+
 #[test]
 fn cut_takes_what_is_selected_out_of_every_card() {
     let host = Client::new();

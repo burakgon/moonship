@@ -226,6 +226,26 @@ fn github_fixture(host: &Client) {
 
 const FOLDER_WINDOW: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
 
+/// Presses the key of Find on this system, or the same with Shift, which is
+/// nobody's: on Linux also as its menus would show a Mac's.
+fn press_find(app: &mut App, shift: bool) {
+    const SHIFT: usize = 1 << 17;
+    const CONTROL: usize = 1 << 18;
+    const OPTION: usize = 1 << 19;
+    const COMMAND: usize = 1 << 20;
+    let held: &[usize] = match (shift, cfg!(target_os = "linux")) {
+        (false, false) => &[COMMAND],
+        (false, true) => &[CONTROL | SHIFT],
+        (true, false) => &[COMMAND | SHIFT],
+        (true, true) => &[COMMAND | SHIFT, CONTROL | SHIFT | OPTION],
+    };
+    for held in held {
+        for kind in ["down", "up"] {
+            app.ask(&format!("key {kind} 3 {held:x} 66 66 46"));
+        }
+    }
+}
+
 /// Another Terminal of a project, behind the one in front.
 fn another(host: &Client, title: &str) -> String {
     let front = host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("focus ").map(str::to_owned));

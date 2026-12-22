@@ -1228,6 +1228,26 @@ mod tests {
         assert_eq!(map.command(&x), Keymap::default().command(&x));
     }
 
+    /// ⇧⌘F was the key of Find in Files, which there is no more. Nobody has
+    /// it, nor what Linux showed for it, until a person gives it to a command.
+    /// A line that names the one that went is told with its number and passed
+    /// over, and those after it do what they say.
+    #[test]
+    fn the_keys_of_a_command_that_went_are_free_and_a_line_that_names_it_is_passed_over() {
+        use crate::settings::{Settings, Steps};
+        let with = |key: &str| Chord { key: key.into(), held: COMMAND | SHIFT };
+        assert_eq!(Keymap::default().command(&with("f")), None);
+        assert_eq!(Command::numbered(231), None);
+        assert!(!menus::APP.iter().flat_map(|menu| menu.items.iter()).any(|item| matches!(item, MenuItem::Command(_, 231, ..) | MenuItem::Hidden(231, ..))));
+        let text = "keybind = super+shift+j=find_in_files\nkeybind = super+shift+k=find_in_project\nkeybind = super+shift+f=new_tab\nchat-steps = messages-only\n";
+        let (settings, told) = Settings::parse(text, &Settings::default());
+        assert!(told.len() == 2 && told.iter().zip(1..).all(|((line, why), at)| *line == at && why.contains("no command called")), "{told:?}");
+        assert_eq!(problems(text), told);
+        assert_eq!(settings.steps, Steps::Messages);
+        let map = Keymap::of(&settings.keybinds, &[]);
+        assert_eq!([map.command(&with("f")), map.command(&with("j")), map.command(&with("k"))], [Some(Command::NewTerminal), None, None]);
+    }
+
     #[test]
     fn a_change_on_the_page_writes_only_the_lines_it_needs_and_takes_back_its_own() {
         let k = Chord { key: "k".into(), held: COMMAND | SHIFT };
