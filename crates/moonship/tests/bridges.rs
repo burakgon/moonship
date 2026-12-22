@@ -2120,6 +2120,26 @@ fn type_keys(app: &mut App, words: &str) {
     }
 }
 
+/// Types é as two keys make it: a dead key and E, or what an input method
+/// makes of any two. From the first on, what is being made shows after the
+/// words, so the caret goes on, also once that key itself has come; the
+/// letter comes with the second.
+#[track_caller]
+fn type_made(app: &mut App, host: &Client) {
+    let caret = |app: &mut App| -> Vec<i32> {
+        app.ask(&format!("frame {}", host.0.join("caret.png").display()));
+        app.ask("text-cursor").split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect()
+    };
+    let before = caret(app);
+    app.ask("mark 1 ´");
+    let making = caret(app);
+    assert!(making[0] > before[0], "what is being made does not show: {before:?} {making:?}\n{}", app.scene());
+    // A key that makes no letter by itself comes after what it began.
+    send_key(app, 0x7b, 0);
+    assert_eq!(caret(app), making, "what is being made went out of sight\n{}", app.scene());
+    app.ask("key down e 0 c3a9 65 45");
+}
+
 /// Draws a frame, as a check that one is drawn at all.
 fn maybe_save_frame(app: &mut App, dir: &std::path::Path, name: &str) {
     let frame = dir.join(format!("{name}.png"));

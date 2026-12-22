@@ -236,15 +236,11 @@ impl Changes {
             editor.problem = (!editor.body.insert(text)).then_some(TOO_LONG);
             self.dirty = true;
         } else if self.find.typing {
-            self.find.field.clear_composing();
             if self.find.field.insert(text, pasted) {
                 self.scan(view);
             }
-        } else if self.filtering {
-            self.filter.clear_composing();
-            if self.filter.insert(text, pasted) {
-                self.list_top = 0.;
-            }
+        } else if self.filtering && self.filter.insert(text, pasted) {
+            self.list_top = 0.;
         }
     }
 

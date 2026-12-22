@@ -300,6 +300,32 @@ fn search_answers_the_keys_text_has_everywhere() {
     check(&mut app, "Search", &LINE_OF_TEXT, "alpha be".len(), FIELD);
 }
 
+/// A letter of two keys, as é where ´ is a dead key, is typed in a file, a
+/// task and a field like any other, and shows while it is made.
+#[test]
+fn a_letter_made_of_two_keys_shows_while_it_is_made_and_is_typed_in_every_text() {
+    let host = Client::new();
+    let mut app = start(&host);
+    let write = |app: &mut App| {
+        app.ask("select-all");
+        type_keys(app, "Caf");
+        type_made(app, &host);
+        type_keys(app, " noir");
+        app.ask("select-all");
+        assert_eq!(copied(app), "Café noir", "{}", app.scene());
+    };
+    // A file, and what is looked for in it.
+    write(&mut app);
+    app.ask("command 8");
+    write(&mut app);
+    send_key(&mut app, 0x35, 0);
+    write_a_task(&mut app);
+    write(&mut app);
+    app.ask("command 25");
+    see(&mut app, "picker card ");
+    write(&mut app);
+}
+
 /// Selects to the start of a line of text, with a key that only text has:
 /// AppKit keeps the Mac's, and on Linux it scrolls to the top.
 const TO_START: (usize, Press) = if cfg!(target_os = "macos") { (SHIFT | COMMAND, LEFT) } else { (CONTROL | SHIFT, HOME) };
@@ -403,15 +429,6 @@ fn a_terminal_keeps_its_keys_beside_a_file() {
 const PRIMARY: usize = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
 const UNDO: Press = (0x06, "z");
 
-/// Types each letter on its own, as a person does.
-fn type_letters(app: &mut App, text: &str) {
-    for letter in text.chars() {
-        let letter = letter.to_string();
-        let hex = format!("{:02x}", letter.as_bytes()[0]);
-        app.ask(&format!("key down {} 0 {hex} {hex} {hex}", if letter == " " { 31 } else { 2 }));
-    }
-}
-
 /// What a text says, with the cursor as |. Two of them at once are no
 /// letter typed, which an Undo would take back with those before it.
 fn said(app: &mut App) -> String {
@@ -425,14 +442,14 @@ fn said(app: &mut App) -> String {
 fn a_word_is_one_undo(app: &mut App) {
     app.ask("select-all");
     app.ask("commit alpha");
-    type_letters(app, " beta gamma");
+    type_keys(app, " beta gamma");
     assert_eq!(said(app), "alpha beta gamma|");
     press(app, PRIMARY, UNDO);
     assert_eq!(said(app), "alpha beta|");
     press(app, PRIMARY, UNDO);
     assert_eq!(said(app), "alpha|");
     press(app, PRIMARY, UNDO);
-    type_letters(app, "one two");
+    type_keys(app, "one two");
     press(app, PRIMARY, UNDO);
     press(app, PRIMARY | SHIFT, UNDO);
     for _ in 0..5 {
@@ -442,10 +459,10 @@ fn a_word_is_one_undo(app: &mut App) {
     press(app, PRIMARY, UNDO);
     assert_eq!(said(app), "one two|");
     // Going elsewhere and back begins another.
-    type_letters(app, "er");
+    type_keys(app, "er");
     press(app, 0, LEFT);
     press(app, 0, RIGHT);
-    type_letters(app, "s");
+    type_keys(app, "s");
     assert_eq!(said(app), "one twoers|");
     press(app, PRIMARY, UNDO);
     assert_eq!(said(app), "one twoer|");
@@ -465,14 +482,14 @@ fn an_undo_after_saving_stops_at_what_was_saved() {
     let host = Client::new();
     let mut app = start(&host);
     app.ask("select-all");
-    type_letters(&mut app, "one");
+    type_keys(&mut app, "one");
     press(&mut app, PRIMARY, (0x01, "s"));
     until(|| {
         let scene = app.scene();
         !scene.contains("files-busy") && scene.lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" false"))
     });
     assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap(), "one");
-    type_letters(&mut app, "s");
+    type_keys(&mut app, "s");
     assert_eq!(said(&mut app), "ones|");
     press(&mut app, PRIMARY, UNDO);
     assert_eq!(said(&mut app), "one|");

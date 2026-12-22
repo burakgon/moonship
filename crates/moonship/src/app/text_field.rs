@@ -600,10 +600,12 @@ impl TextField {
         let cmd = k.modifiers & COMMAND != 0;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
         let word = k.modifiers & OPTION != 0 || cfg!(target_os = "linux") && ctrl;
-        self.clear_composing();
         if k.composing {
+            // What is composed on was told before this key, as
+            // `Event::Marked`, and stays: only what came of it is typed.
             return self.insert(&k.text, false);
         }
+        self.clear_composing();
         let base = k.base.to_ascii_lowercase();
         if primary {
             match base.as_str() {

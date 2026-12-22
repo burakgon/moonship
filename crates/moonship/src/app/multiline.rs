@@ -498,11 +498,16 @@ impl Editor {
         let cmd = held & modifiers::COMMAND != 0;
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
         let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
-        self.field.clear_composing();
         self.reveal.set(true);
         if key.composing {
-            return self.insert(&key.text);
+            // What is composed on was told before this key, as
+            // `Event::Marked`, and stays: only what came of it is typed.
+            let on = (std::mem::take(&mut self.field.composing), self.field.composing_cursor);
+            let fits = self.insert(&key.text);
+            (self.field.composing, self.field.composing_cursor) = on;
+            return fits;
         }
+        self.field.clear_composing();
         if matches!(key.code, 0x7d | 0x7e) && !cmd {
             self.vertical(if key.code == 0x7e { -1 } else { 1 }, shift, rect, scale);
             return true;
