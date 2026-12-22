@@ -167,6 +167,8 @@ extension ChatFeed {
     func send(_ entry: ChatOutbox.Entry) {
         var entry = entry
         entry.home = home
+        // A compaction is asked for at once, all else waits behind a card.
+        if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
         writing.outbox.append(entry)
         deliver(entry)
     }
@@ -240,6 +242,7 @@ extension ChatFeed {
             // Once, also where two windows sent it.
             guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             problemWithSend = why
+            if fieldNote == ChatWriting.queued { fieldNote = nil }
             giveBack(ChatShared(entry.typed, entry.extras ?? ChatDraftExtras()), files: files)
             if writing !== self.writing { fieldNote = ChatWriting.moved }
             done(entry, writing)

@@ -1817,6 +1817,7 @@
 /* A chat's field: where what stands in it came from. */
 "This Terminal shows another conversation now: what you wrote for the one before stands here." = "Bu Terminal artık başka bir konuşmayı gösteriyor: öncekine yazdıklarınız burada.";
 "Two versions of this draft differed: both stand here." = "Bu taslağın iki sürümü farklıydı: ikisi de burada.";
+"It waits its turn: it goes once the question above is answered." = "Sırasını bekliyor: yukarıdaki soru yanıtlanınca gider.";
 "Or answer in your own words" = "Ya da kendi sözlerinizle yanıtlayın";
 "It went to the agent before it could be changed." = "Değiştirilemeden ajana gitti.";
 

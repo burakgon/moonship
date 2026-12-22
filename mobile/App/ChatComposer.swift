@@ -98,7 +98,6 @@ struct ChatComposer<Over: View>: View {
     private var waits: Bool { feed.reading > 0 }
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
-    @State private var commands: [(name: String, about: String, hint: String)] = []
     @State private var paths: ChatFiles?
     /// Full Access, asked once before it is given.
     @State private var askingFull: ChatAccess.Choice?
@@ -149,6 +148,13 @@ struct ChatComposer<Over: View>: View {
         return (first, String(word.dropFirst()))
     }
 
+    /// What has to be known for the words in the field, however they came
+    /// there: the agent's commands where a "/" begins them, and the files for
+    /// each "@".
+    private var needs: Character? {
+        asking?.mark == "@" ? "@" : ChatAsk.words(text)?.first == "/" ? "/" : nil
+    }
+
     /// One row of the suggestions: a command, or a file of the workspace.
     private struct Suggestion: Hashable {
         let name: String
@@ -160,7 +166,7 @@ struct ChatComposer<Over: View>: View {
     private var suggestions: [Suggestion] {
         guard let asking else { return [] }
         if asking.mark == "/" {
-            return ChatSlash.filter(ChatSlash.all(feed, agents: commands), asking.query).prefix(60).map {
+            return ChatSlash.filter(ChatSlash.all(feed, agents: feed.commands), asking.query).prefix(60).map {
                 Suggestion(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
         }
@@ -219,9 +225,7 @@ struct ChatComposer<Over: View>: View {
                 }
             #endif
         }
-        .task(id: asking.map { String($0.mark) }) {
-            if let mark = asking?.mark { await load(mark) }
-        }
+        .task(id: needs) { if let needs { await load(needs) } }
         .sheet(isPresented: $startsWith) {
             ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
         }
@@ -557,7 +561,8 @@ struct ChatComposer<Over: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows, id: \.self) { row in
                     Button {
-                        if !files, let slash = ChatSlash.all(feed, agents: commands).first(where: { $0.name == row.name }) {
+                        let all = files ? [] : ChatSlash.all(feed, agents: feed.commands)
+                        if let slash = all.first(where: { $0.name == row.name }) {
                             choose(slash)
                         } else {
                             complete(with: files ? "@" + row.name : row.name)
@@ -595,15 +600,9 @@ struct ChatComposer<Over: View>: View {
     }
 
     private func load(_ mark: Character) async {
-        if mark == "/", commands.isEmpty {
-            let answer = try? await feed.session.request(["do": "commands"])
-            commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
-                command["name"]?.string.map {
-                    // What it does, in the phone's language where the engine's table says it.
-                    ($0.hasPrefix("/") ? $0 : "/" + $0, ChatWords.local(command["about"]?.string ?? ""), command["hint"]?.string ?? "")
-                }
-            }
-        } else if mark == "@", let bridge = host.bridge,
+        if mark == "/" {
+            await feed.readCommands()
+        } else if let bridge = host.bridge,
             // Anew for each: the agent makes files meanwhile. What is known
             // is offered until then, and where the list does not come.
             let found = try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? "")
@@ -674,7 +673,8 @@ struct ChatComposer<Over: View>: View {
             return
         }
         // Words begun under a card are its answer: an approval's no, as its
-        // Don't Allow gives them, or a question's, as its Answer does.
+        // Don't Allow gives them, or a question's, as its Answer does. One of
+        // the agent's own commands is no such no, and waits its turn.
         if feed.answerWithField() { return }
         guard let chat = terminal.conversation else { return }
         feed.sendField(after: after, chat: chat)

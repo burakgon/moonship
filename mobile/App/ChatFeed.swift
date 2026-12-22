@@ -83,8 +83,11 @@ final class ChatFeed {
     /// The one it asked last, as it was told.
     @ObservationIgnored private var askedLast: ChatItem?
     /// What the field says of words that were put in it: a question that
-    /// went left them, or a conversation its Terminal showed before.
+    /// went left them, or a conversation its Terminal showed before. And of
+    /// a message sent from it that waits behind a card.
     var fieldNote: String?
+    /// The agent's own commands, once it was asked for them.
+    var commands = [(name: String, about: String, hint: String)]()
     @ObservationIgnored private var questionsKey: String?
     /// The conversation for which what this phone kept was sent again.
     @ObservationIgnored var resumed: String?
@@ -195,17 +198,18 @@ final class ChatFeed {
         draft = words
         writing.card = card
         writtenOverChoice()
-        if ChatAsk.words(words) == nil { fieldNote = nil }
+        if ChatAsk.words(words) == nil || fieldNote == ChatWriting.queued { fieldNote = nil }
         typed()
     }
 
     /// The field's words where they are for the card that asks: an
     /// approval's no with what to do instead, a question's answer of one's
     /// own. With a file or a quote they are a message, as those of one being
-    /// changed.
+    /// changed; and a command is no reason for a no.
     var instead: String? {
         guard let taking, let card = writing.card, card == ChatAsk.takes(taking, question: given(taking).index),
-            attached.isEmpty, reading == 0, extras.empty, editing == nil
+            attached.isEmpty, reading == 0, extras.empty, editing == nil,
+            ChatAsk.no(taking) == nil || !ChatSlash.names(draft, feed: self)
         else { return nil }
         return ChatAsk.words(draft)
     }
@@ -271,6 +275,7 @@ final class ChatFeed {
         if ready { denied = false }
         if let told = session.draft { draftArrived(told) }
         if ready { followQuestion() }
+        if fieldNote == ChatWriting.queued, asked == nil { fieldNote = nil }
         if met {
             draftsMet()
             takeOut()

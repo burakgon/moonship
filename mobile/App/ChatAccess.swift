@@ -317,4 +317,25 @@ struct ChatSlash: Identifiable, Equatable {
         guard let command = own(feed).first(where: { $0.name == word }) else { return nil }
         return (command, trimmed.dropFirst(word.count).trimmingCharacters(in: .whitespacesAndNewlines))
     }
+
+    /// Whether it is a command: one of Moonship's own, which is done at once,
+    /// or one the agent has by that name, which is a turn of its own.
+    @MainActor static func names(_ text: String, feed: ChatFeed) -> Bool {
+        let word = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).first ?? ""
+        return word.hasPrefix("/") && (typed(text, feed: feed) != nil || feed.commands.contains { $0.name == word })
+    }
+}
+
+extension ChatFeed {
+    /// Asks for the commands the agent has, once.
+    func readCommands() async {
+        guard commands.isEmpty else { return }
+        let answer = try? await session.request(["do": "commands"])
+        commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
+            guard let name = command["name"]?.string else { return nil }
+            // What it does, in the phone's language where the engine's table says it.
+            let about = ChatWords.local(command["about"]?.string ?? "")
+            return (name.hasPrefix("/") ? name : "/" + name, about, command["hint"]?.string ?? "")
+        }
+    }
 }

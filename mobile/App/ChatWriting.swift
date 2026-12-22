@@ -51,12 +51,15 @@ final class ChatWriting {
         "This Terminal shows another conversation now: what you wrote for the one before stands here."
     /// And of words written here and elsewhere at once.
     static let differed = "Two versions of this draft differed: both stand here."
+    /// And of a message that went from it while a card asks.
+    static let queued = "It waits its turn: it goes once the question above is answered."
 
     /// A note over the field, in the phone's language.
     static func note(_ note: String) -> LocalizedStringKey {
         switch note {
         case moved: "This Terminal shows another conversation now: what you wrote for the one before stands here."
         case differed: "Two versions of this draft differed: both stand here."
+        case queued: "It waits its turn: it goes once the question above is answered."
         default: "The question went before it was answered: what you wrote for it is in the field."
         }
     }

@@ -31,6 +31,8 @@ import Testing
         ]
     }
 
+    private let waits = "It waits its turn: it goes once the question above is answered."
+
     /// What it was answered, each question's own.
     private func given(_ talk: ScriptedChat) -> [[String: [String]]] {
         talk.asked("answer").map { $0["answers"] as? [String: [String]] ?? [:] }
@@ -62,6 +64,11 @@ import Testing
         try await talk.until { talk.waiting == ["Then the box"] }
         #expect(talk.asked("send").first?["when"] as? String == "after")
         #expect(talk.asked("answer").isEmpty && talk.feed.asked != nil && talk.feed.draft.isEmpty)
+        // The field says so until the question is answered.
+        #expect(talk.feed.fieldNote == waits)
+        talk.withdraw("q1", as: "answered")
+        try await talk.until { talk.feed.asked == nil }
+        #expect(talk.feed.fieldNote == nil)
     }
 
     // MARK: Written under it
@@ -314,6 +321,93 @@ import Testing
         defer { talk.end() }
         _ = try await talk.ask(question("q2", title: "Which lid?"), over: "q1", now: "gone")
         try await saysItWent(talk)
+    }
+
+    // MARK: A command
+
+    /// A chat in sight that asks this. Its agent has a command, "/bench".
+    private func asks(_ card: [String: Any]) async throws -> ScriptedChat {
+        let talk = try await ScriptedChat()
+        talk.answers["commands"] = #""commands":[{"name":"/bench","about":"Measures it"}]"#
+        talk.can.append("compact")
+        try await talk.appear()
+        _ = try await talk.ask(card)
+        return talk
+    }
+
+    /// Writes it letter by letter or at once, until the agent's commands are
+    /// known.
+    private func write(_ words: String, pasted: Bool = false, in talk: ScriptedChat) async throws {
+        talk.feed.write(pasted ? words : "/")
+        try await talk.until { !talk.asked("commands").isEmpty }
+        try await Task.sleep(for: .milliseconds(50))
+        talk.feed.write(words)
+    }
+
+    /// One of the agent's own is no reason for a no.
+    @Test(arguments: [false, true])
+    func aCommandOfTheAgentWrittenUnderAnApprovalIsAMessageThatWaits(pasted: Bool) async throws {
+        let talk = try await asks(approval())
+        defer { talk.end() }
+        try await write("/bench the idle one", pasted: pasted, in: talk)
+        try await talk.press("chat-send")
+        try await talk.until { talk.waiting == ["/bench the idle one"] }
+        #expect(talk.asked("send").first?["when"] as? String == "after")
+        #expect(talk.asked("answer").isEmpty && talk.feed.asked?.id == "a1" && talk.feed.draft.isEmpty)
+        #expect(talk.feed.fieldNote == waits)
+        // What is written next is for the card.
+        talk.feed.write("Run the tests first")
+        #expect(talk.feed.fieldNote == nil)
+        try await talk.press("ask-deny")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        #expect(talk.asked("answer").first?["words"] as? String == "Run the tests first")
+    }
+
+    /// Nor does the no take one along, Moonship's or the agent's.
+    @Test(arguments: ["/bench the idle one", "/compact the API notes"])
+    func aCommandStaysInTheFieldAsWhatStandsOverItIsNotAllowed(command: String) async throws {
+        let talk = try await asks(approval())
+        defer { talk.end() }
+        try await write(command, in: talk)
+        try await talk.press("ask-deny")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        let answer = try #require(talk.asked("answer").first)
+        #expect(answer["choice"] as? String == "deny" && answer["words"] == nil)
+        #expect(talk.feed.draft == command)
+    }
+
+    /// Only a name the agent has makes one.
+    @Test(arguments: ["/brench the idle one", "/usr/local is full", "Not before /bench"])
+    func whatOnlyLooksLikeACommandIsTheNo(words: String) async throws {
+        let talk = try await asks(approval())
+        defer { talk.end() }
+        try await write(words, in: talk)
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("answer").isEmpty && talk.feed.draft.isEmpty }
+        let answer = try #require(talk.asked("answer").first)
+        #expect(answer["choice"] as? String == "deny" && answer["words"] as? String == words)
+        #expect(talk.asked("send").isEmpty && talk.feed.fieldNote == nil)
+    }
+
+    /// A question may ask for one.
+    @Test func aCommandOfTheAgentIsAnAnswerToAQuestion() async throws {
+        let talk = try await asks(question())
+        defer { talk.end() }
+        try await write("/bench", in: talk)
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        #expect(given(talk) == [["a": ["/bench"]]] && talk.asked("send").isEmpty)
+    }
+
+    /// Not taken after all, it is where it was written, and does not wait.
+    @Test func aMessageRefusedBehindACardIsNotSaidToWait() async throws {
+        let talk = try await asks(approval())
+        defer { talk.end() }
+        talk.refuses["send"] = "The queue is full."
+        try await write("/bench the idle one", in: talk)
+        try await talk.press("chat-send")
+        try await talk.until { talk.feed.draft == "/bench the idle one" }
+        #expect(talk.feed.problemWithSend == "The queue is full." && talk.feed.fieldNote == nil)
     }
 
     // MARK: No words of its own
