@@ -597,6 +597,7 @@ fn open(
         pull_tabs: Vec::new(),
         pull_tabs_read: false,
         pull_focus: false,
+        missed: false,
         commit_writing: None,
         writer_tip: false,
         pull_marks: Default::default(),
@@ -1304,6 +1305,9 @@ struct Viewer {
     pull_tabs: Vec<pull_tabs::PullTab>,
     pull_tabs_read: bool,
     pull_focus: bool,
+    /// A press is held that was meant for a button which had just gone from
+    /// under it.
+    missed: bool,
     /// The agent writing a commit message, and whether the pointer's tip
     /// over its button is shown.
     commit_writing: Option<super::writer::Writing>,
@@ -1886,6 +1890,20 @@ impl Viewer {
         }
     }
 
+    /// Whether an event is of a press on a button of a page's head that has
+    /// only just come to its place: it was meant for the one before, and
+    /// neither the press nor letting it go does anything.
+    fn misses(&mut self, event: &Event) -> bool {
+        let Event::Mouse(mouse) = event else { return false };
+        match mouse.kind {
+            MouseKind::Down => self.missed = super::page::just_came(mouse.x, mouse.y),
+            MouseKind::Up => return std::mem::take(&mut self.missed),
+            MouseKind::Dragged => {}
+            _ => return false,
+        }
+        self.missed
+    }
+
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
         self.clear_middle();
@@ -1908,7 +1926,7 @@ impl Viewer {
             return;
         }
         self.cross_panel(view, &event);
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -3822,6 +3840,7 @@ impl Viewer {
             }
         }
         self.tend_card(view, &lives);
+        super::page::new_frame();
         let started = Instant::now();
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
@@ -4315,6 +4334,7 @@ impl Viewer {
             ["click-on", what @ ..] => {
                 self.settle_as_drawn();
                 let (what, scene) = (what.join(" "), self.describe());
+                super::page::seen();
                 let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
                     Some(&[x, y, width, height, ..]) => {
@@ -4490,7 +4510,8 @@ impl Viewer {
             },
             ["describe"] => {
                 self.settle_as_drawn();
-                reply_text(&self.describe())
+                reply_text(&self.describe());
+                super::page::seen();
             }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),

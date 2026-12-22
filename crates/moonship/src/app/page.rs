@@ -19,6 +19,10 @@ use super::{
     sidebar::Rect,
     theme::{Rgb, Rgba, Theme, scale},
 };
+use std::{
+    cell::{Cell, RefCell},
+    time::{Duration, Instant},
+};
 
 /// A head of one line; of two, its state under its name; a file's.
 pub const HEAD: f64 = 40.;
@@ -797,10 +801,92 @@ fn counts_words(plus: usize, minus: usize) -> String {
     words.join(" ")
 }
 
+/// How long after another button came to a place of a head a press there is
+/// still one meant for the button before it: a hand does not turn back
+/// sooner.
+const SETTLE: Duration = Duration::from_millis(350);
+
+/// The buttons of a head as they were drawn: where, and which.
+type Buttons = Vec<(Rect, String)>;
+
+/// A head on the screen: the frame it was drawn in last, and its buttons,
+/// with those that stood there before them a moment ago and when each came.
+struct Drawn {
+    head: Rect,
+    frame: u64,
+    buttons: Vec<(Instant, Buttons)>,
+}
+
+thread_local! {
+    static FRAME: Cell<u64> = const { Cell::new(0) };
+    static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The window draws anew: a head it does not draw this time is gone.
+pub fn new_frame() {
+    let frame = FRAME.with(|f| f.replace(f.get() + 1));
+    DRAWN.with(|drawn| drawn.borrow_mut().retain(|head| head.frame >= frame));
+}
+
+/// What is on the screen has been seen as it is now, as the window's tests
+/// see it when it is told to them.
+pub fn seen() {
+    DRAWN.with(|drawn| drawn.borrow_mut().clear());
+}
+
+/// Which button a part is, wherever in the head it stands: by its words,
+/// but for what they count.
+fn button_name(part: Part, h: &Head<'_>) -> String {
+    let named = |words: &str| words.chars().filter(|c| !c.is_ascii_digit()).collect();
+    match part {
+        Part::Plain(at) => h.plain.get(at).map_or_else(String::new, |b| named(if b.words.is_empty() { b.tip } else { b.words })),
+        Part::Main => h.main.map_or_else(String::new, |m| named(m.words)),
+        // An answer is another button than the one that asked in its words.
+        Part::Cancel | Part::Go => h.question.map_or_else(String::new, |q| format!("{} {}", part.name(), if part == Part::Go { q.go } else { q.cancel })),
+        part => part.name(),
+    }
+}
+
+/// Keeps which buttons a head shows, as it is drawn.
+fn keep(head: Rect, buttons: Buttons, now: Instant) {
+    let frame = FRAME.with(Cell::get);
+    DRAWN.with(|drawn| {
+        let mut drawn = drawn.borrow_mut();
+        let Some(kept) = drawn.iter_mut().find(|kept| kept.head == head) else {
+            drawn.push(Drawn { head, frame, buttons: vec![(now, buttons)] });
+            return;
+        };
+        kept.frame = frame;
+        if kept.buttons.last().is_none_or(|(_, last)| *last != buttons) {
+            kept.buttons.push((now, buttons));
+        }
+        let old = kept.buttons.iter().skip(1).take_while(|(came, _)| now.saturating_duration_since(*came) >= SETTLE).count();
+        kept.buttons.drain(..old);
+    });
+}
+
+/// Whether another button has only just come to this place of a head, as one
+/// beside it came or went: a press there was meant for the one before, and
+/// does nothing.
+pub fn just_came(x: f64, y: f64) -> bool {
+    came_by(x as i32, y as i32, Instant::now())
+}
+
+fn came_by(x: i32, y: i32, now: Instant) -> bool {
+    let at = |buttons: &Buttons| buttons.iter().rev().find(|(r, _)| inside(*r, x, y)).map(|(_, name)| name.clone());
+    DRAWN.with(|drawn| {
+        drawn.borrow().iter().any(|head| {
+            let Some(here) = head.buttons.last().and_then(|(_, last)| at(last)) else { return false };
+            head.buttons.windows(2).any(|pair| now.saturating_duration_since(pair[1].0) < SETTLE && at(&pair[0].1).is_some_and(|before| before != here))
+        })
+    })
+}
+
 /// Draws a head as `head_at` laid it out, and says each part.
 pub fn head(p: &mut Paint<'_, '_>, laid: &HeadLaid, h: &Head<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
     let c = &theme.chrome;
     let r = laid.rect;
+    keep(r, laid.spots.parts.iter().filter(|(part, _)| part.presses()).map(|&(part, at)| (at, button_name(part, h))).collect(), Instant::now());
     if h.rule {
         p.fill(Rect { y: r.y + r.height - p.px(1.).max(1), height: p.px(1.).max(1), ..r }, 0., theme.edge());
     }
@@ -1304,6 +1390,50 @@ mod tests {
     const DELETE: Question<'static> = Question { words: "Delete “Nightly review”? Its history goes; the workspaces its runs made stay.", cancel: "Cancel", go: "Delete", danger: true };
     const CANCEL: [Button<'static>; 1] = [Button { words: "Cancel", icon: None, tip: "", key: "", off: false, quiet: true }];
     const ASK: [Button<'static>; 1] = [Button { words: "Ask the Agent to Look Into It", icon: None, tip: "", key: "", off: false, quiet: false }];
+
+    /// A press meant for one button of a head never takes another that came
+    /// to its place just before it, as one beside it came: a moment later it
+    /// does, and where nothing stood it does at once.
+    #[test]
+    fn a_button_that_has_only_just_come_to_its_place_takes_no_press() {
+        let at = |x: i32, name: &str| (Rect { x, y: 7, width: 90, height: 26 }, name.to_owned());
+        let head = Rect { x: 0, y: 0, width: 600, height: 40 };
+        let start = Instant::now();
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        seen();
+        new_frame();
+        keep(head, vec![at(200, "Check Again"), at(300, "New Profile")], start);
+        assert!(!came_by(340, 20, start) && !came_by(240, 20, start), "a head that has only just come is as it was opened");
+        new_frame();
+        keep(head, vec![at(100, "Check Again"), at(200, "New Profile"), at(300, "Update Codex")], after(1000));
+        assert!(came_by(340, 20, after(1100)) && came_by(240, 20, after(1100)));
+        assert!(!came_by(140, 20, after(1100)) && !came_by(340, 50, after(1100)) && !came_by(340, 20, after(1350)));
+        // Two changes in a row: what stood there a moment ago counts.
+        new_frame();
+        keep(head, vec![at(200, "Check Again"), at(300, "New Profile")], after(1200));
+        assert!(came_by(340, 20, after(1300)), "Update Codex stood there");
+        assert!(came_by(340, 20, after(1500)) && !came_by(340, 20, after(1550)));
+        // A head drawn as it was keeps no more than it needs, and one no
+        // longer drawn is forgotten.
+        new_frame();
+        keep(head, vec![at(200, "Check Again"), at(300, "New Profile")], after(5000));
+        assert!(DRAWN.with(|drawn| drawn.borrow().len() == 1 && drawn.borrow()[0].buttons.len() == 1));
+        new_frame();
+        new_frame();
+        assert!(DRAWN.with(|drawn| drawn.borrow().is_empty()));
+    }
+
+    /// A button is known by its words but for what they count, and the
+    /// answer to a question is not the button that asked in the same words.
+    #[test]
+    fn a_button_is_the_same_wherever_it_stands() {
+        let updates = |words: &'static str| Head { main: Some(Main::new(words)), plain: &PLAIN, ..Head::default() };
+        assert_eq!(button_name(Part::Main, &updates("Update 2 Agents")), button_name(Part::Main, &updates("Update 13 Agents")));
+        assert_ne!(button_name(Part::Main, &updates("Update Codex")), button_name(Part::Main, &updates("Save")));
+        assert_eq!((button_name(Part::Plain(0), &updates("Save")), button_name(Part::Plain(1), &updates("Save"))), ("Refresh".into(), "Open on GitHub".into()));
+        let asks = Head { question: Some(Question { words: "", cancel: "Cancel", go: "Squash and Merge", danger: false }), ..Head::default() };
+        assert_ne!(button_name(Part::Go, &asks), button_name(Part::Main, &updates("Squash and Merge")));
+    }
 
     /// Every head the pages will have, as full as they come.
     fn heads() -> Vec<Head<'static>> {

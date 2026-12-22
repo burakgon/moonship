@@ -167,6 +167,38 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     assert!(sent.contains(&format!(r#""expectedHeadOid":"{head}""#)) && sent.contains(r#""mergeMethod":"SQUASH""#), "{sent}");
 }
 
+/// A second press just as Merge's question comes under the pointer answers
+/// nothing: it was meant for what stood there. One of a moment later merges.
+#[test]
+fn a_double_click_on_merge_asks_and_does_not_answer() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page"), page.replace(r#""conclusion":"FAILURE""#, r#""conclusion":"SUCCESS""#).replace(r#""state":"FAILURE""#, r#""state":"SUCCESS""#)).unwrap();
+    app.click("pr more");
+    app.ask("context-choose Refresh");
+    until(|| app.scene().lines().any(|line| line.starts_with("pr merge ") && line.ends_with(" Squash and Merge")));
+    let [x, y, width, height] = rect_of(&app.scene(), "pr merge ");
+    let press = format!("click {} {} 0", x + width / 2, y + height / 2);
+    let began = std::time::Instant::now();
+    app.ask(&press);
+    // The question is on the screen once the next frame is drawn.
+    app.ask(&format!("frame {}", host.0.join("asked.png").display()));
+    app.ask(&press);
+    let quick = began.elapsed() < std::time::Duration::from_millis(330);
+    let scene = app.scene();
+    let [x2, y2, width2, height2] = rect_of(&scene, "pr merge ");
+    assert!((x2..x2 + width2).contains(&(x + width / 2)) && (y2..y2 + height2).contains(&(y + height / 2)), "the answer is elsewhere: {scene}");
+    // A computer too busy for a hand's double click tells nothing.
+    if quick {
+        assert!(scene.contains("\npr cancel "), "{scene}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!writes(&host).contains("mergePullRequest"));
+        app.click("pr merge");
+    }
+    until(|| writes(&host).contains("mergePullRequest"));
+}
+
 /// A failed check's log left open: while the check runs again there is none
 /// under it, and once it failed again its new log is read and stands there.
 #[test]
