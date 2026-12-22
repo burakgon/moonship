@@ -227,7 +227,7 @@ private struct TasksList: View {
         return TaskLine(task: task, host: host, book: book, lit: lit)
             .listRowInsets(EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
             .listRowSeparator(.hidden)
-            .listRowBackground(RowFace(lit: lit))
+            .rowFace(lit: lit)
     }
 
     /// Nothing was done, or not here: the page of the task says it.

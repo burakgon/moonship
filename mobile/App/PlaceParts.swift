@@ -20,6 +20,14 @@ struct RowFace: View {
     }
 }
 
+extension View {
+    /// The row's face where it is the one chosen, and for its words what they
+    /// stand on then: the grays of a page are too faint over it.
+    func rowFace(lit: Bool) -> some View {
+        transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }.listRowBackground(RowFace(lit: lit))
+    }
+}
+
 /// The `id` of a task that asks a computer something: asked again once a
 /// computer that was away is reached.
 struct Asked<Of: Equatable>: Equatable {

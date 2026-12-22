@@ -764,7 +764,7 @@ struct InboxPage: View {
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 8, leading: Measure.margin, bottom: 8, trailing: Measure.margin))
             .listRowSeparator(.hidden)
-            .listRowBackground(RowFace(lit: front))
+            .rowFace(lit: front)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if let host, host.online, !row.unread.isEmpty {
                     Button("Read", systemImage: "checkmark") { mark(row, on: host, read: true) }

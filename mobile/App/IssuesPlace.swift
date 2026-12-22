@@ -560,7 +560,7 @@ extension View {
     fileprivate func issueRow(lit: Bool = false) -> some View {
         listRowInsets(EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
             .listRowSeparator(.hidden)
-            .listRowBackground(RowFace(lit: lit))
+            .rowFace(lit: lit)
     }
 }
 
