@@ -3603,7 +3603,7 @@ impl Viewer {
             .panes
             .iter()
             .map(|pane| format!("pane {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1))
-            .chain(self.panes.get(self.focused).filter(|_| !self.writing_message() && self.agent_picker.is_none()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
+            .chain(self.panes.get(self.focused).filter(|_| self.pane_has_keys()).map(|pane| format!("pane-keys {} {} {} {} {}\n", pane.id, pane.at.0, pane.at.1, pane.room.0, pane.room.1)))
             .collect();
         let now = Instant::now();
         let scrollers: String = self
@@ -3807,7 +3807,7 @@ impl Viewer {
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
         let marked = if self.opening() { ("", 0) } else { (self.marked.0.as_str(), self.marked.1) };
-        let writing = self.writing_message();
+        let keys = self.pane_has_keys();
         let mut views: Vec<_> = self
             .panes
             .iter()
@@ -3815,7 +3815,7 @@ impl Viewer {
             .take(if waiting { 0 } else { self.panes.len() })
             .enumerate()
             .map(|(i, (pane, live))| {
-                let focused = i == self.focused && !writing && self.agent_picker.is_none();
+                let focused = i == self.focused && keys;
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
                 terminal.focused = focused;
                 terminal
@@ -3842,7 +3842,7 @@ impl Viewer {
         }
         self.tell_chat_lines(waiting);
         let page = self.review_area();
-        let reads = !self.writing_message();
+        let reads = !self.panel_has_keys();
         let behind = self.behind();
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         // In a narrow window the panel lies over everything the card shows.
@@ -3859,7 +3859,7 @@ impl Viewer {
             if !waiting {
                 self.chats.draw(view, &self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
-                let keys = self.key && !self.has_dialog();
+                let keys = self.key && keys && !self.has_dialog();
                 if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
                 {

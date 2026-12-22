@@ -130,6 +130,59 @@ fn keys_typed_over_a_chat_go_to_its_composer_and_never_to_the_terminal_under_it(
     assert_eq!(read.matches("hello from the keys").count(), 1, "{read}");
 }
 
+/// One caret in the window: with the keys in Find in Files, in the files or
+/// in the search over the chat, the chat's field shows none, and what an
+/// input method offers stands at the field that is written in.
+#[test]
+fn a_chats_field_has_no_caret_while_the_panel_or_a_search_over_it_has_the_keys() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let caret = format!("\ntalk-caret {id} ");
+    see(&mut app, &caret);
+    let at = |app: &mut App| -> [i32; 2] {
+        app.ask(&format!("frame {}", host.0.join("caret.png").display()));
+        let told: Vec<i32> = app.ask("text-cursor").split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect();
+        [told[0], told[1]]
+    };
+    let inside = |[x, y]: [i32; 2], r: [i32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    // Find in Files, and the chat again by a press on it.
+    app.ask("command 231");
+    see(&mut app, "\nfind-in-files words ");
+    until(|| !app.scene().contains(&caret));
+    let field = rect_of(&app.scene(), "find-in-files words ");
+    let told = at(&mut app);
+    assert!(inside(told, field), "{told:?} {field:?}");
+    let press = |app: &mut App| {
+        let [x, y, width, height] = rect_of(&app.scene(), "talk-composer ");
+        app.ask(&format!("click {} {}", x + width / 2, y + height / 2));
+    };
+    press(&mut app);
+    see(&mut app, &caret);
+    // The search over the files, and out of it.
+    app.click("button files");
+    see(&mut app, "\nexplorer find ");
+    until(|| app.scene().contains(&caret));
+    app.click("explorer find");
+    see(&mut app, "\nexplorer done ");
+    until(|| !app.scene().contains(&caret));
+    let (field, told) = (rect_of(&app.scene(), "explorer find "), at(&mut app));
+    assert!(inside(told, field), "{told:?} {field:?}");
+    press(&mut app);
+    see(&mut app, &caret);
+    // Find over the conversation itself.
+    app.menu_from(&format!("talk-more {id}"));
+    app.choose("Find…");
+    see(&mut app, "\nfind bar ");
+    until(|| !app.scene().contains(&caret));
+    let (field, told) = (rect_of(&app.scene(), "find bar "), at(&mut app));
+    assert!(inside(told, field), "{told:?} {field:?}");
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, &caret);
+}
+
 #[test]
 fn a_selection_is_copied_as_it_was_written() {
     let host = Client::new();

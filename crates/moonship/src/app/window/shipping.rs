@@ -155,6 +155,25 @@ impl Viewer {
         self.changes_area().is_some() && self.shipping.typing()
     }
 
+    /// Whether the panel has the keys, in whichever of its tabs shows: the
+    /// message of a commit, Find in Files, or the files and their search.
+    /// What the middle shows draws no caret then.
+    pub(super) fn panel_has_keys(&self) -> bool {
+        let shows = |panel| self.bar.as_ref().is_some_and(|bar| bar.panel == panel && bar.panel_area().is_some());
+        self.writing_message()
+            || shows(sidebar::Panel::FindInFiles) && self.project_find.as_ref().is_some_and(|find| find.keys)
+            || shows(sidebar::Panel::Files) && (self.explorer.focused || self.explorer.searching())
+    }
+
+    /// Whether the Pane in front has them, its Terminal or its chat: no
+    /// panel, no name being written, no search over it.
+    pub(super) fn pane_has_keys(&self) -> bool {
+        !self.panel_has_keys()
+            && self.agent_picker.is_none()
+            && self.name_field().is_none()
+            && self.panes.get(self.focused).and_then(Pane::says).is_none_or(|says| says.text.is_none())
+    }
+
     pub(super) fn shipping_input(&mut self, view: View, event: &Event) -> bool {
         if self.tool_in_front() || self.pressed.is_some() || self.held.is_some() {
             return false;

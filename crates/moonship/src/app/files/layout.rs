@@ -702,7 +702,7 @@ impl Files {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
             } else if paint {
-                let focused = self.opening.is_none() && !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
+                let focused = self.opening.is_none() && !self.terminal_focus && !self.panel_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
                 let caret = editor.draw(&mut c, b, focused && self.writing.is_none());
                 if focused && self.writing.is_none() {
                     cursor = caret
@@ -712,7 +712,7 @@ impl Files {
             // Their buttons are pressed and told whether or not it paints.
             self.draw_notes(&mut c, b);
             if self.writing.is_some() {
-                let keys = self.opening.is_none() && !self.terminal_focus && !self.tree_focus && self.dialog == Dialog::None;
+                let keys = self.opening.is_none() && !self.terminal_focus && !self.panel_focus && self.dialog == Dialog::None;
                 if let Some(caret) = self.draw_writing(&mut c, b, keys) {
                     cursor = Some(caret);
                 }

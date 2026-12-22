@@ -205,8 +205,8 @@ pub struct Files {
     pub split: Option<u16>,
     pub tab_close:Option<super::sidebar::Rect>,
     pub terminal_focus:bool,
-    /// The tree beside it has the keys.
-    pub tree_focus: bool,
+    /// The panel beside it has the keys.
+    pub panel_focus: bool,
     pub connection: Connection,
     pub folder: String,
     pub id: u32,
@@ -316,7 +316,7 @@ impl Files {
             split: None,
             tab_close:None,
             terminal_focus:false,
-            tree_focus: false,
+            panel_focus: false,
             connection,
             folder,
             id,

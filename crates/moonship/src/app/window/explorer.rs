@@ -1140,10 +1140,10 @@ impl Viewer {
             crate::app::line_notes::save_waiting();
             view.waker().wake_after(std::time::Duration::from_millis(300));
         }
-        let keys = self.explorer.focused;
+        let keys = self.panel_has_keys();
         let key = self.key && self.changes.is_none();
         if let Some(file) = &mut self.files {
-            file.tree_focus = keys;
+            file.panel_focus = keys;
             file.watch(view, key);
         }
     }
