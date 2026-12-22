@@ -1201,14 +1201,7 @@ impl Computers {
                 0x35 if key.repeat => return Outcome::Stay,
                 0x35 => return self.back(machines),
                 0x24 | 0x4c if key.repeat => return Outcome::Stay,
-                0x24 | 0x4c if plain => {
-                    let spot = match &self.focus {
-                        Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Add | Spot::Phone | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
-                        _ if matches!(self.face, Face::List) => Spot::Add,
-                        _ => Spot::Main,
-                    };
-                    return self.press(&spot, layout, rows, machines);
-                }
+                0x24 | 0x4c if plain => return self.press(&self.returns(), layout, rows, machines),
                 0x30 => {
                     let order = self.order_of(rows, layout);
                     let at = self.focus.as_ref().and_then(|focus| order.iter().position(|spot| spot == focus));
@@ -1267,6 +1260,16 @@ impl Computers {
         Outcome::Stay
     }
 
+    /// What Return presses: the button with the keys, or the main thing to
+    /// do.
+    fn returns(&self) -> Spot {
+        match &self.focus {
+            Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_) | Spot::Add | Spot::Phone | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
+            _ if matches!(self.face, Face::List) => Spot::Add,
+            _ => Spot::Main,
+        }
+    }
+
     /// A field gone to with Tab has all of it selected, to be written over.
     fn select_field(&mut self) {
         if let Some(field) = self.field() {
@@ -1276,9 +1279,18 @@ impl Computers {
 
     /// Scrolls the row in use into sight.
     fn reveal(&mut self, layout: &Layout) {
-        let Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) = &self.focus else { return };
-        let Some(r) = layout.rect(&Spot::Row(name.clone())) else { return };
         let (list, scale) = (layout.list, layout.scale);
+        let r = match &self.focus {
+            Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) => layout.rect(&Spot::Row(name.clone())),
+            // A phone's button is in the middle of its row.
+            Some(spot @ Spot::Revoke(_)) => layout.rect(spot).map(|r| {
+                let high = (ROW * scale).round() as i32;
+                Rect { y: r.y + (r.height - high) / 2, height: high, ..r }
+            }),
+            _ => None,
+        };
+        let Some(r) = r else { return };
+        self.top = self.top.min(layout.end());
         let (above, below) = (list.y - r.y, r.y + r.height - (list.y + list.height));
         if above > 0 {
             self.top = (self.top - f64::from(above) / scale).max(0.);
@@ -2025,6 +2037,27 @@ mod tests {
         // Away from the rows, they settle.
         card.pointed = None;
         assert_eq!(names(&card, &two), ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn return_presses_revoke_where_it_has_the_keys_and_its_row_comes_into_sight() {
+        let paired = |first: u8| crate::phones::Paired { pin: vec![first; 32], expires: 2_000_000_000 };
+        let mut card = Computers::open(None, None);
+        card.phones = Phones::Paired((1..=12).map(paired).collect());
+        let machines = [machine("studio", Link::Online)];
+        let (size, scale) = ((1280, 480), 1.);
+        let key = paired(12).key();
+        card.focus = Some(Spot::Revoke(key.clone()));
+        let layout = card.lay_out(&machines, size, scale);
+        card.reveal(&layout);
+        let layout = card.lay_out(&machines, size, scale);
+        let button = layout.rect(&Spot::Revoke(key)).unwrap();
+        assert!(button.y >= layout.list.y && button.y + button.height <= layout.list.y + layout.list.height, "{button:?} {:?}", layout.list);
+        let spot = card.returns();
+        assert!(matches!(card.press(&spot, &layout, &machines, &machines), Outcome::Revoke(phone) if phone == paired(12)));
+        // With nothing that has the keys, Return adds a computer.
+        card.focus = None;
+        assert!(card.returns() == Spot::Add);
     }
 
     #[test]
