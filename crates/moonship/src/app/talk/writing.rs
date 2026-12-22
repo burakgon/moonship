@@ -478,8 +478,11 @@ impl Talk {
             open.keys.retain(|k| *k != key);
             return open.panel.heard(request, answer);
         }
-        // What went and was taken leaves the field's memory of it.
-        let given = self.composer.in_flight.iter().position(|(k, _)| *k == key).map(|at| self.composer.in_flight.remove(at).1);
+        // What went and was taken is kept no longer.
+        let given = match self.composer.answered(&key) {
+            Some(sent) if sent.earlier => return self.heard_of(sent, error),
+            sent => sent.map(|sent| sent.draft),
+        };
         match request.str("do").unwrap_or_default() {
             "picture" => {
                 let (more, new) = self.pictures.heard(request, answer);
@@ -518,19 +521,9 @@ impl Talk {
             }
             "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" => {
                 if let Some(error) = error {
-                    // Over a question's card, which hides the field, the card
-                    // says it, and how it is answered still (0.31).
-                    if self.question_shown()
-                        && let Some(a) = self.asking.as_mut()
-                    {
-                        let key = if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" };
-                        let what = if given.is_some() { "Your message was not sent: " } else { "" };
-                        a.said = Some(format!("{what}{}. A number, a press or {key} answers this question.", error.trim_end_matches('.')));
-                    }
-                    self.composer.warning = Some(error);
-                    if let Some(given) = given {
-                        self.back_in_the_field(&given);
-                    }
+                    let what = if given.is_some() { "Your message was not sent: " } else { "" };
+                    let on_the_card = format!("{what}{error}");
+                    self.did_not_go(error, &on_the_card, given.as_ref());
                 }
                 true
             }
@@ -774,14 +767,21 @@ impl Talk {
         true
     }
 
-    /// Keeps what went with `key` until it is answered: it is in the field
-    /// again should it be refused. One no answer ever came for is forgotten
-    /// in time.
-    pub(super) fn keep_sent(&mut self, key: String, draft: J) {
-        if self.composer.in_flight.len() >= 20 {
-            self.composer.in_flight.remove(0);
+    /// What was asked did not go, as `why` says over the field. A question's
+    /// card hides the field: there the card says it, in the words of
+    /// `on_the_card`, and how it is answered still (0.31). What was written
+    /// for it is in the field again.
+    pub(super) fn did_not_go(&mut self, why: String, on_the_card: &str, given: Option<&J>) {
+        if self.question_shown()
+            && let Some(a) = self.asking.as_mut()
+        {
+            let key = if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" };
+            a.said = Some(format!("{}. A number, a press or {key} answers this question.", on_the_card.trim_end_matches('.')));
         }
-        self.composer.in_flight.push((key, draft));
+        self.composer.warning = Some(why);
+        if let Some(given) = given {
+            self.back_in_the_field(given);
+        }
     }
 
     /// Puts what did not go where it was written, with what stands there
@@ -1432,7 +1432,7 @@ impl Talk {
         next.project = self.composer.project.clone();
         next.return_waits = self.composer.return_waits;
         // What was sent and not yet answered comes back here if it did not go.
-        next.in_flight = std::mem::take(&mut self.composer.in_flight);
+        next.takes_sent(&mut self.composer);
         let before = std::mem::replace(&mut self.composer, next);
         self.restore_files();
         self.hand_over(before);
@@ -1444,6 +1444,7 @@ impl Talk {
     /// A waiting message being changed there is never sent here: what the
     /// field held of it, and what stood before it, go the same way.
     pub fn hand_over(&mut self, mut before: Composer) {
+        self.composer.takes_sent(&mut before);
         let mut drafts = Vec::new();
         if !before.empty() {
             drafts.push(before.draft());

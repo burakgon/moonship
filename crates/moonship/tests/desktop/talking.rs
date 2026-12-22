@@ -1376,6 +1376,72 @@ fn a_drafts_file_that_is_gone_is_named_as_the_chat_opens() {
     assert_eq!(composer(&mut app), "Look");
 }
 
+/// The connection to the computer of a chat was gone as something was sent,
+/// and nobody knew it yet; then the window closed. The one that opens next
+/// has the words in the field again, as not sent, and sends nothing by
+/// itself: a message, and what goes with an approval's no.
+#[test]
+fn what_was_sent_as_the_connection_went_stands_as_not_sent_when_the_window_opens_again() {
+    const WORDS: &str = "Measure it again";
+    for asks in [false, true] {
+        let pair = Pair::new();
+        let id = play(&pair.there, &if asks { approval(0) } else { DONE.to_owned() });
+        let ready = if asks { "\ntalk-ask i3 0 0 0 0 allow Run this command? question 1 at 0 chosen  guarded false" } else { "\ntalk-said i1 " };
+        let open = |host: &Client| {
+            let mut app = App::start(host, &["--on", "studio", "app", "--control"]);
+            app.ask("resize 1280 800");
+            app.ask("focus in");
+            see(&mut app, ready);
+            app
+        };
+        let kept = || {
+            let folder = std::fs::read_dir(pair.here.0.join("state/drafts")).into_iter().flatten().flatten();
+            folder.map(|file| file.path()).find(|path| path.to_string_lossy().ends_with(".sent.json"))
+        };
+        let said = || pair.there.ok(&["chat", "read", &id, "--json"]).matches(WORDS).count();
+
+        let mut app = open(&pair.here);
+        let ssh = pair.here.0.join("ssh");
+        let through = std::fs::read_to_string(&ssh).unwrap();
+        std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").unwrap();
+        let line = pause_bridge(&pair);
+        app.ask(&format!("commit {WORDS}"));
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        until(|| composer(&mut app).is_empty());
+        line.disconnect();
+        see(&mut app, "lost The connection to the chat was lost.");
+        let at = kept().expect("kept until it is answered");
+        let sent = std::fs::read_to_string(&at).unwrap();
+        drop(app);
+        std::fs::write(&ssh, &through).unwrap();
+
+        let mut app = open(&pair.here);
+        see(&mut app, "What you wrote was not sent: the connection to the chat was lost before it got there.");
+        assert_eq!((composer(&mut app).as_str(), said(), kept()), (WORDS, 0, None));
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        until(|| composer(&mut app).is_empty() && said() > 0);
+        if asks {
+            let answer = answer_of(&pair.there, &id, "i3").expect("an answer");
+            assert!(answer.contains(r#""choice":"deny""#) && answer.contains(&format!(r#""words":"{WORDS}""#)), "{answer}");
+        }
+        until(|| kept().is_none());
+        drop(app);
+
+        // Taken, by a window that closed before it heard so: it is not written
+        // again.
+        let key = |text: &str| text.split(r#""key":""#).nth(1).and_then(|rest| rest.split('"').next()).expect("the key it went with").to_owned();
+        let taken = key(&pair.there.ok(&["chat", "read", &id, "--json"]));
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, sent.replace(&key(&sent), &taken)).unwrap();
+        let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+        app.ask("resize 1280 800");
+        see(&mut app, "\ntalk-said i1 ");
+        until(|| kept().is_none());
+        assert_eq!((composer(&mut app).as_str(), said()), ("", if asks { 2 } else { 1 }));
+        assert!(!app.scene().contains("was not sent"));
+    }
+}
+
 /// What another device calls a long paste is a file of the chat's computer:
 /// its place names another file here, or none. It has no menu that would open
 /// that one, or put what it says in the field to go with the message.

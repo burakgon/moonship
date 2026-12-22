@@ -37,6 +37,9 @@ const PAGE_BYTES: usize = 1 << 20;
 const ITEM_BYTES: usize = (4 << 20) - 1024;
 /// Request keys remembered for their answers.
 const KEYS: usize = 1024;
+/// The answer to a message with no words and no files whose key is not
+/// known: a window asks so whether one it sent before was taken.
+pub const NO_WORDS: &str = "Write something to send.";
 /// Uploads: the most a file holds, and how many may be under way.
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
@@ -1724,7 +1727,7 @@ impl Talk {
         let text = request.str("text").unwrap_or_default();
         let ids = request.arr("files");
         if text.trim().is_empty() && ids.is_empty() {
-            return Err("Write something to send.".into());
+            return Err(NO_WORDS.into());
         }
         if text.len() > TEXT_MAX {
             return Err("A message says at most 1 MB.".into());

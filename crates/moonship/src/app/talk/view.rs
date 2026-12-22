@@ -527,6 +527,12 @@ impl Talk {
     /// Asks the program; the answer comes back as a line with its key.
     pub fn ask(&mut self, request: J) -> String {
         let key = self.new_key();
+        self.ask_by(key.clone(), request);
+        key
+    }
+
+    /// The same, by a key of an earlier request.
+    pub(super) fn ask_by(&mut self, key: String, request: J) {
         let mut request = request.with("key", key.as_str());
         if let Some(session) = &self.session {
             request.set("for", session.as_str());
@@ -534,8 +540,7 @@ impl Talk {
         if let Some(line) = &self.line {
             line.say(&request);
         }
-        self.asked.push((key.clone(), request));
-        key
+        self.asked.push((key, request));
     }
 
     /// Takes what the line heard; whether anything changed.

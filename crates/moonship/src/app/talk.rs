@@ -27,6 +27,7 @@ mod question;
 mod reading;
 pub(crate) mod under;
 mod queue;
+mod sent;
 pub(crate) mod slash;
 pub(crate) mod takeback;
 pub(super) mod text;
@@ -398,6 +399,8 @@ impl Talks {
                 view.waker().wake_after(Duration::from_millis(500));
             }
             talk.keep_asks();
+            // What an earlier window sent and heard no answer to.
+            talk.settle_sent();
             // A question in sight a moment after it was told goes once its
             // moment is over, and leaves what was written for it (0.30.2).
             if talk.lingering.is_some() {

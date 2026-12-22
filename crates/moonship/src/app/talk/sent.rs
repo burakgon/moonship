@@ -1,0 +1,383 @@
+//! What a person sent from a chat's field and the chat's program has not
+//! answered yet. It is kept beside the draft until it was taken: where the
+//! connection was gone and nobody knew it yet, it stood nowhere else once the
+//! window closed. The window that opens next asks of each, by the key it went
+//! with, whether it was taken. What was not stands in the field again, as not
+//! sent: it goes when a person sends it, and never twice by itself.
+
+use super::chips::{self, Quote};
+use super::composer::{self, Composer};
+use super::view::Talk;
+use crate::chat::js::J;
+
+/// How many are kept at most: one no answer ever came for is forgotten in
+/// time.
+const MOST: usize = 20;
+/// Why one did not go that the chat's program never had.
+const LOST: &str = "the connection to the chat was lost before it got there.";
+
+/// A message, a command with words after it, a line to run, or an approval's
+/// no with words.
+#[derive(Debug, Clone)]
+pub struct Sent {
+    /// The key it went with, by which the chat's program knows it.
+    pub key: String,
+    /// What was asked of the program, as its request says it.
+    what: String,
+    /// The approval it is the no of.
+    ask: Option<String>,
+    /// What stood in the field.
+    pub draft: J,
+    /// The last the chat had told as it went.
+    after: Option<String>,
+    /// An earlier window sent it, and heard no answer.
+    pub earlier: bool,
+}
+
+impl Sent {
+    fn j(&self) -> J {
+        let mut kept = J::obj().with("key", self.key.as_str()).with("do", self.what.as_str()).with("draft", self.draft.clone());
+        for (name, value) in [("ask", &self.ask), ("after", &self.after)] {
+            if let Some(value) = value {
+                kept.set(name, value.as_str());
+            }
+        }
+        kept
+    }
+
+    /// One an earlier window kept.
+    fn of(kept: &J) -> Option<Sent> {
+        let word = |name: &str| kept.str(name).map(str::to_owned);
+        let key = word("key").filter(|key| crate::chat::valid_key(key))?;
+        Some(Sent { key, what: word("do")?, ask: word("ask"), draft: kept.get("draft")?.clone(), after: word("after"), earlier: true })
+    }
+
+    /// The words as the chat's program has them.
+    fn words(&self) -> String {
+        let quotes: Vec<Quote> = self.draft.arr("quotes").iter().filter_map(Quote::of).collect();
+        chips::message(&quotes, self.draft.str("text").unwrap_or_default())
+    }
+}
+
+/// What an earlier window kept in `path`.
+pub(super) fn read(path: &std::path::Path) -> Vec<Sent> {
+    let kept = std::fs::read_to_string(path).ok().and_then(|text| J::parse(&text));
+    kept.map(|kept| kept.arr("sent").iter().filter_map(Sent::of).take(MOST).collect()).unwrap_or_default()
+}
+
+impl Composer {
+    /// Keeps `sent` until it is answered.
+    fn went(&mut self, sent: Sent) {
+        if self.in_flight.len() >= MOST {
+            self.in_flight.remove(0);
+        }
+        self.in_flight.push(sent);
+        self.keep_sent();
+    }
+
+    /// What went with `key`, now that it is answered: it is kept no longer.
+    pub(super) fn answered(&mut self, key: &str) -> Option<Sent> {
+        let at = self.in_flight.iter().position(|sent| sent.key == key)?;
+        let sent = self.in_flight.remove(at);
+        self.keep_sent();
+        Some(sent)
+    }
+
+    /// Takes along what another field sent and heard no answer to.
+    pub(super) fn takes_sent(&mut self, from: &mut Composer) {
+        if from.in_flight.is_empty() {
+            return;
+        }
+        self.in_flight.append(&mut from.in_flight);
+        self.keep_sent();
+        from.keep_sent();
+    }
+
+    /// Writes what is on its way beside the draft: nothing where nothing is.
+    fn keep_sent(&self) {
+        let Some(path) = self.sent_path() else { return };
+        // It is in memory as well: what this disk does not take is lost only
+        // should the window close before its answer.
+        let _ = if self.in_flight.is_empty() { composer::gone(&path) } else { composer::put(&path, J::obj().with("sent", J::Arr(self.in_flight.iter().map(Sent::j).collect())).text().as_bytes()) };
+    }
+}
+
+/// What of `given` the field does not hold yet: the chat's program may still
+/// tell the draft it was before it went.
+fn missing(given: &J, held: &J) -> J {
+    let mut rest = J::obj();
+    let text = given.str("text").unwrap_or_default();
+    if !super::answers::holds(held.str("text").unwrap_or_default(), text) {
+        rest.set("text", text);
+    }
+    for part in ["quotes", "files"] {
+        let more: Vec<J> = given.arr(part).iter().filter(|one| !held.arr(part).iter().any(|there| there.text() == one.text())).cloned().collect();
+        if !more.is_empty() {
+            rest.set(part, J::Arr(more));
+        }
+    }
+    rest
+}
+
+impl Talk {
+    /// Keeps `draft`, which went with `key`, until it is answered: it is in
+    /// the field again should it be refused, or not have got there.
+    pub(super) fn keep_sent(&mut self, key: String, draft: J) {
+        let Some((_, request)) = self.asked.iter().rfind(|(k, _)| *k == key) else { return };
+        let ask = request.str("ask").map(str::to_owned);
+        let what = request.str("do").unwrap_or_default().to_owned();
+        let after = self.conv.items.last().map(|item| item.id.clone());
+        self.composer.went(Sent { key, what, ask, draft, after, earlier: false });
+    }
+
+    /// Asks the chat's program of each an earlier window sent whether it has
+    /// it: by its key and with no words, which sends nothing. One that was
+    /// still under way sends nothing either from then on: its key was
+    /// answered.
+    pub(super) fn settle_sent(&mut self) {
+        if !self.conv.ready || !self.composer.in_flight.iter().any(|sent| sent.earlier) {
+            return;
+        }
+        let earlier: Vec<Sent> = self.composer.in_flight.iter().filter(|sent| sent.earlier && !self.asked.iter().any(|(key, _)| *key == sent.key)).cloned().collect();
+        for sent in earlier {
+            if self.has(&sent) {
+                self.composer.answered(&sent.key);
+            } else {
+                self.ask_by(sent.key, J::obj().with("do", "send").with("text", ""));
+            }
+        }
+    }
+
+    /// Whether the conversation, as told, has `sent`. A program that follows
+    /// a Terminal reads its messages back without their keys: there one that
+    /// says the same since then is it.
+    fn has(&self, sent: &Sent) -> bool {
+        if let Some(ask) = &sent.ask {
+            return self.conv.get(ask).and_then(|item| item.j.get("answer")).is_some_and(|answer| answer.str("key") == Some(&sent.key));
+        }
+        let items = &self.conv.items;
+        let since = sent.after.as_ref().filter(|_| self.followed).and_then(|last| items.iter().position(|item| item.id == *last));
+        let words = sent.words();
+        items.iter().enumerate().any(|(at, item)| item.kind == "user" && (item.j.str("key") == Some(&sent.key) || since.is_some_and(|last| at > last) && item.str("text").trim() == words.trim()))
+    }
+
+    /// What the chat's program says of one an earlier window sent: `error`
+    /// where it did not take it. Whether to draw.
+    pub(super) fn heard_of(&mut self, sent: Sent, error: Option<String>) -> bool {
+        let Some(error) = error else { return false };
+        let why = if error == crate::chat::NO_WORDS { LOST } else { &error };
+        let text = sent.draft.str("text").unwrap_or_default();
+        let not_sent = format!("What you wrote was not sent: {why}");
+        match (&sent.ask, sent.what.as_str()) {
+            (Some(ask), _) => self.refused(&J::obj().with("ask", ask.as_str()).with("words", text), not_sent),
+            (None, "shell") => {
+                let did_not_run = format!("“{}” did not run: {why}", text.trim());
+                super::panels::shell_refused(self, Some(sent.draft), Some(String::new()));
+                self.composer.warning = Some(did_not_run);
+            }
+            _ => {
+                let rest = missing(&sent.draft, &self.composer.draft());
+                self.did_not_go(not_sent.clone(), &not_sent, Some(&rest));
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(key: &str, what: &str, text: &str) -> Sent {
+        Sent { key: key.into(), what: what.into(), ask: None, draft: J::obj().with("text", text), after: None, earlier: false }
+    }
+
+    /// A folder for the drafts of one test, gone with it.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(of: &str) -> Folder {
+            let folder = std::env::temp_dir().join(format!("ms-sent-{of}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            Folder(folder)
+        }
+
+        fn composer(&self) -> Composer {
+            Composer::kept_in(&self.0, "c0ffee")
+        }
+
+        fn keeps(&self) -> bool {
+            self.0.join("c0ffee.sent.json").exists()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn what_was_sent_is_kept_beside_the_draft_until_it_is_answered() {
+        let folder = Folder::new("kept");
+        let mut c = folder.composer();
+        c.went(sent("k1", "send", "Measure it again"));
+        c.went(Sent { ask: Some("a".into()), after: Some("i5".into()), ..sent("k2", "answer", "with less noise") });
+        let again = folder.composer();
+        assert!(again.empty());
+        let kept: Vec<_> = again.in_flight.iter().map(|s| (s.key.as_str(), s.what.as_str(), s.ask.as_deref(), s.after.as_deref(), s.words(), s.earlier)).collect();
+        assert_eq!(kept, [("k1", "send", None, None, "Measure it again".to_owned(), true), ("k2", "answer", Some("a"), Some("i5"), "with less noise".to_owned(), true)]);
+        assert!(c.answered("k1").is_some_and(|sent| !sent.earlier) && c.answered("k1").is_none());
+        assert_eq!(folder.composer().in_flight.len(), 1);
+        assert!(c.answered("k2").is_some() && !folder.keeps());
+    }
+
+    #[test]
+    fn only_what_the_field_does_not_hold_comes_back_into_it() {
+        let of = |text: &str| J::parse(text).unwrap();
+        let given = of(r#"{"text":"Look at this","quotes":[{"from":"Terminal 2","text":"boom"}],"files":[{"path":"/there/a.txt","name":"a.txt","type":"text/plain","bytes":3},{"local":"/here/b.txt","name":"b.txt"}]}"#);
+        assert_eq!(missing(&given, &J::obj()).text(), given.text());
+        let told = of(r#"{"text":"Look at this","quotes":[{"from":"Terminal 2","text":"boom"}],"files":[{"path":"/there/a.txt","name":"a.txt","type":"text/plain","bytes":3}]}"#);
+        assert_eq!(missing(&given, &told).text(), r#"{"files":[{"local":"/here/b.txt","name":"b.txt"}]}"#);
+        assert_eq!(missing(&of(r#"{"text":"Look"}"#), &told).text(), r#"{"text":"Look"}"#);
+    }
+
+    /// As a window hears its chat: see `asking::tests::heard`.
+    #[cfg(target_os = "linux")]
+    mod heard {
+        use super::super::super::asking::tests::heard::{approval, chat, hears, refused, tells};
+        use super::*;
+        use crate::app::talk::composer::Editing;
+        use crate::chat::NO_WORDS;
+
+        const NOT_SENT: &str = "What you wrote was not sent: the connection to the chat was lost before it got there.";
+
+        /// A chat that opens after a window that sent `sent` and heard no
+        /// answer, and has told `items`.
+        fn after(folder: &Folder, sent: Sent, items: &str) -> Talk {
+            folder.composer().went(sent);
+            let mut talk = chat();
+            talk.composer = folder.composer();
+            hears(&mut talk, &[format!(r#"{{"set":[{items}]}}"#)]);
+            talk
+        }
+
+        /// The key and the request last asked of the program.
+        fn asked(talk: &Talk) -> (&str, &J) {
+            talk.asked.last().map(|(key, request)| (key.as_str(), request)).expect("something asked")
+        }
+
+        #[test]
+        fn what_did_not_get_there_is_in_the_field_as_not_sent_and_goes_by_no_other_hand() {
+            let folder = Folder::new("lost");
+            let talk = &mut after(&folder, sent("k1", "send", "Measure it again"), r#"{"id":"i1","kind":"user","at":1,"text":"Measure it","key":"k0","state":"sent"}"#);
+            talk.settle_sent();
+            talk.settle_sent();
+            // Asked once, by its key and with no words.
+            let (key, request) = asked(talk);
+            assert_eq!((key, request.str("do"), request.str("text"), talk.asked.len()), ("k1", Some("send"), Some(""), 1));
+            assert!(talk.composer.empty() && folder.keeps());
+            hears(talk, &[refused("k1", NO_WORDS)]);
+            assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("Measure it again", Some(NOT_SENT)));
+            talk.settle_sent();
+            assert!(talk.asked.is_empty() && !folder.keeps());
+            // Sent again, it is a message like any other.
+            assert!(talk.send(false));
+            assert_eq!((asked(talk).1.str("text"), folder.keeps()), (Some("Measure it again"), true));
+        }
+
+        #[test]
+        fn what_was_taken_as_its_window_closed_is_not_written_again() {
+            for told in [true, false] {
+                let folder = Folder::new("taken");
+                let item = if told { r#"{"id":"i1","kind":"user","at":1,"text":"Measure it again","key":"k1","state":"sent"}"# } else { "" };
+                let talk = &mut after(&folder, sent("k1", "send", "Measure it again"), item);
+                talk.settle_sent();
+                assert_eq!(talk.asked.len(), usize::from(!told));
+                if !told {
+                    hears(talk, &[r#"{"re":"k1","ok":true,"id":"i1"}"#.into()]);
+                }
+                assert!(talk.composer.empty() && talk.composer.warning.is_none() && !folder.keeps(), "{told}");
+            }
+        }
+
+        /// The program that follows a Terminal is another by then, and reads
+        /// the message back without its key.
+        #[test]
+        fn what_a_terminal_was_given_is_known_by_its_words_since_then() {
+            let said = |id: &str, at: u32| format!(r#"{{"id":"{id}","kind":"user","at":{at},"text":"continue","state":"sent","by":"Terminal"}}"#);
+            for (items, taken) in [(said("i1", 1), false), (format!("{},{}", said("i1", 1), said("i2", 2)), true)] {
+                let folder = Folder::new("followed");
+                let talk = &mut after(&folder, Sent { after: Some("i1".into()), ..sent("k1", "send", "continue") }, &items);
+                talk.followed = true;
+                talk.settle_sent();
+                assert_eq!((talk.asked.is_empty(), folder.keeps()), (taken, !taken));
+            }
+        }
+
+        #[test]
+        fn words_the_field_holds_by_then_do_not_stand_in_it_twice() {
+            let folder = Folder::new("twice");
+            let talk = &mut after(&folder, sent("k1", "send", "Measure it again"), "");
+            talk.settle_sent();
+            hears(talk, &[r#"{"draft":{"text":"Measure it again","at":5}}"#.into()]);
+            talk.heard_draft();
+            assert_eq!(talk.composer.text(), "Measure it again");
+            hears(talk, &[refused("k1", NO_WORDS)]);
+            assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("Measure it again", Some(NOT_SENT)));
+        }
+
+        #[test]
+        fn what_did_not_get_there_stays_out_of_a_waiting_message_that_is_being_changed() {
+            let folder = Folder::new("changed");
+            let talk = &mut after(&folder, sent("k1", "send", "Measure it again"), "");
+            talk.composer.set("Then the docs");
+            talk.composer.editing = Some(Editing { id: None, place: 0, before: J::obj(), dropping: None, was: None });
+            talk.settle_sent();
+            hears(talk, &[refused("k1", NO_WORDS)]);
+            assert_eq!(talk.composer.text(), "Then the docs");
+            assert!(talk.send(false));
+            assert_eq!((asked(talk).1.str("text"), talk.composer.text()), (Some("Then the docs"), "Measure it again"));
+        }
+
+        /// The words of an approval's no are its no again where it asks still,
+        /// and a message of their own under another.
+        #[test]
+        fn a_no_that_did_not_get_there_is_the_no_of_the_approval_it_was_for() {
+            for (now, its_own) in [("a", true), ("b", false)] {
+                let folder = Folder::new("no");
+                let talk = &mut after(&folder, Sent { ask: Some("a".into()), ..sent("k1", "answer", "with less noise") }, "");
+                hears(talk, &tells(now, &approval("cargo bench"), "open"));
+                talk.settle_sent();
+                hears(talk, &[refused("k1", NO_WORDS)]);
+                assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("with less noise", Some(NOT_SENT)));
+                assert_eq!(talk.a_message(), !its_own);
+                assert!(talk.asked.is_empty());
+                assert_eq!(talk.instead(), its_own);
+                if its_own {
+                    let request = asked(talk).1;
+                    assert_eq!((request.str("ask"), request.str("choice"), request.str("words")), (Some("a"), Some("no"), Some("with less noise")));
+                }
+            }
+        }
+
+        #[test]
+        fn a_no_the_chat_has_is_not_written_again() {
+            let folder = Folder::new("no-taken");
+            let talk = &mut after(&folder, Sent { ask: Some("a".into()), ..sent("k1", "answer", "with less noise") }, "");
+            hears(talk, &tells("a", &format!(r#"{},"answer":{{"by":"studio","choice":"no","words":"with less noise","key":"k1"}}"#, approval("cargo bench")), "answered"));
+            talk.settle_sent();
+            assert!(talk.asked.is_empty() && talk.composer.empty() && !folder.keeps());
+        }
+
+        #[test]
+        fn a_line_that_did_not_run_is_a_line_to_run_again() {
+            let folder = Folder::new("line");
+            let talk = &mut after(&folder, sent("k1", "shell", "!cargo bench"), "");
+            talk.settle_sent();
+            hears(talk, &[refused("k1", NO_WORDS)]);
+            assert_eq!((talk.composer.text(), talk.composer.bang), ("!cargo bench", true));
+            assert_eq!(talk.composer.warning.as_deref(), Some("“!cargo bench” did not run: the connection to the chat was lost before it got there."));
+        }
+    }
+}

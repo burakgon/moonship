@@ -338,14 +338,18 @@ impl Talk {
         self.composer.warning = Some(why);
         // Never dropped: after what stands in the field, if anything.
         let Some(words) = request.str("words") else { return };
-        if self.asking.as_ref().is_some_and(|a| a.ask != ask) {
+        let its_own = self.asking.as_ref().is_some_and(|a| a.ask == ask);
+        if !its_own {
             self.no_answer();
         }
         if self.composer.empty() {
             self.composer.set(words);
             self.composer.keep();
-        } else {
+        } else if !its_own || self.composer.text().trim() != words.trim() {
             let _ = self.words_to_field(words);
+        } else if let Some(asking) = &mut self.asking {
+            // The chat's program told them as the draft they were before.
+            asking.before = false;
         }
     }
 
@@ -431,12 +435,15 @@ impl Talk {
         let words = if no { self.composer.text().trim().to_owned() } else { String::new() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !words.is_empty() {
-            request.set("words", words);
+            request.set("words", words.as_str());
+        }
+        self.answer_sent = Some(Instant::now());
+        let key = self.ask(request);
+        if !words.is_empty() {
+            self.keep_sent(key, J::obj().with("text", words));
             self.composer.clear();
             self.composer.keep();
         }
-        self.answer_sent = Some(Instant::now());
-        self.ask(request);
     }
 
     /// The approval's own answers: the main one, the standing ones, the no.
@@ -931,7 +938,7 @@ pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key:
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -956,39 +963,39 @@ mod tests {
     /// A chat that hears its program's lines as a window does. A `Waker` can
     /// be made by itself on Linux alone.
     #[cfg(target_os = "linux")]
-    mod heard {
+    pub(in crate::app::talk) mod heard {
         use super::super::super::answers::MOVED;
         use super::super::super::line::Heard;
         use super::*;
 
-        fn chat() -> Talk {
+        pub(in crate::app::talk) fn chat() -> Talk {
             let mut talk = Talk::made(Default::default(), &Default::default(), 1, None, false);
             hears(&mut talk, &[r#"{"hello":1,"epoch":"e1","chat":"c"}"#.into(), r#"{"n":1,"ready":true}"#.into()]);
             talk
         }
 
-        fn hears(talk: &mut Talk, together: &[String]) {
+        pub(in crate::app::talk) fn hears(talk: &mut Talk, together: &[String]) {
             talk.hear(together.iter().map(|line| Heard::Line(J::parse(line).unwrap())).collect());
         }
 
         /// How the program tells the card `card`, and that it is asked now, or
         /// is not any more.
-        fn tells(id: &str, card: &str, state: &str) -> Vec<String> {
+        pub(in crate::app::talk) fn tells(id: &str, card: &str, state: &str) -> Vec<String> {
             let asked = if state == "open" { format!(r#""{id}""#) } else { String::new() };
             vec![format!(r#"{{"set":[{{"id":"{id}","kind":"ask","at":5,"state":"{state}",{card}}}]}}"#), format!(r#"{{"state":{{"asks":[{asked}]}}}}"#)]
         }
 
         /// A question of so many parts, each with room for one's own words.
-        fn question(parts: usize) -> String {
+        pub(in crate::app::talk) fn question(parts: usize) -> String {
             let parts: Vec<String> = (1..=parts).map(|n| format!(r#"{{"id":"q{n}","title":"Colour {n}?","own":true,"choices":[{{"id":"red","name":"Red"}},{{"id":"blue","name":"Blue"}}]}}"#)).collect();
             format!(r#""of":"choose","title":"Colours?","questions":[{}]"#, parts.join(","))
         }
 
-        fn approval(code: &str) -> String {
+        pub(in crate::app::talk) fn approval(code: &str) -> String {
             format!(r#""of":"allow","title":"Run this?","code":"{code}","choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}]"#)
         }
 
-        fn refused(key: &str, why: &str) -> String {
+        pub(in crate::app::talk) fn refused(key: &str, why: &str) -> String {
             format!(r#"{{"re":"{key}","error":"{why}"}}"#)
         }
 

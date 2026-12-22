@@ -118,9 +118,9 @@ pub struct Composer {
     pub drag: Option<Drag>,
     /// Why the last send did not go.
     pub warning: Option<String>,
-    /// What was sent and not yet answered, by its request's key: it comes
-    /// back into the field if it did not go.
-    pub in_flight: Vec<(String, J)>,
+    /// What was sent and not yet answered: it comes back into the field if
+    /// it did not go.
+    pub in_flight: Vec<super::sent::Sent>,
     /// The computer and project the chat is of, for ↑ and parked drafts.
     pub project: Option<(String, String)>,
     /// Return makes what is written wait its turn while the agent works,
@@ -183,7 +183,7 @@ enum Written {
 }
 
 /// Writes a draft's file whole, or not at all.
-fn put(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn put(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
     let partial = path.with_extension("partial");
@@ -195,7 +195,7 @@ fn put(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Takes a draft's file away; none there is as good.
-fn gone(path: &std::path::Path) -> std::io::Result<()> {
+pub(super) fn gone(path: &std::path::Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -236,6 +236,11 @@ impl DraftFiles {
         DraftFiles { whole, words, unkept }
     }
 
+    /// Beside them, what was sent and is not answered yet.
+    fn sent(&self) -> PathBuf {
+        self.whole.with_extension("sent.json")
+    }
+
     /// Those of `chat`: beside the restore file, a pair for each chat. A
     /// test keeps none but in its own folder.
     fn of(chat: &str) -> Option<DraftFiles> {
@@ -256,6 +261,12 @@ impl Composer {
     /// 0.28 left in the field since.
     pub fn new(chat: Option<&str>) -> Composer {
         Self::with_disk(chat.and_then(DraftFiles::of))
+    }
+
+    /// The same, with its files in a folder of a test's own.
+    #[cfg(test)]
+    pub(super) fn kept_in(folder: &std::path::Path, chat: &str) -> Composer {
+        Self::with_disk(Some(DraftFiles::in_folder(folder, chat)))
     }
 
     /// The same, with the draft kept in `disk`.
@@ -293,6 +304,7 @@ impl Composer {
             // shown, and nothing is taken for gone.
             (whole, words) => (whole.ok().flatten().or_else(|| words.ok().flatten().map(|text| J::obj().with("text", text))), None),
         };
+        let in_flight = disk.as_ref().map(|disk| super::sent::read(&disk.sent())).unwrap_or_default();
         let mut composer = Composer {
             editor: Editor::chat(String::new()),
             files: vec![],
@@ -315,7 +327,7 @@ impl Composer {
             restore: vec![],
             drag: None,
             warning: None,
-            in_flight: vec![],
+            in_flight,
             project: None,
             return_waits: false,
             parked: usize::MAX,
@@ -406,6 +418,11 @@ impl Composer {
     /// beside the draft, for the window that opens next (0.31).
     pub fn asks_path(&self) -> Option<PathBuf> {
         self.disk.as_ref().map(|d| d.whole.with_extension("asks.json"))
+    }
+
+    /// Where what was sent is kept until it is answered.
+    pub(super) fn sent_path(&self) -> Option<PathBuf> {
+        self.disk.as_ref().map(DraftFiles::sent)
     }
 
     /// Puts a draft in the field in place of what stands there. Its files
