@@ -83,7 +83,7 @@
         <item quantity="one">Sekmesi kapanır.</item>
         <item quantity="other">%1$d sekmesi kapanır.</item>
     </plurals>
-    <string name="wide_choose">Bir çalışma alanı seç</string>
+    <string name="wide_choose">Bir çalışma alanı seçin</string>
     <string name="start_default_name">Çalışma alanı</string>
     <string name="key_compose">Yaz</string>
     <!-- The list (ADR-0024): a row's second line where its agent said nothing, folding, and its ages read aloud. -->

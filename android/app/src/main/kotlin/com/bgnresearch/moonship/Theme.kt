@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -58,10 +59,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.LocalAtRoot
 import com.bgnresearch.moonship.kit.LocalContrast
+import com.bgnresearch.moonship.kit.WholeWords
 import com.bgnresearch.moonship.kit.systemContrast
+import com.bgnresearch.moonship.kit.yields
 import com.bgnresearch.moonship.terminal.TerminalStyle
 import com.bgnresearch.moonship.terminal.TerminalTheme
 
@@ -370,14 +375,17 @@ internal fun Top(
     title: String, subtitle: String? = null, leading: (@Composable () -> Unit)? = null,
     tools: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 5.dp),
+    Row(Modifier.yields().fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (leading == null) Spacer(Modifier.width(12.dp)) else leading()
+        if (leading == null || LocalAtRoot.current) Spacer(Modifier.width(12.dp)) else leading()
         Column(Modifier.weight(1f).padding(horizontal = 3.dp)) {
+            // At a large text, and in the narrow list of a place, it may take two lines. It is smaller only where one of its words does not
+            // fit in a line.
+            val lines = if (largeText || LocalAsTab.current) 2 else 1
             Text(
                 title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold,
-                fontSize = 19.sp, lineHeight = 24.sp, overflow = TextOverflow.Ellipsis, maxLines = if (largeText) 2 else 1,
-                autoSize = if (largeText) null else remember { TextAutoSize.StepBased(15.sp, 19.sp, 1.sp) },
+                fontSize = 19.sp, lineHeight = 1.26.em, overflow = TextOverflow.Ellipsis, maxLines = lines,
+                autoSize = remember(lines) { if (lines > 1) WholeWords(TextStyle(fontSize = 19.sp)) else TextAutoSize.StepBased(15.sp, 19.sp, 1.sp) },
             )
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, color = ink.muted,

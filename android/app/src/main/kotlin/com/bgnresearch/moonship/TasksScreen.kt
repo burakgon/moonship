@@ -76,6 +76,7 @@ internal class TasksPage(val fleet: Fleet) : TaskPanel() {
 
 /** A task's own page: what it is, Run Now or Stop Run, Edit (0.30), Duplicate, Delete, and its history. */
 internal class TaskPage(val host: Computer, var id: String) : TaskPanel() {
+    override val subject get() = subject(host, id)
     /** What was done, or why not: under the buttons. */
     var words by mutableStateOf<String?>(null)
     var deleting by mutableStateOf(false)
@@ -85,9 +86,14 @@ internal class TaskPage(val host: Computer, var id: String) : TaskPanel() {
         val after = host.schedule.act(verb, id)
         when (verb) {
             "run" -> words = host.app.getString(R.string.task_starts)
-            "duplicate" -> after?.text("id")?.takeIf { it.isNotEmpty() }?.let { copy -> fleet.back(); fleet.open(TaskPage(host, copy)) }
-            "remove" -> fleet.back()
+            // The copy takes this one's place where the person still is; a task that is gone goes from wherever it is open.
+            "duplicate" -> after?.text("id")?.takeIf { it.isNotEmpty() }?.let { copy -> if (fleet.panel === this) { fleet.close(this); fleet.open(TaskPage(host, copy)) } }
+            "remove" -> fleet.close(this)
         }
+    }
+
+    companion object {
+        fun subject(host: Computer, id: String): Any = listOf("task", host, id)
     }
 }
 
@@ -154,8 +160,8 @@ private fun TaskRow(fleet: Fleet, page: TasksPage, host: Computer, task: JSONObj
     val waiting = by.isNotEmpty() && !on
     val second = if (waiting) t(R.string.task_made_waiting, maker(by))
         else listOfNotNull(next, whenWords(task, clock).ifEmpty { null }, t(R.string.task_in_folder).takeIf { task.optBoolean("notInGit") }).joinToString(" · ")
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
-        .clickable(role = Role.Button) { fleet.open(TaskPage(host, id)) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("task-$id"),
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).openBeside(TaskPage.subject(host, id))
+        .clickable(role = Role.Button) { fleet.openRow(TaskPage(host, id)) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("task-$id"),
         verticalAlignment = Alignment.CenterVertically) {
         // 0.31: how the last run ended in a word, "Last: failed", not a coloured dot; the ring only while one runs.
         if (running) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { RunDot("running") }

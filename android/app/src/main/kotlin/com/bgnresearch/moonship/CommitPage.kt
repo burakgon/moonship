@@ -79,10 +79,8 @@ internal class CommitPage(val review: ReviewPage) : TaskPanel() {
             client.confirm(snapshot, text)
             review.commitMessage = ""
             host.notice = R.string.commit_done
-            if (fleet.panel === this) {
-                fleet.back()
-                if (fleet.panel === review && current) review.refresh()
-            }
+            fleet.close(this)
+            if (current) review.refresh()
         }
     }
 }

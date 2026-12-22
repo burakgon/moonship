@@ -30,6 +30,10 @@ internal class ReviewPage(
     val terminal: Session, private val focus: String? = null, start: ReviewRevision? = null, turn: ChatTurn? = null,
 ) : TaskPanel() {
     val host = terminal.host
+    /** Changes of the workspace itself is one page; a file, a commit and a turn of a chat are opened on their own. */
+    override val subject = if (focus == null && start == null && turn == null) listOf("changes", terminal) else null
+    override val unsent get() = desk.message.isNotBlank()
+    override fun comesBack() = refresh()
     private val projectFolder = terminal.facts.folder
     private var rawFolder by mutableStateOf(projectFolder.ifEmpty { "." })
     var anchor by mutableStateOf(ProjectAnchor(terminal))

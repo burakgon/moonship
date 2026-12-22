@@ -171,7 +171,7 @@ internal class ReleaseNotesTest : EmulatorClient() {
         }
         val terminal = ui.runOnUiThread { session.also { it.draft = "check the release" } }
         ui.runOnUiThread { fleet.home() }
-        ui.onNodeWithTag("settings").performClick()
+        fromMore("more-settings")
         ui.onNodeWithTag("release-unread").assertIsDisplayed().performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
         capture("updated-release")

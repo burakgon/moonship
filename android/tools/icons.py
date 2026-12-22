@@ -32,7 +32,7 @@ link-horizontal list-checks list-ordered text-search regex case-sensitive text-w
 arrow-up-right arrow-down-left square-plus square-pen log-in log-out
 power scan-line focus fullscreen crosshair target touchpad hand pointer zoom-in zoom-out
 inbox circle-dot circle circle-pause shield shield-off octagon-exclamation-point laptop-minimal-check rotate-ccw-clock
-zap at-sign square-slash tag user user-plus user-minus circle-slash circle-x gauge chevrons-up-down brain sparkles house
+zap at-sign square-slash tag user user-plus user-minus circle-slash circle-x gauge chevrons-up-down brain sparkle sparkles house
 git-branch-plus git-fork git-merge git-pull-request-draft git-pull-request-closed copy-plus file-plus check-check unplug
 arrow-down-to-line arrow-up-to-line list-indent-increase message-square-text
 """.split()

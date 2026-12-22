@@ -50,6 +50,8 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     /** The sheet open over the page: review (with its kind), request, edit, close, or a line of a file. */
     var asking by mutableStateOf<String?>(null)
     var linePath by mutableStateOf<String?>(null)
+    override val subject get() = listOf("pull", host, ws.id, number)
+    override val unsent get() = comment.isNotBlank() || replies.values.any { it.isNotBlank() }
     private val api = ProjectDirectory(host::request)
     private val id get() = ws.id
     val shown get() = pull?.whole("number")?.takeIf { it > 0 }

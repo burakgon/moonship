@@ -134,6 +134,20 @@ internal class IssuesPage(val fleet: Fleet, host: Computer? = null, root: String
         private set
     var form by mutableStateOf<IssueForm?>(null)
     private var serial = 0
+    /** The project was picked here, not taken from what is in front. */
+    private var picked = false
+
+    /** The place is gone to again. A form that is open waits as it was left; else the issues are read again behind those that are
+     * seen, of the project in front now, unless one was picked here or an issue of the one before is still [open]. */
+    fun again(open: Boolean) {
+        val all = fleet.issueProjects()
+        if (form != null || all.isEmpty()) return
+        val before = chosen?.key
+        if (!picked && !open) chosen = null
+        if (project(all)?.key == before) return read()
+        label = null
+        listing = null
+    }
 
     /** The project shown: as chosen, else the one asked for, else the one in front, else the first. */
     fun project(all: List<IssueProject>): IssueProject? {
@@ -143,6 +157,7 @@ internal class IssuesPage(val fleet: Fleet, host: Computer? = null, root: String
     }
 
     fun choose(project: IssueProject) {
+        picked = true
         if (project.key == chosen?.key) return
         chosen = project
         label = null
@@ -247,6 +262,8 @@ internal class IssuePage(val fleet: Fleet, val project: IssueProject, val number
     var did by mutableStateOf<String?>(null)
     var labelling by mutableStateOf(false)
     val comment = TextFieldState()
+    override val subject get() = subject(project, number)
+    override val unsent get() = comment.text.isNotBlank()
     private val api = ProjectDirectory(project.host::request)
 
     fun load() = run({ words = project.host.wordsOf(it) }) {
@@ -284,12 +301,17 @@ internal class IssuePage(val fleet: Fleet, val project: IssueProject, val number
         fleet.startWords.setTextAndPlaceCursorAtEnd(issueWords(issue))
         fleet.open(form)
     }
+
+    companion object {
+        fun subject(project: IssueProject, number: Long): Any = listOf("issue", project.host, project.root, number)
+    }
 }
 
 @Composable
 internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
     val all = fleet.issueProjects()
     val project = page.project(all)
+    val place = LocalAsTab.current
     LaunchedEffect(page, project?.key) { if (project != null && page.listing == null) page.read() }
     val form = page.form
     BackHandler(form != null) {
@@ -301,7 +323,7 @@ internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
         val repo = listing?.text("repo", 200).orEmpty()
         Top(if (form != null) t(R.string.issue_new_in, visibleText(repo.ifEmpty { project?.name.orEmpty() })) else t(R.string.issues_title),
             project?.let { visibleText(listOf(it.name, it.host.profile.name).joinToString(" · ")) },
-            if (form == null && LocalAsTab.current) null else ({ Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) page.form = null else fleet.back() } })) {
+            if (form == null && place) null else ({ Tool(if (form != null) G.X else G.ArrowLeft, t(R.string.back)) { if (form != null) page.form = null else fleet.back() } })) {
             if (form == null && project != null) {
                 Tool(G.RefreshCw, t(R.string.issues_refresh), Modifier.testTag("issues-refresh")) { page.read() }
                 Tool(G.SquarePen, t(R.string.issues_new), Modifier.testTag("issues-new")) { page.notice = null; page.form = IssueForm() }
@@ -328,7 +350,10 @@ internal fun IssuesScreen(fleet: Fleet, page: IssuesPage) {
                     else t(R.string.issue_row, number, visibleText(issue.text("author", 100)), fromNow(issue.whole("created"), now)) +
                         if (comments > 0) " · " + pluralStringResource(R.plurals.issue_comments, comments, comments) else ""
                 IssueRow(dot = issue.text("state") == "open", title = issue.text("title", 300), second = second,
-                    labels = (issue.opt("labels") as? JSONArray).objects(8), tag = "issue-$number") { fleet.open(IssuePage(fleet, project, number)) }
+                    labels = (issue.opt("labels") as? JSONArray).objects(8), tag = "issue-$number", subject = IssuePage.subject(project, number)) {
+                    // In its own place an issue takes the stead of the one that is open beside the list.
+                    if (place) fleet.openRow(IssuePage(fleet, project, number)) else fleet.open(IssuePage(fleet, project, number))
+                }
             }
             if (listing != null && issues.isEmpty() && page.drafts.isEmpty() && page.words == null) item("none") {
                 Note(t(if (page.state == "open" && page.who.isEmpty() && page.label == null && page.search.isBlank()) R.string.issues_none else R.string.issues_none_fit), ink.muted)
@@ -381,8 +406,9 @@ private fun Choose(label: String, tag: String, choices: List<Pair<String, () -> 
 
 /** A row of the list: a green dot for open, a purple one for closed, a hollow one for a program's draft. */
 @Composable
-private fun IssueRow(dot: Boolean?, title: String, second: String, labels: List<JSONObject>, tag: String, press: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = press)
+private fun IssueRow(dot: Boolean?, title: String, second: String, labels: List<JSONObject>, tag: String, subject: Any? = null, press: () -> Unit) {
+    val shape = if (subject == null) Modifier.clip(RoundedCornerShape(12.dp)) else Modifier.openBeside(subject)
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).then(shape).clickable(role = Role.Button, onClick = press)
         .padding(horizontal = 8.dp, vertical = 8.dp).testTag(tag), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 4.dp).size(20.dp), contentAlignment = Alignment.Center) { IssueDot(dot) }
         Spacer(Modifier.width(10.dp))

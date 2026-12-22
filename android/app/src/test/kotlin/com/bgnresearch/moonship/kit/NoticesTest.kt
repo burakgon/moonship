@@ -150,6 +150,19 @@ class NoticesTest {
         assertEquals(1, done.size)
     }
 
+    @Test fun theOtherWayOutIsNotTheUndo() {
+        val now = NoticeOther("Close Now", danger = true) { done += "closed now" }
+        notices.say(Notice("Closing “Bench”", "Undo", due = 8_000, other = now) { done += "taken back" })
+        notices.say(Notice("Link copied"))
+        notices.press(other = true)
+        assertEquals(listOf("closed now"), done)
+        // What waited behind it follows, and a press on that does nothing to the tab.
+        assertEquals("Link copied", notices.shown?.words)
+        notices.press(other = true)
+        assertNull(notices.shown)
+        assertEquals(listOf("closed now"), done)
+    }
+
     @Test fun somebodyWhoHasToHearItHasTwentySecondsForAnUndo() {
         assertEquals(6_000L, Notices.time(action = true, listening = false, asked = 6_000))
         assertEquals(20_000L, Notices.time(action = true, listening = true, asked = 6_000))

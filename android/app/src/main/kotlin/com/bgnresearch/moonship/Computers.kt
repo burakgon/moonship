@@ -36,7 +36,7 @@ internal fun Computer.indicator(): Color = when {
 
 @Composable
 internal fun Computers(fleet: Fleet) {
-    val allow = localNetwork()
+    val connect = connecting(fleet, fleet::connect)
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Top(t(R.string.computers), leading = {
             Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
@@ -68,8 +68,7 @@ internal fun Computers(fleet: Fleet) {
                         },
                     ) {
                         if (host.phase == Phase.Stopped && host.failure == Failure.Keeper) fleet.show(host)
-                        else if (p.needsLan() && !host.online && !host.connecting) allow { fleet.connect(host) }
-                        else fleet.connect(host)
+                        else connect(host)
                     }
                 }
             }
@@ -87,10 +86,8 @@ internal fun Manage(fleet: Fleet, host: Computer) {
     var removeDirect by remember(host, p.access) { mutableStateOf(false) }
     var authorize by remember(host.connectionId, p.greeting, p.access) { mutableStateOf(false) }
     var label by remember(p.name) { mutableStateOf(p.name) }
-    val allow = localNetwork()
-    val open: () -> Unit = {
-        if (p.needsLan() && !host.online) allow { fleet.connect(host) } else fleet.connect(host)
-    }
+    val connect = connecting(fleet, fleet::connect)
+    val open: () -> Unit = { connect(host) }
     Page(p.name, fleet::back, p.endpoint.account) {
         Group {
             Detail(host.status(), Modifier.testTag("manage-status"), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop,

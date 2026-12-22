@@ -312,7 +312,7 @@ internal class ProjectFilesPage(
         val current = editor ?: return
         val agent = terminal.agent
         fun visible() = if (tab == null) fleet.panel === this
-            else fleet.panel == null && fleet.selected === host && !fleet.locked && terminal.document === tab
+            else fleet.inFront(host) && terminal.document === tab
         fun matches() = valid(question.target) && visible() && editor === question.editor &&
             current.source === question.original && current.draft.body == question.text &&
             current.draft.selection == question.range && agent.text == question.previous && agent.editable && !agent.stale(null)

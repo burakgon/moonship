@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.RemoteFile
 import com.bgnresearch.moonship.bridge.RemoteRevision
 import com.bgnresearch.moonship.bridge.Shell
+import com.bgnresearch.moonship.kit.foot
 import java.text.DateFormat
 import java.util.Date
 
@@ -296,7 +297,7 @@ private fun FileList(
             }
         }
         HorizontalDivider(color = ink.hairline)
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
+        FlowRow(Modifier.foot().fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, itemVerticalAlignment = Alignment.CenterVertically) {
             Tool(G.FolderPlus, t(R.string.folder_new), Modifier.testTag("new-folder"), enabled = enabled && folder != null) {
                 newFolder = true

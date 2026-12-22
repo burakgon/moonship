@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.foot
 
 @Composable
 internal fun CommitScreen(fleet: Fleet, page: CommitPage) {
@@ -88,7 +89,7 @@ internal fun CommitScreen(fleet: Fleet, page: CommitPage) {
                 }
             }
             HorizontalDivider(color = ink.hairline)
-            val button = Modifier.padding(14.dp)
+            val button = Modifier.foot().padding(14.dp)
             when {
                 error != null -> Action(t(R.string.changes), button.testTag("commit-return"),
                     icon = G.ArrowLeft, secondary = true, onClick = ::back)

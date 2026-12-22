@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
 private fun Quiet(words: String) = Text(words, Modifier.padding(horizontal = 8.dp, vertical = 16.dp), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
 
 /** Every project of the connected computers with how many workspaces it has, New Workspace in each, and Open a Folder. */
-internal class ProjectsPage(val fleet: Fleet) : Panel
+internal class ProjectsPage(val fleet: Fleet) : Panel { override val subject get() = "projects" }
 
 @Composable
 internal fun ProjectsScreen(fleet: Fleet, page: ProjectsPage) {

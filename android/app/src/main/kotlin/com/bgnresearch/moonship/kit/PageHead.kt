@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,15 +32,21 @@ import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.largeText
 import com.bgnresearch.moonship.t
 
+/** Whether the page stands beside the list it was opened from and nothing lies under it. There is nowhere to go back to, so its head has
+ * no arrow; the system's Back still closes it. */
+internal val LocalAtRoot = compositionLocalOf { false }
+
 /** The head of a page: the way back where there is one, the page's name at the start with what it is about under it, and at the end
  * [tools], at most two icons and then the page's "…". Where [menu] is there the name opens it: the computer the list shows, for
- * example. It takes no room from the system's bars; the frame it stands in does. */
+ * example. It takes no room from the system's bars; the frame it stands in does. Where the keyboard leaves hardly any room it goes, and
+ * is there again after it. */
 @Composable
 internal fun PageHead(title: String, modifier: Modifier = Modifier, subtitle: String? = null, back: (() -> Unit)? = null, tag: String = "",
     menu: (MenuRows.() -> Unit)? = null, tools: @Composable RowScope.() -> Unit = {}) {
-    Row(modifier.fillMaxWidth().heightIn(min = Measure.head).padding(start = if (back != null) 4.dp else Measure.margin, end = 4.dp),
+    val way = back.takeUnless { LocalAtRoot.current }
+    Row(modifier.yields().fillMaxWidth().heightIn(min = Measure.head).padding(start = if (way != null) 4.dp else Measure.margin, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (back != null) HeadControl(G.ChevronLeft, t(R.string.back), tag = if (tag.isEmpty()) "page-back" else "$tag-back", onClick = back)
+        if (way != null) HeadControl(G.ChevronLeft, t(R.string.back), tag = if (tag.isEmpty()) "page-back" else "$tag-back", onClick = way)
         Box(Modifier.weight(1f).padding(end = Measure.gap)) {
             if (menu == null) Name(title, subtitle, Modifier.tagged(tag).semantics(mergeDescendants = true) { heading() })
             else {

@@ -6,12 +6,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** One sentence about what was just done, and the one thing that can be done about it ("Undo", "Try Again").
+/** One sentence about what was just done, and the one thing that can be done about it ("Undo", "Try Again"). What [other]
+ * thing there is ("Close Now") a long press on the line offers, and TalkBack among its actions.
  *
  * Where what it says is still to come (a tab that closes once the time is over), [due] is when, by the clock of [Notices], and
- * [whole] how long that is from its start, for the ring. */
+ * [whole] how long that is from its start, for the ring. One that is about the rows of a list ([ofList]) stands over that list,
+ * where it is seen beside something else. */
 internal class Notice(val words: String, val action: String? = null, val failed: Boolean = false, val due: Long? = null, val whole: Long = 8_000,
-    val tag: String = "notice", val press: () -> Unit = {})
+    val tag: String = "notice", val actionTag: String = "$tag-action", val other: NoticeOther? = null, val ofList: Boolean = false,
+    val press: () -> Unit = {})
+
+/** What else can be done about a notice, besides its action. */
+internal class NoticeOther(val words: String, val tag: String = "", val danger: Boolean = false, val press: () -> Unit)
 
 /** The app's one place for what it has to say in passing, and who has it when two want it.
  *
@@ -52,11 +58,11 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
         if (shown === notice) turn()
     }
 
-    /** The action of the shown one was pressed: the notice goes, and does it. */
-    fun press() {
+    /** The action of the shown one was pressed, or its [other] one chosen: the notice goes, and does it. */
+    fun press(other: Boolean = false) {
         val now = shown ?: return
         turn()
-        now.press()
+        if (other) now.other?.press?.invoke() else now.press()
     }
 
     /** Milliseconds the shown one still has. */

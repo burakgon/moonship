@@ -268,7 +268,7 @@ private fun begin(fleet: Fleet, sheet: NewTab, page: StartOptions, words: List<S
             val id = host.openWords(words, session)
             // What was chosen is the profile's own from now on.
             host.scope.launch { host.projects.refresh() }
-            if (fleet.panel === sheet) fleet.back()
+            fleet.close(sheet)
             host.selectOpened(id)
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.LocalEnd
+import com.bgnresearch.moonship.kit.toEnd
 import kotlinx.coroutines.launch
 
 /** More: the places that are not a tab, the computers with their state, each account's usage by its name, Settings. */
@@ -49,20 +51,20 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
         }
     }
     Column(Modifier.fillMaxSize().testTag("more-page")) {
-        Top(t(R.string.tab_more))
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+        Top(t(R.string.frame_more))
+        Column(Modifier.weight(1f).toEnd().fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Section(t(R.string.more_places))
             Group {
                 val needs = hosts.sumOf { host -> host.board.pulls.values.count { it.needsYou } }
-                Detail(t(R.string.more_pulls), Modifier.testTag("more-pulls"), icon = G.GitPullRequest,
+                Detail(t(R.string.more_pulls), Modifier.openBeside("pulls", card = true).testTag("more-pulls"), icon = G.GitPullRequest,
                     end = if (needs > 0) ({ Text(t(R.string.more_needs_you, needs), color = ink.warning, fontSize = 14.sp) }) else null) {
-                    fleet.open(PullsPage(fleet))
+                    fleet.openRow(PullsPage(fleet))
                 }
                 Rule()
                 val projects = hosts.sumOf { host -> host.projects.listing.workspaces.filter { it.id.isNotEmpty() }.distinctBy { it.root }.size }
-                Detail(t(R.string.more_projects), Modifier.testTag("more-projects"), icon = G.Folder,
-                    end = { Text(projects.toString(), color = ink.muted, fontSize = 14.sp) }) { fleet.open(ProjectsPage(fleet)) }
+                Detail(t(R.string.more_projects), Modifier.openBeside("projects", card = true).testTag("more-projects"), icon = G.Folder,
+                    end = { Text(projects.toString(), color = ink.muted, fontSize = 14.sp) }) { fleet.openRow(ProjectsPage(fleet)) }
             }
             Section(t(R.string.computers))
             Group {
@@ -86,8 +88,8 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
                     }
                 }
             }
-            Group { Detail(t(R.string.settings), Modifier.testTag("more-settings"), icon = G.Settings) { fleet.open(Panel.Settings) } }
-            Spacer(Modifier.height(12.dp))
+            Group { Detail(t(R.string.settings), Modifier.openBeside("settings", card = true).testTag("more-settings"), icon = G.Settings) { fleet.openRow(Panel.Settings) } }
+            Spacer(Modifier.height(12.dp + LocalEnd.current))
         }
     }
 }
@@ -96,10 +98,8 @@ internal fun MorePage(fleet: Fleet, compact: Boolean) {
 @Composable
 private fun ComputerLine(fleet: Fleet, host: Computer) {
     var menu by remember { mutableStateOf(false) }
-    val allow = localNetwork()
-    fun connect() {
-        if (host.needsLogin) fleet.signIn(host) else allow { host.start() }
-    }
+    val connecting = connecting(fleet)
+    fun connect() = connecting(host)
     Box {
         // Its Moonship's version where it was told, "Update it there" where it is older than this phone's.
         val version = host.coreVersion?.takeIf { host.interactive && it.matches(Regex("""\d+\.\d+\.\d+.*""")) }
@@ -109,18 +109,18 @@ private fun ComputerLine(fleet: Fleet, host: Computer) {
             host.interactive && !host.board.able -> t(R.string.more_version_before)
             else -> host.status()
         }
-        Detail(visibleText(host.profile.name), Modifier.testTag("more-computer-${host.id}"), subtitle = subtitle, icon = G.Laptop,
+        Detail(visibleText(host.profile.name), Modifier.openBeside(host, card = true).testTag("more-computer-${host.id}"), subtitle = subtitle, icon = G.Laptop,
             tone = ink.text, hint = false, end = {
                 Box {
                     Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("more-computer-menu-${host.id}")) { menu = true }
                     Menu(menu, { menu = false }) {
-                        MenuChoice(R.string.more_rename) { menu = false; fleet.open(Panel.Manage(host)) }
-                        MenuChoice(R.string.more_address) { menu = false; fleet.open(Panel.Manage(host)) }
+                        MenuChoice(R.string.more_rename) { menu = false; fleet.openRow(Panel.Manage(host)) }
+                        MenuChoice(R.string.more_address) { menu = false; fleet.openRow(Panel.Manage(host)) }
                         MenuChoice(if (host.online || host.connecting) R.string.disconnect else R.string.connect, "more-computer-connect-${host.id}") {
                             menu = false
                             if (host.online || host.connecting) host.disconnect() else connect()
                         }
-                        MenuChoice(R.string.more_remove, danger = true) { menu = false; fleet.open(Panel.Manage(host)) }
+                        MenuChoice(R.string.more_remove, danger = true) { menu = false; fleet.openRow(Panel.Manage(host)) }
                     }
                 }
             }) {

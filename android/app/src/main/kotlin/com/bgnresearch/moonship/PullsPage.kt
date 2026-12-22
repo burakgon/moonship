@@ -30,7 +30,7 @@ import org.json.JSONObject
 
 /** Every pull request a workspace of a connected computer has, as each computer's watcher last saw them, those that need the
  * person first: checks that fail, a conflict, changes asked for. A press opens the request's page. */
-internal class PullsPage(val fleet: Fleet) : Panel
+internal class PullsPage(val fleet: Fleet) : Panel { override val subject get() = "pulls" }
 
 /** Whether a watched pull request waits on the person: its checks fail, it conflicts with its base, or changes were asked. */
 internal val JSONObject.needsYou: Boolean

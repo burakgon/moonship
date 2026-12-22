@@ -1,15 +1,23 @@
 package com.bgnresearch.moonship
 
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.rules.TestRule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 
 /** The base of a walk through the app that takes a picture at each stop. Every part of the app has a tour of its own, in a file of
  * its own: a test that calls [begin] and then says its stops in [part]s.
@@ -19,12 +27,21 @@ import org.junit.Assert.assertEquals
 internal abstract class Tour : ProjectClient() {
     private val missed = mutableListOf<String>()
 
+    /** What was on the screen as a case fell: `test-fallen.png`. */
+    @get:Rule(order = 2) val fallen: TestRule = object : TestWatcher() {
+        override fun failed(error: Throwable, description: Description) {
+            val image = instrumentation.uiAutomation.takeScreenshot() ?: return
+            File(context.cacheDir, "test-fallen.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
     /** Signs in, chooses the look that was asked for (`theme=light`, else black) and waits until the sample work is there. */
     protected fun begin(workspaces: Int = 8) {
         // Whoever photographs the way in has read the computer's card already, and is on its page.
         if (ui.runOnUiThread { fleet.saved.isEmpty() }) loginDirect()
         main { fleet.settings.selectTheme(options.getString("theme") ?: "oled") }
-        waitFor("the sample work", 30_000) { host.projects.listing.workspaces.count { it.terminals.isNotEmpty() } >= workspaces }
+        // By their ids: before the computer has told its workspaces, the folders of its Terminals stand for them, under other names.
+        waitFor("the sample work", 30_000) { host.projects.listing.workspaces.count { it.id.isNotEmpty() && it.terminals.isNotEmpty() } >= workspaces }
         // The first states of the agents come after the list itself.
         Thread.sleep(2_500)
         main { fleet.panelOpen = false }
@@ -43,8 +60,9 @@ internal abstract class Tour : ProjectClient() {
         repeat(3) { if (ui.onAllNodes(isRoot()).fetchSemanticsNodes().size > 1) back() }
         main {
             if (fleet.selected?.fullScreen == true) host.full()
+            // The pages of the place it went to go too; else that shows them when it is next chosen.
+            fleet.reset()
             fleet.home()
-            fleet.choose(HomeTab.Agents)
             fleet.panelOpen = false
         }
     }
@@ -89,6 +107,13 @@ internal abstract class Tour : ProjectClient() {
 
     protected fun main(block: () -> Unit) = ui.runOnUiThread(block)
 
+    /** Time goes on, as while a keyboard comes or a button turns: the phone's own, and that of the page, which in a test stands still by itself. */
+    protected fun settle(times: Int = 8) = repeat(times) {
+        Thread.sleep(50)
+        ui.mainClock.advanceTimeBy(50)
+        ui.waitForIdle()
+    }
+
     protected fun exists(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
     /** The first of the things that carry [tag]. */
@@ -117,6 +142,8 @@ internal abstract class Tour : ProjectClient() {
     }
 
     protected fun back() {
+        // Of what is seen by then: a page that has only just been asked for takes no Back yet.
+        ui.waitForIdle()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         Thread.sleep(170)
     }
@@ -127,6 +154,46 @@ internal abstract class Tour : ProjectClient() {
     protected fun hide() {
         if (ime() > 0) back()
     }
+
+    /** Brings the keyboard up for what carries [tag], a field or a Terminal, as a tap on it does. */
+    protected fun write(tag: String) {
+        ui.waitUntil(8_000) { exists(tag) }
+        if (SemanticsActions.RequestFocus in node(tag).fetchSemanticsNode().config) node(tag).performSemanticsAction(SemanticsActions.RequestFocus)
+        else if (ime() == 0) tap(tag)
+        Thread.sleep(500)
+        if (ime() == 0) main { WindowCompat.getInsetsController(ui.activity.window, ui.activity.window.decorView).show(WindowInsetsCompat.Type.ime()) }
+        val end = System.currentTimeMillis() + 8_000
+        while (ime() == 0 && System.currentTimeMillis() < end) Thread.sleep(100)
+        Thread.sleep(500)
+    }
+
+    /** Gives the window another size, in dp: a folding phone that is opened, folded or turned. Android makes the activity anew for it.
+     * [folded] puts it back. */
+    protected fun unfold(width: Int, height: Int) {
+        // Not asked before it is needed: the first command of a test holds the rotation as it is then, and before the app is in front
+        // that is the home screen's, upright.
+        if (size == null) size = shell("wm size").lines().last { ':' in it }.substringAfter(':').trim()
+        val density = context.resources.configuration.densityDpi
+        shell("wm size ${width * density / 160}x${height * density / 160}")
+        waitFor("a window of $width by $height", 20_000) { abs(ui.activity.resources.configuration.screenWidthDp - width) < 60 }
+        ui.waitForIdle()
+        Thread.sleep(700)
+    }
+
+    /** The window's size before the first [unfold]. */
+    private var size: String? = null
+
+    /** The device is as it was, whatever became of the test. */
+    @After fun folded() {
+        val before = size ?: return
+        size = null
+        shell("wm size $before")
+        Thread.sleep(1_200)
+        ui.waitForIdle()
+    }
+
+    protected fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     /** Takes the picture of what is on the screen once it stands: [delay] is for what the computer still has to say, and for what
      * moves without Compose knowing of it. */

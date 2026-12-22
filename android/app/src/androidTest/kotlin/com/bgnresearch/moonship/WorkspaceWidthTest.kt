@@ -1,7 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
@@ -34,7 +33,7 @@ internal class WorkspaceWidthTest : ProjectClient() {
         }
         val first = expandedAsWide()
         // On a tablet the panel beside the workspace goes and comes back: the workspace grows past 700 dp and shrinks.
-        if (ui.onAllNodesWithTag("wide").fetchSemanticsNodes().isNotEmpty()) {
+        if (ui.runOnUiThread { fleet.frame.third }) {
             ui.runOnUiThread { fleet.panelOpen = !fleet.panelOpen }
             val second = expandedAsWide()
             ui.runOnUiThread { fleet.panelOpen = !fleet.panelOpen }

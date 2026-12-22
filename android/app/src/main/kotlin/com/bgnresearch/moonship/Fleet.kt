@@ -8,18 +8,24 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.PowerManager
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.kit.Notices
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,19 +41,20 @@ internal interface PrivatePanel {
     fun keeps(overlay: Panel?) = false
 }
 
-internal sealed interface Panel {
-    data object Computers : Panel
+/** A page or a sheet of the app. Its state lives in the class, its screen only draws it: `FramePages.kt` says which screen that is, and
+ * how the page stands in the frame. */
+internal sealed interface Panel : StackPage {
+    data object Computers : Panel { override val subject get() = "computers" }
     data object Add : Panel
-    data object Settings : Panel
+    data object Settings : Panel { override val subject get() = "settings" }
     data object KeyBar : Panel
     data object Terms : Panel
-    class Manage(val host: Computer) : Panel
+    class Manage(val host: Computer) : Panel { override val subject get() = host }
     class Diagnostics(val host: Computer) : Panel
-
 }
 
 /** A sheet drawn over the screen it was opened from. */
-internal interface Overlay : Panel
+internal interface Overlay : Panel { override val lies get() = true }
 
 internal sealed class TaskPanel : Panel, Closeable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -88,20 +95,37 @@ internal data class Target(val session: Session, val link: Long = session.host.c
     fun check() { if (!valid) throw LinkException(Failure.Conflict) }
 }
 
-internal class Fleet(application: Application) : AndroidViewModel(application) {
+/** The computers, what is open in each place, and what the person last did. It outlives the activity, which Android makes anew at every
+ * turn, fold and change of the theme; what has to outlive the process too goes into [kept]. */
+internal class Fleet(application: Application, private val kept: SavedStateHandle) : AndroidViewModel(application) {
     val app = application as MoonshipApp
     val settings get() = app.settings
     val saved = mutableStateListOf<Computer>()
-    private val pages = mutableStateListOf<Panel>()
-    val panel get() = pages.lastOrNull()
+    private val stacks = PlaceStacks<Panel> { (it as? Closeable)?.close() }
+    /** The lists of Tasks and of Issues, made when their place is first chosen and kept from then on. */
+    private val roots = mutableStateMapOf<HomeTab, Panel>()
+    /** The place chosen in the bar or the rail. */
+    var tab by mutableStateOf(HomeTab.Agents)
+        private set
+    /** The page that is the list of this place, where the place has one of its own. */
+    val tabPage: Panel? get() = roots[tab]
+    /** What is in front in this place: a page, or a sheet over it. */
+    val panel: Panel? get() = stacks.front(tab)?.page
+    /** The page under a sheet. */
+    val below: Panel? get() = stacks.page(tab)?.page
+    /** The page and the sheet in front as the frame draws them, each under a key of its own; and the keys of all there are. */
+    internal val pageEntry get() = stacks.page(tab)
+    internal val sheetEntry get() = stacks.front(tab)?.takeIf { it.page.lies }
+    internal val pageKeys get() = stacks.keys
+    /** A page lies under the one in front, so there is a way back to it. */
+    internal val deep get() = stacks.deep(tab)
+    /** Whether the page about [subject], or one that was gone to from it, is open in this place. */
+    fun shows(subject: Any) = stacks.pages(tab).any { it.subject == subject }
     var search by mutableStateOf("")
     /** What was typed for a new workspace and not started yet. */
-    val startWords = androidx.compose.foundation.text.input.TextFieldState()
+    val startWords = TextFieldState()
     /** A new scheduled task left with words in it, by its computer's id: New Task brings it back (0.30). */
     var taskDraft: Pair<String, TaskFields>? = null
-    /** The tab under the list (0.31), and the page of Tasks or Issues it shows. */
-    var tab by mutableStateOf(HomeTab.Agents)
-    var tabPage by mutableStateOf<Panel?>(null)
     /** The computer the list shows alone, by its id; all of them where none. */
     var listOnly by mutableStateOf<String?>(null)
     /** Workspaces on their way, shown in the list from the first moment. */
@@ -114,10 +138,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     var panelFiles by mutableStateOf(false)
     /** What a wide screen's third column shows (0.31): changes, pull, about or files. */
     var panelOf by mutableStateOf("changes")
-    /** A wide screen has room for a form beside the work (0.31): New Workspace and a task's form stand there, not in a sheet. */
-    var besideRoom by mutableStateOf(false)
-    /** The page under a sheet. */
-    val below get() = pages.lastOrNull { it !is Overlay }
+    /** How the frame divides the window now. */
+    var frame by mutableStateOf(FramePlan())
+    /** What the app has to say in passing, in one line over the foot of whatever is open. */
+    val notices = Notices()
     var searchFocus by mutableStateOf(false)
     var selected by mutableStateOf<Computer?>(null)
         private set
@@ -147,6 +171,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         }
     }
     private val conserving get() = connectivity?.isActiveNetworkMetered == true || power?.isPowerSaveMode == true
+    /** What was in front as Android let the app go, until the computers are read. */
+    private var before: Bundle? = null
+    /** The computer that was in front then, and was connected. */
+    private var again: Computer? = null
 
     private fun refreshNetwork() {
         val next = connectivity?.activeNetwork
@@ -157,12 +185,15 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        before = kept.get<Bundle>(KEPT)
+        before?.getString("words")?.let(startWords::setTextAndPlaceCursorAtEnd)
+        kept.setSavedStateProvider(KEPT, ::keep)
         viewModelScope.launch {
             app.profiles.collect { values ->
                 if (values == null) return@collect
                 val old = saved.toList()
                 for (host in old) if (values.none { it.id == host.id }) {
-                    if (selected === host) home()
+                    gone(host)
                     host.close()
                     saved.remove(host)
                 }
@@ -170,7 +201,10 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
                     val host = lookup(item.id)
                     if (host != null) host.adopt(item) else add(item)
                 }
+                // Without a computer there is one page, whatever place its last one was removed in.
+                if (old.isNotEmpty() && values.isEmpty()) home()
                 loaded = true
+                restore()
                 automatic()
             }
         }
@@ -209,13 +243,36 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     private fun automatic() {
         if (!loaded || !visible || locked || !allowAutomatic) return
         allowAutomatic = false
-        saved.filter { it.profile.automatic && !it.needsLogin }.forEach { it.start() }
+        saved.filter { (it.profile.automatic || it === again) && !it.needsLogin }.forEach { it.start() }
+        again = null
+    }
+
+    /** What Android keeps of the app when it lets the process go: where the person was, and what was typed for a new workspace. Its
+     * open tab is in the computer's own profile. */
+    private fun keep(): Bundle {
+        val was = before ?: Bundle().apply {
+            putString("place", tab.name)
+            putString("computer", selected?.id)
+            putBoolean("wanted", selected?.wantsConnection == true)
+            putString("only", listOnly)
+        }
+        return Bundle(was).apply { putString("words", startWords.text.toString().take(WORDS)) }
+    }
+
+    private fun restore() {
+        val was = before ?: return
+        before = null
+        listOnly = was.getString("only")?.takeIf { lookup(it) != null }
+        selected = was.getString("computer")?.let(::lookup)
+        again = selected?.takeIf { was.getBoolean("wanted") }
+        HomeTab.entries.firstOrNull { it.name == was.getString("place") }?.let(::choose)
+        selected?.showWorkspace(tab.holdsWork)
     }
 
     fun foreground(value: Boolean) {
         visible = value
         if (!value) {
-            pages.filterIsInstance<PrivatePanel>().forEach { it.hide() }
+            stacks.all.filterIsInstance<PrivatePanel>().forEach { it.hide() }
             app.drafts.flush()
         }
         if (!value && settings.locked) locked = true
@@ -230,56 +287,128 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         automatic()
     }
 
-    fun cancelPendingClose() = saved.forEach(Computer::cancelClose)
-
-    fun open(value: Panel) {
-        if (panel == value) return
-        if (value !is Overlay) moves++
+    /** The place [place] comes to the front, with what was left open there. */
+    fun choose(place: HomeTab) {
+        if (place == tab) return
+        moves++
         selected?.leaveOpening()
-        cancelPendingClose()
+        // How long a row is to sleep is asked where the row is.
+        ListFoot.snoozing = null
+        if (place.stack != tab.stack) {
+            stacks.pages(tab).forEach { (it as? PrivatePanel)?.hide() }
+            selected?.selectedSession?.cancelInput()
+        }
+        val list = roots[place]
+        when {
+            list is IssuesPage -> list.again(open = stacks.pages(place).isNotEmpty())
+            list != null -> Unit
+            place == HomeTab.Tasks -> roots[place] = TasksPage(this)
+            place == HomeTab.Issues -> roots[place] = IssuesPage(this)
+        }
+        tab = place
+        selected?.showWorkspace(place.holdsWork)
+    }
+
+    /** Lays a page or a sheet over what is open in this place. */
+    fun open(value: Panel) {
+        if (isFront(value)) return
+        turnTo(value)
+        stacks.open(tab, value)
+    }
+
+    /** Opens the page of a row in this place's own list, which stands beside it where there is room: in the stead of what is open there. */
+    fun openRow(value: Panel) {
+        if (isFront(value)) return
+        turnTo(value)
+        stacks.openRow(tab, value)
+    }
+
+    /** What [value] shows is in front already: a second press on what opened it changes nothing. */
+    private fun isFront(value: Panel): Boolean {
+        val front = panel ?: return false
+        if (front != value && (value.subject == null || front.subject != value.subject)) return false
+        if (front !== value) (value as? Closeable)?.close()
+        return true
+    }
+
+    private fun turnTo(next: Panel) {
+        if (next !is Overlay) moves++
+        selected?.leaveOpening()
         val previous = panel
-        for (page in pages) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(value)) {
+        for (page in stacks.pages(tab)) if (page is PrivatePanel && (page === previous || page.keeps(previous)) && !page.keeps(next)) {
             page.hide()
         }
         selected?.selectedSession?.cancelInput()
-        pages.add(value)
     }
 
+    /** What the system's Back does here; it leaves the app where [backs] says that there is nothing left to go back from. */
     fun back() {
         if (panel !is Overlay) moves++
         selected?.leaveOpening()
-        cancelPendingClose()
-        if (pages.isNotEmpty()) {
-            (pages.removeAt(pages.lastIndex) as? Closeable)?.close()
-            return
-        }
-        val host = selected ?: return
+        if (stacks.back(tab)) return
+        val host = selected?.takeIf { tab.holdsWork }
         when {
-            host.fullScreen -> host.full()
-            host.zoomed -> host.zoom()
-            else -> home()
+            host?.fullScreen == true -> host.full()
+            host?.zoomed == true -> host.zoom()
+            // Agents comes first, as the first of the places does on Android; beside a list the work stays open.
+            tab != HomeTab.Agents && (host == null || frame.panes) -> choose(HomeTab.Agents)
+            else -> leave()
         }
     }
 
+    val backs: Boolean get() = panel != null || selected != null || tab != HomeTab.Agents
+
+    /** [page] has done its work and goes, wherever the person is by now; whether they were still on it. */
+    fun close(page: Panel): Boolean {
+        val front = panel === page
+        if (front && page !is Overlay) moves++
+        stacks.close(tab, page)
+        return front
+    }
+
+    /** The pages open in this place go. */
     fun reset() {
         selected?.leaveOpening()
-        cancelPendingClose()
         // A close the list asked for is asked where it was sent at once, or not at all.
-        closeAsked = null
-        pages.asReversed().forEach { (it as? Closeable)?.close() }
-        pages.clear()
+        if (tab.holdsWork) closeAsked = null
+        leavePages(tab)
     }
 
-    fun home() {
+    private fun leavePages(place: HomeTab) {
+        stacks.pages(place).forEach { (it as? PrivatePanel)?.hide() }
+        stacks.leave(place)
+    }
+
+    /** The session in front goes, with the pages over it: the list is in sight again. */
+    fun leave() {
         moves++
-        reset()
+        selected?.leaveOpening()
+        closeAsked = null
+        leavePages(HomeTab.Agents)
         selected?.showWorkspace(false)
         selected = null
     }
 
+    /** The list of the agents, and nothing open; what was left in another place is still there. */
+    fun home() {
+        moves++
+        reset()
+        choose(HomeTab.Agents)
+        leave()
+    }
+
+    /** The search of the list, from a key: where the list stands beside the work, that stays open. */
+    fun find() {
+        if (frame.panes) choose(HomeTab.Agents) else home()
+        searchFocus = true
+    }
+
+    /** A computer's session comes to the front, at [terminal]. A place that shows no work gives way to Agents and keeps its pages. */
     fun show(host: Computer, terminal: Int? = null) {
         if (host !in saved) return
         moves++
+        ListFoot.snoozing = null
+        if (!tab.holdsWork) choose(HomeTab.Agents)
         reset()
         if (selected !== host) {
             selected?.showWorkspace(false)
@@ -290,19 +419,50 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
         if (terminal != null) host.select(terminal)
     }
 
+    /** Whether [host]'s session is what the person looks at: its place is in front and nothing lies over it. */
+    fun inFront(host: Computer) = selected === host && tab.holdsWork && panel == null && !locked
+
+    /** Where the person is. An answer that comes late acts only where they still are. */
+    data class Spot(val place: HomeTab, val page: Panel?, val host: Computer?)
+    val spot get() = Spot(tab, panel, selected)
+
+    /** A page for the third column, or the one of the same thing that was left with words in it: a turn of the device takes the
+     * column away for a while. */
+    fun <P : Panel> take(page: P): P {
+        @Suppress("UNCHECKED_CAST") // Only a page of the same kind has the same subject.
+        return stacks.take(page) as P
+    }
+    fun putAside(page: Panel) = stacks.putAside(page)
+
+    /** Shows "changes", "pull", "about" or "files" of the session in front in the third column; false where there is none now, and the
+     * page opens over the session. */
+    fun beside(what: String): Boolean {
+        if (!frame.third || panel != null || !tab.holdsWork || selected?.fullScreen != false) return false
+        panelOf = what
+        panelOpen = true
+        return true
+    }
+
     fun connect(host: Computer) {
         if (host !in saved) return
         if (host.needsLogin && !host.online) {
             signIn(host)
             return
         }
+        arrive(host)
+        if (!host.online && !host.connecting) host.start()
+    }
+
+    /** What a computer that is being connected leads to: its session where that is on screen or it has nothing else, else the list. */
+    private fun arrive(host: Computer) {
+        moves++
+        reset()
         when {
             // The computer on screen stays there: its workspace is what the person was looking at.
-            selected === host -> { moves++; reset() }
-            host.profile.isBridge -> home()
-            else -> show(host)
+            selected === host || !host.profile.isBridge -> show(host)
+            frame.panes -> choose(HomeTab.Agents)
+            else -> home()
         }
-        if (!host.online && !host.connecting) host.start()
     }
 
     fun signIn(host: Computer) {
@@ -311,8 +471,16 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     }
 
     fun forget(host: Computer) {
-        home()
+        gone(host)
         app.forget(host.id)
+    }
+
+    /** Nothing of a computer that is no more stays open, in no place. */
+    private fun gone(host: Computer) {
+        moves++
+        stacks.drop { it.computer === host }
+        if (selected === host) leave()
+        if (listOnly == host.id) listOnly = null
     }
 
     fun dialer(profile: Profile, key: Credential? = null): Dialer {
@@ -337,19 +505,21 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
             known.adopt(profile)
         }
         app.update(profile, adding = true)
-        when {
-            // Signing in again to the computer on screen keeps its workspace there.
-            known != null && selected === known -> { moves++; reset() }
-            profile.isBridge -> home()
-            else -> show(host)
-        }
+        arrive(host)
         host.start(credential, prepared)
     }
 
     override fun onCleared() {
         connectivity?.unregisterNetworkCallback(listener)
         app.unregisterReceiver(battery)
-        reset()
+        stacks.drop { true }
+        roots.values.forEach { (it as? Closeable)?.close() }
         saved.forEach { it.close() }
+    }
+
+    private companion object {
+        const val KEPT = "frame"
+        /** What goes through Android with the rest of the app's state has to be small. */
+        const val WORDS = 100_000
     }
 }

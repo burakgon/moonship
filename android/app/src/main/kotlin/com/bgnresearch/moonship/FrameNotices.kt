@@ -1,0 +1,57 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import com.bgnresearch.moonship.kit.Notice
+import com.bgnresearch.moonship.kit.Notices
+
+/** The sentences that only tell what was done, or where something is. Every other one says that something did not work. */
+private val TOLD = setOf(
+    R.string.copied, R.string.hand_copied, R.string.commit_done, R.string.folder_created, R.string.file_saved, R.string.project_opened,
+    R.string.doc_saved, R.string.doc_saved_newer, R.string.doc_checked, R.string.doc_equal, R.string.review_staged_done,
+    R.string.review_unstaged_done, R.string.web_download, R.string.action_runs_elsewhere, R.string.chat_file_elsewhere,
+)
+
+internal fun saysFailure(words: Int) = words !in TOLD
+
+/** Hands what each part of the app has to say in passing to its one line: the app itself, every computer, the list, and a tab that
+ * closes. Whoever has something to say sets its own `notice`, as ever, and need not know where it is seen. */
+@Composable
+internal fun FrameNews(fleet: Fleet) {
+    val notices = fleet.notices
+    val own = fleet.notice
+    val words = own?.let { t(it) }
+    LaunchedEffect(own) {
+        if (own == null || words == null) return@LaunchedEffect
+        if (fleet.notice == own) fleet.notice = null
+        notices.say(Notice(words, failed = saysFailure(own)))
+    }
+    // Behind the lock nothing is told of the computers. It is told once that opens.
+    if (fleet.locked) return
+    for (host in fleet.saved) key(host) {
+        HostNews(fleet, host, notices)
+        Closing(host, notices)
+    }
+    val note = ListFoot.note
+    val told = note?.let { said(it.words) }
+    val undo = t(R.string.frame_undo)
+    LaunchedEffect(note) {
+        if (note == null || told == null) return@LaunchedEffect
+        if (ListFoot.note === note) ListFoot.note = null
+        val back = note.undo
+        notices.say(Notice(told, if (back == null) null else undo, failed = note.failed, tag = "list-foot", actionTag = "list-undo", ofList = true) { back?.invoke() })
+    }
+}
+
+/** What a computer has to say. Where there are several, one that is not in front says its name. */
+@Composable
+private fun HostNews(fleet: Fleet, host: Computer, notices: Notices) {
+    val said = host.notice
+    val words = said?.let { t(it) }?.let { if (fleet.saved.size < 2 || fleet.selected === host && fleet.tab.holdsWork) it else t(R.string.frame_said_of, host.profile.name, it) }
+    LaunchedEffect(said) {
+        if (said == null || words == null) return@LaunchedEffect
+        if (host.notice == said) host.notice = null
+        notices.say(Notice(words, failed = saysFailure(said)))
+    }
+}

@@ -1,0 +1,112 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.runtime.Composable
+
+/* Every page of the app: the screen that draws it, and how it stands in the frame. A new page is told here, and only here. */
+
+@Composable
+internal fun PageScreen(fleet: Fleet, page: Panel) {
+    when (page) {
+        Panel.Computers -> Computers(fleet)
+        Panel.Add -> Add(fleet)
+        Panel.Settings -> SettingsScreen(fleet)
+        Panel.KeyBar -> KeyBarSettings(fleet)
+        Panel.Terms -> Terms(fleet)
+        is Panel.Manage -> Manage(fleet, page.host)
+        is Panel.Diagnostics -> Diagnostics(fleet, page.host)
+        is ShareDraft -> ShareDraftScreen(fleet, page)
+        is AddProject -> AddProjectScreen(fleet, page)
+        is Address -> AddressForm(fleet, page)
+        is AlternateAddress -> AlternateAddressScreen(fleet, page)
+        is DiscoveryPage -> DiscoveryScreen(page)
+        is DirectPreferences -> DirectSettings(fleet, page)
+        is SignIn -> LoginForm(fleet, page)
+        is Pairing -> PairForm(fleet, page)
+        is FileBrowser -> FilesScreen(fleet, page)
+        is ProjectFilesPage -> ProjectFilesScreen(fleet, page)
+        is ReviewPage -> ReviewScreen(fleet, page)
+        is CommitPage -> CommitScreen(fleet, page)
+        is BrowserPage -> BrowserScreen(fleet, page)
+        is LivePage -> LiveScreens(fleet, page)
+        is MarkupPage -> MarkupScreen(fleet, page)
+        is PullPage -> PullScreen(fleet, page)
+        is TasksPage -> TasksScreen(fleet, page)
+        is TaskPage -> TaskScreen(fleet, page)
+        is IssuesPage -> IssuesScreen(fleet, page)
+        is IssuePage -> IssueScreen(fleet, page)
+        is PullsPage -> PullsScreen(fleet, page)
+        is ProjectsPage -> ProjectsScreen(fleet, page)
+        is Overlay -> Unit
+    }
+}
+
+/** A sheet over whatever is open. The two that are forms stand beside the list instead, where the window has room for that. */
+@Composable
+internal fun SheetScreen(fleet: Fleet, sheet: Panel) {
+    when (sheet) {
+        is StartForm -> StartSheet(fleet, sheet)
+        is TaskForm -> TaskSheet(fleet, sheet)
+        is DeleteWorkspace -> DeleteSheet(fleet, sheet)
+        is ResumeSheet -> ResumeSheetScreen(fleet, sheet)
+        is NewTab -> NewTabSheet(fleet, sheet)
+        else -> Unit
+    }
+}
+
+/** A form that is a sheet where one thing is seen at a time, and else stands in the work's place or in the third column. */
+internal val Panel.form get() = this is StartForm || this is TaskForm
+
+/** New Workspace, or a task's form, as a column of its own. */
+@Composable
+internal fun FormBeside(fleet: Fleet, form: Panel) {
+    when (form) {
+        is StartForm -> StartColumn(fleet, form)
+        is TaskForm -> TaskColumn(fleet, form)
+        else -> Unit
+    }
+}
+
+/** It has the whole window, also where a list would stand beside it: what needs all the room there is, and the private pages that a
+ * computer is added with. */
+internal val Panel.covers: Boolean get() = when (this) {
+    is BrowserPage, is MarkupPage, Panel.Add, is Pairing, is Address, is SignIn, is DiscoveryPage -> true
+    is LivePage -> playback != null
+    else -> false
+}
+
+/** What it shows is for nobody else: while it is in front no picture of the window can be taken. */
+internal val Panel.secret: Boolean get() = when (this) {
+    is SignIn, is Pairing, is Address, is AlternateAddress, is DiscoveryPage, is DirectPreferences, is ShareDraft, is LivePage -> true
+    else -> false
+}
+
+/** The computer it is about. Once that is removed the page goes with it. */
+internal val Panel.computer: Computer? get() = when (this) {
+    Panel.Computers, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Terms -> null
+    is Panel.Manage -> host
+    is Panel.Diagnostics -> host
+    is ShareDraft -> target.host
+    is AddProject -> host
+    is Address -> existing
+    is AlternateAddress -> host
+    is DiscoveryPage, is Pairing -> null
+    is DirectPreferences -> host
+    is SignIn -> existing
+    is FileBrowser -> host
+    is ProjectFilesPage -> host
+    is ReviewPage -> host
+    is CommitPage -> review.host
+    is BrowserPage -> host
+    is LivePage -> host
+    is MarkupPage -> destination.host
+    is PullPage -> host
+    is TaskPage -> host
+    is IssuePage -> project.host
+    is TasksPage, is IssuesPage, is PullsPage, is ProjectsPage -> null
+    is NewTab -> host
+    is StartForm -> host
+    is TaskForm -> host
+    is ResumeSheet -> host
+    is DeleteWorkspace -> host
+    is Overlay -> null
+}

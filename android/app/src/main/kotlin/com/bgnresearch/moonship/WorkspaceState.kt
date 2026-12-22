@@ -32,7 +32,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     /** The workspace whose actions are shown (0.29). */
     var actions by mutableStateOf<com.bgnresearch.moonship.bridge.WorkspaceInfo?>(null)
 
-    val keyBarAvailable get() = fleet.selected === host && !fleet.locked && fleet.panel == null &&
+    val keyBarAvailable get() = fleet.inFront(host) &&
         rename == null && closing == null && attaching == null &&
         paste == null && link == null && composing == null && finding == null
 
@@ -62,7 +62,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
             KeyEvent.KEYCODE_O -> if (event.isShiftPressed && !terminal.raw && terminal.facts.folder.startsWith('/') &&
                 (host.interactive || terminal.projectDrafts.isNotEmpty())
             ) fleet.open(ProjectFilesPage(terminal)) else return false
-            KeyEvent.KEYCODE_P -> { fleet.home(); fleet.searchFocus = true }
+            KeyEvent.KEYCODE_P -> fleet.find()
             KeyEvent.KEYCODE_N -> fleet.newWorkspace(host, host.projects.active)
             KeyEvent.KEYCODE_T -> if (host.interactive) stateNewTab()
             KeyEvent.KEYCODE_W -> closing = CloseIntent(Target(terminal))
@@ -113,5 +113,5 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
 
 internal fun WorkspaceState.openChanges() {
     val current = host.selectedSession ?: return
-    fleet.open(ReviewPage(current))
+    if (current.raw || !fleet.beside("changes")) fleet.open(ReviewPage(current))
 }

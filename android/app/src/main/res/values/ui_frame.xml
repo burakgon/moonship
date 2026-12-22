@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The window's five places, what stands beside a list before a row is chosen, and the line that closes a tab. -->
+    <string name="frame_more">More</string>
+    <string name="frame_unread" tools:ignore="PluralsCandidate">%1$s, %2$d unread</string>
+    <string name="frame_choose_task">Choose a task</string>
+    <string name="frame_choose_issue">Choose an issue</string>
+    <string name="frame_choose_row">Choose a row</string>
+    <string name="frame_closing">“%1$s” is closing</string>
+    <string name="frame_close_now">Close Now</string>
+    <string name="frame_undo">Undo</string>
+    <string name="frame_said_of">%1$s: %2$s</string>
+    <string name="frame_exit_full">Exit Full Screen</string>
+</resources>

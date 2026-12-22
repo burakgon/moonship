@@ -288,7 +288,7 @@ internal fun Fleet.start(form: StartForm) {
     val item = Starting(System.nanoTime(), order, before, moves)
     starts.add(item)
     form.words.clearText()
-    back()
+    close(form)
     host.scope.launch {
         val api = ProjectDirectory(host::request)
         try {
@@ -389,7 +389,6 @@ internal fun StartSheet(fleet: Fleet, form: StartForm) {
 /** New Workspace beside the work on a wide screen (0.31): its name and Cancel at its head, then the form. */
 @Composable
 internal fun StartColumn(fleet: Fleet, form: StartForm) {
-    androidx.activity.compose.BackHandler { if (fleet.panel === form) fleet.back() }
     Column(Modifier.fillMaxSize().imePadding().testTag("new-workspace-sheet")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ if (fleet.panel === form) fleet.back() }, Modifier.testTag("start-cancel")) { Text(t(R.string.cancel), color = ink.tint) }

@@ -1,109 +1,139 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.Plane
 
-/** The five tabs under the list (0.31), each a word under its icon, in one order on every size of screen. */
+/** The five places of the window, each a word under its sign, in one order on every size of screen. */
 internal enum class HomeTab(val words: Int, val glyph: G, val tag: String) {
-    Agents(R.string.tab_agents, G.Bot, "tab-agents"),
+    Agents(R.string.tab_agents, G.Sparkle, "tab-agents"),
     Inbox(R.string.tab_inbox, G.Inbox, "tab-inbox"),
     Tasks(R.string.tab_tasks, G.Clock3, "tab-tasks"),
     Issues(R.string.tab_issues, G.CircleDot, "tab-issues"),
-    More(R.string.tab_more, G.Ellipsis, "tab-more"),
+    More(R.string.frame_more, G.LayoutGrid, "tab-more");
+
+    /** The places whose rows open the work: it stands beside their list, or in its stead where the window has room for one. */
+    val holdsWork get() = this == Agents || this == Inbox
+    /** The place whose stack of pages this one shows: the two that hold the work have one between them. */
+    val stack get() = if (holdsWork) Agents else this
 }
 
 /** A page shown as a tab: no arrow back, since nothing lies under it. */
 internal val LocalAsTab = compositionLocalOf { false }
 
-/** The tab's page of Tasks or Issues, made when the tab is chosen and let go when another is. */
-internal fun Fleet.choose(tab: HomeTab) {
-    if (tab == this.tab) return
-    (tabPage as? java.io.Closeable)?.close()
-    tabPage = when (tab) {
-        HomeTab.Tasks -> TasksPage(this)
-        HomeTab.Issues -> IssuesPage(this)
-        else -> null
-    }
-    this.tab = tab
-}
-
-/** What a tab shows in the place of the list. */
+/** The five places under a place's list, where the window is too narrow for a rail. */
 @Composable
-internal fun TabPage(fleet: Fleet, compact: Boolean, list: @Composable () -> Unit) {
-    when (fleet.tab) {
-        HomeTab.Agents -> list()
-        HomeTab.Inbox -> InboxPage(fleet)
-        HomeTab.Tasks -> (fleet.tabPage as? TasksPage)?.let { page ->
-            androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { TasksScreen(fleet, page) }
-        }
-        HomeTab.Issues -> (fleet.tabPage as? IssuesPage)?.let { page ->
-            androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { IssuesScreen(fleet, page) }
-        }
-        HomeTab.More -> MorePage(fleet, compact)
-    }
-}
-
-/** The bar of the five tabs; Inbox with how many notices are unread, in a red badge after its word. */
-@Composable
-internal fun TabBar(fleet: Fleet) {
-    val able = fleet.saved.filter { it.board.able }
-    // The badge is the list's own count (0.31): read whenever a computer's list moved.
-    LaunchedEffect(able.map { it.board.marks?.notices }) { for (host in able) host.board.noticeBook.readNotices() }
-    val unread = able.sumOf { it.board.noticeBook.unread }
-    Column(Modifier.fillMaxWidth().background(ink.base)) {
+internal fun PlacesBar(fleet: Fleet, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().background(ink.base).testTag("tab-bar")) {
         HorizontalDivider(color = ink.hairline)
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 2.dp).testTag("tab-bar"), verticalAlignment = Alignment.CenterVertically) {
-            for (tab in HomeTab.entries) {
-                val chosen = fleet.tab == tab
-                val tone = if (chosen) ink.tint else ink.muted
-                val words = t(tab.words)
-                val count = if (tab == HomeTab.Inbox && unread > 0) unread else 0
-                Column(Modifier.weight(1f).heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Tab) { fleet.choose(tab) }
-                    .semantics(mergeDescendants = true) {
-                        selected = chosen
-                        if (count > 0) contentDescription = words + ", " + count
-                    }.testTag(tab.tag).padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Glyph(tab.glyph, tint = tone, size = 21.dp)
-                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(words, color = tone, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 1,
-                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium)
-                        if (count > 0) Box(Modifier.padding(start = 4.dp).heightIn(min = 15.dp).widthIn(min = 15.dp).clip(CircleShape)
-                            .background(ink.danger).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(if (count > 99) "99+" else count.toString(), color = Color.White, fontSize = 10.sp, lineHeight = 12.sp,
-                                fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+        Held {
+            ShortNavigationBar(containerColor = Color.Transparent, windowInsets = WindowInsets(0)) {
+                for (place in HomeTab.entries) {
+                    val unread = fleet.unread(place)
+                    ShortNavigationBarItem(fleet.tab == place, { fleet.choose(place) }, { PlaceSign(place, unread) }, { PlaceWord(place, fleet.tab == place) },
+                        Modifier.placeName(place, unread), colors = ShortNavigationBarItemDefaults.colors(
+                            selectedIconColor = Brand.word, selectedTextColorTopIconPosition = Brand.word, selectedIndicatorColor = Plane.field,
+                            unselectedIconColor = ink.text, unselectedTextColor = ink.muted))
                 }
             }
         }
+    }
+}
+
+/** The five places at the start of a wide window. One that is too low for them lets them scroll. */
+@Composable
+internal fun PlacesRail(fleet: Fleet, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxHeight().testTag("tab-bar")) {
+        Held {
+            NavigationRail(Modifier.verticalScroll(rememberScrollState()), containerColor = Color.Transparent, windowInsets = WindowInsets(0)) {
+                for (place in HomeTab.entries) {
+                    val unread = fleet.unread(place)
+                    NavigationRailItem(fleet.tab == place, { fleet.choose(place) }, { PlaceSign(place, unread) }, Modifier.placeName(place, unread),
+                        label = { PlaceWord(place, fleet.tab == place) }, colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = Brand.word, selectedTextColor = Brand.word, indicatorColor = Plane.field,
+                            unselectedIconColor = ink.text, unselectedTextColor = ink.muted))
+                }
+            }
+        }
+    }
+}
+
+/** How many of the bell's notifications nobody has read yet, on all computers. */
+private fun Fleet.unread(place: HomeTab) = if (place != HomeTab.Inbox) 0 else saved.filter { it.board.able }.sumOf { it.board.noticeBook.unread }
+
+/** Reads each computer's notifications again whenever they moved there, for the number on Inbox. */
+@Composable
+internal fun UnreadWatch(fleet: Fleet) {
+    val able = fleet.saved.filter { it.board.able }
+    LaunchedEffect(able.map { it.board.marks?.notices }) { for (host in able) host.board.noticeBook.readNotices() }
+}
+
+@Composable
+private fun PlaceSign(place: HomeTab, unread: Int) = BadgedBox({
+    if (unread > 0) Badge(Modifier.clearAndSetSemantics {}, containerColor = ink.danger, contentColor = Color.White) {
+        Text(if (unread > 99) "99+" else unread.toString(), fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}) { Glyph(place.glyph, size = 24.dp, tint = androidx.compose.material3.LocalContentColor.current) }
+
+@Composable
+private fun PlaceWord(place: HomeTab, chosen: Boolean) = Text(t(place.words), fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium)
+
+@Composable
+private fun Modifier.placeName(place: HomeTab, unread: Int): Modifier {
+    val name = if (unread > 0) t(R.string.frame_unread, t(place.words), unread) else t(place.words)
+    return testTag(place.tag).semantics { contentDescription = name }
+}
+
+/** The words under the signs grow with the text size, but no more than their fifth of the narrowest screen has room for. */
+@Composable
+private fun Held(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content)
+}
+
+/** Lies under the keyboard: as that comes up over it, it gives up its place and stays where it is. */
+@Composable
+internal fun Modifier.underKeyboard(): Modifier {
+    val keys = WindowInsets.ime
+    return layout { measurable, constraints ->
+        val placed = measurable.measure(constraints)
+        val under = keys.getBottom(this).coerceAtMost(placed.height)
+        layout(placed.width, placed.height - under) { placed.place(0, -under) }
     }
 }

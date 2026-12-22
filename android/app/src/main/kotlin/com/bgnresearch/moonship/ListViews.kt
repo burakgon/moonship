@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListRow
-import kotlinx.coroutines.delay
 import java.util.Calendar
 
 /** What a row's menu adds for the list's marks (0.29): Done or Mark as Not Done, Snooze… or Wake Now, Archive (Deletes
@@ -267,26 +264,6 @@ internal fun MutedMark(host: Computer, row: ListRow?) {
     if (row.word !in muted) return
     val words = t(R.string.list_muted_mark)
     Box(Modifier.padding(start = 6.dp).semantics { contentDescription = words }) { Glyph(G.BellOff, tint = ink.quiet, size = 13.dp) }
-}
-
-/** What was just done to the list, at its foot, with Undo; it goes after eight seconds. */
-@Composable
-internal fun ListFootLine() {
-    val note = ListFoot.note ?: return
-    LaunchedEffect(note) {
-        delay(8_000)
-        if (ListFoot.note === note) ListFoot.note = null
-    }
-    Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.card)
-        .padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp).testTag("list-foot"), verticalAlignment = Alignment.CenterVertically) {
-        Text(said(note.words), Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, lineHeight = 19.sp, maxLines = 3)
-        note.undo?.let { undo ->
-            Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { ListFoot.note = null; undo() }
-                .padding(horizontal = 12.dp).testTag("list-undo"), contentAlignment = Alignment.Center) {
-                Text(t(R.string.undo), color = ink.tint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
 }
 
 /** Swipes on a row of the list: toward the end, Done; toward the start, Snooze. A swipe never deletes. */

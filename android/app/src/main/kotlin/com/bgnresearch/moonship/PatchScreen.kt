@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.foot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,7 +148,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
             }
         }
         HorizontalDivider(color = ink.hairline)
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.foot().fillMaxWidth().padding(start = 14.dp, end = 4.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (allowNotes && extending == null && !searching) t(R.string.review_tip) else "", Modifier.weight(1f),
                 color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2)
             if (page.older && !view.repo.readOnly) TextButton({ page.confirming = true }, Modifier.testTag("review-apply"),

@@ -33,11 +33,8 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
             val result = api.delete(seen)
             answer = result
             host.scope.launch { host.projects.refresh(true) }
-            if (fleet.panel === this) {
-                fleet.back()
-                // Leaving a workspace that is gone: back to the list.
-                if (fleet.selected === host && host.projects.active?.id == row.id) fleet.home()
-            }
+            // Leaving a workspace that is gone: back to the list, in whatever place it was asked for.
+            if (fleet.close(this) && fleet.selected === host && host.projects.active?.id == row.id) fleet.leave()
         }
     }
 }

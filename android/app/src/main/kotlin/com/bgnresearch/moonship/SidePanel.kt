@@ -67,14 +67,14 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                     else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
                 }
                 "pull" -> if (ws != null) {
-                    val page = remember(ws.id, number) { PullPage(host, ws, number) }
-                    DisposableEffect(page) { onDispose { page.close() } }
+                    val page = remember(ws.id, number) { fleet.take(PullPage(host, ws, number)) }
+                    DisposableEffect(page) { onDispose { fleet.putAside(page) } }
                     androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) }
                 }
                 "about" -> if (room != null) AboutColumn(room)
                 else -> if (!session.raw) {
-                    val page = remember(session) { ReviewPage(session) }
-                    DisposableEffect(page) { onDispose { page.close() } }
+                    val page = remember(session) { fleet.take(ReviewPage(session)) }
+                    DisposableEffect(page) { onDispose { fleet.putAside(page) } }
                     ChangesList(fleet, page, panel = true)
                 }
             }

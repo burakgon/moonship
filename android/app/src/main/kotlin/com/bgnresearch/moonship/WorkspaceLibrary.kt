@@ -145,8 +145,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
     ) {
         val bridge = host.bridge ?: return
         if (!available || fleet.locked || host !in fleet.saved) return
-        val original = fleet.selected
-        val owner = fleet.panel
+        val spot = fleet.spot
         val selected = host.selectedSession
         val opening = if (opensTerminal) host.beginOpening() ?: return else null
         generation++
@@ -158,7 +157,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
                 val result = ProjectDirectory(host::request).request()
                 if (host.bridge !== bridge || !host.interactive) return@launch
                 if (result is ProjectListing) install(result)
-                if (opening?.current != false && fleet.panel === owner && fleet.selected === original && !fleet.locked &&
+                if (opening?.current != false && fleet.spot == spot && !fleet.locked &&
                     (selected === host.selectedSession || selected == null && result == host.selected)
                 ) completed(result)
                 else if (result is Int) host.notice = R.string.project_opened
@@ -171,7 +170,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
                     failure = R.string.projects_check
                 }
                 // The phone canvas and the collapsed sidebar have no inline error row.
-                if (owner == null || host.bridge !== bridge || fleet.panel !== owner) host.notice = R.string.projects_check
+                if (spot.page == null || host.bridge !== bridge || fleet.spot != spot) host.notice = R.string.projects_check
             } finally {
                 opening?.finish()
                 if (host.bridge === bridge) {
@@ -190,7 +189,11 @@ internal class WorkspaceLibrary(private val host: Computer) {
         submit(fleet, { create(row.id, name) }, opensTerminal = true) { id -> fleet.show(host, id) }
     }
 
-    fun add(fleet: Fleet, path: String) = submit(fleet, { add(path) }) { fleet.back() }
+    /** [page] goes as its folder comes into the list, also where the person has left it by then. */
+    fun add(fleet: Fleet, page: AddProject) {
+        val path = page.path
+        submit(fleet, { add(path).also { fleet.close(page) } }) {}
+    }
 
     fun rename(fleet: Fleet, workspace: WorkspaceInfo, name: String) {
         if (workspace !in listing.workspaces || !listing.workspaceTasks) return
@@ -231,7 +234,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
 
     fun split(fleet: Fleet, target: Target, side: Side) {
         val bridge = host.bridge ?: return
-        fun current() = fleet.panel == null && fleet.selected === host && !fleet.locked &&
+        fun current() = fleet.inFront(host) &&
             target.selected && target.host === host && host.bridge === bridge
         if (!current()) {
             host.notice = R.string.target_changed

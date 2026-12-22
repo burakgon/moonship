@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -36,8 +38,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.prefs
@@ -45,25 +51,32 @@ import kotlinx.coroutines.delay
 
 /** One line over the foot for what was just done, with the way to take it back: "Marked done" and Undo. It asks nothing and goes by
  * itself. Where what it says is still to come (a tab that closes once the time is over) a ring shows what is [remaining], from 1 to
- * 0; it is read while drawing, so the line itself is not made anew. TalkBack hears it once, when it comes. */
+ * 0; it is read while drawing, so the line itself is not made anew. TalkBack hears it once, when it comes. The [other] thing that can
+ * be done about it is offered by a long press. A finger on the line never reaches what lies under it. */
 @Composable
 internal fun NoticeLine(words: String, modifier: Modifier = Modifier, tag: String = "", remaining: (() -> Float)? = null, action: String? = null,
-    failed: Boolean = false, onAction: () -> Unit = {}) {
+    failed: Boolean = false, actionTag: String = if (tag.isEmpty()) "" else "$tag-action", other: NoticeOther? = null, onOther: () -> Unit = {},
+    onAction: () -> Unit = {}) {
     val shape = RoundedCornerShape(Measure.target / 2)
-    Row(modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = Measure.target).shadow(3.dp, shape).background(Plane.field, shape)
-        .border(1.dp, Plane.line, shape).tagged(tag).padding(start = Measure.margin, end = if (action == null) Measure.margin else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
-        if (remaining != null) AtFirstLine(Type.row, Modifier.padding(top = LINE)) {
-            val tint = ink.text
-            Canvas(Modifier.size(16.dp.grown())) {
-                val pen = 2.dp.toPx()
-                val radius = (size.minDimension - pen) / 2
-                val from = center - Offset(radius, radius)
-                drawCircle(tint.copy(alpha = .16f), radius, style = Stroke(pen))
-                drawArc(tint, -90f, 360f * remaining().coerceIn(0f, 1f), false, from, Size(radius * 2, radius * 2), style = Stroke(pen, cap = StrokeCap.Round))
-            }
-        } else if (failed) AtFirstLine(Type.row, Modifier.padding(top = LINE)) { StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true) }
-        LineWords(words, action, if (tag.isEmpty()) "" else "$tag-action", onAction, Modifier.weight(1f), Modifier.tells(words, urgent = failed))
+    var more by remember { mutableStateOf(false) }
+    Box(modifier.widthIn(max = 520.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = Measure.target).shadow(3.dp, shape).background(Plane.field, shape).border(1.dp, Plane.line, shape)
+            .tagged(tag).pointerInput(other) { detectTapGestures(onLongPress = { if (other != null) more = true }) }
+            .padding(start = Measure.margin, end = if (action == null) Measure.margin else 8.dp), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+            if (remaining != null) AtFirstLine(Type.row, Modifier.padding(top = LINE)) {
+                val tint = ink.text
+                Canvas(Modifier.size(16.dp.grown())) {
+                    val pen = 2.dp.toPx()
+                    val radius = (size.minDimension - pen) / 2
+                    val from = center - Offset(radius, radius)
+                    drawCircle(tint.copy(alpha = .16f), radius, style = Stroke(pen))
+                    drawArc(tint, -90f, 360f * remaining().coerceIn(0f, 1f), false, from, Size(radius * 2, radius * 2), style = Stroke(pen, cap = StrokeCap.Round))
+                }
+            } else if (failed) AtFirstLine(Type.row, Modifier.padding(top = LINE)) { StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true) }
+            LineWords(words, action, actionTag, onAction, Modifier.weight(1f), Modifier.tells(words, urgent = failed).then(if (other == null) Modifier
+                else Modifier.semantics { customActions = listOf(CustomAccessibilityAction(other.words) { onOther(); true }) }))
+        }
+        if (other != null) MenuPopup(more, { more = false }) { group { item(other.words, tag = other.tag, danger = other.danger) { onOther() } } }
     }
 }
 
@@ -100,6 +113,7 @@ internal fun NoticeSlot(notices: Notices, modifier: Modifier = Modifier) {
                 }
             }
             NoticeLine(notice.words, tag = notice.tag, remaining = if (notice.due == null) null else ({ left }), action = notice.action, failed = notice.failed,
+                actionTag = notice.actionTag, other = notice.other, onOther = { if (notices.shown === notice) notices.press(other = true) },
                 onAction = { if (notices.shown === notice) notices.press() })
         }
     }

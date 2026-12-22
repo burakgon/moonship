@@ -5,7 +5,6 @@
     <string name="tab_inbox">Gelen</string>
     <string name="tab_tasks">Görevler</string>
     <string name="tab_issues">Issue’lar</string>
-    <string name="tab_more">Daha Fazla</string>
     <string name="list_all_computers">Tüm Bilgisayarlar</string>
     <string name="add_computer_menu">Bilgisayar Ekle…</string>
     <string name="list_swipe_told">Bir satırı kaldırmak için kaydırın: sona doğru Bitti olur, başa doğru bir süre uyur.</string>

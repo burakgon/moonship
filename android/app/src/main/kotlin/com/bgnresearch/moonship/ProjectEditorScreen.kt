@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.foot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -186,7 +187,7 @@ internal fun ProjectEditorScreen(
             val display = if (line.first == line.last) "${line.first}:$column" else "${line.first}–${line.last}"
             val position = if (line.first == line.last) t(R.string.file_position, line.first, column)
                 else t(R.string.doc_lines, line.first, line.last)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.foot().fillMaxWidth().padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Tool(G.Search, t(R.string.doc_find), Modifier.testTag("project-find"), active = finding) {
                     if (finding) closeSearch() else finding = true
                 }

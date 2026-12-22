@@ -180,7 +180,7 @@ private fun TabsSheet(state: WorkspaceState, dismiss: () -> Unit) {
                 val pull = host.board.pulls[ws.id]
                 val number = (pull?.opt("number") as? Number)?.toLong()
                 Place(G.GitPullRequest, if (number != null) t(R.string.tabs_pull_number, number) else t(R.string.pull_menu), "tabs-pull",
-                    end = pull?.let { pullWords(it) }) { dismiss(); fleet.open(PullPage(host, ws)) }
+                    end = pull?.let { pullWords(it) }) { dismiss(); if (!fleet.beside("pull")) fleet.open(PullPage(host, ws)) }
             }
             if (current != null && (host.canUseFiles || !current.raw)) Place(G.Folder, t(R.string.files), "tabs-files") {
                 dismiss()

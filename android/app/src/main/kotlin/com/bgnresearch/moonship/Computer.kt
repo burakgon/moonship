@@ -1064,7 +1064,8 @@ internal class Computer(
         if (!interactive || !visible() || ids.distinct().size != ids.size || sidebar.helpers(id) != helpers) return false
         val originals = ids.map { sessions[it] ?: return false }
         if (originals.any { it.closing }) return false
-        cancelClose()
+        // One waits at a time. Whoever closes another has done with the one before: it closes now, and does not come back.
+        pendingClose?.let { finishClose(it.session.id) }
         val ticket = PendingClose(originals, includeHelpers, if (accessible) 20_000L else 8_000L, visible)
         pendingClose = ticket
         ticket.pause()

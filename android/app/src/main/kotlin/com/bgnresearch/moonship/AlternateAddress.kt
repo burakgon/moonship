@@ -46,7 +46,7 @@ internal class AlternateAddress(val host: Computer, initial: String = host.profi
             identity.check(fleet, this)
             if (address != reviewed) throw LinkException(Failure.Conflict)
             host.change(host.profile.copy(alternate = reviewed))
-            fleet.back()
+            fleet.close(this)
         }
     }
 
@@ -55,7 +55,7 @@ internal class AlternateAddress(val host: Computer, initial: String = host.profi
         try {
             identity.check(fleet, this)
             host.change(host.profile.copy(alternate = ""))
-            fleet.back()
+            fleet.close(this)
         } catch (_: LinkException) {
             problem = R.string.pair_saved_changed
         }

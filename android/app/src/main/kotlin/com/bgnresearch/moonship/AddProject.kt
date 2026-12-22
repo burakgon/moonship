@@ -68,7 +68,7 @@ internal fun AddProjectScreen(fleet: Fleet, page: AddProject) {
             item {
                 Action(t(R.string.project_add), Modifier.testTag("project-save-folder"), icon = G.FolderPlus,
                     enabled = page.valid && projects.available, busy = projects.changing) {
-                    if (fleet.panel === page && page.valid) projects.add(fleet, page.path)
+                    if (page.valid) projects.add(fleet, page)
                 }
             }
             item { ErrorNote(projects.detail ?: (projects.failure ?: page.problem)?.let { t(it) }) }

@@ -75,12 +75,9 @@ internal fun TerminalClosePrompt(fleet: Fleet, intent: CloseIntent, cancel: () -
             helpers.indices.any { originals[it] == null || originals[it] !== host.sessions[helpers[it]] }
         ) fleet.notice = R.string.target_changed
         else {
-            val owner = fleet.panel
-            fleet.cancelPendingClose()
+            // It can be taken back from wherever the person goes meanwhile, so nothing they open or are told stands in its way.
             val scheduled = host.scheduleClose(target.id, helpers, accessible, includeHelpers = include) {
-                fleet.panel === owner && !fleet.locked && fleet.lookup(host.id) === host &&
-                    owner == null && fleet.selected === host &&
-                    fleet.notice == null && host.notice == null
+                !fleet.locked && fleet.lookup(host.id) === host
             }
             if (!scheduled) fleet.notice = R.string.target_changed
         }

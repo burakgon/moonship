@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.foot
 import kotlinx.coroutines.launch
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
@@ -61,7 +63,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
     // The end is followed until someone scrolls up, and again once they are back at it.
-    var follow by remember(room) { mutableStateOf(true) }
+    var follow by rememberSaveable(room) { mutableStateOf(true) }
     LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
     LaunchedEffect(room.revision, room.outbox.size) { if (follow && (rows.isNotEmpty() || room.outbox.isNotEmpty())) list.scrollToItem(0) }
     // Older items come before the top is reached; what is in view stays where it is.
@@ -127,7 +129,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     }
                 }
             }
-            ChatFoot(state, session, room, tall)
+            Column(Modifier.foot()) { ChatFoot(state, session, room, tall) }
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }

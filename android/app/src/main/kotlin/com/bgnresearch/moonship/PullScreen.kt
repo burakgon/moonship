@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.kit.foot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -516,7 +517,7 @@ private fun PullActions(page: PullPage, pull: JSONObject) {
     var more by remember { mutableStateOf(false) }
     val draft = pull.text("state") == "draft"
     HorizontalDivider(color = ink.hairline)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.foot().fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box {
             Row(Modifier.heightIn(min = 42.dp).clip(RoundedCornerShape(12.dp)).background(ink.text).clickable(role = Role.Button, enabled = !page.busy) { review = true }

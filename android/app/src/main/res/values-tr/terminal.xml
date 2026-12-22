@@ -21,8 +21,6 @@
         <item quantity="one">Bilgisayardaki program ve %1$d yardımcı sona erer. Birkaç saniye içinde kapatmayı geri alabilirsiniz.</item>
         <item quantity="other">Bilgisayardaki program ve %1$d yardımcı sona erer. Birkaç saniye içinde kapatmayı geri alabilirsiniz.</item>
     </plurals>
-    <string name="terminal_closing">%1$s kapatılıyor</string>
-    <string name="terminal_now">Şimdi kapat</string>
     <string name="terminal_prompt_prev">Önceki komut istemi</string>
     <string name="terminal_prompt_next">Sonraki komut istemi</string>
     <string name="terminal_top">Başa git</string>

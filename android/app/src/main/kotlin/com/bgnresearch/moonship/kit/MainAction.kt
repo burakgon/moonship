@@ -38,7 +38,7 @@ internal fun MainAction(words: String, modifier: Modifier = Modifier, tag: Strin
  * field that is written in. */
 @Composable
 internal fun PageFoot(modifier: Modifier = Modifier, line: String? = null, tag: String = "", holds: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().footGround().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).then(if (holds) Modifier else Modifier.yields())
+    Column(modifier.foot().fillMaxWidth().footGround().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).then(if (holds) Modifier else Modifier.yields())
         .padding(horizontal = Measure.margin).padding(top = 6.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
         if (!line.isNullOrEmpty()) NameText(line, Modifier.widthIn(max = 520.dp).tagged(if (tag.isEmpty()) "" else "$tag-line").tells(line),

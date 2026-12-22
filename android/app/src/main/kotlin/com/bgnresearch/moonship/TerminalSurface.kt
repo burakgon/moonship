@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -203,6 +204,9 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             if (keyboard) target?.requestKeyboard() else target?.requestFocus()
         }
     }
+    // A window that was made anew, as the device folded or turned, is given no keyboard before it has the focus itself.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused && session.keyboard) session.view?.takeIf { it.isFocused }?.requestKeyboard() }
 }
 
 @Composable

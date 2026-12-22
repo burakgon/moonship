@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -62,6 +63,18 @@ internal abstract class EmulatorClient {
 
 
     protected fun click(tag: String) { ui.onNodeWithTag(tag).performScrollTo().performClick() }
+
+    /** What More leads to, by its tag there. */
+    protected fun fromMore(row: String) {
+        ui.onNodeWithTag(HomeTab.More.tag).performClick()
+        click(row)
+    }
+
+    /** A computer's own page: where its name, its address and its login are, and where it is removed. */
+    protected fun manage(computer: Computer) {
+        fromMore("more-computer-menu-${computer.id}")
+        ui.onNodeWithText(context.getString(R.string.more_address)).performClick()
+    }
 
     protected fun capture(name: String) {
         if (options.getString("capture") != "yes") return

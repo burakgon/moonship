@@ -80,7 +80,7 @@ internal class MarkupPage(
     fun delete(fleet: Fleet) {
         if (fleet.panel !== this || !deleting || !idle) return
         forget()
-        fleet.back()
+        fleet.close(this)
     }
 
     override fun hide() {

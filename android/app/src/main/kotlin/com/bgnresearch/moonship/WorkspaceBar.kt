@@ -46,7 +46,8 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 fontWeight = FontWeight.SemiBold, lineHeight = 20.sp, modifier = Modifier.semantics { heading() })
             val under = row?.branch?.takeIf { it.isNotEmpty() && it != title }
                 ?: if (row == null) "" else host.profile.name.takeIf { !host.profile.isBridge }.orEmpty()
-            if (under.isNotEmpty()) Text(visibleText(under), maxLines = 1, fontSize = 12.5.sp, lineHeight = 16.sp,
+            // At a large text the row has no height for it; the list of the tabs says it too.
+            if (under.isNotEmpty() && !largeText) Text(visibleText(under), maxLines = 1, fontSize = 12.5.sp, lineHeight = 16.sp,
                 color = ink.muted, overflow = TextOverflow.MiddleEllipsis)
         }
         // 0.31: what the buttons are, in words: "Changes 2" and "Terminal" (or "Chat"); the tab and "…" on the line under.
@@ -62,7 +63,7 @@ private fun BackButton(state: WorkspaceState, height: Dp = 44.dp) {
     val waiting = 0
     val label = t(R.string.back)
     Row(Modifier.height(height).widthIn(min = 44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
-        .clickable(role = Role.Button) { state.fleet.home() }.semantics { contentDescription = label }
+        .clickable(role = Role.Button) { state.fleet.leave() }.semantics { contentDescription = label }
         .testTag("workspace-back").padding(start = 11.dp, end = if (waiting > 0) 14.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Sign(S.Back, tint = ink.text, size = 22.dp)
@@ -79,12 +80,10 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val current = host.selectedSession ?: return
     var more by remember { mutableStateOf(false) }
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
-    val room = LocalPanelRoom.current
+    val room = LocalFrame.current.third
     val pr = ship?.pr
     // In words, as on the phone (0.31): "Changes 2" opens the panel (or Changes over the card), "Terminal" or "Chat" the other form.
-    if (!fleet.panelOpen || !room) ChangesWord(state, 34.dp) {
-        if (room) { fleet.panelOpen = true; fleet.panelOf = "changes" } else state.openChanges()
-    }
+    if (!fleet.panelOpen || !room) ChangesWord(state, 34.dp)
     Box(Modifier.padding(horizontal = 4.dp)) { FormWord(state, 34.dp) }
     Box {
         Tool(G.Ellipsis, t(R.string.more), Modifier.testTag("workspace-tools"), color = ink.muted) { more = true }
@@ -223,7 +222,9 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         val ws = host.projects.listing.workspace(target.id)?.takeIf { it.id.isNotEmpty() && host.board.able }
         if (ws != null) {
             Choice(G.Play, R.string.actions_menu, "workspace-actions") { dismiss(); state.actions = ws }
-            Choice(G.GitPullRequest, R.string.pull_menu, "workspace-pull") { go(PullPage(host, ws)) }
+            Choice(G.GitPullRequest, R.string.pull_menu, "workspace-pull") {
+                if (target.selected && state.fleet.beside("pull")) dismiss() else go(PullPage(host, ws))
+            }
         }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
         val form = state.otherForm(target.session)

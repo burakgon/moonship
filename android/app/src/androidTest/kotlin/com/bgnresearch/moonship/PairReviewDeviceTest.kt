@@ -161,15 +161,13 @@ internal class PairReviewDeviceTest : EmulatorClient() {
             first
         }
         waitFor("three computers") { fleet.saved.size == 3 }
-        ui.onNodeWithTag("computers").performClick()
-        ui.onNodeWithTag("computer-${owner.id}").performScrollTo().assertIsDisplayed()
-        click("options-${owner.id}")
+        manage(owner)
         val live = ui.runOnUiThread { owner.link }
         // The name is kept when the page is left without Done, and when the field is left with Done.
         ui.onNodeWithTag("manage-name").performTextReplacement("Işık Laboratuvar")
         ui.runOnUiThread { fleet.back() }
         waitFor("name kept on leaving the page") { owner.profile.name == "Işık Laboratuvar" && owner.link === live }
-        click("options-${owner.id}")
+        manage(owner)
         ui.onNodeWithTag("manage-name").performTextReplacement("Işık Çalışma")
         ui.onNodeWithTag("manage-name").performImeAction()
         click("manage-launch")
@@ -191,13 +189,12 @@ internal class PairReviewDeviceTest : EmulatorClient() {
             assertNull(owner.profile.login)
             fleet.home()
         }
-        ui.onNodeWithTag("computers").performClick()
-        click("options-${owner.id}")
+        manage(owner)
         click("manage-forget")
         ui.onNodeWithText(context.getString(R.string.cancel)).performClick()
         assertTrue(ui.runOnUiThread { owner in fleet.saved })
         click("manage-forget")
-        ui.onNodeWithTag("confirm-action").performClick()
+        ui.pressOnceSettled("confirm-action")
         waitFor("only the original profile removed") {
             fleet.saved.size == 2 && owner !in fleet.saved && !owner.online && fleet.saved.all { !it.wantsConnection }
         }

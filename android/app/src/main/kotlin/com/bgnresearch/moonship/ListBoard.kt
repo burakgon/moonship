@@ -41,10 +41,10 @@ internal class ListBoard(private val host: Computer) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (refused: ListRefusal) {
-                ListFoot.say(refused.words, null)
+                ListFoot.say(refused.words, null, failed = true)
             } catch (error: Exception) {
                 ListFoot.say((error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
-                    ?: host.app.getString(error.failure().message()), null)
+                    ?: host.app.getString(error.failure().message()), null, failed = true)
             }
         }
     }
@@ -84,16 +84,17 @@ internal class ListBoard(private val host: Computer) {
     }
 }
 
-/** What the list's foot says of the last thing done to it, with Undo where it can be undone; it goes after a while. */
+/** What there is to say of the last thing done to the list, with Undo where it can be undone. The app's one line over the foot takes
+ * it from here and shows it. */
 internal object ListFoot {
-    class Note(val words: String, val undo: (() -> Unit)?, val at: Long = System.currentTimeMillis())
+    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false)
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen. */
     var snoozing by mutableStateOf<Pair<Computer, ListRow>?>(null)
 
-    fun say(words: String, undo: (() -> Unit)?) {
-        if (words.isNotEmpty()) note = Note(words, undo)
+    fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false) {
+        if (words.isNotEmpty()) note = Note(words, undo, failed)
     }
 }
 

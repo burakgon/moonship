@@ -95,6 +95,9 @@ internal class TaskForm(private val fleet: Fleet, host: Computer, task: JSONObje
         private set
     /** The task it changes; none for a new one. */
     val id: String? = task?.text("id", 64)?.takeIf { it.isNotEmpty() }
+    override val subject get() = id?.let { listOf("task-form", host, it) }
+    /** A task that is changed here and was left with that keeps it for the next time it is edited; a new one has [Fleet.taskDraft]. */
+    override val unsent get() = id != null && !done && seen?.let { current().changedSince(it) } == true
     /** What the computer said of the task as the form shows it, sent with each change. */
     private var stamp = task?.text("edited", 64).orEmpty()
     /** The task as the form was opened on it, or taken anew after a change elsewhere. */
@@ -190,7 +193,8 @@ internal class TaskForm(private val fleet: Fleet, host: Computer, task: JSONObje
                 return@run
             }
             done = true
-            if (fleet.panel === this@TaskForm) fleet.back()
+            val here = fleet.close(this@TaskForm)
+            if (!here) return@run
             if (editing == null) task?.text("id", 64)?.takeIf { it.isNotEmpty() }?.let { fleet.open(TaskPage(host, it)) }
             else (fleet.panel as? TaskPage)?.takeIf { it.id == editing }?.words = host.app.getString(R.string.task_saved)
         }
@@ -217,7 +221,7 @@ internal class TaskForm(private val fleet: Fleet, host: Computer, task: JSONObje
     /** Cancel: what was written goes. */
     fun cancel() {
         done = true
-        if (fleet.panel === this) fleet.back()
+        fleet.close(this)
     }
 
     override fun close() {
@@ -309,7 +313,6 @@ internal fun TaskSheet(fleet: Fleet, form: TaskForm) {
 /** The same form as a column beside the work on a wide screen: its head, then what it asks, scrolling. */
 @Composable
 internal fun TaskColumn(fleet: Fleet, form: TaskForm) {
-    androidx.activity.compose.BackHandler { form.cancel() }
     Column(Modifier.fillMaxSize().imePadding().testTag("task-form")) {
         TaskFormHead(form)
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 18.dp)) {
