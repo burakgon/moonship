@@ -659,7 +659,7 @@ impl Row {
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
-            Row::Version => "version about update check release",
+            Row::Version => "version moonship about update check release",
             Row::File => "settings file config configuration edit text",
             Row::Licences => "licence license licenses agpl unicode open source",
         }
@@ -682,7 +682,7 @@ impl Row {
             Row::Git(row) => row.line().into(),
             Row::Theme => "Auto follows the system's light and dark.".into(),
             Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is the blue-grey dark of before.".into(),
-            Row::Light | Row::Font | Row::Size => return None,
+            Row::Light | Row::Font | Row::Size | Row::Version => return None,
             Row::Bar => "What each plan has left, running servers and agent updates.".into(),
             Row::Command => "A program with its arguments, such as /bin/zsh -l. Empty runs your login shell.".into(),
             Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
@@ -717,7 +717,6 @@ impl Row {
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
-            Row::Version => format!("Moonship {}.", env!("CARGO_PKG_VERSION")),
             Row::File => match settings::path() {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
                 None => "Every setting here, as a line of text.".into(),
@@ -741,7 +740,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::GoOn | Row::Merged | Row::Voice | Row::Words | Row::Version)
+        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::GoOn | Row::Merged | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -1394,7 +1393,8 @@ struct Laid {
     label: Rect,
     /// The quiet line under the title, a rectangle a line.
     lines: Vec<(String, Rect)>,
-    /// What the row of the skill says is so, left of its button.
+    /// What stands left of its button: what is set up of the skill, or the
+    /// version.
     state: Option<Rect>,
     controls: Vec<(Part, Rect)>,
     /// The text size, between its buttons; the theme's control round its
@@ -1936,6 +1936,17 @@ impl SettingsScreen {
         }
     }
 
+    /// What stands in a row before its button, and whether in the ink of
+    /// what is done: what is set up of the skill, once that is read, and
+    /// this version of Moonship.
+    fn stands(&self, row: Row) -> Option<(String, bool)> {
+        match row {
+            Row::Skill => skill_says(self.skill.as_ref()).0,
+            Row::Version => Some((env!("CARGO_PKG_VERSION").to_owned(), false)),
+            _ => None,
+        }
+    }
+
     /// The red sentences under a row, or at the end.
     fn says(&self, row: Option<Row>) -> Vec<String> {
         let refused = self.refused.iter().filter(|(of, _)| *of == row).map(|(_, why)| why.clone());
@@ -2198,9 +2209,7 @@ impl SettingsScreen {
                 let x = cx + pad;
                 let mut first = controls.iter().map(|(_, r)| r.x).chain(track.map(|r| r.x)).min().unwrap_or(right);
                 let mut state = None;
-                if row == Row::Skill
-                    && let (Some((words, _)), _) = skill_says(self.skill.as_ref())
-                {
+                if let Some((words, _)) = self.stands(row) {
                     let w = wide(Style::Message, &words) + px(2.);
                     let r = Rect { x: first - px(10.) - w, y: -px(9.), width: w, height: px(18.) };
                     first = r.x;
@@ -3032,7 +3041,7 @@ impl SettingsScreen {
             for (text, r) in &laid.lines {
                 p.text(*r, text, Style::Message, Align::Start, c.secondary);
             }
-            if let (Some(r), (Some((words, set)), _)) = (laid.state, skill_says(self.skill.as_ref())) {
+            if let (Some(r), Some((words, set))) = (laid.state, self.stands(laid.row)) {
                 p.text(r, &words, Style::Message, Align::End, if set { theme.status_label("done") } else { c.secondary });
             }
             for (text, r) in &laid.says {
@@ -3321,11 +3330,12 @@ impl SettingsScreen {
                 let text: Vec<&str> = shown.iter().map(|(text, _)| text.as_str()).collect();
                 let _ = writeln!(out, "setting-line {} {r} {}", laid.row.word(), text.join(" "));
             }
-            if let (Some(r), (Some((words, _)), _)) = (laid.state, skill_says(self.skill.as_ref()))
+            if let (Some(r), Some((words, _))) = (laid.state, self.stands(laid.row))
                 && r.y >= form.view.y
                 && r.y + r.height <= form.view.y + form.view.height
             {
-                let _ = writeln!(out, "setting-skill state {r} {words}");
+                let of = if laid.row == Row::Skill { "skill".to_owned() } else { laid.row.word() };
+                let _ = writeln!(out, "setting-{of} state {r} {words}");
             }
         }
         // What a group says under it, by the row it is of, where it is in
@@ -3752,7 +3762,7 @@ mod tests {
         // which follows the choice, and Search still finds it by its words.
         let mut settings = Settings::default();
         // What rings is said by its columns' names.
-        let bare = [Row::Light, Row::Font, Row::Size];
+        let bare = [Row::Light, Row::Font, Row::Size, Row::Version];
         for row in every_row().filter(|row| !matches!(row, Row::Ring(_))) {
             assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
         }
@@ -3823,6 +3833,25 @@ mod tests {
         assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
         let said = card.describe(&now(&settings), (1280, 1400), 1.);
         assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
+    }
+
+    #[test]
+    fn the_version_stands_in_its_own_row_before_check_for_updates() {
+        let settings = Settings::default();
+        let card = on(Section::About);
+        for (size, scale) in [((1280, 800), 1.), ((2560, 1600), 2.), ((420, 700), 1.)] {
+            let form = card.form(&now(&settings), size, scale);
+            let row = form.rows.iter().find(|laid| laid.row == Row::Version).unwrap();
+            let (version, button) = (row.state.unwrap(), row.controls[0].1);
+            assert!(version.x + version.width <= button.x && version.y + version.height / 2 == button.y + button.height / 2, "{version:?} {button:?}");
+            assert!(version.x >= row.whole.x && button.x + button.width <= row.whole.x + row.whole.width);
+            assert!(form.feet.is_empty());
+        }
+        let said = card.describe(&now(&settings), (1280, 800), 1.);
+        assert_eq!(said.matches(env!("CARGO_PKG_VERSION")).count(), 1, "{said}");
+        assert!(said.contains("\nsetting-version state ") && said.contains(" Check for Updates\n"), "{said}");
+        // Search finds it by Moonship's name too.
+        assert!(Row::Version.rank("moonship", &settings) > 0);
     }
 
     #[test]
