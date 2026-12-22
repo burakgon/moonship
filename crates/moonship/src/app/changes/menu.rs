@@ -61,8 +61,11 @@ impl Changes {
         }
         rows.rule = true;
         let comments = self.given.as_ref().is_some_and(|given| given.comments);
-        rows.add(if comments { "Comment…" } else { "Add Note…" }, Pick::Chosen(Action::Comment));
-        rows.key("\r", 0);
+        // A comment needs a line of the file to be on.
+        if !comments || diff.first_numbered().is_some() {
+            rows.add(if comments { "Comment…" } else { "Add Note…" }, Pick::Chosen(Action::Comment));
+            rows.key("\r", 0);
+        }
         rows.add(self.agent.as_ref().map_or_else(|| "Ask an Agent".to_owned(), |name| format!("Ask {name}")), Pick::Chosen(Action::Quote));
         rows.key("\r", PRIMARY);
         rows.rule = true;

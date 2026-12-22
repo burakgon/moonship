@@ -214,23 +214,42 @@ impl Diff {
         to.clamp(self.hunks[i - 1] + 1, last)
     }
 
-    /// Lines for an Agent: their place, and they themselves as a quote. A
-    /// heading stands for all the lines under it.
+    /// The lines some chosen ones stand for: a heading for all that are
+    /// under it.
+    fn meant(&self, first: usize, last: usize) -> (usize, usize) {
+        if self.lines[first].kind != Kind::Hunk {
+            return (first, last);
+        }
+        let next = self.hunks.partition_point(|&at| at <= first);
+        let end = self.hunks.get(next).copied().unwrap_or(self.lines.len());
+        ((first + 1).min(end - 1), end - 1)
+    }
+
+    /// The last line of the file among some chosen. What Git says of one,
+    /// that no newline ends it, is no line of the file: it is said of the
+    /// one before it.
+    pub(super) fn numbered(&self, first: usize, last: usize) -> Option<usize> {
+        let (_, last) = self.meant(first, last);
+        self.lines[..=last].iter().rposition(|line| line.new.or(line.old).is_some())
+    }
+
+    /// The first line of the file in it: none where only its mode or its
+    /// name changed.
+    pub(super) fn first_numbered(&self) -> Option<usize> {
+        self.lines.iter().position(|line| line.new.or(line.old).is_some())
+    }
+
+    /// Lines for an Agent: their place, and they themselves as a quote.
     pub fn selection(&self, first: usize, last: usize) -> Result<(String, String), &'static str> {
         let number = |line: &Line| match (line.new, line.old) {
             (Some(new), _) => format!("#{new}"),
             (None, Some(old)) => format!("#{old} (old)"),
             (None, None) => String::new(),
         };
-        let heading = self.lines[first].kind == Kind::Hunk;
-        let (first, last) = if heading {
-            let next = self.hunks.partition_point(|&at| at <= first);
-            let end = self.hunks.get(next).copied().unwrap_or(self.lines.len());
-            ((first + 1).min(end - 1), end - 1)
-        } else {
-            (first, last)
-        };
-        let (from, to) = (number(&self.lines[first]), number(&self.lines[last]));
+        let end = self.numbered(first, last);
+        let (first, last) = self.meant(first, last);
+        let to = end.map(|end| number(&self.lines[end])).unwrap_or_default();
+        let from = Some(number(&self.lines[first])).filter(|from| !from.is_empty()).unwrap_or_else(|| to.clone());
         let place = if from == to { from } else { format!("{from}–{to}") };
         // Each line with its sign, as the agent reads them in a diff's
         // fence: which went and which came is part of what is asked.
@@ -350,6 +369,18 @@ mod tests {
         assert_eq!(diff.selection(0, 0).unwrap().1, "> -previous\n> +new\n>  one\n");
         assert_eq!(diff.selection(4, 4).unwrap().0, "src/app.rs#17 (old)–#18");
         assert_eq!(diff.plain(1, 4), "previous\nnew\none");
+    }
+
+    #[test]
+    fn what_git_says_of_a_missing_newline_has_the_place_of_the_line_before_it() {
+        let diff = diff("@@ -1,2 +1,2 @@\n one\n-two\n\\ No newline at end of file\n+three\n\\ No newline at end of file\n");
+        assert_eq!(diff.selection(0, 0).unwrap().0, "src/app.rs#1–#2");
+        assert_eq!(diff.selection(3, 3).unwrap().0, "src/app.rs#2 (old)");
+        assert_eq!(diff.selection(5, 5).unwrap(), ("src/app.rs#2".into(), "> \\ No newline at end of file\n".into()));
+        assert_eq!((diff.numbered(0, 0), diff.numbered(3, 3), diff.numbered(4, 5)), (Some(4), Some(2), Some(4)));
+        // Before the first change nothing is a line of the file.
+        let mode = self::diff("old mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!((mode.selection(0, 0).unwrap().0, mode.numbered(0, 1), mode.first_numbered()), ("src/app.rs".into(), None, Some(3)));
     }
 
     #[test]

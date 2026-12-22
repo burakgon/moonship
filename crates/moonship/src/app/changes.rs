@@ -1421,8 +1421,11 @@ impl Changes {
     fn comment(&mut self) -> Outcome {
         let (Some(diff), Some((first, last)), Some(file)) = (&self.diff, self.span(), &self.file) else { return Outcome::Stay };
         let Ok((_, quote)) = diff.selection(first, last) else { return Outcome::Stay };
-        let line = &diff.lines[last];
-        let old = line.new.is_none();
+        // A comment is on a line of the file: for a change's head on the
+        // last of the change, for what Git says before them on the first.
+        let Some(last) = diff.numbered(first, last).or_else(|| diff.first_numbered()) else { return Outcome::Stay };
+        let first = first.min(last);
+        let old = diff.lines[last].new.is_none();
         let number = |at: usize| diff.lines.get(at).and_then(|line| if old { line.old } else { line.new.or(line.old) }).unwrap_or(0);
         let chosen = Chosen { path: file.path.clone(), first: first as u32, last: last as u32, quote, numbers: (number(first), number(last)), old };
         if let Some(filler) = self.given.as_mut().and_then(|given| given.filler.as_mut())

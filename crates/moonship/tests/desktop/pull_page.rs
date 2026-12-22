@@ -859,6 +859,25 @@ fn a_right_press_in_a_pull_requests_diff_offers_a_comment_and_the_files_tick() {
     until(|| writes(&host).contains("unmarkFileAsViewed"));
 }
 
+/// A comment on a change's head is on the last line of that change, and one
+/// on what Git says of a missing newline on the line before it: neither is a
+/// line of the file, which GitHub asks for.
+#[test]
+fn a_comment_on_a_changes_head_is_on_the_last_line_of_that_change() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), "diff --git a/draw.rs b/draw.rs\nindex 5626abf..f719efd 100644\n--- a/draw.rs\n+++ b/draw.rs\n@@ -7 +7,2 @@ fn draw() {\n-one\n+two\n+three\n@@ -20 +21 @@\n-four\n+five\n\\ No newline at end of file\n").unwrap();
+    let mut app = talked_about(&host, &[]);
+    app.click("pr tab-files");
+    for (line, on) in [("change-line 0", " Line 8"), ("change-line 7", " Line 21")] {
+        see(&mut app, &format!("\n{line} "));
+        app.menu_of(line);
+        app.choose("Comment…");
+        until(|| app.scene().lines().any(|line| line.starts_with("pr-files note ") && line.ends_with(on)));
+        app.click("pr-files cancel");
+        until(|| !app.scene().contains("\npr-files field "));
+    }
+}
+
 /// The buttons under a line's comment act on a press of their own: one that
 /// began on the diff, as a choice of lines does, and ends over them puts no
 /// words away and sends none. Nor is a comment put away while it is on its
