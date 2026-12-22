@@ -228,11 +228,9 @@ struct SSHFingerprints: View {
         DisclosureGroup("SSH Fingerprints") {
             ForEach(keys, id: \.self) { key in
                 Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
-                    .textSelection(.enabled).tint(Color.primary)
+                    .textSelection(.enabled)
             }
         }
-        // Its sign is that of the rows beside it.
-        .tint(WaySign.ink)
     }
 }
 
