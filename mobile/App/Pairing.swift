@@ -155,7 +155,7 @@ struct SignIn: View {
                 }
             case .quiet, .reaching, .refused: EmptyView()
             }
-            Picker("Sign in with", selection: $method) {
+            Picker("Sign In With", selection: $method) {
                 Text("Password").tag(Method.password)
                 Text("SSH Key").tag(Method.key)
             }
