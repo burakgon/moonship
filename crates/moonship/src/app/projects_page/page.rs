@@ -1481,15 +1481,27 @@ impl ProjectsPage {
     }
 
     /// The field with the keys put back to what its computer holds.
-    fn restore(&mut self, control: Control) {
+    fn restore(&mut self, control: Control, waker: &Waker) {
         match control {
             Control::EnvName(at) | Control::EnvValue(at) => {
-                if let Some(row) = self.env.get_mut(usize::from(at)) {
+                let at = usize::from(at);
+                let told = self.root().and_then(|root| self.section()?.told.get(root)).map(|told| told.variables.clone()).unwrap_or_default();
+                let mut open = false;
+                if let Some(row) = self.env.get_mut(at) {
                     match &row.held {
                         Some(held) if matches!(control, Control::EnvName(_)) => row.name = TextField::new(held.clone(), false),
-                        Some(_) => {}
+                        // One that was not told is dotted again, and read
+                        // anew where its eye is open.
+                        Some(held) => {
+                            let value = told.into_iter().find(|(name, _)| name == held).and_then(|(_, value)| value);
+                            row.value = TextField::new(value.unwrap_or_default(), false);
+                            open = std::mem::take(&mut row.shown);
+                        }
                         None => *row = Var::default(),
                     }
+                }
+                if open {
+                    self.press_eye(at, waker);
                 }
             }
             _ => {
@@ -1803,7 +1815,7 @@ impl ProjectsPage {
                     // Esc: a field first, then a question, then the page.
                     (0x35, _) => match field {
                         Some(control) => {
-                            self.restore(control);
+                            self.restore(control, &waker);
                             self.focus = None;
                         }
                         None if self.publishing.is_some() => self.publishing = None,

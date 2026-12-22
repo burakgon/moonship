@@ -306,3 +306,35 @@ fn select_all_takes_the_whole_name_or_value_of_a_projects_variable() {
     app.click("projects-field env-value-0");
     until(|| kept().contains(r#""variables":[{"name":"BASE_URL","value":"https://two.test"}]"#));
 }
+
+#[test]
+fn escape_gives_a_projects_variable_back_the_value_it_has() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    variables(&host, &orbit, &["API_URL=https://one.test", "TOKEN=a-long-secret"]);
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "variables");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some("dotted"));
+    let given_up = |app: &mut App, name: &str| {
+        app.click(&format!("projects-field {name}"));
+        type_keys(app, "typed");
+        until(|| field(app, name).is_some_and(|value| value.contains("typed")));
+        send_key(app, 0x35, 0);
+    };
+    given_up(&mut app, "env-value-0");
+    until(|| field(&mut app, "env-value-0").as_deref() == Some("https://one.test"));
+    // One that is dotted is so again, and what its eye showed is shown.
+    given_up(&mut app, "env-value-1");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some("dotted"));
+    app.click("button projects-eye-1");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some("a-long-secret"));
+    given_up(&mut app, "env-value-1");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some("a-long-secret"));
+    // Nothing of it was kept.
+    app.click("projects-field env-value-0");
+    app.click("projects-field env-value-1");
+    app.click("projects-field env-value-0");
+    app.still();
+    assert!(host.ok(&["projects", "settings", &orbit]).contains(r#"{"name":"API_URL","value":"https://one.test"}"#));
+    assert!(host.ok(&["projects", "value", &orbit, "TOKEN"]).contains(r#""value":"a-long-secret""#));
+}
