@@ -4266,6 +4266,37 @@ fn the_keys_of_an_open_panel_answer_no_approval() {
     }
 }
 
+/// A question from the start, in a chat with a panel of its own.
+const SHADES: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer","memory"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"},{"id":"green","name":"Green"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Took it."}]}
+"#;
+
+/// A number pressed with the bell's list or the card about the conversation
+/// open puts that away, and chooses nothing in the question behind it: it
+/// was the answer.
+#[test]
+fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
+    for (command, shows) in [(303, "\nbell popover "), (182, "\ntalk-about ")] {
+        let host = Client::new();
+        let id = play(&host, SHADES);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-card option-3 ");
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        app.ask(&format!("command {command}"));
+        see(&mut app, shows);
+        press(&mut app, 0x13, 0, ["2", "2", "\""]);
+        until(|| !app.scene().contains(shows));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(answer_of(&host, &id, "i3"), None, "{shows:?}");
+        press(&mut app, 0x13, 0, ["2", "2", "\""]);
+        until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains("blue")));
+    }
+}
+
 /// A question stands where the panel over the field was: a press on its
 /// answers is for them, and was for the panel that nobody saw.
 #[test]

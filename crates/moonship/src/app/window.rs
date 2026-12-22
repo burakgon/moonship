@@ -1878,6 +1878,19 @@ impl Viewer {
             if let Some(id) = select { self.look_at(view, id); }
             return true;
         }
+        // The bell's list, what the plans have left or the keep-awake card,
+        // open over a chat that asks: a key that would answer was meant for
+        // that. It puts it away, and answers nothing.
+        if let Event::Key(key) = event
+            && key.kind == Some(KeyKind::Down)
+            && (self.usage_popover.is_some() || self.awake_card.is_some() || self.bell_open())
+            && self.talks.would_answer(&self.connection, bar, key)
+        {
+            (self.usage_popover, self.awake_card) = (None, None);
+            self.close_bell(view);
+            view.request_frame();
+            return true;
+        }
         let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, id));
         if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale, files) {
             if let Some(id) = select { self.look_at(view, id); }

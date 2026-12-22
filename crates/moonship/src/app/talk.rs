@@ -461,6 +461,12 @@ impl Talks {
         }
     }
 
+    /// Whether a key alone would answer the question of the chat in front.
+    pub fn would_answer(&self, route: &Connection, bar: &Bar, key: &desktop::window::Key) -> bool {
+        let Some(id) = self.target(route, bar, None).map(|shown| shown.id) else { return false };
+        self.talks.borrow().iter().any(|talk| talk.terminal == id && talk.route.same(route) && talk.would_answer(key))
+    }
+
     /// Which chat something is being said into now, and whether that is a
     /// recording of before, heard again.
     pub fn saying(&mut self, into: Option<(&Connection, u32, bool)>) {
@@ -778,6 +784,9 @@ impl Talks {
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.renaming.is_some() => talk.rename_key(view, k),
             Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && talk.reading.card_open() => talk.reading.close(),
+            // The card about the conversation, open: a number pressed for it
+            // puts it away, and answers nothing under it.
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.about.is_some() && talk.would_answer(k) => talk.reading.close(),
             // Option with the arrows goes from one of the person's messages
             // to the next, unless the field holds lines to move between.
             Event::Key(k)

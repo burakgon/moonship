@@ -407,6 +407,14 @@ impl Talk {
         self.ask(J::obj().with("do", "answer").with("ask", id).with("answers", answers));
     }
 
+    /// Whether a key alone would choose or answer in the question shown.
+    /// With a list or a card open over the chat it was meant for that.
+    pub fn would_answer(&self, key: &Key) -> bool {
+        let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION);
+        let its_own = matches!(key.code, RETURN | ENTER | SPACE | UP | DOWN) || key.characters.starts_with(|c: char| c.is_ascii_digit());
+        self.question_shown() && !self.held_back() && !self.writing_own() && !self.field_taken() && !key.composing && held == 0 && its_own
+    }
+
     /// A key while a question is shown; whether it took it. What it leaves
     /// is written: in the row for one's own words, or in the composer.
     pub(super) fn question_key(&mut self, key: &Key, scale: f64) -> bool {

@@ -447,6 +447,16 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Whether the bell's list is open.
+    pub(super) fn bell_open(&self) -> bool {
+        self.tidying.bell.is_some()
+    }
+
+    pub(super) fn close_bell(&mut self, view: View) {
+        self.tidying.bell = None;
+        view.request_frame();
+    }
+
     /// What rings: Settings, at its Notifications.
     pub(super) fn open_rings(&mut self, view: View) {
         self.tidying.bell = None;
