@@ -814,7 +814,7 @@ final class ChangesBook {
             let named = paths.prefix(6).joined(separator: "\n") + (paths.count > 6 ? "\n…" : "")
             return question(
                 paths.count == 1
-                    ? String(localized: "Discard 1 File?") : String(localized: "Discard \(paths.count) Files?"),
+                    ? String(localized: "Discard 1 file?") : String(localized: "Discard \(paths.count) files?"),
                 named + "\n\n" + String(localized: "They are kept in Git's stash first, and Undo brings them back."),
                 String(localized: "Discard"), yes)
         default: return nil

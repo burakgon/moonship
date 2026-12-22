@@ -301,7 +301,9 @@ struct PullRequestPage: View {
                 }
             }
         }
-        .askBeside(Text(title(question)), item: $question, message: message(question, book)) { question in
+        .askBeside(
+            title(question, number: book.page?.number ?? 0), item: $question, message: message(question, book)
+        ) { question in
             switch question {
             case .approve: Button("Approve") { book.approve() }
             case .send: Button("Send Review") { book.sendReview() }
@@ -384,11 +386,11 @@ struct PullRequestPage: View {
 
     // MARK: Questions
 
-    private func title(_ question: Question?) -> LocalizedStringKey {
+    private func title(_ question: Question?, number: Int) -> Text {
         switch question {
-        case .approve: "Approve It?"
-        case .send: "Send Your Review?"
-        case .close, nil: "Close Pull Request?"
+        case .approve: Text("Approve #\(String(number))?")
+        case .send: Text("Send your review?")
+        case .close, nil: Text("Close #\(String(number))?")
         }
     }
 

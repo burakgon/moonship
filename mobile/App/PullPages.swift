@@ -252,7 +252,7 @@ struct PullFileView: View {
                 FootChip(Text("Cancel"), systemImage: "xmark") {
                     if draft.written { discarding = true } else { put(away: book) }
                 }
-                .askBeside(Text("Discard This Comment?"), isPresented: $discarding) {
+                .askBeside(Text("Discard this comment?"), isPresented: $discarding) {
                     Button("Discard", role: .destructive) { put(away: book) }
                 }
                 .accessibilityIdentifier("pull-line-cancel")

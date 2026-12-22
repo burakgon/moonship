@@ -160,7 +160,7 @@ struct ActionQuestion: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                Text("Let “\(work.asking?.name ?? "")” Run by Itself?"),
+                Text("Let “\(work.asking?.name ?? "")” run by itself?"),
                 isPresented: Binding(get: { work.asking != nil }, set: { if !$0 { work.asking = nil } }),
                 presenting: work.asking
             ) { action in

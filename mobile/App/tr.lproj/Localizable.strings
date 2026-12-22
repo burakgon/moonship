@@ -832,8 +832,8 @@
 "The repository's hooks run on %@ as it commits." = "Commit sırasında deponun kancaları %@ üzerinde çalışır.";
 "Continue" = "Sürdür";
 "The branch goes back to before it began. The files settled meanwhile go back with it." = "Dal, işlem başlamadan önceki hâline döner. Bu arada çözülen dosyalar da onunla birlikte döner.";
-"Discard 1 File?" = "1 Dosyadaki Değişiklikler Silinsin mi?";
-"Discard %lld Files?" = "%lld Dosyadaki Değişiklikler Silinsin mi?";
+"Discard 1 file?" = "1 dosyadaki değişiklikler silinsin mi?";
+"Discard %lld files?" = "%lld dosyadaki değişiklikler silinsin mi?";
 "They are kept in Git's stash first, and Undo brings them back." = "Önce Git’in stash’ine konur; Geri Al onları geri getirir.";
 
 /* 0.29: Changes: the next step, a paused merge, rebase or conflict */
@@ -997,7 +997,7 @@
 /* 0.29: chat: Edit from Here, Continue with Another Agent */
 "Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
 "The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.";
-"Edit from Here?" = "Buradan Düzenlensin mi?";
+"Edit from Here?" = "Buradan düzenlensin mi?";
 "Keep the Files" = "Dosyaları Koru";
 "Take the Files Back Too" = "Dosyaları da Geri Al";
 "The message" = "Mesaj";
@@ -1076,7 +1076,7 @@
 "Show Its Terminal" = "Terminal’ini Göster";
 "Asks to run by itself" = "Kendiliğinden çalışmak istiyor";
 "Pull Request #%lld" = "Pull Request #%lld";
-"Let “%@” Run by Itself?" = "“%@” Kendiliğinden Çalışsın mı?";
+"Let “%@” run by itself?" = "“%@” kendiliğinden çalışsın mı?";
 "Allow" = "İzin Ver";
 "in each new workspace" = "Her yeni çalışma alanında";
 "before a workspace is deleted" = "Bir çalışma alanı silinmeden önce";
@@ -1307,7 +1307,7 @@
 "Checks pass" = "Denetimler geçti";
 "Checks run. Merge is possible once they pass." = "Denetimler çalışıyor. Geçince birleştirilebilir.";
 "Close Pull Request" = "Pull Request’i Kapat";
-"Close Pull Request?" = "Pull Request Kapatılsın mı?";
+"Close #%@?" = "#%@ kapatılsın mı?";
 "Close Pull Request…" = "Pull Request’i Kapat…";
 "Comment on line %lld" = "%lld. satıra yorum";
 "Commits" = "Commit’ler";
@@ -1504,7 +1504,7 @@
 "All %lld checks" = "%lld denetimin tümü";
 "Allow them first in Changes in the Moonship window on the computer." = "Önce bilgisayardaki Moonship penceresinde, Değişiklikler’de izin verin.";
 "Amending…" = "Düzeltiliyor…";
-"Approve It?" = "Onaylansın mı?";
+"Approve #%@?" = "#%@ onaylansın mı?";
 "Approve…" = "Onayla…";
 "Approved by %@" = "%@ onayladı";
 "Ask an Agent to Answer the Review" = "İncelemeyi Ajana Ver";
@@ -1548,7 +1548,7 @@
 "Delete It" = "Dosya Silinsin";
 "Delete Workspace…" = "Çalışma Alanını Sil…";
 "Detached at %@" = "Dal yok · %@";
-"Discard This Comment?" = "Bu Yorum Silinsin mi?";
+"Discard this comment?" = "Bu yorum silinsin mi?";
 "Discarding…" = "Siliniyor…";
 "Edit Note" = "Notu Düzenle";
 "Fetching from %@…" = "%@ uzak deposundan fetch ediliyor…";
@@ -1569,7 +1569,7 @@
 "Mark as Resolved" = "Çözüldü İşaretle";
 "Mark as Viewed" = "Görüldü İşaretle";
 "Match %lld of %lld" = "%lld. eşleşme, toplam %lld";
-"Merge #%lld?" = "#%lld Birleştirilsin mi?";
+"Merge #%lld?" = "#%lld birleştirilsin mi?";
 "Merges itself once its checks pass" = "Denetimleri geçince kendiliğinden birleşir";
 "Merge…" = "Birleştir…";
 "Merging" = "Birleştiriliyor";
@@ -1629,7 +1629,7 @@
 "Send Line to Agent" = "Satırı Ajana Gönder";
 "Send Review" = "İncelemeyi Gönder";
 "Send Review…" = "İncelemeyi Gönder…";
-"Send Your Review?" = "İncelemeniz Gönderilsin mi?";
+"Send your review?" = "İncelemeniz gönderilsin mi?";
 "Sending your review…" = "İncelemeniz gönderiliyor…";
 "Share…" = "Paylaş…";
 "Show More" = "Daha Fazla Göster";
