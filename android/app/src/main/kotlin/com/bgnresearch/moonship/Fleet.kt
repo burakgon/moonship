@@ -124,8 +124,6 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var search by mutableStateOf("")
     /** What was typed for a new workspace and not started yet. */
     val startWords = TextFieldState()
-    /** A new scheduled task left with words in it, by its computer's id: New Task brings it back (0.30). */
-    var taskDraft: Pair<String, TaskFields>? = null
     /** The computer the list shows alone, by its id; all of them where none. */
     var listOnly by mutableStateOf<String?>(null)
     /** Workspaces on their way, shown in the list from the first moment. */
