@@ -1078,15 +1078,17 @@ impl Composer {
             let end = card.x + card.width - px(10. + right_w + 8. + full_w + crate::app::voice::room() + parked_w);
             let (whole, least) = (px(where_wide(place, true)), px(where_wide(place, false)));
             if end - x >= least {
+                let says = if end - x >= least + px(PLACE_WORDS) { crate::app::page::cut(Style::Quiet, place.says, end - x - least - px(8.), scale) } else { String::new() };
                 let width = if end - x >= whole {
                     whole
-                } else if end - x >= least + px(PLACE_WORDS) {
-                    end - x
-                } else {
+                } else if says.is_empty() {
                     least
+                } else {
+                    // As wide as what is left of its words.
+                    px(where_wide(Where { says: &says, ..place }, true)).min(end - x)
                 };
                 place_r = Rect { x, width, ..chip };
-                paint_where(p, t, place_r, place);
+                paint_where(p, t, place_r, if width == whole { place } else { Where { says: &says, ..place } });
             }
         }
         let send = Rect { x: card.x + card.width - px(10. + send_w), y: card.y + card.height - px(10. + 32.), width: px(send_w), height: px(32.) };

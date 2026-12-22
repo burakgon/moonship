@@ -1183,9 +1183,13 @@ impl Welcome {
             return;
         }
         let text = Rect { x: mark.x + mark.width + px(10.), y: r.y, width: r.width - px(8. + 20. + 10. + 8.), height: r.height };
-        let state = self.rail_state(step, now);
-        let state_w = state.as_ref().map_or(0, |state| (Style::Note.wide(state) * pen.scale).ceil() as i32 + px(6.));
-        pen.text(Rect { width: text.width - state_w, ..text }, title(step), if shown { Style::Title } else { Style::Message }, Align::Start, |t| t.chrome.label);
+        let style = if shown { Style::Title } else { Style::Message };
+        let wide = |style: Style, words: &str| (style.wide(words) * scale).ceil() as i32;
+        // What it says beside the step only where the step's own name is
+        // whole.
+        let state = self.rail_state(step, now).filter(|state| wide(style, title(step)) + px(6.) + wide(Style::Note, state) <= text.width);
+        let state_w = state.as_ref().map_or(0, |state| wide(Style::Note, state) + px(6.));
+        pen.text(Rect { width: text.width - state_w, ..text }, title(step), style, Align::Start, |t| t.chrome.label);
         if let Some(state) = state {
             pen.text(Rect { x: text.x + text.width - state_w, width: state_w, ..text }, &state, Style::Note, Align::End, |t| t.chrome.tertiary);
         }

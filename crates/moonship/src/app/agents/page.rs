@@ -530,7 +530,8 @@ impl HeadWords {
     }
 
     fn bits(&self) -> Vec<page::Bit<'_>> {
-        self.checked.iter().map(|words| page::Bit { words, ..page::Bit::default() }).collect()
+        // Whole or not at all: "Checked 4…" says nothing.
+        self.checked.iter().map(|words| page::Bit::new(words).tail()).collect()
     }
 
     fn head<'a>(&'a self, buttons: &'a [page::Button<'a>], bits: &'a [page::Bit<'a>]) -> page::Head<'a> {

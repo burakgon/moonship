@@ -214,7 +214,7 @@ fn wide(style: Style, text: &str, scale_: f64) -> i32 {
 
 /// Words cut at their end with an ellipsis where they do not fit `room`
 /// pixels; nothing where not even the ellipsis does.
-fn cut(style: Style, text: &str, room: i32, scale_: f64) -> String {
+pub fn cut(style: Style, text: &str, room: i32, scale_: f64) -> String {
     if wide(style, text, scale_) <= room {
         return text.to_owned();
     }
@@ -491,9 +491,10 @@ fn with_key(words: &str, key: &str) -> String {
 }
 
 /// The state's bits, laid from `x` in `room` pixels on `line`: the tail
-/// goes first, then what may be short is shortened as long as it still says
-/// something, then the last of what follows it goes; what is left is cut at
-/// its end. The first bit always shows as much as it can.
+/// goes first, also where it is all there is, then what may be short is
+/// shortened as long as it still says something, then the last of what
+/// follows it goes; what is left is cut at its end. The first bit, no tail,
+/// always shows as much as it can.
 fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) -> Vec<(usize, Rect, String)> {
     let px = |n: f64| (n * scale_).round() as i32;
     let sep = wide(style, " · ", scale_);
@@ -503,7 +504,7 @@ fn lay_bits(bits: &[Bit<'_>], line: Rect, room: i32, style: Style, scale_: f64) 
     let mut kept: Vec<bool> = vec![true; bits.len()];
     let total = |widths: &[i32], kept: &[bool]| widths.iter().zip(kept).filter(|(_, k)| **k).map(|(w, _)| w + sep).sum::<i32>() - sep;
     // The tail, from its end.
-    for i in (1..bits.len()).rev() {
+    for i in (0..bits.len()).rev() {
         if total(&widths, &kept) <= room {
             break;
         }
