@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import MoonshipBridge
 import OSLog
+import SwiftUI
 import Testing
 import UIKit
 
