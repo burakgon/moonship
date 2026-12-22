@@ -1,4 +1,5 @@
 import Foundation
+import MoonshipBridge
 import Testing
 
 @testable import Moonship
@@ -39,4 +40,24 @@ func whatIsNoFileIsLeftToTheSystem(target: String) {
     #expect(whole.inside("/w/orbit", from: "/tmp") == "README.md")
     #expect(whole.inside("/w/orb", from: "/tmp") == nil)
     #expect(try #require(ChatLink("/w/orbit")).inside("/w/orbit", from: "/tmp") == nil)
+}
+
+/// What an agent or a stranger wrote opens a file, a page or a letter,
+/// and no other app: a press runs nothing.
+@Test func wordsLeadToFilesPagesAndLettersAlone() {
+    for target in ["https://example.com/a?b=c#d", "http://localhost:3000", "mailto:hello@example.com"] {
+        #expect(ChatLink.outside(target) != nil, "\(target)")
+    }
+    let others = [
+        "shortcuts://run-shortcut?name=a", "moonship://pair", "tel:+905550000000", "sms:123", "facetime:a@b.c",
+        "itms-apps://a", "javascript:alert(1)", "file:///etc/hosts", "https://user:secret@example.com", "#usage",
+        "",
+    ]
+    for target in others {
+        #expect(ChatLink.outside(target) == nil, "\(target)")
+        let spans = ChatMarkdown.blocks("See [this](\(target)) now.")
+        guard case .paragraph(let said)? = spans.first else { continue }
+        let links = ChatSpans.attributed(said, theme: .dark).runs.compactMap(\.link)
+        #expect(links.allSatisfy { ChatLink(url: $0) != nil }, "\(target)")
+    }
 }

@@ -164,7 +164,7 @@ enum ChatSpans {
             piece.font = font
             if span.strike { piece.strikethroughStyle = .single }
             if span.code { piece.backgroundColor = Color(rgb: theme.foreground).opacity(0.08) }
-            if let link = span.link, !link.isEmpty, let url = ChatLink(link)?.url ?? URL(string: link) {
+            if let link = span.link, !link.isEmpty, let url = ChatLink(link)?.url ?? ChatLink.outside(link) {
                 piece.link = url
                 piece.underlineStyle = .single
             }

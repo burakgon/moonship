@@ -1,4 +1,5 @@
 import MoonshipBridge
+import MoonshipLink
 import SwiftUI
 
 /// The file a link in an answer leads to, and the line it names: by its path
@@ -57,6 +58,14 @@ struct ChatLink: Equatable {
         parts.queryItems = [URLQueryItem(name: "path", value: path)]
         if let line { parts.queryItems?.append(URLQueryItem(name: "line", value: String(line))) }
         return parts.url
+    }
+
+    /// Where words lead to that are no file: a page, or a letter. Nothing
+    /// else, as in the window: a link may lead to a program, which a press on
+    /// what an agent or a stranger wrote should not run.
+    static func outside(_ target: String) -> URL? {
+        if let page = WebAddress(target) { return page.url }
+        return URL(string: target).flatMap { $0.scheme?.lowercased() == "mailto" ? $0 : nil }
     }
 
     init?(url: URL) {
@@ -119,7 +128,7 @@ struct ChatLinks: ViewModifier {
                             self.page = page
                             return .handled
                         }
-                        return url.scheme == nil ? .discarded : .systemAction
+                        return ChatLink.outside(url.absoluteString) == nil ? .discarded : .systemAction
                     }
                     opening?.cancel()
                     opening = Task {
