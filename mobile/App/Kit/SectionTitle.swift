@@ -1,5 +1,30 @@
 import SwiftUI
 
+/// The words over a group of rows as every page sets them: as they are
+/// written, half-bold and quiet, never in capitals. By themselves where a
+/// page gives them their place; a list has them in `SectionTitle` and
+/// `TitleRow`, a form in `CardTitle`.
+struct HeadingWords: View {
+    let words: Text
+
+    init(_ words: Text) { self.words = words }
+    init(_ words: LocalizedStringKey) { self.words = Text(words) }
+
+    var body: some View {
+        // Named: a header's own ink is dimmed already, and dimmed once more it
+        // could not be read.
+        words.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Over a group of a sheet that is no list.
+    func overGroup() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 7)
+    }
+}
+
 /// A list section's name in the list's own words, not a bar of colour:
 /// "Waiting for you", "What happened". Put it in a `Section`'s header.
 struct SectionTitle: View {
@@ -9,11 +34,7 @@ struct SectionTitle: View {
     init(_ title: LocalizedStringKey) { self.title = Text(title) }
 
     var body: some View {
-        // Named: a header's own ink is dimmed already, and dimmed once more it
-        // could not be read.
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-            .textCase(nil)
-            .accessibilityAddTraits(.isHeader)
+        HeadingWords(title)
             .listRowInsets(EdgeInsets(top: 12, leading: Measure.margin, bottom: 4, trailing: Measure.margin))
     }
 }
@@ -35,7 +56,7 @@ struct TitleRow: View {
     }
 
     var body: some View {
-        title.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary).titleRow(first: first, close: close)
+        HeadingWords(title).titleRow(first: first, close: close)
     }
 }
 

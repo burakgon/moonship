@@ -884,7 +884,7 @@ struct TaskFormSheet: View {
             .toggleStyle(GreenSwitch())
             .accessibilityIdentifier("task-form-catch-up")
         } header: {
-            Text("While It Runs")
+            CardTitle("While it runs")
         } footer: {
             Text("Check First is a command run in the project’s folder: the run goes only where it succeeds.")
         }

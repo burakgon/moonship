@@ -298,7 +298,7 @@ private struct DraftRows: View {
                 .listRowInsets(.init(top: 0, leading: 10, bottom: 0, trailing: 8))
             }
         } header: {
-            Text("On this device").font(.footnote).foregroundStyle(.secondary)
+            HeadingWords("On this device")
         }
     }
 }

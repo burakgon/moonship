@@ -415,10 +415,7 @@ struct PrintedText: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
-                if !title.isEmpty {
-                    Text(verbatim: title).font(.subheadline.weight(.semibold)).padding(.bottom, 6)
-                        .accessibilityAddTraits(.isHeader)
-                }
+                if !title.isEmpty { HeadingWords(Text(verbatim: title)).padding(.bottom, 6) }
                 ForEach(lines) { line in
                     Text(verbatim: line.text.isEmpty ? " " : String(line.text.prefix(2000)))
                         .font(.caption.monospaced()).fixedSize(horizontal: false, vertical: true)

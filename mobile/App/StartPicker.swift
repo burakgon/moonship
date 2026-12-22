@@ -56,7 +56,7 @@ struct StartPicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    SheetLabel(Text("Agent"))
+                    HeadingWords("Agent").overGroup()
                     ForEach(profiles) { row($0) }
                     if let profile, let choices {
                         ProfileStartsWith(

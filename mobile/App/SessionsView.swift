@@ -96,8 +96,7 @@ struct SessionRows: View {
     /// "Sessions", and the multiplexer whose sessions they are.
     private func header(loading: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("Sessions").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
+            HeadingWords("Sessions")
             if loading { ProgressView().controlSize(.small) }
             Spacer(minLength: 0)
             Picker("Multiplexer", selection: $tool) {
@@ -234,7 +233,7 @@ struct SessionsView: View {
                     }
                     Button("New Tab", systemImage: "plus.rectangle") { switchTab(nil, current) }
                 } header: {
-                    Text(verbatim: current.session)
+                    CardTitle(Text(verbatim: current.session))
                 }
             }
             Section {
@@ -260,7 +259,7 @@ struct SessionsView: View {
                 }
             } header: {
                 HStack {
-                    Text("Sessions")
+                    CardTitle("Sessions")
                     Spacer()
                     if read?.loading ?? true { ProgressView().controlSize(.small) }
                 }

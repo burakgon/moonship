@@ -129,7 +129,7 @@ struct ChatAccessSheet: View {
                             .accessibilityIdentifier("chat-access-" + choice.kind)
                         }
                     } header: {
-                        Text("What \(feed.agentName) may do unasked")
+                        CardTitle("What \(feed.agentName) may do unasked")
                     }
                     if let plan = access.plan {
                         Section {

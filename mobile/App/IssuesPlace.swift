@@ -805,8 +805,7 @@ struct IssuePage: View {
         let issue = read.view.issue
         if issue.said > 0 {
             Rectangle().fill(Plane.line).frame(height: 1)
-            Text("Comments · \(issue.said)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
+            HeadingWords("Comments · \(issue.said)")
             if issue.commentCount > 0 {
                 (issue.commentCount == 1
                     ? Text("1 earlier comment is on GitHub.")

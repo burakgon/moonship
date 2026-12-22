@@ -550,8 +550,7 @@ struct WorkspaceList: View {
                 }
             }
             if !item.talks.isEmpty {
-                Text("Conversations").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
+                HeadingWords("Conversations")
                     .padding(.horizontal, size.outside + size.inside).padding(.top, 12).frame(minHeight: 28)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .listLine()
@@ -559,8 +558,7 @@ struct WorkspaceList: View {
             }
         } else {
             if !item.shells.isEmpty {
-                Text("Shells").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
+                HeadingWords("Shells")
                     .padding(.horizontal, size.outside + size.inside).padding(.top, 12).padding(.bottom, 5)
                     .frame(minHeight: 28)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -639,14 +639,14 @@ private struct BrowserStart: View {
         List {
             if !browser.pages.isEmpty {
                 Section {
-                    title(Text("Open Pages"), first: true)
+                    title("Open pages", first: true)
                     ForEach(browser.pages) { row($0) }
                 }
             }
             // Out of reach with nothing read before, the line over the address says so alone.
             if host.online || browser.servers != nil {
                 Section {
-                    title(Text("Servers Running on \(fleet.computerName(host))"), first: browser.pages.isEmpty)
+                    title("Servers running on \(fleet.computerName(host))", first: browser.pages.isEmpty)
                     servers
                 }
             }
@@ -667,9 +667,8 @@ private struct BrowserStart: View {
 
     /// The name over a group. The first stands clear of the time where that is
     /// over it, and at the top where it stands in a column.
-    private func title(_ name: Text, first: Bool) -> some View {
-        name.font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
-            .titleRow(first: first && barEdge != nil).listRowBackground(Color.clear)
+    private func title(_ name: LocalizedStringKey, first: Bool) -> some View {
+        TitleRow(name, first: first && barEdge != nil).listRowBackground(Color.clear)
     }
 
     private func row(_ page: Page) -> some View {

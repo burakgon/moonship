@@ -88,12 +88,12 @@ struct KeyBarPage: View {
             Section {
                 lines
             } header: {
-                CardTitle(column != nil ? "Left of the Hinge" : "On the Bar")
+                CardTitle(column != nil ? "Left of the hinge" : "On the bar")
             }
             Section {
                 ForEach(KeyGroup.allCases) { group($0) }
             } header: {
-                CardTitle("Add Keys")
+                CardTitle("Add keys")
             }
             Section {
                 Toggle("Symbols Instead of Names", isOn: $prefs.keyBar.symbols)
@@ -110,7 +110,7 @@ struct KeyBarPage: View {
                 time("Left and Right", $prefs.keyBar.horizontal, in: 30...220, step: 10, id: "bar-across")
                 time("Up and Down", $prefs.keyBar.vertical, in: 30...220, step: 10, id: "bar-along")
             } header: {
-                CardTitle("Arrow Key and Held Keys")
+                CardTitle("Arrow key and held keys")
             }
             Section { reset }
         }
@@ -133,7 +133,7 @@ struct KeyBarPage: View {
                     .modifier(CardEnd(before: at + 1 == hinge, after: at - 1 == hinge))
                     .deleteDisabled(!layout.canLose)
             } else {
-                CardTitle("Right of the Hinge").font(.headline)
+                CardTitle("Right of the hinge").font(.headline)
                     .accessibilityAddTraits(.isHeader)
                     .listRowInsets(EdgeInsets(top: 28, leading: 20, bottom: 10, trailing: 20))
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)

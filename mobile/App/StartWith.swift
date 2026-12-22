@@ -171,7 +171,7 @@ struct StartsWithRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetLabel(Text("Starts with"))
+            HeadingWords("Starts with").overGroup()
             VStack(spacing: 0) {
                 if showsModel {
                     MenuRow(

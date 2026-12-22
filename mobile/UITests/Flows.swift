@@ -6840,7 +6840,7 @@ final class Flows: XCTestCase {
             "Find out why the bridge reconnects twice after the Mac wakes from sleep on a slow hotel network",
             "Profile the startup", "Rate limits for the routes", "Smaller previews", "Outline the talk",
         ]
-        let heading = app.staticTexts["Other Projects"].firstMatch
+        let heading = app.staticTexts["Other projects"].firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription)
         // Those in sight, at least the project's and three others: in this order.
         let tops = order.filter { conversation($0).exists }.map { conversation($0).frame.minY }
@@ -7038,7 +7038,7 @@ final class Flows: XCTestCase {
         capture("Yeni sekme", fold: false)
         item.tap()
         XCTAssertTrue(conversation("Flaky bridge test on Linux").waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Diğer Projeler"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Diğer projeler"].exists, app.debugDescription)
         capture("Konuşmayı sürdür", fold: false)
         conversation("Rate limits for the routes").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Terminal’de Sürdür"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
@@ -7982,7 +7982,7 @@ final class Flows: XCTestCase {
         draw("Escape", to: "Tab")
         XCTAssertEqual(Array(order().prefix(3)), ["Tab", "Escape", "Shift Tab"], app.debugDescription)
         // The last at the left goes to the first place at the right.
-        let hinged = app.staticTexts["Right of the Hinge"].exists
+        let hinged = app.staticTexts["Right of the hinge"].exists
         draw("Control C", to: "Return")
         XCTAssertEqual(Array(order()[4...5]), ["Return", "Control C"], app.debugDescription)
         capture("Key bar, keys drawn" + (hinged ? " past the hinge" : ""), fold: false)

@@ -266,30 +266,6 @@ struct PlanShare: View {
     }
 }
 
-/// A heading of a part of a sheet: small capitals in the third ink, and
-/// at its end what belongs to it, quiet.
-struct SheetLabel<Trailing: View>: View {
-    let words: Text
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 8) {
-            words.font(.footnote.weight(.semibold)).tracking(0.5).textCase(.uppercase)
-                .foregroundStyle(Ink.tertiary).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing
-        }
-        .padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 7)
-    }
-}
-
-extension SheetLabel where Trailing == EmptyView {
-    init(_ words: Text) {
-        self.words = words
-        trailing = EmptyView()
-    }
-}
-
 /// Every window of a plan, a line each, its columns straight: at the
 /// largest text sizes each line stands in two.
 struct LimitRows: View {
@@ -384,14 +360,14 @@ struct PlanSection: View {
     var body: some View {
         if let sentence = PlanProblem.sentence(reading, agent: agent) {
             VStack(alignment: .leading, spacing: 0) {
-                SheetLabel(Text("Plan"))
+                HeadingWords("Plan").overGroup()
                 Text(verbatim: sentence).font(.subheadline).foregroundStyle(Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             }
             .accessibilityElement(children: .contain).accessibilityIdentifier("new-tab-plan")
         } else if let reading, reading.problem == nil, !reading.windows.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                SheetLabel(Text(verbatim: PlanProblem.heading(reading.plan)))
+                HeadingWords(Text(verbatim: PlanProblem.heading(reading.plan))).overGroup()
                 LimitRows(lines: reading.windows.map { LimitLine($0, now: now) })
             }
             .accessibilityElement(children: .contain).accessibilityIdentifier("new-tab-plan")

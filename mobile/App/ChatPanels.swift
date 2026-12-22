@@ -118,7 +118,7 @@ struct ChatPanelLook: View {
                 }
             }
         }
-        Section("Now") {
+        Section {
             if let model = told["model"]?.string {
                 row(String(localized: "Model"), [model, told["effort"]?.string].compactMap { $0 }.joined(separator: " · "))
             }
@@ -137,6 +137,8 @@ struct ChatPanelLook: View {
                     ([usage.cost.map(ChatCount.cost)].compactMap { $0 } + [ChatCount.used(usage)]).joined(
                         separator: " · "))
             }
+        } header: {
+            CardTitle("Now")
         }
     }
 
@@ -188,7 +190,7 @@ struct ChatPanelLook: View {
             }
             let files = (told["files"]?.array ?? []).prefix(60)
             if !files.isEmpty {
-                Section("Memory files in it") {
+                Section {
                     ForEach(Array(files.enumerated()), id: \.offset) { _, file in
                         HStack {
                             Text(verbatim: file["shown"]?.string ?? file["path"]?.string ?? "").font(.callout.monospaced())
@@ -197,6 +199,8 @@ struct ChatPanelLook: View {
                             Text(verbatim: ChatCount.tokens(file["tokens"]?.number ?? 0)).foregroundStyle(Ink.secondary)
                         }
                     }
+                } header: {
+                    CardTitle("Memory files in it")
                 }
             }
             if feed.state?.can.contains("compact") == true {

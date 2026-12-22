@@ -98,7 +98,7 @@ struct ResumeSheet: View {
             if !rows.others.isEmpty {
                 Section {
                     if places.front != nil {
-                        TitleRow("Other Projects", first: rows.here.isEmpty, close: fleet.sideBar)
+                        TitleRow("Other projects", first: rows.here.isEmpty, close: fleet.sideBar)
                     }
                     ForEach(rows.others, id: \.key) { row($0, in: places) }
                 }

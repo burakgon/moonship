@@ -238,9 +238,8 @@ struct DiffLines<Items: View, Under: View>: View {
     }
 
     private func title(_ staged: Bool) -> some View {
-        Text(staged ? "Staged" : "Not staged").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        HeadingWords(staged ? "Staged" : "Not staged")
             .padding(.horizontal, Measure.margin).padding(.top, 14).padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// What happened to the file itself, over the lines it happened with.

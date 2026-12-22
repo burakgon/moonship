@@ -525,7 +525,7 @@ struct TaskPage: View {
 
     private func history(_ task: ScheduledTask, _ book: TaskBook) -> some View {
         let runs = book.runs[task.id] ?? task.last.map { [$0] } ?? []
-        return Section("History") {
+        return Section {
             if runs.isEmpty { Text("No runs yet.").foregroundStyle(.secondary) }
             ForEach(everyRun ? runs : Array(runs.prefix(Self.runsShown))) { run in
                 let way = way(run)
@@ -543,12 +543,14 @@ struct TaskPage: View {
                 Button("Show All") { withAnimation(.snappy) { everyRun = true } }
                     .accessibilityIdentifier("task-runs-all")
             }
+        } header: {
+            CardTitle("History")
         }
     }
 
     @ViewBuilder private func words(_ task: ScheduledTask) -> some View {
         if !task.words.isEmpty || task.files > 0 {
-            Section("Says") {
+            Section {
                 if !task.words.isEmpty {
                     let long = task.words.count > 700 || task.words.count(where: \.isNewline) > 11
                     Text(verbatim: task.words).lineLimit(long && !everyWord ? 12 : nil).textSelection(.enabled)
@@ -565,6 +567,8 @@ struct TaskPage: View {
                     }
                     .foregroundStyle(.secondary)
                 }
+            } header: {
+                CardTitle("Says")
             }
         }
     }
@@ -609,7 +613,7 @@ struct TaskPage: View {
     }
 
     private func manners(_ task: ScheduledTask) -> some View {
-        Section("While It Runs") {
+        Section {
             fact("Time Limit", TaskWords.limit(task.limit))
             fact("If the Last Run Still Goes", TaskWords.overlap(task.overlap).title)
             if !task.check.isEmpty {
@@ -620,6 +624,8 @@ struct TaskPage: View {
                 }
             }
             fact("Catch Up After Sleep", task.catchUp ? String(localized: "On") : String(localized: "Off"))
+        } header: {
+            CardTitle("While it runs")
         }
     }
 

@@ -18,17 +18,17 @@ struct WhyPage: View {
             Section {
                 tried
             } header: {
-                CardTitle("What Was Tried")
+                CardTitle("What was tried")
             }
             Section {
                 answer
             } header: {
-                CardTitle("What Answered")
+                CardTitle("What answered")
             }
             Section {
                 look
             } header: {
-                CardTitle("Look on the Computer")
+                CardTitle("Look on the computer")
             }
         }
         .accessibilityIdentifier("why-page")

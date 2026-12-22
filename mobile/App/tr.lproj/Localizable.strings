@@ -1713,7 +1713,7 @@
 "The Folder Itself" = "Klasörün Kendisi";
 "One Conversation" = "Tek Konuşma";
 "Permission" = "İzin";
-"While It Runs" = "Çalışırken";
+"While it runs" = "Çalışırken";
 "Ran with %@" = "%@ ile çalıştı";
 "On %@’s clock, %@ ahead of this phone’s." = "Zamanlar %1$@ bilgisayarının saatine göre; bu telefondan %2$@ ileride.";
 "On %@’s clock, %@ behind this phone’s." = "Zamanlar %1$@ bilgisayarının saatine göre; bu telefondan %2$@ geride.";
@@ -1845,7 +1845,7 @@
 "%@ starts instead while the plan is used up." = "Plan doluyken yerine %@ başlar.";
 "Resume a Conversation" = "Konuşmayı Sürdür";
 "Resume in a Terminal" = "Terminal’de Sürdür";
-"Other Projects" = "Diğer Projeler";
+"Other projects" = "Diğer projeler";
 "Its conversations are here again once it is reached." = "Bağlanınca konuşmaları yine burada olur.";
 "No agent is installed on %@." = "%@ bilgisayarında yüklü ajan yok.";
 
@@ -1891,8 +1891,8 @@
 "Another device took control." = "Denetimi başka bir aygıt aldı.";
 
 /* The browser: the address, where one can go, the page's menu, and a page that did not open. */
-"Open Pages" = "Açık Sayfalar";
-"Servers Running on %@" = "%@ Üzerinde Çalışan Sunucular";
+"Open pages" = "Açık sayfalar";
+"Servers running on %@" = "%@ üzerinde çalışan sunucular";
 "Find in Page" = "Sayfada Bul";
 "Desktop Site" = "Masaüstü Sitesi";
 "Mark Up and Send to Agent" = "İşaretle ve Ajana Gönder";
@@ -1912,13 +1912,13 @@
 "A workspace opens one from its changes." = "Pull request, bir çalışma alanının değişikliklerinden açılır.";
 "A workspace starts from one field: write what the agent should do." = "Çalışma alanı tek alandan başlar: ajanın ne yapacağını yazın.";
 "Access Ends" = "Erişim Bitişi";
-"Add Keys" = "Tuş Ekle";
+"Add keys" = "Tuş ekleme";
 "Add the one your agents run on: Moonship there shows a code to scan." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin: oradaki Moonship taranacak bir kod gösterir.";
 "Advanced" = "Gelişmiş";
 "Agent Alerts" = "Ajan Bildirimleri";
 "Allow Terminal access?" = "Terminal erişimine izin verilsin mi?";
 "Allow notifications?" = "Bildirimlere izin verilsin mi?";
-"Arrow Key and Held Keys" = "Yön Tuşu ve Basılı Tutulan Tuşlar";
+"Arrow key and held keys" = "Yön tuşu ve basılı tutulan tuşlar";
 "Backup Address" = "Yedek Adres";
 "By code" = "Kodla";
 "Changes name the next step: commit, push or pull request." = "Değişiklikler sıradaki adımı adıyla söyler: commit, push ya da pull request.";
@@ -1952,8 +1952,8 @@
 "LAN or VPN" = "LAN ya da VPN";
 "Last read: %@" = "Son okuma: %@";
 "Left and Right" = "Sola ve Sağa";
-"Left of the Hinge" = "Menteşenin Solu";
-"Look on the Computer" = "Bilgisayarda Bak";
+"Left of the hinge" = "Menteşenin solu";
+"Look on the computer" = "Bilgisayarda bakın";
 "Moonship forgets this project, its rows in the list and its settings here. It does not delete the folder or its workspaces." = "Moonship bu projeyi, listedeki satırlarını ve buradaki ayarlarını unutur. Klasörü ve çalışma alanlarını silmez.";
 "Moonship is open, the computer is awake" = "Moonship açık, bilgisayar uyanık";
 "Moonship there lost touch with its background program, and reconnects." = "Oradaki Moonship arka plan programıyla bağını yitirdi, yeniden bağlanıyor.";
@@ -1975,7 +1975,7 @@
 "Not verified" = "Doğrulanmadı";
 "Nothing happened yet" = "Henüz bir şey olmadı";
 "On This Device" = "Bu Aygıtta";
-"On the Bar" = "Çubukta";
+"On the bar" = "Çubukta";
 "Open Folder" = "Klasör Aç";
 "Open Keyboard by Hand" = "Klavyeyi Elle Aç";
 "Open a folder of the computer to work in it." = "Bilgisayardaki bir klasörü açın ve orada çalışın.";
@@ -1997,7 +1997,7 @@
 "Restarted: its Terminals are new" = "Yeniden başladı: Terminalleri yeni";
 "Review New Terminals" = "Yeni Terminalleri İncele";
 "Review…" = "İncele…";
-"Right of the Hinge" = "Menteşenin Sağı";
+"Right of the hinge" = "Menteşenin sağı";
 "Round Trip" = "Gecikme";
 "SSH Fingerprints" = "SSH Parmak İzleri";
 "SSH Only" = "Yalnız SSH";
@@ -2034,8 +2034,8 @@
 "User" = "Kullanıcı";
 "Verify" = "Doğrula";
 "Verify…" = "Doğrula…";
-"What Answered" = "Yanıt";
-"What Was Tried" = "Denenen";
+"What answered" = "Yanıt";
+"What was tried" = "Denenen";
 "While Moonship is open, and some minutes after" = "Moonship açıkken ve ondan sonra birkaç dakika";
 "Why Can’t I Connect?" = "Neden Bağlanamıyorum?";
 "approved" = "onaylandı";

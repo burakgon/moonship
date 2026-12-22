@@ -175,7 +175,7 @@ struct SendToAgent: View {
                     .accessibilityIdentifier("send-to-\(agent.id)")
                 }
             } header: {
-                Text("Send to")
+                CardTitle("Send to")
             }
             if let problem { Text(problem).foregroundStyle(StatusInk.error.color) }
             Section {
