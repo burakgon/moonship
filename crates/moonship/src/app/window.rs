@@ -1455,6 +1455,7 @@ impl Handler for Viewer {
         }
         self.talks.return_waits = self.settings.return_waits;
         self.take_page_quote(view);
+        self.take_rows_quote(view);
         if let Some(bar) = &mut self.bar {
             let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
@@ -2220,9 +2221,7 @@ impl Viewer {
                         }
                         Command::ClearScrollback => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
-                                pane.leave_copy(view);
-                                pane.leave_history(view);
-                                let _ = self.requests.send((Request::Clear { id: pane.id }, None));
+                                pane.clear_scrollback(view);
                             }
                         }
                         Command::ScrollToTop | Command::PageUp | Command::PageDown | Command::ScrollToBottom => {
@@ -2616,13 +2615,13 @@ impl Viewer {
                     reply_text(&view.pasteboard_text().unwrap_or_default());
                 }
             }
-            // The whole Terminal's text is the Core's: it goes on the
-            // pasteboard once the Core tells it.
-            Event::Copy if let Some(pane) = self.panes.get(self.focused).filter(|pane| pane.selects_all()) => {
-                let _ = self.requests.send((Request::Text { id: pane.id }, Some(Asker::Copied(self.copied.clone()))));
+            // The whole Terminal's text is the Core's, and that of rows out
+            // of sight: it goes on the pasteboard once the Core tells it.
+            Event::Copy if let Some(request) = self.panes.get(self.focused).and_then(Pane::selects_beyond) => {
+                let _ = self.requests.send((request, Some(Asker::Copied(self.copied.clone()))));
             }
             Event::Copy => {
-                let text = self.panes.get(self.focused).and_then(Pane::selected);
+                let text = self.panes.get(self.focused).and_then(Pane::copies);
                 if let Some(text) = text
                     && let Err(reason) = view.set_pasteboard_text(&text)
                 {
@@ -2775,10 +2774,13 @@ impl Viewer {
             self.obey(view, &line);
         }
         let copied = self.copied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-        // What the Pane shows, if the Core could not tell the whole.
-        let copied = copied.map(|told| told.unwrap_or_else(|| self.panes.get(self.focused).map(Pane::shown_text).unwrap_or_default()));
-        if let Some(text) = copied {
-            if let Err(reason) = view.set_pasteboard_text(&text) {
+        if let Some(told) = copied {
+            // What the Pane shows of it, if the Core could not tell it, as of
+            // rows it keeps no longer.
+            let text = told.filter(|text| !text.is_empty()).or_else(|| self.panes.get(self.focused).and_then(Pane::copies));
+            if let Some(text) = text
+                && let Err(reason) = view.set_pasteboard_text(&text)
+            {
                 eprintln!("moonship: cannot copy: {reason}");
             }
             if std::mem::take(&mut self.copy_wanted) {

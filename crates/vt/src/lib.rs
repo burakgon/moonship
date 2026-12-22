@@ -671,6 +671,15 @@ impl Screen {
         text
     }
 
+    /// The first and last columns of the character at a visible cell: a wide
+    /// one's two, whichever of them it is.
+    pub fn character_at(&self, row: usize, col: usize) -> (usize, usize) {
+        let line = &self.grid.cells[row.min(self.grid.cells.len() - 1)];
+        let col = col.min(line.len() - 1);
+        let first = if col > 0 && line[col].width() == 0 { col - 1 } else { col };
+        (first, first + usize::from(line[first].width() == 2 && first + 1 < line.len()))
+    }
+
     /// The first and last columns of the word at a visible cell: a run of
     /// text between blanks, brackets, quotes and separators. Anything else
     /// is a word of its own.

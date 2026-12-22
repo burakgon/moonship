@@ -811,7 +811,7 @@ impl Viewer {
                 if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 {
                     return false;
                 }
-                let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+        let (id, selected) = (pane.id, pane.selects());
                 let link = pane.link_at(x, y).map(|(_, uri)| uri).filter(|uri| !uri.starts_with("moonship-helper:"));
                 let quotable = selected && !pane.selects_all();
                 if i != self.focused {

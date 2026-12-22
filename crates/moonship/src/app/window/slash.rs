@@ -14,10 +14,12 @@ const PAGE_WAIT: Duration = Duration::from_secs(3);
 type Answer = mpsc::Receiver<Result<Vec<u8>, String>>;
 
 /// A quote of a browser page on its way: the Terminal whose workspace the
-/// page is of, and the page's answer.
+/// page is of, and the page's answer. And one of a Terminal's rows that are
+/// not all in sight: the Terminal, and the Core's answer.
 #[derive(Default)]
 pub(super) struct Writing {
     coming: Option<(u32, Answer)>,
+    rows: Option<(u32, mpsc::Receiver<(Request, Reply)>)>,
 }
 
 impl Viewer {
@@ -90,7 +92,14 @@ impl Viewer {
             let from = self.talks.state(&self.connection, id).and_then(|(agent, _)| agents::Agent::named(&agent)).map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned());
             self.talks.selected(&self.connection, id).filter(|t| !t.trim().is_empty()).map(|text| (Quote { from, text, code: None }, id)).ok_or("Select words of the chat to quote them in its message.")
         } else if let Some(id) = focus {
-            let text = self.panes.get(self.focused).filter(|pane| pane.id == id).and_then(Pane::selected).filter(|t| !t.trim().is_empty());
+            let pane = self.panes.get(self.focused).filter(|pane| pane.id == id);
+            if let Some(request) = pane.filter(|pane| !pane.selects_all()).and_then(Pane::selects_beyond) {
+                let (tell, told) = mpsc::channel();
+                let _ = self.requests.send((request, Some(Asker::Reply(tell))));
+                self.writing.rows = Some((id, told));
+                return;
+            }
+            let text = pane.and_then(Pane::selected).filter(|t| !t.trim().is_empty());
             text.map(|text| (Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()) }, id)).ok_or("Select text in the Terminal to add it to a chat.")
         } else {
             Err("Select something to add it to a chat.")
@@ -98,6 +107,28 @@ impl Viewer {
         match found {
             Ok((quote, near)) => self.quote_in_chat(view, near, quote),
             Err(why) => self.tell_failure(view, why),
+        }
+    }
+
+    /// What the Core told of a Terminal's rows selected out of sight, once it
+    /// has: quoted, or what is in sight of them where it could not.
+    pub(super) fn take_rows_quote(&mut self, view: View) {
+        let Some((id, told)) = &self.writing.rows else { return };
+        let (id, told) = (*id, told.try_recv());
+        if matches!(told, Err(mpsc::TryRecvError::Empty)) {
+            return;
+        }
+        self.writing.rows = None;
+        let text = match told {
+            Ok((_, Reply::Text { text })) => Some(text),
+            _ => self.panes.iter().find(|pane| pane.id == id).and_then(Pane::selected),
+        };
+        match (text.filter(|text| !text.trim().is_empty()), &self.bar) {
+            (Some(text), Some(bar)) => {
+                let quote = Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()) };
+                self.quote_in_chat(view, id, quote);
+            }
+            _ => self.tell_failure(view, "Select text in the Terminal to add it to a chat."),
         }
     }
 

@@ -325,13 +325,13 @@ pub enum Asker {
     /// A single request and reply. Dismissing the UI drops the receiver.
     Reply(mpsc::Sender<(Request, Reply)>),
     /// The window, which puts on the pasteboard the text of a Terminal
-    /// selected whole.
+    /// selected whole, or of rows out of sight.
     Copied(Copied),
 }
 
-/// The text of a Terminal selected whole, as the Core told it, for the
-/// pasteboard; None inside if the Core could not tell it, as one of before
-/// Select All cannot.
+/// The text of a Terminal selected whole, or of rows out of sight, as the
+/// Core told it, for the pasteboard; None inside if the Core could not tell
+/// it, as one of before Select All cannot.
 pub type Copied = Arc<Mutex<Option<Option<String>>>>;
 
 /// What the Core told of the programs in Terminals the window would close,
@@ -358,44 +358,62 @@ enum Unit {
     All,
 }
 
+/// What is selected, by its rows' own numbers: it stays on its text while
+/// output goes on under it and the history scrolls, seen or not.
 #[derive(Debug, Clone, Copy)]
 pub struct Selection {
-    /// Where the press was, and where the pointer is: (row, column).
-    anchor: (usize, usize),
-    head: (usize, usize),
+    /// What the press touched, and what the pointer touches.
+    anchor: Touched,
+    head: Touched,
     unit: Unit,
-    /// The screen's count of rows scrolled when they were taken: the
-    /// selection moves up with its text.
-    at: u64,
+    /// The rows its numbers are of.
+    of: Rows,
+}
+
+/// A row, and the first and last columns of what is touched there: of a
+/// character, a word, or the line.
+type Touched = (u64, usize, usize);
+
+/// The rows a number is of. Another's of the same number has nothing to do
+/// with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rows {
+    /// The main screen's and its history's, as the history counts them,
+    /// until its lines are broken anew at another width.
+    Main(u64),
+    /// The alternate screen's, which keeps none that leave it, by how many
+    /// have; until it is sent anew.
+    Alternate(u64),
 }
 
 impl Selection {
-    /// A new screen can have a smaller counter. Its rows are unrelated
-    /// to the ones that were under the pointer when the selection began.
-    fn shift(&self, at: u64) -> Option<usize> {
-        usize::try_from(at.checked_sub(self.at)?).ok()
+    /// Its first and last cells; None of a press that selects none.
+    fn ends(&self) -> Option<((u64, usize), (u64, usize))> {
+        let (a, b) = if self.anchor <= self.head { (self.anchor, self.head) } else { (self.head, self.anchor) };
+        (self.unit != Unit::Cells || a != b).then_some(((a.0, a.1), (b.0, b.2)))
     }
 
-    /// The first and last cells selected now; None if nothing is, or it
-    /// scrolled off the screen.
-    fn span(&self, screen: &vt::Screen) -> Option<((usize, usize), (usize, usize))> {
-        let (cols, rows) = screen.size();
+    /// The first and last cells of it on a screen of `size` whose first row
+    /// is `top` of `of`; None where it is not there.
+    fn span(&self, (of, top): (Rows, u64), size: (u16, u16)) -> Option<((usize, usize), (usize, usize))> {
         if self.unit == Unit::All {
-            return Some(((0, 0), (usize::from(rows) - 1, usize::from(cols) - 1)));
+            return Some(((0, 0), (usize::from(size.1) - 1, usize::from(size.0) - 1)));
         }
-        let shift = self.shift(screen.scrolled())?;
-        if self.anchor.0 < shift && self.head.0 < shift {
-            return None;
-        }
-        let up = |(row, col): (usize, usize)| if row >= shift { (row - shift, col) } else { (0, 0) };
-        let (a, b) = (up(self.anchor), up(self.head));
-        let (first, last) = if a <= b { (a, b) } else { (b, a) };
-        match self.unit {
-            Unit::Cells => (first != last).then_some((first, last)),
-            Unit::Words => Some(((first.0, screen.word_at(first.0, first.1).0), (last.0, screen.word_at(last.0, last.1).1))),
-            Unit::Lines | Unit::All => Some(((first.0, 0), (last.0, usize::from(cols) - 1))),
-        }
+        let (first, last) = self.ends().filter(|_| self.of == of)?;
+        in_sight(first, last, top, size)
     }
+}
+
+/// The first and last cells of a screen of `size` between two others, by the
+/// numbers of their rows, the screen's first being `top`; None where none is.
+fn in_sight(first: (u64, usize), last: (u64, usize), top: u64, (cols, rows): (u16, u16)) -> Option<((usize, usize), (usize, usize))> {
+    let (cols, end) = (usize::from(cols), top + u64::from(rows));
+    if last.0 < top || first.0 >= end {
+        return None;
+    }
+    let from = if first.0 < top { (0, 0) } else { ((first.0 - top) as usize, first.1) };
+    let to = if last.0 >= end { (usize::from(rows) - 1, cols - 1) } else { ((last.0 - top) as usize, last.1) };
+    Some((from, to))
 }
 
 /// A Terminal shown in the window.
@@ -793,11 +811,6 @@ impl Pane {
         if self.wanted.is_some_and(|wanted| wanted < viewport.start) {
             self.wanted = Some(viewport.start);
         }
-        // A press may have landed after the request. A different page
-        // starts at a new row even if its local scroll count is identical.
-        if !self.selects_all() && self.back.as_ref().is_none_or(|old| old.top != viewport.top || old.screen.size() != size) {
-            self.selection = None;
-        }
         self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
         true
     }
@@ -936,7 +949,7 @@ impl Pane {
         let (text, from) = {
             let live = lock(&self.live);
             let shown = self.shown(&live);
-            let Some((first, last)) = self.selection.and_then(|s| s.span(shown)) else { return };
+            let Some((first, last)) = self.selection.and_then(|s| s.span(self.numbering(&live), shown.size())) else { return };
             let text = shown.text_between(first, last);
             let line = text.split('\n').next().unwrap_or_default().to_owned();
             let top = self.back.as_ref().map_or(live.top(), |back| back.top);
@@ -1102,8 +1115,6 @@ impl Pane {
         if (shown..shown + rows).contains(&row) {
             return;
         }
-        // A selection does not follow the history.
-        self.selection = None;
         match row.saturating_sub(rows / 2) {
             to if to >= top => self.leave_history_with(request_frame),
             to => self.want(to),
@@ -1136,7 +1147,7 @@ impl Pane {
         let shown = self.shown(live);
         let top = self.back.as_ref().map_or(live.top(), |back| back.top);
         let selection = self.copy_selection(top).or_else(|| {
-            let (a, b) = self.selection?.span(shown)?;
+            let (a, b) = self.selection?.span(self.numbering(live), shown.size())?;
             Some(renderer::Selection { top: 0, a: (a.0 as u64, a.1), b: (b.0 as u64, b.1), shape: vt::Shape::Cells })
         });
         let copy_cursor = self.copy_cursor(top, shown);
@@ -1187,21 +1198,72 @@ impl Pane {
         self.back.as_ref().map_or(live.seen().1, |back| &back.screen)
     }
 
-    /// What is selected, as text: of the history if it is scrolled back.
+    /// Which rows are shown, and the number of the first.
+    fn numbering(&self, live: &Live) -> (Rows, u64) {
+        match &self.back {
+            Some(back) => (Rows::Main(live.reflowed), back.top),
+            None if live.screen.modes().alt_screen => (Rows::Alternate(live.screens), live.screen.scrolled()),
+            None => (Rows::Main(live.reflowed), live.top()),
+        }
+    }
+
+    /// What is selected, as text, as much of it as is in sight.
     pub fn selected(&self) -> Option<String> {
         if self.selects_all() {
             return None;
         }
         let live = lock(&self.live);
         let shown = self.shown(&live);
-        self.selection.and_then(|s| s.span(shown)).map(|(first, last)| shown.text_between(first, last))
+        self.selection.and_then(|s| s.span(self.numbering(&live), shown.size())).map(|(first, last)| shown.text_between(first, last))
+    }
+
+    /// What Copy takes of what it shows: nothing where that is blank, as Copy
+    /// never empties the pasteboard.
+    pub fn copies(&self) -> Option<String> {
+        let text = if self.selects_all() { Some(self.shown_text()) } else { self.selected() };
+        text.filter(|text| !text.is_empty())
+    }
+
+    /// What the Core is to be asked for what is selected, where that is not
+    /// all in sight: the whole Terminal, or text that output or the wheel
+    /// has scrolled away. What leaves the alternate screen no one keeps.
+    pub fn selects_beyond(&self) -> Option<Request> {
+        let selection = self.selection?;
+        if self.selects_all() {
+            return Some(Request::Text { id: self.id });
+        }
+        let live = lock(&self.live);
+        let (of, top) = self.numbering(&live);
+        let (first, last) = selection.ends().filter(|_| selection.of == of && matches!(of, Rows::Main(_)))?;
+        let shown = top..top + u64::from(live.screen.size().1);
+        if shown.contains(&first.0) && shown.contains(&last.0) {
+            return None;
+        }
+        let at = |(row, col): (u64, usize)| (row, col as u32);
+        Some(Request::CopyText { id: self.id, a: at(first), b: at(last), shape: vt::Shape::Cells })
+    }
+
+    /// Whether there is something to copy, in sight or not.
+    pub fn selects(&self) -> bool {
+        self.selects_beyond().is_some() || self.copies().is_some()
     }
 
     /// Selects the whole Terminal, its history too, which the Core keeps.
     pub fn select_all(&mut self, view: View) {
         self.leave_copy(view);
-        self.selection = Some(Selection { anchor: (0, 0), head: (0, 0), unit: Unit::All, at: 0 });
+        self.selection = Some(Selection { anchor: (0, 0, 0), head: (0, 0, 0), unit: Unit::All, of: Rows::Main(0) });
         view.request_frame();
+    }
+
+    /// Clears the history and what stands above its cursor, and with it what
+    /// was selected there. A program on the alternate screen keeps both.
+    pub fn clear_scrollback(&mut self, view: View) {
+        self.leave_copy(view);
+        self.leave_history(view);
+        if !lock(&self.live).screen.modes().alt_screen {
+            self.selection = None;
+        }
+        let _ = self.requests.send((Request::Clear { id: self.id }, None));
     }
 
     /// Whether the whole Terminal is selected: its text is the Core's to tell.
@@ -1401,40 +1463,48 @@ impl Pane {
     /// its end, and so does a single press with Shift, as in Terminal.app,
     /// iTerm2 and Ghostty.
     fn select(&mut self, view: View, mouse: window::Mouse) {
+        self.select_with(mouse, || view.request_frame());
+    }
+
+    fn select_with(&mut self, mouse: window::Mouse, request_frame: impl FnOnce()) {
         if mouse.button != 0 {
             return;
         }
         let live = lock(&self.live);
-        let shown = self.shown(&live);
+        let (shown, (of, top)) = (self.shown(&live), self.numbering(&live));
         let (col, row) = self.grid(shown).cell_at(mouse.x, mouse.y);
-        let point = (usize::from(row), usize::from(col));
-        let at = shown.scrolled();
+        let held = self.selection.filter(|s| s.unit != Unit::All);
+        let extends = mouse.modifiers & modifiers::SHIFT != 0 && mouse.clicks == 1 && held.is_some_and(|s| s.of == of);
+        let unit = match (mouse.kind, mouse.clicks) {
+            (MouseKind::Down, _) if extends => held.map_or(Unit::Cells, |s| s.unit),
+            (MouseKind::Down, 2) => Unit::Words,
+            (MouseKind::Down, 3..) => Unit::Lines,
+            (MouseKind::Down, _) => Unit::Cells,
+            _ => held.map_or(Unit::Cells, |s| s.unit),
+        };
+        let (row, col) = (usize::from(row), usize::from(col));
+        let (first, last) = match unit {
+            Unit::Cells => shown.character_at(row, col),
+            Unit::Words => shown.word_at(row, col),
+            Unit::Lines | Unit::All => (0, usize::from(shown.size().0) - 1),
+        };
+        let touched = (top + row as u64, first, last);
         drop(live);
-        let extends = mouse.modifiers & modifiers::SHIFT != 0 && mouse.clicks == 1 && self.selection.is_some_and(|s| s.unit != Unit::All);
         match mouse.kind {
-            MouseKind::Down if !extends => {
-                let unit = match mouse.clicks {
-                    2 => Unit::Words,
-                    3.. => Unit::Lines,
-                    _ => Unit::Cells,
-                };
-                self.selection = Some(Selection { anchor: point, head: point, unit, at });
-            }
-            MouseKind::Down | MouseKind::Dragged => self.drag_to(point, at),
+            MouseKind::Down if !extends => self.selection = Some(Selection { anchor: touched, head: touched, unit, of }),
+            MouseKind::Down | MouseKind::Dragged => self.drag_to(touched, of),
             MouseKind::Up | MouseKind::Moved => return,
         }
-        view.request_frame();
+        request_frame();
     }
 
-    fn drag_to(&mut self, point: (usize, usize), at: u64) {
-        let Some(selection) = &mut self.selection else { return };
-        // The press's cell has moved up with what scrolled since.
-        let Some(shift) = selection.shift(at) else {
-            self.selection = None;
-            return;
-        };
-        selection.anchor.0 = selection.anchor.0.saturating_sub(shift);
-        (selection.head, selection.at) = (point, at);
+    /// Moves the end of the selection the pointer has, where the rows are
+    /// still those it began in.
+    fn drag_to(&mut self, touched: Touched, of: Rows) {
+        match &mut self.selection {
+            Some(selection) if selection.of == of => selection.head = touched,
+            selection => *selection = None,
+        }
     }
 
     /// Steps of the wheel for the program, a line each: a trackpad's points
@@ -1574,8 +1644,6 @@ impl Pane {
         let (start, track) = (self.at.1 as f64 + px(SCROLLER_INSET), self.room.1 as f64 - 2.0 * px(SCROLLER_INSET));
         let fraction = if track > height { ((to - start) / (track - height)).clamp(0.0, 1.0) } else { 1.0 };
         let row = oldest + ((top - oldest) as f64 * fraction).round() as u64;
-        // A selection does not follow the history.
-        self.selection = None;
         if row >= top {
             self.leave_history(view);
         } else if Some(row) != self.wanted {
@@ -1606,8 +1674,6 @@ impl Pane {
         let from = self.wanted.unwrap_or(top);
         let start = self.back.as_ref().map_or(0, |back| back.start);
         let to = from.saturating_add_signed(-rows).max(start);
-        // A selection does not follow the history.
-        self.selection = None;
         if to >= top {
             self.leave_history(view);
         } else if Some(to) != self.wanted {
@@ -1665,10 +1731,6 @@ impl Pane {
 
     fn leave_history_with(&mut self, request_frame: impl FnOnce()) {
         self.restore_top = None;
-        // A selection does not follow the history back to the screen.
-        if self.back.is_some() {
-            self.selection = None;
-        }
         let (wanted, back) = (self.wanted.take(), self.back.take());
         if wanted.is_some() || back.is_some() {
             request_frame();
@@ -2222,34 +2284,157 @@ mod tests {
 
     #[test]
     fn a_drag_during_page_delivery_must_not_select_unrelated_rows() {
-        let (mut pane, _rx) = attaching();
+        let (mut pane, live) = in_use();
         let page = |top| Viewport { top, start: 0, bytes: b"History".to_vec() };
-        let start = |at| Selection { anchor: (0, 0), head: (0, 0), unit: Unit::Cells, at };
+        lock(&live).first = 267;
         pane.want(9);
-        pane.selection = Some(start(267));
+        // A press on the screen, before the page comes that is drawn in its
+        // place: the drag goes on in the page.
+        press(&mut pane, (0, 0), 1);
         assert!(pane.take_page(page(9), 267, (20, 5), 0));
-        pane.drag_to((0, 6), 0);
-        assert!(pane.selected().is_none());
-        pane.selection = Some(start(0));
-        pane.drag_to((0, 6), 0);
+        drag(&mut pane, (0, 6));
+        assert_eq!(pane.selection.unwrap().ends(), Some(((9, 6), (267, 0))));
+        press(&mut pane, (0, 0), 1);
+        drag(&mut pane, (0, 6));
         assert_eq!(pane.selected().as_deref(), Some("History"));
         // Refreshing the same visible page should not erase the selection.
         assert!(pane.take_page(page(9), 267, (20, 5), 0));
         assert_eq!(pane.selected().as_deref(), Some("History"));
-        // Two different pages can both have a display scroll count of zero.
+        // In another page it is on its own row still, and in none of a page
+        // that has not that row.
         assert!(pane.take_page(page(8), 267, (20, 5), 0));
+        assert_eq!(pane.selected().as_deref(), Some(""));
+        assert_eq!(pane.selection.unwrap().span((Rows::Main(0), 8), (20, 5)), Some(((1, 0), (1, 6))));
+        assert!(pane.take_page(page(10), 267, (20, 5), 0));
         assert!(pane.selected().is_none());
     }
 
+    /// The mouse on a cell of the rows shown, by its row and column.
+    fn point(pane: &mut Pane, kind: MouseKind, (row, col): (usize, usize), clicks: usize) {
+        let (x, y) = {
+            let live = lock(&pane.live);
+            let grid = pane.grid(pane.shown(&live));
+            (f64::from(grid.x(col)) + 1., f64::from(grid.y(row)) + 1.)
+        };
+        pane.select_with(window::Mouse { kind, button: 0, x, y, clicks, modifiers: 0 }, || {});
+    }
+
+    fn press(pane: &mut Pane, at: (usize, usize), clicks: usize) {
+        point(pane, MouseKind::Down, at, clicks);
+    }
+
+    fn drag(pane: &mut Pane, at: (usize, usize)) {
+        point(pane, MouseKind::Dragged, at, 1);
+    }
+
+    /// A Pane in use, its Terminal 20 columns wide and five rows high.
+    fn in_use() -> (Pane, Shared) {
+        let live = test_live(0, false);
+        let mut pane = Pane::new(7, live.clone(), mpsc::channel().0, (10, 20), 2.0);
+        pane.room = (200, 100);
+        (pane, live)
+    }
+
+    fn whole(a: (u64, u32), b: (u64, u32)) -> Option<Request> {
+        Some(Request::CopyText { id: 7, a, b, shape: vt::Shape::Cells })
+    }
+
     #[test]
-    fn a_drag_follows_its_live_text_but_not_a_replaced_screen() {
-        let (mut pane, _rx) = attaching();
-        pane.selection = Some(Selection { anchor: (3, 1), head: (3, 1), unit: Unit::Words, at: 110 });
-        pane.drag_to((2, 9), 112);
-        assert_eq!(pane.selection.unwrap().anchor, (1, 1));
-        assert_eq!(pane.selection.unwrap().span(&screen(20, 5)), None);
-        pane.drag_to((2, 10), 0);
+    fn a_selection_stays_on_its_text_as_output_goes_on_and_the_core_tells_what_has_left_the_screen() {
+        let (mut pane, live) = in_use();
+        lock(&live).first = 100;
+        lock(&live).screen.feed(b"one\r\ntwo and more\r\nthree\r\nfour\r\nfive");
+        press(&mut pane, (1, 4), 2);
+        drag(&mut pane, (2, 1));
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("and more\nthree"), None));
+        // Its first row has left the screen: what is in sight is lit, and all
+        // of it is copied.
+        lock(&live).screen.feed(b"\r\nsix\r\nseven");
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("three"), whole((101, 4), (102, 4))));
+        lock(&live).screen.feed(b"\r\neight\r\nnine");
+        assert_eq!((pane.selected(), pane.selects_beyond()), (None, whole((101, 4), (102, 4))));
+        assert!(pane.selects());
+        // Sent anew, as when it fell behind, on a screen that counts its
+        // rows from the start.
+        let mut inbox = Queue::default();
+        inbox.push(&Reply::Attached { cols: 20, rows: 5, len: 0 }.encode());
+        inbox.push(&Reply::Numbered { first: 102 }.encode());
+        inbox.push(&Reply::Output { bytes: b"three\r\nfour".to_vec() }.encode());
+        take(&mut inbox, &live, || {});
+        assert_eq!(pane.selected().as_deref(), Some("three"));
+        // Of another height, the rows are the same; broken anew at another
+        // width, none is.
+        inbox.push(&Reply::Attached { cols: 20, rows: 3, len: 0 }.encode());
+        inbox.push(&Reply::Numbered { first: 101 }.encode());
+        inbox.push(&Reply::Output { bytes: b"two and more\r\nthree".to_vec() }.encode());
+        take(&mut inbox, &live, || {});
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("and more\nthree"), None));
+        inbox.push(&Reply::Attached { cols: 12, rows: 3, len: 0 }.encode());
+        inbox.push(&Reply::Numbered { first: 101 }.encode());
+        inbox.push(&Reply::Output { bytes: b"two and more\r\nthree".to_vec() }.encode());
+        take(&mut inbox, &live, || {});
+        assert!(!pane.selects());
+        drag(&mut pane, (0, 0));
         assert!(pane.selection.is_none());
+    }
+
+    #[test]
+    fn a_selection_stays_on_its_text_as_the_history_scrolls_and_can_be_made_longer_there() {
+        let (mut pane, live) = in_use();
+        lock(&live).first = 10;
+        lock(&live).screen.feed(b"row 10\r\nrow 11\r\nrow 12\r\nrow 13\r\nrow 14");
+        let page = |top: u64| Viewport { top, start: 0, bytes: (top..top + 5).map(|row| format!("row {row}")).collect::<Vec<_>>().join("\r\n").into_bytes() };
+        press(&mut pane, (0, 4), 2);
+        drag(&mut pane, (1, 5));
+        assert_eq!(pane.selected().as_deref(), Some("10\nrow 11"));
+        // Three rows back, and on until it is out of sight.
+        pane.want(7);
+        assert!(pane.take_page(page(7), 10, (20, 5), 0));
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("10\nrow 11"), None));
+        pane.want(2);
+        assert!(pane.take_page(page(2), 10, (20, 5), 0));
+        assert_eq!((pane.selected(), pane.selects_beyond()), (None, whole((10, 4), (11, 5))));
+        // A press with Shift there takes its end along: more than a screen.
+        let at = |row: f64| window::Mouse { kind: MouseKind::Down, button: 0, x: 41., y: row * 20. + 1., clicks: 1, modifiers: modifiers::SHIFT };
+        pane.select_with(at(1.), || {});
+        assert_eq!(pane.selects_beyond(), whole((3, 4), (10, 5)));
+        pane.leave_history_with(|| {});
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("row 10"), whole((3, 4), (10, 5))));
+    }
+
+    #[test]
+    fn a_selection_is_not_shown_on_the_other_screen() {
+        let (mut pane, live) = in_use();
+        lock(&live).screen.feed(b"a shell's line");
+        press(&mut pane, (0, 2), 2);
+        assert_eq!(pane.selected().as_deref(), Some("shell"));
+        lock(&live).screen.feed(b"\x1b[?1049h\x1b[Hof an editor");
+        assert!(!pane.selects());
+        // One made there moves up with its text, and what has left that
+        // screen no one can tell.
+        press(&mut pane, (0, 3), 3);
+        drag(&mut pane, (1, 0));
+        lock(&live).screen.feed(b"\r\ntwo\x1b[5;1H\r\n");
+        assert_eq!((pane.selected().as_deref(), pane.selects_beyond()), (Some("two"), None));
+        lock(&live).screen.feed(b"\x1b[?1049l");
+        assert!(!pane.selects());
+    }
+
+    #[test]
+    fn a_wide_character_is_selected_whole_whichever_half_the_pointer_is_on() {
+        let (mut pane, live) = in_use();
+        // In columns 0, 1 and 2, 3 and 4, 5 and 6, and 7.
+        lock(&live).screen.feed("a梨😀梨b".as_bytes());
+        press(&mut pane, (0, 2), 1);
+        assert!(!pane.selects());
+        drag(&mut pane, (0, 1));
+        assert!(!pane.selects(), "both halves of one");
+        drag(&mut pane, (0, 3));
+        assert_eq!(pane.selected().as_deref(), Some("梨😀"));
+        assert_eq!(pane.selection.unwrap().ends(), Some(((0, 1), (0, 4))));
+        press(&mut pane, (0, 5), 1);
+        drag(&mut pane, (0, 4));
+        assert_eq!((pane.selected().as_deref(), pane.selection.unwrap().ends()), (Some("😀梨"), Some(((0, 3), (0, 6)))));
     }
 
     #[test]

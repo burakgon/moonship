@@ -219,11 +219,11 @@ impl Grid {
         self.origin[axis] as i32 + first + i32::from(before)
     }
 
-    fn x(self, col: usize) -> i32 {
+    pub fn x(self, col: usize) -> i32 {
         self.edge(0, col)
     }
 
-    fn y(self, row: usize) -> i32 {
+    pub fn y(self, row: usize) -> i32 {
         self.edge(1, row)
     }
 

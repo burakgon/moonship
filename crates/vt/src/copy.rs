@@ -127,15 +127,15 @@ impl Screen {
     /// Text selected in either direction, including both ends. A rectangle
     /// has a line per row. Other selections join the rows autowrap made of
     /// a line, keeping its spaces but leaving out a wide character's spacer.
+    /// Rows no longer kept are left out: where none of it is, there is none.
     pub fn copy_text(&self, a: Point, b: Point, shape: Shape) -> String {
         let mut read = Reader::new(self);
         let cols = self.grid.cols();
-        let limit = |(row, col): Point| (row.clamp(read.first, read.end - 1), col.min(cols - 1));
-        let (a, b) = (limit(a), limit(b));
-        let last_row = a.0.max(b.0);
+        let (a, b) = ((a.0, a.1.min(cols - 1)), (b.0, b.1.min(cols - 1)));
+        let last_row = a.0.max(b.0).min(read.end - 1);
         let mut text = String::new();
         let mut spacer = false;
-        for row in a.0.min(b.0)..=last_row {
+        for row in a.0.min(b.0).max(read.first)..=last_row {
             let (first, last) = shape.columns(a, b, row, cols);
             let join = shape != Shape::Block && row < last_row && read.wrapped(row);
             let (cells, grid) = read.row(row);

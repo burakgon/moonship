@@ -164,6 +164,26 @@ fn only_the_rows_still_kept_or_the_alternate_screen_can_be_read() {
 }
 
 #[test]
+fn rows_no_longer_kept_are_left_out_of_what_is_copied() {
+    let mut s = screen(8, 2, "zero\r\none\r\ntwo\r\nthree\r\nfour");
+    s.set_history_lines(1);
+    assert_eq!(s.copy_rows(), (2, 5));
+    for (a, b, shape, want) in [
+        ((0, 2), (1, 2), Shape::Cells, ""), ((0, 2), (1, 2), Shape::Block, ""), ((5, 0), (9, 3), Shape::Rows, ""),
+        // What is left of it begins and ends with whole rows.
+        ((0, 2), (2, 1), Shape::Cells, "tw"), ((1, 1), (3, 2), Shape::Cells, "two\nthr"), ((3, 2), (9, 1), Shape::Cells, "ree\nfour"),
+        ((0, 1), (3, 2), Shape::Block, "wo\nhr"),
+    ] {
+        assert_eq!(s.copy_text(a, b, shape), want, "{a:?} {b:?} {shape:?}");
+        assert_eq!(s.copy_text(b, a, shape), want);
+    }
+    s.feed(b"\x1b[3J");
+    assert_eq!((s.copy_rows(), s.copy_text((2, 0), (2, 2), Shape::Cells)), ((3, 5), String::new()));
+    s.feed(b"\x1b[?1049h\x1b[Halt");
+    assert_eq!(s.copy_text((0, 0), (2, 7), Shape::Cells), "");
+}
+
+#[test]
 fn copy_search_starts_beyond_the_cursor_and_wraps_in_the_screen_being_read() {
     let mut s = screen(6, 2, "Apple apple\r\nAPPLE\r\nend");
     let find = |s: &Screen, text: &str, from, back| s.start_copy_find(text, from, back).step(s, Duration::MAX).unwrap().found;

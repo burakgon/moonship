@@ -2872,6 +2872,65 @@ fn a_selection_moves_up_with_its_text_as_the_screen_scrolls() {
     assert_eq!(app.ask("copy"), "ok line");
 }
 
+/// Copies what is selected, and waits until the pasteboard has it: what is
+/// out of sight comes from the Core.
+fn copies(app: &mut AppWindow, want: &str) {
+    app.ask("copy");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("pasteboard") != format!("ok {want}") {
+        assert!(Instant::now() < deadline, "the pasteboard holds {:?}, not {want:?}", app.ask("pasteboard"));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn what_is_selected_is_copied_whole_though_its_rows_have_left_the_screen() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty -echo; printf '\\033[?25lone\\r\\ntwo\\r\\nthree\\r\\nfour'; read x; printf '\\r\\nfive\\r\\nsix'; read y; for n in 7 8 9 10 11 12 13 14; do printf \"\\r\\nline $n\"; done; read z; printf '\\033[3J'; read z; printf '\\r\\nlast\\033[3J.'; read z"]);
+    ms.ok(&["resize", &id, "30", "4"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "four");
+    let (cw, ch) = Picture::render(&ms, &id, 30, 4).cell;
+    let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
+    let mut app = AppWindow::open(&ms, &id);
+    let (width, _, before) = app.frame(&ms);
+    let corner = |pixels: &[u8], col: usize, row: usize| pixels[(row * ch * width + col * cw) * 4..][..4].to_vec();
+    let ground = corner(&before, 0, 0);
+    // Which of the four rows the selection is drawn over, at their second
+    // letter.
+    let lit = |pixels: &[u8]| [0, 1, 2, 3].map(|row| corner(pixels, 1, row) != ground);
+    assert_eq!(app.ask(&format!("mouse down 0 {} 2", at(1, 0))), "ok");
+    copies(&mut app, "one");
+    for line in [format!("mouse down 0 {}", at(1, 1)), format!("mouse drag 0 {}", at(2, 3)), format!("mouse up 0 {}", at(2, 3))] {
+        assert_eq!(app.ask(&line), "ok");
+    }
+    app.frame_until(&ms, |pixels| lit(pixels) == [false, true, true, true]);
+    // Its first row goes into the history.
+    ms.ok(&["write", &id, "\r"]);
+    app.frame_until(&ms, |pixels| lit(pixels) == [true, true, false, false]);
+    copies(&mut app, "wo\\nthree\\nfou");
+    // All of it does. It is on its text wherever the history is scrolled
+    // to, and a click with Shift takes its end along, further than a
+    // screen.
+    ms.ok(&["write", &id, "\r"]);
+    app.frame_until(&ms, |pixels| lit(pixels) == [false; 4]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "line 14");
+    assert_eq!(app.ask("wheel 10 10 10"), "ok");
+    app.frame_until(&ms, |pixels| lit(pixels) == [false, true, true, true]);
+    assert_eq!(app.ask("wheel 10 10 -10"), "ok");
+    app.frame_until(&ms, |pixels| lit(pixels) == [false; 4]);
+    for kind in ["down", "up"] {
+        assert_eq!(app.ask(&format!("mouse {kind} 0 {} 1 shift", at(5, 0))), "ok");
+    }
+    copies(&mut app, "wo\\nthree\\nfour\\nfive\\nsix\\nline 7\\nline 8\\nline 9\\nline 10\\nline 1");
+    // The program clears its history: what is left of it is copied, and once
+    // nothing is, the pasteboard keeps what it has.
+    ms.ok(&["write", &id, "\r"]);
+    copies(&mut app, "line 1");
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "last.");
+    assert_eq!(app.ask("copy"), "ok line 1");
+}
+
 #[test]
 fn the_app_scrolls_back_through_the_history_and_returns_to_the_screen() {
     let ms = Moonship::new();

@@ -1869,6 +1869,13 @@ fn a_row_keeps_its_number_on_a_screen_of_another_height() {
 }
 
 #[test]
+fn a_character_is_as_wide_as_its_cells_whichever_is_asked() {
+    let s = screen(6, 1, "a梨b😀".as_bytes());
+    assert_eq!((0..6).map(|col| s.character_at(0, col)).collect::<Vec<_>>(), [(0, 0), (1, 2), (1, 2), (3, 3), (4, 5), (4, 5)]);
+    assert_eq!(s.character_at(9, 9), (4, 5));
+}
+
+#[test]
 fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
     let mut s = screen(6, 3, b"\x1b[31m1\x1b[0m\r\n2\r\n3\r\n4\r\n5");
     assert_eq!((s.history_start(), s.history_total()), (0, 2));
