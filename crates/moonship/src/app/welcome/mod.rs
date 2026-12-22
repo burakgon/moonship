@@ -1473,7 +1473,7 @@ impl Welcome {
             if chosen {
                 let tick = Rect { x: r.x + r.width - px(12. + 20.), y: picture.y + picture.height + px(11.), width: px(20.), height: px(20.) };
                 if let Some((theme, p)) = &mut pen.paint {
-                    p.fill(tick, 10., tint(theme.accent(), 0xff));
+                    p.fill(tick, 10., tint(theme.blue(), 0xff));
                     p.sized(tick, Icon::Check, 11., [0xff, 0xff, 0xff]);
                 }
             }

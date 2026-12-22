@@ -48,7 +48,7 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, button: Button, over: bool, unread: 
         // A ring of the window's ground keeps it apart from the bell.
         let ring = p.px(1.5).max(1);
         p.fill(Rect { x: dot.x - ring, y: dot.y - ring, width: dot.width + 2 * ring, height: dot.height + 2 * ring }, 8.5, tint(c.window, 0xff));
-        p.fill(dot, 7., tint(theme.accent(), 0xff));
+        p.fill(dot, 7., tint(theme.blue(), 0xff));
         p.text(dot, &words, Style::Count, Align::Center, [0xff, 0xff, 0xff]);
     }
 }

@@ -310,7 +310,7 @@ pub fn split_keyed(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, key: 
     let main = Rect { width: r.width - more, ..r };
     let (ink, under) = match kind {
         Kind::Primary => (theme.plane(0), c.label),
-        Kind::Main => (ON_FILL, theme.accent()),
+        Kind::Main => (ON_FILL, theme.blue()),
         Kind::DangerMain => (ON_FILL, danger_fill(theme)),
         Kind::Danger => (theme.danger(), theme.plane(2)),
         Kind::Plain => (c.label, theme.plane(2)),
@@ -441,7 +441,7 @@ pub fn keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, ke
         }
         Kind::Primary | Kind::Main | Kind::DangerMain => {
             let fill = match kind {
-                Kind::Main => theme.accent(),
+                Kind::Main => theme.blue(),
                 Kind::DangerMain => danger_fill(theme),
                 _ => c.label,
             };
@@ -754,8 +754,8 @@ pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &The
         if state.focus {
             ring(p, r, 4., theme);
         }
-        p.fill(r, 4., tint(theme.accent(), if state.off { 0x66 } else { 0xff }));
-        p.sized(r, Icon::Check, 11., [0xff, 0xff, 0xff]);
+        p.fill(r, 4., tint(theme.blue(), if state.off { 0x66 } else { 0xff }));
+        p.sized(r, Icon::Check, 11., ON_FILL);
     } else {
         face(p, r, 4., theme.plane(2), state, theme);
         if !state.focus {
@@ -771,7 +771,7 @@ pub fn check_part(p: &mut Paint<'_, '_>, r: Rect, state: State, theme: &Theme) {
     if state.focus {
         ring(p, r, 4., theme);
     }
-    p.fill(r, 4., tint(theme.accent(), if state.off { 0x66 } else { 0xff }));
+    p.fill(r, 4., tint(theme.blue(), if state.off { 0x66 } else { 0xff }));
     let (wide, high) = (p.px(8.), p.px(1.5).max(1));
     p.fill(Rect { x: r.x + (r.width - wide) / 2, y: r.y + (r.height - high) / 2, width: wide, height: high }, 1., tint(ON_FILL, 0xff));
 }
@@ -989,14 +989,14 @@ mod tests {
     }
 
     #[test]
-    fn the_main_action_is_the_accent_with_white_words_in_every_look_and_what_destroys_is_red() {
+    fn the_main_action_is_the_blue_with_white_words_in_every_look_and_what_destroys_is_red() {
         for theme in [DARK, LIGHT, OLED] {
             let (fills, words) = drawn(Kind::Main, State::REST, &theme);
-            assert_eq!(fills, vec![tint(theme.accent(), 0xff)], "{}", theme.name);
+            assert_eq!(fills, vec![tint(theme.blue(), 0xff)], "{}", theme.name);
             assert_eq!(words, vec![[0xff; 3]], "{}", theme.name);
             // Under the pointer, pressed and off, the same blue less or more.
             for (state, alpha) in [(State::hover(true), 0xe6), (State { pressed: true, ..State::REST }, 0xc8), (State::REST.off(true), 0x66)] {
-                assert_eq!(drawn(Kind::Main, state, &theme).0, vec![tint(theme.accent(), alpha)], "{} {state:?}", theme.name);
+                assert_eq!(drawn(Kind::Main, state, &theme).0, vec![tint(theme.blue(), alpha)], "{} {state:?}", theme.name);
             }
             // The pages not yet moved keep their answer in the label's ink,
             // its words in the ground's: no second blue beside a main one.

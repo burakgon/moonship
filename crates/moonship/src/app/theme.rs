@@ -701,6 +701,13 @@ impl Theme {
         }
     }
 
+    /// Moonship's blue as a fill that white words and signs lie on: the
+    /// accent, but for the dark looks whose own is as light as blue words
+    /// need it, too light for white to be read on.
+    pub fn blue(&self) -> Rgb {
+        if self.is_dark() { OLED.chrome.status[1] } else { self.accent() }
+    }
+
     /// A project's color, for the letters of its name and the tile under
     /// them: one of `HUES`.
     pub fn hue(&self, hue: usize) -> (Rgb, Rgba) {
@@ -842,8 +849,9 @@ mod tests {
                     assert!(contrast(ink, on(row, tint)) >= 4.5, "{} hue {hue}: {}", theme.name, contrast(ink, on(row, tint)));
                 }
             }
-            // White lies on the accent in a chosen menu row and a button.
             assert!(contrast(theme.accent(), c.card) >= 3., "{} accent", theme.name);
+            // White lies on the blue of a button, a tick and a count.
+            assert!(contrast(theme.blue(), [0xff; 3]) >= 3.6, "{} blue", theme.name);
         }
     }
 

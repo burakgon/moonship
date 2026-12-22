@@ -849,7 +849,7 @@ pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key:
     let state = State { hover: lit, off: main && guard, ..State::REST };
     crate::app::look::button(p, r, "", None, kind, state, t);
     let (face, ink) = match kind {
-        Kind::Main => (t.accent(), [0xff; 3]),
+        Kind::Main => (t.blue(), [0xff; 3]),
         Kind::Quiet => (t.plane(1), if lit { c.label } else { c.secondary }),
         _ => (t.plane(2), c.label),
     };

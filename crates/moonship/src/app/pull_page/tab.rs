@@ -571,10 +571,7 @@ impl PullPage {
                 }
                 let on = file.viewed == "viewed";
                 let boxed = Rect { x: tick.x + d.px(4.), y: row.y + (row.height - d.px(14.)) / 2, width: d.px(14.), height: d.px(14.) };
-                d.fill(boxed, 3., if on { tint(d.theme.accent(), 0xff) } else { tint(c.secondary, 0x30) });
-                if on {
-                    d.icon(boxed, Icon::Check, 9., d.theme.plane(0));
-                }
+                crate::app::look::check(&mut Paint { marks: &mut d.marks, scale: d.scale }, boxed, on, crate::app::look::State::REST, d.theme);
                 d.text(Rect { x: boxed.x + d.px(20.), width: tick.width - d.px(24.), ..row }, "Viewed", Style::Note, Align::Start, c.secondary);
                 if d.lit(Spot::Viewed(n)) {
                     d.fill(tick, 6., c.hover);

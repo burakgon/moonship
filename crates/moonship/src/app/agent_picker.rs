@@ -3467,7 +3467,7 @@ mod tests {
         picker.draw(size, 2., &theme, &mut marks);
         // The caret of the search field aside, in its head.
         let blue: Vec<(i32, i32)> = marks.iter().filter_map(|mark| match *mark {
-            Mark::Rect { x, y, color, .. } if color == tint(theme.accent(), 0xff) && y >= layout.head.y + layout.head.height => Some((x, y)),
+            Mark::Rect { x, y, color, .. } if color == tint(theme.blue(), 0xff) && y >= layout.head.y + layout.head.height => Some((x, y)),
             _ => None,
         }).collect();
         assert_eq!(blue, [(open.x, open.y)]);

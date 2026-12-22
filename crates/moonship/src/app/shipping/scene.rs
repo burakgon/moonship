@@ -1284,12 +1284,8 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         let tick = Rect { x: line.x, y: line.y + d.px(LINE + 6.), width: area.width - d.px(24.), height: d.px(18.) };
         let side = d.px(14.);
         let square = Rect { x: tick.x, y: tick.y + (tick.height - side) / 2, width: side, height: side };
-        if branch_first {
-            d.p.fill(square, 4., tint(d.theme.accent(), 255));
-            d.p.sized(square, Icon::Check, 10., [255; 3]);
-        } else {
-            d.p.sized(square, Icon::Unchecked, 16., c.tertiary);
-        }
+        let over = d.over(Action::BranchFirst);
+        crate::app::look::check(&mut d.p, square, branch_first, crate::app::look::State::hover(over), d.theme);
         let label = "Make a branch first";
         d.p.text(Rect { x: square.x + side + d.px(7.), width: d.wide(Style::Note, label), ..tick }, label, Style::Note, Align::Start, c.label);
         let hit = Rect { width: side + d.px(7.) + d.wide(Style::Note, label), ..tick };

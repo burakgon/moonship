@@ -3390,7 +3390,7 @@ mod tests {
         marks
             .iter()
             .filter_map(|m| match m {
-                Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.accent() && color[3] == 0xff && i32::from(*height) >= p(20.) => Some((*x, *y)),
+                Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.blue() && color[3] == 0xff && i32::from(*height) >= p(20.) => Some((*x, *y)),
                 _ => None,
             })
             .collect()

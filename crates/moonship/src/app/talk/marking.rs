@@ -968,7 +968,7 @@ impl Talk {
         p.fill(places.cancel, 8., lit(Spot::Cancel, 0x0c));
         p.text(places.cancel, "Cancel", Style::Heading, Align::Center, c.label);
         let busy = marking.keeping.is_some() || marking.loaded.is_none();
-        let accent = t.accent();
+        let accent = t.blue();
         p.fill(places.done, 8., if busy { tint(c.label, 0x0c) } else { tint(accent, if hover == Some(Spot::Done) { 0xe6 } else { 0xff }) });
         p.text(places.done, "Done", Style::Heading, Align::Center, if busy { c.tertiary } else { [0xff, 0xff, 0xff] });
         // The tools, as one control; the inks; Undo and Redo.

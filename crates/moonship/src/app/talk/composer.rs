@@ -1164,7 +1164,7 @@ impl Composer {
             let stop = Rect { x: send.x - px(8. + 32.), width: px(32.), ..send };
             quiet_stop(p, t, stop, hover == Some(&Press::Stop));
             hits.push((Press::Stop, stop));
-            let accent = t.accent();
+            let accent = t.blue();
             let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
             p.fill(send, 16., tint(ink, 0xff));
             p.sized(send, Icon::Send, 16., [0xff; 3]);
@@ -1177,7 +1177,7 @@ impl Composer {
             // "Start" in words with its arrow, as the New workspace page
             // draws it (0.31): the primary button, or one that cannot be
             // pressed while nothing could start.
-            let accent = t.accent();
+            let accent = t.blue();
             let ground = if !shown.can_send { c.tile } else if hover == Some(&Press::Send) { tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff) } else { tint(accent, 0xff) };
             p.fill(send, crate::app::theme::scale::CONTROL, ground);
             let ink = if shown.can_send { [0xff; 3] } else { c.tertiary };
@@ -1190,7 +1190,7 @@ impl Composer {
         } else if shown.can_send {
             // The accent where Return sends, a little lighter under the
             // pointer; the quiet ground where it does nothing.
-            let accent = t.accent();
+            let accent = t.blue();
             let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
             p.fill(send, 16., tint(ink, 0xff));
             p.sized(send, Icon::Send, 16., [0xff; 3]);

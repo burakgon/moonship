@@ -978,7 +978,7 @@ impl Changes {
         }
         if adds {
             let lit = c.hover == Some(Action::Add(spot));
-            c.p.fill(chip, 5., tint(c.theme.accent(), if lit { 255 } else { 0xd0 }));
+            c.p.fill(chip, 5., tint(c.theme.blue(), if lit { 255 } else { 0xd0 }));
             c.p.sized(chip, Icon::Plus, 12., [255; 3]);
             c.hit(Action::Add(spot), Rect { x: chip.x, width: chip.width, ..seen });
         }

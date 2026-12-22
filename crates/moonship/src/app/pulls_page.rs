@@ -953,12 +953,8 @@ impl PullsPage {
         caption(p, agent.y - p.px(24.), "Agent", "");
         let shown = if start.agent.is_empty() { "A Terminal alone".to_owned() } else { agent_title(&start.agent) };
         the::select(p, agent, &shown, State::hover(lit(&Spot::StartAgent)), theme);
-        // The tick.
         let boxed = Rect { x: tell.x, y: tell.y + p.px(3.), width: p.px(16.), height: p.px(16.) };
-        p.fill(boxed, 4., if start.tell { tint(theme.accent(), 0xff) } else { tint(c.secondary, 0x30) });
-        if start.tell {
-            p.sized(boxed, Icon::Check, 11., theme.plane(0));
-        }
+        the::check(p, boxed, start.tell, State::hover(lit(&Spot::StartTell)), theme);
         p.text(Rect { x: tell.x + p.px(26.), y: tell.y, width: inner - p.px(26.), height: p.px(22.) }, "Start with the pull request in the message", Style::Quiet, Align::Start, c.label);
         p.text(Rect { x: tell.x + p.px(26.), y: tell.y + p.px(22.), width: inner - p.px(26.), height: p.px(18.) }, "Its number, title and address are the agent's first message.", Style::Note, Align::Start, c.tertiary);
         // Where it goes, and the two buttons.
@@ -2296,7 +2292,7 @@ mod tests {
         page.draw(&list, room(1736.), SCALE, &DARK, &mut marks);
         // One blue the size of a button, Open; and no sentence of keys.
         let blue: Vec<(i32, i32)> = marks.iter().filter_map(|m| match m {
-            Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.accent() && color[3] == 0xff && i32::from(*height) >= px(20., SCALE) => Some((*x, *y)),
+            Mark::Rect { x, y, height, color, .. } if color[..3] == DARK.blue() && color[3] == 0xff && i32::from(*height) >= px(20., SCALE) => Some((*x, *y)),
             _ => None,
         }).collect();
         let open = l.actions[0].1;

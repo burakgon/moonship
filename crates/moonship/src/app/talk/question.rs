@@ -464,7 +464,7 @@ impl Talk {
             let badge = Rect { x: r.x + px(10.), y: r.y + px(9.), width: px(20.), height: px(20.) };
             // Its number in an outline, filled once it is chosen.
             if chosen {
-                p.fill(badge, 6., tint(t.accent(), 0xff));
+                p.fill(badge, 6., tint(t.blue(), 0xff));
             } else {
                 p.marks.push(Mark::Edge { x: badge.x, y: badge.y, width: badge.width as u16, height: badge.height as u16, radius: px(6.) as u16, line: px(1.).max(1) as u16, color: tint(c.label, 0x2e) });
             }

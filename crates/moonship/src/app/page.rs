@@ -1529,7 +1529,7 @@ mod tests {
         let mut marks = Vec::new();
         head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, &h, Lit::default(), &DARK, &mut quiet);
         assert!(marks.iter().any(|m| matches!(m, Mark::Label { text, color, .. } if text == DELETE.words && *color == DARK.chrome.secondary)));
-        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == laid.spots.rect(Part::Go).unwrap().x && color[..3] != DARK.accent())));
+        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == laid.spots.rect(Part::Go).unwrap().x && color[..3] != DARK.blue())));
     }
 
     #[test]
@@ -1667,12 +1667,12 @@ mod tests {
             assert!(said.iter().any(|(p, at, _)| p == part && at == r), "{part:?} drawn but not said");
         }
         assert!(said.iter().any(|(p, _, w)| *p == Part::Main && w == "Ask an Agent to Fix the Checks"));
-        // The main action is the accent, with white words, in every look.
+        // The main action is the blue, with white words, in every look.
         for theme in [DARK, LIGHT, OLED] {
             let mut marks = Vec::new();
             head(&mut Paint { marks: &mut marks, scale: SCALE }, &laid, h, Lit::default(), &theme, &mut quiet);
             let main = laid.spots.rect(Part::Main).unwrap();
-            assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == theme.accent())), "{}", theme.name);
+            assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == theme.blue())), "{}", theme.name);
         }
     }
 

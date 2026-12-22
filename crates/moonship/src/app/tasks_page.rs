@@ -3123,7 +3123,7 @@ impl TasksPage {
                 Part::Day(d, on) => {
                     let spot = Spot::Day(*d);
                     if *on {
-                        p.fill(r, the_scale::CONTROL, tint(theme.accent(), 0xff));
+                        p.fill(r, the_scale::CONTROL, tint(theme.blue(), 0xff));
                         if focused(&spot) {
                             the::ring(&mut p, r, the_scale::CONTROL, theme);
                         }
@@ -3446,7 +3446,7 @@ mod tests {
         assert_eq!(page.at(&layout, center(main).0, center(main).1), Some(Spot::New));
         let mut marks = Vec::new();
         page.draw(room(), SCALE, &DARK, &mut marks);
-        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == DARK.accent())), "New Task is drawn, blue, where it is pressed");
+        assert!(marks.iter().any(|m| matches!(m, Mark::Rect { x, color, .. } if *x == main.x && color[..3] == DARK.blue())), "New Task is drawn, blue, where it is pressed");
         let said = page.describe(room(), SCALE);
         assert_eq!(said.lines().filter(|l| l.starts_with("tasks template ")).count(), 3, "{said}");
         assert_eq!(said.lines().filter(|l| l.starts_with("tasks says ")).count(), 1, "one line over the templates: {said}");
