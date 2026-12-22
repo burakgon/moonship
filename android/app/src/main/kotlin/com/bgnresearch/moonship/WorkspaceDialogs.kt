@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +85,8 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
         delay(QUIET)
         looking = true
     }
+    // It comes, or its answer does, whenever the computer has looked, and that can be under the second of two taps: a press on what was not there yet is not meant.
+    val since = remember(seen) { SystemClock.uptimeMillis() }
     if (seen == null && problem == null && !looking) return
     val goes = seen != null && page.busy
     val title = t(if (row.deletable) R.string.delete_title else R.string.remove_title, visibleText(row.displayName))
@@ -100,7 +103,7 @@ internal fun DeleteSheet(fleet: Fleet, page: DeleteWorkspace) {
                 TurningRing(tint = ink.danger)
             } else DialogAnswer(t(if (row.deletable) R.string.home_delete else R.string.remove), "delete-confirm", ink.danger,
                 enabled = seen != null && page.current && !page.busy) {
-                if (seen != null) page.confirm(fleet, seen)
+                if (seen != null && SystemClock.uptimeMillis() - since >= 350) page.confirm(fleet, seen)
             }
         },
         dismissButton = { DialogAnswer(t(R.string.cancel), "delete-cancel", enabled = !goes) { fleet.back() } })

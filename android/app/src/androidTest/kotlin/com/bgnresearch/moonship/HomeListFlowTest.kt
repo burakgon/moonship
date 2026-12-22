@@ -443,6 +443,8 @@ internal class HomeListFlowTest : Tour() {
         wait("delete-confirm")
         waitFor("what goes with it", 20_000) { (fleet.panel as? DeleteWorkspace)?.let { it.preview != null && !it.busy } == true }
         ui.waitForIdle()
+        // It takes no press that meets it as it comes.
+        Thread.sleep(500)
         tap("delete-confirm")
         gone(row)
         assertTrue("the project's own folder is there", exists(space("orbit")))
