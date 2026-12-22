@@ -423,7 +423,7 @@ struct TaskFormSheet: View {
         // A swipe down leaves what was written as it is; not while it goes.
         .interactiveDismissDisabled(draft.sending || reading)
         .tint(.primary)
-        .alert("It does not run again.", isPresented: $never) {
+        .alert("It does not run again", isPresented: $never) {
             Button {
                 send()
             } label: {

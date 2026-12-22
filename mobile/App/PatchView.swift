@@ -358,7 +358,7 @@ struct PatchView: View {
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened { ProjectPicker(host: host, terminal: terminal, initial: opened) }
         }
-        .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+        .alert("That did not work", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: issue ?? "")

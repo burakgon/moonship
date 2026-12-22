@@ -72,9 +72,10 @@ struct StartPage: View {
         }
         .tint(.primary)
         .alert(
-            "Resume a Conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
+            "The conversation was not resumed",
+            isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
         ) {
-            Button("OK") {}
+            Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: refusal ?? "")
         }

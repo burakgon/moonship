@@ -552,7 +552,7 @@ struct MarkupView: View {
         } message: {
             Text("Check the covered area before sharing or uploading.")
         }
-        .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+        .alert("That did not work", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: issue ?? "")

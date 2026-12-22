@@ -117,8 +117,10 @@ private struct ProjectColumn: View {
                 ProgressView("Loading project files").frame(maxHeight: .infinity)
             }
         }
-        .alert("Open file", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("OK") {}
+        .alert(
+            "The file was not opened", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: notice ?? "")
         }

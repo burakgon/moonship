@@ -247,7 +247,7 @@ struct ReviewNotes: View {
             }
         }
         .navigationTitle("Review Notes").navigationBarTitleDisplayMode(.inline)
-        .alert("Changes", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+        .alert("That did not work", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: issue ?? "")

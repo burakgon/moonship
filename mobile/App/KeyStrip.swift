@@ -549,7 +549,8 @@ struct LineUploadQuestions: ViewModifier {
                 Button("Upload and Add Path") { upload.send(pending, on: host) }.disabled(!pending.canInsert(on: host))
             }
             .alert(
-                "Upload", isPresented: Binding(get: { upload.issue != nil }, set: { if !$0 { upload.forgetIssue() } })
+                "The file was not uploaded",
+                isPresented: Binding(get: { upload.issue != nil }, set: { if !$0 { upload.forgetIssue() } })
             ) {
                 Button("OK", role: .cancel) {}
             } message: {

@@ -47,10 +47,10 @@ struct ResumeSheet: View {
                 }
             }
             .alert(
-                "Resume a Conversation",
+                "The conversation was not resumed",
                 isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
             ) {
-                Button("OK") {}
+                Button("OK", role: .cancel) {}
             } message: {
                 Text(verbatim: refusal ?? "")
             }

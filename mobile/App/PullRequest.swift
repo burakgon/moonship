@@ -498,7 +498,8 @@ struct PullIssue: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(
-            "Pull Request", isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
+            "That did not work",
+            isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {

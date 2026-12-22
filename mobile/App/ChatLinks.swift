@@ -142,8 +142,11 @@ struct ChatLinks: ViewModifier {
                 }
             )
             .webDestinations($page, notice: $notice)
-            .alert("Open file", isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })) {
-                Button("OK") {}
+            .alert(
+                "The file was not opened",
+                isPresented: Binding(get: { refused != nil }, set: { if !$0 { refused = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
             } message: {
                 Text(verbatim: refused ?? "")
             }

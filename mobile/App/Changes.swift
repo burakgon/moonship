@@ -819,11 +819,11 @@ private struct ChangesAsking: ViewModifier {
     func body(content: Content) -> some View {
         content
             .inSystemInk {
-                $0.alert("Changes", isPresented: $book.refused) {
+                $0.alert("A hook refused the commit", isPresented: $book.refused) {
                     Button("Show Output") { stack.open(output) }.keyboardShortcut(.defaultAction)
                     Button("OK", role: .cancel) {}
                 } message: {
-                    Text("A hook of this repository refused the commit.")
+                    Text("Read what it said, or hand it to the agent.")
                 }
             }
             .inSystemInk {
@@ -844,7 +844,8 @@ private struct ChangesAsking: ViewModifier {
                 }
             }
             .alert(
-                "Changes", isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
+                "That did not work",
+                isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })
             ) {
                 Button("OK", role: .cancel) {}
             } message: {

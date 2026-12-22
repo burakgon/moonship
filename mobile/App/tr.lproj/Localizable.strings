@@ -521,7 +521,6 @@
 "Loading project files" = "Proje dosyaları yükleniyor";
 "No project files" = "Proje dosyası yok";
 "On this device" = "Bu aygıtta";
-"Open file" = "Dosya aç";
 "Opening file" = "Dosya açılıyor";
 "Restore" = "Geri Yükle";
 "Saving file" = "Dosya kaydediliyor";
@@ -1484,7 +1483,6 @@
 "%lld resolved" = "%lld çözülmüş";
 "1 resolved" = "1 çözülmüş";
 "%lld settled" = "%lld seçildi";
-"A hook of this repository refused the commit." = "Bu deponun bir kancası commit’i reddetti.";
 "A new, empty file." = "Yeni, boş bir dosya.";
 "A picture has no lines to compare." = "Resimde karşılaştırılacak satır olmaz.";
 "This is not a text file: it has no lines to compare." = "Bu bir metin dosyası değil: karşılaştırılacak satırı yok.";
@@ -2076,3 +2074,12 @@
 
 /* deleting a workspace: what was written there and not sent */
 "Notes and messages you wrote there and did not send go too." = "Orada yazıp göndermediğiniz notlar ve mesajlar da silinir.";
+
+/* What did not work, as the title of its alert: Changes and a pull request, notes, a session's tabs, an upload, a file, a conversation resumed; and a task without a run ahead. */
+"That did not work" = "İşlem yapılamadı";
+"A hook refused the commit" = "Bir kanca commit’i reddetti";
+"Read what it said, or hand it to the agent." = "Ne dediğini okuyun ya da ajana verin.";
+"The file was not uploaded" = "Dosya yüklenmedi";
+"The file was not opened" = "Dosya açılmadı";
+"The conversation was not resumed" = "Konuşma sürdürülmedi";
+"It does not run again" = "Bir daha çalışmaz";

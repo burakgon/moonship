@@ -281,7 +281,7 @@ struct SessionsView: View {
         .onChange(of: host.canInteract) { _, connected in if connected { revision = UUID() } }
         .task(id: revision) { await reload() }
         .refreshable { await reload() }
-        .alert("Sessions", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+        .alert("That did not work", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(verbatim: issue ?? "")

@@ -174,7 +174,10 @@ struct PreviewUploadButton: View {
             } message: { result in
                 Text(verbatim: result.path)
             }
-            .alert("Upload", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            .alert(
+                "The file was not uploaded",
+                isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })
+            ) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(verbatim: issue ?? "")
