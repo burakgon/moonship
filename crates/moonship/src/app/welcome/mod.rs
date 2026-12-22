@@ -923,6 +923,10 @@ pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
     }
 }
 
+/// The least room a row's name takes beside its button, in points: with
+/// less, the button goes under what the row says.
+const NAME_LEAST: f64 = 140.;
+
 /// The button of an install row, and how wide it is.
 pub const INSTALL_BUTTON: &str = "Install in a Terminal";
 
@@ -944,11 +948,16 @@ pub struct InstallRow {
 
 /// An install row from the top of `at`: the agent's tile and name, its
 /// makers' line whole under it, Copy after the line, and a button
-/// `button_w` wide at its end, none where that is 0.
+/// `button_w` wide at its end, none where that is 0; under the line where
+/// the name has no room beside it.
 pub fn install_row_at(at: Rect, line: &str, button_w: i32, scale: f64) -> InstallRow {
     let px = move |points: f64| (points * scale).round() as i32;
     let text_x = at.x + px(13. + 34. + 12.);
-    let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
+    let mut beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
+    let below = button_w > 0 && beside < px(NAME_LEAST);
+    if below {
+        beside = at.x + at.width - px(14.) - text_x;
+    }
     let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
     let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
     let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
@@ -961,17 +970,19 @@ pub fn install_row_at(at: Rect, line: &str, button_w: i32, scale: f64) -> Instal
     };
     // The name level with the button; its line directly under the name,
     // or, as wide as the row, under both.
+    let under = under && !below;
     let name_y = px(if under { 14. } else { 11. });
     let top = px(if under { 42. } else { 31. });
-    let row = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
+    let end = top + lines.len() as i32 * px(17.);
+    let row = Rect { height: (end + if below { px(8. + BUTTON) } else { 0 } + px(12.)).max(px(ROW)), ..at };
     let tile = Rect { x: row.x + px(13.), y: row.y + px((ROW - 34.) / 2.).min(px(13.)), width: px(34.), height: px(34.) };
     let name = Rect { x: text_x, y: row.y + name_y, width: beside, height: px(18.) };
     let last = lines.last().map_or(line, String::as_str);
     let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
     let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: row.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
     let button = (button_w > 0).then(|| {
-        let y = row.y + if under { name_y + px(9.) - px(BUTTON / 2.) } else { px((ROW - BUTTON) / 2.) };
-        Rect { x: row.x + row.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }
+        let y = row.y + if below { end + px(8.) } else if under { name_y + px(9.) - px(BUTTON / 2.) } else { px((ROW - BUTTON) / 2.) };
+        Rect { x: if below { text_x } else { row.x + row.width - px(14.) - button_w }, y, width: button_w, height: px(BUTTON) }
     });
     let lines = lines.into_iter().enumerate().map(|(n, words)| (Rect { x: text_x, y: row.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words)).collect();
     InstallRow { row, tile, name, lines, copy, button }
@@ -1273,11 +1284,16 @@ impl Welcome {
         let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
         let end_w = end_words.map_or(0, |(words, _)| (Style::Note.wide(words) * pen.scale).ceil() as i32 + px(8.));
         let text_x = at.x + px(13. + 34. + 12.);
-        let room = at.x + at.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
+        let mut room = at.x + at.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
+        let below = button_w > 0 && room < px(NAME_LEAST);
+        if below {
+            room = at.x + at.width - px(14.) - text_x;
+        }
         // Words too long for the room take a second line, and the row grows
         // for it.
-        let lines = wrap(line.0, line.1, room, scale, 2);
-        let r = Rect { height: px(ROW) + if lines.len() > 1 { px(17.) } else { 0 }, ..at };
+        let lines = wrap(line.0, line.1, room, scale, if below { 4 } else { 2 });
+        let more = (lines.len().max(1) as i32 - 1) * px(17.);
+        let r = Rect { height: px(ROW) + more + if below { px(BUTTON) } else { 0 }, ..at };
         Self::group(pen, r);
         // Where a row of one line has them, whatever lines it has: the tile
         // and the button level with the name, its lines under it.
@@ -1300,6 +1316,7 @@ impl Welcome {
         pen.said(&format!("{title_words}: {}", line.0));
         if let Some((part, words, face)) = button {
             let b = Rect { x: r.x + r.width - px(14.) - button_w, y: r.y + px((ROW - BUTTON) / 2.), width: button_w, height: px(BUTTON) };
+            let b = if below { Rect { x: text_x, y: r.y + px(31. + 17. + 8.) + more, ..b } } else { b };
             pen.button(b, part, words, face);
         } else if let Some((words, ink)) = end_words {
             pen.text(Rect { x: r.x + r.width - px(14.) - end_w, y: r.y, width: end_w, height: px(ROW) }, words, Style::Note, Align::End, ink);
