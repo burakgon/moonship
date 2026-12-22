@@ -544,6 +544,41 @@ fn a_line_found_in_another_file_opens_that_one_too() {
     until(|| open_files(&mut app) == (vec!["*src/draw.rs".into(), "src/pane.rs".into()], "2 of 4".into()));
 }
 
+/// The wheel turns what the pointer is over: the lines found, or, with Find
+/// in Files still shown at the right, the list at the left.
+#[test]
+fn the_wheel_turns_the_list_while_find_in_files_is_shown_beside_it() {
+    let host = Client::new();
+    let long: String = (0..200).map(|n| format!("needle {n}\n")).collect();
+    searched(&host, "Orbit", &[("notes.txt", &long)]);
+    terminal_in(&host, "Orbit", "Shell");
+    for n in 1..=12 {
+        terminal_in(&host, &format!("Project-{n:02}"), "Shell");
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 480");
+    app.ask("focus in");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("local.Project-12").is_some());
+    look_for(&mut app, "needle");
+    until(|| found(&mut app).1.first().is_some_and(|line| line == "notes.txt:1"));
+    let top = |app: &mut App| rect_of(&app.scene(), "workspace local.Project-06 ")[1];
+    let turn = |app: &mut App, over: [i32; 4], lines: i32| {
+        app.ask(&format!("wheel {} {} {lines}", over[0] + over[2] / 2, over[1] + over[3] / 2));
+    };
+    // Over the lines found, they alone turn.
+    let (was, panel) = (top(&mut app), rect_of(&app.scene(), "find-in-files panel "));
+    turn(&mut app, panel, -10);
+    until(|| found(&mut app).1.first().is_some_and(|line| line != "notes.txt:1"));
+    assert_eq!(top(&mut app), was);
+    // Over the list, it alone.
+    let lines = found(&mut app).1;
+    let list = rect_of(&app.scene(), "workspace local.Project-06 ");
+    turn(&mut app, list, if was > 480 { -10 } else { -4 });
+    until(|| top(&mut app) < was);
+    assert_eq!(found(&mut app).1, lines);
+}
+
 /// Find in Files is of the project in front, as Changes and Files beside it
 /// are: with another in front the same words are looked for there, a line
 /// opens that project's file, and Replace All changes that project alone.

@@ -116,6 +116,12 @@ impl Viewer {
             }
             return false;
         }
+        // The wheel turns what the pointer is over, not what has the keys.
+        if let Event::Scroll(scroll) = event
+            && !area.contains(scroll.x, scroll.y)
+        {
+            return false;
+        }
         match event {
             Event::Command(number) if find.keys => match Command::numbered(*number) {
                 Some(Command::SelectAll) => {
