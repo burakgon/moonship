@@ -1,35 +1,5 @@
 import SwiftUI
 
-struct Horizon: View {
-    @Environment(\.theme) private var theme
-    var body: some View {
-        ZStack {
-            theme.backdrop
-            RadialGradient(
-                colors: [Color(rgb: 0x6876ff).opacity(theme.isDark ? 0.25 : 0.14), .clear],
-                center: UnitPoint(x: 0.48, y: 0.32), startRadius: 0, endRadius: 410)
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height * 0.33)
-                for i in 0..<88 {
-                    let x = CGFloat((i * i * 307 + i * 43) % 997) / 997
-                    let y = CGFloat((i * 79 + 23) % 163) / 163
-                    let diameter: CGFloat = i % 11 == 0 ? 2.4 : 1.2
-                    let dot = CGRect(x: x * size.width, y: y * size.height, width: diameter, height: diameter)
-                    context.fill(Path(ellipseIn: dot), with: .color(theme.tint.opacity(y < 0.52 ? 0.42 : 0.15)))
-                }
-                context.translateBy(x: center.x, y: center.y)
-                context.rotate(by: .degrees(-21))
-                for radius: CGFloat in [230, 338, 478] {
-                    let rect = CGRect(x: -radius, y: -radius * 0.37, width: radius * 2, height: radius * 0.74)
-                    context.stroke(Path(ellipseIn: rect), with: .color(theme.tint.opacity(0.085)), lineWidth: 0.7)
-                }
-            }
-            .accessibilityHidden(true)
-        }
-        .ignoresSafeArea()
-    }
-}
-
 extension Fleet {
     /// The one computer there is, where it needs its person before it has
     /// anything to show.

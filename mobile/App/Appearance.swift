@@ -322,15 +322,3 @@ final class Preferences {
 extension EnvironmentValues {
     @Entry var theme: Theme = .dark
 }
-
-extension Color {
-    static let commandAccent = Color(rgb: 0x444bb8)
-}
-
-extension View {
-    // Imported terminal cursor colors may have very little contrast against
-    // the white text used for primary actions by the system.
-    func prominentAction() -> some View {
-        buttonStyle(.glassProminent).tint(Color.commandAccent).foregroundStyle(.white)
-    }
-}

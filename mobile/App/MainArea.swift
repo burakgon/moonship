@@ -424,75 +424,77 @@ private struct WorkReading: Equatable {
     let online: Bool
 }
 
+/// What stands in a session's place where there is none: on a computer that
+/// is not reached, or that has no tab open. It says how the computer stands as
+/// its row does, and offers what every page with nothing on it does: one way
+/// on, and what else there is.
 struct ComputerState: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
+
     var body: some View {
-        let stand = ComputerStand(host)
-        ZStack {
-            Horizon()
+        if case .verify(let key) = host.state {
+            // As on the computer's own page: the answers stand under the question.
+            Form { Verification(host: host, key: key) }.scrollContentBackground(.hidden)
+        } else {
             ScrollView {
-                VStack(spacing: 14) {
-                    MoonMark().frame(width: 116)
-                    Text(verbatim: fleet.computerName(host)).font(.title2.weight(.bold))
-                        .multilineTextAlignment(.center).lineLimit(2)
-                    StandLine(
-                        dot: stand.dot, words: stand.words, ink: stand.asks ? Ink.waitingText : Ink.secondary
-                    )
-                    .font(.subheadline)
-                    switch host.state {
-                    case .verify(let key):
-                        Verification(host: host, key: key)
-                    case .dialing: ProgressView()
-                    case .online:
-                        if let catalog = host.projects.catalog, !fleet.expanded || fleet.visibility == .detailOnly {
-                            // The list and its button are out of sight here.
-                            Button("New Workspace", systemImage: "plus") {
-                                fleet.startWork(on: host)
-                            }
-                            .prominentAction()
-                            .accessibilityIdentifier("first-workspace")
-                            Button("New Terminal", systemImage: "apple.terminal") { host.openDefault() }
-                                .buttonStyle(.glass)
-                                .accessibilityIdentifier("first-terminal")
-                            if !catalog.workspaces.isEmpty {
-                                Button("Projects", systemImage: "folder") {
-                                    if fleet.expanded {
-                                        fleet.visibility = .all
-                                    } else {
-                                        fleet.compactColumn = .sidebar
-                                    }
-                                }
-                                .accessibilityIdentifier("empty-projects")
-                                .accessibilityValue(Text(verbatim: fleet.computerName(host)))
-                            }
-                        } else {
-                            Button("New Terminal", systemImage: "apple.terminal") { host.openDefault() }
-                                .prominentAction()
-                                .accessibilityIdentifier("first-terminal")
-                        }
-                        if host.profile.mode == .moonship {
-                            Button("Restore Saved Layout") { host.perform(.restore) }
-                        } else {
-                            Button("Sessions and Tabs") { fleet.panel = .sessions(host.id) }
-                        }
-                    case .login:
-                        Button("Sign In") { fleet.panel = .login(host.id) }.prominentAction()
-                    case .replaced:
-                        Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
-                            .foregroundStyle(Ink.secondary)
-                        Button("Review New Terminals") { host.resumeNewKeeper() }.prominentAction()
-                    case .idle, .suspended, .stopped:
-                        if case .stopped(let error) = host.state {
-                            Text(verbatim: error).font(.footnote).foregroundStyle(Ink.secondary).textSelection(.enabled)
-                        }
-                        Button("Connect") { fleet.connect(host) }.prominentAction()
-                        Button("Edit Computer") { fleet.panel = .computer(host.id) }
+                ContentUnavailableView {
+                    Label {
+                        Text(verbatim: fleet.computerName(host))
+                    } icon: {
+                        Image(systemName: ComputerStand.symbol(host.profile.name))
                     }
+                } description: {
+                    said
+                } actions: {
+                    ways
                 }
-                .controlSize(.large).multilineTextAlignment(.center).padding(28)
-                .frame(maxWidth: 386).frame(maxWidth: .infinity)
-            }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
+            }
+            .defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    @ViewBuilder private var said: some View {
+        let stand = ComputerStand(host)
+        StandLine(dot: stand.dot, words: stand.words, ink: stand.asks ? Ink.waitingText : Ink.secondary)
+        if case .replaced = host.state {
+            Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
+                .foregroundStyle(Ink.secondary)
+        } else if !host.online, let why = host.why {
+            Text(verbatim: why).foregroundStyle(Ink.secondary).textSelection(.enabled)
+        }
+    }
+
+    @ViewBuilder private var ways: some View {
+        switch host.state {
+        case .verify: EmptyView()
+        case .dialing: ProgressView()
+        case .online:
+            let terminal = Button("New Terminal") { host.openDefault() }
+            if host.projects.catalog != nil, !fleet.expanded || fleet.visibility == .detailOnly {
+                // The list and its + are out of sight here.
+                Button("New Workspace") { fleet.startWork(on: host) }
+                    .mainWay().accessibilityIdentifier("first-workspace")
+                terminal.quietWay().accessibilityIdentifier("first-terminal")
+            } else {
+                terminal.mainWay().accessibilityIdentifier("first-terminal")
+            }
+            if host.profile.mode == .moonship {
+                Button("Restore Saved Layout") { host.perform(.restore) }
+                    .quietWay().accessibilityIdentifier("restore-layout")
+            } else {
+                Button("Sessions and Tabs") { fleet.panel = .sessions(host.id) }
+                    .quietWay().accessibilityIdentifier("open-sessions")
+            }
+        case .login:
+            Button("Sign In") { fleet.panel = .login(host.id) }.mainWay().accessibilityIdentifier("computer-sign-in")
+        case .replaced:
+            Button("Review New Terminals") { host.resumeNewKeeper() }
+                .mainWay().accessibilityIdentifier("review-terminals")
+        case .idle, .suspended, .stopped:
+            Button("Connect") { fleet.connect(host) }.mainWay().accessibilityIdentifier("computer-connect")
+            Button("Edit Computer…") { fleet.panel = .computer(host.id) }
+                .quietWay().accessibilityIdentifier("computer-edit")
         }
     }
 }
