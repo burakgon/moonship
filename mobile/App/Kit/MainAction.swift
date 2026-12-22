@@ -70,31 +70,33 @@ private struct PageFoot<Foot: View>: ViewModifier {
     let cards: Bool
     let foot: Foot
     @Environment(Fleet.self) private var fleet
-    /// What the system keeps free under the page.
-    @State private var below: CGFloat = 0
-    /// A Duo's column stands at the page's side: at a sheet's on the open
-    /// screen it does not.
-    @State private var beside = true
+    /// What the system keeps free under the page and at its sides: at one of
+    /// them for a tablet's list or a Duo's column.
+    @State private var free: EdgeInsets?
 
     func body(content: Content) -> some View {
-        // Beside a Duo's column the cards reach its room. Beside the list a
-        // bar at the foot takes the margin before them; this gives it back,
-        // and where they have it, it changes nothing.
-        let column = cards && fleet.sideBar && beside
+        // Beside a Duo's column the cards reach its room; beside a sheet on
+        // the open screen there is none. Beside the list a bar at the foot
+        // takes the margin before them; this gives it back, and where they
+        // have it, it changes nothing.
+        let column = cards && fleet.sideBar && free?.trailing != 0
+        // On a tablet it takes all but a little of both margins: they are said
+        // here, from the edges of what the page's list is laid out in. The
+        // foot stands in the page's middle there.
+        let sides = cards && !fleet.sideBar && fleet.expanded ? free : nil
         content
+            .contentMargins(.leading, sides.map { $0.leading + Measure.margin }, for: .scrollContent)
+            .contentMargins(.trailing, sides.map { $0.trailing + Measure.margin }, for: .scrollContent)
             .safeAreaBar(edge: .bottom) {
-                foot.environment(\.footMargin, column ? 0 : nil).environment(\.footDrop, Measure.action(below: below))
+                foot.environment(\.footMargin, column ? 0 : nil)
+                    .environment(\.footDrop, Measure.action(below: free?.bottom ?? 0))
             }
             .safeAreaPadding(.leading, column ? Measure.margin : 0)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.safeAreaInsets.bottom
+            .onGeometryChange(for: EdgeInsets.self) {
+                let free = $0.safeAreaInsets
+                return EdgeInsets(top: 0, leading: free.leading, bottom: free.bottom, trailing: free.trailing)
             } action: {
-                below = $0
-            }
-            .onGeometryChange(for: Bool.self) {
-                $0.safeAreaInsets.trailing > 0
-            } action: {
-                beside = $0
+                free = $0
             }
     }
 }
