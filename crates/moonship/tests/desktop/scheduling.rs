@@ -471,6 +471,29 @@ fn a_task_in_a_conversation_leaves_the_persons_own_rows_in_the_list() {
     assert!(agent_row(&mut app, "local.2").is_some() && app.row("local.Second_look").is_some(), "{}", app.scene());
 }
 
+/// A task of a conversation in a worktree of the project has its row there
+/// before it ever ran, as every other task.
+#[test]
+fn a_task_in_a_conversation_of_a_worktree_has_its_row_before_it_ran() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let committed = Command::new("git").args(["-c", "user.name=Ada", "-c", "user.email=ada@orbit.dev", "commit", "-q", "--allow-empty", "-m", "Begin"]).current_dir(host.0.join("Orbit")).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").status().unwrap();
+    assert!(committed.success());
+    let list = host.ok(&["projects", "list"]);
+    let own = list.split(r#"{"id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap();
+    host.ok(&["projects", "create", own, "Fix login"]);
+    let list = host.ok(&["projects", "list"]);
+    let folder = list.split_once(r#""name":"Fix login","folder":""#).and_then(|(_, rest)| rest.split_once('"')).unwrap_or_else(|| panic!("{list}")).0;
+    crate::made_up::claude_conversation(&host.0, folder, KEPT, "Why does the login fail?", "Login", crate::made_up::now());
+    let told = host.ok(&["tasks", "add", "Look again", "--when", "daily 22:00", "--words", "Does it still fail?", "--conversation", "claude", KEPT]);
+    assert!(told.contains(&format!(r#""folder":"{folder}""#)), "{told}");
+    let look = told.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).unwrap().0;
+    let mut app = window(&host);
+    row_says(&mut app, look, " Look again | No runs yet | Not run yet");
+    assert!(app.row("local.Fix_login").is_some(), "{}", app.scene());
+}
+
 /// A right press on a task's row in the Sidebar offers its last run, the
 /// task on its page, and all that page can do with it; what is done there
 /// the row says at once.

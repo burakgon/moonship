@@ -77,13 +77,14 @@ impl Bar {
     }
 
     /// The tasks whose rows stand in the project block of group `at`
-    /// beginning at `row`: those of its folder, and those whose runs made a
-    /// workspace there.
+    /// beginning at `row`: those of its folder, those of a conversation in
+    /// the folder of a workspace there, and those whose runs were in one.
     pub(super) fn tasks_in(&self, at: usize, row: usize) -> Vec<usize> {
         let Some(group) = self.list.groups.get(at).filter(|group| group.name == self.list.active) else { return Vec::new() };
         let block = group.block(row);
         let Some(first) = block.first() else { return Vec::new() };
-        let here = |task: &TaskLine| task.folder == first.root || block.iter().any(|entry| task.workspaces.contains(&entry.workspace));
+        let folder = |entry: &list::Entry| self.projects.workspaces.iter().find(|ws| ws.id == entry.workspace).map(|ws| &ws.folder);
+        let here = |task: &TaskLine| task.folder == first.root || block.iter().any(|entry| task.workspaces.contains(&entry.workspace) || folder(entry) == Some(&task.folder));
         self.tasks.iter().enumerate().filter(|(_, task)| here(task)).map(|(index, _)| index).collect()
     }
 
