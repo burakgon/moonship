@@ -983,6 +983,68 @@ fn pulls_of_orbit(host: &Client) -> App {
     app
 }
 
+/// A workspace asked for on a pull request's branch and not made says why
+/// where the person is by then, though the list was put away meanwhile.
+#[test]
+fn a_workspace_not_made_on_a_pull_requests_branch_says_why_with_the_list_gone() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    offered_a_workspace(&mut app);
+    app.at_once(&["click-on pulls start-go".to_owned(), "command 7".to_owned()]);
+    until(|| !app.scene().contains("\npulls page "));
+    see(&mut app, " #119 of Orbit: topic-119 is not among the project's branches on GitHub.");
+}
+
+/// Presses "Start a Workspace on This Branch" of #119, and has it open with
+/// a Terminal alone.
+fn offered_a_workspace(app: &mut App) {
+    app.click("pulls row #119");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")));
+    app.click("pulls action Start a Workspace on This Branch");
+    see(app, "\npulls start-go ");
+    app.click("pulls start-agent");
+    app.choose("A Terminal alone");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls start-agent ") && line.ends_with(' ')));
+}
+
+/// A workspace started on a pull request's branch and ready once another
+/// computer is in front takes nobody to that one's Terminal of the same
+/// number: it waits in the Sidebar, under its own.
+#[test]
+fn a_workspace_of_a_pull_request_ready_with_another_computer_in_front_opens_nothing_there() {
+    let pair = Pair::new();
+    let mut app = pulls_of_orbit(&pair.here);
+    // Its branch is at a stand-in for GitHub in a folder.
+    let folder = pair.here.0.join("Orbit");
+    let there = pair.here.0.join("team/Orbit.git");
+    git(&folder, &pair.here.0, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&folder, &pair.here.0, &["clone", "-q", "--bare", folder.to_str().unwrap(), there.to_str().unwrap()]);
+    git(&there, &pair.here.0, &["branch", "topic-119"]);
+    git(&folder, &pair.here.0, &["config", "--global", &format!("url.{}.insteadOf", there.display()), "git@github.com:team/Orbit.git"]);
+    git(&folder, &pair.here.0, &["fetch", "-q", "origin"]);
+    // Its first Terminal is the second here; studio has two.
+    terminal_in(&pair.there, "Harbor", "First");
+    terminal_in(&pair.there, "Harbor", "Second");
+    pair.there.ok(&["focus", "1"]);
+    until(|| app.row("studio.Harbor").is_some());
+    offered_a_workspace(&mut app);
+    let core = std::fs::read_to_string(pair.here.0.join("r/core.pid")).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let held = PausedBridge(Some(core));
+    app.click("pulls start-go");
+    until(|| app.scene().lines().any(|line| line.starts_with("pulls start-go ") && line.contains(" working")));
+    app.menu_from("button computers");
+    app.choose("studio");
+    see(&mut app, "active-computer studio ");
+    until(|| front(&app.scene()) == "tab 1");
+    drop(held);
+    until(|| pair.here.ok(&["projects", "list"]).contains("Bump the renderer"));
+    until(|| app.row("local.Review:_Bump_the_renderer").is_some());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let scene = app.scene();
+    assert!(scene.contains("active-computer studio ") && front(&scene) == "tab 1", "{scene}");
+}
+
 /// Whether the saved views are those named, in their order.
 fn views_are(app: &mut App, names: &[&str]) -> bool {
     let scene = app.scene();

@@ -546,7 +546,7 @@ fn open(
         issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
-        pulls_begun: None,
+        pulls_begun: Vec::new(),
         projects_page: None,
         usage_popover: None,
         awake_card: None,
@@ -1221,9 +1221,9 @@ struct Viewer {
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
     pulls_page: Option<super::pulls_page::PullsPage>,
-    /// A workspace being started on a pull request's branch: what comes of
-    /// it, and what was asked (0.31).
-    pulls_begun: Option<(std::sync::mpsc::Receiver<Result<u32, String>>, super::pulls_page::Begin)>,
+    /// The workspaces being started on pull requests' branches: what comes
+    /// of each, on which computer, and what was asked (0.31).
+    pulls_begun: Vec<(std::sync::mpsc::Receiver<Result<u32, String>>, Connection, super::pulls_page::Begin)>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,

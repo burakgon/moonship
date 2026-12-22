@@ -232,12 +232,13 @@ impl Viewer {
     fn begin_pull_workspace(&mut self, view: View, begin: Begin) {
         let Some(project) = self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == begin.row.root)) else {
             if let Some(page) = &mut self.pulls_page {
-                page.start_ended(Some("This project is not on this computer any more.".into()));
+                page.start_failed(&begin.row, "This project is not on this computer any more.");
             }
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
+        let route = connection.clone();
         let branch = begin.row.branch.clone();
         let (name, agent) = (begin.name.clone(), begin.agent.clone());
         // The pull request as the agent's first message, where asked.
@@ -273,30 +274,44 @@ impl Viewer {
                 waker.wake();
             }
         });
-        self.pulls_begun = Some((rx, begin));
+        self.pulls_begun.push((rx, route, begin));
     }
 
-    /// What came of a workspace started on a pull request's branch.
+    /// What came of the workspaces started on pull requests' branches. The
+    /// Terminal of one comes in front while the page it was started from is
+    /// there and no other's sheet is open: else the person went on, perhaps
+    /// to another computer, and finds it in the Sidebar. Why one was not
+    /// made is said wherever they are.
     pub(super) fn tend_pull_begun(&mut self, view: View) {
-        let Some((rx, _)) = &self.pulls_begun else { return };
-        let Ok(made) = rx.try_recv() else { return };
-        self.pulls_begun = None;
-        match made {
-            Ok(terminal) => {
-                if let Some(page) = &mut self.pulls_page {
-                    page.start_ended(None);
+        use std::sync::mpsc::TryRecvError;
+        let mut ended = Vec::new();
+        self.pulls_begun.retain_mut(|(rx, route, begin)| {
+            let made = match rx.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => Err("It stopped before it was answered.".into()),
+                Ok(made) => made,
+            };
+            ended.push((made, route.clone(), begin.row.clone()));
+            false
+        });
+        for (made, route, row) in ended {
+            let here = self.connection.same(&route);
+            let page = self.pulls_page.as_mut().filter(|_| here);
+            match made {
+                Ok(terminal) => {
+                    if page.is_some_and(|page| !page.starts_another(&row)) {
+                        self.close_pulls_page(view);
+                        self.visit_terminal(view, &route, terminal);
+                    }
                 }
-                self.close_pulls_page(view);
-                let route = self.connection.clone();
-                self.visit_terminal(view, &route, terminal);
-            }
-            Err(why) => {
-                if let Some(page) = &mut self.pulls_page {
-                    page.start_ended(Some(why));
+                Err(why) => {
+                    if !page.is_some_and(|page| page.start_failed(&row, &why)) {
+                        self.tell_failure(view, &format!("#{} of {}: {why}", row.number, row.project));
+                    }
                 }
             }
+            view.request_frame();
         }
-        view.request_frame();
     }
 
     pub(super) fn draw_pulls_page(&self, view: View, over: &mut Vec<Mark<'_>>) {

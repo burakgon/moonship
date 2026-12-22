@@ -614,6 +614,12 @@ pub struct Start {
     pub failed: Option<String>,
 }
 
+impl Start {
+    fn of(&self, row: &Row) -> bool {
+        self.row.root == row.root && self.row.number == row.number
+    }
+}
+
 /// What the window starts: a workspace of `name` on the pull request's
 /// branch, its agent, and whether the pull request goes in its message.
 pub struct Begin {
@@ -790,16 +796,17 @@ impl PullsPage {
         self.focus = Some(Spot::StartName);
     }
 
-    /// What became of the start: none, or why it failed.
-    pub fn start_ended(&mut self, failed: Option<String>) {
-        match failed {
-            Some(why) => {
-                if let Some(start) = &mut self.start {
-                    (start.working, start.failed) = (false, Some(why));
-                }
-            }
-            None => self.start = None,
-        }
+    /// Why no workspace was started on `row`: said in its sheet, where that
+    /// is still open. Whether it was.
+    pub fn start_failed(&mut self, row: &Row, why: &str) -> bool {
+        let Some(start) = self.start.as_mut().filter(|start| start.of(row)) else { return false };
+        (start.working, start.failed) = (false, Some(why.to_owned()));
+        true
+    }
+
+    /// Whether the sheet of another pull request than `row` is open.
+    pub fn starts_another(&self, row: &Row) -> bool {
+        self.start.as_ref().is_some_and(|start| !start.of(row))
     }
 
     pub fn start_agent(&mut self, agent: &str) {
