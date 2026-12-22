@@ -311,6 +311,12 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// How far the list and the detail can be scrolled: to the end of each.
+    fn ends(&self, scale: f64) -> (f64, f64) {
+        let end = |full: i32, view: Rect| f64::from((full - view.height).max(0)) / scale;
+        (end(self.rows_full, self.rows_view), end(self.detail_full, self.detail_view))
+    }
+
     /// What can be pressed, in the order Tab goes through them.
     fn spots(&self) -> Vec<(Spot, Rect)> {
         let mut spots: Vec<(Spot, Rect)> = Vec::new();
@@ -512,7 +518,21 @@ impl ProjectsPage {
         self.saved.as_ref().filter(|(saved, _)| saved == key).map(|_| Part::Saved)
     }
 
+    /// The page as it is scrolled. What it shows can be shorter now than as
+    /// it was scrolled, as workspaces go: its end is then at the foot of its
+    /// view, and never above it.
     pub fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+        let layout = self.lay_out_at((self.list_top, self.detail_top), size, scale);
+        let (list, detail) = layout.ends(scale);
+        if self.list_top <= list && self.detail_top <= detail {
+            return layout;
+        }
+        self.lay_out_at((self.list_top.min(list), self.detail_top.min(detail)), size, scale)
+    }
+
+    /// The page with its list and its detail scrolled to `tops`.
+    fn lay_out_at(&self, tops: (f64, f64), size: (usize, usize), scale: f64) -> Layout {
+        let (list_top, detail_top) = tops;
         let px = |n: f64| (n * scale).round() as i32;
         let (w, h) = (size.0 as i32, size.1 as i32);
         let room = w - 2 * px(MARGIN);
@@ -598,7 +618,7 @@ impl ProjectsPage {
         if !section.projects.is_empty() {
             picks.push(Pick::Cleanup(None));
         }
-        let mut ry = rows_view.y - px(self.list_top);
+        let mut ry = rows_view.y - px(list_top);
         for pick in picks {
             layout.rows.push((pick, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(ROW) }));
             ry += px(ROW + ROW_GAP);
@@ -609,7 +629,7 @@ impl ProjectsPage {
             layout.archived = Some((archived, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(28.) }));
             ry += px(28. + ROW_GAP);
         }
-        layout.rows_full = ry + px(self.list_top) - rows_view.y;
+        layout.rows_full = ry + px(list_top) - rows_view.y;
         layout.list = list;
         layout.rows_view = rows_view;
         // The detail: a project's head and its tabs stand still over the
@@ -640,14 +660,14 @@ impl ProjectsPage {
             }
         }
         let label = if matches!(self.chosen, Pick::Project(_)) { LABEL_TAB } else { LABEL };
-        let mut form = Form { parts: Vec::new(), x: inner.x, w: inner.width, y: form_top - px(self.detail_top), scale, label };
+        let mut form = Form { parts: Vec::new(), x: inner.x, w: inner.width, y: form_top - px(detail_top), scale, label };
         match &self.chosen {
             Pick::All => self.all_parts(section, &mut form),
             Pick::Project(root) => self.project_parts(section, root, &mut form),
             Pick::Add => self.add_parts(section, &mut form),
             Pick::Cleanup(of) => self.cleanup_parts(section, of.as_deref(), &mut form),
         }
-        layout.detail_full = form.y + px(self.detail_top) - view.y + px(24.);
+        layout.detail_full = form.y + px(detail_top) - view.y + px(24.);
         layout.parts = form.parts;
         layout.foot = foot;
         layout.detail = detail;
@@ -1795,8 +1815,8 @@ impl ProjectsPage {
         } else {
             return;
         };
-        let room = f64::from((layout.detail_full - layout.detail_view.height).max(0)) / scale;
-        self.detail_top = (self.detail_top + by).clamp(0., room);
+        let (_, end) = layout.ends(scale);
+        self.detail_top = (self.detail_top.min(end) + by).clamp(0., end);
     }
 
     fn take_event(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -1920,12 +1940,11 @@ impl ProjectsPage {
             Event::Scroll(scroll) => {
                 let (x, y) = (scroll.x, scroll.y);
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                let (list, detail) = layout.ends(scale);
                 if layout.rows_view.contains(x, y) {
-                    let room = f64::from((layout.rows_full - layout.rows_view.height).max(0)) / scale;
-                    self.list_top = (self.list_top - by).clamp(0., room);
+                    self.list_top = (self.list_top.min(list) - by).clamp(0., list);
                 } else if layout.detail_view.contains(x, y) {
-                    let room = f64::from((layout.detail_full - layout.detail_view.height).max(0)) / scale;
-                    self.detail_top = (self.detail_top - by).clamp(0., room);
+                    self.detail_top = (self.detail_top.min(detail) - by).clamp(0., detail);
                 }
                 self.hover = None;
             }
@@ -1997,6 +2016,7 @@ impl ProjectsPage {
         let Some(at) = layout.rows.iter().position(|(pick, _)| *pick == self.chosen) else { return };
         let top = at as f64 * (ROW + ROW_GAP);
         let room = f64::from(layout.rows_view.height) / scale;
+        self.list_top = self.list_top.min(layout.ends(scale).0);
         if top < self.list_top {
             self.list_top = top;
         } else if top + ROW > self.list_top + room {

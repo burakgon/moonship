@@ -462,3 +462,38 @@ fn a_moved_project_of_another_computer_is_found_by_a_folder_from_its_home() {
     until(|| pair.there.ok(&["projects", "list"]).contains(moved.to_str().unwrap()));
     see(&mut app, "\nprojects-row Moved ");
 }
+
+#[test]
+fn what_stays_of_a_long_list_of_workspaces_is_in_sight_as_the_others_are_deleted() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    let names: Vec<String> = (1..=12).map(|n| format!("Task {n}")).collect();
+    workspaces(&host, &orbit, &names.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut app = page(&host, &["local.Orbit"]);
+    app.ask("resize 1000 640");
+    app.click("projects-row cleanup");
+    see(&mut app, "\nprojects-tick Task-12 ");
+    let ticks = |app: &mut App| -> Vec<String> { app.scene().lines().filter(|line| line.starts_with("projects-tick ")).map(str::to_owned).collect() };
+    // Down to the end of the list, all but the last one ticked on the way.
+    let (x, y) = app.center_of("projects-title");
+    for n in 1..12 {
+        let tick = format!("projects-tick Task-{n}");
+        for _ in 0..40 {
+            let line = ticks(&mut app).into_iter().find(|line| line.starts_with(&format!("{tick} "))).unwrap();
+            if line.contains(" on") {
+                break;
+            }
+            if line.contains(" hidden") {
+                app.ask(&format!("wheel {x} {} -1", y + 200));
+            } else {
+                app.click(&tick);
+                app.ask(&format!("wheel {x} {} -1", y + 200));
+            }
+        }
+    }
+    app.ask(&format!("wheel {x} {} -400", y + 200));
+    assert_eq!(ticks(&mut app).iter().filter(|line| line.contains(" on")).count(), 11, "{}", app.scene());
+    app.click("button projects-delete");
+    until(|| ticks(&mut app).len() == 1);
+    until(|| ticks(&mut app)[0].starts_with("projects-tick Task-12 ") && !ticks(&mut app)[0].contains(" hidden"));
+}
