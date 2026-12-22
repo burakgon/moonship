@@ -230,17 +230,17 @@ pub(crate) fn json(programs: &[(String, &str)], live: &[Live], places: &HashMap<
         .iter()
         .map(|e| {
             format!(
-                r#"{{"terminal":{},"project":{},"workspace":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{}}}"#,
+                r#"{{"terminal":{},"app":{},"status":{},"inferred":{},"accepting":{},"parent":{},"kind":{},"openAsyncQuestions":{},"project":{},"workspace":{}}}"#,
                 e.terminal,
-                of(places.get(&e.terminal).map(|p| &p.project)),
-                of(places.get(&e.terminal).map(|p| &p.workspace)),
                 quoted(&e.app),
                 quoted(&e.status),
                 e.inferred,
                 e.accepting,
                 e.parent,
                 quoted(&e.kind),
-                e.questions
+                e.questions,
+                of(places.get(&e.terminal).map(|p| &p.project)),
+                of(places.get(&e.terminal).map(|p| &p.workspace)),
             )
         })
         .collect::<Vec<_>>();
@@ -262,8 +262,9 @@ mod tests {
         assert!(places_in("busy").is_empty() && places_in("{}").is_empty());
         let live = |terminal: u32| Live { terminal, app: "codex".into(), status: "idle".into(), inferred: false, accepting: false, parent: 0, kind: String::new(), questions: 0 };
         let told = json(&[], &[live(3), live(12), live(40)], &places);
-        assert!(told.contains(r#"{"terminal":3,"project":"Orbit","workspace":"fix-login","app":"codex""#), "{told}");
-        assert!(told.contains(r#"{"terminal":12,"project":"notes","workspace":"notes","#), "{told}");
-        assert!(told.contains(r#"{"terminal":40,"project":null,"workspace":null,"#), "{told}");
+        let of = |terminal: u32| told.split(&format!(r#""terminal":{terminal},"#)).nth(1).and_then(|rest| rest.split('}').next()).unwrap_or_default();
+        assert!(of(3).ends_with(r#""project":"Orbit","workspace":"fix-login""#), "{told}");
+        assert!(of(12).ends_with(r#""project":"notes","workspace":"notes""#), "{told}");
+        assert!(of(40).ends_with(r#""project":null,"workspace":null"#), "{told}");
     }
 }

@@ -271,6 +271,9 @@ pub const RAN: i8 = 2;
 
 /// What stands between a command and what it printed.
 pub const RAN_GAP: f64 = 13.;
+/// Between two texts of a folded turn, beyond a paragraph's space: work was
+/// done between them that is out of sight.
+const APART: f64 = 16.;
 
 /// Where the words after a step's verb begin, and where they end at most;
 /// a Stop of its own takes its room at the end.
@@ -755,6 +758,7 @@ impl<'a> Builder<'a> {
                 let wrong = self.opened.shows == Steps::HideWorked;
                 let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
                 let answers = answers(inside);
+                let mut left_out = false;
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
                         "user" => true,
@@ -765,7 +769,14 @@ impl<'a> Builder<'a> {
                         _ => false,
                     };
                     if shown && item.inside.is_none() {
+                        // What it said before the work left out here is not
+                        // one text with what it said after.
+                        if std::mem::take(&mut left_out) && item.kind == "text" && self.last == Some(Kind::Text) {
+                            self.y += APART;
+                        }
                         self.item(item, 0);
+                    } else {
+                        left_out = true;
                     }
                 }
                 // What the turn left running in the background is in sight
@@ -1688,6 +1699,10 @@ mod tests {
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
         let said: Vec<_> = built.rows.iter().filter(|row| ["b", "c", "d", "e", "a", "q1", "q2", "q3"].contains(&row.id.as_str()) && row.part == 0).map(|row| row.id.as_str()).collect();
         assert_eq!(said, ["q1", "b", "q2", "q3", "d", "e"], "{:?}", kinds(&built));
+        // The answer stands apart from the last words, which would read as
+        // a part of it: steps between them are out of sight.
+        let row = |id: &str| built.rows.iter().find(|row| row.id == id && row.part == 0).unwrap();
+        assert_eq!(row("e").y - row("d").y - row("d").height, 10. + APART);
     }
 
     #[test]

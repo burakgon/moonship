@@ -20,9 +20,9 @@ fn discovery_separates_executables_from_settings_reports_and_finished_work() {
     let id = open_agent(&ms);
     let ended = ms.open(&["sh", "-c", r"printf '\033]7501;state=done:app=old\007'"]);
     assert_eq!(ms.exit_code(&ended), Some(0));
-    assert_eq!(ms.ok(&["agents"]), format!("{programs}live\t{id}\ttest-agent\tworking\treported\tstatus-only\n"));
+    assert_eq!(ms.ok(&["agents"]), format!("{programs}live\t{id}\ttest-agent\tworking\treported\tstatus-only\tproject=folder\tworkspace=folder\n"));
     let json = ms.ok(&["agents", "--json"]);
-    assert!(json.contains(r#"{"name":"codex","availability":"available"}"#) && !json.contains("old"), "{json}");
+    assert!(json.contains(r#"{"name":"codex","availability":"available"}"#) && !json.contains(r#""app":"old""#), "{json}");
     assert!(
         json.contains(&format!(r#""terminal":{id},"app":"test-agent","status":"working","inferred":false,"accepting":false"#)),
         "{json}"
