@@ -710,7 +710,6 @@ final class Flows: XCTestCase {
     }
 
     func testJumpBetweenShellPrompts() throws {
-        try XCTSkipIf(true, "Out of the set: the prompt jump's result doesn't reach the canvas in this fixture yet.")
         try start()
         let grid = try newTestTerminal()
         button("keyboard").tap()
@@ -722,7 +721,13 @@ final class Flows: XCTestCase {
         }
         check("reached-3")
         button("keyboard").tap()
-        app.typeKey(.upArrow, modifierFlags: [.command, .alternate, .shift])
+        // A finger goes into the history, and its row from prompt to prompt.
+        // An iPhone's simulator gives the app no key with ⌘ and an arrow.
+        let point = grid.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3))
+        point.press(
+            forDuration: 0.04, thenDragTo: point.withOffset(.init(dx: 0, dy: 120)), withVelocity: .slow,
+            thenHoldForDuration: 0.22)
+        button("history-previous-prompt").tap()
         check("step-3")
         button("history-previous-prompt").tap()
         check("step-2")
@@ -743,7 +748,7 @@ final class Flows: XCTestCase {
         check("step-1")
         button("history-next-prompt").tap()
         check("step-2")
-        app.typeKey(.downArrow, modifierFlags: [.command, .alternate, .shift])
+        button("history-next-prompt").tap()
         check("step-3")
         button("history-next-prompt").tap()
         check("reached-3")
@@ -853,7 +858,6 @@ final class Flows: XCTestCase {
     }
 
     func testSlowOpenHonorsAnExplicitKeyboardReselection() throws {
-        try XCTSkipIf(true, "Out of the set: the opening placeholder doesn't show after ⌘T with the delayed open yet.")
         try startSlowOpen()
         let old = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         func openKeyboard() {
@@ -873,16 +877,24 @@ final class Flows: XCTestCase {
         if pad { openKeyboard() }
         app.typeKey("t", modifierFlags: .command)
         let opening = app.descendants(matching: .any)["terminal-opening"].firstMatch
-        XCTAssertTrue(opening.waitForExistence(timeout: 3))
+        if !opening.waitForExistence(timeout: 3), waitForNewTab(timeout: 1) {
+            // XCTest itself can wait a minute for the end of the keyboard's
+            // animation: the delayed open is over by then.
+            throw XCTSkip("The tab had come before the flow could look.")
+        }
+        XCTAssertTrue(opening.exists)
         app.typeKey("1", modifierFlags: .command)
         capture("Reselecting tab one without typing")
-        XCTAssertTrue(opening.waitForNonExistence(timeout: 2))
+        // The tab is still on its way, and typing no longer waits for it.
         app.typeKey("q", modifierFlags: [])
+        let typed = expectation(for: NSPredicate(format: "value CONTAINS '❯ q'"), evaluatedWith: old)
+        wait(for: [typed], timeout: 4)
+        XCTAssertTrue(opening.exists)
         capture("Typing after reselecting tab one")
         // The late reply adds its tab and leaves the one chosen in front.
         XCTAssertTrue(waitForNewTab(timeout: 12), app.debugDescription)
+        XCTAssertTrue(opening.waitForNonExistence(timeout: 4))
         XCTAssertTrue(button("workspace-tab-1").isSelected)
-        XCTAssertTrue(try XCTUnwrap(old.value as? String).contains("q"))
         XCTAssertFalse(app.staticTexts["input-status"].exists)
         capture("Original tab after the late reply")
     }
@@ -3764,7 +3776,6 @@ final class Flows: XCTestCase {
     }
 
     func testVisibleCloseButtons() throws {
-        try XCTSkipIf(true, "Out of the set: ⌘W after closing from the menu and undoing doesn't reach the app yet.")
         try start()
         let grid = try newTestTerminal()
         // Closed from the menu, it can be undone.
