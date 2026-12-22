@@ -632,7 +632,10 @@ pub struct AgentPicker {
     /// What typing found, and the one Return takes.
     found: Vec<Found>,
     found_at: usize,
+    /// The first of them in sight, and how much of a row the wheel has
+    /// turned past it.
     found_top: usize,
+    found_rest: f64,
     /// The door the keys are on, past the last row of their column.
     door: Option<Door>,
     /// The profile it opened on: "New Profile…" is for its agent.
@@ -789,6 +792,7 @@ impl AgentPicker {
             found: vec![],
             found_at: 0,
             found_top: 0,
+            found_rest: 0.,
             door: None,
             opened_on: None,
             wanted: None,
@@ -972,10 +976,9 @@ impl AgentPicker {
             };
             (self.id_of(row), row, found)
         });
+        let (found, top) = (self.found.clone(), (self.found_top, self.found_rest));
         self.offers = offers;
-        if self.places() != places {
-            self.moved = Some(Instant::now());
-        }
+        let mut moved = self.places() != places;
         self.at = match held {
             Some(id) => self.row_of(&id).unwrap_or(Row::Shell),
             None if self.rows().contains(&self.at) => self.at,
@@ -1001,17 +1004,18 @@ impl AgentPicker {
             };
             self.found_at = self.found.iter().position(|found| *found == now).unwrap_or(0);
         }
+        (self.found_top, self.found_rest) = top;
+        moved |= self.found != found;
+        if moved {
+            self.moved = Some(Instant::now());
+        }
         new
     }
 
     /// Takes the profiles once the computer told them, and finds again
     /// with the models that came since: whether anything came.
     pub fn poll(&mut self, view: View) -> bool {
-        if self.finding() {
-            let at = self.found.get(self.found_at).cloned();
-            self.refind();
-            self.found_at = at.and_then(|at| self.found.iter().position(|found| *found == at)).unwrap_or(0);
-        }
+        self.find_anew();
         let Some(asked) = &self.asked else { return false };
         match asked.try_recv() {
             Ok(told) => {
@@ -1336,7 +1340,7 @@ impl AgentPicker {
     fn refind(&mut self) {
         let words: Vec<String> = fold(&self.find.value).split_whitespace().map(str::to_owned).collect();
         self.found.clear();
-        (self.found_at, self.found_top) = (0, 0);
+        (self.found_at, self.found_top, self.found_rest) = (0, 0, 0.);
         if words.is_empty() {
             return;
         }
@@ -1358,6 +1362,24 @@ impl AgentPicker {
         rows.sort_by_key(|(grade, _)| *grade);
         models.sort_by_key(|(grade, _)| *grade);
         self.found = rows.into_iter().chain(models).map(|(_, found)| found).collect();
+    }
+
+    /// Finds again what is typed, with what came since: the list stays
+    /// where it is scrolled to and the same row lit, and a press just after
+    /// its rows moved is none.
+    fn find_anew(&mut self) {
+        if !self.finding() {
+            return;
+        }
+        let (before, at, top) = (std::mem::take(&mut self.found), self.found_at, (self.found_top, self.found_rest));
+        self.refind();
+        (self.found_top, self.found_rest) = top;
+        if self.found == before {
+            self.found_at = at;
+            return;
+        }
+        self.found_at = before.get(at).and_then(|lit| self.found.iter().position(|found| found == lit)).unwrap_or(0);
+        self.moved = Some(Instant::now());
     }
 
     fn finding(&self) -> bool {
@@ -1620,7 +1642,7 @@ impl AgentPicker {
         layout.found_area = area;
         let fits = ((area.height - px(2. * PAD) + px(GAP)) / px(ROW + GAP)).max(1) as usize;
         layout.found_room = fits;
-        layout.found = (self.found_top..self.found.len()).take(fits).enumerate().map(|(n, at)| (at, Rect { x: area.x + px(PAD), y: area.y + px(PAD) + px(ROW + GAP) * n as i32, width: area.width - px(2. * PAD), height: px(ROW) })).collect();
+        layout.found = (self.found_top.min(self.found.len().saturating_sub(fits))..self.found.len()).take(fits).enumerate().map(|(n, at)| (at, Rect { x: area.x + px(PAD), y: area.y + px(PAD) + px(ROW + GAP) * n as i32, width: area.width - px(2. * PAD), height: px(ROW) })).collect();
         if self.finding() && self.found.is_empty() {
             layout.note = Some(Rect { x: area.x, y: area.y + px(PAD), width: area.width, height: px(ROW) });
         }
@@ -1959,6 +1981,16 @@ impl AgentPicker {
                 self.reveal(size, scale);
                 outcome
             }
+            Event::Scroll(scroll) if self.finding() => {
+                if layout.card.contains(scroll.x, scroll.y) {
+                    let by = if scroll.precise { scroll.dy / ((ROW + GAP) * scale) } else { scroll.dy };
+                    let most = self.found.len().saturating_sub(layout.found_room) as f64;
+                    let to = (self.found_top as f64 + self.found_rest - by).clamp(0., most);
+                    (self.found_top, self.found_rest) = (to.floor() as usize, to.fract());
+                    self.hover = None;
+                }
+                Outcome::Stay
+            }
             Event::Scroll(scroll) if layout.band.is_some() && layout.card.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy } else { scroll.dy * ROW * scale };
                 self.scroll.set((f64::from(layout.scrolled) - by).round().clamp(0., f64::from(layout.most)) as i32);
@@ -2147,6 +2179,12 @@ impl AgentPicker {
             MouseKind::Down if !layout.card.contains(mouse.x, mouse.y) => Outcome::Close,
             // The rows have only just moved: it was meant for another.
             MouseKind::Down if self.settling() => Outcome::Stay,
+            // A right press on an account under "+" widens it, as its › does;
+            // anywhere else it chooses nothing.
+            MouseKind::Down if mouse.second() => match part {
+                Some(Part::Row(row) | Part::Go(row)) if self.opens() && matches!(row, Row::Account(_)) => self.widen_on(row),
+                _ => Outcome::Stay,
+            },
             // In *fixed* a model is the first step, an effort the last.
             MouseKind::Down if mouse.button == 0 && self.use_ == Use::Fixed => match part {
                 Some(Part::Model(value)) => {
@@ -2168,11 +2206,6 @@ impl AgentPicker {
                     }
                     None => Outcome::Stay,
                 },
-                _ => Outcome::Stay,
-            },
-            // A right press on an account under "+" widens it, as its › does.
-            MouseKind::Down if mouse.button == 1 => match part {
-                Some(Part::Row(row) | Part::Go(row)) if self.opens() && matches!(row, Row::Account(_)) => self.widen_on(row),
                 _ => Outcome::Stay,
             },
             MouseKind::Down if mouse.button == 0 => {
@@ -2285,8 +2318,8 @@ impl AgentPicker {
     /// bottom while more is under it; what typing found as well.
     fn more(&self, layout: &Layout, scale: f64) -> Vec<(&'static str, Rect)> {
         let (area, above, below) = if self.finding() {
-            let shown = layout.found.len();
-            (layout.found_area, self.found_top > 0, self.found_top + shown < self.found.len())
+            let (first, last) = (layout.found.first().map_or(0, |(at, _)| *at), layout.found.last().map_or(0, |(at, _)| at + 1));
+            (layout.found_area, first > 0, last < self.found.len())
         } else if let Some(band) = layout.band {
             (band, layout.scrolled > 0, layout.scrolled < layout.most)
         } else {
@@ -3246,6 +3279,16 @@ mod tests {
         find(&mut picker, "claude", Found::Row(Row::Account(0)));
         picker.take_listed(offers(&[("claude", ""), ("claude@work", "Work")]));
         assert_eq!(picker.found_at, 0);
+        // Whatever wakes the window, the list stays where it was scrolled
+        // to; models that come since move its rows, and it says so.
+        find(&mut picker, "opus", Found::Model(1, "claude-opus-5-5".into()));
+        (picker.found_top, picker.moved) = (1, None);
+        picker.find_anew();
+        assert!(picker.found_top == 1 && !picker.settling() && lit(&picker) == Found::Model(1, "claude-opus-5-5".into()));
+        picker.connection.listed("claude", vec![model("claude-opus-5-6", "Opus 5.6", &[], ""), model("claude-opus-5-5", "Opus 5.5", &["low", "high"], "")]);
+        picker.find_anew();
+        assert!(picker.found_top == 1 && picker.settling() && lit(&picker) == Found::Model(1, "claude-opus-5-5".into()));
+        assert_eq!(picker.found_at, 3);
     }
 
     #[test]
