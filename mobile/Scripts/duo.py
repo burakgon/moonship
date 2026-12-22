@@ -88,11 +88,18 @@ def run(sim, args):
         )
         time.sleep(0.65)
 
+    # Closed again after each checkpoint. One that begins with "Stays open" is
+    # opened in one go, past the book posture, and left so: what a flow finds
+    # after a fold is then seen on the inner screen.
+    opened = False
+
     def capture(step, label):
+        nonlocal opened
         slug = re.sub(r"[^a-zA-Z0-9-]+", "-", label).strip("-")[:80]
-        for posture in ([fixed] if fixed else postures):
+        stays = label.startswith("Stays open")
+        for posture in ([fixed] if fixed else ["cover", "flat"] if stays else postures):
             screen, angle = postures[posture]
-            if not fixed and angle:
+            if not fixed and (angle or opened):
                 hinge(angle)
             file = dest / f"{step:03}-{slug}-{posture}.png"
             subprocess.run(
@@ -100,9 +107,10 @@ def run(sim, args):
                  "--mask=black", str(file)],
                 check=True, timeout=12, stderr=subprocess.DEVNULL,
             )
-        if not fixed:
+        opened = stays
+        if not fixed and not opened:
             hinge(0)
-        print("Captured", fixed or "cover, book and flat", step, label, flush=True)
+        print("Captured", fixed or ("cover and flat" if stays else "cover, book and flat"), step, label, flush=True)
         return file
 
     # Put the private copy beside the original so __TESTROOT__ is the

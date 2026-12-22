@@ -7063,6 +7063,52 @@ final class Flows: XCTestCase {
         capture("Fold, chat, after", fold: false)
     }
 
+    /// A Duo that opens has the tab in front in sight among the others, and
+    /// one that folds and opens again with the browser over the session has
+    /// its list beside the session as the browser closes (a Duo,
+    /// MS_TEST_SCENE=list and MS_TEST_CHAT_PLAY=round,
+    /// MS_TEST_POSTURES='Stays open, session|Stays open, browser').
+    func testFoldingUnderTheBrowserLeavesTheListAndTheTabInFront() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MS_POSTURE_STEPS"]?.contains("Stays open, browser") == true,
+            environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_CHAT_PLAY"] == "round"
+        else {
+            throw XCTSkip("Run on a Duo with MS_TEST_POSTURES='Stays open, session|Stays open, browser'.")
+        }
+        try start(list: true)
+        openPlayed("Waiting")
+        let front = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND selected == true")
+        ).firstMatch
+        XCTAssertTrue(front.waitForExistence(timeout: 5), app.debugDescription)
+        let id = front.identifier
+        continueAfterFailure = true
+        func tabInSight(_ moment: String) {
+            // Between the strip's beginning and the column with "+": the strip
+            // itself may say that it is as wide as all its tabs.
+            let (strip, tab) = (element("workspace-tabs"), app.buttons[id].firstMatch)
+            let column = app.buttons["workspace-new-tab"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 5) && tab.isSelected, moment)
+            XCTAssertGreaterThanOrEqual(tab.frame.minX, strip.frame.minX - 1, moment)
+            XCTAssertLessThanOrEqual(tab.frame.maxX, column.frame.minX, moment)
+        }
+        capture("Stays open, session")
+        sleep(1)
+        tabInSight("The tab in front went out of sight as the Duo opened.")
+        // Begun on the open screen with the browser over the session: there the
+        // first fold took the list, and only a second one brought it back.
+        app.terminate()
+        app.launchArguments += ["-MoonshipTestOpen", "chat:Waiting,sheet:browser"]
+        app.launch()
+        XCTAssertTrue(element("browser-address").waitForExistence(timeout: 15), app.debugDescription)
+        sleep(2)
+        capture("Stays open, browser")
+        button("browser-close").tap()
+        let new = app.buttons["new-workspace"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 5) && new.isHittable, "The list went as the Duo folded.")
+        tabInSight("The tab in front went out of sight as the Duo opened under the browser.")
+    }
+
     // MARK: The phones' 0.29
 
     /// Opens a played chat of 0.29 (MS_TEST_CHAT_PLAY=round) by its name:

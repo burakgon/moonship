@@ -59,6 +59,10 @@ struct PlaceSplit<List: View, Detail: View>: View {
         }
         .navigationSplitViewStyle(.balanced)
         .tint(.primary)
+        // A window that folds has its list again as it opens. The system sees
+        // to that, but not under a cover or a question: there it puts the list
+        // away as the width goes, before the window is narrow, and leaves it so.
+        .onChange(of: size) { if $1 == .compact { visibility = .all } }
     }
 }
 
