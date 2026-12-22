@@ -12,7 +12,7 @@ import Testing
 @MainActor struct AddingTests {
     private static let pin = "SHA256:" + String(repeating: "A", count: 43)
     private static let other = "SHA256:" + String(repeating: "B", count: 42) + "A"
-    private static let device = Data(repeating: 7, count: 16)
+    private nonisolated static let device = Data(repeating: 7, count: 16)
 
     private func window(_ windows: ProfileWindows = ProfileWindows()) -> Fleet {
         let fleet = Fleet(windows: windows)
