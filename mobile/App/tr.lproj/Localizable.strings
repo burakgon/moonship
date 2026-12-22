@@ -352,7 +352,7 @@
 "Terminal input" = "Terminal girişi";
 "Text" = "Metin";
 "Text for the Mac" = "Mac’e yazılacak metin";
-"The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrula ve yeniden eşle.";
+"The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrulayın ve yeniden eşleyin.";
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
 "The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutunuz gönderilmedi.";
@@ -1722,7 +1722,7 @@
 "Screens come with Moonship Direct" = "Ekranlar Moonship Direct ile gelir";
 "Moonship Direct…" = "Moonship Direct…";
 "%@ no longer accepts this device" = "%@ bu aygıtı artık kabul etmiyor";
-"Pair it again with Moonship Direct." = "Moonship Direct ile yeniden eşle.";
+"Pair it again with Moonship Direct." = "Moonship Direct ile yeniden eşleyin.";
 "Screens are not shared" = "Ekranlar paylaşılmıyor";
 "On the Mac: Moonship Direct › Share displays and windows" = "Mac’te: Moonship Direct › Ekran ve pencereleri paylaş";
 "Screen permission needed" = "Ekran izni gerekli";
