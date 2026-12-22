@@ -557,6 +557,15 @@ impl Default for List {
 }
 
 impl List {
+    /// The one list goes on as another computer comes in front, whose `self`
+    /// was. When each temp project was first seen stays with its computer.
+    pub(super) fn go_on_from(&mut self, old: &mut List) {
+        let temps = std::mem::take(&mut self.temps);
+        *self = std::mem::take(old);
+        old.temps = std::mem::replace(&mut self.temps, temps);
+        self.reveal = true;
+    }
+
     /// Whether the list goes on past its box's top, and past its bottom.
     pub(super) fn goes_on(&self) -> (bool, bool) {
         (self.scroll > 0.5, self.scroll + 0.5 < self.most)
@@ -2839,15 +2848,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_computer_keeps_its_heading_and_tells_who_waits() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
-        agent(&mut bar, 1, "blocked", "Which port?");
-        bar.lay_out((1280, 800), 1.);
-        bar.fold_computer("local");
-        assert!(!bar.describe().contains("workspace local.orbit"));
-        let marks = bar.marks(&Theme::named("dark").unwrap());
-        assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
-    #[test]
     fn the_number_keys_count_no_row_that_left_the_list() {
         use crate::rows::{Mark as Placed, Row, Told, Why};
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/old", "old", "old", &[2]), ("orbit", "/w/run", "run", "run", &[3]), ("orbit", "/w/fix", "fix", "fix", &[4]), ("atlas", "", "atlas", "main", &[5]), ("notes", "", "notes", "main", &[6])]);
@@ -2870,6 +2870,15 @@ mod tests {
         assert_eq!(goes(&mut bar), [1, 4, 5, 6]);
     }
 
+    #[test]
+    fn a_folded_computer_keeps_its_heading_and_tells_who_waits() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "blocked", "Which port?");
+        bar.lay_out((1280, 800), 1.);
+        bar.fold_computer("local");
+        assert!(!bar.describe().contains("workspace local.orbit"));
+        let marks = bar.marks(&Theme::named("dark").unwrap());
+        assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
         bar.fold_computer("local");
         assert!(bar.describe().contains("workspace local.orbit"));
     }
@@ -3051,6 +3060,45 @@ mod tests {
         bar.projects.index();
         bar.note_temps();
         assert!(!see(&mut bar).contains("Old_notes"));
+    }
+
+    #[test]
+    fn a_temp_project_tells_no_false_age_once_its_computer_is_in_front_again() {
+        let with = |id: &str| {
+            let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+            let temp = Workspace { id: id.into(), root: "/home/notes".into(), project: "notes".into(), folder: "/home/notes".into(), name: "notes".into(), terminals: vec![5], temp: true, ..bar.projects.workspaces[0].clone() };
+            bar.projects.workspaces.push(temp);
+            bar.sidebar.rows.push(Node::Terminal(5));
+            bar.projects.index();
+            // It was there before the window looked: since when, nobody knows.
+            bar.note_temps();
+            bar
+        };
+        let age = |bar: &mut Bar, computer: &str| {
+            bar.lay_out((1280, 800), 1.);
+            bar.groups_changed(computer, vec![Group { name: computer.into(), ..Group::local() }]);
+            let scene = bar.describe();
+            let line = scene.lines().find(|line| line.starts_with(&format!("temp-end {computer}.notes "))).unwrap_or_else(|| panic!("{scene}")).to_owned();
+            line.rsplit(' ').next().unwrap().to_owned()
+        };
+        let (mut here, mut studio) = (with("t1"), with("t2"));
+        assert_eq!(age(&mut here, "local"), "-");
+        // Another computer in front, whose list is read anew, and back.
+        studio.inherit(&mut here);
+        studio.note_temps();
+        assert_eq!(age(&mut studio, "studio"), "-");
+        here.inherit(&mut studio);
+        here.note_temps();
+        assert_eq!(age(&mut here, "local"), "-");
+        // One that comes while the window looks is as old as that.
+        let new = Workspace { id: "t3".into(), name: "sums".into(), terminals: vec![6], ..here.projects.workspaces[1].clone() };
+        here.projects.workspaces.push(new);
+        here.sidebar.rows.push(Node::Terminal(6));
+        here.projects.index();
+        here.note_temps();
+        here.list.active.clear();
+        age(&mut here, "local");
+        assert!(here.describe().lines().any(|line| line.starts_with("temp-end local.sums ") && line.ends_with(" now")), "{}", here.describe());
     }
 
     /// The line of the scene that begins so, and its rectangle.

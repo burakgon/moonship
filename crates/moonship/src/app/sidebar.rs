@@ -680,8 +680,7 @@ impl Bar {
         self.panel = old.panel;
         self.panel_open = old.panel_open;
         self.panel_width = old.panel_width;
-        self.list = std::mem::take(&mut old.list);
-        self.list.reveal = true;
+        self.list.go_on_from(&mut old.list);
         self.update = old.update.take();
         self.foot.on = old.foot.on;
     }
