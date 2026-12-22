@@ -457,6 +457,7 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
         see(&mut app, " 2 files not committed ");
+        see(&mut app, "change-line 2 ");
         // (Computers is a section of Settings since 0.30, over the panel:
         // no card leaves the panel seen to compare the tab chosen under it.)
         if width == 1280 {
