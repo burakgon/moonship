@@ -1196,19 +1196,13 @@ impl Page {
         // A note under its control: on a second line where one is too
         // narrow for it, never cut.
         let note = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str, ink: Ink| {
-            let fits = |w: &str| (Style::Note.wide(w) * scale).ceil() as i32 <= width;
-            let split = (!fits(words)).then(|| words.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&words[..at]))).flatten();
-            match split {
-                Some(at) => {
-                    l.words.push((words[..at].to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, ink));
-                    l.words.push((words[at + 1..].to_owned(), Rect { x, y: *y + p(19.), width, height: p(16.) }, Style::Note, ink));
-                    *y += p(42.);
-                }
-                None => {
-                    l.words.push((words.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, ink));
-                    *y += p(26.);
-                }
+            let (first, second) = two_lines(words, width, scale);
+            l.words.push((first.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, ink));
+            if let Some(second) = second {
+                l.words.push((second.to_owned(), Rect { x, y: *y + p(19.), width, height: p(16.) }, Style::Note, ink));
+                *y += p(16.);
             }
+            *y += p(26.);
         };
         if self.told.is_none() {
             let words = if self.flying > 0 { "Reading the project’s actions…" } else { "" };
@@ -1220,15 +1214,21 @@ impl Page {
             return;
         }
         if let Some(says) = &self.says {
-            l.words.push((says.clone(), Rect { x: r.x, y: r.y + r.height - p(18.), width: r.width, height: p(16.) }, Style::Note, Ink::Blocked));
+            let (first, second) = two_lines(says, r.width, scale);
+            let mut at = Rect { x: r.x, y: r.y + r.height - p(18.), width: r.width, height: p(16.) };
+            if let Some(second) = second {
+                l.words.push((second.to_owned(), at, Style::Note, Ink::Blocked));
+                at.y -= p(16.);
+            }
+            l.words.push((first.to_owned(), at, Style::Note, Ink::Blocked));
         }
         // A proposal: what it would be, and Keep.
         if let Some(proposal) = self.proposal() {
             l.icons.push((proposal.glyph(), Rect { x: r.x, y, width: p(20.), height: p(24.) }, Ink::Label));
             l.words.push((proposal.name.clone(), Rect { x: r.x + p(30.), y, width: r.width - p(30.), height: p(24.) }, Style::Dialog, Ink::Label));
-            y += p(34.);
-            l.words.push((format!("Found in {}. Nothing runs until you keep it, and then only when you press it{}.", proposal.from, when_words(&proposal.when)), Rect { x: r.x, y, width: r.width, height: p(16.) }, Style::Note, Ink::Secondary));
-            y += p(30.);
+            y += p(31.);
+            note(l, &mut y, r.x, r.width, &format!("Found in {}. Nothing runs until you keep it, and then only when you press it{}.", proposal.from, when_words(&proposal.when)), Ink::Secondary);
+            y += p(7.);
             caption(l, &mut y, r.x, r.width, "Command");
             l.words.push((first_line(&proposal.command), Rect { x: r.x, y, width: r.width, height: p(20.) }, Style::Mono, Ink::Label));
             y += p(36.);
@@ -1510,6 +1510,18 @@ fn when_words(when: &str) -> &'static str {
 /// The form's fields, as `Page::filled` holds them.
 const FIELDS: [Field; 2] = [Field::Name, Field::Command];
 
+/// A note's words in one line, or in two where `width` is too narrow for
+/// them: a sentence to each, if they fit so.
+fn two_lines(words: &str, width: i32, scale: f64) -> (&str, Option<&str>) {
+    let fits = |w: &str| (Style::Note.wide(w) * scale).ceil() as i32 <= width;
+    if fits(words) {
+        return (words, None);
+    }
+    let ends: Vec<usize> = words.match_indices(' ').map(|(at, _)| at).filter(|&at| fits(&words[..at])).collect();
+    let sentence = ends.iter().rev().find(|&&at| words[..at].ends_with('.') && fits(&words[at + 1..]));
+    sentence.or(ends.last()).map_or((words, None), |&at| (&words[..at], Some(&words[at + 1..])))
+}
+
 /// Draws words and icons of the sheet, each in its place.
 fn draw_words(p: &mut Paint<'_, '_>, words: &[(String, Rect, Style, Ink)], icons: &[(Icon, Rect, Ink)], theme: &Theme) {
     for (icon, r, ink) in icons {
@@ -1620,6 +1632,29 @@ mod tests {
         assert_eq!(spot(&l, Spot::RemoveYes), l.head.spots.rect(shared::Part::Go));
         let Outcome::Ask(asks) = page.press(Spot::RemoveYes) else { panic!("nothing asked") };
         assert_eq!(asks, [vec!["remove", "dev"]]);
+    }
+
+    #[test]
+    fn what_a_note_or_a_refusal_says_stands_whole_on_two_lines() {
+        let (size, scale) = ((3472, 2200), 2.);
+        let mut page = page();
+        let on = |page: &Page, start: &str| {
+            let l = page.lay_out(size, scale);
+            let at = l.words.iter().position(|(words, ..)| words.starts_with(start)).unwrap();
+            let cut = l.words.iter().any(|(words, r, style, _)| *style == Style::Note && r.x > l.list.x + l.list.width && style.wide(words) * scale > f64::from(r.width));
+            assert!(!cut, "{:?}", l.words);
+            (l.words[at].1, l.words[at + 1].clone())
+        };
+        page.press(Spot::Proposal("lint".into()));
+        let (first, (words, second, ..)) = on(&page, "Found in package.json.");
+        assert_eq!(words, "Nothing runs until you keep it, and then only when you press it.");
+        assert_eq!((second.x, second.y), (first.x, first.y + 32));
+        // A refusal's last line is at the foot, where one of a line is.
+        page.refused(".moonship/actions.json cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it.".into(), None);
+        let l = page.lay_out(size, scale);
+        let said: Vec<_> = l.words.iter().filter(|(.., ink)| *ink == Ink::Blocked).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said.iter().map(|(_, r, ..)| r.y + r.height).max().unwrap() <= l.list.y + l.list.height, "{said:?}");
     }
 
     #[test]
