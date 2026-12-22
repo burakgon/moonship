@@ -1,9 +1,13 @@
-//! Find in Project: the lines of a project's files that hold some words,
+//! `projects find`: the lines of a project's files that hold some words,
 //! read on the computer the project is on. ripgrep reads them where that
 //! computer has it, else `git grep`, else Moonship walks the folder itself;
 //! where there is Git, what it ignores stays out. A search is bounded in
 //! lines, in time and in the size of a file it reads, and a newer search of
 //! the same workspace stops it.
+//!
+//! The window looks for no words in files any more: a program in a Terminal
+//! asks for this, and the window of an earlier Moonship on another computer,
+//! for which `replacing` stays as well.
 //!
 //! The bounds are those T3 Code and Orca keep (T3 Code's
 //! `apps/server/src/workspace/Layers/WorkspaceEntries.ts`, Orca's

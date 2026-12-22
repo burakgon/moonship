@@ -1,6 +1,7 @@
-//! Replace in files (0.31): the matches of a search changed in the files of
-//! a workspace's project, on the computer that has them, and given back
-//! with Undo.
+//! `projects replace` and `replace-undo`: the matches of a search changed in
+//! the files of a workspace's project, on the computer that has them, and
+//! given back with Undo. The window asks for neither any more: they stay for
+//! the one of an earlier Moonship on another computer.
 //!
 //! What a person saw is what changes. Each file is named with the digest it
 //! had when it was searched: one that changed since is left as it is, as is

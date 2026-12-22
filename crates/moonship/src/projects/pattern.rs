@@ -1,4 +1,4 @@
-//! Regular expressions for Find in files and its Replace (0.31), read and
+//! Regular expressions for `projects find` and `projects replace`, read and
 //! run here, the same on every computer: what the person sees found is
 //! exactly what Replace changes. Run as a Pike machine over a line's
 //! characters, which never backtracks: no pattern makes a search take
