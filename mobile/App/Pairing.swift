@@ -144,7 +144,7 @@ struct SignIn: View {
             case .silent:
                 words(
                     Text(
-                        "It has not answered yet; Moonship keeps trying. It must be awake, and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing."
+                        "It has not answered yet; Moonship keeps trying. Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing."
                     ), ink: Ink.waitingText, id: "sign-in-silent")
             case .stopped(let why):
                 words(Text(verbatim: why), ink: Ink.failedText, id: "sign-in-stopped")

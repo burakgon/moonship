@@ -1869,7 +1869,7 @@
 "Connect only if this code is from your own computer: what you write goes there." = "Yalnızca bu kod kendi bilgisayarınızdansa bağlanın: yazdıklarınız oraya gider.";
 "It was sent to this phone. Connect only if it is yours: what you write goes there." = "Bu telefona gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.";
 "“%@” was sent to this phone" = "“%@” bu telefona gönderildi";
-"Don’t Add" = "Ekleme";
+"Don’t Add" = "Bu Bilgisayarı Ekleme";
 "Both then show six digits to compare." = "Sonra ikisi de karşılaştırmanız için altı rakam gösterir.";
 "You then sign in with its password or a key." = "Sonra parolasıyla ya da bir anahtarla giriş yaparsınız.";
 "%@ is saved at this address with another identity. Nothing is changed. If it was set up anew, remove it on its page, then use its code again." = "%@ bu adreste başka bir kimlikle kayıtlı. Hiçbir şey değiştirilmedi. Bilgisayar baştan kurulduysa onu kendi sayfasından kaldırın, sonra kodunu yeniden kullanın.";
@@ -1912,7 +1912,7 @@
 "This file is not Tailscale’s status. Save it again on the computer." = "Bu dosya Tailscale’in durumu değil. Bilgisayarda yeniden kaydedin.";
 "Use Direct Where Available" = "Varsa Direct Kullan";
 "Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup." = "Bu telefonu oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.";
-"It has not answered yet; Moonship keeps trying. It must be awake, and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing." = "Henüz yanıt vermedi; Moonship denemeyi sürdürüyor. Bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.";
+"It has not answered yet; Moonship keeps trying. Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing." = "Henüz yanıt vermedi; Moonship denemeyi sürdürüyor. Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.";
 "Moonship must be installed there. Without it, choose Shell as its connection." = "Orada Moonship kurulu olmalı. Değilse bağlantısı için Shell’i seçin.";
 "The computer refused it. Check the user and the password. Some computers take only a key." = "Bilgisayar bunu kabul etmedi. Kullanıcıyı ve parolayı denetleyin. Bazı bilgisayarlar yalnızca anahtar kabul eder.";
 "The computer refused this key. Add its public key to ~/.ssh/authorized_keys there." = "Bilgisayar bu anahtarı kabul etmedi. Ortak anahtarını oradaki ~/.ssh/authorized_keys dosyasına ekleyin.";
