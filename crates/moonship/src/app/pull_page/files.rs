@@ -175,7 +175,7 @@ impl Filler for Comments {
             .enumerate()
             .filter(|(_, (path, ..))| *path == file.path)
             .filter_map(|(k, (_, line, old, comments))| {
-                let after = diff.lines.iter().position(|l| if *old { l.old } else { l.new } == Some(*line))?;
+                let after = diff.at_number(*line, *old)?;
                 Some(Gap { key: k as u64, who: Who::Filler, after: after as u32, height: thread_height(comments) })
             })
             .collect();
@@ -556,6 +556,10 @@ impl PullPage {
         let keys = self.keys.get() && self.focus.is_none() && self.review.is_none();
         Paint { marks: &mut *marks, scale }.fill(body, 0., tint(theme.background, 0xff));
         let files = self.files.as_mut()?;
+        // The lines of a thread that was pressed, once all commits are here.
+        if files.of.is_none() && let Some((path, line, old)) = self.files_at.take() {
+            files.page.show_number(&path, line, old);
+        }
         // Its notes are kept in the store of notes, as a diff's are (0.31):
         // what changed here goes there, and back.
         files.page.keep_notes();
@@ -648,6 +652,13 @@ impl PullPage {
             (Some(text), None) if shared.field.as_mut().is_some_and(|field| super::sent_from(&mut field.editor, text)) => shared.field = None,
             _ => {}
         }
+    }
+
+    /// The lines a thread is about, in the changes of the whole pull request.
+    pub(super) fn show_place(&mut self, view: View, at: usize) {
+        let Some(thread) = self.page.as_ref().and_then(|page| page.threads.get(at)) else { return };
+        self.files_at = u32::try_from(thread.line).ok().map(|line| (thread.path.clone(), line, thread.old));
+        self.show_commit(view, None);
     }
 
     /// Commits' "Show its changes", and the whole pull request again.

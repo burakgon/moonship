@@ -404,6 +404,23 @@ impl Kind {
     }
 }
 
+/// `path` as it fits in `room`: whole, or its last parts after "…/"; cut
+/// only at its front, so that its last part, the program's or the
+/// folder's name, stays.
+pub fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
+    let fits = |words: &str| (style.wide(words) * scale).ceil() as i32 <= room;
+    if fits(path) {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    if let Some(short) = (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| fits(short)) {
+        return short;
+    }
+    // Not even its name: as much of its end as fits.
+    let chars: Vec<char> = path.chars().collect();
+    (1..chars.len()).map(|from| format!("…{}", chars[from..].iter().collect::<String>())).find(|short| fits(short)).unwrap_or_else(|| "…".to_owned())
+}
+
 /// How wide a button is with `words` and an icon before them.
 pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
     let px = |n: f64| (n * scale_).round() as i32;

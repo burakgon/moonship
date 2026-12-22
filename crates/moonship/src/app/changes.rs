@@ -593,6 +593,14 @@ impl Changes {
         }
     }
 
+    /// The same for the line with this number in the file as it is now, or,
+    /// for `old`, as it was before the change.
+    pub fn show_number(&mut self, path: &str, number: u32, old: bool) {
+        let section = self.sections.iter().find(|section| section.file.path == path);
+        let line = section.and_then(Section::diff).and_then(|diff| diff.at_number(number, old));
+        self.show_line(path, line.unwrap_or(0));
+    }
+
     /// What stands under its lines is another now, or taller.
     pub fn filled_anew(&mut self) {
         self.dirty = true;

@@ -389,15 +389,6 @@ fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Ve
     lines
 }
 
-/// A path as it fits in `room`: whole, or its last parts after "…/".
-fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
-    if wide(style, path, scale) <= room {
-        return path.to_owned();
-    }
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| format!("…/{}", parts.last().copied().unwrap_or_default()))
-}
-
 /// The detail as rows of a form: a label at the left, a control and what
 /// it does at the right; in a narrow detail the label stands above.
 struct Form {
@@ -680,7 +671,7 @@ impl ProjectsPage {
         form.push(Part::Title(title.into()), Rect { x, y, width: room.max(0), height: form.px(24.) });
         // A folder is cut from its start; a sentence wraps under the title.
         let room = room.max(0);
-        let lines = if line.starts_with(['~', '/']) { vec![fit_path(line, Style::Message, room, form.scale)] } else { lines_of(line, Style::Message, room, 3, form.scale) };
+        let lines = if line.starts_with(['~', '/']) { vec![the::fit_path(line, Style::Message, room, form.scale)] } else { lines_of(line, Style::Message, room, 3, form.scale) };
         let mut below = y + form.px(25.);
         for words in &lines {
             form.push(Part::Words(words.clone(), Ink::Secondary, Style::Message), Rect { x, y: below, width: room, height: form.px(18.) });
@@ -912,7 +903,7 @@ impl ProjectsPage {
         let line = format!("{default}{count}on {}", section.title);
         parts.push((Part::Words(work::fit_words(&line, Style::Message, room, scale), Ink::Secondary, Style::Message), Rect { x, y: tile.y + px(18.), width: room, height: px(18.) }));
         let place = if remote.is_empty() { shown } else { format!("{shown} · {}", remote_shown(&remote)) };
-        parts.push((Part::Words(fit_path(&place, Style::Message, room, scale), Ink::Tertiary, Style::Message), Rect { x, y: tile.y + px(36.), width: room, height: px(17.) }));
+        parts.push((Part::Words(the::fit_path(&place, Style::Message, room, scale), Ink::Tertiary, Style::Message), Rect { x, y: tile.y + px(36.), width: room, height: px(17.) }));
         parts
     }
 
@@ -1002,7 +993,7 @@ impl ProjectsPage {
             let (cx, cw) = form.column();
             let label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(form.label) - form.px(12.) };
             let label_x = if form.stacked() { cx } else { form.x };
-            form.push(Part::Words(fit_path(path, Style::Mono, label_w, form.scale), Ink::Label, Style::Mono), Rect { x: label_x, y, width: label_w, height: form.px(18.) });
+            form.push(Part::Words(the::fit_path(path, Style::Mono, label_w, form.scale), Ink::Label, Style::Mono), Rect { x: label_x, y, width: label_w, height: form.px(18.) });
             let said = sized.map_or_else(|| "Not here now".to_owned(), |(bytes, more)| size(bytes, more));
             form.push(Part::Words(said, Ink::Tertiary, Style::Note), Rect { x: label_x, y: y + form.px(18.), width: label_w, height: form.px(14.) });
             let seg_x = if form.stacked() { cx + cw - form.px(3. * 60.) } else { cx };
@@ -2055,13 +2046,13 @@ impl ProjectsPage {
                     let (line, ink) = if listed.missing {
                         ("Its folder is missing".to_owned(), theme.status_label("blocked"))
                     } else if listed.archived {
-                        (format!("Archived · {}", fit_path(&section.shown(root), Style::Message, text.width - p.px(70.), scale)), c.tertiary)
+                        (format!("Archived · {}", the::fit_path(&section.shown(root), Style::Message, text.width - p.px(70.), scale)), c.tertiary)
                     } else if listed.pinned {
-                        (format!("Pinned · {}", fit_path(&section.shown(root), Style::Message, text.width - p.px(60.), scale)), c.tertiary)
+                        (format!("Pinned · {}", the::fit_path(&section.shown(root), Style::Message, text.width - p.px(60.), scale)), c.tertiary)
                     } else if listed.workspaces > 1 {
-                        (format!("{} workspaces · {}", listed.workspaces, fit_path(&section.shown(root), Style::Message, text.width - p.px(90.), scale)), c.tertiary)
+                        (format!("{} workspaces · {}", listed.workspaces, the::fit_path(&section.shown(root), Style::Message, text.width - p.px(90.), scale)), c.tertiary)
                     } else {
-                        (fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary)
+                        (the::fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary)
                     };
                     p.text(Rect { y: r.y + p.px(24.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
                 }

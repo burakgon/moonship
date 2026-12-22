@@ -86,6 +86,8 @@ enum Spot {
     /// One thread to the agent, and to GitHub.
     Hand(usize),
     ThreadSite(usize),
+    /// The lines a thread is about, in Files.
+    Place(usize),
     Edit,
     Save,
     Unedit,
@@ -310,6 +312,9 @@ pub struct PullPage {
     /// read, why it could not be, and what its gaps share (0.31).
     files: Option<files::FilesView>,
     files_want: Option<String>,
+    /// The lines of a thread that was pressed, until Files shows them: their
+    /// file, their number, and whether that is from before the change.
+    files_at: Option<(String, u32, bool)>,
     /// The diff of all commits, while the tab shows one of them: it comes
     /// back where it was, with the comment being written on it.
     files_all: Option<files::FilesView>,
@@ -375,6 +380,7 @@ fn in_body(spot: Spot) -> bool {
             | Spot::Rerun(_)
             | Spot::Hand(_)
             | Spot::ThreadSite(_)
+            | Spot::Place(_)
             | Spot::Edit
             | Spot::Save
             | Spot::Unedit
@@ -571,6 +577,7 @@ impl PullPage {
             deleting: None,
             files: None,
             files_want: None,
+            files_at: None,
             files_all: None,
             files_reading: false,
             files_failed: None,
@@ -1289,6 +1296,7 @@ impl PullPage {
             Spot::Hand(_) => format!("Puts this thread before {agent}. You read it and send it."),
             Spot::Untold => format!("Puts what waits, with who wrote each comment, before {agent}. You read it and send it."),
             Spot::ThreadSite(_) => format!("Open this thread on {}", page.host),
+            Spot::Place(_) => "Show these lines in Files".into(),
             Spot::LogSite(_) => format!("Open its whole log on {}", page.host),
             Spot::CopyLog(_) => "Copy what is shown of its log".into(),
             Spot::MoreTabs => "More Tabs".into(),
@@ -1330,7 +1338,7 @@ impl PullPage {
         let method = self.method.unwrap_or(Method::Merge).word().to_owned();
         match spot {
             Spot::Tab(tab) => {
-                (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
+                (self.tab, self.chosen, self.scroll, self.files_at) = (tab, true, 0., None);
                 if tab == Tab::Conversation {
                     self.show_outside(view);
                 }
@@ -1380,6 +1388,7 @@ impl PullPage {
                     return Outcome::Url(url);
                 }
             }
+            Spot::Place(at) => self.show_place(view, at),
             Spot::More | Spot::Request => {
                 let Some(under) = scene.place(spot) else { return Outcome::Stay };
                 self.menu_at = Some(under);
@@ -2173,7 +2182,6 @@ impl PullPage {
                 continue;
             }
             // Its head: the file and line, and Resolve.
-            let mut inside = Vec::new();
             let head_y = y + d.px(12.);
             let x = at.x + d.px(14.);
             let resolve_words = if thread.resolved { "Unresolve" } else { "Resolve" };
@@ -2182,13 +2190,23 @@ impl PullPage {
             // Beside Resolve, in words: GitHub, and the agent by its name.
             let site_words = format!("Open on {}", page.host);
             let site_w = super::look::button_wide(&site_words, false, d.scale);
-            let site = Rect { x: resolve.x - d.px(6.) - site_w, width: site_w, ..resolve };
+            // The lines it is about are a press away, while the changes have them.
+            let there = thread.line > 0 && !thread.outdated;
+            let old = if thread.line > 0 && thread.old { "before the change" } else { "" };
+            let beside = if old.is_empty() { 0 } else { d.wide(Style::Note, old) + d.px(14.) } + if thread.outdated { d.wide(Style::Age, "Outdated") + d.px(26.) } else { 0 };
+            // The file's name and the line stay in sight beside the buttons,
+            // which go first: the page's own "…" leads to GitHub too.
+            let least = beside + d.px(38.) + d.wide(Style::Code, place.rsplit('/').next().unwrap_or_default()).min(d.px(220.));
+            let sited = resolve.x - d.px(6.) - site_w > x + least;
+            let site = Rect { x: if sited { resolve.x - d.px(6.) - site_w } else { resolve.x }, width: if sited { site_w } else { 0 }, ..resolve };
             let hand_words = self.ask_words();
             let hand_w = super::look::button_wide(&hand_words, self.agent_icon().is_some(), d.scale);
             let hand = Rect { x: site.x - d.px(6.) - hand_w, width: hand_w, ..resolve };
-            let handy = live && !thread.resolved && self.agent.is_some() && hand.x > x + d.px(160.);
+            let handy = live && !thread.resolved && self.agent.is_some() && hand.x > x + least;
             let head = Rect { x, y: head_y, width: if handy { hand.x } else { site.x } - x - d.px(8.), height: d.px(22.) };
-            inside.push((head, place.clone(), thread.outdated));
+            let named = super::look::fit_path(&place, Style::Code, (head.width - d.px(28.) - beside).max(d.px(24.)), d.scale);
+            let named_w = d.wide(Style::Code, &named);
+            let spot = Rect { x: head.x - d.px(6.), y: head.y - d.px(2.), width: named_w + d.px(34.), height: d.px(26.) };
             y = head_y + d.px(30.);
             // Its comments.
             let mut said = Vec::new();
@@ -2206,19 +2224,26 @@ impl PullPage {
             let card = Rect { x: at.x, y: card_top, width: at.width, height: y - card_top };
             if card.y + card.height >= body.y && card.y <= body.y + body.height {
                 d.card(card, false);
-                for (head, place, outdated) in &inside {
-                    d.icon(Rect { width: d.px(14.), ..*head }, Icon::File, 13., c.secondary);
-                    let pw = d.wide(Style::Code, place).min(head.width - d.px(100.));
-                    d.text(Rect { x: head.x + d.px(22.), width: pw + 1, ..*head }, &visible(place), Style::Code, Align::Start, c.label);
-                    if *outdated {
-                        let tag = Rect { x: head.x + d.px(30.) + pw, y: head.y + d.px(2.), width: d.wide(Style::Age, "Outdated") + d.px(12.), height: d.px(18.) };
-                        d.fill(tag, 5., tint(d.theme.status_label("blocked"), 0x26));
-                        d.text(tag, "Outdated", Style::Age, Align::Center, d.theme.status_label("blocked"));
-                    }
+                if there && d.lit(Spot::Place(index)) {
+                    d.fill(spot, 7., d.theme.over());
+                }
+                d.icon(Rect { width: d.px(14.), ..head }, Icon::File, 13., c.secondary);
+                d.text(Rect { x: head.x + d.px(22.), width: named_w + 1, ..head }, &visible(&named), Style::Code, Align::Start, c.label);
+                let mut after = spot.x + spot.width + d.px(6.);
+                if !old.is_empty() {
+                    d.text(Rect { x: after, width: d.wide(Style::Note, old) + 1, ..head }, old, Style::Note, Align::Start, c.tertiary);
+                    after += d.wide(Style::Note, old) + d.px(8.);
+                }
+                if thread.outdated {
+                    let tag = Rect { x: after, y: head.y + d.px(2.), width: d.wide(Style::Age, "Outdated") + d.px(12.), height: d.px(18.) };
+                    d.fill(tag, 5., tint(d.theme.status_label("blocked"), 0x26));
+                    d.text(tag, "Outdated", Style::Age, Align::Center, d.theme.status_label("blocked"));
                 }
                 d.button(Spot::Resolve(index), resolve, if self.acting.contains(&Spot::Resolve(index)) { "Working…" } else { resolve_words }, Look::Plain, !self.busy(Spot::Resolve(index)));
                 let (site_state, hand_state) = (super::look::State::hover(d.lit(Spot::ThreadSite(index))), super::look::State::hover(d.lit(Spot::Hand(index))));
-                super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, site, &site_words, None, super::look::Kind::Quiet, site_state, d.theme);
+                if sited {
+                    super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, site, &site_words, None, super::look::Kind::Quiet, site_state, d.theme);
+                }
                 if handy {
                     let icon = self.agent_icon();
                     super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, hand, &hand_words, icon, super::look::Kind::Quiet, hand_state, d.theme);
@@ -2247,8 +2272,14 @@ impl PullPage {
             }
             d.hit(Spot::Field(index), field);
             d.hit(Spot::Resolve(index), resolve);
-            d.hit(Spot::ThreadSite(index), site);
-            let _ = writeln!(d.words, "pr thread-site-{index} {site} {site_words}");
+            if sited {
+                d.hit(Spot::ThreadSite(index), site);
+                let _ = writeln!(d.words, "pr thread-site-{index} {site} {site_words}");
+            }
+            if there {
+                d.hit(Spot::Place(index), spot);
+                let _ = writeln!(d.words, "pr place-{index} {spot} {named}{}{old}", if old.is_empty() { "" } else { " " });
+            }
             if handy {
                 d.hit(Spot::Hand(index), hand);
                 let _ = writeln!(d.words, "pr hand-{index} {hand} {hand_words}");

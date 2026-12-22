@@ -233,6 +233,12 @@ impl Diff {
         self.lines[..=last].iter().rposition(|line| line.new.or(line.old).is_some())
     }
 
+    /// Where the line stands that has this number in the file as it is now,
+    /// or, for `old`, as it was before the change.
+    pub fn at_number(&self, number: u32, old: bool) -> Option<usize> {
+        self.lines.iter().position(|line| if old { line.old } else { line.new } == Some(number))
+    }
+
     /// The first line of the file in it: none where only its mode or its
     /// name changed.
     pub(super) fn first_numbered(&self) -> Option<usize> {

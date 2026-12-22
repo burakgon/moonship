@@ -945,6 +945,47 @@ fn a_comment_on_a_line_that_was_taken_away_stands_under_that_line() {
     assert!(y("change-line 3") < y("pr-files thread") && y("pr-files thread") < y("change-line 4"), "{scene}");
 }
 
+/// A press on the lines a thread is about shows them in the changes of the
+/// whole pull request, however far down they are and whatever Files showed
+/// before. A line from before the change says so; one the changes no longer
+/// have is no button.
+#[test]
+fn a_press_on_a_threads_lines_shows_them_in_files() {
+    let host = Client::new();
+    std::fs::write(host.0.join("diff"), rows_of("draw.rs", 0, "drawn twice")).unwrap();
+    let mut app = talked_about(&host, &[]);
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let thread_on = |app: &mut App, place: &str| {
+        let told = page.replace(r#""isOutdated":false,"path":"draw.rs","line":1,"originalLine":1,"#, place);
+        assert_ne!(told, page);
+        std::fs::write(host.0.join("page"), told).unwrap();
+        app.click("pr more");
+        app.ask("context-choose Refresh");
+    };
+    let place = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("pr place-0 ") && line.ends_with(words)));
+    let under = |app: &mut App, line: &str| {
+        see(app, "\npr-files thread ");
+        app.still();
+        let scene = app.scene();
+        let y = |name: &str| rect_of(&scene, &format!("{name} "))[1];
+        assert!(y(line) < y("pr-files thread") && y("pr-files thread") < 1400, "{scene}");
+    };
+    thread_on(&mut app, r#""isOutdated":false,"path":"draw.rs","line":41,"originalLine":41,"#);
+    place(&mut app, " draw.rs:41");
+    app.click("pr place-0");
+    under(&mut app, "change-line 41");
+    // Read again it stays where it is: the press was one.
+    app.click("pr tab-conversation");
+    thread_on(&mut app, r#""isOutdated":false,"path":"draw.rs","line":55,"originalLine":55,"diffSide":"LEFT","#);
+    place(&mut app, " draw.rs:55 before the change");
+    app.click("pr place-0");
+    under(&mut app, "change-line 56");
+    app.click("pr tab-conversation");
+    thread_on(&mut app, r#""isOutdated":true,"path":"draw.rs","line":null,"originalLine":41,"#);
+    until(|| app.scene().lines().any(|line| line.starts_with("pr thread-0 ") && line.ends_with(" outdated")));
+    assert!(!app.scene().contains("\npr place-0 "), "{}", app.scene());
+}
+
 /// New commits come while a comment on a line is written: the diff stays
 /// where it is, the comment goes along with its line and is sent with the
 /// number the line has now; one whose commits came unseen is not sent to
@@ -1068,10 +1109,16 @@ fn one_commits_changes_show_no_comments_and_all_of_them_come_back_in_place() {
     std::fs::write(host.0.join("diff"), rows_of("draw.rs", 0, "drawn twice")).unwrap();
     std::fs::write(host.0.join("one"), rows_of("draw.rs", 0, "drawn once")).unwrap();
     let mut app = talked_about(&host, &[]);
+    // A new file in its place: GitHub's stand-in may be running just now, and
+    // on Linux what runs cannot be written.
     let edit = |file: &str, from: &str, to: &str| {
-        let text = std::fs::read_to_string(host.0.join(file)).unwrap();
+        let (path, next) = (host.0.join(file), host.0.join(format!("{file}.next")));
+        let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(from), "{text}");
-        std::fs::write(host.0.join(file), text.replace(from, to)).unwrap();
+        std::fs::copy(&path, &next).unwrap();
+        std::fs::write(&next, text.replace(from, to)).unwrap();
+        crate::stand_ins::ready_to_run(&next);
+        std::fs::rename(next, path).unwrap();
     };
     edit("gh", "-H) cat \"$HOME/diff\" ;;", "-H) case \"$*\" in */commits/*) cat \"$HOME/one\" ;; *) cat \"$HOME/diff\" ;; esac ;;");
     let commit = format!(r#""commits":{{"nodes":[{{"commit":{{"oid":"{}","messageHeadline":"Draw less","authors":{{"nodes":[{{"user":{{"login":"sam"}}}}]}},"committedDate":"2026-12-19T09:00:00Z"}}}}]}}"#, "a".repeat(40));

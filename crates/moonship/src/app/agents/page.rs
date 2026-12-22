@@ -429,22 +429,6 @@ impl Layout {
     }
 }
 
-/// `path` as it fits in `room`: whole, or its last parts after "…/"; cut
-/// only at its front, so that its last part, the program's or the
-/// folder's name, stays.
-fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
-    if wide(style, path, scale) <= room {
-        return path.to_owned();
-    }
-    let parts: Vec<&str> = path.split('/').collect();
-    if let Some(short) = (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room) {
-        return short;
-    }
-    // Not even its name: as much of its end as fits.
-    let chars: Vec<char> = path.chars().collect();
-    (1..chars.len()).map(|from| format!("…{}", chars[from..].iter().collect::<String>())).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| "…".to_owned())
-}
-
 /// `words` in lines of `room`, at most `most`: broken after a sentence
 /// where one ends, else between words; the last of them cut where the rest
 /// does not fit.
@@ -1239,7 +1223,7 @@ impl Agents {
             // Choose… beside it on this computer: the system's panel.
             let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
             let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
-            parts.push((Part::Field(Control::NewProgram, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            parts.push((Part::Field(Control::NewProgram, the::fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
             if let Some(w) = choose {
                 parts.push((Part::Button(Spot::ChooseProgram, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
             }
@@ -1563,13 +1547,13 @@ impl Agents {
             if !home.is_empty() {
                 let room = (end - x).max(0);
                 if room >= least - px(6.) {
-                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
+                    parts.push((Part::Words(the::fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { x, width: room, ..row }));
                 } else {
                     // Where the buttons leave no room for its own name, on
                     // a line of its own under them, as wide as the row.
                     let under = Rect { y, height: px(18.), ..row };
                     let room = (r.x + r.width - under.x).max(0);
-                    parts.push((Part::Words(fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..under }));
+                    parts.push((Part::Words(the::fit_path(&folder, Style::Code, room, scale), Ink::Tertiary, Style::Code), Rect { width: room, ..under }));
                     y += px(22.);
                 }
             }
@@ -1586,7 +1570,7 @@ impl Agents {
             let whole = centred(row, row.width, CONTROL);
             let choose = (!section.connection.remote()).then(|| button_w("Choose…"));
             let field = Rect { width: whole.width - choose.map_or(0, |w| w + px(8.)), ..whole };
-            parts.push((Part::Field(Control::Program, fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
+            parts.push((Part::Field(Control::Program, the::fit_path(&section.shown(&installed), Style::Mono, field.width - px(20.), scale)), field));
             if let Some(w) = choose {
                 parts.push((Part::Button(Spot::ChooseProgram, "Choose…".to_owned(), Look::Plain), Rect { x: whole.x + whole.width - w, width: w, ..whole }));
             }
@@ -1621,7 +1605,7 @@ impl Agents {
                 parts.push((Part::Words("As it is installed".to_owned(), Ink::Secondary, Style::Quiet), Rect { width: room, ..row }));
             } else if room - how_w >= px(90.) {
                 // How it was installed at the right, beside Change….
-                let path = fit_path(&path, Style::Mono, room - how_w, scale);
+                let path = the::fit_path(&path, Style::Mono, room - how_w, scale);
                 let path_w = wide(Style::Mono, &path, scale).min(room - how_w);
                 parts.push((Part::Words(path, Ink::Label, Style::Mono), Rect { width: path_w, ..row }));
                 if self.is_saved(&Kept::Field(Control::Program)) {
@@ -1631,7 +1615,7 @@ impl Agents {
                     parts.push((Part::Words(how.to_owned(), Ink::Tertiary, Style::Message), Rect { x: end - (how_w - px(12.)), width: how_w - px(12.), ..row }));
                 }
             } else {
-                parts.push((Part::Words(fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
+                parts.push((Part::Words(the::fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
             }
         }
         // What it starts with.
@@ -3521,12 +3505,12 @@ mod tests {
     fn a_path_without_room_keeps_its_last_parts() {
         let path = "~/.config/moonship/homes/claude-work";
         let whole = wide(Style::Code, path, 2.);
-        assert_eq!(fit_path(path, Style::Code, whole, 2.), path);
-        let short = fit_path(path, Style::Code, whole - 2, 2.);
+        assert_eq!(the::fit_path(path, Style::Code, whole, 2.), path);
+        let short = the::fit_path(path, Style::Code, whole - 2, 2.);
         assert!(short.starts_with("…/") && short.ends_with("/homes/claude-work") && wide(Style::Code, &short, 2.) < whole, "{short}");
-        assert_eq!(fit_path(path, Style::Code, wide(Style::Code, "…/claude-work", 2.), 2.), "…/claude-work");
+        assert_eq!(the::fit_path(path, Style::Code, wide(Style::Code, "…/claude-work", 2.), 2.), "…/claude-work");
         // Not even its name: the end of it, never its start.
-        assert_eq!(fit_path(path, Style::Code, wide(Style::Code, "…ude-work", 2.), 2.), "…ude-work");
+        assert_eq!(the::fit_path(path, Style::Code, wide(Style::Code, "…ude-work", 2.), 2.), "…ude-work");
     }
 
     #[test]
