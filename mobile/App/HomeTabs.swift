@@ -48,10 +48,13 @@ struct PlaceSplit<List: View, Detail: View>: View {
     var hinge: CGFloat?
     @ViewBuilder var list: List
     @ViewBuilder var detail: Detail
+    @Environment(\.horizontalSizeClass) private var size
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
-            list.environment(\.asTab, true)
+            // Beside what a row opens, every place's name stands at the left:
+            // the system would centre the short ones alone.
+            list.environment(\.asTab, true).toolbarRole(size == .regular ? .browser : .automatic)
                 .navigationSplitViewColumnWidth(min: hinge ?? 300, ideal: hinge ?? 340, max: hinge ?? 380)
         } detail: {
             // What a row opens keeps a phone's width at least: then the list

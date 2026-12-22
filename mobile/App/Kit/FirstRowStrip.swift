@@ -51,7 +51,7 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
                     if showsStrip && !rests {
                         // The first tab's sign stands on the margin the words beneath keep.
                         strip
-                            .padding(.leading, Measure.margin - 10)
+                            .padding(.leading, Measure.edge - 10)
                             .frame(height: 36).offset(y: rowMiddle - 18)
                             .ignoresSafeArea(.container, edges: .top)
                     }

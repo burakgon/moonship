@@ -151,7 +151,7 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: measure)
-        .padding(.horizontal, Measure.margin).padding(.top, 6)
+        .padding(.horizontal, Measure.edge).padding(.top, 6)
         .padding(.bottom, alone ? Measure.foot(below: below, column: fleet.sideBar) : Measure.gap)
         .animation(.snappy(duration: 0.25), value: notice)
         .animation(.snappy(duration: 0.25), value: layer)
@@ -415,7 +415,7 @@ private struct ChatBeginning: View {
             words
             Color.clear
         }
-        .padding(.horizontal, Measure.margin * 2)
+        .padding(.horizontal, Measure.edge * 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
@@ -590,7 +590,7 @@ struct ChatBubble: View {
     @Environment(\.chatWidth) private var width
 
     /// At most 84 % of the feed's width, and never over the way back's room.
-    private var widest: CGFloat? { width > 0 ? min(width * 0.84, width - 2 * Measure.margin - 40) : nil }
+    private var widest: CGFloat? { width > 0 ? min(width * 0.84, width - 2 * Measure.edge - 40) : nil }
 
     /// The words, on a plane of their own.
     private var said: some View {

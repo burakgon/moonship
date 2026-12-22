@@ -59,7 +59,7 @@ struct ChatListColumn<Content: View>: View {
 
     var body: some View {
         content.frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Measure.margin).frame(maxWidth: measure).frame(maxWidth: .infinity)
+            .padding(.horizontal, Measure.edge).frame(maxWidth: measure).frame(maxWidth: .infinity)
     }
 }
 

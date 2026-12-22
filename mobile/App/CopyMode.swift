@@ -402,9 +402,9 @@ struct SelectionRow: View {
     var body: some View {
         // Both by name where the row has the room; Share's sign alone says it too.
         ViewThatFits(in: .horizontal) {
-            row(inset: Measure.margin)
+            row(inset: Measure.edge)
             row(inset: 10)
-            row(inset: Measure.margin, sharesByName: false)
+            row(inset: Measure.edge, sharesByName: false)
             row(inset: 8, sharesByName: false)
         }
         .frame(height: Measure.target)

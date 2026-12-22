@@ -8,8 +8,17 @@ enum Measure {
     static let target: CGFloat = 44
     /// Between two controls side by side.
     static let gap: CGFloat = 8
-    /// From the screen's edge to the words of a page.
-    static let margin: CGFloat = 16
+    /// From the screen's edge to the words of a page: as far in as the
+    /// system's own titles and cards stand, which is 20 points on a wide
+    /// phone, as either screen of a Duo, and 16 on the others.
+    @MainActor static let margin: CGFloat = {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let screen = scenes.first?.screen.bounds.size else { return edge }
+        return min(screen.width, screen.height) < 414 ? edge : 20
+    }()
+    /// From the edge to a conversation's words and to what stands at a foot,
+    /// where width is dear, and from a capsule's edge to its words.
+    static let edge: CGFloat = 16
     /// The corner of a plane (`AskPlane`, `StepLine`, `NetLine`).
     static let corner: CGFloat = 14
     /// The height of a line on the plane above the field, at the standard text size.

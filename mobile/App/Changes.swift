@@ -170,9 +170,11 @@ struct ChangesView: View {
 
 /// What the rows of Changes and its pages share.
 enum ChangesRow {
-    static let insets = EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin)
+    @MainActor static let insets = EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin)
     /// The column of a row's sign.
     static let sign: CGFloat = 24
+    /// From the edge to the words after a sign.
+    @MainActor static let words = Measure.margin + sign + 12
 }
 
 /// A row's sign, in a column of its own. It grows no further than the column
@@ -450,6 +452,7 @@ private struct FileSection: View {
                     }
                 }
                 .foregroundStyle(Color(uiColor: .secondaryLabel)).titleRow()
+                let words = marked ? ChangesRow.words : Measure.margin
                 ForEach(files, id: \.file.id) { file, tick in
                     HStack(spacing: 0) {
                         if marked {
@@ -464,7 +467,7 @@ private struct FileSection: View {
                     }
                     .listRowInsets(
                         EdgeInsets(top: 0, leading: marked ? 0 : Measure.margin, bottom: 0, trailing: Measure.margin))
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in marked ? 52 : Measure.margin }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in words }
                 }
             }
         }
@@ -480,7 +483,7 @@ private struct FileMark: View {
 
     var body: some View {
         if file.unmerged {
-            StatusGlyph(state: .failed, size: 18).frame(width: 52, height: Measure.target)
+            StatusGlyph(state: .failed, size: 18).frame(width: ChangesRow.words, height: Measure.target)
                 .accessibilityHidden(true)
         } else {
             Button(action: press) {

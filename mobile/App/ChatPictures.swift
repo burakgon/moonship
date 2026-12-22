@@ -310,7 +310,7 @@ struct ChatStrip: View {
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
-        let room = (min(measure, width > 0 ? width : 375) - 2 * Measure.margin) * share - inset
+        let room = (min(measure, width > 0 ? width : 375) - 2 * Measure.edge) * share - inset
         let tiles = ChatTiles(pictures, room: room, folded: unfold != nil)
         HStack(alignment: .top, spacing: ChatTiles.gap) {
             if tiles.more > 0, let unfold { more(tiles, action: unfold) }

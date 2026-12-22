@@ -113,7 +113,7 @@ struct HistoryControls: View {
                     Image(systemName: "arrow.down").font(.footnote.weight(.bold))
                 }
                 .fixedSize()
-                .padding(.horizontal, Measure.margin).frame(height: Measure.target)
+                .padding(.horizontal, Measure.edge).frame(height: Measure.target)
                 .contentShape(.capsule)
                 .glassEffect(.regular.interactive(), in: .capsule)
             }

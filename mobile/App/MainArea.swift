@@ -148,7 +148,7 @@ struct MainArea: View {
                         FormCircle(host: host, terminal: terminal).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, Measure.margin)
+                .padding(.horizontal, Measure.edge)
                 // A short screen keeps no room over the row while someone
                 // types: one more line of the Terminal is worth more. Several
                 // panes have an edge of their own, which touches no key.
@@ -227,7 +227,7 @@ struct MainArea: View {
     /// The line that says which tab closes, with Undo, while the session is in sight.
     @ViewBuilder private var closing: some View {
         if phase == .active, !fleet.locked, let close = fleet.pendingClose, close.host === host, fleet.closesInSession {
-            CloseNotice(ticket: close).id(close.id).padding(.horizontal, Measure.margin).padding(.vertical, Measure.gap)
+            CloseNotice(ticket: close).id(close.id).padding(.horizontal, Measure.edge).padding(.vertical, Measure.gap)
         }
     }
 

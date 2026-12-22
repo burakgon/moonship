@@ -52,7 +52,7 @@ struct NoticeLine: View {
                     .identified(actionID)
             }
         }
-        .padding(.horizontal, Measure.margin).frame(minHeight: Measure.target)
+        .padding(.horizontal, Measure.edge).frame(minHeight: Measure.target)
         .glassEffect(.regular, in: .capsule)
     }
 }

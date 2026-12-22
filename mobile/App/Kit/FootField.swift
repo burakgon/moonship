@@ -48,7 +48,7 @@ struct FootField<Beside: View>: View {
             beside
             field
         }
-        .padding(.horizontal, Measure.margin).padding(.top, 6)
+        .padding(.horizontal, Measure.edge).padding(.top, 6)
         .padding(.bottom, focused.wrappedValue ? Measure.gap : -9)
         .background { FootGround() }
         // Its ground fades in over the list, behind a line that stands over the field.
@@ -148,6 +148,6 @@ struct FootLine: View {
         }
         .font(.footnote)
         .frame(maxWidth: 420).frame(maxWidth: .infinity)
-        .padding(.horizontal, Measure.margin).padding(.top, 6)
+        .padding(.horizontal, Measure.edge).padding(.top, 6)
     }
 }

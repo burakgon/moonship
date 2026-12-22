@@ -90,13 +90,14 @@ struct Said: Equatable, Identifiable {
 /// The line that says it, gone after `NoticeLine.shown`.
 struct SaidLine: View {
     @Binding var said: Said?
+    @Environment(\.footMargin) private var margin
 
     var body: some View {
         if let said {
             NoticeLine(Text(verbatim: said.words), undo: nil)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("place-said")
-                .padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+                .padding(.horizontal, margin ?? Measure.margin).padding(.bottom, Measure.gap)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: said.id) {
                     AccessibilityNotification.Announcement(said.words).post()

@@ -10,6 +10,7 @@ struct MainAction: View {
     var busy = false
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.footMargin) private var margin
 
     init(_ title: Text, busy: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -35,20 +36,43 @@ struct MainAction: View {
         // Off, it lets through what scrolls under it: the ground stands behind it.
         .background { if busy || !enabled { Capsule().fill(Plane.ground) } }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, Measure.margin).padding(.top, 6).padding(.bottom, -9)
+        .padding(.horizontal, margin ?? Measure.margin).padding(.top, 6).padding(.bottom, -9)
     }
+}
+
+extension EnvironmentValues {
+    /// From the edges of a page's room to what stands at its foot, where it
+    /// is not the page's own margin.
+    @Entry var footMargin: CGFloat?
 }
 
 extension View {
     /// Puts what belongs at a page's foot (its `MainAction`, a field) in the
     /// bar along the bottom, where what scrolls passes under the system's edge.
-    func pageFoot(@ViewBuilder _ foot: () -> some View) -> some View {
-        safeAreaBar(edge: .bottom) { foot() }
+    /// `cards`: the page is made of cards, a `Form`'s, and its foot is as wide.
+    func pageFoot(cards: Bool = false, @ViewBuilder _ foot: () -> some View) -> some View {
+        modifier(PageFoot(cards: cards, foot: foot()))
     }
 
     /// A page's one main action at its foot.
     func pageFoot(_ title: Text, busy: Bool = false, action: @escaping () -> Void) -> some View {
         pageFoot { MainAction(title, busy: busy, action: action) }
+    }
+}
+
+private struct PageFoot<Foot: View>: ViewModifier {
+    let cards: Bool
+    let foot: Foot
+    @Environment(Fleet.self) private var fleet
+
+    func body(content: Content) -> some View {
+        // Beside a Duo's column the cards reach its room. Beside the list a
+        // bar at the foot takes the margin before them; this gives it back,
+        // and where they have it, it changes nothing.
+        let column = cards && fleet.sideBar
+        content
+            .safeAreaBar(edge: .bottom) { foot.environment(\.footMargin, column ? 0 : nil) }
+            .safeAreaPadding(.leading, column ? Measure.margin : 0)
     }
 }
 

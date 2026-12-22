@@ -417,7 +417,7 @@ struct TaskPage: View {
             }
         }
         .accessibilityIdentifier("task-page")
-        .pageFoot {
+        .pageFoot(cards: true) {
             VStack(spacing: 0) {
                 PlaceFoot(lone: host, said: said)
                 if host.online, let book, let task { action(task, book) }

@@ -59,6 +59,7 @@ struct PullFilesPage: View {
 
     private func row(_ file: PullMore.File, _ book: PullBook) -> some View {
         let on = file.viewed == "viewed"
+        let words = ChangesRow.words
         return HStack(spacing: 0) {
             Button {
                 book.view(file.path, !on)
@@ -86,7 +87,7 @@ struct PullFilesPage: View {
             .accessibilityIdentifier("pull-file-" + file.path)
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: Measure.margin))
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 52 }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in words }
     }
 }
 
