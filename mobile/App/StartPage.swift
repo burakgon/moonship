@@ -468,6 +468,8 @@ enum StartClaim: Equatable {
     case failed(String)
     /// It cannot go as it is written.
     case stays(String)
+    /// Files chosen for it are not on this device any more.
+    case missing(String)
     /// The agent's plan is used up.
     case spent(String)
     /// The agent is signed out there.
@@ -494,6 +496,7 @@ extension StartNow {
         }
         if let problem = draft.problem { return .failed(problem) }
         if let stays { return .stays(stays) }
+        if !draft.missing.isEmpty { return .missing(KeptFile.gone(draft.missing)) }
         guard let profile, let plan = computer.plans[profile.id] else { return nil }
         // In a Terminal the agent asks for the sign-in itself.
         if plan.problem == .signedOut {
@@ -574,7 +577,7 @@ private struct StartPlane: View {
             }
         case .failed(let why):
             NetLine(.failed, text: Text(verbatim: why)).accessibilityIdentifier("new-workspace-problem")
-        case .stays(let why), .out(let why): NetLine(.needsYou, text: Text(verbatim: why))
+        case .stays(let why), .missing(let why), .out(let why): NetLine(.needsYou, text: Text(verbatim: why))
         case .spent(let why): NetLine(.limited, text: Text(verbatim: why))
         }
     }

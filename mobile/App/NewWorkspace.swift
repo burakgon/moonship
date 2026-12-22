@@ -18,6 +18,8 @@ struct StartAsk {
     var words = ""
     /// Pictures and files that go with the words.
     var files = [Attachment]()
+    /// Those that were chosen for them and are not on this device any more.
+    var missing = [KeptFile]()
     /// How many more are being read.
     var reading = 0
     var computer: UUID?
@@ -49,9 +51,9 @@ struct StartAsk {
     }
 }
 
-/// What a person is writing for new work. It stays while its page is
-/// closed, after the project or the computer changed, and after the app was
-/// closed; only pictures are not kept that long.
+/// What a person is writing for new work, with what goes with the words. It
+/// stays while its page is closed, after the project or the computer changed,
+/// and after the app was closed.
 @MainActor @Observable
 final class StartDraft {
     /// The words' own: those that come next have another.
@@ -75,6 +77,9 @@ final class StartDraft {
             changed()
         }
     }
+    /// Those of them that are not on this device any more: the page says so
+    /// until the words are sent or gone, or another is chosen.
+    private(set) var missing = [KeptFile]() { didSet { if missing != oldValue { keep() } } }
     /// How many more files are being read for the words: they wait for them.
     private(set) var reading = 0 { didSet { wrote() } }
     var computer: UUID?
@@ -167,8 +172,8 @@ final class StartDraft {
     private(set) var ask: StartAsk {
         get {
             StartAsk(
-                id: id, words: words, files: files, reading: reading, computer: computer, source: source, row: row,
-                agent: agent, chat: chat, model: model, place: place, found: found)
+                id: id, words: words, files: files, missing: missing, reading: reading, computer: computer,
+                source: source, row: row, agent: agent, chat: chat, model: model, place: place, found: found)
         }
         set {
             let before = quiet
@@ -177,6 +182,7 @@ final class StartDraft {
             id = newValue.id
             words = newValue.words
             files = newValue.files
+            missing = newValue.missing
             reading = newValue.reading
             computer = newValue.computer
             source = newValue.source
@@ -201,6 +207,7 @@ final class StartDraft {
         let before = quiet
         quiet = quiet || !typing
         defer { quiet = before }
+        if words.isEmpty, !self.words.isEmpty { missing = [] }
         self.words = words
     }
 
@@ -304,7 +311,10 @@ final class StartDraft {
         return FileTarget { [weak self] more in
             self?.change(id) { $0.reading += more }
         } add: { [weak self] file in
-            self?.change(id) { $0.files.append(file) }
+            self?.change(id) {
+                $0.files.append(file)
+                $0.missing = []
+            }
         } failed: { [weak self] why in
             if self?.id == id { self?.problem = why }
         }
@@ -425,6 +435,7 @@ final class StartDraft {
         id = UUID()
         words = ""
         files = []
+        missing = []
         reading = 0
         found = nil
         return false
@@ -453,7 +464,7 @@ final class StartDraft {
     /// The starts not known to have come about, whose words a closed app
     /// would lose.
     private var unsent = [Starting]() { didSet { keep() } }
-    private static let key = "start-words"
+    static let key = "start-words"
     /// Each window keeps its own words, under a name of its own.
     private let window = UUID().uuidString
     private var keeps = false
@@ -472,22 +483,26 @@ final class StartDraft {
     func restore(beside others: [StartDraft] = []) -> [Starting] {
         var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
         var kept = [Kept]()
+        var left = [String]()
         for (window, data) in all where !others.contains(where: { $0.window == window }) {
             guard let data = data as? Data, let one = try? JSONDecoder().decode(Kept.self, from: data) else { continue }
             kept.append(one)
             all[window] = nil
+            left.append(window)
         }
         UserDefaults.standard.set(all, forKey: Self.key)
         kept.sort { $0.at < $1.at }
         at = kept.last?.at ?? at
         let words = kept.flatMap(\.words)
-        let starts = words.map(\.start)
-        var asks = zip(words, starts).filter { $1 == nil }.map(\.0.ask.ask)
+        let mine = Self.key + window
+        let starts = words.map { $0.start(for: mine) }
+        var asks = zip(words, starts).filter { $1 == nil }.map { $0.0.ask.ask(for: mine) }
         if empty, let last = asks.popLast() { ask = last }
         aside = asks + aside
         unsent = starts.compactMap { $0 }
         keeps = true
         keep()
+        for window in left { KeptFiles.hold([], for: Self.key + window) }
         return unsent
     }
 
@@ -502,7 +517,7 @@ final class StartDraft {
             ($0 as? Data).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
         }
         return Set(
-            kept.flatMap(\.words).compactMap(\.start).filter {
+            kept.flatMap(\.words).compactMap { $0.start() }.filter {
                 $0.unsure && $0.order.computer == computer && $0.order.source.root == root
             }.compactMap { $0.called?.lowercased() })
     }
@@ -523,12 +538,18 @@ final class StartDraft {
 
     private func keep() {
         guard keeps else { return }
-        var kept = unsent.map { KeptWords($0 === again ? ask : $0.ask, sent: $0) } + aside.map { KeptWords($0) }
-        if again == nil, !untouched { kept.append(KeptWords(ask)) }
-        kept.removeAll { $0.ask.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var asks: [(ask: StartAsk, start: Starting?)] = unsent.map { ($0 === again ? ask : $0.ask, $0) }
+        asks += aside.map { ($0, nil) }
+        if again == nil, !untouched { asks.append((ask, nil)) }
+        asks.removeAll {
+            $0.ask.files.isEmpty && $0.ask.missing.isEmpty
+                && $0.ask.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let kept = asks.map { KeptWords($0.ask, sent: $0.start) }
         var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
         all[window] = kept.isEmpty ? nil : try? JSONEncoder().encode(Kept(at: at, words: kept))
         UserDefaults.standard.set(all.isEmpty ? nil : all, forKey: Self.key)
+        KeptFiles.hold(asks.flatMap { [$0.ask.files, $0.start?.order.files ?? []] }, for: Self.key + window)
     }
 }
 
@@ -536,6 +557,7 @@ final class StartDraft {
 /// are for and what was chosen for them.
 private struct KeptAsk: Codable {
     let words: String
+    let files: [KeptFile]?
     let computer: UUID?
     let source, row: Data?
     let agent: String?
@@ -546,6 +568,7 @@ private struct KeptAsk: Codable {
 
     init(_ ask: StartAsk) {
         words = ask.words
+        files = ask.missing + ask.files.map(KeptFile.init)
         computer = ask.computer
         source = ask.source?.kept
         row = ask.row?.kept
@@ -556,11 +579,13 @@ private struct KeptAsk: Codable {
         found = ask.found
     }
 
-    var ask: StartAsk {
-        StartAsk(
-            words: words, computer: computer, source: source.flatMap(ProjectWorkspace.init(kept:)),
-            row: row.flatMap(ProjectWorkspace.init(kept:)), agent: agent, chat: chat, model: model, place: place,
-            found: found)
+    /// With its files, where `window` takes it over.
+    @MainActor func ask(for window: String? = nil) -> StartAsk {
+        let read = window.map { KeptFiles.read(files ?? [], for: $0) }
+        return StartAsk(
+            words: words, files: read?.there ?? [], missing: read?.missing ?? [], computer: computer,
+            source: source.flatMap(ProjectWorkspace.init(kept:)), row: row.flatMap(ProjectWorkspace.init(kept:)),
+            agent: agent, chat: chat, model: model, place: place, found: found)
     }
 }
 
@@ -592,15 +617,15 @@ private struct KeptWords: Codable {
 
     /// One the app was closed over may have started all the same, unless
     /// the computer was not asked for it yet: then its words were never sent.
-    @MainActor var start: Starting? {
+    @MainActor func start(for window: String? = nil) -> Starting? {
         guard let sent, sent.called != nil || sent.failure != nil else { return nil }
-        let went = sent.ask.ask
+        let went = sent.ask.ask(for: window)
         guard let computer = went.computer, let source = went.source else { return nil }
         let order = StartOrder(
             computer: computer, source: source, ask: went, agent: sent.agent, chat: sent.chat,
             place: went.place ?? .folder, tasks: true, apart: sent.apart)
         let start = Starting(order, before: sent.before)
-        start.ask = ask.ask
+        start.ask = ask.ask(for: window)
         start.called = sent.called
         start.asked = sent.asked
         start.unsure = sent.failure == nil
@@ -628,7 +653,7 @@ struct StartOrder {
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
-    /// The app was closed over it, and its pictures are gone.
+    /// The app was closed over it: its words go no further by themselves.
     var apart = false
     /// An agent is started with no more words than this, in bytes.
     static let longest = 16 << 10
@@ -1368,6 +1393,7 @@ extension Fleet {
                 startDraft.done(start)
             }
         }
+        KeptFiles.sweep()
     }
 
     /// Goes into what was started where its page still waits for it, once it
@@ -1412,7 +1438,7 @@ extension Fleet {
         let keeper = host.profile.keeper
         Task {
             do {
-                // The pictures went with the app: the words wait for new ones.
+                // Nobody knows how far they came: they wait in the chat's own field.
                 guard !order.apart else { throw StartUnsure() }
                 try await ChatFirstMessage.send(order.words, files: order.files, to: id, first: start.found) { [self] in
                     guard has(host, keeper) else { throw ChatFailure.none }
@@ -1422,6 +1448,7 @@ extension Fleet {
                 if has(host, keeper) { await host.awaitOpened(id, chat: true) }
                 if has(host, keeper), let terminal = host.terminals[id], let chat = terminal.conversation {
                     terminal.chatFeed().writeAgain(order.words, files: order.files, chat: chat)
+                    ChatWriting.of(chat).missing += order.ask.missing
                 } else {
                     startDraft.giveBack(order.ask, open: newWork)
                 }

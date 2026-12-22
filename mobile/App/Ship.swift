@@ -114,7 +114,9 @@ struct WorkspaceDeletion: View {
         if unsaved > 0, plan.folder == "deleted" {
             lines.append((.lost, String(localized: "\(unsaved) open files with changes you did not save.")))
         }
-        if plan.takesWords, host.projects.shelf.holds(plan.workspace, on: host.profile) {
+        let chosen = plan.terminals.compactMap { host.terminals[$0]?.conversation }
+            .contains { !ChatWriting.of($0).attached.isEmpty }
+        if plan.takesWords, chosen || host.projects.shelf.holds(plan.workspace, on: host.profile) {
             lines.append((.lost, String(localized: "Notes and messages you wrote there and did not send go too.")))
         }
         let working = plan.terminals.filter { host.state(of: $0) == .working }
@@ -229,8 +231,12 @@ extension Projects {
     func delete(_ plan: DeletionPreview, on host: Computer, over bridge: Bridge) async throws -> DeletedWorkspace {
         defer { refresh(on: host) }
         let profile = host.profile
+        let chats = plan.terminals.compactMap { host.terminals[$0]?.conversation }
         let done = try await bridge.delete(plan)
-        if plan.takesWords { shelf.forget(plan.workspace, on: profile) }
+        if plan.takesWords {
+            shelf.forget(plan.workspace, on: profile)
+            for chat in chats { ChatWriting.of(chat).dropFiles() }
+        }
         return done
     }
 }

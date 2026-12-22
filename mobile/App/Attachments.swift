@@ -5,13 +5,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct Attachment: Identifiable, Sendable {
-    let id = UUID()
+    let id: UUID
     let bytes: Data
     let name: String
     let screenSummary: String?
     static let limit = 64 << 20
 
-    init(bytes: Data, name: String, screenSummary: String? = nil) {
+    init(id: UUID = UUID(), bytes: Data, name: String, screenSummary: String? = nil) {
+        self.id = id
         self.bytes = bytes
         self.name = name
         self.screenSummary = screenSummary

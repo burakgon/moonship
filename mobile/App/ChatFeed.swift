@@ -204,6 +204,7 @@ final class ChatFeed {
         writing.card = card
         writtenOverChoice()
         if ChatAsk.words(words) == nil || fieldNote == ChatWriting.queued { fieldNote = nil }
+        if ChatAsk.words(words) == nil { writing.missing = [] }
         typed()
     }
 
@@ -228,7 +229,9 @@ final class ChatFeed {
             // What followed the conversation may have ended meanwhile, and
             // the chat with it: the words it was picked for are there still.
             guard let self else { return writing.attached.append(file) }
-            if reads == id { attached.append(file) }
+            guard reads == id else { return }
+            attached.append(file)
+            writing.missing = []
         } failed: { [weak self] why in
             if self?.reads == id { self?.problemWithSend = why }
         }

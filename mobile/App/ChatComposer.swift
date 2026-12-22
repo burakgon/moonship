@@ -252,6 +252,12 @@ struct ChatComposer<Over: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat-field-note")
         }
+        if !feed.writing.missing.isEmpty {
+            Text(verbatim: KeptFile.gone(feed.writing.missing))
+                .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-missing-files")
+        }
         if let words = feed.problemWithSend {
             Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)

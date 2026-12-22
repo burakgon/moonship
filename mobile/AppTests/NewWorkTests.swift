@@ -287,6 +287,92 @@ import Testing
         }
     }
 
+    /// What goes with the words is there with them, files alone too, until
+    /// it is known that they started.
+    @Test func filesAreThereWithTheirWordsTheNextTimeTheAppOpens() async throws {
+        try await keeping {
+            let (fleet, host) = try window()
+            fleet.restoreNewWork()
+            let picture = Attachment(bytes: Data([1, 2]), name: "a.png")
+            let alone = Attachment(bytes: Data([3]), name: "b.png")
+            @MainActor func place(_ file: Moonship.Attachment) -> URL {
+                KeptFiles.folder.appending(path: file.id.uuidString)
+            }
+            @MainActor func there(_ file: Moonship.Attachment) -> Bool {
+                KeptFiles.settle()
+                ChatOutbox.disk.sync {}
+                return FileManager.default.fileExists(atPath: place(file).path)
+            }
+            fleet.startWork(on: host, in: try item("orbit", on: host))
+            fleet.startDraft.words = "Look at this"
+            fleet.startDraft.files = [picture]
+            fleet.startWork(on: host, in: try item("notes", on: host))
+            fleet.startDraft.files = [alone]
+
+            let (again, same) = reopened(host, after: fleet)
+            let back = again.startDraft
+            #expect(back.words.isEmpty && back.files.map(\.id) == [alone.id] && back.source?.project == "notes")
+            same.projects.take(try rows(), on: same)
+            again.startWork(on: same, in: try item("orbit", on: same))
+            #expect(back.words == "Look at this" && back.files.map(\.bytes) == [picture.bytes])
+
+            // One that is not on this device any more is said on the page.
+            #expect(there(picture))
+            try FileManager.default.removeItem(at: place(picture))
+            let (third, here) = reopened(host, after: again)
+            here.projects.take(try rows(), on: here)
+            let draft = third.startDraft
+            #expect(draft.words == "Look at this" && draft.files.isEmpty)
+            #expect(StartNow(third).claim(slow: false) == .missing(KeptFile.gone([KeptFile(picture)])))
+            let chosen = Attachment(bytes: picture.bytes, name: "a.png")
+            draft.target().add(chosen)
+            #expect(StartNow(third).claim(slow: false) == nil)
+
+            let sent = start(draft.ask, on: here, in: try item("orbit", on: here))
+            draft.went(sent, noted: false)
+            #expect(draft.files.map(\.id) == [alone.id] && there(chosen))
+            draft.done(sent)
+            #expect(!there(chosen) && kept)
+            draft.files = []
+            #expect(!kept)
+        }
+    }
+
+    /// A chat gets its pictures once it is there. The app was closed before
+    /// that: they stand in the chat's own field with the words.
+    @Test func theFilesOfAStartTheAppWasClosedOverStandInItsChatsField() async throws {
+        try await keeping {
+            let (fleet, host) = try window()
+            fleet.restoreNewWork()
+            let orbit = try item("orbit", on: host)
+            let picture = Attachment(bytes: Data([1, 2]), name: "a.png")
+            let ask = StartAsk(
+                words: "Look at this", files: [picture], computer: host.id, source: orbit, agent: "claude", chat: true)
+            let sent = Starting(
+                StartOrder(
+                    computer: host.id, source: orbit, ask: ask, agent: "claude", chat: true, place: .folder, tasks: true
+                ), before: ["orbit", "retry", "notes"])
+            sent.called = "Look at this"
+            fleet.startDraft.went(sent, noted: false)
+
+            let (again, same) = reopened(host, after: fleet)
+            let talk = UUID().uuidString
+            defer {
+                ChatWriting.of(talk).text = ""
+                ChatWriting.of(talk).dropFiles()
+            }
+            same.terminals[7] = Terminal(id: 7, host: same)
+            same.layout.chats[7] = talk
+            same.projects.take(try grown("Look at this"), on: same)
+            for _ in 0..<500 where ChatWriting.of(talk).attached.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(ChatWriting.of(talk).text == "Look at this")
+            #expect(ChatWriting.of(talk).attached.map(\.bytes) == [picture.bytes])
+            #expect(again.startDraft.empty && !kept)
+        }
+    }
+
     /// A tablet has several windows: each keeps what is written in it, and
     /// what stood in one that was closed is in the next that opens.
     @Test func eachWindowKeepsItsOwnWords() async throws {
@@ -611,7 +697,10 @@ import Testing
         let (_, host) = try window()
         let terminal = Terminal(id: 5, host: host)
         let feed = terminal.chatFeed()
-        defer { UserDefaults.standard.removeObject(forKey: "chat-draft-talk") }
+        defer {
+            UserDefaults.standard.removeObject(forKey: "chat-draft-talk")
+            ChatWriting.of("talk").dropFiles()
+        }
         feed.draft = "And then"
         feed.writeAgain("Look at this", files: [Attachment(bytes: Data([1]), name: "a.png")], chat: "talk")
         #expect(feed.draft == "Look at this\n\nAnd then" && feed.attached.map(\.name) == ["a.png"])

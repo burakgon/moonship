@@ -490,6 +490,7 @@ import Testing
         computer.stop()
         fleet.shutdown()
         for entry in feed.outbox { ChatOutbox.forget(entry) }
+        feed.writing.dropFiles()
         for name in ["chat-draft-", "chat-untold-", "chat-answers-", "chat-outbox-", "chat-editing-", "questions-"] {
             UserDefaults.standard.removeObject(forKey: name + chat)
         }

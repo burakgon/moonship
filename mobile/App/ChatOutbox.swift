@@ -65,7 +65,7 @@ enum ChatOutbox {
     /// Those of messages sent in this run: they are not read again.
     @MainActor static var held = [String: [Attachment]]()
     /// One after the other: written, read and taken away in this order.
-    private static let disk = DispatchQueue(label: "chat-outbox", qos: .userInitiated)
+    static let disk = DispatchQueue(label: "chat-outbox", qos: .userInitiated)
     private static var root: URL {
         .applicationSupportDirectory.appending(path: "ChatOutbox", directoryHint: .isDirectory)
     }
@@ -143,6 +143,7 @@ extension ChatFeed {
         send(words, chosen: attached, extras: extras, after: after, chat: chat)
         draft = ""
         attached = []
+        writing.missing = []
         extras = ChatDraftExtras()
         sayDraft()
     }

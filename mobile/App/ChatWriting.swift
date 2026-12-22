@@ -70,8 +70,13 @@ final class ChatWriting {
     var text: String { didSet { if text != oldValue { keep(words: true) } } }
     /// Quotes and files a window put in the field.
     var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
-    /// Files chosen here, for as long as the app runs.
-    var attached: [Attachment] = []
+    /// Files chosen here, to go with the words: kept as those are.
+    var attached: [Attachment] { didSet { if attached.map(\.id) != oldValue.map(\.id) { keepFiles() } } }
+    /// Those of them that are not on this device any more: the field says so
+    /// until it is sent or emptied, or another is chosen.
+    var missing: [KeptFile] { didSet { if missing != oldValue { keepFiles() } } }
+    /// The computer the chat is on: they go with it.
+    @ObservationIgnored var home: UUID?
     /// Messages written here that the chat has not taken yet.
     var outbox: [ChatOutbox.Entry] { didSet { if let chat, outbox != oldValue { ChatOutbox.save(outbox, chat) } } }
     /// A waiting message that is being changed there.
@@ -123,6 +128,11 @@ final class ChatWriting {
         card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
+        let beside = chat.flatMap(Self.beside)
+        let chosen = KeptFiles.read(beside?.files ?? [], for: Self.files + (chat ?? ""))
+        attached = chosen.there
+        missing = chosen.missing
+        home = beside?.home
     }
 
     /// What was written in more than one place, together in the field.
@@ -145,6 +155,13 @@ final class ChatWriting {
         let beside: ChatDraftExtras
     }
 
+    /// The files chosen here, by name, and the computer their chat is on.
+    private struct Beside: Codable {
+        let home: UUID?
+        let files: [KeptFile]
+    }
+
+    static let files = "chat-files-"
     private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-",
         changed = "chat-editing-"
     private static let json: JSONEncoder = {
@@ -170,6 +187,31 @@ final class ChatWriting {
         guard next != mark else { return }
         mark = next
         UserDefaults.standard.set(next, forKey: Self.untold + chat)
+    }
+
+    private static func beside(_ chat: String) -> Beside? {
+        UserDefaults.standard.data(forKey: files + chat).flatMap { try? JSONDecoder().decode(Beside.self, from: $0) }
+    }
+
+    private func keepFiles() {
+        guard let chat, !Self.pictured else { return }
+        let names = missing + attached.map(KeptFile.init)
+        let kept = names.isEmpty ? nil : try? Self.json.encode(Beside(home: home, files: names))
+        UserDefaults.standard.set(kept, forKey: Self.files + chat)
+        KeptFiles.hold([attached], for: Self.files + chat)
+    }
+
+    /// They stand elsewhere now, or their workspace was deleted.
+    func dropFiles() {
+        attached = []
+        missing = []
+    }
+
+    /// The computer was removed: the files chosen for its chats go with it.
+    static func dropFiles(of computer: UUID) {
+        let chats = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(files) }
+            .map { String($0.dropFirst(files.count)) }
+        for chat in chats where beside(chat)?.home == computer { of(chat).dropFiles() }
     }
 
     // MARK: The computer's draft
@@ -234,10 +276,12 @@ extension ChatFeed {
             editing = nil
         }
         writing = .of(chat)
+        writing.home = home ?? writing.home
         takeUpQuestions(chat: chat)
         attached += before.attached
+        writing.missing += before.missing
         extras = ChatShared("", extras).with(ChatShared("", before.extras)).extras
-        before.attached = []
+        before.dropFiles()
         before.extras = ChatDraftExtras()
         before.text = ""
         before.card = nil

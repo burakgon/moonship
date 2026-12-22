@@ -1928,3 +1928,5 @@
 "This phone’s access to your computer has run out. Scan a new code there." = "Bu telefonun bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.";
 "Add another, or change this one" = "Başka bir bilgisayar ekleyin ya da bunu değiştirin";
 "Over SSH, with its password or a key" = "SSH ile, parolasıyla ya da bir anahtarla";
+"“%@” is no longer on this device. Choose it again." = "“%@” artık bu aygıtta değil. Yeniden seçin.";
+"%lld files are no longer on this device. Choose them again." = "%lld dosya artık bu aygıtta değil. Yeniden seçin.";
