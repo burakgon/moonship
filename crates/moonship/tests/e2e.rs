@@ -5851,6 +5851,21 @@ fn only_the_pane_receiving_keys_has_a_filled_cursor() {
             assert_eq!(pixel(cw / 2) == blank, id == other, "focus {active}, cursor in {id}");
         }
     }
+    // While another window has the keys, neither is filled; the one keys go
+    // to is again once this window has them back.
+    let filled = |app: &mut AppWindow| {
+        let (width, _, pixels) = app.frame(&ms);
+        [&left, &right].map(|id| {
+            let [x, y, ..] = d.find("pane", id).unwrap();
+            let pixel = |dx| pixel_at(&pixels, width, (x + cw + dx, y + ch / 2));
+            assert_ne!(pixel(0), pixel(2 * cw), "the cursor still marks the insertion point in {id}");
+            pixel(cw / 2) != pixel(2 * cw)
+        })
+    };
+    assert_eq!(app.ask("focus out"), "ok");
+    assert_eq!(filled(&mut app), [false, false]);
+    assert_eq!(app.ask("focus in"), "ok");
+    assert_eq!(filled(&mut app), [false, true]);
     assert_eq!(app.ask("commit target"), "ok");
     ms.wait_for_screen(&right, |rows| rows[0] == "Btarget");
     assert_eq!(ms.ok(&["read", &left]).lines().next(), Some("A"));

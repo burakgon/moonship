@@ -505,6 +505,7 @@ fn open(
         // until `visible off` simulates hiding/minimization.
         visible: control,
         heard: None,
+        away: false,
         pointer: Pointer::Arrow,
         link: None,
         pointed: None,
@@ -1140,6 +1141,9 @@ struct Viewer {
     key: bool,
     visible: bool,
     heard: Option<u32>,
+    /// Another window took the keys from this one, so none of its Terminals
+    /// shows where they would go.
+    away: bool,
     /// What the pointer looks like.
     pointer: Pointer,
     /// The link the pointer is over with ⌘ held: its Pane, its number in
@@ -2558,7 +2562,8 @@ impl Viewer {
                 if !focused {
                     self.forget_pointer(view);
                 }
-                if self.tell_focus(view) {
+                let turned = std::mem::replace(&mut self.away, !focused) == focused;
+                if self.tell_focus(view) | turned {
                     view.request_frame();
                 }
             }
@@ -3834,7 +3839,7 @@ impl Viewer {
             .map(|(i, (pane, live))| {
                 let focused = i == self.focused && keys;
                 let mut terminal = pane.view(live, if focused { marked } else { ("", 0) });
-                terminal.focused = focused;
+                terminal.focused = focused && !self.away;
                 terminal
             })
             .collect();
