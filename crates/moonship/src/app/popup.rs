@@ -485,6 +485,8 @@ impl Popup {
             },
             // A key held with Command goes to the menu bar's.
             _ if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0 => Took::Pass,
+            // What a key types comes with it.
+            _ if key.text.chars().any(|c| !c.is_control()) => return self.typed(&key.text, size, scale_),
             _ => Took::Stay,
         };
         self.reveal(size, scale_);
@@ -852,6 +854,21 @@ mod tests {
         assert_eq!(rest_on(&mut popup, 0).as_deref(), Some("Split"));
         assert_eq!(rest_on(&mut popup, 1).as_deref(), Some("Off"));
         assert!(popup.waits().is_none() && !popup.tick(size, 1.));
+    }
+
+    #[test]
+    fn letters_typed_go_to_the_row_that_begins_with_them() {
+        let mut popup = Popup::new(vec![row("Rename…"), row("Close"), row("Close Others"), row("Copy Path")], Anchor::At(0, 0));
+        let mut press = |code: u16, text: &str, held: usize| {
+            let key = desktop::window::Key { kind: Some(KeyKind::Down), code, text: text.into(), modifiers: held, ..Default::default() };
+            let took = popup.input(&Event::Key(key), (800, 600), 1.);
+            (popup.on, took)
+        };
+        assert_eq!(press(0x08, "c", 0), (Some(1), Took::Stay));
+        assert_eq!(press(0x1f, "o", 0), (Some(3), Took::Stay));
+        // Keys held with Command or Control are the window's.
+        assert_eq!(press(0x0f, "", modifiers::COMMAND), (Some(3), Took::Pass));
+        assert_eq!(press(0x24, "\r", 0), (Some(3), Took::Choose(What::Command(1))));
     }
 
     #[test]
