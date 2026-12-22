@@ -1626,6 +1626,58 @@ fn a_dropped_file_goes_up_and_along_with_the_message() {
     assert!(read.contains(r#""bytes":300000"#) && read.contains("Why is the left edge cut?"), "{read}");
 }
 
+/// A file that did not get to the chat is named, with the reason, as the
+/// message it stands beside is sent: that said the files were on their way,
+/// and would have for ever. Taken off, the message goes.
+#[test]
+fn a_file_that_did_not_get_there_is_named_as_its_message_is_sent() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let closed = host.0.join("closed.txt");
+    std::fs::write(&closed, "What it cost\n").unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit Read this");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, closed.display()));
+    see(&mut app, "| files closed.txt (Could not be read)");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-warning 1 0 0 0 0 closed.txt did not get there: Could not be read. Take it off, or add it again.");
+    assert!(written(&app.scene()).is_some_and(|w| w.starts_with("Read this")), "{}", app.scene());
+    app.click("talk-dock unfile-0");
+    until(|| !app.scene().contains("closed.txt"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id]).contains("Read this"));
+}
+
+/// A long paste goes into the field as words only where the message has room
+/// for it: the file it is stays beside it else.
+#[test]
+fn a_pasted_text_the_message_has_no_room_for_stays_a_file() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let line = "All the frames a window at rest never draws. ".repeat(20);
+    let lines = vec![line.trim_end(); 700].join("\\n");
+    let as_words = |app: &mut App| {
+        app.ask(&format!("paste-lines {lines}"));
+        see(app, "| files Pasted text");
+        until(|| !app.scene().contains("(on its way)"));
+        app.click("talk-dock file-0");
+        app.choose("Paste as Words");
+    };
+    as_words(&mut app);
+    until(|| !app.scene().contains("| files Pasted text"));
+    as_words(&mut app);
+    see(&mut app, "\ntalk-warning 1 0 0 0 0 A message says at most 1 MB.");
+    assert!(app.scene().contains("| files Pasted text"));
+}
+
 /// A picture past what an agent is given whole goes by its path also
 /// after its draft was put aside and taken up again, and the conversation
 /// says so (0.29: one picture rule for every agent).

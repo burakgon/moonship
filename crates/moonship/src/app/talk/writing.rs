@@ -358,7 +358,8 @@ impl Talk {
         use std::fmt::Write as _;
         let r = self.dock.field;
         let words = self.composer.text().replace('\n', "⏎");
-        let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.shown(), if f.ready() { "" } else { " (on its way)" })).collect();
+        let how = |f: &File| f.failed.as_ref().map(|why| format!(" ({why})")).or_else(|| (!f.ready()).then(|| " (on its way)".to_owned())).unwrap_or_default();
+        let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.shown(), how(f))).collect();
         let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
         // Its caret, where it has the keys.
         if self.focused {
@@ -716,7 +717,11 @@ impl Talk {
             return false;
         }
         if !self.composer.files.iter().all(File::ready) {
-            self.composer.warning = Some("The files are still on their way.".into());
+            // One that did not get there never will: waiting is for others.
+            self.composer.warning = Some(match self.composer.files.iter().find_map(|file| Some((file.shown(), file.failed.as_ref()?))) {
+                Some((name, why)) => format!("{name} did not get there: {}. Take it off, or add it again.", why.trim_end_matches('.')),
+                None => "The files are still on their way.".into(),
+            });
             return false;
         }
         let text = self.composer.message();
@@ -1773,7 +1778,10 @@ impl Talk {
             }
             Press::Unfile(n) => {
                 if n < self.composer.files.len() {
-                    self.composer.files.remove(n);
+                    // What was said of it goes with it.
+                    if self.composer.files.remove(n).failed.is_some() {
+                        self.composer.warning = None;
+                    }
                     self.composer.keep();
                 }
             }
@@ -1896,9 +1904,10 @@ impl Talk {
             ("unpaste", Some(n)) => {
                 let Some(file) = self.composer.files.get(n) else { return };
                 match std::fs::read_to_string(&file.path) {
-                    Ok(words) => {
+                    // The file stays where the field has no room for it.
+                    Ok(words) if !self.composer.editor.insert(&words) => self.composer.warning = Some("A message says at most 1 MB.".into()),
+                    Ok(_) => {
                         self.composer.files.remove(n);
-                        self.composer.editor.insert(&words);
                         self.composer.keep();
                     }
                     Err(_) => self.composer.warning = Some("The pasted text is no longer there.".into()),
