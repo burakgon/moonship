@@ -184,8 +184,8 @@ fn an_update_renews_the_program_only_once_its_setup_is_done_and_it_never_runs_ag
     let renewed = loop {
         if let Ok(stream) = UnixStream::connect(ms.dir.join(format!("run/chat/{id}.sock"))) {
             drop(stream);
-            let (_, again) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
-            if field(&again[0], "epoch").is_some_and(|e| e != epoch) {
+            let again = Client::greets(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+            if let Some(again) = again.filter(|lines| field(&lines[0], "epoch").is_some_and(|e| e != epoch)) {
                 break again.join("\n");
             }
         }

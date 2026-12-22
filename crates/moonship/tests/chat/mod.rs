@@ -199,6 +199,18 @@ impl Client {
         (client, lines)
     }
 
+    /// Says hello to a chat that may renew itself just then, which ends its
+    /// connections: the first part through `ready`, or nothing.
+    fn greets(ms: &Moonship, terminal: &str, hello: &str) -> Option<Vec<String>> {
+        let mut client = Client::connect(ms, terminal);
+        writeln!(client.writer.as_mut()?, "{hello}").ok()?;
+        let mut lines = Vec::new();
+        while !lines.last().is_some_and(|l: &String| l.starts_with(r#"{"ready":true"#)) {
+            lines.push(client.lines.recv_timeout(Duration::from_secs(20)).ok()?.trim_end().to_owned());
+        }
+        Some(lines)
+    }
+
     /// A request with a key of its own, and its answer.
     fn ask(&mut self, request: &str) -> String {
         self.ask_lines(request).pop().unwrap()

@@ -1927,16 +1927,18 @@ impl App {
     #[track_caller]
     fn menu_from(&mut self, button: &str) -> Vec<String> {
         see(self, &format!("\n{button} "));
+        let pressed = self.place_of(button);
         self.click(button);
-        // At the button, which a name measured since may have moved by a
-        // pixel.
         until(|| {
             let place = self.place_of(button);
             let scene = self.scene();
-            scene.lines().filter_map(|line| line.strip_prefix("menu-from ")?.strip_suffix(" lit")).any(|from| {
-                let from: Vec<i32> = from.split(' ').map_while(|n| n.parse().ok()).collect();
-                from.len() == 4 && place.iter().zip(&from).all(|(a, b)| (a - b).abs() <= 3)
-            })
+            let Some(line) = scene.lines().find_map(|line| line.strip_prefix("menu-from ")) else { return false };
+            let from: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).collect();
+            // A name measured since may have moved it by a pixel.
+            let at = |place: &[i32; 4]| from.len() == 4 && place.iter().zip(&from).all(|(a, b)| (a - b).abs() <= 3);
+            // What one beside it was told since moved it further: the menu
+            // stays where it opened.
+            if at(&place) { line.ends_with(" lit") } else { at(&pressed) }
         });
         self.menu()
     }
