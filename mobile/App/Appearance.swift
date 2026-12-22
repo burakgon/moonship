@@ -22,10 +22,12 @@ enum StatusInk: CaseIterable {
 /// The colours of the screens around the terminal, from the mock-up
 /// (`yeni/mock/base.css`): OLED and dark share the dark values.
 enum Ink {
-    static let secondary = Color.adaptive(light: 0x646876, dark: 0x8e8e93)
-    /// The quietest a word is written in, legible still on the page's ground;
+    static let secondary = Color.adaptive(
+        page: (0x646876, 0x8e8e93), column: (0x646876, 0xaeaeb4), chosen: (0x545864, 0xd2d2d7))
+    /// The quietest a word is written in, legible still on what it stands on;
     /// what is fainter is a sign's.
-    static let tertiary = Color.adaptive(light: 0x727684, dark: 0x7a7a82)
+    static let tertiary = Color.adaptive(
+        page: (0x727684, 0x7a7a82), column: (0x727684, 0xa4a4ab), chosen: (0x5c606d, 0xc8c8ce))
     static let hover = Color.adaptive(light: 0xe9ebf0, dark: 0x1a1a1d)
     static let focus = Color.adaptive(light: 0xffffff, dark: 0x1c1c1e)
     static let field = Color.adaptive(light: 0xdcdde1, dark: 0x1c1c1e)
@@ -37,10 +39,13 @@ enum Ink {
     static let buttonLabel = Color.adaptive(light: 0xffffff, dark: 0x000000)
     static let working = Color.adaptive(light: 0x2f62f0, dark: 0x4f7dff)
     static let waiting = Color.adaptive(light: 0xe07b00, dark: 0xff9f0a)
-    static let waitingText = Color.adaptive(light: 0xc96e00, dark: 0xff9f0a)
+    static let waitingText = Color.adaptive(
+        page: (0xb56000, 0xff9f0a), column: (0xb56000, 0xff9f0a), chosen: (0x964f00, 0xffbd59))
     static let done = Color.adaptive(light: 0x1f9d44, dark: 0x30d158)
     static let failed = Color.adaptive(light: 0xe0342b, dark: 0xff453a)
-    static let added = done
+    static let failedText = Color.adaptive(
+        page: (0xd92f26, 0xff453a), column: (0xd92f26, 0xff7d75), chosen: (0xb3241c, 0xffaaa4))
+    static let added = Color.adaptive(light: 0x1a873a, dark: 0x30d158)
     static let removed = failed
 }
 
@@ -53,6 +58,40 @@ extension Color {
             uiColor: UIColor { @Sendable traits in
                 UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
             })
+    }
+
+    /// An ink for words, light and dark for each ground they stand on.
+    fileprivate nonisolated static func adaptive(
+        page: (UInt32, UInt32), column: (UInt32, UInt32), chosen: (UInt32, UInt32)
+    ) -> Color {
+        Color(
+            uiColor: UIColor { @Sendable traits in
+                let ink =
+                    switch traits[GroundTrait.self] {
+                    case .page: page
+                    case .column: column
+                    case .chosen: chosen
+                    }
+                return UIColor(rgb: traits.userInterfaceStyle == .dark ? ink.1 : ink.0)
+            })
+    }
+}
+
+/// What words stand on: a page; the column a list has beside what its rows
+/// open, which the system lights in a dark look; or the row chosen in it.
+enum WordsGround: Int, Sendable { case page, column, chosen }
+
+private struct GroundTrait: UITraitDefinition, UITraitBridgedEnvironmentKey {
+    static let defaultValue = WordsGround.page
+    static let affectsColorAppearance = true
+    static func read(from traits: UITraitCollection) -> WordsGround { traits[GroundTrait.self] }
+    static func write(to traits: inout any UIMutableTraits, value: WordsGround) { traits[GroundTrait.self] = value }
+}
+
+extension EnvironmentValues {
+    var wordsGround: WordsGround {
+        get { self[GroundTrait.self] }
+        set { self[GroundTrait.self] = newValue }
     }
 }
 

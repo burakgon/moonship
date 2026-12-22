@@ -965,12 +965,6 @@ struct WorkspaceList: View {
         }
     }
 
-    /// The soft face under the row open beside the work, as a sidebar marks
-    /// the one chosen.
-    private func face(_ lit: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear)
-    }
-
     /// How a name is cut where it has no room: in its middle where another
     /// one under the project begins alike for so long that both would be
     /// cut to the same text.
@@ -992,8 +986,8 @@ struct WorkspaceList: View {
     private func lineInk(_ state: WorkspaceState, failed: Bool = false, stopped: Bool = false) -> Color {
         switch state {
         case .waiting, .planNeedsYou: Ink.waitingText
-        case .failed: Ink.failed
-        case .quiet: failed ? Ink.failed : stopped ? Ink.secondary : Ink.tertiary
+        case .failed: Ink.failedText
+        case .quiet: failed ? Ink.failedText : stopped ? Ink.secondary : Ink.tertiary
         default: Ink.secondary
         }
     }
@@ -1092,7 +1086,7 @@ struct WorkspaceList: View {
                 .accessibilityHidden(!Self.testing)
             }
         }
-        .background(face(inFront(ListRow(kind: .project, entry: first, deep: 0, id: ""), of: page, on: host, folded: folded)))
+        .face(inFront(ListRow(kind: .project, entry: first, deep: 0, id: ""), of: page, on: host, folded: folded))
         .opacity(host.online ? 1 : 0.6)
         // More room above a project than under it, before its rows.
         .padding(.top, 6)
@@ -1184,7 +1178,7 @@ struct WorkspaceList: View {
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
             )
-            .background(face(inFront(row, of: page, on: host)))
+            .face(inFront(row, of: page, on: host))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1235,7 +1229,7 @@ struct WorkspaceList: View {
                 ink: lineInk(agent.state, stopped: agent.stopped),
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed
             )
-            .background(face(inFront(row, of: page, on: host)))
+            .face(inFront(row, of: page, on: host))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1286,7 +1280,7 @@ struct WorkspaceList: View {
                     if !helper.line.isEmpty {
                         Text(verbatim: helper.line).foregroundStyle(
                             helper.state == .waiting || helper.state == .planNeedsYou
-                                ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
+                                ? Ink.waitingText : helper.state == .failed ? Ink.failedText : Ink.secondary)
                     }
                 }
                 .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
@@ -1303,7 +1297,7 @@ struct WorkspaceList: View {
                 Rectangle().fill(Ink.edge).frame(width: 1.5)
                     .padding(.leading, size.inside + (deep - 1) * size.step + size.column / 2 - 0.75)
             }
-            .background(face(inFront(row, of: page, on: host)))
+            .face(inFront(row, of: page, on: host))
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1332,7 +1326,7 @@ struct WorkspaceList: View {
                 if host.online { StatusGlyph(state: .init(state), size: size.sign) }
             }
             .padding(.horizontal, size.inside).frame(minHeight: size.single)
-            .background(face(lit))
+            .face(lit)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
@@ -1554,5 +1548,14 @@ struct SearchFieldName: UIViewRepresentable {
                 next = responder.next
             }
         }
+    }
+}
+
+extension View {
+    /// The soft face under the row open beside the work, as a sidebar marks
+    /// the one chosen, with the row's words in inks for it.
+    fileprivate func face(_ lit: Bool) -> some View {
+        background { RoundedRectangle(cornerRadius: 12).fill(lit ? Color.primary.opacity(0.12) : .clear) }
+            .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
     }
 }

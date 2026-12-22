@@ -21,7 +21,7 @@ struct PullFilesPage: View {
                     Spacer(minLength: 8)
                     if let page = book.page { LineCounts(added: page.added, removed: page.removed) }
                 }
-                .foregroundStyle(Color(uiColor: .secondaryLabel)).titleRow(first: true)
+                .foregroundStyle(Ink.secondary).titleRow(first: true)
                 ForEach(shown) { row($0, book) }
                 if rest > 0 {
                     PullElsewhere(rest == 1 ? "1 more file on GitHub" : "\(rest) more files on GitHub", book: book, at: "files")

@@ -403,7 +403,7 @@ private struct ConflictSection: View {
                     let done = listed.count - paused.unresolved.count
                     if done > 0, !paused.unresolved.isEmpty { Text("\(done) settled").font(.subheadline) }
                 }
-                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .foregroundStyle(Ink.secondary)
                 .titleRow().accessibilityIdentifier("changes-paused")
                 ForEach(listed, id: \.self) { path in
                     ConflictRow(
@@ -451,7 +451,7 @@ private struct FileSection: View {
                         LineCounts(added: ship.added, removed: ship.removed)
                     }
                 }
-                .foregroundStyle(Color(uiColor: .secondaryLabel)).titleRow()
+                .foregroundStyle(Ink.secondary).titleRow()
                 let words = marked ? ChangesRow.words : Measure.margin
                 ForEach(files, id: \.file.id) { file, tick in
                     HStack(spacing: 0) {

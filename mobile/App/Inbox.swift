@@ -970,7 +970,7 @@ private struct InboxLine: View {
     private var ink: AnyShapeStyle {
         switch row.sign {
         case .question where row.waits: AnyShapeStyle(Ink.waitingText)
-        case .failed where row.waits: AnyShapeStyle(Ink.failed)
+        case .failed where row.waits: AnyShapeStyle(Ink.failedText)
         default: AnyShapeStyle(.secondary)
         }
     }

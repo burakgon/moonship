@@ -203,7 +203,7 @@ private struct TasksList: View {
             if why.unanswered {
                 silent(host)
             } else {
-                sentence(Text(verbatim: TaskWords.refusal(why.words)), Ink.failed)
+                sentence(Text(verbatim: TaskWords.refusal(why.words)), Ink.failedText)
             }
         }
     }
