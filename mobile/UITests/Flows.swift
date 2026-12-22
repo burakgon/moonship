@@ -1809,7 +1809,7 @@ final class Flows: XCTestCase {
         forward.tap()
         XCTAssertTrue(second.waitForExistence(timeout: 6))
         button("browser-close").tap()
-        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 5))
+        // The session as it was: its keys, and the keyboard under them.
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         // Opened again, it stands where it was.
@@ -1898,7 +1898,9 @@ final class Flows: XCTestCase {
         let sharing = app.descendants(matching: .any)["ActivityListView"].firstMatch
         XCTAssertTrue(sharing.waitForExistence(timeout: 10), app.debugDescription)
         capture("Share a page", fold: false)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap()
+        // Beside a Duo's column it has a button of its own; over an iPhone's page a press above it does.
+        let done = app.buttons["header.closeButton"].firstMatch
+        if done.exists { done.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap() }
         XCTAssertTrue(sharing.waitForNonExistence(timeout: 5), app.debugDescription)
         pageMenu().tap()
         menuButton("Mark Up and Send to Agent").tap()

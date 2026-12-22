@@ -507,15 +507,19 @@ private struct AddressButton: View {
     }
 }
 
-/// How far a page has come, along the foot of its address.
+/// How far a page has come, along the foot of its address: from where the
+/// foot is straight, so that the first of it is seen.
 private struct PageProgress: View {
     let page: Page
+    private static let round: CGFloat = 18
 
     var body: some View {
         GeometryReader { box in
+            let whole = max(0, box.size.width - 2 * Self.round)
             Rectangle().fill(Brand.blue)
-                .frame(width: box.size.width * (page.loading ? max(0.08, page.progress) : 1), height: 2)
+                .frame(width: whole * (page.loading ? max(0.12, page.progress) : 1), height: 2)
                 .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.leading, Self.round)
         }
         .opacity(page.loading ? 1 : 0)
         .animation(.easeOut(duration: 0.25), value: page.progress)
@@ -656,7 +660,7 @@ private struct BrowserStart: View {
         } else if browser.serversUnread {
             Text("Moonship couldn’t read the servers on this computer.").foregroundStyle(.secondary)
                 .modifier(StartRow())
-            Button("Try Again") { attempt += 1 }.modifier(StartRow())
+            Button("Try Again") { attempt += 1 }.fontWeight(.semibold).foregroundStyle(Brand.blue).modifier(StartRow())
         } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: Measure.target).modifier(StartRow())
         }
