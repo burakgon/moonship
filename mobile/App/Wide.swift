@@ -70,8 +70,8 @@ struct WidePanel: View {
                 }
                 .padding(.horizontal, 2)
             }
-            .scrollIndicators(.hidden)
-            .frame(height: Measure.target)
+            // As high as its words: the largest text is higher than a finger's room.
+            .scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)
             switch shown {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
@@ -101,10 +101,10 @@ struct WidePanel: View {
             host.inspectorTool = tool
         } label: {
             Text(title).font(.subheadline).lineLimit(1).foregroundStyle(on ? .primary : Ink.secondary)
-                .padding(.horizontal, 11).frame(height: 30)
+                .padding(.horizontal, 11).frame(minHeight: 30)
                 .background(on ? Ink.focus : .clear, in: .rect(cornerRadius: 8))
                 // A finger has the whole height of their line.
-                .frame(height: Measure.target).contentShape(.rect)
+                .frame(minHeight: Measure.target).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
