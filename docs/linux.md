@@ -18,17 +18,16 @@ Use the system FFmpeg with libx264 or libopenh264 to record MP4 clips
 and GTK's media backend for preview. The extension manager opens a
 separate Chromium window in the same profile: its menu is at the end of
 a page's address row. Only web pages can receive agent input. Ctrl+L
-focuses the address, Ctrl+T in a page opens another and **View ▸
-Browser** goes back to the terminal. See [the browser](browser.md).
+focuses the address, Ctrl+T in a page opens another and Ctrl+Shift+B
+goes back to the terminal. See [the browser](browser.md).
 
-Choose **Browser → Open Development Server…** or press Ctrl+Shift+P
-and type `localhost`. Install `lsof` to list supported tools running
-under your account on the selected computer. Filter by name or port
-and use ← for HTTP or → for HTTPS. Press Enter to select or Ctrl+R to
-refresh. For a [remote preview](bridges.md#open-its-development-servers),
-choose a browser or copy the local URL. **Browser → Forwarded Ports…**
-lists the previews in this window. Both commands work in the Linux
-client without Chromium using the default browser or clipboard.
+Choose **Browser → Open Development Server…** in the main menu, or press
+Ctrl+Shift+O and type `localhost`. Install `lsof` to list supported
+tools running under your account on the computer in front. Enter opens
+one, and → offers the default browser, **Copy Address**, **Use HTTPS**
+and, for one of [another
+computer](bridges.md#open-its-development-servers), **Stop Forwarding**.
+Without Chromium it opens in the default browser.
 
 The desktop runs on X11 and Wayland. Distributions may have
 different library versions or Chromium sandbox policies. Leave sandbox
@@ -79,15 +78,15 @@ PATH if needed. Start Moonship from the app menu or run the command below.
 ```
 
 The window is the same as on a Mac: the list of your computers and workspaces
-at the left, the tabs and the terminal in the middle, **Changes** and
-**Files** at the right. Moonship's own strip is the top of the window: the
-system's title bar is gone, and the main menu (**F10**, also in full screen),
-**Minimize**, **Maximize or restore** and **Close the window** stand in it, in
-the order the desktop gives them. A drag on its empty room moves the window,
-a double press maximizes or restores it, and a right press opens the system's
-window menu. **Settings** and the computer in front stand at the foot of the
-list. The [workspace guide](projects.md)
-covers starting, reviewing and shipping work.
+at the left, the tabs and the terminal in the middle, **Changes**, **Files**
+and **Find in Files** at the right. Moonship's own strip is the top of the
+window: the system's title bar is gone, and the main menu (**F10**, also in
+full screen), **Minimize**, **Maximize or restore** and **Close the window**
+stand in it, in the order the desktop gives them. A drag on its empty room
+moves the window, a double press maximizes or restores it, and a right press
+opens the system's window menu. **Settings** and the computer in front stand
+at the foot of the list. The [workspace guide](projects.md) covers starting,
+reviewing and shipping work.
 
 On Wayland, moving a window between displays updates the terminal grid
 and text at the scale reported by the compositor. Fractional scales such
@@ -100,7 +99,7 @@ than its menus.
 | New workspace | Ctrl+Shift+N |
 | New temp project | Ctrl+Alt+N |
 | New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
-| Choose what a new tab starts: an agent, its account, model and arguments | Ctrl+Alt+Shift+N |
+| Choose what a new tab starts: an agent, its account, model and effort | Ctrl+Alt+Shift+N |
 | Search, search commands | Ctrl+Shift+O, Ctrl+Shift+P |
 | Next waiting agent | Ctrl+Shift+J |
 | Open a folder | Ctrl+Shift+L |
@@ -114,21 +113,22 @@ than its menus.
 | Show or hide the list | Ctrl+Alt+Shift+B |
 | Full screen | F11 |
 
-The menu shows the others. While you type in a file, a message or a field,
-Ctrl+Shift with an arrow, Home or End selects text instead. In Search,
-Ctrl+Home and Ctrl+End choose the first and last result.
+The main menu shows the others; what a Mac has under File is under **Go**
+there. While you type in a file, a message or a field, Ctrl+Shift with an
+arrow, Home or End selects text instead. In Search, Ctrl+Home and Ctrl+End
+choose the first and last result.
 
 Ctrl+C still reaches the program. Ctrl+click opens a web link in the
 browser on this computer. Ctrl+Shift+click opens it in the default
 browser. Right-click shows the context menu. The settings file is
 `~/.config/moonship/settings` or `$XDG_CONFIG_HOME/moonship/settings`.
-Use [Computers](bridges.md) to connect a second installation.
+To work on another computer from this one, [connect it](bridges.md).
 
-Open **F10 → What’s New** for the installed [release notes](../CHANGELOG.md).
-**Check for Updates** opens a preview on signed installations. Review the
-version and save your work before choosing **Install now**. The default
-automatic mode also installs a downloaded update on quit. Choose **Ask**
-in Settings to check without downloading.
+Open **F10 → What’s New…** for the installed [release
+notes](../CHANGELOG.md). **Check for Updates…** shows what a newer
+version brings, on signed installations: save your work, then choose
+**Install Now**. By default a downloaded update also installs on quit.
+**Ask First** under **Updates** in Settings checks without downloading.
 
 Run `moonship update --check` to check the feed and `moonship update` to
 install a newer signed release. Use `updates = off` in settings to stop
