@@ -187,7 +187,18 @@ impl Told {
     pub fn of(body: &str) -> Option<Told> {
         let value = json::parse(body)?;
         let actions = Actions::read(body, &value)?;
-        let proposed = array(&value, "proposed").map(|items| items.iter().take(60).filter_map(|item| Action::read(body, item)).collect()).unwrap_or_default();
+        let mut proposed: Vec<Action> = vec![];
+        for item in array(&value, "proposed").unwrap_or_default().iter().take(60) {
+            let Some(mut action) = Action::read(body, item) else { continue };
+            // Two names can come to the same word, as test:unit and
+            // test-unit do: each is told from the other by one of its own.
+            let (word, mut n) = (action.id.clone(), 2);
+            while proposed.iter().any(|p| p.id == action.id) {
+                action.id = format!("{word}-{n}");
+                n += 1;
+            }
+            proposed.push(action);
+        }
         let broken = value.get("broken").is_some_and(|v| matches!(v.kind, Kind::Bool) && body.get(v.start..v.end) == Some("true"));
         Some(Told { actions, proposed, file: text(&value, "file").unwrap_or_default(), broken })
     }

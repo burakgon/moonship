@@ -268,6 +268,7 @@ impl Page {
         // known again by their names.
         let before = match &self.chosen {
             Some(Chosen::Action(id)) => Some(Chosen::Action(self.again(&told, id).unwrap_or_else(|| id.clone()))),
+            Some(Chosen::Proposal(id)) => Some(Chosen::Proposal(self.found_again(&told, id).unwrap_or_default())),
             chosen => chosen.clone(),
         };
         if let Some(Spot::Row(id)) = &self.then {
@@ -290,7 +291,7 @@ impl Page {
             self.chosen = Some(Chosen::Action(id.clone()));
         }
         // Ticks of what is no longer proposed go.
-        self.ticks.retain(|id| told.proposed.iter().any(|p| &p.id == id));
+        self.ticks = self.ticks.iter().filter_map(|id| self.found_again(&told, id)).collect();
         let still = match &self.chosen {
             Some(Chosen::Action(id)) => told.actions.by_id(id).is_some(),
             Some(Chosen::Proposal(id)) => told.proposed.iter().any(|p| &p.id == id),
@@ -332,6 +333,14 @@ impl Page {
         let was = self.told.as_ref().and_then(|t| t.actions.by_id(id));
         let named = was.and_then(|was| list.iter().find(|a| a.name.eq_ignore_ascii_case(&was.name)));
         named.or_else(|| list.iter().find(|a| a.id == id)).map(|a| a.id.clone())
+    }
+
+    /// The id that what the files proposed as `id` has in `told`: none once
+    /// it is proposed no more.
+    fn found_again(&self, told: &Told, id: &str) -> Option<String> {
+        let Some(shown) = &self.told else { return Some(id.to_owned()) };
+        let name = &shown.proposed.iter().find(|p| p.id == id)?.name;
+        told.proposed.iter().find(|p| p.name == *name).map(|p| p.id.clone())
     }
 
     /// Opened again, on what is `chosen`: as a press on its row does.
@@ -1623,6 +1632,31 @@ mod tests {
         page.command = TextField::new("pnpm serve".into(), false);
         let Outcome::Ask(asks) = page.press(Spot::Main) else { panic!("nothing asked") };
         assert_eq!(asks[0][..3], ["add", "Serve", "pnpm serve"]);
+    }
+
+    #[test]
+    fn two_found_whose_names_come_to_one_word_are_each_chosen_and_ticked_alone() {
+        let unit = r#"{"id":"test-unit","name":"Test:unit","command":"pnpm test:unit","icon":"test","from":"package.json"}"#;
+        let made = r#"{"id":"test-unit","name":"Test-unit","command":"make test-unit","icon":"test","from":"Makefile"}"#;
+        let told = |found: &str| format!(r#"{{"version":1,"root":"/w/orbit","actions":[],"last":"","proposed":[{found}],"file":".moonship/actions.json"}}"#);
+        let mut page = Page::new("/w/orbit".into(), "orbit".into(), None, None);
+        page.told(&told(&format!("{unit},{made}")));
+        let l = page.lay_out((3472, 2200), 2.);
+        let found: Vec<_> = l.rows.iter().filter(|(spot, _)| matches!(spot, Spot::Proposal(_))).map(|(spot, _)| spot.clone()).collect();
+        assert_eq!(found.len(), 2);
+        // The second one is what its form shows, and what is kept of it.
+        page.press(found[1].clone());
+        assert_eq!(page.proposal().map(|p| p.command.as_str()), Some("make test-unit"));
+        assert_ne!(page.chosen, Some(Chosen::Proposal("test-unit".into())));
+        // A tick on the first is none of the second's, also once the first
+        // is among the actions and the word is the second's alone.
+        page.press(Spot::Tick("test-unit".into()));
+        assert_eq!(page.button_words(&Spot::Keep), "Keep 1 Ticked");
+        let Outcome::Ask(asks) = page.press(Spot::Keep) else { panic!("nothing asked") };
+        assert_eq!(asks.iter().map(|ask| ask[2].as_str()).collect::<Vec<_>>(), ["pnpm test:unit"]);
+        page.asked();
+        page.told(&told(made));
+        assert!(page.ticks.is_empty(), "{:?}", page.ticks);
     }
 
     #[test]
