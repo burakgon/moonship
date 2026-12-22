@@ -26,9 +26,6 @@ struct MainArea: View {
     @State private var below: CGFloat = 0
     /// The project's actions of the workspace in front, for "…".
     @State private var work = WorkspaceWork()
-    /// New Tab's sheet, where a start can be asked first.
-    @State private var choosing = false
-    @State private var afterChoosing: (() -> Void)?
 
     /// The bar's items stand in a column at the side of the screen.
     private var column: Bool { barEdge != nil }
@@ -36,8 +33,9 @@ struct MainArea: View {
     /// row is left empty; the tabs stand in it (0.33).
     private var firstRow: Bool { column && widthClass == .compact }
     /// Opening a Duo moves the session from the cover's stack into the split
-    /// view's second column, whose bar shows a foot only once one is added
-    /// there: the foot leaves as the screen widens and comes back after.
+    /// view's second column, and closing it moves it back. The column at the
+    /// side is sure to show a foot only once one is added there: the foot
+    /// leaves as the width changes and comes back after.
     @State private var footAway = false
     /// The first row is the work's own: in full screen, and with no tab to name.
     private var firstRowRests: Bool { immersive || host.selectedTerminal == nil }
@@ -53,7 +51,8 @@ struct MainArea: View {
     /// it was last told while it was in sight, full screen or not: once it
     /// has the session it is told anew, with a word that differs.
     private var topBar: Visibility {
-        immersive ? (footAway ? .automatic : .hidden) : (footAway ? .visible : .automatic)
+        let opened = footAway && widthClass == .regular
+        return immersive ? (opened ? .automatic : .hidden) : (opened ? .visible : .automatic)
     }
     /// Another tab than the one in front waits for the person.
     private var othersWait: Bool {
@@ -177,18 +176,6 @@ struct MainArea: View {
         .toolbarVisibility(placesHidden ? .hidden : .automatic, for: .tabBar)
         .toolbar { bar }
         .modifier(SessionQuestions(host: host, work: work))
-        .sheet(isPresented: $choosing) {
-            NewTabSheet(host: host, popover: nil) { next in
-                afterChoosing = next
-                choosing = false
-            }
-            .onDisappear {
-                // What was chosen opens once the sheet is away.
-                let next = afterChoosing
-                afterChoosing = nil
-                next?()
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let screen = (note.object as? UIScreen)?.bounds.height ?? end.maxY
@@ -201,10 +188,9 @@ struct MainArea: View {
         .onChange(of: fleet.formQuestion?.computer == host.id) { _, asked in
             keyboardHeld = asked ? keyboardShown : nil
         }
-        // A Duo opened: the column's foot is added anew in the second column.
-        .onChange(of: widthClass) { old, new in
-            if column, old == .compact, new == .regular { footAway = true }
-        }
+        .modifier(BackAfterFold())
+        // A Duo opened or closed: the column's foot is added anew where the session is now.
+        .onChange(of: widthClass) { if column { footAway = true } }
         .task(id: footAway) {
             guard footAway else { return }
             try? await Task.sleep(for: .milliseconds(350))
@@ -246,10 +232,7 @@ struct MainArea: View {
                 ToolbarItem(placement: .topBarPinnedTrailing) { FormKey(host: host, terminal: terminal) }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                NewTabMenu(host: host) {
-                    terminal.keyboard = false
-                    choosing = true
-                }
+                NewTabMenu(host: host)
             }
             ToolbarOverflowMenu {
                 SessionMenu(host: host, terminal: terminal, work: work, changes: openChanges).equatable()
@@ -458,7 +441,7 @@ struct ComputerState: View {
                         if let catalog = host.projects.catalog, !fleet.expanded || fleet.visibility == .detailOnly {
                             // The list and its button are out of sight here.
                             Button("New workspace", systemImage: "plus") {
-                                fleet.panel = .newWorkspace(host.id, host.projects.start())
+                                fleet.startWork(on: host)
                             }
                             .prominentAction()
                             .accessibilityIdentifier("first-workspace")

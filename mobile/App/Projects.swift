@@ -67,6 +67,10 @@ final class Projects {
     @ObservationIgnored private var homes = [TerminalID: Data]()
     /// Workspaces on their way, shown last in their project until listed.
     var starts = [Starting]()
+    /// By project, the names of started ones the list does not have yet.
+    @ObservationIgnored var given = [String: Set<String>]()
+    /// Those given up while nobody knew whether they started.
+    @ObservationIgnored var gone = [Starting]()
     @ObservationIgnored private var read: Task<Void, Never>?
     @ObservationIgnored private var last = [Data: TerminalID]()
     @ObservationIgnored private var legacy = false
@@ -115,9 +119,7 @@ final class Projects {
             do { result = .success(try await bridge.projects()) } catch { result = .failure(error) }
             guard let self, let host, !Task.isCancelled, host.bridge === bridge, host.canInteract else { return }
             switch result {
-            case .success(let catalog):
-                self.catalog = catalog
-                failure = nil
+            case .success(let catalog): take(catalog, on: host)
             case .failure(let error):
                 legacy =
                     catalog == nil
@@ -126,8 +128,8 @@ final class Projects {
                     legacy
                     ? String(localized: "Update Moonship on this computer and reconnect to use Projects.")
                     : error.localizedDescription
+                arrange(on: host)
             }
-            arrange(on: host)
             read = nil
         }
     }
@@ -148,9 +150,18 @@ final class Projects {
         }
         let catalog = try await change(bridge)
         guard host.bridge === bridge, host.canInteract else { throw WorkspaceIssue.check }
+        take(catalog, on: host)
+    }
+
+    /// What the computer has, as it told it just now.
+    func take(_ catalog: ProjectCatalog, on host: Computer) {
         self.catalog = catalog
         failure = nil
         arrange(on: host)
+        for item in catalog.workspaces { given[item.root]?.remove(item.name.lowercased()) }
+        // What was started over a line that ended before the answer.
+        for start in starts where start.unsure { start.look(in: catalog) }
+        gone.removeAll(where: \.late)
     }
 
     /// Read what comes next for a workspace, and with `refresh` what GitHub
@@ -405,7 +416,8 @@ final class Projects {
     func start(beside terminal: TerminalID? = nil) -> ProjectWorkspace? {
         let root = row(for: terminal)?.workspace.map { Data($0.root.utf8) }
         let here = groups.first { $0.id == root }?.primary
-        return ([here] + groups.map(\.primary)).lazy.compactMap { $0 }.first(where: canStart)
+        // Reached anew, the computer has not said yet what it can: the one here stays.
+        return ([here] + groups.map(\.primary)).lazy.compactMap { $0 }.first { catalog == nil || canStart(in: $0) }
     }
 }
 
@@ -485,7 +497,7 @@ extension Fleet {
     }
 
     func openProject(_ item: ProjectWorkspace, on host: Computer) {
-        openWorkspace(on: host) { try await $0.openProject(item.id) }
+        openWorkspace(on: host, of: item.id.word) { try await $0.openProject(item.id) }
     }
 
     /// Computers that can take a new workspace, the one on screen first.
@@ -494,41 +506,27 @@ extension Fleet {
             .filter { $0.profile.mode == .moonship && $0.canInteract && $0.projects.catalog != nil }
     }
 
-    var canStartWorkspace: Bool { !workspaceComputers.isEmpty }
-
-    /// What a computer's last new workspace was opened with.
-    func workspaceProgram(on host: Computer) -> AgentSetup.Program? {
-        let name = UserDefaults.standard.string(forKey: "workspace-program-" + host.id.uuidString)
-        return name.flatMap(AgentSetup.Program.init(rawValue:))
-    }
-
-    func rememberWorkspaceProgram(_ program: AgentSetup.Program?, on host: Computer) {
-        UserDefaults.standard.set(program?.rawValue, forKey: "workspace-program-" + host.id.uuidString)
-    }
-
-    /// The form needs no choice before it. It opens with the project on
-    /// screen, and adds a first one where there is none.
-    func startWorkspace() {
-        currentTerminal?.keyboard = false
-        let hosts = workspaceComputers
-        for host in hosts {
-            if let item = host.projects.start(beside: host.selected) {
-                panel = .newWorkspace(host.id, item)
-                return
-            }
-        }
-        if let host = hosts.first { panel = .newWorkspace(host.id, nil) }
-    }
-
+    /// `row`: the workspace whose row was pressed for it.
     func openWorkspace(
-        on host: Computer, visible: @escaping () -> Bool = { true }, failure: ((Error) -> Void)? = nil,
+        on host: Computer, of row: String? = nil, chat: Bool = false, failure: ((Error) -> Void)? = nil,
         open: @MainActor @escaping (Bridge) async throws -> TerminalID
     ) {
         let selected = currentTerminal
-        guard let opening = TerminalOpening(on: host, from: selected) else { return }
+        guard let opening = TerminalOpening(on: host, from: selected) else {
+            guard let row, host.workspaceOpening != nil else { return }
+            // Pressed once more, it comes in front after all.
+            if host.opens == row { host.opensBehind = false } else { notice = WorkspaceIssue.busy.localizedDescription }
+            return
+        }
+        host.opens = row
         let computer = focused
         let origin = panel?.id
         let column = compactColumn
+        let begun = newWorkInSight
+        // Nothing was opened or done since that it would come in front of.
+        @MainActor func wanted() -> Bool {
+            panel?.id == origin && newWorkInSight == begun && !host.opensBehind
+        }
         Task {
             defer { opening.finish() }
             do {
@@ -536,12 +534,12 @@ extension Fleet {
                 let id = try await open(opening.bridge)
                 guard opening.current else { return }
                 host.projects.refresh(on: host)
+                if chat { await host.awaitOpened(id, chat: true) }
                 // On an empty computer the sidebar can select our new
                 // terminal before the reply. Keep a later user choice.
                 let first = selected == nil && current === host && currentTerminal?.id == id
                 guard acceptsNavigation, opening.shouldSelect,
-                    focused == computer, currentTerminal === selected || first, panel?.id == origin,
-                    compactColumn == column, visible()
+                    focused == computer, currentTerminal === selected || first, compactColumn == column, wanted()
                 else { return }
                 panel = nil
                 host.selectOpened(id)
@@ -549,7 +547,7 @@ extension Fleet {
                 guard opening.current else { return }
                 // It may have been saved before its terminal failed.
                 host.projects.refresh(on: host)
-                if let failure, visible(), panel?.id == origin {
+                if let failure, wanted() {
                     failure(error)
                 } else {
                     notice = error.localizedDescription

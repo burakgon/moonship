@@ -1,5 +1,4 @@
 import MoonshipBridge
-import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -63,6 +62,17 @@ extension ChatFeed {
 
     /// A file for a message: its bytes in parts under 3 MB, then its id.
     func upload(_ attachment: Attachment) async throws -> String { try await session.upload(attachment) }
+
+    /// Words and files that did not reach the chat, in its field again:
+    /// over what was written there since.
+    func writeAgain(_ words: String, files: [Attachment], chat: String) {
+        let kept = draft.isEmpty ? UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? "" : draft
+        draft = [words, kept].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        attached = files + attached
+        // The field reads it from here when the chat comes in front.
+        UserDefaults.standard.set(draft, forKey: "chat-draft-" + chat)
+        typed()
+    }
 }
 
 extension ChatSession {
@@ -86,6 +96,11 @@ extension ChatSession {
     }
 }
 
+/// A chat something was said in already.
+struct ChatBegun: LocalizedError {
+    var errorDescription: String? { String(localized: "Something was said in it already.") }
+}
+
 /// The first message of a chat started with pictures, as the window sends
 /// it (`first_message.rs`): once the chat's program is there, over a line
 /// of its own, the pictures first in parts, then the words with them.
@@ -95,23 +110,48 @@ enum ChatFirstMessage {
     /// it first, and an agent can be slow to start.
     static let coming = Duration.seconds(90)
 
-    static func send(_ words: String, files: [Attachment], to terminal: TerminalID, over bridge: Bridge) async throws {
-        let session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name, last: 1)
-        defer { session.disconnect() }
-        let until = ContinuousClock.now + coming
-        var lost = 0
+    /// `bridge` is the computer's as it is reached now, nil while it is not:
+    /// after a lost connection what had no answer goes again over the next
+    /// one, with its key, so that nothing is said twice. It throws where the
+    /// chat is not to be had any more. With `first` it goes only where
+    /// nothing was said yet.
+    static func send(
+        _ words: String, files: [Attachment], to terminal: TerminalID, first: Bool = false,
+        within coming: Duration = coming, over bridge: @escaping () throws -> Bridge?
+    ) async throws {
+        let session = ChatSession(
+            terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name, last: first ? 100 : 1)
+        var over: (any Error)?
+        let line = Task {
+            var until = ContinuousClock.now + coming
+            while !Task.isCancelled {
+                do {
+                    let bridge = try bridge()
+                    // Only a computer that is reached can take too long.
+                    if session.ready || bridge == nil { until = .now + coming }
+                    if ContinuousClock.now > until { throw ChatFailure.none }
+                    over = nil
+                    if !session.connected, let bridge {
+                        do { try session.connect(bridge) } catch { session.disconnect() }
+                    }
+                } catch {
+                    over = error
+                    session.giveUp(error)
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        defer {
+            line.cancel()
+            session.disconnect()
+        }
         while !session.ready {
-            guard ContinuousClock.now < until else { throw ChatFailure.none }
-            if !session.connected { try session.connect(bridge) }
-            try await Task.sleep(for: .milliseconds(200))
+            if let over { throw over }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        // A line lost on the way is opened again, a few times: what had no
-        // answer goes again with its key.
-        session.onFailure = { [weak session] _ in
-            lost += 1
-            guard lost <= 3, let session else { return }
-            try? session.connect(bridge)
-        }
+        // A setup's step and the question of trust stand before any turn.
+        guard !first || !session.items.contains(where: { $0.kind == "user" || $0.kind == "turn" || $0.turn != nil })
+        else { throw ChatBegun() }
         var ids = [String]()
         for file in files { ids.append(try await session.upload(file)) }
         try await session.request(["do": "send", "text": words, "files": ids, "when": "now"])
@@ -150,12 +190,10 @@ struct ChatComposer<Over: View>: View {
         nonmutating set { feed.attached = newValue }
     }
     @State private var sending = false
+    /// Nothing goes while a message does, or while a file for it is read.
+    private var waits: Bool { sending || feed.reading > 0 }
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var picking = false
-    @State private var importing = false
-    @State private var camera = false
     @State private var commands: [(name: String, about: String, hint: String)] = []
     @State private var paths: [String]?
     /// Full Access, asked once before it is given.
@@ -165,6 +203,9 @@ struct ChatComposer<Over: View>: View {
     @Environment(\.dynamicTypeSize) private var size
     /// Where the words are written: the arrow pad moves it.
     @State private var selection: TextSelection?
+    /// The field was made while the chat had the keyboard already: it goes on
+    /// with what is written once it has it.
+    @State private var goesOn = false
     /// The four arrow keys, opened from the pad.
     @State private var arrows = false
 
@@ -248,11 +289,11 @@ struct ChatComposer<Over: View>: View {
                 // While the agent works (0.31): Send Now goes into its turn,
                 // Queue waits for the turn's end.
                 AnswerPair(
-                    plain: Text("Send Now"), main: Text("Queue"), mainEnabled: !sending,
+                    plain: Text("Send Now"), main: Text("Queue"), mainEnabled: !waits,
                     plainID: "chat-send-now", mainID: "chat-send",
                     onPlain: { send(after: false) }, onMain: { send(after: true) }
                 )
-                .disabled(sending)
+                .disabled(waits)
             case nil: EmptyView()
             }
             notes
@@ -283,22 +324,6 @@ struct ChatComposer<Over: View>: View {
         }
         .task(id: asking.map { String($0.mark) }) {
             if let mark = asking?.mark { await load(mark) }
-        }
-        .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)
-        .onChange(of: photos) {
-            let items = photos
-            photos = []
-            Task { for item in items { if let file = try? await Attachment.photo(item) { attached.append(file) } } }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            Task { for url in urls { if let file = try? await Attachment.read(url) { attached.append(file) } } }
-        }
-        .fullScreenCover(isPresented: $camera) {
-            ChatCamera { image in
-                if let data = image.pngData() { attached.append(Attachment(bytes: data, name: "Photo.png")) }
-            }
-            .ignoresSafeArea()
         }
         .sheet(isPresented: $startsWith) {
             ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
@@ -337,23 +362,8 @@ struct ChatComposer<Over: View>: View {
     /// go with the words over its row.
     private var fieldRow: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attached.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(attached) { file in
-                            HStack(spacing: 6) {
-                                Image(systemName: "doc").font(.caption)
-                                Text(verbatim: file.name).font(.footnote).lineLimit(1)
-                                Button("Remove", systemImage: "xmark") { attached.removeAll { $0.id == file.id } }
-                                    .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
-                            }
-                            .padding(.horizontal, 10).frame(height: 30)
-                            .background(Plane.field, in: .capsule)
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                }
-                .padding(.top, 8)
+            if !attached.isEmpty || feed.reading > 0 {
+                FieldFiles(files: files, stop: feed.reading > 0 ? { feed.stopReading() } : nil)
             }
             ChatFieldRow(sparing: fleet.sideBar) {
                 plus
@@ -399,6 +409,26 @@ struct ChatComposer<Over: View>: View {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("chat-field")
+        .onAppear {
+            goesOn = terminal.chatKeyboard != nil
+            if focused.wrappedValue { goOn() }
+        }
+        .onChange(of: focused.wrappedValue) { _, active in if active { goOn() } }
+    }
+
+    /// Made anew as the Duo folds, or as new work is left, the field has its
+    /// caret after the first letter, and what is typed next would go in
+    /// there: it goes to the end of the words. It is taken away from there
+    /// first, because one the field believes to have already is not set; and
+    /// not once a page has put the keyboard down, which would bring it up.
+    private func goOn() {
+        guard goesOn else { return }
+        goesOn = false
+        selection = TextSelection(insertionPoint: text.startIndex)
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if focused.wrappedValue { selection = TextSelection(insertionPoint: text.endIndex) }
+        }
     }
 
     private var direction: some View {
@@ -458,29 +488,16 @@ struct ChatComposer<Over: View>: View {
 
     /// Ekle: what goes with the words, then the two shortcuts, "/" and "@".
     private var plus: some View {
-        Menu {
-            Section {
-                Button("File…", systemImage: "doc") { importing = true }
-                Button("Photo…", systemImage: "photo") { picking = true }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Camera", systemImage: "camera") { camera = true }
-                }
-                Button("Paste from Clipboard", systemImage: "doc.on.clipboard") { pasteImage() }
-                    .disabled(!UIPasteboard.general.hasImages)
-            }
+        AddFiles(target: feed.target) {
             Section {
                 Button("Command", systemImage: "command") { start("/") }
                 Button("Mention a File", systemImage: "at") { start("@") }
             }
-        } label: {
-            Image(systemName: "plus").font(.body.weight(.medium))
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: 40, height: Measure.target).contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text("Add"))
         .accessibilityIdentifier("chat-attach")
     }
+
+    private var files: Binding<[Attachment]> { Binding(get: { feed.attached }, set: { feed.attached = $0 }) }
 
     /// A command begins the field; a file is named where the words end.
     private func start(_ mark: String) {
@@ -630,7 +647,7 @@ struct ChatComposer<Over: View>: View {
                     ground: empty ? AnyShapeStyle(Plane.field) : AnyShapeStyle(Brand.blue))
             }
             .buttonStyle(.plain)
-            .disabled(empty || sending)
+            .disabled(empty || waits)
             .accessibilityLabel(Text("Send"))
             .accessibilityIdentifier("chat-send")
         }
@@ -729,11 +746,6 @@ struct ChatComposer<Over: View>: View {
         feed.write((words + [word]).joined(separator: " ") + " ")
     }
 
-    private func pasteImage() {
-        guard let image = UIPasteboard.general.image, let data = image.pngData() else { return }
-        attached.append(Attachment(bytes: data, name: "Pasted.png"))
-    }
-
     /// The agent's question in sight: what is typed is the answer of one's
     /// own to it.
     private var question: ChatItem? {
@@ -742,6 +754,7 @@ struct ChatComposer<Over: View>: View {
     }
 
     private func send(after asked: Bool) {
+        guard !waits else { return }
         // Sent: the field's note of a question's words goes with them.
         feed.fieldNote = nil
         // Over a card, what is no answer to it waits its turn.
@@ -772,6 +785,7 @@ struct ChatComposer<Over: View>: View {
         }
         guard !words.isEmpty || !files.isEmpty || !feed.extras.empty, let chat = terminal.conversation else { return }
         sending = true
+        let typed = text
         Task {
             defer { sending = false }
             var ids = [String]()
@@ -784,8 +798,9 @@ struct ChatComposer<Over: View>: View {
             }
             let sent = feed.withQuotes(words)
             let kept = feed.keptFiles
-            text = ""
-            attached = []
+            // What was written or added while the files went stays.
+            if text.hasPrefix(typed) { text = String(text.dropFirst(typed.count)) }
+            attached.removeAll { file in files.contains { $0.id == file.id } }
             feed.extras = ChatDraftExtras()
             feed.problemWithSend = nil
             feed.sayDraft()

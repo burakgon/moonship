@@ -52,12 +52,14 @@ struct TerminalOpening {
         self.source = source
         self.bridge = bridge
         host.workspaceOpening = id
+        host.opens = nil
+        host.opensBehind = false
         source?.pendingOpen = id
     }
 
     var current: Bool { host.bridge === bridge && host.workspaceOpening == id }
     var shouldSelect: Bool {
-        current && host.canInteract && (source == nil || source?.pendingOpen == id)
+        current && host.canInteract && !host.opensBehind && (source == nil || source?.pendingOpen == id)
     }
 
     func finish() {
@@ -135,6 +137,8 @@ final class Computer: Identifiable {
     var modelLists = [String: [ModelChoice]]()
     /// The agents that listed no models when last asked.
     var listedNone = Set<String>()
+    /// The questions for an agent's models that are under way.
+    @ObservationIgnored var askingModels = [String: Task<Void, Never>]()
     var errorCount = 0
     var health = ConnectionHealth()
     var firstScreenMs: Int?
@@ -165,6 +169,11 @@ final class Computer: Identifiable {
     @ObservationIgnored private var directRetry = DirectRetry()
     var bridge: Bridge?
     var workspaceOpening: UUID?
+    /// The workspace that is, where its row was pressed.
+    @ObservationIgnored var opens: String?
+    /// New work came in front of what is still opening, or something was
+    /// done on its page since: what opens stays behind that.
+    @ObservationIgnored var opensBehind = false
     var agentOpening: UUID?
     private let standaloneBrowser = Browser()
     var browser: Browser { selectedTerminal?.browser ?? standaloneBrowser }
@@ -1426,6 +1435,7 @@ final class Computer: Identifiable {
             do {
                 guard token == generation, opening?.current != false else { return }
                 let reply = try await request(command)
+                if case .open(let words, _) = command { await awaitOpened(reply, of: words) }
                 if token == generation, opening?.shouldSelect == true, case .opened(let id) = reply {
                     selectOpened(id)
                 }
@@ -1439,12 +1449,18 @@ final class Computer: Identifiable {
         perform(command, opening: opening)
     }
 
-    // The reply and the Sidebar are different streams. Either can win.
+    // The reply and the Sidebar are different streams. Either can win: what
+    // was opened in a Terminal comes in front as that Terminal, also where its
+    // conversation is named by then. Come back to, it is shown as any other.
     func selectOpened(_ id: TerminalID) {
-        if terminals[id] == nil { terminals[id] = Terminal(id: id, host: self) }
+        let terminal = terminals[id] ?? Terminal(id: id, host: self)
+        terminals[id] = terminal
         zoomed = false
         fullScreen = false
+        let form = terminal.talkForm
+        terminal.talkForm = form ?? .terminal
         select(id)
+        terminal.talkForm = form
     }
 
     func resumeNewKeeper() {

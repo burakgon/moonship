@@ -13,7 +13,10 @@ enum Panel: Identifiable {
     case pairing
     case pairingCode
     case login(UUID)
-    case newWorkspace(UUID, ProjectWorkspace?)
+    /// A new tab, asked first who works in it and with what.
+    case options(UUID)
+    /// The branches new work can start from.
+    case branches
     case delete(UUID, ProjectWorkspace)
     case addProject(UUID)
     /// The conversations of a computer's agents, to go on with one.
@@ -33,9 +36,6 @@ enum Panel: Identifiable {
     /// A sheet, a cover, or one of the system's questions (renaming and
     /// closing a tab), which `TabQuestions` asks.
     enum Presentation { case sheet, fullScreen, question }
-
-    /// New Workspace stands in a wide screen's third column (0.31).
-    var inColumn: Bool { if case .newWorkspace = self { true } else { false } }
 
     var presentation: Presentation {
         switch self {
@@ -57,18 +57,13 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .resume, .addProject, .computer, .discover, .login: true
+        case .connections, .sessions, .addProject, .computer, .discover, .login: true
         default: false
         }
     }
 
     /// A short form over the list, drawn as the mock-up's card.
-    var isCard: Bool {
-        switch self {
-        case .newWorkspace, .delete: true
-        default: false
-        }
-    }
+    var isCard: Bool { if case .delete = self { true } else { false } }
 
     var id: String { String(describing: self) }
 }
@@ -93,8 +88,17 @@ final class Fleet {
         needsAccount(host) ? host.profile.name + " · " + host.profile.accountLabel : host.profile.name
     }
 
-    /// What is being written in New workspace, kept while the sheet is closed.
+    /// What is being written for new work, kept while its page is closed.
     let startDraft = StartDraft()
+    /// Files or photos being picked for the words of a field.
+    let picker = FilePicker()
+    /// The page of new work stands where the session does: a conversation
+    /// that has not begun. Any session that comes in front takes its place.
+    var newWork = false {
+        didSet { if oldValue != newWork { updateVisibility() } }
+    }
+    /// Where the chat last in sight was read, unless at its end.
+    @ObservationIgnored var chatPlace: ChatPlace?
     /// A scheduled task's form as it is being written (0.30), and each
     /// computer's tasks as last read.
     let taskDraft = TaskDraft()
@@ -107,9 +111,6 @@ final class Fleet {
     var homeTab = HomeTab.agents {
         didSet { if oldValue != homeTab { updateVisibility() } }
     }
-    /// A wide screen's work stands beside the list: New Workspace opens in
-    /// its third column there, not as a card over everything (0.31).
-    var formInColumn = false
     var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {
@@ -136,11 +137,11 @@ final class Fleet {
     /// the work: they open there rather than over it.
     var pagesInColumn = false
 
-    /// A sheet or a cover stands over the session, not beside it. The keyboard
-    /// is only lent to it: the session has it again once that is gone.
+    /// A sheet, a cover or a picker stands over the session. The keyboard is
+    /// only lent to it: the session has it again once that is gone.
     var covered: Bool {
-        guard let panel, panel.presentation != .question else { return false }
-        return !(formInColumn && panel.inColumn)
+        guard let panel else { return picker.source != nil }
+        return panel.presentation != .question
     }
 
     func cancelCloseConfirmation() {
@@ -152,11 +153,15 @@ final class Fleet {
     /// What a compact window shows of a place that holds the work: its list
     /// or the work. The split views' preferred compact column (0.32).
     var compactColumn: NavigationSplitViewColumn = .sidebar {
-        didSet { if oldValue != compactColumn { updateVisibility() } }
+        didSet {
+            guard oldValue != compactColumn else { return }
+            updateVisibility()
+            newWorkLeft()
+        }
     }
-    /// Whether the work is in sight: in a place that holds it, beside the
-    /// list or over it.
-    var showsDetail: Bool { homeTab.holdsWork && (expanded || compactColumn == .detail) }
+    /// Whether the session is in sight: in a place that holds it, beside the
+    /// list or over it, and not under the page of new work.
+    var showsDetail: Bool { homeTab.holdsWork && (expanded || compactColumn == .detail) && !newWork }
 
     private func updateVisibility() {
         guard let host = current, host.showing != showsDetail else { return }
@@ -203,11 +208,15 @@ final class Fleet {
     init(target: WorkspaceTarget? = nil, windows: ProfileWindows = .shared) {
         self.target = target
         self.windows = windows
+        startDraft.acted = { [weak self] in
+            for host in self?.computers ?? [] { host.opensBehind = true }
+        }
     }
 
     func shutdown() {
         guard !finished else { return }
         finished = true
+        startDraft.close()
         cancelClose()
         authentication?.invalidate()
         authentication = nil
@@ -248,6 +257,7 @@ final class Fleet {
             do { paired = try importCard(at: URL.documentsDirectory.appending(path: "MoonshipConnection.json")) } catch
             { notice = error.localizedDescription }
             started = true
+            restoreNewWork()
             let last = UserDefaults.standard.string(forKey: "last-computer")
             let requested = computers.first { target?.resolves($0.profile) == true }
             requested?.selected = target?.terminal
@@ -478,6 +488,7 @@ final class Fleet {
             focused = host.id
             if registered { UserDefaults.standard.set(host.id.uuidString, forKey: "last-computer") }
         }
+        leaveNewWork()
         host.showing = true
         host.expanded = expanded
         host.roomForPanes = roomForPanes
@@ -489,8 +500,9 @@ final class Fleet {
 
     /// Brings a computer in front where its work is in sight. A person who
     /// adds or signs in to one from another place stays there, and sees there
-    /// how it goes.
+    /// how it goes; so does new work that waits for this one.
     func bring(_ host: Computer) {
+        if newWorkInSight, StartNow(self).computer === host { return }
         if homeTab.holdsWork || current == nil { show(host) }
     }
 
@@ -520,10 +532,12 @@ final class Fleet {
     }
 
     func resize(_ expanded: Bool) {
+        if self.expanded != expanded { startDraft.folds() }
         self.expanded = expanded
         current?.expanded = expanded
         current?.roomForPanes = roomForPanes
         updateVisibility()
+        newWorkLeft()
         current?.reconcile()
     }
 
@@ -548,6 +562,7 @@ final class Fleet {
             }
             computers.removeAll { $0 === host }
             morePlace.leave(host.id)
+            keepWords(of: host)
             if host.id == focused {
                 focused = nil
                 // The next computer in front, its list in sight, in the place
@@ -596,6 +611,7 @@ final class Fleet {
             if Preferences.shared.lock {
                 locked = true
                 panel = nil
+                picker.source = nil
             }
         case .active:
             suspended = false

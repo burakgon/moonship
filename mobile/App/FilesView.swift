@@ -734,32 +734,6 @@ private struct UploadQuestions: ViewModifier {
     }
 }
 
-/// The computer cannot be reached, with the one way on: the line over a
-/// page's foot.
-struct ComputerLine: View {
-    let host: Computer
-    let id: String
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        let name = host.profile.name
-        let connect = { fleet.connect(host) }
-        switch host.state {
-        case .dialing: NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            NetLine(.needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: id, action: connect)
-        case .verify, .replaced:
-            NetLine(.needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: id, action: connect)
-        // Reached, and looked at again as the app comes back.
-        case .online: NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .stopped:
-            NetLine(.failed, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
-        default:
-            NetLine(.offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
-        }
-    }
-}
-
 /// A file open over its folder, or over the session.
 struct FilePage: View {
     let host: Computer

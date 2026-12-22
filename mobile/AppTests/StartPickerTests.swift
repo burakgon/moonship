@@ -4,8 +4,8 @@ import Testing
 
 @testable import Moonship
 
-/// The one chip and its picker (0.27): what the chip of a new workspace
-/// says, what the picker offers, which profile a chat's chip shows, and
+/// Who starts, and with what (0.27): what a task's form says of the one
+/// chosen, what the picker offers, which profile a chat's chip shows, and
 /// that every form starts with the words 0.25's did.
 @MainActor @Suite struct StartPickerRules {
     private let english = Bundle(for: StartPickerMarker.self)
@@ -38,9 +38,6 @@ import Testing
         #expect(words(nil, "", ModelSelection(), nil) == StartChip(main: "Terminal", dim: ""))
         // A computer of before profiles names its agent alone.
         #expect(words(nil, "codex", ModelSelection(), nil) == StartChip(main: "Codex", dim: ""))
-        // To VoiceOver: the words, then what the plan has left.
-        #expect(StartChip.spoken(StartChip(main: "Opus 5.5", dim: "High · Work"), left: "Week 24% left") == "Opus 5.5, High · Work, Week 24% left")
-        #expect(StartChip.spoken(StartChip(main: "Terminal", dim: ""), left: nil) == "Terminal")
     }
 
     @Test func thePickerOffersDefaultFirstAndTheEffortsOfTheModelChosen() {

@@ -1,0 +1,158 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Where a picked file goes. Reading one may take a while, a photo from
+/// iCloud most of all: its words wait for it, and it finds them wherever
+/// they are by then.
+struct FileTarget {
+    /// So many more are being read, or fewer.
+    let reading: (Int) -> Void
+    let add: (Attachment) -> Void
+    /// Why one could not be taken, in the system's words.
+    let failed: (String) -> Void
+
+    /// Reads one after the other. Why one failed is said last: what is added
+    /// after it would take the words away.
+    @MainActor func take(_ files: [() async throws -> Attachment]) {
+        reading(files.count)
+        Task {
+            var why: String?
+            for file in files {
+                do { add(try await file()) } catch { why = error.localizedDescription }
+                reading(-1)
+            }
+            if let why { failed(why) }
+        }
+    }
+
+    func take(_ image: UIImage?, named name: String) {
+        guard let data = image?.pngData() else { return }
+        add(Attachment(bytes: data, name: name))
+    }
+}
+
+/// What the "+" of a field opened to pick from. It stands over the window,
+/// not over the field: a Duo that folds makes the field's page anew, and
+/// what is picked after that goes with the words all the same.
+@MainActor @Observable
+final class FilePicker {
+    enum Source { case files, photos, camera }
+    /// nil: none stands over the window.
+    var source: Source?
+    /// The words it was opened for: by the time something is picked others
+    /// may stand in the field.
+    @ObservationIgnored fileprivate var words: FileTarget?
+
+    func open(_ source: Source, for words: FileTarget) {
+        self.words = words
+        self.source = source
+    }
+}
+
+/// The picker itself. It stands beside the pages of the window and not
+/// around them: some have an importer of their own, and one around them all
+/// would take its place.
+struct FilePickers: View {
+    let picker: FilePicker
+    @State private var photos = [PhotosPickerItem]()
+
+    private func shows(_ source: FilePicker.Source) -> Binding<Bool> {
+        Binding(get: { picker.source == source }, set: { if !$0, picker.source == source { picker.source = nil } })
+    }
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: 4, matching: .images)
+            .onChange(of: photos) { _, items in
+                guard !items.isEmpty else { return }
+                photos = []
+                picker.words?.take(items.map { item in { try await Attachment.photo(item) } })
+            }
+            .fileImporter(
+                isPresented: shows(.files), allowedContentTypes: [.item], allowsMultipleSelection: true
+            ) { result in
+                guard case .success(let urls) = result else { return }
+                picker.words?.take(urls.map { url in { try await Attachment.read(url) } })
+            }
+            .fullScreenCover(isPresented: shows(.camera)) {
+                ChatCamera { picker.words?.take($0, named: "Photo.png") }.ignoresSafeArea()
+            }
+    }
+}
+
+/// "+" before the words of a field: a file, photos, the camera or a copied
+/// picture, to go with the words; under them what else the field offers.
+struct AddFiles<More: View>: View {
+    /// The words in the field.
+    let target: () -> FileTarget
+    @ViewBuilder let more: More
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        Menu {
+            Section {
+                Button("File…", systemImage: "doc") { fleet.picker.open(.files, for: target()) }
+                Button("Photo…", systemImage: "photo") { fleet.picker.open(.photos, for: target()) }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Camera", systemImage: "camera") { fleet.picker.open(.camera, for: target()) }
+                }
+                Button("Paste from Clipboard", systemImage: "doc.on.clipboard") {
+                    target().take(UIPasteboard.general.image, named: "Pasted.png")
+                }
+                .disabled(!UIPasteboard.general.hasImages)
+            }
+            more
+        } label: {
+            Image(systemName: "plus").font(.body.weight(.medium))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 40, height: Measure.target).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Add"))
+    }
+}
+
+/// The pictures and files that go with a field's words, in one line over
+/// its row, each to be taken off again; last, while more are read, a sign
+/// that says so, to go on without them.
+struct FieldFiles: View {
+    @Binding var files: [Attachment]
+    /// Reads no more; nil where nothing is being read.
+    let stop: (() -> Void)?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(files) { file in
+                    HStack(spacing: 6) {
+                        Image(systemName: Self.symbol(file.name)).font(.caption)
+                        Text(verbatim: file.name).font(.footnote).lineLimit(1)
+                        Button("Remove", systemImage: "xmark") { files.removeAll { $0.id == file.id } }
+                            .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
+                            .accessibilityLabel(Text("Remove \(file.name)"))
+                    }
+                    .padding(.horizontal, 10).frame(minHeight: 30)
+                    .background(Plane.field, in: .capsule)
+                }
+                if let stop {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Reading…").font(.footnote).foregroundStyle(Ink.secondary)
+                        Button("Remove", systemImage: "xmark", action: stop)
+                            .labelStyle(.iconOnly).font(.caption2.weight(.semibold))
+                    }
+                    .padding(.horizontal, 10).frame(minHeight: 30)
+                    .background(Plane.field, in: .capsule)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .padding(.top, 8)
+    }
+
+    static func symbol(_ name: String) -> String {
+        let type = UTType(filenameExtension: (name as NSString).pathExtension)
+        return type?.conforms(to: .image) == true ? "photo" : "doc"
+    }
+}

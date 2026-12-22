@@ -44,12 +44,24 @@ struct ResumingTests {
         // Another project's name, or the last part of a folder of none.
         #expect(rows.others.map { places.name(of: $0.folder) } == ["atlas", "orbit-old", "notes"])
         #expect(places.name(of: "/w/trees/orbit-fix/src") == "orbit")
-        // Without a project in front, or when all are of one kind: one list.
-        let none = ResumeRows(all, places: ConversationPlaces(projects: places.projects, front: nil), query: "")
-        #expect(none.here.isEmpty && none.others.count == 6 && !none.headed)
-        let alone = ResumeRows(Array(all.prefix(1)), places: places, query: "")
-        #expect(!alone.headed)
-        #expect(rows.headed)
+        #expect(places.frontName == "orbit")
+        // Without a project in front: one list, with nothing over it.
+        let none = ConversationPlaces(projects: places.projects, front: nil)
+        let rest = ResumeRows(all, places: none, query: "")
+        #expect(rest.here.isEmpty && rest.others.count == 6 && none.frontName == nil)
+    }
+
+    @Test func newWorkOffersTheProjectsLastConversationsThatRest() {
+        // Not one that is open in a tab already, nor one that runs elsewhere.
+        #expect(
+            ResumeRows.resting(all, in: "/w/orbit", places: places).map(\.title) == [
+                "Flaky bridge test", "Seçiciyi yeniden çiz 🎨",
+            ])
+        // Of the project chosen, whichever is on screen.
+        let more = all + [talk("Read the map", in: "/w/atlas/docs")]
+        #expect(ResumeRows.resting(more, in: "/w/atlas", places: places).map(\.title) == ["Read the map"])
+        #expect(ResumeRows.resting(all, in: "/w/orbit", places: places, most: 1).count == 1)
+        #expect(ResumeRows.resting(all, in: "/w/none", places: places).isEmpty)
     }
 
     @Test func everyWordTypedIsFoundInTheTitleAgentProjectOrFolderAsTurkishAndEnglishWrite() {
@@ -81,10 +93,10 @@ struct ResumingTests {
         #expect(ResumePress(codex) == .resume(chat: false))
         #expect(ResumePress(open) == .show(7))
         #expect(ResumePress(elsewhere) == .refuse(ResumePress.running))
-        // A long press offers what it can: both, the Terminal alone, nothing.
-        #expect(ResumePress.choices(chat) == [true, false])
-        #expect(ResumePress.choices(codex) == [false])
-        #expect(ResumePress.choices(open).isEmpty && ResumePress.choices(elsewhere).isEmpty)
+        // A long press offers the Terminal where a press goes on as a chat,
+        // and never what a press does anyway.
+        #expect(ResumePress.offersTerminal(chat) && !ResumePress.offersTerminal(codex))
+        #expect(!ResumePress.offersTerminal(open) && !ResumePress.offersTerminal(elsewhere))
         #expect(ResumePress(chat, chat: false) == .resume(chat: false))
         #expect(ResumePress(codex, chat: true) == .resume(chat: false))
         // An open one whose tab the phone does not have is asked for again:

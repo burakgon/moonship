@@ -11,8 +11,13 @@ import Testing
     let terminal: Terminal
     private(set) var asked = [[String]]()
     /// Answers by their first word, as JSON. One that is not JSON refuses
-    /// with those words; nil holds the answer until `release`.
+    /// with those words; nil holds the answer until `release`. "models" is
+    /// asked with an agent's name, and answered with its lines.
     var answers: [String: ([String]) -> String?]
+    /// What a chat says as it is opened, a line each, by its Terminal.
+    var chats = [TerminalID: [String]]()
+    /// What the app wrote to each.
+    private(set) var written = [TerminalID: String]()
     private var held = [(id: UInt32, words: [String])]()
     private let pipe: Pipe
     private var running: Task<Void, Never>?
@@ -20,18 +25,24 @@ import Testing
     static let id = String(repeating: "a", count: 32)
     static let key = String(repeating: "b", count: 64)
 
-    init(_ answers: [String: ([String]) -> String?]) async throws {
+    /// `host`: the computer of a window, else one of its own.
+    init(_ answers: [String: ([String]) -> String?], host: Computer? = nil) async throws {
         self.answers = answers
-        host = Computer(Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")))
+        let host = host ?? Computer(Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")))
+        self.host = host
         terminal = Terminal(id: 1, host: host)
         pipe = Pipe()
         let bridge = Bridge(pipe)
         host.bridge = bridge
-        host.terminals = [1: terminal]
-        host.layout.rows = [.terminal(1)]
+        host.terminals[1] = terminal
+        host.layout.rows = host.terminals.keys.sorted().map { .terminal($0) }
         host.state = .online
         pipe.receive = { [weak self] id, words in self?.answer(id, words) }
         let pipe = pipe
+        pipe.opened = { [weak self] id, terminal in
+            for line in self?.chats[terminal] ?? [] { pipe.say(line, on: id) }
+        }
+        pipe.wrote = { [weak self] terminal, words in self?.written[terminal, default: ""] += words }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
         host.projects.refresh(on: host)
@@ -76,7 +87,7 @@ import Testing
             held.append((id, words))
             return
         }
-        pipe.reply(id, said)
+        pipe.reply(id, said, told: words.first == "models")
     }
 
     /// The bytes between the app and the computer, one channel for each question.
@@ -85,6 +96,10 @@ import Testing
         private let source: AsyncThrowingStream<SSHOutput, Error>.Continuation
         /// What was asked, once it is whole. The app writes on the main actor.
         var receive: (@MainActor (UInt32, [String]) -> Void)?
+        /// A chat was opened, on a channel of its own.
+        var opened: (@MainActor (UInt32, TerminalID) -> Void)?
+        var wrote: (@MainActor (TerminalID, String) -> Void)?
+        private var chats = [UInt32: TerminalID]()
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -109,10 +124,24 @@ import Testing
         }
 
         private func take(_ body: Data, of id: UInt32) {
+            if let chat = chats[id] {
+                return MainActor.assumeIsolated { wrote?(chat, String(decoding: body, as: UTF8.self)) }
+            }
             let all = questions[id, default: Data()] + body
             questions[id] = all
             guard all.count >= 4, all.count == 4 + Int(number(all)) else { return }
             questions[id] = nil
+            // 59 opens a chat, by its Terminal.
+            if all.count >= 9, all[4] == 59 {
+                let chat = number(all.dropFirst(5))
+                chats[id] = chat
+                return MainActor.assumeIsolated { opened?(id, chat) }
+            }
+            // 41 asks for an agent's models.
+            if all.count >= 9, all[4] == 41 {
+                let agent = String(decoding: all.dropFirst(9), as: UTF8.self)
+                return MainActor.assumeIsolated { receive?(id, ["models", agent]) }
+            }
             // 56 is a Projects question: its words, each with its length.
             guard all.count >= 9, all[4] == 56 else { return reply(id, "malformed request") }
             var rest = all.dropFirst(9)
@@ -125,9 +154,14 @@ import Testing
             MainActor.assumeIsolated { receive?(id, words) }
         }
 
-        func reply(_ id: UInt32, _ said: String) {
+        func say(_ line: String, on id: UInt32) {
+            let body = Data((line + "\n").utf8)
+            source.yield(.bytes(Data([2]) + little(Int(id)) + little(body.count) + body))
+        }
+
+        func reply(_ id: UInt32, _ said: String, told: Bool = false) {
             let words = Data(said.utf8)
-            let payload = Data([said.hasPrefix("{") ? 18 : 4]) + little(words.count) + words
+            let payload = Data([told || said.hasPrefix("{") ? 18 : 4]) + little(words.count) + words
             let frame = little(payload.count) + payload
             source.yield(.bytes(Data([2]) + little(Int(id)) + little(frame.count) + frame))
         }

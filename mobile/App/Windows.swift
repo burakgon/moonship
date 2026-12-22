@@ -49,6 +49,8 @@ final class ProfileWindows {
         return windows.allObjects.filter { !$0.finished && $0.started }
     }
     var active: Fleet? { scenes.first }
+    /// The other windows that are open now.
+    func others(than fleet: Fleet) -> [Fleet] { scenes.filter { $0 !== fleet } }
     var navigable: [Fleet] { scenes.filter(\.acceptsNavigation) }
     var foreground: Fleet? { scenes.first { !$0.locked && !$0.suspended } }
     func leads(_ fleet: Fleet) -> Bool {
@@ -98,7 +100,10 @@ extension Fleet {
         for host in removed { host.disconnect() }
         if !removed.isEmpty {
             computers.removeAll { !remaining.contains($0.id) }
-            for host in removed { morePlace.leave(host.id) }
+            for host in removed {
+                morePlace.leave(host.id)
+                keepWords(of: host)
+            }
             panel = nil
         }
         for profile in profiles {

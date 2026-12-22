@@ -151,8 +151,8 @@ struct MenuRow: View {
 /// "Starts with": the model and the effort, each a menu of the platform,
 /// and the profile's own arguments, in one group; under it, where they
 /// are, where they are changed. No Effort row where the model chosen has
-/// none. The same rows where a start is asked first, in the picker of a
-/// new workspace and in a chat that runs.
+/// none. The same rows in the picker of a scheduled task's form and in a
+/// chat that runs.
 struct StartsWithRows: View {
     let models: [MenuChoice]
     @Binding var model: String
@@ -274,8 +274,7 @@ struct ProfileChoices {
     }
 }
 
-/// "Starts with" for a profile, where a start is asked first and in the
-/// picker of a new workspace.
+/// "Starts with" for a profile, in the picker of a scheduled task's form.
 struct ProfileStartsWith: View {
     let choices: ProfileChoices
     @Binding var chosen: ModelSelection

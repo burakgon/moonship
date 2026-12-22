@@ -248,6 +248,24 @@ import Testing
             ("Refactor the scheduler so that it is able to", "Refactor the scheduler so that it"),
             ("???", "Task"),
             ("Ünlü harfleri büyük ve küçük yaz ile birlikte uzun", "Ünlü harfleri büyük ve küçük yaz"),
+            // As the computer gives them: its own examples (`names.rs`).
+            ("Fix the login", "Fix the login"),
+            ("Fix the login.", "Fix the login"),
+            ("Why is the build slow?", "Why is the build slow?"),
+            ("Rename foo(bar) to baz", "Rename foo(bar) to baz"),
+            (
+                "Write a function refuel(fuel, liters) in orbit/math.py that never goes over 100, with a test",
+                "Write a function refuel"
+            ),
+            ("Fix the crash in the parser. It happens when a file is empty.", "Fix the crash in the parser"),
+            ("Can you make it faster? The fans are loud.", "Can you make it faster?"),
+            ("Support macOS e.g. Sonoma, then newer ones too please", "Support macOS e.g. Sonoma"),
+            ("Update to v1.2. Then run everything once more again", "Update to v1.2. Then run everything"),
+            ("Girişi düzelt. Boş parola kabul ediliyor.", "Girişi düzelt"),
+            ("Bir dosyanın adını değiştirince açık sekme için uyarı ver", "Bir dosyanın adını değiştirince açık"),
+            ("Add tests:\n- one\n- two", "Add tests"),
+            ("...", "Task"),
+            ("(wip", "(wip"),
         ] {
             #expect(WorkspaceTitle.firstLine(task) == name, "\(task)")
         }
@@ -258,6 +276,10 @@ import Testing
             Array(WorkspaceTitle.names("Fix login", used: []).prefix(3)) == ["Fix login", "Fix login 2", "Fix login 3"])
         #expect(WorkspaceTitle.names("Fix login", used: ["fix login", "fix login 2"]).first == "Fix login 3")
         #expect(WorkspaceTitle.names("  ", used: ["workspace 1"]).first == "Workspace 2")
+        // Past the first few further apart, for branches the list does not know of.
+        let names = WorkspaceTitle.names("Fix login", used: ["fix login 3", "fix login 16"])
+        #expect(names.prefix(7).map { $0.dropFirst(9) } == ["", " 2", " 4", " 5", " 10", " 20", " 40"])
+        #expect(names.count == 20 && Set(names).count == 20)
     }
 }
 

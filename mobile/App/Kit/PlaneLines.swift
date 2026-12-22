@@ -77,6 +77,8 @@ struct NetLine: View {
         case dialing
         /// It waits on the person (a sign-in).
         case needsYou
+        /// A plan is used up, until it starts anew.
+        case limited
         /// Something did not get through.
         case failed
     }
@@ -89,6 +91,7 @@ struct NetLine: View {
     var actionID: String?
     var action: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     init(
         _ state: State, text: Text, textID: String? = nil, actionTitle: Text? = nil, actionID: String? = nil,
@@ -108,18 +111,18 @@ struct NetLine: View {
                 // At the largest sizes the way on goes under what is said,
                 // so neither is cut short.
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: Measure.gap) {
-                        sign.frame(width: 20)
+                    HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
+                        first
                         text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                             .identified(textID)
                     }
-                    button.padding(.leading, 20 + Measure.gap)
+                    button.padding(.leading, side + Measure.gap)
                 }
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(spacing: Measure.gap) {
-                    sign.frame(width: 20)
+                HStack(alignment: size.isAccessibilitySize ? .firstTextBaseline : .center, spacing: Measure.gap) {
+                    first
                     // What went wrong is told whole, in as many lines as it takes.
                     text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6).identified(textID)
@@ -141,17 +144,30 @@ struct NetLine: View {
         }
     }
 
+    /// The sign grows with the words, but leaves them their room.
+    private var grown: CGFloat { min(scale, 1.4) }
+    private var side: CGFloat { 20 * grown }
+
+    /// The sign, beside the middle of the first line at the largest sizes:
+    /// so many lines may have to be scrolled to.
+    private var first: some View {
+        let up = 5 * scale
+        return sign.frame(width: side).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + up }
+    }
+
     @ViewBuilder private var sign: some View {
         switch state {
         case .offline:
             Image(systemName: "wifi.slash").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         case .dialing:
             ProgressView().controlSize(.small)
         case .needsYou:
-            StatusGlyph(state: .question, size: 18).accessibilityHidden(true)
+            StatusGlyph(state: .question, size: 18 * grown).accessibilityHidden(true)
+        case .limited:
+            StatusGlyph(state: .limit, size: 18 * grown).accessibilityHidden(true)
         case .failed:
-            StatusGlyph(state: .failed, size: 18).accessibilityHidden(true)
+            StatusGlyph(state: .failed, size: 18 * grown).accessibilityHidden(true)
         }
     }
 }

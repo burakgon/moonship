@@ -194,8 +194,11 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let active = rootView.fleet.currentTerminal
-        if active?.keyboard != true && active?.chatKeyboard == nil { becomeFirstResponder() }
+        let fleet = rootView.fleet
+        let active = fleet.currentTerminal
+        let written =
+            fleet.newWorkInSight ? fleet.startDraft.typing : active?.keyboard == true || active?.chatKeyboard != nil
+        if !written { becomeFirstResponder() }
     }
 
     // Dismissing a sheet with an active text field can leave the system
@@ -214,19 +217,21 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
                     fleet.current?.notice == nil
                 else { return }
                 guard viewIfLoaded?.window?.isKeyWindow == true, presentedViewController == nil else { continue }
-                if let active = fleet.currentTerminal,
-                    fleet.current?.activeDocument != nil || active.showingChat || active.isFinding
-                        || active.chatKeyboard != nil || (active.keyboard && active.keepsControls)
-                {
-                    UIMenuSystem.main.setNeedsRebuild()
-                    return
-                }
-                if isFirstResponder || becomeFirstResponder() {
+                if keysInUse(fleet) || isFirstResponder || becomeFirstResponder() {
                     UIMenuSystem.main.setNeedsRebuild()
                     return
                 }
             }
         }
+    }
+
+    /// A field has the keys, and keeps them: that of new work while it is
+    /// written in, whatever session is under its page, else the session's own.
+    private func keysInUse(_ fleet: Fleet) -> Bool {
+        if fleet.newWorkInSight { return fleet.startDraft.typing }
+        guard let active = fleet.currentTerminal else { return false }
+        return fleet.current?.activeDocument != nil || active.showingChat || active.isFinding
+            || active.chatKeyboard != nil || (active.keyboard && active.keepsControls)
     }
 
     private var bindings: [WorkspaceKey] {

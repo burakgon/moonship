@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ModelSelection: Equatable {
+struct ModelSelection: Codable, Equatable {
     var id = ""
     var effort = ""
 

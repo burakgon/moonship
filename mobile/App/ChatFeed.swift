@@ -29,6 +29,9 @@ final class ChatFeed {
     private var wordsCard: String?
     /// Files chosen here, to go with the words: kept while the tab is.
     var attached: [Attachment] = []
+    /// How many more are being read: the words wait for them.
+    private(set) var reading = 0
+    private var reads = UUID()
     /// The cards an answer from here is on its way to.
     private(set) var answering: Set<String> = []
     /// Quotes and files of the conversation's draft, from a window.
@@ -172,8 +175,28 @@ final class ChatFeed {
     /// The field's words where they are the no to the card that asks. With a
     /// file or a quote they are a message, as those of one being changed.
     var instead: String? {
-        guard let asked, asked.id == wordsCard, attached.isEmpty, extras.empty, editing == nil else { return nil }
+        guard let asked, asked.id == wordsCard, attached.isEmpty, reading == 0, extras.empty, editing == nil else {
+            return nil
+        }
         return ChatAsk.words(draft)
+    }
+
+    /// Where a file picked for the field goes, once it was read.
+    func target() -> FileTarget {
+        let id = reads
+        return FileTarget { [weak self] more in
+            if self?.reads == id { self?.reading += more }
+        } add: { [weak self] file in
+            if self?.reads == id { self?.attached.append(file) }
+        } failed: { [weak self] why in
+            if self?.reads == id { self?.problemWithSend = why }
+        }
+    }
+
+    /// The words go without the files still being read: those come nowhere.
+    func stopReading() {
+        reads = UUID()
+        reading = 0
     }
 
     /// Answers a card that asks to allow something. Words given with its no

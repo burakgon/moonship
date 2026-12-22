@@ -620,7 +620,6 @@
 "Enter a Code" = "Kod Gir";
 "Hide panel" = "Paneli gizle";
 "Hooks run on the computer before the commit." = "Kancalar commit’ten önce bilgisayarda çalışır.";
-"In the project folder" = "Proje klasöründe";
 "Its %lld tabs close." = "%lld sekmesi kapanır.";
 "Its folder and its branch go." = "Klasörü ve dalı silinir.";
 "Its folder goes." = "Klasörü silinir.";
@@ -636,18 +635,14 @@
 "Name this workspace" = "Bu çalışma alanına ad ver";
 "Needs your answer" = "Yanıtınızı bekliyor";
 "Needs your approval" = "Onayınızı bekliyor";
-"New branch from %@" = "%@ dalından yeni dal";
 "New workspace from here…" = "Buradan yeni çalışma alanı…";
-"New workspace…" = "Yeni Çalışma Alanı…";
+"New Workspace…" = "Yeni Çalışma Alanı…";
 "No agent works in this workspace. Open one with + beside the tabs." = "Bu çalışma alanında ajan çalışmıyor. Sekmelerin yanındaki + ile birini açın.";
 "None running." = "Çalışan yok.";
 "OLED" = "OLED";
 "On this network or Tailscale" = "Bu ağda veya Tailscale’de";
-"Open folder…" = "Klasör aç…";
 "Open tunnel?" = "Tünel açılsın mı?";
 "Opened #%lld." = "#%lld açıldı.";
-"Other branch" = "Başka dal";
-"Other branch…" = "Başka dal…";
 "Paste the code the computer shows" = "Bilgisayarın gösterdiği kodu yapıştırın";
 "Push" = "Gönder";
 "Push %@ to %@?" = "%@, %@ hedefine gönderilsin mi?";
@@ -677,12 +672,10 @@
 "There are questions for you" = "Size soruları var";
 "There’s a question for you" = "Size bir sorusu var";
 "Title" = "Başlık";
-"Try again…" = "Yeniden Dene…";
+"Try Again…" = "Tekrar Dene…";
 "Update Moonship on %@ to start its agents with a task." = "Ajanları bir görevle başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
 "View #%lld" = "Görüntüle: #%lld";
 "Wants your attention" = "Sizi bekliyor";
-"What should %@ do?" = "%@ ne yapsın?";
-"Work in the project folder" = "Proje klasöründe çalış";
 "Workspaces, %lld waiting" = "Çalışma alanları, %lld bekleyen";
 "from %@" = "%@ dalından";
 
@@ -765,19 +758,13 @@
 "1 more line" = "1 satır daha";
 "This file is not in the project." = "Bu dosya projede değil.";
 "This picture can’t be shown." = "Bu resim gösterilemiyor.";
-"Resume a conversation…" = "Konuşmayı sürdür…";
-"Resume…" = "Sürdür…";
 "An earlier conversation" = "Önceki bir konuşma";
-"Resume a conversation" = "Konuşmayı sürdür";
-"Search conversations" = "Konuşmalarda ara";
-"Other projects" = "Diğer projeler";
+"Search conversations" = "Konuşma ara";
 "Conversations" = "Konuşmalar";
 "conversation.open" = "Açık";
 "Open in a tab" = "Bir sekmede açık";
 "Running" = "Çalışıyor";
 "Running outside Moonship" = "Moonship dışında çalışıyor";
-"Resume as a chat" = "Sohbet olarak sürdür";
-"Resume in a terminal" = "Terminalde sürdür";
 "No conversations to resume here yet" = "Burada henüz sürdürülecek bir konuşma yok";
 "%lldm" = "%lld dk";
 "%lld s" = "%lld sn";
@@ -794,11 +781,8 @@
 "Show" = "Aç";
 "%lld agents" = "%lld ajan";
 "Agents" = "Ajanlar";
-"Open agents as" = "Ajanların açılış biçimi";
-"Open as" = "Açılış biçimi";
-"Options for %@" = "%@ seçenekleri";
 "Model" = "Model";
-"Effort" = "Çaba";
+"Effort" = "Efor";
 "Default" = "Varsayılan";
 "Arguments" = "Argümanlar";
 "Week" = "Haftalık";
@@ -832,7 +816,6 @@
 "Starts with" = "Başlangıçta";
 "Start with" = "Neyle başlasın";
 "Agent" = "Ajan";
-"Terminal only" = "Yalnızca Terminal";
 "Not signed in" = "Giriş yapılmadı";
 "Usage" = "Kullanım";
 "%@ is not signed in." = "%@ için giriş yapılmadı.";
@@ -1034,7 +1017,7 @@
 "A new chat begins with this conversation so far; this one stays as it is." = "Bu konuşmanın şimdiye kadarki hâliyle yeni bir sohbet başlar; bu sohbet olduğu gibi kalır.";
 "Continue with Another Agent" = "Başka Bir Ajanla Sürdür";
 "This chat's computer runs an older Moonship: update it first." = "Bu sohbetin bilgisayarında daha eski bir Moonship var: önce onu güncelleyin.";
-"until %@" = "%@ olana kadar";
+"Used up until %@" = "%@ olana kadar dolu";
 "Used up" = "Doldu";
 
 /* 0.29: chat */
@@ -1091,7 +1074,6 @@
 "Archived" = "Arşivlenenler";
 
 /* 0.29: New Workspace */
-"Waiting for the Computer…" = "Bilgisayar Bekleniyor…";
 "Go on with" = "Bir konuşmayı sürdür";
 "Goes on with this conversation" = "Bu konuşmayla sürer";
 
@@ -1303,9 +1285,17 @@
 /* 0.30: an issue's pictures go with a workspace started from it */
 "Getting Its Pictures…" = "Resimleri Alınıyor…";
 "Choose an agent for the files to go to." = "Dosyaların gideceği bir ajan seçin.";
+"That is too long for a first message. Shorten it." = "Bu, ilk mesaj için çok uzun. Kısaltın.";
+"That is too long for a first message. Shorten it, or start it as a chat." = "Bu, ilk mesaj için çok uzun. Kısaltın ya da sohbet olarak başlatın.";
+"%@ is no longer on %@. Choose another project." = "%1$@ artık %2$@ üzerinde değil. Başka bir proje seçin.";
+"The computer %@ was on is no longer here. Choose another project." = "%@ projesinin bulunduğu bilgisayar artık burada değil. Başka bir proje seçin.";
+"The computer did not say whether it started. Look in the list before you send it again." = "Bilgisayar başlayıp başlamadığını söylemedi. Yeniden göndermeden önce listeye bakın.";
+"It did not start: the connection was lost." = "Başlamadı: bağlantı koptu.";
+"new-workspace.subtitle" = "Yeni çalışma alanı";
 "Update Moonship on %@ to start its agents with files." = "Ajanları dosyalarla başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
-"%@ Press Start to send it again." = "%@ Yeniden göndermek için Başlat’a basın.";
+"%@ Nothing was started. Try again." = "%@ Hiçbir şey başlatılmadı. Yeniden deneyin.";
 "The first message did not reach the chat: %@" = "İlk mesaj sohbete ulaşmadı: %@";
+"Something was said in it already." = "Orada zaten bir şey söylendi.";
 
 /* 0.31 wave 2: the tabs, the chat as drawn, the key bar, the third column, Changes, the pull request and the words pass */
 "%@ tells nothing of itself here." = "%@ burada kendisi hakkında bir şey söylemiyor.";
@@ -1366,7 +1356,6 @@
 "Only its message changes: nothing is staged." = "Yalnızca mesajı değişir: hazırda bir şey yok.";
 "Only someone who can write to the repository merges it." = "Bunu yalnızca depoya yazabilen biri birleştirebilir.";
 "Options" = "Seçenekler";
-"Or go on with a recent conversation" = "Ya da yakın tarihli bir konuşmayla sürdürün";
 "Panel" = "Panel";
 "Places" = "Yerler";
 "Pull requests" = "Pull request’ler";
@@ -1852,6 +1841,33 @@
 "Answered while you wrote" = "Siz yazarken yanıt geldi";
 "Asked while you wrote" = "Siz yazarken soru geldi";
 "Use My Words" = "Yazdığımı Kullan";
+
+/* New work: its title, the two choices over the field, what the plane over it says, and the field. */
+"What should be done?" = "Ne yapılacak?";
+"New branch · from %@" = "Yeni dal · %@";
+"New branch" = "Yeni dal";
+"In the project’s folder" = "Projenin klasöründe";
+"New Branch" = "Yeni Dal";
+"New Branch, from %@" = "Yeni Dal, %@";
+"Other Branch…" = "Başka Dal…";
+"Other Branch" = "Başka Dal";
+"In the Project’s Folder" = "Projenin Klasöründe";
+"Find a branch" = "Dal ara";
+"Terminal Only" = "Yalnız Terminal";
+"No project yet" = "Henüz proje yok";
+"Open a folder on %@ to work in." = "Çalışmak için %@ üzerinde bir klasör açın.";
+"Waiting for the computer…" = "Bilgisayar bekleniyor…";
+"%@ is used up until %@. %@ starts instead." = "%1$@ doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
+"%@ is used up. %@ starts instead." = "%1$@ doldu. Yerine %2$@ başlar.";
+"Remove %@" = "Kaldır: %@";
+
+/* A tab opened with options, and a conversation resumed. */
+"%@ starts instead while the plan is used up." = "Plan doluyken yerine %@ başlar.";
+"Resume a Conversation" = "Konuşmayı Sürdür";
+"Resume in a Terminal" = "Terminalde Sürdür";
+"Other Projects" = "Diğer Projeler";
+"Its conversations are here again once it is reached." = "Bağlanınca konuşmaları yine burada olur.";
+"No agent is installed on %@." = "%@ bilgisayarında yüklü ajan yok.";
 
 /* Screens: a computer’s screens and windows, and the one that is watched */
 "Browser Pages" = "Tarayıcı Sayfaları";

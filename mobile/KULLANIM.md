@@ -67,14 +67,17 @@ gelir. Yapıştırdığın birden çok satır, sen gönderene kadar orada bir al
 bekler. Ajanlar arası bir konuşma (`moonship ask`) okunup yanıtlanan bir
 sekmedir.
 
-Sekmeler üstte dizilir. Sondaki **+** bir sayfa açar: terminal, o
-bilgisayarda kurulu ajanlar ve her birinin planında kalan, Konuşmayı
-sürdür… ve tarayıcı. “Ajanlar” başlığının yanındaki **Sohbet** veya
-**Terminal** nasıl açılacaklarını belirler; telefon bunu hatırlar. Bir
-ajana dokununca son seferki gibi başlar; satırın sonundaki ayar düğmesi o
-başlatma için modeli, çabayı ve argümanları açar. **…** içinde Bul, Dosyalar, Tarayıcı, Ekranlar, Tam ekran,
-Sekmenin adını değiştir… ve Sekmeyi kapat bulunur. Kapatmak yalnızca bir
-program kaybolacaksa sorar ve **Geri al** sekmeyi geri getirir.
+Sekmeler üstte dizilir. Sondaki **+** bir menü açar: o bilgisayarda kurulu
+ajanlar, her birinin planında kalan, terminal ve tarayıcı. Bir ajana
+dokununca ayarlandığı gibi başlar. **Seçeneklerle Aç…** önce tek bir
+sayfada sorar: ajan, o başlatma için modeli ve eforu, sohbet mi terminal
+mi, bir de planında kalan; telefon seçtiğin biçimi hatırlar. **Konuşmayı
+Sürdür…** o bilgisayardaki ajanların sakladığı konuşmaları, önce bu
+projeninkileri, üstünde bir aramayla listeler: dokununca konuşma, ajan
+yapabiliyorsa sohbet olarak sürer; uzun basınca terminalde açılır. **…**
+içinde Bul, Dosyalar, Tarayıcı, Ekranlar, Tam ekran, Sekmenin adını
+değiştir… ve Sekmeyi kapat bulunur. Kapatmak yalnızca bir program
+kaybolacaksa sorar ve **Geri al** sekmeyi geri getirir.
 
 ## Sohbet
 
@@ -87,22 +90,25 @@ telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü penceresi ve
 telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
 Yeni çalışma alanı Claude Code’u sohbet olarak başlatır. Terminalini
-istersen ajanın yanından **Terminal**’i seç, telefon bunu hatırlar.
-Sekmelerin **+** düğmesinden de sohbet olarak açabilirsin. Claude Code
+istersen ajanın menüsünden **Terminal**’i seç, telefon bunu hatırlar.
+Sekmelerin **+** düğmesinde bunu **Seçeneklerle Aç…** sorar. Claude Code
 sekmesinin üstündeki düğme aynı konuşmayı diğer biçiminde sürdürür,
 kabukta elle açtığında da. Ajan çalışıyorsa önce sorar.
 
 ## Yeni iş başlat
 
-Listenin altındaki yuvarlak **+** tek bir alan açar: “Claude Code ne
-yapsın?”. Altındaki çiplerle proje, ajan ve dal seçilir (main dalından
-yeni dal, başka bir dal veya proje klasörü). Ajan çipi o bilgisayarda
-kurulu ajanları, ikinci bir hesap dahil, her birinin planında kalanla
-listeler. **Başlat** sayfayı hemen
-kapatır; satır Başlatılıyor… der ve sen bu arada başka bir şey yapmadıysan
-uygulama hazır olunca çalışma alanına geçer. Başlamayan bir iş satırını
-nedeniyle korur; dokununca yazdığın her şey geri gelir. Görev desteği
-olmayan bir bilgisayarda alan çalışma alanının adını alır.
+Listedeki **+** henüz başlamamış bir konuşma açar. Başlığı projedir:
+dokununca başka birini seçer veya bir klasör açarsın. Ne yapılacağını yaz
+ve gönder. Alanın üstünde ajan (hesapları, modeli ve eforuyla, sohbet veya
+terminal olarak) ve nerede başlayacağı durur: main’den yeni bir dal, başka
+bir daldan yeni bir dal veya projenin klasörü. Bu projede son başlatılan
+ajan seçili gelir. Üstte projenin son konuşmaları vardır; yeni iş yerine
+birini sürdürebilirsin. Gönderdiğin, çalışma alanı hazır olana kadar orada
+durur, sonra uygulama içine geçer; sayfadan çıkarsan listedeki satırı
+Başlatılıyor… der. Başlamayan bir iş yazdığın her şeyi nedeniyle geri
+verir, satırına dokununca da. Göndermediğin, yazdığın projede seni bekler;
+başlıktan başka bir proje seçersen onunla gider. Görev desteği olmayan bir
+bilgisayarda alan çalışma alanının adını alır.
 
 ## İncele ve gönder
 

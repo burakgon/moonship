@@ -3,22 +3,28 @@ import SwiftUI
 
 /// Where a new workspace starts: a new branch from the project's default
 /// one, a new branch from another, or the project's own folder.
-enum StartPlace: Hashable {
+enum StartPlace: Hashable, Codable {
     case main
     case from(String)
     case folder
 }
 
-/// What a person is writing in New workspace. It stays while the sheet is
-/// closed, and after the project or the computer changed.
-@MainActor @Observable
-final class StartDraft {
+/// What is asked of new work, whole: the words, what goes with them, and
+/// what was chosen for them.
+struct StartAsk {
+    /// The same for as long as it is written: a picture still being read
+    /// finds its words by it.
+    var id = UUID()
     var words = ""
+    /// Pictures and files that go with the words.
+    var files = [Attachment]()
+    /// How many more are being read.
+    var reading = 0
     var computer: UUID?
     var source: ProjectWorkspace?
     /// The row it was opened from, for "from its branch".
     var row: ProjectWorkspace?
-    /// nil: not chosen yet; "": Terminal.
+    /// nil: not chosen yet; "": a Terminal only.
     var agent: String?
     /// nil: as last time; true: the agent as a chat.
     var chat: Bool?
@@ -27,27 +33,576 @@ final class StartDraft {
     /// nil: not chosen yet, where the project was last started, else a new
     /// branch from its default one.
     var place: StartPlace?
-    var problem: String?
-    /// The words typed before an issue's came in (0.29): given back once
-    /// this start is made or left.
-    var kept: String?
-    /// An issue's pictures, fetched by the phone as the window fetches
-    /// them (0.30): they go with the words, and with them when left.
-    var files = [Attachment]()
+    /// What the page showed for what was not chosen, as the words began.
+    var found: StartDraft.Found?
 
-    /// The field with words to start from, the earlier ones kept aside.
-    func put(_ words: String, files: [Attachment] = []) {
-        if kept == nil { kept = self.words }
-        self.words = words
-        self.files = files
+    var empty: Bool {
+        files.isEmpty && reading == 0 && words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Back to the words typed before, where some were kept aside.
-    func giveBack() {
+    /// The same words and files, for the same project, with the same chosen
+    /// for them.
+    func same(as other: StartAsk) -> Bool {
+        words == other.words && files.map(\.id) == other.files.map(\.id) && computer == other.computer
+            && source?.root == other.source?.root && agent == other.agent && chat == other.chat
+            && model == other.model && place == other.place
+    }
+}
+
+/// What a person is writing for new work. It stays while its page is
+/// closed, after the project or the computer changed, and after the app was
+/// closed; only pictures are not kept that long.
+@MainActor @Observable
+final class StartDraft {
+    /// The words' own: those that come next have another.
+    private(set) var id = UUID()
+    var words = "" {
+        didSet {
+            guard words != oldValue else { return }
+            let long = words.utf8.count > StartOrder.longest
+            if long != self.long { self.long = long }
+            wrote()
+            changed()
+        }
+    }
+    /// Something is written, or is on its way.
+    private(set) var begun = false
+    /// They are more than an agent is started with.
+    private(set) var long = false
+    var files = [Attachment]() {
+        didSet {
+            wrote()
+            changed()
+        }
+    }
+    /// How many more files are being read for the words: they wait for them.
+    private(set) var reading = 0 { didSet { wrote() } }
+    var computer: UUID?
+    var source: ProjectWorkspace? {
+        // The same one over another connection is no change.
+        didSet { if source?.id.key != oldValue?.id.key { changed() } }
+    }
+    var row: ProjectWorkspace?
+    var agent: String? { didSet { changed() } }
+    var chat: Bool? { didSet { changed() } }
+    var model: ModelSelection? { didSet { changed() } }
+    var place: StartPlace? { didSet { changed() } }
+    /// Why the last try did not start; gone with the next change.
+    var problem: String?
+    /// The start that failed and is written anew here. It stays in the list
+    /// until it is sent again.
+    private(set) var again: Starting?
+    /// The start sent from the page, while the page waits for what it opens.
+    var sent: Starting?
+    /// Where the page was opened from, on a narrow screen.
+    var back = Back.list
+    /// The Terminal under the page had the keyboard, and has it again at Back.
+    var held = false
+    /// The keyboard is up for the field, and is again once a sheet over it closes.
+    var typing = false
+    /// When the field last lost it, and when the device last folded or opened.
+    @ObservationIgnored private var lost: ContinuousClock.Instant?
+    @ObservationIgnored private var folded: ContinuousClock.Instant?
+    /// Told of all the person does on the page: a session asked for before
+    /// it does not come in front of it.
+    @ObservationIgnored var acted: () -> Void = {}
+    /// What changes now is not the person's doing.
+    @ObservationIgnored private var quiet = false
+    /// How often the field was asked to take the keyboard.
+    private(set) var asked = 0
+    /// The branches of the project, as last read.
+    var branches: Branches?
+    /// What the two chips over the field last said.
+    var chips: StartChipWords?
+    /// What the project was last started with, as the page shows it. It
+    /// follows the computer until something is written: under words nothing
+    /// changes by itself.
+    private(set) var found: Found?
+    /// A folder is being opened to start these words in.
+    var awaitsFolder = false
+
+    enum Back: Equatable {
+        case list, session
+        case place(HomeTab)
+    }
+
+    /// A project's branches: none where it has no commit yet.
+    struct Branches {
+        let computer: UUID
+        let source: Data
+        let bases: [WorkspaceBase]
+    }
+
+    /// What a project and its computer were last started with.
+    struct Found: Equatable, Codable {
+        let computer: UUID
+        let root: String?
+        /// The agents in turn, to begin with the first that is still there.
+        var agents: [String?]
+        /// One that can be talked with starts as a chat.
+        let chat: Bool
+        let place: StartPlace?
+    }
+
+    /// Words the page was given, an issue's or those of a start that failed.
+    private struct Given: Equatable {
+        let words: String
+        let files: [UUID]
+        init(_ ask: StartAsk) {
+            words = ask.words
+            files = ask.files.map(\.id)
+        }
+    }
+    private var given: Given?
+    /// The words are still as they were given.
+    private var untouched: Bool { reading == 0 && given == Given(ask) }
+    /// What was being written when others' words came, whole; the last is
+    /// the next to come back.
+    private var aside = [StartAsk]() { didSet { keep() } }
+
+    /// All of it as one, to be put aside and back.
+    private(set) var ask: StartAsk {
+        get {
+            StartAsk(
+                id: id, words: words, files: files, reading: reading, computer: computer, source: source, row: row,
+                agent: agent, chat: chat, model: model, place: place, found: found)
+        }
+        set {
+            let before = quiet
+            quiet = true
+            defer { quiet = before }
+            id = newValue.id
+            words = newValue.words
+            files = newValue.files
+            reading = newValue.reading
+            computer = newValue.computer
+            source = newValue.source
+            row = newValue.row
+            agent = newValue.agent
+            chat = newValue.chat
+            model = newValue.model
+            place = newValue.place
+            found = newValue.found
+        }
+    }
+
+    var empty: Bool {
+        files.isEmpty && reading == 0 && words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The field tells its words. A last correction, as the keyboard goes, is
+    /// not the person's doing, and nothing to do with other words that stand
+    /// in the field by then.
+    func write(_ words: String, for id: UUID) {
+        guard sent == nil, id == self.id else { return }
+        let before = quiet
+        quiet = quiet || !typing
+        defer { quiet = before }
+        self.words = words
+    }
+
+    /// The field takes the keyboard, now or once its page is there.
+    func askKeyboard() {
+        acted()
+        typing = true
+        asked += 1
+    }
+
+    /// The page puts it down, and a fold does not bring it up again.
+    func dropKeyboard() {
+        typing = false
+        lost = nil
+    }
+
+    /// The field took the keyboard, or lost it.
+    func types(_ on: Bool) {
+        guard on != typing else { return }
+        if on { acted() } else { lost = .now }
+        typing = on
+        writesOn()
+    }
+
+    /// The device folds or opens.
+    func folds() {
+        folded = .now
+        writesOn()
+    }
+
+    /// A fold takes the keyboard from the field, and makes the page anew a
+    /// moment before or after: that one writes on.
+    private func writesOn() {
+        guard !typing, sent == nil, let lost, let folded else { return }
+        guard .now - lost < .milliseconds(600), .now - folded < .milliseconds(600) else { return }
+        typing = true
+        asked += 1
+    }
+
+    /// The project the words are for from now on, opened from `item`'s row.
+    /// Where it starts was chosen for the one before it.
+    func choose(_ item: ProjectWorkspace?, on computer: UUID) {
+        if source != nil, self.computer != computer || source?.id.key != item?.id.key { place = nil }
+        self.computer = computer
+        source = item
+        row = item.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
+    }
+
+    /// New work is opened for `item`'s project, or for any of `computer`
+    /// where none is named. Words written for another one stay with it: they
+    /// go aside whole, and those that wait for this one are in the field
+    /// again. Words no project was known for yet go with the page.
+    func turn(to item: ProjectWorkspace?, on computer: UUID) {
+        func its(_ ask: StartAsk) -> Bool {
+            guard ask.computer == computer, let source = ask.source else { return false }
+            return item.map { $0.root.utf8.elementsEqual(source.root.utf8) } ?? true
+        }
+        guard empty || source != nil && !its(ask) else { return }
+        var others = aside
+        let waiting = others.lastIndex(where: its).map { others.remove(at: $0) }
+        guard !empty || waiting != nil else { return }
+        if !empty { others.append(ask) }
+        ask = waiting ?? StartAsk()
+        aside = others
+    }
+
+    /// Another project is chosen on the page: the words in the field are for
+    /// that one now; where there are none, those that wait for it come. A
+    /// start that failed without any is given none.
+    func move(to item: ProjectWorkspace?, on computer: UUID) {
+        if empty, again == nil { turn(to: item, on: computer) }
+        choose(item, on: computer)
+    }
+
+    /// The page shows its words for a project nobody chose, the one in front
+    /// as it opened: from now on they are for that one, whatever comes in
+    /// front meanwhile. So it is with what the project was last started with.
+    func hold(_ now: StartNow) {
+        guard sent == nil, now.known, !now.gone, let computer = now.computer, let source = now.source else { return }
+        quiet = true
+        defer { quiet = false }
+        if self.computer != computer.id || self.source?.root.utf8.elementsEqual(source.root.utf8) != true {
+            choose(source, on: computer.id)
+        } else if self.source?.id != source.id {
+            self.source = source
+        }
+        // Where nothing was started yet it is the first agent offered, and
+        // that can be another one once the plans are read.
+        var last = now.last
+        if !last.agents.contains(now.agent) { last.agents.append(now.agent) }
+        guard found != last else { return }
+        found = last
+        keep()
+    }
+
+    /// Where a file goes that is picked for the words in the field: with
+    /// them, wherever they are once it was read.
+    func target() -> FileTarget {
+        acted()
+        let id = id
+        return FileTarget { [weak self] more in
+            self?.change(id) { $0.reading += more }
+        } add: { [weak self] file in
+            self?.change(id) { $0.files.append(file) }
+        } failed: { [weak self] why in
+            if self?.id == id { self?.problem = why }
+        }
+    }
+
+    /// The words go without the files still being read: those find them no more.
+    func stopReading() {
+        id = UUID()
+        reading = 0
+        acted()
+    }
+
+    /// The words `id` where they are by now: in the field, put aside, or
+    /// with a start that failed.
+    private func change(_ id: UUID, _ change: (inout StartAsk) -> Void) {
+        if id == self.id {
+            change(&ask)
+        } else if let at = aside.firstIndex(where: { $0.id == id }) {
+            change(&aside[at])
+        } else if let start = unsent.first(where: { $0.ask.id == id }) {
+            change(&start.ask)
+        }
+    }
+
+    /// Who does it. Another agent starts with its own model.
+    func choose(agent: String) {
+        if agent != self.agent { model = nil }
+        self.agent = agent
+    }
+
+    /// Puts words in the field that the person did not write there: an
+    /// issue's, or with `start` those of one that failed. What was being
+    /// written goes aside whole, and comes back once these are started or left.
+    func put(_ ask: StartAsk, of start: Starting? = nil) {
+        settle()
+        if !empty { aside.append(self.ask) }
+        self.ask = ask
+        given = Given(ask)
+        again = start
+        problem = start?.failure
+        keep()
+    }
+
+    /// The page is left. Words it was given go again, unless something was
+    /// written to them since: then they are the person's own. A start that
+    /// failed keeps what was written for it.
+    func settle() {
+        if let again {
+            again.ask = ask
+            self.again = nil
+            next()
+        } else if empty || untouched {
+            next()
+        }
+        given = nil
+        problem = nil
+        awaitsFolder = false
+        keep()
+    }
+
+    /// Sent with `start`: the field is free, for what was put aside with all
+    /// that was chosen for it. `noted`: the computer notes its starts, so an
+    /// empty one opens with what was last started, here or anywhere else.
+    func went(_ start: Starting, noted: Bool) {
+        again = nil
+        given = nil
+        if !next() {
+            model = nil
+            chat = nil
+            if noted {
+                agent = nil
+                place = nil
+            }
+        }
+        problem = nil
+        dropKeyboard()
+        sent = start
+        unsent.append(start)
+        acted()
+    }
+
+    /// Words that went out and reached nobody: in the field again, or next
+    /// in it where something else is being written, or its page is `open`
+    /// for another project.
+    func giveBack(_ ask: StartAsk, open: Bool) {
+        if empty, !open || ask.source?.id.key == source?.id.key { self.ask = ask } else { aside.append(ask) }
+    }
+
+    /// A start nobody had heard of is there after all: the words it went
+    /// with are needed no more. Where they were changed since, or something
+    /// else was chosen for them, they are the person's own, and stay, in the
+    /// field or for it. Whether the field held them as they went, with its
+    /// page waiting for what they started.
+    func came(_ start: Starting, open: Bool) -> Bool {
+        let went = start.order.ask
+        guard again === start else {
+            if start.ask.reading > 0 || !start.ask.same(as: went) { giveBack(start.ask, open: open) }
+            return false
+        }
+        let same = reading == 0 && ask.same(as: went)
+        again = nil
+        given = nil
+        problem = nil
+        if same { next() }
+        return same
+    }
+
+    /// What was put aside last; else an empty field for the same project.
+    @discardableResult private func next() -> Bool {
+        aside.removeAll(where: \.empty)
+        if let last = aside.popLast() {
+            ask = last
+            return true
+        }
+        let before = quiet
+        quiet = true
+        defer { quiet = before }
+        id = UUID()
+        words = ""
         files = []
-        guard let kept else { return }
-        words = kept
-        self.kept = nil
+        reading = 0
+        found = nil
+        return false
+    }
+
+    /// The words of a start are still on their way: a chat's with pictures
+    /// go once it is there.
+    func holds(_ start: Starting) -> Bool { unsent.contains { $0 === start } }
+
+    /// What a start came to is known, or that it is not: that is kept too.
+    func told() { keep() }
+
+    /// A start that is there, or was given up in the list: its words are
+    /// kept no longer. Given up while they are written anew, they stay in the field.
+    func done(_ start: Starting) {
+        unsent.removeAll { $0 === start }
+        if again === start {
+            again = nil
+            given = nil
+        }
+        keep()
+    }
+
+    // MARK: Kept while the app is closed
+
+    /// The starts not known to have come about, whose words a closed app
+    /// would lose.
+    private var unsent = [Starting]() { didSet { keep() } }
+    private static let key = "start-words"
+    /// Each window keeps its own words, under a name of its own.
+    private let window = UUID().uuidString
+    private var keeps = false
+    /// When something was last written here.
+    @ObservationIgnored private var at = Date.distantPast
+
+    private struct Kept: Codable {
+        let at: Date
+        let words: [KeptWords]
+    }
+
+    /// What was written in windows that are gone by now, the last time the
+    /// app ran or since: the last of it in the field. The starts nobody saw
+    /// the end of are returned, for the list. The words of the `others`
+    /// that are open stay theirs.
+    func restore(beside others: [StartDraft] = []) -> [Starting] {
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        var kept = [Kept]()
+        for (window, data) in all where !others.contains(where: { $0.window == window }) {
+            guard let data = data as? Data, let one = try? JSONDecoder().decode(Kept.self, from: data) else { continue }
+            kept.append(one)
+            all[window] = nil
+        }
+        UserDefaults.standard.set(all, forKey: Self.key)
+        kept.sort { $0.at < $1.at }
+        at = kept.last?.at ?? at
+        let words = kept.flatMap(\.words)
+        let starts = words.map(\.start)
+        var asks = zip(words, starts).filter { $1 == nil }.map(\.0.ask.ask)
+        if empty, let last = asks.popLast() { ask = last }
+        aside = asks + aside
+        unsent = starts.compactMap { $0 }
+        keeps = true
+        keep()
+        return unsent
+    }
+
+    /// The window is closed: its words wait for the next one that opens.
+    func close() { keeps = false }
+
+    /// The names under which starts may still come up in a project whose
+    /// windows are gone, beside the `open` ones.
+    static func names(waitingOn computer: UUID, in root: String, beside open: [StartDraft]) -> Set<String> {
+        let all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        let kept = all.filter { window, _ in !open.contains { $0.window == window } }.values.compactMap {
+            ($0 as? Data).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
+        }
+        return Set(
+            kept.flatMap(\.words).compactMap(\.start).filter {
+                $0.unsure && $0.order.computer == computer && $0.order.source.root == root
+            }.compactMap { $0.called?.lowercased() })
+    }
+
+    private func wrote() {
+        let begun = !empty
+        if begun != self.begun { self.begun = begun }
+    }
+
+    private func changed() {
+        if problem != nil { problem = nil }
+        if !quiet {
+            at = .now
+            acted()
+        }
+        keep()
+    }
+
+    private func keep() {
+        guard keeps else { return }
+        var kept = unsent.map { KeptWords($0 === again ? ask : $0.ask, sent: $0) } + aside.map { KeptWords($0) }
+        if again == nil, !untouched { kept.append(KeptWords(ask)) }
+        kept.removeAll { $0.ask.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        all[window] = kept.isEmpty ? nil : try? JSONEncoder().encode(Kept(at: at, words: kept))
+        UserDefaults.standard.set(all.isEmpty ? nil : all, forKey: Self.key)
+    }
+}
+
+/// Words as they are kept while the app is closed, with the project they
+/// are for and what was chosen for them.
+private struct KeptAsk: Codable {
+    let words: String
+    let computer: UUID?
+    let source, row: Data?
+    let agent: String?
+    let chat: Bool?
+    let model: ModelSelection?
+    let place: StartPlace?
+    let found: StartDraft.Found?
+
+    init(_ ask: StartAsk) {
+        words = ask.words
+        computer = ask.computer
+        source = ask.source?.kept
+        row = ask.row?.kept
+        agent = ask.agent
+        chat = ask.chat
+        model = ask.model
+        place = ask.place
+        found = ask.found
+    }
+
+    var ask: StartAsk {
+        StartAsk(
+            words: words, computer: computer, source: source.flatMap(ProjectWorkspace.init(kept:)),
+            row: row.flatMap(ProjectWorkspace.init(kept:)), agent: agent, chat: chat, model: model, place: place,
+            found: found)
+    }
+}
+
+/// What is kept of new work: words not sent yet; or those of a start not
+/// known to have come about, as they are now and as it went out.
+private struct KeptWords: Codable {
+    let ask: KeptAsk
+    let sent: Sent?
+
+    struct Sent: Codable {
+        let ask: KeptAsk
+        let agent: String
+        let chat, apart: Bool
+        let called: String?
+        let asked: Date
+        let before: Set<String>
+        /// What stopped it; nil where nobody knows whether it came about.
+        let failure: String?
+    }
+
+    @MainActor init(_ ask: StartAsk, sent start: Starting? = nil) {
+        self.ask = KeptAsk(ask)
+        sent = start.map {
+            Sent(
+                ask: KeptAsk($0.order.ask), agent: $0.order.agent, chat: $0.order.chat, apart: $0.order.byLine,
+                called: $0.called, asked: $0.asked, before: $0.before, failure: $0.unsure ? nil : $0.failure)
+        }
+    }
+
+    /// One the app was closed over may have started all the same, unless
+    /// the computer was not asked for it yet: then its words were never sent.
+    @MainActor var start: Starting? {
+        guard let sent, sent.called != nil || sent.failure != nil else { return nil }
+        let went = sent.ask.ask
+        guard let computer = went.computer, let source = went.source else { return nil }
+        let order = StartOrder(
+            computer: computer, source: source, ask: went, agent: sent.agent, chat: sent.chat,
+            place: went.place ?? .folder, tasks: true, apart: sent.apart)
+        let start = Starting(order, before: sent.before)
+        start.ask = ask.ask
+        start.called = sent.called
+        start.asked = sent.asked
+        start.unsure = sent.failure == nil
+        start.failure = sent.failure ?? StartUnsure.words
+        return start
     }
 }
 
@@ -55,8 +610,11 @@ final class StartDraft {
 struct StartOrder {
     let computer: UUID
     let source: ProjectWorkspace
-    let row: ProjectWorkspace?
-    let words: String
+    /// What was written and chosen for it.
+    let ask: StartAsk
+    var words: String { ask.words }
+    /// Pictures and files that go with the words.
+    var files: [Attachment] { ask.files }
     let agent: String
     /// The agent as a chat, where the computer can.
     var chat = false
@@ -64,19 +622,22 @@ struct StartOrder {
     /// model and effort: `--model M --effort E`, and what is cleared first.
     var profile: AgentProfile?
     var choice = [String]()
-    /// What was chosen, to be put back where the start failed.
-    var selection: ModelSelection?
     let place: StartPlace
     /// The computer takes a first message for an agent.
     let tasks: Bool
-    /// Pictures that go with the words: an issue's.
-    var files = [Attachment]()
-    var task: Bool {
-        tasks && !agent.isEmpty && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
-    }
+    /// The app was closed over it, and its pictures are gone.
+    var apart = false
+    /// An agent is started with no more words than this, in bytes.
+    static let longest = 16 << 10
+    /// The words are the first message of an agent; else they name the workspace.
+    var asks: Bool { tasks && !agent.isEmpty }
+    var task: Bool { asks && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty) }
     /// A chat gets the pictures with its first message, once it is there,
-    /// as its composer sends them (the window's `by_line`).
-    var byLine: Bool { task && !files.isEmpty && program.hasPrefix("chat:") }
+    /// as its composer sends them (the window's `by_line`); so it gets words
+    /// too long to be started with.
+    var byLine: Bool {
+        task && program.hasPrefix("chat:") && (apart || !files.isEmpty || words.utf8.count > Self.longest)
+    }
     /// What the computer is told to start: `chat:claude` for a chat.
     var program: String { profile.map { AgentStarts.program($0, chat: chat) } ?? Self.program(agent, chat: chat) }
     static func program(_ agent: String, chat: Bool) -> String {
@@ -85,7 +646,8 @@ struct StartOrder {
 
     /// What it is called before the computer says so: the same rule names
     /// it there.
-    var name: String {
+    var name: String { Self.name(words) }
+    static func name(_ words: String) -> String {
         words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Workspace" : WorkspaceTitle.firstLine(words)
     }
 }
@@ -95,17 +657,144 @@ struct StartOrder {
 final class Starting: Identifiable {
     let id = UUID()
     let order: StartOrder
-    var failure: String?
+    /// What is put back in the field where it failed: as it was sent, or as
+    /// it was changed there since.
+    var ask: StartAsk
+    var name: String { StartOrder.name(ask.words) }
+    /// When it was sent.
+    let began = Date.now
+    /// The Terminal it opened, until the list has its workspace.
     var made: TerminalID?
-    init(_ order: StartOrder) { self.order = order }
+    var failure: String?
+    /// No answer came to it: it may have started all the same.
+    var unsure = false
+    /// The name the computer was last asked for, by which it is known again
+    /// in the list: no other start in the project is sent with it. nil until
+    /// the computer is asked.
+    var called: String?
+    /// When that was.
+    var asked = Date.now
+    /// The workspaces the computer had when it was sent.
+    let before: Set<String>
+    /// It was found in the list, where no answer to it came.
+    var found = false
+    /// Told once the computer's list says what became of an unsure one: the
+    /// Terminal it started, or nil where it did not start.
+    @ObservationIgnored var came: ((TerminalID?) -> Void)?
+
+    init(_ order: StartOrder, before: Set<String> = []) {
+        self.order = order
+        ask = order.ask
+        self.before = before
+    }
+
+    /// As long as a computer is at one start at most, a fetch and a large
+    /// checkout with it. What it does not list by then did not start.
+    static let longest: TimeInterval = 240
+    var late: Bool { Date.now.timeIntervalSince(asked) > Self.longest }
+
+    /// It may still come up in the list under its name.
+    var waits: Bool { made == nil && (failure == nil || unsure && !late) }
+
+    /// Files alone go under a name that anyone gives: nothing in the list is
+    /// taken for them.
+    var named: Bool {
+        order.files.isEmpty || !order.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// What it started, as the computer lists it: a workspace of the project
+    /// that is new since, called just as was asked.
+    func listed(in catalog: ProjectCatalog) -> ProjectWorkspace? {
+        guard named, let name = called?.lowercased() else { return nil }
+        return catalog.workspaces.first {
+            $0.root.utf8.elementsEqual(order.source.root.utf8) && !before.contains($0.id.word)
+                && $0.name.lowercased() == name
+        }
+    }
+
+    /// The computer told its list: what became of a start no answer came to.
+    func look(in catalog: ProjectCatalog) {
+        let item = listed(in: catalog)
+        if let terminal = item?.terminals.first {
+            came?(terminal)
+        } else if item == nil, named, late {
+            came?(nil)
+        }
+    }
+}
+
+/// It went out, and no answer came: only the computer's list tells whether
+/// it started.
+struct StartUnsure: Error {
+    static var words: String {
+        String(
+            localized: "The computer did not say whether it started. Look in the list before you send it again.")
+    }
+    /// Said once the list has not had it for long enough.
+    static var never: String { String(localized: "It did not start: the connection was lost.") }
+}
+
+/// A branch as the place something starts from: "from main" in English, and
+/// in Turkish its name with the ending that says so, "main’den". The ending
+/// follows the name's last sound as it is read.
+enum BranchWords {
+    static func from(_ name: String, bundle: Bundle = .main) -> String {
+        let turkish = bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
+        return turkish ? name + "’" + ending(name) : name
+    }
+
+    /// -den after e, i, ö, ü and -dan after a, ı, o, u; -ten and -tan where a
+    /// hard sound ends the name.
+    static func ending(_ name: String) -> String {
+        let letters = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        guard let last = letters.last else { return "den" }
+        if last.isNumber {
+            // As its number is read: "bir", "üç", "on", "kırk".
+            let digits = letters.reversed().prefix { $0.isNumber }
+            let zeros = digits.prefix { $0 == "0" }.count
+            guard zeros == 1, let ten = digits.dropFirst().first else {
+                return zeros > 1
+                    ? "den" : ["3": "ten", "4": "ten", "5": "ten", "0": "dan", "6": "dan", "9": "dan"][last] ?? "den"
+            }
+            return ["1": "dan", "3": "dan", "4": "tan", "6": "tan", "7": "ten", "9": "dan"][ten] ?? "den"
+        }
+        // Letters no vowel is among are read one by one, each ending in e.
+        let word = letters.reversed().prefix { $0.isLetter }
+        guard let vowel = word.first(where: "aeıioöuüâîû".contains) else { return "den" }
+        let back = "aıouâû".contains(vowel)
+        let hard = "fstkçşhpcxq".contains(last)
+        return (hard ? "t" : "d") + (back ? "an" : "en")
+    }
 }
 
 /// The host's rule for a workspace named after its task (`names.rs`).
 enum WorkspaceTitle {
+    /// Words that only lead on to the next one.
     private static let leading: Set<String> = [
         "a", "an", "the", "of", "for", "to", "in", "on", "at", "by", "and", "or", "with", "from", "into", "so", "that",
-        "is", "as", "if", "ve", "ile", "için", "bir", "bu",
+        "then", "is", "as", "if", "ve", "ile", "için", "bir", "bu",
     ]
+
+    /// Without what stands before something that is to come.
+    private static func ended(_ title: some StringProtocol) -> String {
+        var title = String(title)
+        while let last = title.last, " ,;:-–—(".contains(last) { title.removeLast() }
+        return title
+    }
+
+    /// Whether a word ends its sentence: not "e.g.", "v1.2." or an initial.
+    private static func ends(_ word: some StringProtocol) -> Bool {
+        word.last.map(".!?".contains) == true && word.count > 3 && !word.dropLast().contains(".")
+    }
+
+    /// Where the outermost bracket is that never closes.
+    private static func opened(_ title: String) -> String.Index? {
+        var open = [String.Index]()
+        for at in title.indices {
+            if "([{".contains(title[at]) { open.append(at) } else if ")]}".contains(title[at]) { _ = open.popLast() }
+        }
+        return open.first
+    }
 
     private static func width(_ cluster: Character) -> Int {
         cluster.unicodeScalars.contains {
@@ -130,7 +819,8 @@ enum WorkspaceTitle {
             }.map(Character.init))
         var title = ""
         var columns = 0
-        words: for word in text.split(whereSeparator: \.isWhitespace) {
+        let all = text.split(whereSeparator: \.isWhitespace)
+        words: for (at, word) in all.enumerated() {
             let before = title.utf8.count
             if before > 0 {
                 title += " "
@@ -140,33 +830,249 @@ enum WorkspaceTitle {
                 columns += width(cluster)
                 if columns > 36 || title.utf8.count + String(cluster).utf8.count > 58 {
                     if before > 0 { title = String(decoding: title.utf8.prefix(before), as: UTF8.self) }
+                    // Nor does one end inside what stood in brackets.
+                    if let open = opened(title), title[..<open].contains(" ") { title = String(title[..<open]) }
                     // A name cut after "for the" reads as if it went on.
+                    title = ended(title)
                     while let space = title.lastIndex(of: " "), title[..<space].contains(" "),
                         leading.contains(title[title.index(after: space)...].lowercased())
                     {
-                        title = String(title[..<space])
+                        title = ended(title[..<space])
                     }
                     break words
                 }
                 title.append(cluster)
             }
+            // The first sentence names the work, what follows explains it.
+            if before > 0, ends(word), at + 1 < all.count, all[at + 1].first?.isUppercase == true { break }
+        }
+        title = ended(title)
+        if let last = title.split(separator: " ").last, ends(last) {
+            while title.last == "." { title.removeLast() }
         }
         return title.contains(where: { $0.isLetter || $0.isNumber }) ? title : "Task"
     }
 
-    /// The names to try for a workspace the computer doesn't name itself.
+    /// The names to try for new work, one after the other, until one is
+    /// free. A branch stays when its workspace goes, and the list does not
+    /// know of it: past the first few they lie further and further apart.
     static func names(_ words: String, used: Set<String>) -> [String] {
         let empty = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let base = empty ? "Workspace" : firstLine(words)
-        let first = empty ? 1 : 0
-        return (first..<first + 200).lazy.map { n in
-            switch n {
-            case 0: base
-            case 1 where first == 0: base + " 2"
-            case let n where first == 0: base + " \(n + 1)"
-            case let n: base + " \(n)"
+        var names = [String]()
+        var number = 1
+        while names.count < 20 {
+            let name = number == 1 && !empty ? base : base + " \(number)"
+            if !used.contains(name.lowercased()) { names.append(name) }
+            number += names.count < 4 ? 1 : number
+        }
+        return names
+    }
+}
+
+/// What new work would start now: what was chosen for it, and where nothing
+/// was, what the project and its computer last started with.
+@MainActor
+struct StartNow {
+    let fleet: Fleet
+    private var draft: StartDraft { fleet.startDraft }
+    /// The computer it starts on, reached or not.
+    let computer: Computer?
+    /// The project it starts in, as its computer lists it now: what a
+    /// computer named before the connection was lost, it no longer knows by
+    /// that name. The one it last told of stands while it cannot be asked.
+    let source: ProjectWorkspace?
+    /// The project something is written for is no longer on the computer,
+    /// or that computer was taken away.
+    let gone: Bool
+    /// What the project was last started with, as the page shows it.
+    let last: StartDraft.Found
+    /// The agent chosen, a profile's id where the computer has profiles; ""
+    /// for a Terminal only.
+    let agent: String
+    let profile: AgentProfile?
+
+    init(_ fleet: Fleet) {
+        self.fleet = fleet
+        let draft = fleet.startDraft
+        let able = fleet.computers.filter { $0.profile.mode == .moonship }
+        // Sent, it is what was sent: what comes next in the field is hidden.
+        let sent = draft.sent?.order
+        let wanted = sent?.computer ?? draft.computer
+        let computer = able.first { $0.id == wanted } ?? able.first { $0 === fleet.current } ?? able.first
+        self.computer = computer
+        guard let computer else {
+            source = nil
+            gone = false
+            last = .init(computer: UUID(), root: nil, agents: [], chat: true, place: nil)
+            agent = draft.agent ?? ""
+            profile = nil
+            return
+        }
+        let projects = computer.projects
+        let its = wanted == nil || wanted == computer.id
+        let chosen = its || sent != nil || draft.begun ? sent?.source ?? draft.source : nil
+        let listed = chosen.flatMap { !its ? nil : projects.catalog == nil ? $0 : projects.now($0) }
+        // Never another one in its place while there are words for it.
+        gone = sent == nil && chosen != nil && listed == nil && draft.begun
+        let source = listed ?? (gone || sent != nil ? chosen : projects.start(beside: computer.selected))
+        self.source = source
+        let found = draft.begun ? draft.found : nil
+        let last =
+            found.flatMap { $0.computer == computer.id && $0.root == source?.root ? $0 : nil }
+            ?? StartDraft.Found(of: source, on: computer, in: fleet)
+        self.last = last
+        guard projects.catalog != nil else {
+            agent = draft.agent ?? ""
+            profile = nil
+            return
+        }
+        let profiles = computer.agentProfiles
+        let agent = Self.agent(
+            of: [sent?.agent ?? draft.agent] + last.agents, there: profiles?.map(\.id) ?? computer.installedAgents,
+            offered: profiles?.filter { !$0.hidden && computer.plans[$0.id]?.problem != .signedOut }.map(\.id)
+                ?? computer.installedAgents)
+        self.agent = agent
+        profile = profiles?.first { $0.id == agent }
+    }
+
+    /// The computer has told what it has.
+    var known: Bool { computer?.projects.catalog != nil }
+    /// It is reached, and has not told its projects yet.
+    var waits: Bool { computer.map { $0.online && $0.projects.awaited } ?? false }
+    /// The computer takes a first message for an agent.
+    var tasks: Bool { computer?.projects.catalog?.workspaceTasks == true }
+
+    /// The first of what was chosen or started last that is still there;
+    /// where nothing ever was, the first agent offered.
+    static func agent(of last: [String?], there: [String], offered: [String]) -> String {
+        last.lazy.compactMap { $0 }.first { $0.isEmpty || there.contains($0) } ?? offered.first ?? there.first ?? ""
+    }
+
+    /// The agent's program: claude, codex…
+    var program: String { profile?.agent ?? agent }
+    var title: String { profile?.title ?? AgentName.title(agent) }
+    var canChat: Bool { computer?.canChat(program) == true }
+    var chat: Bool { canChat && (draft.chat ?? last.chat) }
+
+    /// The model and effort the agent starts with here: the profile's own,
+    /// until one is chosen for it.
+    var choice: ModelSelection { (draft.agent == agent ? draft.model : nil) ?? own }
+    var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
+
+    // MARK: Where
+
+    /// The branches of the project, once they were read.
+    var branches: StartDraft.Branches? {
+        guard let source, let read = draft.branches, read.computer == computer?.id, read.source == source.id.key else {
+            return nil
+        }
+        return read
+    }
+    /// The project has branches to start from: it is in Git, with a commit.
+    var git: Bool { source?.isGit == true && branches?.bases.isEmpty != true }
+    /// The branch new work starts from where none is chosen. The computer
+    /// marks it where another one is checked out in the project's folder;
+    /// else it is that one, the first it lists.
+    var defaultBase: WorkspaceBase? { branches.flatMap { $0.bases.first(where: \.main) ?? $0.bases.first } }
+    var defaultBranch: String? {
+        defaultBase.map { $0.name.hasPrefix("origin/") ? String($0.name.dropFirst(7)) : $0.name }
+    }
+    /// The workspace of the project's own folder: the row new work is opened
+    /// from can be a branch's, which has a folder of its own.
+    private var home: ProjectWorkspace? {
+        guard let computer, let source, !source.folder.utf8.elementsEqual(source.root.utf8) else { return source }
+        let first = computer.projects.groups.first { $0.id == Data(source.root.utf8) }?.primary
+        return first.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? $0 : nil }
+    }
+    /// The computer lets several workspaces use the project's own folder.
+    var sharesFolder: Bool { computer?.projects.catalog?.named == true && home != nil }
+    /// As chosen here, else where the project's last new workspace was,
+    /// else a new branch from the default one.
+    var place: StartPlace {
+        guard git else { return .folder }
+        let place = draft.place ?? last.place ?? .main
+        return place == .folder && !sharesFolder ? .main : place
+    }
+
+    // MARK: Whether it can start
+
+    /// Why it cannot go as it is written: its project is gone, no agent is
+    /// there to take the files, or it is more than one is started with.
+    var stays: String? {
+        guard let computer, known else { return nil }
+        if gone, let source {
+            return draft.computer == computer.id
+                ? String(
+                    localized:
+                        "\(source.project) is no longer on \(fleet.computerName(computer)). Choose another project.")
+                : String(
+                    localized: "The computer \(source.project) was on is no longer here. Choose another project.")
+        }
+        if !draft.files.isEmpty {
+            if agent.isEmpty { return String(localized: "Choose an agent for the files to go to.") }
+            if !tasks {
+                return String(
+                    localized: "Update Moonship on \(fleet.computerName(computer)) to start its agents with files.")
             }
-        }.filter { !used.contains($0.lowercased()) }.prefix(20).map { $0 }
+        }
+        if draft.long, asks, !chat {
+            return canChat
+                ? String(localized: "That is too long for a first message. Shorten it, or start it as a chat.")
+                : String(localized: "That is too long for a first message. Shorten it.")
+        }
+        return nil
+    }
+
+    /// The words are the first message of an agent; else they name the workspace.
+    var asks: Bool { !agent.isEmpty && tasks }
+
+    /// It can be sent. A chat begins with words; a Terminal needs none.
+    var ready: Bool {
+        guard let computer, computer.canInteract, computer.bridge != nil, source != nil, known, stays == nil,
+            draft.reading == 0
+        else { return false }
+        return !(chat && asks && draft.empty)
+    }
+
+    /// The start as the computer is asked for it.
+    var order: StartOrder? {
+        guard let computer, let source else { return nil }
+        var ask = draft.ask
+        ask.computer = computer.id
+        ask.source = source
+        ask.agent = agent
+        ask.model = draft.agent == agent ? draft.model : nil
+        if canChat { ask.chat = chat }
+        ask.place = git ? place : nil
+        var order = StartOrder(
+            computer: computer.id, source: place == .folder ? home ?? source : source, ask: ask, agent: agent,
+            chat: chat, place: place, tasks: tasks)
+        // Through the profile: the model and effort only where they were
+        // changed here, as the options of "+" say them.
+        if let profile {
+            order.profile = profile
+            order.choice = AgentStarts.choice(
+                profile, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true)
+        }
+        return order
+    }
+}
+
+extension StartDraft.Found {
+    @MainActor init(of source: ProjectWorkspace?, on computer: Computer, in fleet: Fleet) {
+        let last = computer.lastStarted(in: source?.root)
+        self.init(
+            computer: computer.id, root: source?.root, agents: [last.profile, fleet.lastAgent(on: computer)],
+            chat: fleet.startsChats(on: computer), place: last.place)
+    }
+}
+
+extension Projects {
+    /// A workspace as the computer lists it now: the same one, else its project's own.
+    func now(_ item: ProjectWorkspace) -> ProjectWorkspace? {
+        let listed = groups.lazy.flatMap(\.workspaces).compactMap(\.workspace)
+        return listed.first { $0.id.key == item.id.key } ?? groups.first { $0.id == Data(item.root.utf8) }?.primary
     }
 }
 
@@ -177,66 +1083,381 @@ extension Fleet {
         UserDefaults.standard.object(forKey: "workspace-chat-" + host.id.uuidString) as? Bool ?? true
     }
 
-    /// The agent New workspace opens with: the one chosen in it, else what
-    /// the project or the computer was last started with, else the agent
-    /// this phone last opened a workspace with there.
-    func startAgent(on host: Computer, in folder: String?) -> String {
-        startDraft.agent ?? host.lastStarted(in: folder).profile ?? lastAgent(on: host)
-    }
-
-    /// The agent a computer's last new workspace was opened with ("": Terminal).
-    func lastAgent(on host: Computer) -> String {
+    /// The agent a computer's last new workspace was opened with ("": a
+    /// Terminal only); nil where this phone opened none there yet.
+    func lastAgent(on host: Computer) -> String? {
         UserDefaults.standard.string(forKey: "workspace-agent-" + host.id.uuidString)
-            ?? UserDefaults.standard.string(forKey: "workspace-program-" + host.id.uuidString) ?? ""
+            ?? UserDefaults.standard.string(forKey: "workspace-program-" + host.id.uuidString)
     }
 
-    /// Start it: the sheet is closed, the row stands in the list, and the
-    /// app goes into the workspace if nothing else was done meanwhile.
-    func begin(_ order: StartOrder) {
-        guard let host = computers.first(where: { $0.id == order.computer }), let bridge = host.bridge,
-            host.canInteract
-        else {
-            notice = WorkspaceIssue.offline.localizedDescription
+    // MARK: Its page
+
+    /// A folder of the computer becomes a project, and new work starts in it.
+    func openFolder(on host: Computer) {
+        startDraft.awaitsFolder = true
+        panel = .addProject(host.id)
+    }
+
+    /// A folder is a project now, and its panel closes. New work that waited
+    /// for it goes on in it; words written for another project stay there.
+    func added(_ item: ProjectWorkspace?, on host: Computer) {
+        guard case .addProject(host.id) = panel else { return }
+        if newWork, let item, startDraft.empty || startDraft.awaitsFolder { startDraft.move(to: item, on: host.id) }
+        panel = nil
+    }
+
+    /// Its page is in sight: in a place that holds the work, beside the list or over it.
+    var newWorkInSight: Bool { newWork && homeTab.holdsWork && (expanded || compactColumn == .detail) }
+
+    /// New work, on the project in front or as it was being written. On its
+    /// page already, the field takes the keyboard, free of a start that
+    /// failed. A computer that cannot be reached says so on the page.
+    func startWorkspace() {
+        startDraft.settle()
+        if newWorkInSight, startDraft.sent == nil {
+            startDraft.askKeyboard()
             return
         }
+        let able = computers.filter { $0.profile.mode == .moonship }
+        // What was being written is as it was left, its project with it.
+        if !startDraft.empty, startDraft.source != nil, !able.isEmpty {
+            openNewWork()
+            return
+        }
+        // The computer in front, also while it is reached again: another one
+        // only where this one cannot be, or has no project to start in.
+        let front = able.first { $0 === current && ($0.online || $0.state == .dialing || $0.state == .suspended) }
+        let hosts = [front].compactMap { $0 } + workspaceComputers.filter { $0 !== front }
+        let host =
+            hosts.first { $0.projects.catalog == nil || $0.projects.start() != nil } ?? hosts.first
+            ?? able.first { $0 === current } ?? able.first
+        if let host {
+            startWork(on: host)
+        } else if computers.isEmpty {
+            panel = .connections
+        } else {
+            openMore(.computers)
+        }
+    }
+
+    /// New work in a project of a computer: that of `item`, the row it is
+    /// opened from, else the one something is being written for there, else
+    /// the one in front. What is written for another project waits there.
+    func startWork(on host: Computer, in item: ProjectWorkspace? = nil) {
+        startDraft.settle()
+        startDraft.turn(to: item, on: host.id)
+        if item != nil || startDraft.empty || startDraft.source == nil {
+            startDraft.choose(item ?? host.projects.start(beside: host.selected), on: host.id)
+        }
+        openNewWork()
+    }
+
+    /// New work with words of its own, an issue's: what was being written waits.
+    func startWork(on host: Computer, in item: ProjectWorkspace, with words: String, files: [Attachment]) {
+        startDraft.put(StartAsk(words: words, files: files, computer: host.id, source: item))
+        openNewWork(keyboard: false)
+    }
+
+    /// Goes on with one of the project's conversations instead. Where the
+    /// person writes or chooses something after all, it opens behind the page.
+    func resumeFromNewWork(
+        _ talk: Conversation, on host: Computer, chat: Bool?, refused: @escaping (String) -> Void
+    ) {
+        startDraft.dropKeyboard()
+        resume(talk, on: host, chat: chat, refused: refused)
+    }
+
+    /// A session was asked for, and nothing was done on the page since: it is
+    /// what comes in front next.
+    private var opensSession: Bool { computers.contains { $0.workspaceOpening != nil && !$0.opensBehind } }
+
+    /// The page in front. Words it was given are read first: the keyboard
+    /// stays down for them.
+    private func openNewWork(keyboard: Bool = true) {
+        let draft = startDraft
+        if !newWorkInSight {
+            draft.back = !homeTab.holdsWork ? .place(homeTab) : showsDetail && !expanded ? .session : .list
+            draft.held = currentTerminal.map { $0.keyboard || $0.chatKeyboard != nil } == true
+        }
+        // What was still opening does not come in front of it.
+        draft.acted()
+        currentTerminal?.pendingOpen = nil
+        currentTerminal?.keyboard = false
+        currentTerminal?.chatKeyboard = nil
+        draft.sent = nil
+        newWork = true
+        panel = nil
+        if !homeTab.holdsWork { homeTab = .agents }
+        compactColumn = .detail
+        if keyboard { draft.askKeyboard() } else { draft.dropKeyboard() }
+    }
+
+    /// A narrow window went back to its list: the page ends once it has
+    /// gone from sight, not under the finger that swipes it away.
+    func newWorkLeft() {
+        guard newWork, !expanded, compactColumn == .sidebar else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if newWork, !expanded, compactColumn == .sidebar { leaveNewWork() }
+        }
+    }
+
+    /// The page ends: what was being written waits for the next time, and
+    /// what was sent goes on in the list.
+    func leaveNewWork() {
+        guard newWork else { return }
+        startDraft.sent = nil
+        startDraft.settle()
+        startDraft.dropKeyboard()
+        newWork = false
+        if case .branches = panel { panel = nil }
+    }
+
+    /// Back to where the page was opened from.
+    func backFromNewWork() {
+        switch startDraft.back {
+        case .list: compactColumn = .sidebar
+        case .session:
+            leaveNewWork()
+            guard startDraft.held, let terminal = currentTerminal else { return }
+            // The chat's field takes it as the chat comes back into sight.
+            if terminal.showsChatView { terminal.chatKeyboard = UUID() } else { terminal.keyboard = true }
+        case .place(let place):
+            homeTab = place
+            compactColumn = .sidebar
+            leaveNewWork()
+        }
+    }
+
+    // MARK: Its start
+
+    /// Sends what is written. The page stays in front and goes over into the
+    /// session once that is there; a row stands in the list meanwhile.
+    func sendNewWork() {
+        let now = StartNow(self)
+        guard now.ready, let order = now.order, let host = now.computer, let bridge = host.bridge else { return }
+        let draft = startDraft
+        if now.canChat, let chosen = draft.chat {
+            UserDefaults.standard.set(chosen, forKey: "workspace-chat-" + host.id.uuidString)
+        }
         UserDefaults.standard.set(order.agent, forKey: "workspace-agent-" + host.id.uuidString)
-        let start = Starting(order)
+        // Sent once more as it was, where nobody knows of the first time: what
+        // that one started, if it did, is what this one is for.
+        let first = draft.again.flatMap { $0.unsure && order.ask.same(as: $0.order.ask) ? $0 : nil }
+        if let again = draft.again { giveUp(again) }
+        let start = Starting(
+            order, before: first?.before ?? Set(host.projects.catalog?.workspaces.map(\.id.word) ?? []))
+        if let first {
+            start.called = first.called
+            start.asked = first.asked
+        }
         host.projects.starts.append(start)
-        start.failure = nil
-        let before = (focused, current?.selected, compactColumn)
+        draft.went(start, noted: host.projects.catalog?.lastStart != nil)
         Task {
             do {
-                let made = try await make(order, on: host, bridge: bridge)
-                guard host.bridge === bridge else { throw WorkspaceIssue.check }
+                let made = try await make(start, on: host, bridge: bridge)
+                // Over another connection the list says which Terminal it is.
+                guard host.bridge === bridge else { throw StartUnsure() }
                 start.made = made.terminal
+                if let called = start.called {
+                    host.projects.given[order.source.root, default: []].insert(called.lowercased())
+                }
                 host.projects.refresh(on: host)
                 if let warning = made.warning, !warning.isEmpty { notice = warning }
-                // Into it only if the person did nothing else since.
-                if acceptsNavigation, panel == nil, (focused, current?.selected, compactColumn) == before {
-                    show(host)
-                    host.selectOpened(made.terminal)
-                }
+                enter(start, made.terminal, on: host)
                 if order.byLine {
-                    let (words, files, terminal) = (order.words, order.files, made.terminal)
-                    Task {
-                        do {
-                            try await ChatFirstMessage.send(words, files: files, to: terminal, over: bridge)
-                        } catch {
-                            let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                            notice = String(localized: "The first message did not reach the chat: \(why)")
-                        }
-                    }
+                    sendFirst(start, to: made.terminal, on: host)
+                } else {
+                    draft.done(start)
                 }
-                try? await Task.sleep(for: .seconds(2))
+                // Its row stands until the list has the workspace.
+                for _ in 0..<20 where host.projects.row(for: made.terminal) == nil {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
                 host.projects.starts.removeAll { $0 === start }
             } catch {
+                let unsure = error is StartUnsure
+                // Not asked for once more, it may have started the first time still.
+                start.unsure = unsure || first.map { $0.asked == start.asked } == true
+                start.failure =
+                    unsure
+                    ? StartUnsure.words : (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                if start.unsure { watch(start, on: host) }
+                draft.told()
+                // Where its page still waits, the words are in the field again, with why.
+                if newWork, draft.sent === start {
+                    draft.sent = nil
+                    draft.put(start.ask, of: start)
+                }
                 host.projects.refresh(on: host)
-                start.failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                if !computers.contains(where: { $0 === host }) { keepWords(of: host) }
             }
         }
     }
 
-    private func make(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
+    /// A computer was taken away, and with it the rows of what did not start
+    /// there: the words are in the field, or next in it.
+    func keepWords(of host: Computer) {
+        for start in host.projects.starts where start.failure != nil {
+            if startDraft.again === start {
+                startDraft.problem = nil
+            } else {
+                startDraft.giveBack(start.ask, open: newWork)
+            }
+            giveUp(start)
+        }
+        host.projects.starts.removeAll { $0.failure != nil }
+    }
+
+    /// A start no answer came to stands in the list as one that failed,
+    /// until the computer lists what it started after all, or does not have
+    /// it for so long that it did not start.
+    private func watch(_ start: Starting, on host: Computer) {
+        Task { [weak start, weak host] in
+            let left = Starting.longest + 1 - Date.now.timeIntervalSince(start?.asked ?? .now)
+            try? await Task.sleep(for: .seconds(max(0, left)))
+            if let host, start?.unsure == true, host.canInteract { host.projects.refresh(on: host) }
+        }
+        start.came = { [weak self, weak start, weak host] terminal in
+            guard let self, let start, let host else { return }
+            start.came = nil
+            start.unsure = false
+            guard let terminal else {
+                if startDraft.again === start, startDraft.problem == start.failure {
+                    startDraft.problem = StartUnsure.never
+                }
+                start.failure = StartUnsure.never
+                startDraft.told()
+                return
+            }
+            start.found = true
+            start.failure = nil
+            start.made = terminal
+            host.projects.starts.removeAll { $0 === start }
+            // The page that has its words in the field, as they went, goes
+            // in, unless a session was pressed there meanwhile.
+            if startDraft.came(start, open: newWork), newWork, !opensSession {
+                startDraft.dropKeyboard()
+                startDraft.sent = start
+                enter(start, terminal, on: host)
+            }
+            if start.order.byLine {
+                sendFirst(start, to: terminal, on: host)
+            } else {
+                startDraft.done(start)
+            }
+        }
+    }
+
+    /// What was being written for new work the last time the app ran, or in
+    /// a window that was closed; and in the list the starts nobody saw the
+    /// end of.
+    func restoreNewWork() {
+        for start in startDraft.restore(beside: windows.others(than: self).map(\.startDraft)) {
+            if let host = computers.first(where: { $0.id == start.order.computer }) {
+                if start.unsure { watch(start, on: host) }
+                host.projects.starts.append(start)
+            } else {
+                startDraft.giveBack(start.ask, open: false)
+                startDraft.done(start)
+            }
+        }
+    }
+
+    /// Goes into what was started where its page still waits for it, once it
+    /// can be shown as the page shows it, with what was said; while a sheet,
+    /// another place or another app is in front, once it is not. A person
+    /// who left the page stays where they are, and a session pressed since
+    /// comes first.
+    private func enter(_ start: Starting, _ terminal: TerminalID, on host: Computer) {
+        let keeper = host.profile.keeper
+        Task {
+            await host.awaitOpened(terminal, chat: start.order.program.hasPrefix("chat:"))
+            let limit = ContinuousClock.now + .seconds(10)
+            while host.terminals[terminal]?.chatID != nil, startDraft.holds(start), ContinuousClock.now < limit {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            while newWork, startDraft.sent === start {
+                guard has(host, keeper) else {
+                    startDraft.sent = nil
+                    return
+                }
+                if acceptsNavigation, panel == nil, newWorkInSight, !opensSession {
+                    host.selectOpened(terminal)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    /// The computer is still this window's, with the Terminals it had: started
+    /// anew it counts them from the first again, and a number is another's.
+    private func has(_ host: Computer, _ keeper: Data?) -> Bool {
+        computers.contains { $0 === host } && host.profile.keeper == keeper
+    }
+
+    /// A chat's first message with its pictures. One that does not reach it
+    /// is in the chat's own field again, or in that of new work where the
+    /// chat never came or is gone. A chat found in the list may be another
+    /// one's of the same name: nothing goes behind what was said in it.
+    private func sendFirst(_ start: Starting, to id: TerminalID, on host: Computer) {
+        let order = start.order
+        let keeper = host.profile.keeper
+        Task {
+            do {
+                // The pictures went with the app: the words wait for new ones.
+                guard !order.apart else { throw StartUnsure() }
+                try await ChatFirstMessage.send(order.words, files: order.files, to: id, first: start.found) { [self] in
+                    guard has(host, keeper) else { throw ChatFailure.none }
+                    return host.canInteract ? host.bridge : nil
+                }
+            } catch {
+                if has(host, keeper) { await host.awaitOpened(id, chat: true) }
+                if has(host, keeper), let terminal = host.terminals[id], let chat = terminal.conversation {
+                    terminal.chatFeed().writeAgain(order.words, files: order.files, chat: chat)
+                } else {
+                    startDraft.giveBack(order.ask, open: newWork)
+                }
+                guard !order.apart else {
+                    startDraft.done(start)
+                    return
+                }
+                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                notice = String(localized: "The first message did not reach the chat: \(why)")
+            }
+            startDraft.done(start)
+        }
+    }
+
+    /// A start's row in the list: what stopped it, with its words to change
+    /// and send again; else the page that waits for it.
+    func open(_ start: Starting) {
+        if start.failure != nil {
+            if startDraft.again !== start { startDraft.put(start.ask, of: start) }
+            openNewWork(keyboard: false)
+        } else if let made = start.made, let host = computers.first(where: { $0.id == start.order.computer }) {
+            host.selectOpened(made)
+        } else {
+            startDraft.settle()
+            openNewWork(keyboard: false)
+            startDraft.sent = start
+        }
+    }
+
+    /// Takes a start that failed out of the list. One that may have started
+    /// keeps its name for as long: what comes up under it is no other one's.
+    func giveUp(_ start: Starting) {
+        for host in computers {
+            host.projects.starts.removeAll { $0 === start }
+            if start.waits, host.id == start.order.computer { host.projects.gone.append(start) }
+        }
+        start.came = nil
+        startDraft.done(start)
+    }
+
+    private func make(_ start: Starting, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
+        let order = start.order
         // The road of before 0.16 only for a computer known to be that old:
         // a catalog still on its way is waited for, a few seconds at most.
         if host.projects.awaited {
@@ -246,10 +1467,8 @@ extension Fleet {
         let named = !host.projects.older
         let task = try await firstTask(order, on: host)
         var key: Data?
-        var listing: WorkspaceProject?
         if order.place != .folder && order.source.isGit {
             let project = try await bridge.workspaces(in: order.source, named: named)
-            listing = project
             let base: WorkspaceBase? =
                 switch order.place {
                 case .main: project.bases.first(where: \.main) ?? project.bases.first
@@ -260,7 +1479,7 @@ extension Fleet {
             guard let base else {
                 if project.bases.isEmpty && named {
                     key = nil
-                    return try await share(order, task: task, on: host, bridge: bridge)
+                    return try await share(start, task: task, on: host, bridge: bridge)
                 }
                 throw BridgeFailure.remote(String(localized: "That branch is gone. Choose another one to start from."))
             }
@@ -268,26 +1487,26 @@ extension Fleet {
             if !named {
                 // A computer of before 0.16 knows only its own form.
                 let program = AgentSetup.Program(rawValue: order.agent)
-                let result = try await bridge.newWorkspace(
-                    order.words.isEmpty ? "Workspace" : order.name, in: project, from: base, agent: program)
-                guard case .opened(let id) = result else { throw WorkspaceIssue.check }
-                return try JSONDecoder().decode(
-                    StartedWorkspace.self, from: Data(#"{"version":1,"terminal":\#(id)}"#.utf8))
+                let result = try await sure(start, as: order.words.isEmpty ? "Workspace" : order.name) {
+                    try await bridge.newWorkspace($0, in: project, from: base, agent: program)
+                }
+                guard case .opened(let id) = result else { throw StartUnsure() }
+                return try StartedWorkspace(id)
             }
         }
-        _ = listing
-        guard let key else { return try await share(order, task: task, on: host, bridge: bridge) }
-        return try await attempt(order, on: host) { name in
+        guard let key else { return try await share(start, task: task, on: host, bridge: bridge) }
+        return try await attempt(start, on: host, over: bridge) { name in
             try await bridge.start(
                 from: order.source, name: name, base: key, latest: order.tasks, agent: order.program,
                 task: task, choice: order.choice)
         }
     }
 
-    private func share(_ order: StartOrder, task: String?, on host: Computer, bridge: Bridge) async throws
+    private func share(_ start: Starting, task: String?, on host: Computer, bridge: Bridge) async throws
         -> StartedWorkspace
     {
-        try await attempt(order, on: host) { name in
+        let order = start.order
+        return try await attempt(start, on: host, over: bridge) { name in
             try await bridge.start(
                 from: order.source, name: name, base: nil, latest: false, agent: order.program,
                 task: task, choice: order.choice)
@@ -308,496 +1527,107 @@ extension Fleet {
                 paths.append(try Shell.pathForPaste(try await session.upload(file.bytes, name: file.name)))
             } catch {
                 let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                throw BridgeFailure.remote(String(localized: "\(why) Press Start to send it again."))
+                throw BridgeFailure.remote(String(localized: "\(why) Nothing was started. Try again."))
             }
         }
         var words = order.words
         while words.last?.isWhitespace == true { words.removeLast() }
-        return ((words.isEmpty ? [] : [words]) + paths).joined(separator: " ")
+        words = ((words.isEmpty ? [] : [words]) + paths).joined(separator: " ")
+        guard words.utf8.count <= StartOrder.longest else {
+            throw BridgeFailure.remote(String(localized: "That is too long for a first message. Shorten it."))
+        }
+        return words
     }
 
-    /// Only a name that is taken is tried again: nothing was made then.
-    /// The computer names one after its first message, where no pictures'
-    /// paths stand in it.
+    /// Asks for a start under a name. What the computer says is an answer;
+    /// where the line ended or was silent, it may have started it all the
+    /// same, and is known again by that name.
+    private func sure<Answer>(_ start: Starting, as name: String, _ ask: (String) async throws -> Answer) async throws
+        -> Answer
+    {
+        start.called = name
+        start.asked = .now
+        startDraft.told()
+        do { return try await ask(name) } catch let issue as WorkspaceIssue where issue != .check {
+            throw issue
+        } catch BridgeFailure.remote(let words) {
+            throw BridgeFailure.remote(words)
+        } catch {
+            throw StartUnsure()
+        }
+    }
+
+    /// Only a name that is taken is tried again: nothing was made then. The
+    /// name is given here, by the computer's own rule, so that what came of
+    /// a start without an answer is told from what came of another one.
     private func attempt(
-        _ order: StartOrder, on host: Computer, _ call: (String) async throws -> StartedWorkspace
+        _ start: Starting, on host: Computer, over bridge: Bridge,
+        _ call: (String) async throws -> StartedWorkspace
     ) async throws -> StartedWorkspace {
-        if order.task && order.files.isEmpty { return try await call("") }
-        let used = Set(
-            (host.projects.catalog?.workspaces ?? []).filter { $0.root == order.source.root }.map {
+        // The line ended before it went: nothing was started.
+        guard host.bridge === bridge, host.online else { throw BridgeFailure.disconnected }
+        var refused = Set<String>()
+        // Sent before without an answer, it goes under the same name: where
+        // the computer has that one, it is still at the first, or was.
+        if let name = start.called, start.named {
+            let since = start.asked
+            do { return try await sure(start, as: name, call) } catch WorkspaceIssue.conflict {
+                if let terminal = try await turnedUp(start, since: since, on: host, over: bridge) {
+                    return try .init(terminal)
+                }
+                refused = [name.lowercased()]
+            }
+        }
+        let root = start.order.source.root
+        let open = [self] + windows.others(than: self)
+        let kept = StartDraft.names(waitingOn: host.id, in: root, beside: open.map(\.startDraft))
+        // Every name in the list, and any that another start here has or may
+        // come up under. Others may be sent while this one is asked for.
+        @MainActor func used() -> Set<String> {
+            let listed = (host.projects.catalog?.workspaces ?? []).filter { $0.root == root }.map {
                 $0.name.lowercased()
-            })
-        var last: Error = WorkspaceIssue.conflict
-        for name in WorkspaceTitle.names(order.words, used: used) {
-            do { return try await call(name) } catch WorkspaceIssue.conflict { last = WorkspaceIssue.conflict }
-        }
-        throw last
-    }
-
-    /// Back to the sheet with everything as it was, and why it failed.
-    func reopen(_ start: Starting, on host: Computer) {
-        host.projects.starts.removeAll { $0 === start }
-        let draft = startDraft
-        draft.computer = start.order.computer
-        draft.source = start.order.source
-        draft.row = start.order.row
-        draft.words = start.order.words
-        draft.agent = start.order.agent
-        draft.model = start.order.selection
-        draft.place = start.order.place
-        draft.files = start.order.files
-        draft.problem = start.failure
-        panel = .newWorkspace(host.id, start.order.source)
-    }
-}
-
-/// New workspace: what the agent should do, one chip for who does it and
-/// with what, then the project and the branch.
-struct NewWorkspaceSheet: View {
-    let host: Computer
-    let workspace: ProjectWorkspace?
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
-    @FocusState private var focused: Bool
-    @State private var listing: WorkspaceProject?
-    @State private var listed: Data?
-    @State private var reading = false
-    @State private var unborn = false
-    @State private var choosingBranch = false
-    @State private var picking = false
-    /// What the card holds, measured: its height, and the height it stands at.
-    @State private var height: CGFloat = 0
-    @State private var detent: PresentationDetent = .large
-    /// The form's own height, without the conversations over it, and where
-    /// the keyboard's top stands on the screen: the band between them and
-    /// the screen's top holds the project's last conversations.
-    @State private var formHeight: CGFloat = 0
-    @State private var keyboardTop: CGFloat?
-    /// Where the card's content begins on the screen.
-    @State private var contentTop: CGFloat?
-    @State private var refusal: String?
-
-    private var draft: StartDraft { fleet.startDraft }
-    private var computer: Computer {
-        fleet.computers.first { $0.id == draft.computer && $0.canInteract } ?? host
-    }
-    private var source: ProjectWorkspace? { draft.source ?? workspace ?? computer.projects.start() }
-    private var tasks: Bool { computer.projects.catalog?.workspaceTasks == true }
-    private var chat: Bool { computer.canChat(program) && (draft.chat ?? fleet.startsChats(on: computer)) }
-
-    /// The agent chosen: a profile's id where the computer has profiles.
-    private var agent: String {
-        let chosen = fleet.startAgent(on: computer, in: source?.root)
-        if let profiles = computer.agentProfiles { return profiles.contains { $0.id == chosen } ? chosen : "" }
-        return chosen.isEmpty || computer.installedAgents.contains(chosen) ? chosen : ""
-    }
-    private var profile: AgentProfile? { computer.agentProfiles?.first { $0.id == agent } }
-    /// The agent's program: claude, codex…
-    private var program: String { profile?.agent ?? agent }
-    private var agentTitle: String { profile?.title ?? AgentName.title(agent) }
-    /// The model and effort a profile starts with here: its own, until
-    /// one is chosen.
-    private var choice: ModelSelection {
-        draft.model ?? profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection()
-    }
-    /// Where it starts: as chosen here, else where the project's last new
-    /// workspace did, else a new branch from the default one.
-    private var place: StartPlace { draft.place ?? computer.lastStarted(in: source?.root).place ?? .main }
-    private var git: Bool { source?.isGit == true && !unborn }
-    private var defaultBranch: String? {
-        listing?.bases.first(where: \.main).map { name in
-            name.name.hasPrefix("origin/") ? String(name.name.dropFirst(7)) : name.name
-        }
-    }
-
-    /// The last conversations of the project it starts in, newest first,
-    /// as many as the band above the card holds while the keyboard is up.
-    private var resumable: [Conversation] {
-        guard focused, computer.resumes, let root = source?.root, let top = keyboardTop, formHeight > 0 else { return [] }
-        let folders = Set(computer.projects.catalog?.workspaces.filter { $0.root == root }.map(\.folder) ?? []).union([root])
-        let found = (computer.conversations.rows ?? []).filter { talk in
-            folders.contains { talk.folder == $0 || talk.folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
-        }
-        .sorted { $0.used > $1.used }
-        // What stands between the card's top and the keyboard, less the
-        // form, the card's margins, the heading and the line under the
-        // band: rows of 50 points each.
-        let band = top - (contentTop ?? 70) - 16 - formHeight - 12 - 28 - 13
-        return Array(found.prefix(max(0, min(3, Int(band / 50)))))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            let resumable = resumable
-            if !resumable.isEmpty {
-                ResumeBand(host: computer, talks: resumable) { talk in
-                    fleet.resume(talk, on: computer) { refusal = $0 }
-                }
             }
-            form
-        }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTop = $0 }
-        // As tall as what it holds, its words growing it line by line; the
-        // card in the middle of a wide screen likewise.
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-            let fitted = ceil($0)
-            guard abs(fitted - height) >= 1 else { return }
-            // Kept where the person pulled it; else it follows its words.
-            let following = detent != .large || height == 0
-            height = fitted
-            if following { detent = .height(fitted + 16) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screen = (note.object as? UIScreen)?.bounds.height ?? end.maxY
-            keyboardTop = end.minY < screen - 1 ? end.minY : nil
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            keyboardTop = nil
-        }
-        .task(id: computer.resumes && focused) {
-            if computer.resumes, focused, computer.conversations.rows == nil { computer.conversations.read(on: computer) }
-        }
-        // Left without a start: the words typed before an issue's come back.
-        .onDisappear { draft.giveBack() }
-        .alert(
-            "Resume a conversation", isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } })
-        ) {
-            Button("OK") {}
-        } message: {
-            Text(verbatim: refusal ?? "")
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .frame(idealHeight: height > 0 ? height + 16 : nil)
-        .tint(.primary)
-        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.large], selection: $detent)
-        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
-        .presentationDragIndicator(.visible)
-        .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            if draft.computer != host.id || draft.source == nil
-                || workspace != nil && draft.source?.id != workspace?.id
-            {
-                let moved = draft.source != nil
-                draft.computer = host.id
-                draft.source = workspace ?? host.projects.start()
-                draft.row = workspace.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
-                if moved { draft.place = nil }
-            }
-            focused = true
-        }
-        .task(id: BranchReading(source: source?.id.key, awaited: computer.projects.awaited)) { await readBranches() }
-        .task(id: computer.projects.awaited) {
-            computer.projects.readIfAwaited(on: computer)
-        }
-        .task(id: program) {
-            guard computer.agentProfiles != nil else { return }
-            async let plans: Void = computer.readPlans()
-            if !program.isEmpty { await computer.readModels(program) }
-            await plans
-        }
-        .sheet(isPresented: $picking, onDismiss: { focused = true }) {
-            StartPicker(
-                computer: computer,
-                agent: Binding(get: { fleet.startAgent(on: computer, in: draft.source?.root) }, set: { draft.agent = $0 }),
-                model: Binding(get: { draft.model }, set: { draft.model = $0 }))
-        }
-        .sheet(isPresented: $choosingBranch) {
-            NavigationStack {
-                BranchPicker(bases: listing?.bases ?? []) { name in
-                    draft.place = .from(name)
-                    choosingBranch = false
+            return open.reduce(into: kept.union(listed)) { used, window in
+                guard let projects = window.computers.first(where: { $0.id == host.id })?.projects else { return }
+                used.formUnion(projects.given[root] ?? [])
+                for other in projects.starts + projects.gone
+                where other !== start && other.waits && other.order.source.root == root {
+                    if let called = other.called { used.insert(called.lowercased()) }
                 }
             }
         }
-    }
-
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Its name and Cancel (0.31), as every sheet of the app.
-            HStack {
-                Text("New Workspace").font(.headline).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Cancel") { fleet.panel = nil }.accessibilityIdentifier("new-workspace-cancel")
-            }
-            .padding(.horizontal, 4).padding(.bottom, 4)
-            TextField(
-                agent.isEmpty || !tasks
-                    ? "Name" : "What should \(agentTitle) do?",
-                text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
-            )
-            .font(.title3).lineLimit(1...8).focused($focused)
-            .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 16)
-            .accessibilityIdentifier("new-workspace-task")
-            if !draft.files.isEmpty { files }
-            if let says = filesStay {
-                Text(verbatim: says).font(.footnote).foregroundStyle(Ink.failed).padding(.bottom, 10)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !tasks, computer.projects.catalog != nil {
-                Text("Update Moonship on \(fleet.computerName(computer)) to start its agents with a task.")
-                    .font(.footnote).foregroundStyle(Ink.secondary).padding(.bottom, 10)
-            }
-            if let problem = draft.problem {
-                Text(verbatim: problem).font(.footnote).foregroundStyle(Ink.failed).padding(.bottom, 10)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            ChipFlow(spacing: 8) {
-                // Who and with what first; on a computer of before profiles
-                // as it was.
-                if computer.agentProfiles != nil { agentChip }
-                projectChip
-                if computer.agentProfiles == nil { agentChip }
-                branchChip
-            }
-            // Chat or Terminal, where the computer can talk with this agent; remembered.
-            if computer.canChat(program) {
-                Picker("Form", selection: Binding(get: { chat }, set: { draft.chat = $0 })) {
-                    Text("Chat").tag(true)
-                    Text("Terminal").tag(false)
-                }
-                .pickerStyle(.segmented).padding(.top, 12)
-                .accessibilityIdentifier("new-workspace-form")
-            }
-            // Until the computer's catalog has come, the button says it waits.
-            let waits = computer.projects.awaited
-            Button(action: start) {
-                HStack(spacing: 8) {
-                    if waits { ProgressView().tint(Ink.buttonLabel) }
-                    Text(waits ? "Waiting for the Computer…" : "Start")
-                }
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
-            }
-            .buttonStyle(.plain).padding(.top, 14)
-            .disabled(source == nil || !computer.canInteract || waits || filesStay != nil)
-            .keyboardShortcut(.return, modifiers: .command)
-            .accessibilityIdentifier("start-workspace")
+        for name in WorkspaceTitle.names(start.order.words, used: used().union(refused))
+        where !used().contains(name.lowercased()) {
+            do { return try await sure(start, as: name, call) } catch WorkspaceIssue.conflict {}
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = ceil($0) }
+        throw WorkspaceIssue.conflict
     }
 
-    /// The pictures that go with the words, each to be taken off.
-    private var files: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(draft.files) { file in
-                    HStack(spacing: 6) {
-                        Image(systemName: "photo").font(.footnote)
-                        Text(verbatim: file.name).font(.footnote).lineLimit(1)
-                        Button("Remove", systemImage: "xmark") { draft.files.removeAll { $0.id == file.id } }
-                            .labelStyle(.iconOnly).font(.caption2)
-                    }
-                    .padding(.horizontal, 10).frame(minHeight: 30)
-                    .background(Ink.chip, in: .capsule)
-                }
+    /// The Terminal of what words sent once more had started the first time,
+    /// at `since`: their name is taken, and the computer may be at it still.
+    /// nil where it was something else that had the name.
+    private func turnedUp(_ start: Starting, since: Date, on host: Computer, over bridge: Bridge) async throws
+        -> TerminalID?
+    {
+        while true {
+            guard let catalog = try? await bridge.projects(), host.bridge === bridge, host.online else {
+                throw StartUnsure()
             }
-        }
-        .padding(.bottom, 12)
-    }
-
-    /// Why the pictures cannot go, as the window says it: an agent takes
-    /// them, with its first message.
-    private var filesStay: String? {
-        guard !draft.files.isEmpty else { return nil }
-        if agent.isEmpty { return String(localized: "Choose an agent for the files to go to.") }
-        if !tasks { return String(localized: "Update Moonship on \(fleet.computerName(computer)) to start its agents with files.") }
-        return nil
-    }
-
-    private func readBranches() async {
-        listing = nil
-        unborn = false
-        // Read once the computer's catalog says which road it takes.
-        guard let source, source.isGit, let bridge = computer.bridge, !computer.projects.awaited else { return }
-        reading = true
-        defer { reading = false }
-        do {
-            let project = try await bridge.workspaces(in: source, named: !computer.projects.older)
-            guard self.source?.id == source.id else { return }
-            listing = project
-            unborn = project.bases.isEmpty
-        } catch WorkspaceIssue.noHistory {
-            unborn = true
-        } catch {}
-    }
-
-    private func start() {
-        guard let source, computer.canInteract else { return }
-        var order = StartOrder(
-            computer: computer.id, source: source, row: draft.row, words: draft.words, agent: agent,
-            place: git ? place : .folder, tasks: tasks)
-        order.files = draft.files
-        if computer.canChat(program) {
-            order.chat = chat
-            if let chosen = draft.chat {
-                UserDefaults.standard.set(chosen, forKey: "workspace-chat-" + computer.id.uuidString)
+            host.projects.take(catalog, on: host)
+            if let item = start.listed(in: catalog) {
+                start.found = !item.terminals.isEmpty
+                return item.terminals.first
             }
-        }
-        // Through the profile: the model and effort only where they were
-        // changed here, as the options of "+" say them.
-        if let profile {
-            order.profile = profile
-            order.choice = AgentStarts.choice(
-                profile, chosen: choice, models: computer.modelLists[program].map { !$0.isEmpty } ?? true)
-            order.selection = draft.model
-        }
-        draft.words = ""
-        draft.giveBack()
-        draft.problem = nil
-        draft.model = nil
-        // Where the computer notes its starts, the next one opens with what
-        // was last started, here or anywhere else.
-        if computer.projects.catalog?.lastStart != nil {
-            draft.agent = nil
-            draft.place = nil
-        }
-        fleet.panel = nil
-        fleet.begin(order)
-    }
-
-    // MARK: Chips
-
-    private var projectChip: some View {
-        Menu {
-            ForEach(fleet.workspaceComputers) { other in
-                Section(fleet.workspaceComputers.count > 1 ? fleet.computerName(other) : "") {
-                    ForEach(other.projects.groups) { group in
-                        if let primary = group.primary {
-                            Button {
-                                draft.computer = other.id
-                                draft.source = primary
-                                draft.row = nil
-                                draft.place = nil
-                            } label: {
-                                // Each project with its tile, as the list shows it.
-                                let tile = other.projects.tile(root: primary.root)
-                                Label {
-                                    Text(verbatim: other.projects.projectName(group))
-                                } icon: {
-                                    Image(
-                                        uiImage: ProjectHue.picture(
-                                            letters: tile?.letters ?? Computer.letters(group.name), hue: tile?.hue ?? 0,
-                                            dark: scheme == .dark))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("Open folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(computer.id) }
-        } label: {
-            Chip {
-                let name = source.map { computer.projects.projectName(for: $0) } ?? String(localized: "Project")
-                let tile = source.flatMap { computer.projects.tile(root: $0.root) }
-                ProjectTile(letters: tile?.letters ?? Computer.letters(name), hue: tile?.hue ?? 0, edge: 20)
-                Text(verbatim: fleet.workspaceComputers.count > 1 ? name + " · " + fleet.computerName(computer) : name)
-            }
-        }
-        .accessibilityIdentifier("new-workspace-project")
-    }
-
-    /// Who does it: on a computer with profiles one chip that opens the
-    /// picker, with the profile's tile, model, effort and name and what its
-    /// plan has left; on one of before, the menu of its agents as it was.
-    @ViewBuilder private var agentChip: some View {
-        if computer.agentProfiles != nil {
-            Button {
-                // The keyboard goes down under the picker, so that what the
-                // profile chosen starts with and its plan are in sight; it
-                // comes back to the words when the picker is done.
-                focused = false
-                picking = true
-            } label: {
-                Chip {
-                    StartChipLabel(
-                        words: StartChip.words(profile: profile, agent: agent, chosen: choice, models: computer.modelLists[program]),
-                        agent: agent.isEmpty ? nil : program,
-                        left: profile.map { computer.planLeft($0) } ?? .nothing)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: agent.isEmpty ? String(localized: "Terminal") : agentTitle))
-            .accessibilityValue(Text(verbatim: StartChip.spoken(
-                StartChip.words(profile: profile, agent: agent, chosen: choice, models: computer.modelLists[program]),
-                left: profile.flatMap { PlanWords.row(computer.plans[$0.id])?.words })))
-            .accessibilityIdentifier("new-workspace-agent")
-        } else {
-            Menu {
-                ForEach(computer.installedAgents, id: \.self) { name in
-                    Button(AgentName.title(name), systemImage: "sparkle") { draft.agent = name }
-                }
-                Button("Terminal", systemImage: "apple.terminal") { draft.agent = "" }
-            } label: {
-                Chip {
-                    Image(systemName: agent.isEmpty ? "apple.terminal" : "sparkle").foregroundStyle(Ink.secondary)
-                    Text(agent.isEmpty ? String(localized: "Terminal") : agentTitle)
-                }
-            }
-            .accessibilityIdentifier("new-workspace-agent")
-        }
-    }
-
-    @ViewBuilder private var branchChip: some View {
-        if !git {
-            Chip(menu: false) {
-                Image(systemName: "folder").foregroundStyle(Ink.secondary)
-                Text("In the project folder")
-            }
-            .accessibilityIdentifier("new-workspace-branch")
-        } else {
-            let main = defaultBranch ?? "main"
-            Menu {
-                Picker("Start", selection: Binding(get: { place }, set: { draft.place = $0 })) {
-                    Text("New branch from \(main)").tag(StartPlace.main)
-                    if let row = draft.row, !row.branch.isEmpty, row.branch != main {
-                        Text("New branch from \(row.branch)").tag(StartPlace.from(row.branch))
-                    }
-                    if case .from(let branch) = place, branch != draft.row?.branch {
-                        Text("New branch from \(branch)").tag(StartPlace.from(branch))
-                    }
-                }
-                Button("Other branch…") { choosingBranch = true }.disabled(listing == nil)
-                Divider()
-                Button("Work in the project folder") { draft.place = .folder }
-                    .disabled(computer.projects.catalog?.named != true)
-            } label: {
-                Chip {
-                    Image(systemName: place == .folder ? "folder" : "arrow.triangle.branch")
-                        .foregroundStyle(Ink.secondary)
-                    switch place {
-                    case .main: Text("New branch from \(main)")
-                    case .from(let branch): Text("New branch from \(branch)")
-                    case .folder: Text("In the project folder")
-                    }
-                }
-            }
-            .accessibilityIdentifier("new-workspace-branch")
+            guard Date.now.timeIntervalSince(since) < Starting.longest else { return nil }
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 }
 
-/// A rounded choice under the field, with a small caret when it opens a menu.
-private struct Chip<Content: View>: View {
-    var menu = true
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        HStack(spacing: 7) {
-            content
-            if menu {
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(
-                    Ink.tertiary)
-            }
-        }
-        .font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-        .padding(.horizontal, 13).frame(minHeight: 38)
-        .background(Ink.chip, in: .rect(cornerRadius: 13))
-        .contentShape(.rect)
+extension StartedWorkspace {
+    /// One known by its Terminal alone.
+    init(_ terminal: TerminalID) throws {
+        self = try JSONDecoder().decode(Self.self, from: Data(#"{"version":1,"terminal":\#(terminal)}"#.utf8))
     }
 }
 
@@ -845,79 +1675,4 @@ struct ChipFlow: Layout {
             line = max(line, size.height)
         }
     }
-}
-
-/// Other branch…: every branch of the project, local and remote, to search.
-private struct BranchPicker: View {
-    let bases: [WorkspaceBase]
-    let choose: (String) -> Void
-    @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let search = CommandSearch(query)
-        List(bases.filter { search.isEmpty || search.score($0.name) != nil }) { base in
-            Button {
-                choose(base.name)
-            } label: {
-                HStack {
-                    Image(systemName: base.remote ? "cloud" : "arrow.triangle.branch").foregroundStyle(Ink.secondary)
-                    Text(verbatim: base.name).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text(verbatim: base.short).font(.caption.monospaced()).foregroundStyle(Ink.tertiary)
-                }
-            }
-            .foregroundStyle(.primary)
-        }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
-        .navigationTitle("Other branch").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
-        }
-    }
-}
-
-/// The project's last conversations over the New Workspace card while the
-/// keyboard is up: one press goes on with one, as Resume a Conversation
-/// does, where the band would stand empty.
-private struct ResumeBand: View {
-    let host: Computer
-    let talks: [Conversation]
-    let resume: (Conversation) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Or go on with a recent conversation").font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
-                .frame(height: 28, alignment: .bottom).padding(.horizontal, 4)
-            ForEach(talks, id: \.key) { talk in
-                Button {
-                    resume(talk)
-                } label: {
-                    HStack(spacing: 10) {
-                        ListMark(program: talk.agent == "antigravity" ? "agy" : talk.agent, size: 18)
-                            .foregroundStyle(Ink.secondary).frame(width: 22)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: talk.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                            Text(verbatim: AgentName.title(talk.agent) + " · " + ConversationAge.words(used: talk.used))
-                                .font(.caption).foregroundStyle(Ink.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.uturn.forward").font(.footnote).foregroundStyle(Ink.tertiary)
-                    }
-                    .frame(minHeight: 50).padding(.horizontal, 4).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(Text("Goes on with this conversation"))
-                .accessibilityIdentifier("new-workspace-resume")
-            }
-            Divider().padding(.top, 4).padding(.bottom, 8)
-        }
-    }
-}
-
-/// What the branches are read anew for: another project, or the catalog
-/// that came.
-private struct BranchReading: Equatable {
-    let source: Data?
-    let awaited: Bool
 }

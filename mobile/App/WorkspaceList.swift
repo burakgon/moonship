@@ -758,7 +758,7 @@ struct WorkspaceList: View {
             .accessibilityIdentifier("new-workspace")
         } else {
             Button {
-                if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.openMore(.computers) }
+                fleet.startWorkspace()
             } label: {
                 Label("New workspace", systemImage: "plus")
             }
@@ -867,8 +867,8 @@ struct WorkspaceList: View {
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .contextMenu {
             if host.online, host.profile.mode == .moonship {
-                Button("New workspace…", systemImage: "plus") {
-                    fleet.panel = .newWorkspace(host.id, host.projects.start())
+                Button("New Workspace…", systemImage: "plus") {
+                    fleet.startWork(on: host)
                 }
                 Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
                 if host.resumes {
@@ -951,8 +951,14 @@ struct WorkspaceList: View {
     /// or a Helper's for itself, a workspace's for all else there, and a
     /// folded project's for all of it. On the phone's page none is.
     private func inFront(_ row: ListRow, of page: ListPage, on host: Computer, folded: Bool = false) -> Bool {
-        guard beside, fleet.expanded, host === fleet.current, let focus = host.selected else { return false }
+        guard beside, fleet.expanded else { return false }
         let entry = page.entries[row.entry]
+        // The page of new work is of no row but its own start's.
+        if fleet.newWork || entry.start != nil {
+            guard fleet.newWork, let start = entry.start else { return false }
+            return start === fleet.startDraft.sent || start === fleet.startDraft.again
+        }
+        guard host === fleet.current, let focus = host.selected else { return false }
         let own = { (entry: ListEntry) in
             entry.helpers.contains { $0.id == focus } || entry.spreads && entry.agents.contains { $0.id == focus }
         }
@@ -1164,7 +1170,7 @@ struct WorkspaceList: View {
         let age = until == nil && says ? entry.ago : nil
         return Button {
             if let start = entry.start {
-                if start.failure != nil { fleet.reopen(start, on: host) }
+                fleet.open(start)
             } else if !host.online {
                 fleet.connect(host)
             } else {
@@ -1203,10 +1209,8 @@ struct WorkspaceList: View {
     @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer, grouped: Bool = true) -> some View {
         if let start = entry.start {
             if start.failure != nil {
-                Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
-                Button("Dismiss", systemImage: "xmark", role: .destructive) {
-                    host.projects.starts.removeAll { $0 === start }
-                }
+                Button("Try Again…", systemImage: "arrow.counterclockwise") { fleet.open(start) }
+                Button("Dismiss", systemImage: "xmark", role: .destructive) { fleet.giveUp(start) }
             }
         } else if host.online {
             if let row = marked(entry) {
@@ -1367,7 +1371,7 @@ struct WorkspaceList: View {
                 Button("New Tab", systemImage: "plus") { fleet.openProject(item, on: host) }
                 if host.projects.canStart(in: item) {
                     Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
-                        fleet.panel = .newWorkspace(host.id, item)
+                        fleet.startWork(on: host, in: item)
                     }
                 }
                 if heading, host.doesWork, item.isGit {
@@ -1504,7 +1508,7 @@ private struct SessionsAsking: Equatable {
     let computers: [Key]
 }
 
-/// Names the search field in the bar over the list, so the tests can find
+/// Names the search field in the bar over a list, so the tests can find
 /// it by name as they find every other control.
 struct SearchFieldName: UIViewRepresentable {
     let id: String

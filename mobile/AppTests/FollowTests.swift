@@ -66,6 +66,21 @@ import Testing
         #expect(host.terminals[4]?.followed == false && host.terminals[4]?.talkSwitch == nil)
     }
 
+    @Test func whatIsOpenedInATerminalComesInFrontAsOne() {
+        let host = computer()
+        // The computer named its conversation before the answer was here.
+        host.selectOpened(4)
+        #expect(host.selected == 4 && host.terminals[4]?.talkShown == false)
+        #expect(host.terminals[4]?.talkSwitch == .chat && host.profile.talkForm == nil)
+        // Come back to, it is shown as any other.
+        host.select(6)
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == true)
+        // One not listed yet comes in front too.
+        host.selectOpened(7)
+        #expect(host.selected == 7 && host.terminals[7]?.talkShown == false)
+    }
+
     @Test func aConversationShownAfterOneThatEndedHasAFeedOfItsOwn() throws {
         let host = computer()
         host.select(4)

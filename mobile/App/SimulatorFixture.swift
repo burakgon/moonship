@@ -42,6 +42,8 @@
             let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
             let name = ProcessInfo.processInfo.environment["MS_TEST_COMPUTER_NAME"] ?? f.name
             let host = add(Profile(id: id, name: name, endpoint: endpoint, mode: f.mode ?? .moonship))
+            // -MoonshipTestKeepWords: what is written for new work comes back, as in the app.
+            if arguments.contains("-MoonshipTestKeepWords") { restoreNewWork() }
             if ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_ALTERNATE"] == "1" {
                 host.profile.alternate = "::1"
             }
@@ -217,12 +219,13 @@
         /// - `direct:paired|ssh|expired|none`: how the computer in front stands
         ///   with Moonship Direct, for a picture: nothing is asked of it.
         /// - `sheet:settings|computers|address|computer|pairing|code|discover|
-        ///   resume|new-workspace|add-project|browser|screens`.
+        ///   resume|options|new-workspace|add-project|browser|screens`.
         ///   `discover` browses the network around (Bonjour): not for the lab.
         /// - `net:connecting|offline|sign-in|verify|replaced`: what the computer
         ///   in front says of its connection, for a picture: the connection
         ///   itself stands. `net:stopped`: with words of why; `net:gone`: none
         ///   of the computers is reached.
+        /// - `offline`: the computer in front is no longer reached.
         /// - `task[:NAME]`, `issue[:NUMBER]`: that one's page, NAME part of the
         ///   task's; none: the first. After `place:` and a `wait`: they are
         ///   among those their place has read.
@@ -388,6 +391,7 @@
                 case "code": panel = .pairingCode
                 case "discover": panel = .discover
                 case "resume": panel = .resume(host.id)
+                case "options": panel = .options(host.id)
                 case "new-workspace": startWorkspace()
                 case "add-project": panel = .addProject(host.id)
                 case "browser": panel = .browser(host.id)
@@ -439,6 +443,7 @@
                 case "gone": for each in computers { each.state = .stopped("") }
                 default: return "no connection \(value)"
                 }
+            case "offline": host.disconnect()
             case "wait": break
             default: return "no step \(word)"
             }

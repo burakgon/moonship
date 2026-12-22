@@ -271,7 +271,6 @@ struct ChatAboutPage: View {
                     if files > 0 {
                         Button {
                             // Changes takes the place of this page.
-                            feed.sheet = nil
                             fleet.open(.changes, of: terminal.id, on: host)
                         } label: {
                             HStack {
@@ -310,7 +309,6 @@ struct ChatAboutPage: View {
                 }
             }
         }
-        .hidesPlaces()
         .task {
             guard can.contains("mcp") else { return }
             let told = try? await feed.session.request(["do": "look", "at": "mcp"])

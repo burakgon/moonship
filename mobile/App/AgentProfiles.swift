@@ -93,6 +93,8 @@ enum PlanInk: Equatable {
         case .third: Ink.tertiary
         }
     }
+    /// For words on a card, not for a bar.
+    var words: Color { self == .failed ? Ink.failedText : color }
 }
 
 /// A plan's reading in words: at the end of a profile's row, and window by
@@ -201,59 +203,6 @@ enum ResetWords {
     }
 }
 
-/// What a profile's row says: under its name what a press starts, at its
-/// end what the plan has left (`PlanLeft`), and to VoiceOver that plan in
-/// 0.25's words.
-struct NewTabRow: Equatable {
-    /// What the plan has left in 0.25's words, in its ink; none until it is
-    /// read.
-    let plan: (words: String, ink: PlanInk)?
-    /// The model and effort the profile names; empty where it names none.
-    let model: String
-    /// Under the name: what a press starts, the model and effort or the
-    /// agent's own choice, "Default"; "Not signed in" where it cannot start.
-    let starts: String
-    /// After it, in the code font: the profile's own arguments, which go
-    /// with every start (0.27); empty where it has none.
-    let arguments: String
-
-    static func == (a: Self, b: Self) -> Bool {
-        a.plan?.words == b.plan?.words && a.plan?.ink == b.plan?.ink && a.model == b.model && a.starts == b.starts
-            && a.arguments == b.arguments
-    }
-
-    init(_ profile: AgentProfile, plan: PlanReading?, models: [ModelChoice]?, bundle: Bundle = .main) {
-        self.plan = PlanWords.row(plan, bundle: bundle)
-        model = Self.model(profile, models: models)
-        starts =
-            plan?.problem == .signedOut
-            ? String(localized: "Not signed in", bundle: bundle)
-            : model.isEmpty ? String(localized: "Default", bundle: bundle) : model
-        arguments = profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// The second line: "Default · --chrome", the arguments in the code
-    /// font; cut at its end where it is too long.
-    var line: AttributedString {
-        guard !arguments.isEmpty else { return AttributedString(starts) }
-        var code = AttributedString(arguments)
-        code.inlinePresentationIntent = .code
-        return AttributedString(starts + " · ") + code
-    }
-
-    /// `Model · Effort` as the models list calls them; the model's own id
-    /// until that list is here, so that nothing moves when it comes.
-    static func model(_ profile: AgentProfile, models: [ModelChoice]?) -> String {
-        guard !profile.model.isEmpty else { return "" }
-        let name = models?.first { $0.id == profile.model }?.title ?? profile.model
-        return ([name] + (profile.effort.isEmpty ? [] : [EffortWords.name(profile.effort)])).joined(separator: " · ")
-    }
-
-    /// What VoiceOver says after the title: the plan, then what a press
-    /// starts.
-    var words: String { [plan?.words ?? "", starts, arguments].filter { !$0.isEmpty }.joined(separator: ", ") }
-}
-
 /// The efforts as the window's card names them.
 enum EffortWords {
     static func name(_ level: String) -> String {
@@ -313,12 +262,6 @@ extension Computer {
     /// computer's order; nil for a computer of before them.
     var agentProfiles: [AgentProfile]? { profile.mode == .moonship ? projects.profiles : nil }
 
-    /// Whether "+" may start an agent there as a chat at all.
-    var chatsFromPlus: Bool {
-        if let profiles = agentProfiles { return profiles.contains { canChat($0.agent) } }
-        return installedAgents.contains(where: canChat)
-    }
-
     /// Asks the computer's profiles anew: a file changed by hand is seen.
     func readProfiles() async {
         guard agentProfiles != nil, let text = await text(of: .profiles([])), let list = AgentProfile.list(reading: text)
@@ -359,13 +302,23 @@ extension Computer {
     /// the computer has not told its own.
     var clockNow: UInt64 { clock() ?? UInt64(Date.now.timeIntervalSince1970) }
 
-    /// The models of an agent, asked once a connection.
+    /// The models of an agent, asked once a connection. Who asks while they
+    /// are on their way waits for the same answer, and the question outlives
+    /// the page that asked it: the computer lists an agent's models once at a
+    /// time, and tells a second that asks meanwhile that there are none.
     func readModels(_ agent: String) async {
-        guard modelLists[agent] == nil, let text = await text(of: .models(agent)) else { return }
-        // One signed out lists none: asked again the next time.
-        let list = ModelChoice.parse(text)
-        if !list.isEmpty { modelLists[agent] = list }
-        if list.isEmpty { listedNone.insert(agent) } else { listedNone.remove(agent) }
+        guard modelLists[agent] == nil else { return }
+        if let asked = askingModels[agent] { return await asked.value }
+        let asked = Task {
+            defer { askingModels[agent] = nil }
+            guard let text = await text(of: .models(agent)) else { return }
+            // One signed out lists none: asked again the next time.
+            let list = ModelChoice.parse(text)
+            if !list.isEmpty { modelLists[agent] = list }
+            if list.isEmpty { listedNone.insert(agent) } else { listedNone.remove(agent) }
+        }
+        askingModels[agent] = asked
+        await asked.value
     }
 
     /// An agent's models: none where it listed none, nil until it was asked.
@@ -386,12 +339,6 @@ extension Computer {
     private func text(of command: Request) async -> String? {
         guard let reply = try? await request(command), case .text(let text) = reply else { return nil }
         return text
-    }
-
-    /// What a profile starts with, as the models list calls them: nothing
-    /// where it names no model, or until the list is here.
-    func startsWith(_ profile: AgentProfile) -> String {
-        NewTabRow.model(profile, models: modelLists[profile.agent])
     }
 
     /// The title of the profile a Terminal was started through, where the

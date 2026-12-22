@@ -14,6 +14,7 @@ struct ConversationPlaces {
     let projects: [Project]
     /// The root of the project in front.
     let front: String?
+    var frontName: String? { projects.first { $0.root == front }?.name }
 
     /// The folder itself or one below it: `/w/orbit` holds `/w/orbit/src`, not `/w/orbit-old`.
     private static func holds(_ place: String, _ folder: String) -> Bool {
@@ -56,15 +57,12 @@ extension ConversationPlaces {
     }
 }
 
-/// The rows of the sheet: those of the project in
-/// front first, then the others, each newest first as the computer tells.
+/// The rows of the sheet: those of the project in front first, then the
+/// others, each newest first as the computer tells.
 struct ResumeRows {
     let here: [Conversation]
     let others: [Conversation]
-    /// Both kinds are there: the others stand under a heading.
-    var headed: Bool { !here.isEmpty && !others.isEmpty }
     var isEmpty: Bool { here.isEmpty && others.isEmpty }
-    var all: [Conversation] { here + others }
 
     /// What is typed is found in the title, the agent, the project's name and
     /// the folder, every word of it, as the list's search finds a workspace.
@@ -81,6 +79,16 @@ struct ResumeRows {
             let around = [AgentName.title(talk.agent), places.name(of: talk.folder), talk.folder]
             return search.score(talk.title, around.joined(separator: " ")) != nil
         }
+    }
+
+    /// The last ones of a project to go on with, newest first. One that is
+    /// open stands in the list of the workspaces already, and one that runs
+    /// elsewhere is not started twice.
+    static func resting(_ all: [Conversation], in root: String, places: ConversationPlaces, most: Int = 20)
+        -> [Conversation]
+    {
+        let places = ConversationPlaces(projects: places.projects, front: root)
+        return Array(all.lazy.filter { $0.terminal == nil && !$0.running && places.inFront($0.folder) }.prefix(most))
     }
 }
 
@@ -110,12 +118,8 @@ enum ResumePress: Equatable {
         }
     }
 
-    /// What a long press offers: as a chat where it can, and in a Terminal;
-    /// nothing for one open or running.
-    static func choices(_ talk: Conversation) -> [Bool] {
-        guard talk.terminal == nil, !talk.running else { return [] }
-        return talk.chat ? [true, false] : [false]
-    }
+    /// A press goes on with it as a chat: a Terminal can be asked for instead.
+    static func offersTerminal(_ talk: Conversation) -> Bool { talk.chat && talk.terminal == nil && !talk.running }
 }
 
 enum ResumeCopy {
@@ -261,16 +265,18 @@ extension Fleet {
             refused(ResumeCopy.message(sentence))
             host.conversations.read(on: host)
         case .resume(let asChat):
-            openWorkspace(on: host, failure: { refused(ResumeCopy.message($0)) }) { bridge in
-                do {
-                    let terminal = try await bridge.resume(talk, chat: asChat)
-                    host.conversations.opened(talk, in: terminal)
-                    return terminal
-                } catch {
-                    host.conversations.read(on: host)
-                    throw error
-                }
-            }
+            openWorkspace(
+                on: host, chat: asChat, failure: { refused(ResumeCopy.message($0)) },
+                open: { bridge in
+                    do {
+                        let terminal = try await bridge.resume(talk, chat: asChat)
+                        host.conversations.opened(talk, in: terminal)
+                        return terminal
+                    } catch {
+                        host.conversations.read(on: host)
+                        throw error
+                    }
+                })
         }
     }
 }

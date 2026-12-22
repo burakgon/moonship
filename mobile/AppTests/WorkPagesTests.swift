@@ -41,6 +41,22 @@ import Testing
         #expect(fleet.openPages.isEmpty && host.selected == ids[1])
     }
 
+    /// What a conversation is about stands among the pages: it is there after
+    /// the device folds, as Changes is.
+    @Test func whatAConversationIsAboutIsAPageOfItsSession() throws {
+        let (fleet, host, ids) = try window()
+        defer { fleet.shutdown() }
+        fleet.open(.about(.context), of: ids[0], on: host)
+        #expect(fleet.openPages.map(\.page) == [.about(.context)])
+        fleet.select(host, ids[1])
+        #expect(fleet.openPages.isEmpty)
+        fleet.select(host, ids[0])
+        #expect(fleet.openPages.map(\.page) == [.about(.context)])
+        // Its "Review Changes" goes there in its place.
+        fleet.open(.changes, of: ids[0], on: host)
+        #expect(fleet.openPages.map(\.page) == [.changes])
+    }
+
     @Test func aWideColumnShowsWhatItCanAndTheRestStandsOverTheSession() throws {
         let (fleet, host, ids) = try window()
         let shown = UserDefaults.standard.object(forKey: "wide-panel")

@@ -184,7 +184,7 @@ private struct ProjectLine: View {
             type.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
         Button {
-            fleet.panel = .newWorkspace(host.id, primary)
+            fleet.startWork(on: host, in: primary)
         } label: {
             layout {
                 if let tile = host.projects.tile(root: primary.root) {

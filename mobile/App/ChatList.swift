@@ -40,6 +40,16 @@ extension EnvironmentValues {
     @ObservationIgnored var toEnd: ((_ animated: Bool) -> Void)?
 }
 
+/// Where a person was reading a chat: the row at the top of it, and how far
+/// down the screen that began. The list made anew when they come back to it,
+/// from the page of new work or its Terminal, stands there again; another
+/// chat in between, and it opens at its end.
+struct ChatPlace {
+    weak var feed: ChatFeed?
+    let row: String
+    let y: CGFloat
+}
+
 /// The rows the cells show, by id; the running turn's apart, so that its
 /// growth reaches only its own cell.
 @MainActor @Observable final class ChatRowStore {
@@ -304,6 +314,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         self.tapped = tapped
         collection = ChatCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
+        if fleet.chatPlace?.feed !== feed { fleet.chatPlace = nil }
         collection.backgroundColor = .clear
         collection.contentInsetAdjustmentBehavior = .never
         collection.keyboardDismissMode = .interactive
@@ -495,6 +506,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         #endif
         let old = Set(shown)
         let came = ids.drop { $0 == ChatRowStore.more }.prefix { !old.contains($0) }.count
+        let back = old.isEmpty ? fleet.chatPlace.flatMap { ids.contains($0.row) ? $0 : nil } : nil
+        if back != nil { layout.following = false }
         let hold = layout.following ? nil : layout.firstInSight(among: Set(ids))
         let screen = hold.map { $0.y - collection.contentOffset.y }
         shown = ids
@@ -507,6 +520,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             collection.layoutIfNeeded()
             if layout.following {
                 pinToEnd()
+            } else if let back, let y = layout.minY(of: back.row) {
+                collection.contentOffset.y = min(y - back.y, end)
             } else if let hold, let screen, let y = layout.minY(of: hold.id) {
                 // The row held is where it was on the screen, in this same pass.
                 let target = y - screen
@@ -536,8 +551,19 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// The end is no longer followed: the meter scrolls.
     func release() { layout.following = false }
 
+    /// Kept while the person reads, for when they come back.
+    private func keepPlace() {
+        fleet.chatPlace =
+            layout.following
+            ? nil
+            : layout.firstInSight().map {
+                ChatPlace(feed: feed, row: $0.id, y: $0.y - collection.contentOffset.y)
+            }
+    }
+
     private func goToEnd(animated: Bool) {
         layout.following = true
+        fleet.chatPlace = nil
         collection.setContentOffset(CGPoint(x: 0, y: end), animated: animated)
         report()
     }
@@ -589,6 +615,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollView.isTracking || scrollView.isDecelerating {
             layout.following = end - scrollView.contentOffset.y < 48
+            keepPlace()
         }
         report()
         loadIfNearTop()

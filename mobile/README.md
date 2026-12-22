@@ -67,13 +67,14 @@ them. A conversation between agents (`moonship ask`) is a tab you read and
 answer like any other.
 
 The tabs run along the top. **+** lists every profile of the agents on that
-computer, each with what its plan has left, then Terminal, Browser and
-Resume a Conversation…. A tap starts a profile as it is set up. **Open with
-Options…** says whether they open as a **Chat** or in a **Terminal**, and
-the phone remembers it; **Options** beside a profile opens **Starts with**:
-its model and effort, which you can change for this start, its arguments and
-every limit of its plan. A profile is made and changed in **Agents**, on a
-computer.
+computer, each with what its plan has left, then Terminal and Browser. A tap
+starts a profile as it is set up. **Open with Options…** asks first, in one
+sheet: the agent, its model and effort for this start, **Chat** or
+**Terminal**, which the phone remembers, and every limit of its plan. A
+profile is made and changed in **Agents**, on a computer. **Resume a
+Conversation…** lists what the agents on that computer keep, this project's
+first, with a search over it: a tap goes on with one, as a chat where its
+agent can be one, and a long press opens it in a terminal.
 
 **…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
 Screens and Full screen, or a chat's Actions and About, then Rename tab… and
@@ -91,23 +92,28 @@ field changes the mode, the model and what it may do. What you write without
 a connection waits on the phone and is sent once. The computer, the desktop
 window and the phone show the same conversation, and the first answer counts.
 
-A new workspace starts its agent as a chat; choose **Terminal** there if you
-want that, and the phone remembers it. The round button beside the field or
-the keys, on a foldable **Chat** and **Terminal** at its side, goes on with
-the same conversation in its other form, also for one typed in a shell. It
-asks first while the agent works.
+A new workspace starts its agent as a chat; choose **Terminal** in the
+agent's menu there if you want that, and the phone remembers it. Behind the
+tabs' **+** the choice is in **Open with Options…**. The round button beside
+the field or the keys, on a foldable **Chat** and **Terminal** at its side,
+goes on with the same conversation in its other form, also for one typed in a
+shell. It asks first while the agent works.
 
 ## Start something
 
-The list's **+** opens one field, "What should Claude Code do?", with chips
-for the agent, the project and the branch (New branch from main, another
-branch, or the project folder), and Chat or Terminal for an agent that can
-be both. The agent's chip opens the list of profiles, with what each plan
-has left and the one this project starts with already chosen. **Start**
-closes the sheet at once; the row says Starting… and the app goes into the
-workspace when it is ready, unless you did something else meanwhile. A start
-that fails keeps its row with the reason; a tap brings back everything you
-typed.
+The list's **+** opens a conversation that has not begun. Its title is the
+project: tap it for another one, or to open a folder. Write what should be
+done and send it. Over the field stand the agent, with its profiles, its
+model and effort, and Chat or Terminal, and where it starts: a new branch
+from main, one from another branch, or the project's folder. The agent this
+project was started with last is already chosen. The project's last
+conversations stand above, to go on with one of them instead. What you sent
+stays in sight until the workspace is ready, then the app goes into it; leave
+the page, and its row in the list says Starting… A start that fails gives
+back everything you wrote, with the reason, and so does a tap on its row.
+What you have not sent yet waits in the project it was written for; choose
+another one in the title and it goes along. On a computer without tasks the
+field names the workspace.
 
 ## Review and ship
 

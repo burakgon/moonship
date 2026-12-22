@@ -279,6 +279,15 @@ public final class ChatSession {
         ready = false
     }
 
+    /// The requests with no answer yet are given up: each ends in `error`,
+    /// and none goes again.
+    public func giveUp(_ error: Error) {
+        let waiting = requests.values
+        requests = [:]
+        order = []
+        for request in waiting { request.done.resume(throwing: error) }
+    }
+
     /// Asks the program; the answer's members, or its words as an error.
     /// The same key again does nothing twice and gives the same answer.
     @discardableResult

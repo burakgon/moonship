@@ -1,9 +1,9 @@
 import MoonshipBridge
 import SwiftUI
 
-/// The words of the chip of a new workspace: the model, then in the second
-/// ink the effort and the account's name ("Opus 5.5", "High · Work"); the
-/// agent's name where no model is named; "Terminal" for a Terminal alone.
+/// What a scheduled task's form says of the one that runs it: the model,
+/// then the effort and the account's name ("Opus 5.5", "High · Work"); the
+/// agent's name where no model is named; "Terminal" where nobody is chosen.
 struct StartChip: Equatable {
     let main: String
     let dim: String
@@ -18,68 +18,32 @@ struct StartChip: Equatable {
         let effort = chosen.effort.isEmpty ? "" : EffortWords.name(chosen.effort)
         return Self(main: model, dim: [effort, profile.account].filter { !$0.isEmpty }.joined(separator: " · "))
     }
-
-    /// What VoiceOver says of it after the agent: its words, then what the
-    /// plan has left in the row's words.
-    static func spoken(_ words: Self, left: String?) -> String {
-        [words.main, words.dim, left ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
-    }
 }
 
-/// The inside of the chip: the tile, the words, and the ring.
-struct StartChipLabel: View {
-    let words: StartChip
-    /// The agent's program; nil for a Terminal alone.
-    let agent: String?
-    let left: PlanLeft
-
-    /// Whole where there is room; else the profile's own words beside the
-    /// agent's tile, else the agent's: a word is left out, never cut.
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            line(main: true, dim: true)
-            line(main: words.dim.isEmpty, dim: true)
-            line(main: true, dim: false)
-        }
-    }
-
-    private func line(main: Bool, dim: Bool) -> some View {
-        HStack(spacing: 7) {
-            AgentTile(agent: agent, size: 22)
-            if main { Text(verbatim: words.main).foregroundStyle(.primary) }
-            if dim && !words.dim.isEmpty { Text(verbatim: words.dim).foregroundStyle(Ink.secondary) }
-            PlanRing(left: left, size: 18)
-        }
-    }
-}
-
-/// The picker of a new workspace: every profile of the computer with what
-/// its plan has left, and a Terminal alone; under them what the one chosen
-/// starts with; at its foot that profile's windows. What is chosen is kept
-/// at once; nothing goes to the computer until the workspace starts. A
-/// scheduled task's form (0.30) offers the profiles that start as a chat
-/// there, and no Terminal.
+/// The picker of a scheduled task's form (0.30): every profile of the
+/// computer that can be a chat there, with what its plan has left; under
+/// them what the one chosen starts with; at its foot that profile's
+/// windows. What is chosen is kept at once.
 struct StartPicker: View {
     let computer: Computer
-    /// The profile chosen, by its id; "" for a Terminal alone.
+    /// The profile chosen, by its id; "" for none yet.
     let agent: Binding<String>
     /// The model and effort chosen for it; nil for the profile's own.
     let model: Binding<ModelSelection?>
-    var chatsOnly = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     /// Every profile but those hidden from pickers, of an agent that can
-    /// be a chat there where only those go; the one chosen stays.
+    /// be a chat there; the one chosen stays.
     private var profiles: [AgentProfile] {
         let chosen = agent.wrappedValue
         return (computer.agentProfiles ?? []).filter {
-            (!$0.hidden && (!chatsOnly || computer.canChat($0.agent))) || $0.id == chosen
+            (!$0.hidden && computer.canChat($0.agent)) || $0.id == chosen
         }
     }
-    /// The account chosen; none for a Terminal alone.
+    /// The account chosen.
     private var profile: AgentProfile? {
         let chosen = agent.wrappedValue
         return computer.agentProfiles?.first { $0.id == chosen }
@@ -94,7 +58,6 @@ struct StartPicker: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SheetLabel(Text("Agent"))
                     ForEach(profiles) { row($0) }
-                    if !chatsOnly { terminalRow }
                     if let profile, let choices {
                         ProfileStartsWith(
                             choices: choices,
@@ -180,25 +143,6 @@ struct StartPicker: View {
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("picker-account-" + profile.id)
-    }
-
-    private var terminalRow: some View {
-        let chosen = profile == nil
-        return Button {
-            agent.wrappedValue = ""
-            model.wrappedValue = nil
-        } label: {
-            HStack(spacing: 12) {
-                AgentTile(agent: nil, size: 26 * min(scale, 1.5))
-                Text("Terminal only").font(.system(size: 17 * scale, weight: .medium)).foregroundStyle(.primary)
-                Spacer(minLength: 8)
-                check(chosen)
-            }
-            .frame(maxWidth: .infinity, minHeight: 52 * scale, alignment: .leading).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("picker-terminal")
     }
 
     @ViewBuilder private func names(_ profile: AgentProfile) -> some View {

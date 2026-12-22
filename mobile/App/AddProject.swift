@@ -11,6 +11,7 @@ struct AddProject: View {
     @State private var connection: UUID?
     @State private var browsing = false
     @State private var origin = ""
+    @State private var sight = SheetSight()
     @FocusState private var focused: Bool
 
     private var valid: Bool {
@@ -38,6 +39,8 @@ struct AddProject: View {
         .navigationTitle("Open Folder").navigationBarTitleDisplayMode(.inline)
         .navigationSubtitle(Text(verbatim: fleet.computerName(host)))
         .closesSheet()
+        .onAppear { sight.lost = false }
+        .onDisappear { sight.lost = true }
         // A path that was written does not go by a slip of the finger.
         .interactiveDismissDisabled(!folder.isEmpty)
         // The folder is written for the computer: reached anew, it is the same.
@@ -100,8 +103,17 @@ struct AddProject: View {
         Task {
             do {
                 guard connection == host.connectionID else { throw WorkspaceIssue.changed }
+                let before = Set((host.projects.catalog?.workspaces ?? []).map(\.id))
                 try await host.projects.update(on: host) { try await $0.addProject(path) }
-                if case .addProject(host.id) = fleet.panel { fleet.panel = nil }
+                guard !sight.lost else { return }
+                // The computer spells the home folder out. One that was saved
+                // already is found by its end.
+                let list = host.projects.catalog?.workspaces ?? []
+                let end = path == "~" ? "/" : String(path.drop { $0 == "~" })
+                fleet.added(
+                    list.first { !before.contains($0.id) }
+                        ?? list.filter { $0.folder.hasSuffix(end) }.min { $0.folder.utf8.count < $1.folder.utf8.count },
+                    on: host)
             } catch { self.error = error.localizedDescription }
         }
     }

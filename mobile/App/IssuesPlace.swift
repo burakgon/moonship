@@ -153,12 +153,7 @@ extension Fleet {
             let host = computers.first(where: { $0.id == project.computer }),
             let item = host.projects.groups.first(where: { $0.primary?.root == project.root })?.primary
         else { return }
-        startDraft.computer = host.id
-        startDraft.source = item
-        startDraft.row = nil
-        startDraft.put(issue.firstWords, files: files)
-        startDraft.problem = nil
-        panel = .newWorkspace(host.id, item)
+        startWork(on: host, in: item, with: issue.firstWords, files: files)
     }
 }
 

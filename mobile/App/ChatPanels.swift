@@ -401,11 +401,13 @@ struct ChatMenuItems: View {
     }
 }
 
-/// The chat's own sheets over the chat, and its About page pushed over it.
+/// The chat's own sheets over the chat. Its About is a page of the
+/// session, with the others: it stays open as the device folds.
 struct ChatSheets: ViewModifier {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    @Environment(Fleet.self) private var fleet
 
     func body(content: Content) -> some View {
         content
@@ -421,12 +423,10 @@ struct ChatSheets: ViewModifier {
                 case .panel, .about, .running: EmptyView()
                 }
             }
-            .navigationDestination(
-                isPresented: Binding(
-                    get: { feed.sheet?.page == true },
-                    set: { if !$0, feed.sheet?.page == true { feed.sheet = nil } })
-            ) {
-                ChatAboutPage(host: host, terminal: terminal, feed: feed, at: ChatAboutPart(feed.sheet))
+            .onChange(of: feed.sheet, initial: true) { _, sheet in
+                guard let sheet, sheet.page else { return }
+                feed.sheet = nil
+                fleet.open(.about(ChatAboutPart(sheet)), of: terminal.id, on: host)
             }
     }
 }

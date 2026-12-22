@@ -28,8 +28,9 @@ final class Pictures: XCTestCase {
             !request.contains("/")
         else { throw XCTSkip("Run by Scripts/pictures.sh tap.") }
         continueAfterFailure = false
+        // An empty one keeps its place: no task, and the agent after it.
         app.launchArguments = (environment["MS_PICTURE_ARGS"] ?? "-MoonshipTestHost")
-            .split(separator: "\u{1F}").map(String.init)
+            .split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
         app.launch()
         for step in (environment["MS_PICTURE_STEPS"] ?? "").split(separator: "|").map(String.init) {
             try take(step)

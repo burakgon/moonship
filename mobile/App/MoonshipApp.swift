@@ -35,7 +35,6 @@ struct WindowRoot: View {
         Binding(
             get: {
                 presented == style && fleet.panel?.presentation == style
-                    && !(fleet.formInColumn && fleet.panel?.inColumn == true)
             },
             set: { visible in
                 if !visible, fleet.panel?.presentation == style { fleet.panel = nil }
@@ -193,7 +192,13 @@ struct WindowRoot: View {
     @ViewBuilder private var detail: some View {
         // A narrow window keeps the work behind the list until a row opens it.
         let inFront = fleet.compactColumn == .detail
-        if let host = fleet.current, fleet.wide {
+        if fleet.newWork {
+            // A conversation that has not begun, in the session's place.
+            Group {
+                if fleet.wide { WideStart(fold: book ? fold : 0) } else { StartPage() }
+            }
+            .hidesPlaces(inFront: inFront)
+        } else if let host = fleet.current, fleet.wide {
             WideWorkspace(host: host, book: book, fold: book ? fold : 0).id(host.id).hidesPlaces(inFront: inFront)
         } else if let host = fleet.current {
             MainArea(host: host, titleAtLeadingEdge: false).id(host.id).hidesPlaces(inFront: inFront)
@@ -333,6 +338,7 @@ struct WindowRoot: View {
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }
                 .ignoresSafeArea(.keyboard)
             NavigationEvents(fleet: fleet)
+            FilePickers(picker: fleet.picker)
         }
     }
 
@@ -358,6 +364,8 @@ extension Pane {
 /// Keyboard and scene changes leave the current tool's identity intact.
 private struct WorkspaceSheet: View {
     let style: Panel.Presentation
+    /// The tool it was opened with: it stays in the sheet while that closes.
+    @State private var last: Panel?
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
     @Environment(\.theme) private var theme
@@ -366,15 +374,16 @@ private struct WorkspaceSheet: View {
 
     /// The bars over a web page are as light as the page.
     private var light: Bool {
-        if case .browser(let id) = fleet.panel, let page = fleet.computers.first(where: { $0.id == id })?.browser.light {
+        if case .browser(let id) = panel, let page = fleet.computers.first(where: { $0.id == id })?.browser.light {
             return page
         }
         return !theme.isDark
     }
+    private var panel: Panel? { fleet.panel?.presentation == style ? fleet.panel : last }
 
     var body: some View {
         Group {
-            if let panel = fleet.panel, panel.presentation == style {
+            if let panel {
                 if panel.ownsNavigation {
                     // The editor and live viewer keep their own header
                     // attached to the content during a display change.
@@ -386,11 +395,11 @@ private struct WorkspaceSheet: View {
                 }
             }
         }
-        .modifier(Fit(fits: style == .sheet && fleet.panel?.fits == true))
+        .onChange(of: panel?.id, initial: true) { last = panel }
+        .modifier(Fit(fits: style == .sheet && panel?.fits == true))
         .modifier(
             Ground(
-                style: style,
-                sheet: fleet.panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
+                style: style, sheet: panel?.isCard == true && theme.background != 0 ? Ink.card : theme.raisedSheet)
         )
         .tint(Color.primary)
         .preferredColorScheme(light && !darkened ? .light : .dark)
@@ -451,12 +460,8 @@ struct PanelContent: View {
         case .rename, .close: EmptyView()
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
-        case .newWorkspace(let h, let item):
-            if let c = host(h) {
-                NewWorkspaceSheet(host: c, workspace: item)
-            } else {
-                unavailable
-            }
+        case .options(let h): if let c = host(h) { OptionsSheet(host: c) } else { unavailable }
+        case .branches: BranchPicker()
         case .delete(let h, let item):
             if let c = host(h) { WorkspaceDeletion(host: c, item: item) } else { unavailable }
         case .addProject(let h):

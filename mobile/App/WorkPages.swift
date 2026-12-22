@@ -29,6 +29,8 @@ enum WorkPage: Hashable {
     case folder(String)
     /// A file open to read and to change (`FilesModel.opened`).
     case file(UUID)
+    /// What a chat is and has used, at one of its parts.
+    case about(ChatAboutPart?)
 
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
@@ -61,15 +63,15 @@ struct WorkRoute: Hashable {
 extension Fleet {
     /// The pages open over the session in front; none of another session's.
     /// They stand in the window's state, so that folding the device or
-    /// turning it leaves them open.
+    /// turning it leaves them open. While new work stands in the session's
+    /// place they wait under it.
     var openPages: [WorkRoute] {
         get {
-            guard let first = pages.first, first.computer == focused, first.terminal == current?.selected else {
-                return []
-            }
+            guard !newWork, let first = pages.first, first.computer == focused, first.terminal == current?.selected
+            else { return [] }
             return pages
         }
-        set { pages = newValue }
+        set { if !newWork { pages = newValue } }
     }
 
     /// Opens a page over its session, with that session in front. Where a
@@ -167,6 +169,8 @@ struct WorkPageView: View {
                 case .pullThread(let thread): PullThreadPage(host: host, terminal: terminal, thread: thread)
                 case .folder(let path): FolderPage(host: host, terminal: terminal, asked: path)
                 case .file(let id): FilePage(host: host, terminal: terminal, id: id)
+                case .about(let part):
+                    ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
                 }
             } else {
                 ContentUnavailableView("This session is no longer available", systemImage: "terminal")

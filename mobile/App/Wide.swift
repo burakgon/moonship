@@ -26,16 +26,7 @@ struct WideWorkspace: View {
                 .clipShape(.rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
                 .frame(maxWidth: .infinity)
-            if !book, case .newWorkspace(let id, let item)? = fleet.panel,
-                let computer = fleet.computers.first(where: { $0.id == id })
-            {
-                // New Workspace beside the work, as drawn (0.31).
-                NavigationStack { NewWorkspaceSheet(host: computer, workspace: item) }
-                    .frame(width: min(420, max(320, width * 0.4)))
-                    .background(theme.raisedSheet, in: .rect(cornerRadius: 12))
-                    .clipShape(.rect(cornerRadius: 12))
-                    .transition(.move(edge: .trailing))
-            } else if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
+            if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
                 WidePanel(host: host, terminal: terminal)
                     .frame(width: min(360, max(300, width * 0.36)))
                     .transition(.move(edge: .trailing))
@@ -49,15 +40,10 @@ struct WideWorkspace: View {
         .padding(.leading, 8 + fold).padding(.trailing, 8).padding(.vertical, 8)
         .background(theme.backdrop)
         .animation(.snappy, value: panel)
-        .onAppear { fleet.formInColumn = !book }
-        .onChange(of: book) { _, book in fleet.formInColumn = !book }
         .onChange(of: room && host.profile.mode == .moonship, initial: true) { _, column in
             fleet.pagesInColumn = column
         }
-        .onDisappear {
-            fleet.formInColumn = false
-            fleet.pagesInColumn = false
-        }
+        .onDisappear { fleet.pagesInColumn = false }
     }
 }
 

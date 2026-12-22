@@ -438,8 +438,7 @@ struct TaskFormSheet: View {
                 StartPicker(
                     computer: host,
                     agent: Binding(get: { draft.form.profile }, set: { draft.form.profile = $0 }),
-                    model: Binding(get: { chosenModel }, set: { choose($0) }),
-                    chatsOnly: true)
+                    model: Binding(get: { chosenModel }, set: { choose($0) }))
             }
         }
         .task(id: PreviewAsk(computer: draft.computer, reached: host?.canInteract == true, line: draft.form.line)) {

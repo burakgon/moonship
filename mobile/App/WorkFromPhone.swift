@@ -51,12 +51,14 @@ final class WorkspaceWork {
     }
 
     func run(_ host: Computer, folder: String, _ action: ProjectAction, fleet: Fleet) {
+        let begun = fleet.newWork
         Task {
             switch await host.projectAnswer(["actions", folder, "run", action.id]) {
             case .success(let answer):
                 if let id = answer["terminal"]?.int, id > 0 {
                     running[action.id] = TerminalID(id)
-                    fleet.select(host, TerminalID(id))
+                    // New work opened meanwhile stays in front.
+                    if fleet.newWork == begun { fleet.select(host, TerminalID(id)) }
                 }
             case .failure(let why): problem = why.words
             }

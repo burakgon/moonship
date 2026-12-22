@@ -154,27 +154,20 @@ import Testing
         #expect(AgentStarts.choice(work, chosen: ModelSelection(), models: true) == ["--model", ""])
     }
 
-    @Test func aRowSaysWhatAPressStartsAndToVoiceOverThePlanFirst() {
-        let models = [ModelChoice(id: "claude-haiku-5-5", title: "Haiku 5.5", standard: "high", efforts: ["low", "high"])]
-        let reading = PlanReading(json: #"{"read":1,"windows":[{"kind":"week","used":76}],"show":0}"#)
-        // A model and a plan: under the name the model; to VoiceOver the plan first, in 0.25's words.
-        let row = NewTabRow(work, plan: reading, models: models, bundle: english)
-        #expect(row.plan?.words == "Week 24% left" && row.plan?.ink == .waiting)
-        // Then the profile's own arguments, which go with every start (0.27).
-        #expect(row.starts == "Haiku 5.5 · High" && row.arguments == "--chrome")
-        #expect(row.words == "Week 24% left, Haiku 5.5 · High, --chrome")
-        // Until the models list is here, the model's own id: nothing moves when it comes.
-        #expect(NewTabRow(work, plan: reading, models: nil, bundle: english).starts == "claude-haiku-5-5 · High")
-        // A profile that names no model starts the agent's own choice.
-        let codex = NewTabRow(AgentProfile(id: "codex", agent: "codex"), plan: nil, models: nil, bundle: english)
-        #expect(codex.starts == "Default" && codex.model.isEmpty && codex.arguments.isEmpty && codex.words == "Default")
-        let tr = try? turkish
-        #expect(NewTabRow(AgentProfile(id: "pi", agent: "pi"), plan: nil, models: nil, bundle: tr ?? english).starts == "Varsayılan")
-        // One signed out cannot start: it says so in place of the model.
-        let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
-        #expect(NewTabRow(work, plan: out, models: models, bundle: english).starts == "Not signed in")
-        #expect(NewTabRow(work, plan: out, models: models, bundle: english).arguments == "--chrome")
-        #expect(NewTabRow(work, plan: out, models: models, bundle: tr ?? english).starts == "Giriş yapılmadı")
+    @Test func theOptionsSayWhatAWindowHasLeftAndWhenItStartsAnewWhereThatIsLittle() throws {
+        let tr = try turkish
+        let now: UInt64 = 1_797_000_000
+        let zone = try #require(TimeZone(identifier: "Europe/Istanbul"))
+        func said(_ used: Double, _ bundle: Bundle) -> String {
+            OptionsSheet.left(
+                PlanWindow(kind: .fiveHours, scope: "", used: used, resets: now + 3600, binds: false), now: now,
+                zone: zone, bundle: bundle)
+        }
+        let time = Clock.time(Date(timeIntervalSince1970: TimeInterval(now + 3600)), zone: zone)
+        #expect(said(38, english) == "62% left" && said(38, tr) == "%62 kaldı")
+        #expect(said(90, english) == "10% left · resets \(time)")
+        #expect(said(100, english) == "used up · resets \(time)")
+        #expect(said(90, tr).hasPrefix("%10 kaldı · \(time)"))
     }
 
     @Test func aChatsModeHasAShortWordWhereItIsTheEnginesOwn() throws {

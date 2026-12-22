@@ -264,7 +264,7 @@ enum WorkspaceState: Int, Comparable {
             let entry = ListEntry(
                 row: Projects.Row(workspace: nil, folder: source.root, terminals: []), start: start,
                 root: source.root, project: ReviewSource.visible(names[source.root] ?? source.project),
-                name: ReviewSource.visible(start.order.name), aside: ReviewSource.visible(source.project),
+                name: ReviewSource.visible(start.name), aside: ReviewSource.visible(source.project),
                 letters: marks[source.root] ?? Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false,
                 closed: false,
                 pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,

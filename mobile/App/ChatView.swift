@@ -212,40 +212,14 @@ struct ChatView: View {
     /// The chat's claim on the plane: the connection, a card, or the step.
     @ViewBuilder private var claim: some View {
         switch layer {
-        case .net?: net
+        // The chat reads what it has, and what is written waits on this phone.
+        case .net?: ComputerLine(host: host, id: "chat-connect")
         case .card?: card
         case .step?:
             ChatStepLine(feed: feed) {
                 feed.sheet = !feed.running.isEmpty ? .running : feed.plan != nil ? .panel(.todos) : .about
             }
         case nil: EmptyView()
-        }
-    }
-
-    /// The computer can't be reached: the chat reads what it has, and what
-    /// is written waits on this phone.
-    @ViewBuilder private var net: some View {
-        let name = host.profile.name
-        let connect = { fleet.connect(host) }
-        switch host.state {
-        case .dialing:
-            NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            NetLine(
-                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: "chat-connect",
-                action: connect)
-        case .verify, .replaced:
-            NetLine(
-                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: "chat-connect",
-                action: connect)
-        case .stopped:
-            NetLine(
-                .failed, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "chat-connect",
-                action: connect)
-        default:
-            NetLine(
-                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "chat-connect",
-                action: connect)
         }
     }
 
@@ -275,7 +249,7 @@ struct ChatView: View {
 }
 
 /// What it holds at its own height, up to `height`.
-private struct AtMost: Layout {
+struct AtMost: Layout {
     let height: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -473,7 +447,7 @@ private struct ChatBeginning: View {
 
 /// The feed's end at the tabs or at the foot: the ground, fading into it as
 /// far as the room the feed keeps at its own ends.
-private struct ChatEdge: View {
+struct ChatEdge: View {
     let edge: VerticalEdge
     @Environment(\.theme) private var theme
 
@@ -629,7 +603,10 @@ struct ChatBubble: View {
     @Environment(\.chatWidth) private var width
 
     /// At most 84 % of the feed's width, and never over the way back's room.
-    private var widest: CGFloat? { width > 0 ? min(width * 0.84, width - 2 * Measure.edge - 40) : nil }
+    static func widest(in width: CGFloat) -> CGFloat? {
+        width > 0 ? min(width * 0.84, width - 2 * Measure.edge - 40) : nil
+    }
+    private var widest: CGFloat? { Self.widest(in: width) }
 
     /// The words, on a plane of their own.
     private var said: some View {

@@ -473,6 +473,42 @@ extension Bridge {
             }
             args += ["--task", task]
         }
-        return try await project(key == nil ? "share" : "create", item.id, args: args)
+        do {
+            return try await project(key == nil ? "share" : "create", item.id, args: args)
+        } catch BridgeFailure.remote(let words) where Self.taken.contains(words) {
+            throw WorkspaceIssue.conflict
+        } catch BridgeFailure.remote(let words) where Self.unsure.contains(words) {
+            throw WorkspaceIssue.check
+        }
+    }
+
+    /// As the computer says that a name is taken: nothing was made then.
+    private static let taken = [
+        "That name is already in use here. Choose another workspace name.",
+        "This branch or folder already exists. Choose another name.",
+    ]
+    /// As it says that it does not know whether something was made.
+    private static let unsure = [
+        "Could not confirm the change. Refresh and check this computer before trying again.",
+        "The result is uncertain. Refresh before trying again.",
+    ]
+}
+
+extension ProjectWorkspace {
+    /// What names it on every connection, to keep while the app is closed.
+    public var kept: Data? {
+        try? JSONSerialization.data(withJSONObject: [
+            "id": id.value, "root": root, "project": project, "name": name, "folder": folder, "branch": branch,
+            "git": isGit, "terminals": [Int](),
+        ])
+    }
+
+    /// One that was kept, to find it by in what the computer lists: it can't
+    /// be asked for on any connection.
+    public init?(kept: Data) {
+        let decoder = JSONDecoder()
+        decoder.userInfo[ProjectID.key] = UUID()
+        guard let item = try? decoder.decode(Self.self, from: kept) else { return nil }
+        self = item
     }
 }

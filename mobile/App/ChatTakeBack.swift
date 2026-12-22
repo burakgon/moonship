@@ -284,7 +284,7 @@ enum ProfileInk {
         let now = host.clockNow
         guard let until = host.plans[profile.id]?.usedUp(now: now) else { return nil }
         var words =
-            until.map { String(localized: "until \(when($0, now: now))") } ?? String(localized: "Used up")
+            until.map { String(localized: "Used up until \(when($0, now: now))") } ?? String(localized: "Used up")
         if let to = host.fallback(for: profile.id), let other = host.agentProfiles?.first(where: { $0.id == to }) {
             words += " → " + (other.agent == profile.agent ? other.name.nilIfEmpty ?? other.title : other.title)
         }
