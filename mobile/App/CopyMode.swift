@@ -358,6 +358,8 @@ struct CopyModeView: View {
             }
             .onChange(of: session.cursor, initial: true) { _, _ in proxy.scrollTo("cursor") }
         }
+        // The Terminal's ground, also beside lines that end before the sheet does.
+        .background(Color(rgb: theme.background))
         .focusable().focused($focus).focusEffectDisabled()
         .onKeyPress(phases: [.down, .repeat]) { press in
             switch press.key {
