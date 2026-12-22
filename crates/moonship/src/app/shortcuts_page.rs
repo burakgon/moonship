@@ -1084,7 +1084,10 @@ impl ShortcutsPage {
                     self.find.dragging = true;
                     return Asked::Stay;
                 }
-                self.held = part;
+                // The second press of a double click takes back nothing the
+                // first began.
+                let again = mouse.clicks > 1 && matches!(part, Some(Part::Row(_) | Part::Caps(..) | Part::Add(_) | Part::Reset(_) | Part::TakeOver));
+                self.held = part.filter(|_| !again);
             }
             MouseKind::Dragged if self.find.dragging => {
                 self.find.locate_in(Style::Entry, mouse.x, Self::text_rect(form.find, form.find_keys, scale), scale, true, 1);

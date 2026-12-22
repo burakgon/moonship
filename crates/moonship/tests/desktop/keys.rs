@@ -279,6 +279,25 @@ fn the_find_field_is_typed_in_again_after_it_found_who_has_keys() {
     until(|| rows(&mut app).iter().any(|row| row == "new_tab"));
 }
 
+/// A double click on a command's keys sets them, as one click does, and does
+/// not let go at once of what it began.
+#[test]
+fn a_double_click_on_a_commands_keys_sets_them() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    for what in ["keys-row new_tab", "keys-caps new_tab:0"] {
+        let (x, y) = app.center_of(what);
+        app.at_once(&[format!("click {x} {y} 0"), format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
+        app.still();
+        assert!(line(&mut app, "keys-row new_tab ").contains(" recording "), "{what}: {}", app.scene());
+        // One click more lets go.
+        app.click("keys-row new_tab");
+        until(|| !line(&mut app, "keys-row new_tab ").contains(" recording "));
+    }
+}
+
 /// A press on a page of Settings counts also where the search of Settings had
 /// the keys: it takes them from it and is not lost.
 #[test]
