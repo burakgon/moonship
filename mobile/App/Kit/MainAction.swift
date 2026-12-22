@@ -72,12 +72,15 @@ private struct PageFoot<Foot: View>: ViewModifier {
     @Environment(Fleet.self) private var fleet
     /// What the system keeps free under the page.
     @State private var below: CGFloat = 0
+    /// A Duo's column stands at the page's side: at a sheet's on the open
+    /// screen it does not.
+    @State private var beside = true
 
     func body(content: Content) -> some View {
         // Beside a Duo's column the cards reach its room. Beside the list a
         // bar at the foot takes the margin before them; this gives it back,
         // and where they have it, it changes nothing.
-        let column = cards && fleet.sideBar
+        let column = cards && fleet.sideBar && beside
         content
             .safeAreaBar(edge: .bottom) {
                 foot.environment(\.footMargin, column ? 0 : nil).environment(\.footDrop, Measure.action(below: below))
@@ -87,6 +90,11 @@ private struct PageFoot<Foot: View>: ViewModifier {
                 $0.safeAreaInsets.bottom
             } action: {
                 below = $0
+            }
+            .onGeometryChange(for: Bool.self) {
+                $0.safeAreaInsets.trailing > 0
+            } action: {
+                beside = $0
             }
     }
 }

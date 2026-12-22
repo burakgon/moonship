@@ -2210,6 +2210,20 @@ final class Flows: XCTestCase {
         XCTAssertEqual(settledTop(list), short, accuracy: 2, "The list is short again")
     }
 
+    /// A page's main button stands in the middle of its cards, in its place
+    /// and in a sheet: beside a sheet on an open Duo there is no column.
+    func testAMainButtonStandsInTheMiddleOfItsCards() throws {
+        for (route, name) in [("more:computers", "A page’s foot"), ("sheet:computers", "A page’s foot in a sheet")] {
+            startAt("net:gone," + route)
+            XCTAssertTrue(app.buttons["computer-Studio"].waitForExistence(timeout: 15), app.debugDescription)
+            button("computer-Studio").tap()
+            XCTAssertTrue(element("computer-status").waitForExistence(timeout: 5), app.debugDescription)
+            assertInTheMiddle(button("computer-connect"), of: "computer-status")
+            capture(name, fold: false)
+            app.terminate()
+        }
+    }
+
     /// Where the upper edge of something in a sheet comes to rest.
     private func settledTop(_ element: XCUIElement) -> CGFloat {
         XCTAssertTrue(element.waitForExistence(timeout: 5), app.debugDescription)
@@ -3541,6 +3555,15 @@ final class Flows: XCTestCase {
         XCTAssertLessThanOrEqual(control.frame.maxY, edge - 4, file: file, line: line)
     }
 
+    /// A page's main button stands in the middle of its cards, one of which holds `field`.
+    private func assertInTheMiddle(
+        _ control: XCUIElement, of field: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let card = app.cells.containing(.any, identifier: field).firstMatch
+        XCTAssertTrue(card.exists, app.debugDescription, file: file, line: line)
+        XCTAssertEqual(control.frame.midX, card.frame.midX, accuracy: 1, file: file, line: line)
+    }
+
     func testScanDirectWithoutSSH() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let raw = environment["MS_TEST_CARD"], let request = environment["MS_POSTURE_REQUEST"] else {
@@ -3938,6 +3961,7 @@ final class Flows: XCTestCase {
         let password = app.secureTextFields["ssh-password"].firstMatch
         XCTAssertTrue(password.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         assertAboveKeyboard(button("submit-ssh"))
+        assertInTheMiddle(button("submit-ssh"), of: "ssh-password")
         capture("Manual sign in")
     }
 
@@ -3977,6 +4001,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(hint.waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertTrue(hint.isHittable && typing(in: port), app.debugDescription)
         assertAboveKeyboard(save)
+        assertInTheMiddle(save, of: "computer-port")
         XCTAssertFalse(app.secureTextFields["ssh-password"].exists)
         capture("Invalid port TR", fold: false)
         port.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2222")
