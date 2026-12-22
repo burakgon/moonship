@@ -136,6 +136,49 @@ struct FieldRow: LabeledContentStyle {
     }
 }
 
+extension View {
+    /// The field of a form that is written in stands over the keyboard and
+    /// what lies on it. Its row has the field's own id.
+    func keeps(_ field: (some Hashable)?, inSightOf reader: ScrollViewProxy) -> some View {
+        modifier(FieldInSight(field: field, reader: reader))
+    }
+}
+
+private struct FieldInSight<Field: Hashable>: ViewModifier {
+    let field: Field?
+    let reader: ScrollViewProxy
+    /// How often something came up from below while a field was written in.
+    @State private var risen = 0
+
+    private struct Turn: Hashable {
+        let field: Field?
+        let risen: Int
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: field) { show() }
+            // The keyboard comes up after the field was pressed, and a bar of
+            // passwords later still: each may take the room it stands in.
+            .onGeometryChange(for: CGFloat.self) {
+                $0.safeAreaInsets.bottom
+            } action: { before, now in
+                if now > before { risen += 1 }
+            }
+            // The form has that room a moment after this page knows of it:
+            // asked at once, it would stay where it is.
+            .task(id: Turn(field: field, risen: risen)) {
+                guard field != nil, (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+                withAnimation { show() }
+            }
+            // On a small screen the title's row would go as the form is
+            // brought up, come back, and take the form down with it.
+            .toolbarMinimizationBehavior(.never, for: .navigationBar)
+    }
+
+    private func show() { if let field { reader.scrollTo(field, anchor: .center) } }
+}
+
 /// The sign of a row that leads on by a button, as the system's links have it.
 struct WaySign: View {
     /// Of a sign, not of words: too faint for those.

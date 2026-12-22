@@ -2545,6 +2545,81 @@ final class Flows: XCTestCase {
         return false
     }
 
+    /// The field of a computer's form that is pressed is seen as it is
+    /// written in: it stands whole between the title and what the keyboard
+    /// brings with it, and stays there. On a Duo's cover the keyboard comes up
+    /// where the last fields are.
+    func testTheFieldOfAComputersFormStandsOverTheKeyboard() {
+        /// The upper edge of the keyboard, and of what lies on it over the field.
+        func edge(over field: CGRect, under title: CGRect) -> CGFloat {
+            let keys = [app.keyboards.firstMatch, app.otherElements["inputView"].firstMatch]
+            let bars = ["connection-keyboard-done", "save-computer"].map { app.buttons[$0].firstMatch }
+            let covers =
+                keys.filter { $0.exists && !$0.frame.isEmpty }.map(\.frame)
+                + bars.filter { $0.exists }.map(\.frame).filter {
+                    $0.minY > title.maxY && $0.maxX > field.minX && $0.minX < field.maxX
+                }
+            return covers.map(\.minY).min() ?? 0
+        }
+        /// `by`: what is pressed for it, where that is not the field itself.
+        func check(_ field: XCUIElement, by key: XCUIElement? = nil, under bar: XCUIElement, _ name: String) {
+            func said() -> String {
+                "\(name): \(field.frame) under \(bar.frame) over \(edge(over: field.frame, under: bar.frame))"
+            }
+            func stands() -> Bool {
+                let (its, title) = (field.frame, bar.frame)
+                return app.keyboards.firstMatch.exists && its.minY >= title.maxY - 1
+                    && its.maxY <= edge(over: its, under: title) + 1
+            }
+            let pressed = key ?? field
+            XCTAssertTrue(pressed.waitForExistence(timeout: 6) && pressed.isHittable, app.debugDescription)
+            pressed.tap()
+            XCTAssertTrue(typing(in: field), said())
+            comes(said()) { stands() }
+            for _ in 0..<6 {
+                usleep(250_000)
+                XCTAssertTrue(stands(), said())
+            }
+        }
+        // Each field as the first that is pressed, with the keyboard still down.
+        for (route, title) in [("more:computers/address", "Name and Address"), ("sheet:address", "Enter an Address")] {
+            for name in ["computer-name", "computer-address", "computer-port"] {
+                startAt(route)
+                let bar = app.navigationBars[title].firstMatch
+                XCTAssertTrue(bar.waitForExistence(timeout: 15), app.debugDescription)
+                // A new one's address has the keys from the beginning. Its
+                // Return leads to the user, whose own ends the writing.
+                if route == "sheet:address" {
+                    for name in ["computer-address", "computer-user"] {
+                        let field = app.textFields[name].firstMatch
+                        XCTAssertTrue(field.waitForExistence(timeout: 6) && typing(in: field), app.debugDescription)
+                        field.typeText("\n")
+                    }
+                    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+                }
+                check(app.textFields[name].firstMatch, under: bar, "\(title), \(name)")
+                capture("\(title), \(name)", fold: false)
+            }
+        }
+        // One after another by the keys over the keyboard, which stays up.
+        startAt("more:computers/address")
+        let (bar, next) = (app.navigationBars["Name and Address"].firstMatch, app.buttons["connection-next"].firstMatch)
+        XCTAssertTrue(bar.waitForExistence(timeout: 15), app.debugDescription)
+        check(app.textFields["computer-address"].firstMatch, under: bar, "the first")
+        check(app.textFields["computer-user"].firstMatch, by: next, under: bar, "the next")
+        check(app.textFields["computer-port"].firstMatch, by: next, under: bar, "the last")
+        app.buttons["connection-keyboard-done"].firstMatch.tap()
+        // The page behind it has the longest form.
+        visibleButton("connection-advanced").tap()
+        let advanced = app.navigationBars["Advanced"].firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: 5), app.debugDescription)
+        choose("connection-way", "Proxy")
+        let password = app.secureTextFields.firstMatch
+        for _ in 0..<4 where !password.exists || !password.isHittable { presentedContent().swipeUp() }
+        check(password, under: advanced, "Advanced, a proxy's password")
+        capture("Advanced, a proxy's password", fold: false)
+    }
+
     func testConnectionEditorSurvivesInterruption() throws {
         continueAfterFailure = false
         app.launchArguments = [

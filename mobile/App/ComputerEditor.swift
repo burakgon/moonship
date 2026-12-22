@@ -53,9 +53,7 @@ struct ComputerEditor: View {
                         invalidPort: current == .port && Profile.connectionPort(port) == 0)
                 }
             }
-            // The password suggestion bar can appear when moving from address
-            // to username. Give the active row room above both keyboard bars.
-            .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
+            .keeps(field, inSightOf: reader)
         }
         .wholeSheet(advanced)
         .navigationDestination(isPresented: $advanced) { AdvancedConnection(profile: $profile).sheetPage() }
@@ -291,7 +289,7 @@ struct AdvancedConnection: View {
                         field: $field, current: field, fields: field.neighbors, invalidPort: invalidPort)
                 }
             }
-            .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
+            .keeps(field, inSightOf: reader)
         }
         .navigationTitle("Advanced").navigationBarTitleDisplayMode(.inline)
     }

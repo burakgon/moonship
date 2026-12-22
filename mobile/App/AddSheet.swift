@@ -139,7 +139,7 @@ struct AddressStep: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: field) { _, value in if let value { reader.scrollTo(value, anchor: .center) } }
+            .keeps(field, inSightOf: reader)
         }
         .pageFoot(cards: true) { foot }
         .navigationTitle(AddWay.address.title).navigationBarTitleDisplayMode(.inline)
