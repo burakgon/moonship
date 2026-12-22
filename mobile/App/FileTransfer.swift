@@ -77,23 +77,37 @@ struct TransferPlane: View {
         return Text("\(done) of \(FileWords.size(transfer.total))")
     }
 
+    private var bar: some View { ProgressView(value: transfer.part).progressViewStyle(.linear).tint(.primary) }
+
+    private var cancel: some View {
+        Button("Cancel") { transfer.cancel() }
+            .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
+            .accessibilityIdentifier("file-transfer-cancel")
+    }
+
     var body: some View {
+        // At the largest sizes what stands at a line's end goes under it.
+        let large = size.isAccessibilitySize
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: Measure.gap) {
+            HStack(alignment: large ? .firstTextBaseline : .center, spacing: Measure.gap) {
                 Image(systemName: transfer.way == .up ? "arrow.up" : "arrow.down")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(width: 20)
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: large ? 28 : 20)
                     .accessibilityHidden(true)
                 Text(transfer.way == .up ? "Uploading \(transfer.name)" : "Downloading \(transfer.name)")
-                    .font(.subheadline.weight(.medium)).lineLimit(size.isAccessibilitySize ? 3 : 1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 6)
-                Button("Cancel") { transfer.cancel() }
-                    .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
-                    .fixedSize().accessibilityIdentifier("file-transfer-cancel")
+                    .font(.subheadline.weight(.medium)).lineLimit(large ? 3 : 1).truncationMode(.middle)
+                Spacer(minLength: large ? 0 : 6)
+                if !large { cancel.fixedSize() }
             }
-            HStack(spacing: 10) {
-                ProgressView(value: transfer.part).progressViewStyle(.linear).tint(.primary)
-                amount.font(.footnote.monospacedDigit()).foregroundStyle(Ink.secondary).fixedSize()
+            if large {
+                bar
+                amount.font(.footnote.monospacedDigit()).foregroundStyle(Ink.secondary)
+                cancel
+            } else {
+                HStack(spacing: 10) {
+                    bar
+                    amount.font(.footnote.monospacedDigit()).foregroundStyle(Ink.secondary).fixedSize()
+                }
             }
         }
         .padding(.horizontal, Measure.inset).padding(.vertical, 10)

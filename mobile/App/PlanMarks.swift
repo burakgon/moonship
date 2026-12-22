@@ -234,6 +234,7 @@ struct PlanShare: View {
     var ring: CGFloat = 18
     /// The percentage's room, so that a column of them stays straight.
     var column: CGFloat = 36
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         switch left {
@@ -252,7 +253,9 @@ struct PlanShare: View {
                 .monospacedDigit().foregroundStyle(ink.words)
                 .frame(minWidth: column, alignment: .trailing)
             }
-            .font(.subheadline).lineLimit(1).fixedSize()
+            // At the largest sizes the words of a window may need two lines.
+            .font(.subheadline).lineLimit(type.isAccessibilitySize ? 2 : 1)
+            .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
         case .words(let words):
             Text(verbatim: words).font(.subheadline).foregroundStyle(Ink.tertiary).lineLimit(1)
         case .asking:

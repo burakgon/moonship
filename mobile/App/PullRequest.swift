@@ -75,7 +75,12 @@ struct PullRequestPage: View {
     private func heading(_ page: PullPage) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: page.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            // At the largest sizes its branches go under how it stands.
+            let layout =
+                size.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            layout {
                 HStack(spacing: 4) {
                     Image(systemName: PullLook.symbol(page.state)).accessibilityHidden(true)
                     Text(verbatim: PullWords.state(page.state))
@@ -116,9 +121,11 @@ struct PullRequestPage: View {
                     hand(["news"], book)
                 } label: {
                     Text("Hand to the Agent").font(.subheadline.weight(.medium)).padding(.horizontal, 12)
+                        .padding(.vertical, size.isAccessibilitySize ? 6 : 0)
                         .frame(minHeight: 34).background(Plane.field, in: .capsule)
                 }
-                .buttonStyle(.plain).disabled(!book.free).fixedSize()
+                .buttonStyle(.plain).disabled(!book.free)
+                .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
                 .accessibilityIdentifier("pull-hand-news")
             }
             .font(.subheadline)
@@ -578,7 +585,8 @@ struct CheckRow: View {
                 if !size.isAccessibilitySize { Spacer(minLength: 4) }
                 Text(verbatim: PullLook.detail(check)).font(.subheadline)
                     .foregroundStyle(check.failed ? Ink.failedText : Ink.secondary)
-                    .lineLimit(1).fixedSize()
+                    .lineLimit(size.isAccessibilitySize ? 2 : 1)
+                    .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
             }
             if size.isAccessibilitySize { Spacer(minLength: 4) }
             if let symbol { WaySign(name: symbol) }

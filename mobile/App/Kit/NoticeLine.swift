@@ -14,6 +14,7 @@ struct NoticeLine: View {
     var actionTitle: Text
     var actionID: String?
     var action: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var size
 
     /// A notice whose action takes back what was done ("Undo").
     init(_ text: Text, remaining: Double? = nil, undoID: String? = nil, undo: (() -> Void)?) {
@@ -32,19 +33,27 @@ struct NoticeLine: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let remaining {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.16), lineWidth: 2)
-                    Circle().trim(from: 0, to: max(0, min(1, remaining)))
-                        .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+        // At the largest sizes the action goes under the words, which have
+        // the whole width.
+        let large = size.isAccessibilitySize
+        let layout =
+            large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            HStack(spacing: 10) {
+                if let remaining {
+                    ZStack {
+                        Circle().stroke(Color.primary.opacity(0.16), lineWidth: 2)
+                        Circle().trim(from: 0, to: max(0, min(1, remaining)))
+                            .stroke(Color.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)
                 }
-                .frame(width: 16, height: 16)
-                .accessibilityHidden(true)
+                text.font(.subheadline.weight(.medium)).lineLimit(large ? 4 : 2)
             }
-            text.font(.subheadline.weight(.medium)).lineLimit(2)
-            Spacer(minLength: Measure.gap)
+            if !large { Spacer(minLength: Measure.gap) }
             if let action {
                 Button(action: action) { actionTitle }
                     .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(Brand.blue)
@@ -52,7 +61,8 @@ struct NoticeLine: View {
                     .identified(actionID)
             }
         }
-        .padding(.horizontal, Measure.edge).frame(minHeight: Measure.target)
-        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: large ? .infinity : nil, alignment: .leading)
+        .padding(.horizontal, Measure.edge).padding(.vertical, large ? 10 : 0).frame(minHeight: Measure.target)
+        .glassEffect(.regular, in: large ? AnyShape(.rect(cornerRadius: Measure.target / 2)) : AnyShape(.capsule))
     }
 }

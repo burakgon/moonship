@@ -160,9 +160,14 @@ struct FootLine: View {
     var id: String?
     var undoID: String?
     var undo: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        // At the largest sizes Undo goes under the words.
+        let layout =
+            size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+        layout {
             text.foregroundStyle(Ink.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .identified(id)
