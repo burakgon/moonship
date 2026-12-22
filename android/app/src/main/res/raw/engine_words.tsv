@@ -28,9 +28,9 @@ The file could not be read: the change is shown as Claude gave it.	Dosya okunama
 %s can read, change and run files here, and settings kept in the folder can run commands without asking.	%s buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasördeki ayarlar sormadan komut çalıştırabilir.
 %s was not started. Its folder is not trusted.	%s başlatılmadı. Klasörüne güvenilmiyor.
 Claude Code has not started here: its folder is not trusted yet.	Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.
-Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda oturum açmamış.
+Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda giriş yapmamış.
 Sign In in Terminal	Terminal’de Oturum Aç
-Sign in with claude in a Terminal, then send again.	Bir Terminal’de claude ile oturum açıp yeniden gönderin.
+Sign in with claude in a Terminal, then send again.	Bir Terminal’de claude ile giriş yapıp yeniden gönderin.
 Your usage limit is used up until %s.	Kullanım sınırınız doldu. Yenilenme: %s.
 Your usage limit is used up.	Kullanım sınırınız doldu.
 Go On at %s	%s Olunca Sürdür
@@ -186,7 +186,7 @@ Write %s?	%s yazılsın mı?
 Fetch %s?	%s getirilsin mi?
 Search the web for %s?	Web’de aransın mı: %s?
 Needs your answer	Yanıtınızı bekliyor
-Not signed in	Oturum açılmamış
+Not signed in	Giriş yapılmamış
 Sub-agents work in the background	Alt ajanlar arka planda çalışıyor
 It can't change while it works.	Çalışırken değiştirilemez.
 It is not waiting any more.	Artık beklemiyor.
@@ -264,7 +264,7 @@ Codex’s server does not answer.	Codex’in sunucusu yanıt vermiyor.
 Codex’s server stopped in the middle of this turn.	Codex’in sunucusu bu turun ortasında durdu.
 This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.	Bu Codex sohbet olarak başlayamayacak kadar eski. Codex’i güncelleyin ya da Terminal olarak başlatın.
 Codex’s server did not start. Start Codex as a Terminal.	Codex’in sunucusu başlamadı. Codex’i Terminal olarak başlatın.
-Codex is not signed in on this computer.	Codex bu bilgisayarda oturum açmamış.
+Codex is not signed in on this computer.	Codex bu bilgisayarda giriş yapmamış.
 Codex no longer has this conversation. What was said stays here; the next message begins a new one.	Codex’te bu konuşma artık yok. Söylenenler burada kalıyor; sonraki mesaj yenisini başlatır.
 This Codex runs by itself, so its conversation is in the Terminal only.	Bu Codex tek başına çalışıyor; konuşması yalnızca Terminal’de.
 This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.	Codex’in bu sürümü konuşmasını yalnızca Terminal’de gösteriyor. Burada görmek için Codex’i güncelleyin.

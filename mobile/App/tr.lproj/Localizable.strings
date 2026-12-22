@@ -507,7 +507,7 @@
 
 /* The chat */
 "%@ could not be sent." = "%@ gönderilemedi.";
-"%@ is not signed in on this computer." = "%@ bu bilgisayarda oturum açmamış.";
+"%@ is not signed in on this computer." = "%@ bu bilgisayarda giriş yapmamış.";
 "%lld more lines" = "%lld satır daha";
 "%lld of %lld" = "%lld / %lld";
 "(withdrawn)" = "(geri çekildi)";
