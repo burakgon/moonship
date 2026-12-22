@@ -266,6 +266,11 @@ impl Popover {
         self.reveal(size, scale);
     }
 
+    /// Stands over `anchor`, on a bar whose top is `bar_top`.
+    pub fn stand(&mut self, anchor: Rect, bar_top: i32) {
+        (self.anchor, self.bar_top) = (anchor, bar_top);
+    }
+
     /// Keeps the lit account's block in sight as the readings above it
     /// come in, until the person scrolls.
     pub fn keep(&mut self, size: (usize, usize), scale: f64) {

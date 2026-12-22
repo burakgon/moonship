@@ -123,6 +123,14 @@ impl Viewer {
         }
         let (size, scale) = (self.size, self.glyphs.scale);
         if let Some(popover) = &mut self.usage_popover {
+            // Over the bar where it is now: the window can have changed its
+            // size.
+            if let Some(foot) = self.bar.as_ref().map(|bar| &bar.foot)
+                && let Some(anchor) = foot.more_chip()
+            {
+                popover.stand(anchor, foot.top());
+                popover.chips = foot.chips();
+            }
             popover.used = self.settings.usage_used;
             popover.keep(size, scale);
         }

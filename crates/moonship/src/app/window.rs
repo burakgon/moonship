@@ -4194,6 +4194,9 @@ impl Viewer {
         }
         self.size = (width, height);
         self.place();
+        // The cards over the bar go along with it.
+        self.tend_usage();
+        self.tend_awake();
         view.request_frame();
     }
 

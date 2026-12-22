@@ -269,3 +269,25 @@ fn the_bell_of_a_computer_of_before_reads_and_marks_read_without_the_kinds() {
     // With nothing unread left, a row's menu has nothing to do to them all.
     assert_eq!(app.menu_of("bell-row 0"), ["Mark as Unread"]);
 }
+
+/// The card goes along with the bar it stands over as the window changes its
+/// size: it stayed where it had been opened, half of it out of a lower
+/// window.
+#[test]
+fn the_card_stays_over_the_bar_as_the_window_changes_its_size() {
+    let pair = Pair::new();
+    lab_in(&pair.here, PROFILES);
+    std::fs::write(pair.here.0.join("config/settings"), QUIET).unwrap();
+    let mut app = window(&pair.here, (1280, 900));
+    open_card(&mut app);
+    for (width, height) in [(1280, 640), (700, 640), (1280, 900)] {
+        app.ask(&format!("resize {width} {height}"));
+        // Whole in the window, and right over the bar: the room under its
+        // foot is as it was.
+        until(|| {
+            let [x, y, wide, high] = rect_of(&app.scene(), "usage popover ");
+            let under = height * 2 - (y + high);
+            x >= 0 && y >= 0 && x + wide <= width * 2 && (1..120).contains(&under)
+        });
+    }
+}
