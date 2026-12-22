@@ -648,13 +648,13 @@ impl PullPage {
         let Some(mine) = self.more.as_ref().and_then(|m| m.comments.get(&comment.id)) else { return Vec::new() };
         let mut items = Vec::new();
         if mine.edit {
-            items.push(Some(("Edit".into(), false, format!("comment-edit:{n}"))));
+            items.push(Some(("Edit".into(), false, format!("comment-edit:{}", comment.id))));
         }
         if mine.edit && mine.delete {
             items.push(None);
         }
         if mine.delete {
-            items.push(Some(("Delete…".into(), false, format!("comment-delete:{n}"))));
+            items.push(Some(("Delete…".into(), false, format!("comment-delete:{}", comment.id))));
         }
         items
     }
@@ -686,13 +686,16 @@ impl PullPage {
             if let (Some(id), Some(content), Some(on)) = (parts.next(), parts.next(), parts.next()) {
                 self.act(view, Spot::AddReaction(0), act(&["react", id, content, on]));
             }
-        } else if let Some(n) = word.strip_prefix("comment-edit:").and_then(|n| n.parse::<usize>().ok()) {
-            if let Some(comment) = self.whole().get(n) {
-                self.changing = Some((comment.id.clone(), Editor::commit(comment.body.clone())));
-                self.focus = Some(Spot::EditField);
+        } else if let Some(id) = word.strip_prefix("comment-edit:").or(word.strip_prefix("comment-delete:")) {
+            // The comment its menu opened for, wherever it stands now.
+            match self.whole().into_iter().find(|comment| comment.id == id) {
+                None => self.says = Some(("That comment is gone: nothing was done.".into(), true)),
+                Some(comment) if word.starts_with("comment-edit:") => {
+                    self.changing = Some((comment.id, Editor::commit(comment.body)));
+                    self.focus = Some(Spot::EditField);
+                }
+                Some(comment) => self.deleting = Some(comment.id),
             }
-        } else if let Some(n) = word.strip_prefix("comment-delete:").and_then(|n| n.parse::<usize>().ok()) {
-            self.deleting = self.whole().get(n).map(|c| c.id.clone());
         } else if let Some(oid) = word.strip_prefix("commit-show:") {
             if oid.bytes().all(|b| b.is_ascii_hexdigit()) {
                 self.show_commit(view, Some(oid.to_owned()));

@@ -925,6 +925,12 @@ impl PullPage {
                 }
             }
         }
+        // A reply being written stays its thread's, where one before it came
+        // or went.
+        if let Some(Spot::Field(at)) = self.focus {
+            let thread = self.page.as_ref().and_then(|page| page.threads.get(at)).map(|thread| &thread.id);
+            self.focus = thread.and_then(|id| page.threads.iter().position(|thread| thread.id == *id)).map(Spot::Field);
+        }
         self.page = Some(page);
         self.unread = None;
     }

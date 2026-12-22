@@ -487,6 +487,20 @@ fn talked_about(host: &Client, comments: &[(&str, &str, &str)]) -> App {
     app
 }
 
+/// Presses the page's button with these words, once it is there.
+#[track_caller]
+fn press_words(app: &mut App, words: &str) {
+    let mut at = None;
+    until(|| {
+        at = app.scene().lines().find(|line| line.starts_with("pr button ") && line.ends_with(&format!(" {words}"))).map(str::to_owned);
+        at.is_some()
+    });
+    let place: Vec<i32> = at.unwrap()["pr button ".len()..].split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    for kind in ["down", "up"] {
+        app.ask(&format!("mouse {kind} 0 {} {}", place[0] + place[2] / 2, place[1] + place[3] / 2));
+    }
+}
+
 /// GitHub's stand-in has these comments on #128 from here on.
 fn comments_are(host: &Client, comments: &[(&str, &str, &str)]) {
     let before = std::fs::read_to_string(host.0.join("page")).unwrap();
@@ -530,6 +544,73 @@ fn the_field_of_a_comment_being_changed_goes_once_its_new_words_are_saved() {
     app.ask(COMMAND_RETURN);
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(writes(&host).matches("Seen on an iPhone too.").count(), 1);
+}
+
+/// What a comment's "…" offers is done to that comment, where the one
+/// before it went meanwhile: another of one's own stands in its place then.
+#[test]
+fn what_a_comments_menu_offers_is_done_to_the_comment_it_opened_for() {
+    let host = Client::new();
+    let three = [("IC_1", "alex", "First thought."), ("IC_2", "alex", "Second thought."), ("IC_3", "alex", "Third thought.")];
+    let mut app = talked_about(&host, &three);
+    see(&mut app, "\npr comment-menu-1 ");
+    // Read anew, a second late, with the menu open meanwhile.
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    comments_are(&host, &three[1..]);
+    app.click("pr more");
+    app.ask("context-choose Refresh");
+    app.click("pr comment-menu-1");
+    until(|| !app.scene().contains("First thought."));
+    app.ask("context-choose Delete…");
+    std::fs::remove_file(host.0.join("slow")).unwrap();
+    press_words(&mut app, "Delete");
+    until(|| writes(&host).contains("deleteIssueComment"));
+    assert!(writes(&host).contains(r#""id":"IC_2""#), "{}", writes(&host));
+}
+
+/// A reply being written stays in its thread's field as the page is read
+/// anew with the thread before it gone.
+#[test]
+fn a_reply_being_written_stays_its_threads_as_the_one_before_it_goes() {
+    let host = Client::new();
+    let mut app = talked_about(&host, &[]);
+    see(&mut app, "\npr reply-0 ");
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    let (start, rest) = page.split_once(r#""reviewThreads":{"nodes":["#).unwrap();
+    let (thread, end) = rest.split_once(r#""comments":{"nodes":[]},"reviews""#).unwrap();
+    let thread = thread.trim().strip_suffix("]},").unwrap();
+    let others: Vec<String> = [("PRRT_2", "Why three?"), ("PRRT_3", "Why four?")].iter().map(|(id, words)| thread.replace("PRRT_1", id).replace("Why two?", words)).collect();
+    let with = |threads: &[&str]| std::fs::write(host.0.join("page"), format!(r#"{start}"reviewThreads":{{"nodes":[{}]}},"comments":{{"nodes":[]}},"reviews"{end}"#, threads.join(","))).unwrap();
+    let refresh = |app: &mut App| {
+        app.click("pr more");
+        app.ask("context-choose Refresh");
+    };
+    with(&[thread, &others[0], &others[1]]);
+    refresh(&mut app);
+    see(&mut app, "\npr reply-2 ");
+    // From here GitHub answers a second late, as it does when the page looks
+    // by itself: the reply is begun meanwhile.
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    with(&[&others[0], &others[1]]);
+    refresh(&mut app);
+    app.click("pr reply-1");
+    app.ask("paste Three is");
+    see(&mut app, " focus text Three is\n");
+    until(|| !app.scene().contains("\npr reply-2 "));
+    app.ask("commit  one too many.");
+    until(|| app.scene().lines().any(|line| line.starts_with("pr reply-0 ") && line.ends_with(" focus text Three is one too many.")));
+    app.ask(COMMAND_RETURN);
+    until(|| writes(&host).contains("addPullRequestReviewThreadReply"));
+    let sent = writes(&host);
+    assert!(sent.contains(r#""pullRequestReviewThreadId":"PRRT_2""#) && sent.contains("Three is one too many."), "{sent}");
+    // Its thread gone too, the keys go to no other.
+    until(|| app.scene().lines().any(|line| line.starts_with("pr reply-0 ") && line.ends_with(" text ")));
+    with(&[&others[1]]);
+    refresh(&mut app);
+    app.click("pr reply-0");
+    until(|| !app.scene().contains("\npr reply-1 "));
+    app.ask("commit to nobody");
+    assert!(!app.scene().contains("to nobody"), "{}", app.scene());
 }
 
 /// A workspace renamed from its row with a page beside the Sidebar: what is
