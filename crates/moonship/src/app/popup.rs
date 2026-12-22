@@ -17,6 +17,7 @@ use super::{
     look::{self, Float},
     renderer::{Align, Mark},
     sidebar::Rect,
+    text_keys,
     theme::{Rgb, Theme, scale},
 };
 use desktop::window::{Event, KeyKind, MouseKind, modifiers};
@@ -438,7 +439,7 @@ impl Popup {
     }
 
     pub fn input(&mut self, event: &Event, size: (usize, usize), scale_: f64) -> Took {
-        match event {
+        match &*text_keys::made(event) {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(key, size, scale_),
             Event::Key(_) => Took::Stay,
             Event::Text(words) => self.typed(words, size, scale_),
@@ -962,7 +963,11 @@ mod tests {
 
     #[test]
     fn letters_typed_go_to_the_row_that_begins_with_them() {
-        let mut popup = Popup::new(vec![row("Rename…"), row("Close"), row("Close Others"), row("Copy Path")], Anchor::At(0, 0));
+        let mut popup = Popup::new(vec![row("Rename…"), row("Close"), row("Close Others"), row("Copy Path"), row("Örnek")], Anchor::At(0, 0));
+        // A letter made of two keys comes with the second.
+        let made = desktop::window::Key { kind: Some(KeyKind::Down), code: 0x1f, text: "ö".into(), composing: true, ..Default::default() };
+        assert_eq!((popup.input(&Event::Key(made), (800, 600), 1.), popup.on.take()), (Took::Stay, Some(4)));
+        popup.typed = Default::default();
         let mut press = |code: u16, text: &str, held: usize| {
             let key = desktop::window::Key { kind: Some(KeyKind::Down), code, text: text.into(), modifiers: held, ..Default::default() };
             let took = popup.input(&Event::Key(key), (800, 600), 1.);

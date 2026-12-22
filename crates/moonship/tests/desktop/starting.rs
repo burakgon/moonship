@@ -752,7 +752,7 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     // was, and the page with it.
     app.click("select new-goes");
     see(&mut app, "\nnew-place-menu ");
-    app.ask("commit o");
+    type_keys(&mut app, "o");
     until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
     app.ask(ESCAPE);
     until(|| !app.scene().contains("\nnew-place-menu "));
