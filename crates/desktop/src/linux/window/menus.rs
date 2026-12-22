@@ -52,28 +52,51 @@ const HEAD: &[&[&str]] = &[&["New Workspace…", "New Temp Project", "New Tab", 
 /// The pages the first one leads to, each a group of related commands.
 const PAGES: &[(&str, &[&[&str]])] = &[
     (
+        "Workspace",
+        &[
+            &["New Tab…", "Rename Tab…", "Close Tab"],
+            &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
+            &["Open in Editor", "Open In…", "New File…", "New Folder…"],
+            &["Mark as Done", "Snooze…", "Archive", "Mute Notifications"],
+            &["Add Project…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
+        ],
+    ),
+    (
+        "Agent",
+        &[
+            &["Resume a Conversation…", "Fork from the Last Answer", "Ask on the Side", "Continue with Another Agent…"],
+            &["About This Conversation", "Previous Message", "Next Message"],
+            &["Status", "Context", "MCP Servers", "Instructions", "Allowed Commands", "Sub-agents", "To-dos", "Review…"],
+            &["Install Moonship’s Skill and Hook…"],
+        ],
+    ),
+    (
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find in Project…"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find and Replace…", "Find in Files…"],
+            &["Add to Chat", "Start Talking"],
+            &["Who Changed This Line"],
             &["Clear Scrollback"],
         ],
     ),
     (
         "View",
         &[
-            &["Hide Sidebar", "Toggle Right Panel", "Changes", "Switch Between Chat and Terminal"],
+            &["Hide Sidebar", "Toggle Right Panel", "Changes", "Pull Request", "Switch Between Chat and Terminal"],
             &["Bigger", "Smaller", "Actual Size"],
             &["Scroll to Top", "Page Up", "Page Down", "Scroll to Bottom"],
+            &["Word Wrap", "Show Hidden Files", "Collapse All Folders"],
             &[FULL_SCREEN],
         ],
     ),
     (
         "Go",
         &[
-            &["Next Waiting Agent", "Back", "Forward"],
-            &["Next Tab", "Previous Tab"],
-            &["Rename Tab…", "Close Tab"],
+            &["Next Waiting Agent", "Notifications", "Notification Settings…"],
+            &["Back", "Forward", "Next Tab", "Previous Tab"],
+            &["Pull Requests…", "Issues", "New Issue…", "Scheduled Tasks", "New Scheduled Task…"],
+            &["Go to Line…", "Go to Heading or Definition…", "Next Change", "Previous Change", "Add Note…"],
         ],
     ),
     (
@@ -95,10 +118,32 @@ const PAGES: &[(&str, &[&[&str]])] = &[
 
 /// What a GNOME primary menu ends with.
 const FOOT: &[&[&str]] = &[
-    &["Computers…", "Settings…", "Keyboard Shortcuts…", "Set Up Agents…", "Check for Updates…"],
-    &["Moonship Help", "What’s New…", "About Moonship"],
+    &["Computers and Phones…", "Agents…", "Settings…", "Keyboard Shortcuts…", "Check for Updates…"],
+    &["Moonship Help", "Welcome…", "What’s New…", "About Moonship"],
     &["Quit Moonship"],
 ];
+
+/// What the layout and the App's menus do not have in common: commands
+/// with no place of their own, and places whose command is gone or goes by
+/// another name. The App's tests ask.
+pub fn misplaced(menus: &[Menu]) -> Vec<String> {
+    let titles = |menu: &Menu| -> Vec<&'static str> {
+        let shown = menu.items.iter().filter_map(|item| match *item {
+            MenuItem::Command(title, ..) => is_linux_command(title, true).then_some(title),
+            MenuItem::Action(title, action, ..) => match action_spec(action.to_bytes())?.0 {
+                ACT_MINIMIZE | ACT_ZOOM | ACT_FRONT => None,
+                _ => Some(title),
+            },
+            _ => None,
+        });
+        shown.collect()
+    };
+    let known: Vec<&str> = menus.iter().flat_map(titles).collect();
+    let placed: Vec<&str> = HEAD.iter().chain(PAGES.iter().flat_map(|(_, sections)| sections.iter())).chain(FOOT).flat_map(|section| section.iter().copied()).collect();
+    let homeless = known.iter().filter(|title| !placed.contains(title)).map(|title| format!("{title} has no place"));
+    let gone = placed.iter().filter(|title| !known.contains(title)).map(|title| format!("{title} is no command"));
+    homeless.chain(gone).collect()
+}
 
 fn action_spec(action: &[u8]) -> Option<(usize, &'static str)> {
     Some(match action {
@@ -477,7 +522,8 @@ fn plan(menus: &[(&'static str, &'static [MenuItem])], shown: &Shown) -> Vec<Vec
                 foot[1].push(entry);
                 continue;
             }
-            "File" | "Window" => "Go",
+            "File" => "Workspace",
+            "Window" => "Panes",
             menu => menu,
         };
         let at = pages.iter().position(|(title, _)| title == page).unwrap_or_else(|| {
@@ -1045,7 +1091,9 @@ pub(super) mod sample {
                 Do("Check for Updates…", 22, "", 0),
                 Separator,
                 Do("Settings…", 1, ",", COMMAND),
-                Do("Set Up Agents…", 52, "", 0),
+                Do("Keyboard Shortcuts…", 230, ",", COMMAND | OPTION),
+                Do("Agents…", 343, "a", COMMAND | SHIFT),
+                Do("Install Moonship’s Skill and Hook…", 52, "", 0),
                 Separator,
                 Separator,
                 Services,
@@ -1088,6 +1136,7 @@ pub(super) mod sample {
                 Do("Find Next", 9, "g", COMMAND),
                 Do("Find Previous", 10, "g", COMMAND | SHIFT),
                 Do("Use Selection for Find", 43, "e", COMMAND),
+                Do("Find in Files…", 231, "f", COMMAND | SHIFT),
                 Separator,
                 Do("Clear Scrollback", 14, "k", COMMAND),
             ],
@@ -1150,7 +1199,7 @@ pub(super) mod sample {
                 Do("Pane Above", 38, "\u{f700}", COMMAND | OPTION),
                 Do("Pane Below", 39, "\u{f701}", COMMAND | OPTION),
                 Separator,
-                Do("Computers…", 62, "", 0),
+                Do("Computers and Phones…", 62, "", 0),
             ],
         ),
         (
@@ -1225,13 +1274,13 @@ mod tests {
             [
                 vec!["New Workspace…", "New Temp Project", "New Tab", "Split Right", "Split Down"],
                 vec!["Search…", "Command Palette…", "Open Folder…"],
-                vec!["Edit >", "View >", "Go >", "Panes >", "Browser >"],
-                vec!["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
+                vec!["Workspace >", "Agent >", "Edit >", "View >", "Go >", "Panes >", "Browser >"],
+                vec!["Computers and Phones…", "Agents…", "Settings…", "Keyboard Shortcuts…", "Check for Updates…"],
                 vec!["Help", "What’s New…", "About Moonship"],
                 vec!["Quit"],
             ]
         );
-        let Node::Page(_, view) = &menu[2][1] else { panic!("View is a page") };
+        let Node::Page(_, view) = &menu[2][3] else { panic!("View is a page") };
         let view: Vec<Vec<&str>> = view.iter().map(|group| group.iter().map(|e| e.label.as_str()).collect()).collect();
         assert_eq!(
             view,
@@ -1244,7 +1293,7 @@ mod tests {
         );
         // With Chromium installed its commands have a page of their own.
         let with_browser = planned(true, true);
-        assert_eq!(labels(&with_browser[2]), ["Edit >", "View >", "Go >", "Panes >", "Browser >"]);
+        assert_eq!(labels(&with_browser[2]), ["Workspace >", "Agent >", "Edit >", "View >", "Go >", "Panes >", "Browser >"]);
         assert!(entries(&with_browser).iter().any(|e| e.label == "Leave Fullscreen"));
     }
 
@@ -1286,9 +1335,9 @@ mod tests {
             browser: false,
         };
         let menu = plan(NEWER, &shown);
-        assert_eq!(labels(&menu[0]), ["View >", "Go >", "Agents >"]);
+        assert_eq!(labels(&menu[0]), ["Workspace >", "View >", "Agents >"]);
         assert_eq!(labels(&menu[1]), ["Send Feedback…"]);
-        let Node::Page(_, view) = &menu[0][0] else { panic!("View is a page") };
+        let Node::Page(_, view) = &menu[0][1] else { panic!("View is a page") };
         // The App's own title for a command wins, and its check mark shows.
         assert_eq!(view[0][0].label, "Show Sidebar");
         assert_eq!((view[1][0].label.as_str(), view[1][0].checked), ("Show Map", true));

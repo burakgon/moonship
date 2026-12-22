@@ -1312,6 +1312,15 @@ mod tests {
         assert_eq!(map.pressed(&key(0x1e, COMMAND | OPTION, "ü", "~")), None);
     }
 
+    /// The primary menu of Linux names each command by its title: one that
+    /// is new or renamed here stands there too, and not at the end of a
+    /// page it has nothing to do with.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_command_of_the_menus_has_its_place_in_the_menu_of_linux() {
+        assert_eq!(desktop::window::misplaced(&menus::APP), Vec::<String>::new());
+    }
+
     /// Every part gives its commands keys in `menus.rs`: no two commands,
     /// and no command and an action of the menus (Copy, Undo, Hide…), are
     /// pressed with the same keys on this computer, Linux's Ctrl and Shift

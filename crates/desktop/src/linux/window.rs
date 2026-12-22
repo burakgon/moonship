@@ -1057,4 +1057,4 @@ pub fn serve_through(_: &str, _: &str, uri: &str) -> Result<(), String> {
 }
 
 mod menus;
-pub use menus::{choose_in_dock, dock_titles, linux_keys, shortcut_label};
+pub use menus::{choose_in_dock, dock_titles, linux_keys, misplaced, shortcut_label};
