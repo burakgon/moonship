@@ -207,7 +207,7 @@ extension ChatFeed {
         } else {
             entry.edits = editing.id
         }
-        send(changed: entry)
+        send(entry)
         restore(editing)
     }
 
@@ -285,7 +285,7 @@ struct ChatQueue: View {
             }
             ForEach(feed.outbox) { entry in
                 VStack(alignment: .trailing, spacing: 4) {
-                    outline(Self.words(entry.extras?.quoted(entry.text) ?? entry.text, files: entry.count))
+                    outline(Self.words(entry.extras?.quoted(entry.typed) ?? entry.typed, files: entry.count))
                     Label(
                         feed.ready ? "Sending…" : "Waits for the connection",
                         systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"

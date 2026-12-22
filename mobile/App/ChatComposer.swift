@@ -605,17 +605,28 @@ struct ChatComposer<Over: View>: View {
     }
 
     /// A command of the list chosen: the chat's own does its thing; the
-    /// agent's goes into the field to be sent.
-    private func choose(_ slash: ChatSlash) {
+    /// agent's goes into the field to be sent. Words after one of the chat's
+    /// are for it where it takes any, and stay in the field else.
+    private func choose(_ slash: ChatSlash, words: String = "", after: Bool = true) {
+        var words = words
         switch slash.run {
         case .words:
             complete(with: slash.name)
             return
         case .panel(let which): feed.sheet = .panel(which)
         case .clear: feed.ask(["do": "clear"])
-        case .compact: feed.ask(["do": "compact"])
-        case .plan:
+        case .compact where words.isEmpty: feed.ask(["do": "compact"])
+        case .compact:
+            feed.send(ChatOutbox.Entry(key: UUID().uuidString, text: words, when: "after", compacts: true))
+            words = ""
+        case .plan where words.isEmpty:
             if let plan = access?.plan { feed.ask(["do": "option", "id": "mode", "value": plan.on ? plan.back : plan.id]) }
+        case .plan:
+            guard let plan = access?.plan else { break }
+            feed.send(
+                ChatOutbox.Entry(
+                    key: UUID().uuidString, text: words, when: after ? "after" : "now", plan: plan.on ? nil : plan.id))
+            words = ""
         case .model: startsWith = true
         case .fork:
             if let at = feed.lastWholeTurn,
@@ -628,7 +639,7 @@ struct ChatComposer<Over: View>: View {
         case .changes: fleet.open(.changes, of: terminal.id, on: host)
         case .computerOnly: break
         }
-        text = ""
+        text = words
         feed.typed()
     }
 
@@ -650,17 +661,17 @@ struct ChatComposer<Over: View>: View {
             feed.sayDraft()
             return
         }
-        let slash = attached.isEmpty && feed.extras.empty ? ChatSlash.typed(words, feed: feed)?.0 : nil
-        if let slash, slash.run != .words {
-            choose(slash)
+        // Over a card, what is no answer to it waits its turn.
+        let after = asked || feed.asked != nil
+        if attached.isEmpty, feed.extras.empty, let (slash, rest) = ChatSlash.typed(words, feed: feed) {
+            choose(slash, words: rest, after: after)
             return
         }
         // Words begun under a card are its answer: an approval's no, as its
         // Don't Allow gives them, or a question's, as its Answer does.
-        if slash == nil, feed.answerWithField() { return }
+        if feed.answerWithField() { return }
         guard let chat = terminal.conversation else { return }
-        // Over a card, what is no answer to it waits its turn.
-        feed.sendField(after: asked || feed.asked != nil, chat: chat)
+        feed.sendField(after: after, chat: chat)
     }
 }
 

@@ -34,6 +34,8 @@ import Testing
     private var taken = [String: String]()
     private var reached = true
     var can = ["queue", "steer", "draft", "move", "rewind", "stop"]
+    /// What can be chosen in it: its modes.
+    var options = [[String: Any]]()
     private var clock = 1
     private var window: UIWindow?
     private var before: UIWindow?
@@ -69,7 +71,7 @@ import Testing
     private var state: [String: Any] {
         [
             "phase": asks.isEmpty ? working ? "working" : "quiet" : "asking", "can": can, "form": "chat", "asks": asks,
-            "queue": queue,
+            "queue": queue, "options": options,
         ]
     }
 

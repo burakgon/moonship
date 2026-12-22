@@ -22,7 +22,14 @@ enum ChatOutbox {
         var instead: String?
         /// Or the one that is changed where it waits.
         var edits: String?
+        /// Words after "/plan": the mode in which they are planned first.
+        var plan: String?
+        /// Words after "/compact": what it keeps.
+        var compacts: Bool?
         var id: String { key }
+
+        /// The words as they were typed.
+        var typed: String { (plan != nil ? "/plan " : compacts == true ? "/compact " : "") + text }
 
         /// How many files go with the words.
         var count: Int { files.count + (extras?.files.count ?? 0) + (chosen?.count ?? 0) }
@@ -139,12 +146,12 @@ extension ChatFeed {
             key: UUID().uuidString, text: text, when: after ? "after" : "now", extras: extras.empty ? nil : extras,
             chosen: chosen.isEmpty ? nil : chosen.map(\.name))
         ChatOutbox.keep(chosen, for: entry.key)
-        writing.outbox.append(entry)
-        deliver(entry)
+        send(entry)
     }
 
-    /// A waiting message that was changed goes as any other, to its place.
-    func send(changed entry: ChatOutbox.Entry) {
+    /// The same for a waiting message that was changed, and for a command
+    /// with words after it.
+    func send(_ entry: ChatOutbox.Entry) {
         writing.outbox.append(entry)
         deliver(entry)
     }
@@ -172,6 +179,10 @@ extension ChatFeed {
     /// there is nothing to send.
     private func line(of entry: ChatOutbox.Entry) async throws -> [String: Any]? {
         if let id = entry.edits { return ["do": "edit", "id": id, "text": entry.text] }
+        if entry.compacts == true { return ["do": "compact", "words": entry.text] }
+        if let plan = entry.plan {
+            try await session.request(["do": "option", "id": "mode", "value": plan], key: entry.key + "-m")
+        }
         if let id = entry.instead {
             do {
                 try await session.request(["do": "drop", "id": id], key: entry.key + "-d")
@@ -211,7 +222,7 @@ extension ChatFeed {
             // Once, also where two windows sent it.
             guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
             problemWithSend = why
-            giveBack(ChatShared(entry.text, entry.extras ?? ChatDraftExtras()), files: files)
+            giveBack(ChatShared(entry.typed, entry.extras ?? ChatDraftExtras()), files: files)
             if writing !== self.writing { fieldNote = ChatWriting.moved }
             done(entry, writing)
         } catch {}

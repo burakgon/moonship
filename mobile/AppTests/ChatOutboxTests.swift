@@ -141,6 +141,58 @@ import Testing
         #expect(talk.feed.draft.isEmpty && talk.feed.attached.isEmpty)
     }
 
+    // MARK: After a command
+
+    /// A chat with modes and commands, and `words` sent from its field.
+    private func sent(_ words: String, refused: String? = nil) async throws -> ScriptedChat {
+        let talk = try await ScriptedChat()
+        talk.can += ["compact", "clear", "fork"]
+        talk.options = [
+            [
+                "id": "mode", "value": "ask",
+                "choices": [
+                    ["id": "ask", "name": "Ask", "access": "ask"], ["id": "plan", "name": "Plan", "plan": true],
+                ],
+            ]
+        ]
+        if let refused { for what in ["option", "compact"] { talk.refuses[what] = refused } }
+        try await talk.reach()
+        try await talk.appear()
+        talk.feed.write(words)
+        try await talk.press("chat-send")
+        return talk
+    }
+
+    @Test func wordsAfterPlanArePlannedAndThoseAfterCompactGoWithIt() async throws {
+        let plan = try await sent("/plan rewrite the importer")
+        defer { plan.end() }
+        try await plan.until { said(plan) == ["rewrite the importer"] }
+        #expect(plan.asked("option").map { $0["value"] as? String } == ["plan"] && plan.feed.draft.isEmpty)
+        let compact = try await sent("/compact keep the API notes")
+        defer { compact.end() }
+        try await compact.until { !compact.asked("compact").isEmpty }
+        #expect(
+            compact.asked("compact").first?["words"] as? String == "keep the API notes" && compact.feed.draft.isEmpty)
+    }
+
+    @Test func aCommandThatIsNotTakenGivesItsWordsBack() async throws {
+        for words in ["/plan rewrite the importer", "/compact keep the API notes"] {
+            let talk = try await sent(words, refused: "It can't change while it works.")
+            defer { talk.end() }
+            try await talk.until { talk.feed.problemWithSend != nil }
+            #expect(talk.feed.draft == words && said(talk).isEmpty && talk.feed.outbox.isEmpty)
+        }
+    }
+
+    @Test func wordsAfterACommandThatTakesNoneStayInTheField() async throws {
+        for command in ["/clear", "/fork"] {
+            let talk = try await sent(command + " and then the box")
+            defer { talk.end() }
+            try await talk.until { talk.feed.draft == "and then the box" }
+            #expect(said(talk).isEmpty && talk.asked("clear").count == (command == "/clear" ? 1 : 0))
+        }
+    }
+
     // MARK: A waiting message that is changed
 
     /// Three wait, and something was begun in the field.
