@@ -642,6 +642,12 @@ void enterFind(Pane *pane) {
     gtk_widget_grab_focus(pane->entry);
 }
 
+// The letter of a key: on a keyboard with others, the one of its place.
+static guint letter(guint keyval, guint keycode) {
+  guint key = gdk_keyval_to_lower(keyval), place = physical(keycode);
+  return key > 127 && place && place < 128 ? g_ascii_tolower(place) : key;
+}
+
 // These would otherwise reach the page, or nothing at all. The translated
 // symbol comes first: the US equals key types a minus on Turkish Q.
 bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bool inWeb) {
@@ -649,9 +655,7 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
   if (!page || !page->host)
     return false;
   unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
-  guint key = gdk_keyval_to_lower(keyval);
-  if (key > 127 && physical(keycode) && physical(keycode) < 128)
-    key = g_ascii_tolower(physical(keycode));
+  guint key = letter(keyval, keycode);
   const unsigned control = GDK_CONTROL_MASK, shift = GDK_SHIFT_MASK, alt = GDK_ALT_MASK;
   if (!held && keyval == GDK_KEY_Escape && page->picking && inWeb) {
     page->stopPicking();
@@ -712,13 +716,15 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
   return false;
 }
 
-// The window's own chords, typed in a page: its tabs, Search, the browser
-// and its panes. Every other chord stays the page's: Ctrl+Shift+V or an
-// arrow that selects a word must never reach the Terminal behind.
-static bool windowChord(guint keyval, GdkModifierType state) {
+// The window's own chords, typed in a page: its tabs and panes, Search (O)
+// and its commands (P), the browser (B), a page closed before (T), a new
+// workspace (N) and the next waiting agent (J). Every other chord stays the
+// page's: Ctrl+Shift+V or an arrow that selects a word must never reach the
+// Terminal behind.
+static bool windowChord(guint keyval, guint keycode, GdkModifierType state) {
   unsigned held = state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_ALT_MASK | GDK_SUPER_MASK);
   unsigned control = GDK_CONTROL_MASK, shift = GDK_SHIFT_MASK, alt = GDK_ALT_MASK;
-  guint key = gdk_keyval_to_lower(keyval);
+  guint key = letter(keyval, keycode);
   bool tab = keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab;
   bool arrow = keyval == GDK_KEY_Left || keyval == GDK_KEY_Right || keyval == GDK_KEY_Up ||
                keyval == GDK_KEY_Down;
@@ -726,7 +732,7 @@ static bool windowChord(guint keyval, GdkModifierType state) {
     if (tab || keyval == GDK_KEY_Page_Up || keyval == GDK_KEY_Page_Down)
       return true;
   if (held == (control | shift))
-    return key == 'p' || key == 'b' || key == 't';
+    return key && key < 128 && strchr("opbtnj", int(key));
   return held == (control | alt) && arrow;
 }
 
@@ -738,7 +744,7 @@ gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
   if (shortcut(pane, keyval, keycode, state, inWeb))
     return TRUE;
   // The window's chords reach it from a page, as its menus do.
-  if (windowChord(keyval, state)) {
+  if (windowChord(keyval, keycode, state)) {
     GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(browserOverlay()));
     if (terminal)
       return gtk_event_controller_key_forward(controller, terminal);
