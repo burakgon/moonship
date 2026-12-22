@@ -171,6 +171,58 @@ fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
     see(&mut app, "says \"Drag a box");
 }
 
+/// A letter half made of two keys does not stay behind in the chat's field
+/// as a command or a press takes the keys elsewhere: nothing is typed there
+/// any more, and what the second key makes is typed where the keys are.
+#[test]
+fn a_letter_half_made_goes_from_a_field_that_the_keys_leave() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let caret = format!("\ntalk-caret {id} ");
+    see(&mut app, &caret);
+    type_keys(&mut app, "Caf", std::time::Duration::ZERO);
+    let picture = |app: &mut App| {
+        app.still();
+        let [x, y, width, height] = rect_of(&app.scene(), "talk-composer ").map(|n| n as usize);
+        let frame = host.0.join("half-made.png");
+        app.ask(&format!("frame {}", frame.display()));
+        let (wide, _, pixels) = ::desktop::png::read(&frame).unwrap();
+        (y..y + height).flat_map(|row| pixels[(row * wide + x) * 4..(row * wide + x + width) * 4].to_vec()).collect::<Vec<u8>>()
+    };
+    let into_the_chat = |app: &mut App| {
+        let [x, y, width, height] = rect_of(&app.scene(), "talk-composer ");
+        app.ask(&format!("click {} {}", x + width / 2, y + height / 2));
+        see(app, &caret);
+    };
+    let left = |app: &mut App| {
+        see(app, "\nfind-in-files words ");
+        until(|| !app.scene().contains(&caret));
+    };
+    app.ask("command 231");
+    left(&mut app);
+    let before = picture(&mut app);
+    for by_a_press in [false, true] {
+        into_the_chat(&mut app);
+        app.ask("mark 1 ´");
+        send_key(&mut app, 0x7b, 0);
+        if by_a_press {
+            app.click("find-in-files words");
+        } else {
+            app.ask("command 231");
+        }
+        left(&mut app);
+        assert!(picture(&mut app) == before, "it stays behind, by a press: {by_a_press}\n{}", app.scene());
+        assert_eq!(composer(&mut app), "Caf");
+        app.ask("select-all");
+        app.ask("key down e 0 c3a9 65 45");
+        app.ask("select-all");
+        assert_eq!(app.ask("copy").trim_end(), "ok é");
+    }
+}
+
 /// Words are written on a picture with the keyboard, a letter of two keys as
 /// any other: only what was pasted was.
 #[test]

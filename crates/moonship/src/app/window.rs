@@ -610,6 +610,7 @@ fn open(
         controls: controls.clone(),
         capture: None,
         marked: (String::new(), 0),
+        half_made: false,
         copy_wanted: false,
         sent_notes: None,
         stats: Stats::default(),
@@ -1331,6 +1332,8 @@ struct Viewer {
     capture: Option<PathBuf>,
     /// Text an input method is composing, and where its cursor is in it.
     marked: (String, usize),
+    /// Whether an input method is composing, in a field or a Terminal.
+    half_made: bool,
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
     /// The notes on files an agent was just given, with Undo for a while.
@@ -1922,6 +1925,17 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        // A press or a command can take the keys elsewhere: what a field
+        // shows of a letter still being made goes first, or it would stay
+        // behind where nothing is typed any more. A Terminal shows it where
+        // the keys are.
+        let elsewhere = matches!(&event, Event::Command(_)) || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down);
+        if elsewhere && std::mem::take(&mut self.half_made) && self.marked.0.is_empty() {
+            self.handle(view, Event::Marked { text: String::new(), selected: 0 });
+        }
+        if let Event::Marked { text, .. } = &event {
+            self.half_made = !text.is_empty();
+        }
         self.clear_middle();
         #[cfg(target_os = "linux")]
         if self.frame_input(view, &event) {
