@@ -231,13 +231,14 @@ impl Viewer {
         }
     }
 
-    /// Where each toast stands: the newest at the bottom right, the older
-    /// over it.
+    /// Where each toast stands: the newest at the bottom right, over the
+    /// bar at the window's bottom, whose words it would hide; the older over
+    /// it.
     fn toast_rects(&self) -> Vec<Rect> {
         let scale = self.glyphs.scale;
         let px = |n: f64| (n * scale).round() as i32;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
-        let mut y = h - px(16.);
+        let mut y = self.bar.as_ref().map_or(h, |bar| bar.above()) - px(16.);
         let mut rects: Vec<Rect> = self
             .floating
             .toasts

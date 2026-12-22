@@ -140,6 +140,12 @@ fn a_page_closed_by_mistake_is_offered_again_and_comes_back_where_it_was() {
     let (key, ..) = pages(&mut app).remove(0);
     app.click(&format!("button {key}.close"));
     until(|| pages(&mut app).is_empty() && offered(&mut app));
+    // The notice hides nothing of the bar at the window's bottom.
+    let scene = app.scene();
+    let place = |line: &str| line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect::<Vec<i32>>();
+    let notice = place(scene.lines().find(|line| line.ends_with(" Page closed | Reopen")).unwrap());
+    let bar = place(scene.lines().find(|line| line.starts_with("foot bar ")).unwrap());
+    assert!(notice[1] + notice[3] < bar[1], "{notice:?} {bar:?}");
     reopen(&mut app);
     until(|| pages(&mut app).len() == 1);
     let (key, number, place) = pages(&mut app).remove(0);
