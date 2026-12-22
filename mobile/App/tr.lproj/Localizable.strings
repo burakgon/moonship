@@ -24,7 +24,7 @@
 "An agent reported an error." = "Ajan bir hata bildirdi.";
 "Answered" = "Yanıtlandı";
 "Appearance" = "Görünüm";
-"Arrow Keys" = "Yön tuşları";
+"Arrow Keys" = "Yön Tuşları";
 "Arrow" = "Ok";
 "Attach" = "Bağlan";
 "Automatic" = "Otomatik";
@@ -79,7 +79,7 @@
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapatın.";
 "Close find" = "Aramayı kapat";
 "Close Now" = "Şimdi Kapat";
-"Close Search" = "Aramayı kapat";
+"Close Search" = "Aramayı Kapat";
 "Closing terminal" = "Terminal kapatılıyor";
 "Closing this terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
 "Code" = "Kod";
@@ -101,8 +101,8 @@
 "Control %@" = "Control %@";
 "Copied" = "Kopyalandı";
 "Copy" = "Kopyala";
-"Copy Code" = "Kodu kopyala";
-"Copy Command" = "Komutu kopyala";
+"Copy Code" = "Kodu Kopyala";
+"Copy Command" = "Komutu Kopyala";
 "Copy link" = "Bağlantıyı kopyala";
 "Copy public key" = "Açık anahtarı kopyala";
 "Copy Report" = "Raporu Kopyala";
@@ -135,7 +135,7 @@
 "Draft" = "Taslak";
 "Draft couldn’t be saved on this device." = "Taslak bu aygıta kaydedilemedi.";
 "Drop one item at a time." = "Her seferinde bir öğe bırakın.";
-"Earliest Output" = "İlk çıktıya git";
+"Earliest Output" = "İlk Çıktıya Git";
 "Edit Computer" = "Bilgisayarı Düzenle";
 "Editing is limited to 512 KB." = "En fazla 512 KB boyutundaki dosyalar düzenlenebilir.";
 "Empty folder" = "Boş klasör";
@@ -205,7 +205,7 @@
 "Lines" = "Satırlar";
 "Listening for computers…" = "Bilgisayarlar aranıyor…";
 "Live" = "Canlı";
-"Live Output" = "Canlı çıktıya dön";
+"Live Output" = "Canlı Çıktıya Dön";
 "Ln %@, Col %@" = "Sat %@, Süt %@";
 "Local discovery is unavailable. Check Local Network access in Settings, or enter an address." = "Yerel ağda arama yapılamıyor. Ayarlar’da Yerel Ağ iznini denetleyin veya bir adres girin.";
 "Local network" = "Yerel ağ";
@@ -221,7 +221,7 @@
 "Moonship restarted. Choose this computer again to open its new terminals." = "Moonship yeniden başladı. Yeni Terminallerini görmek için bu bilgisayarı yeniden seçin.";
 "Moonship verifies both computers. The jump host must allow SSH port forwarding." = "Moonship her iki bilgisayarın kimliğini doğrular. Ara sunucuda SSH port yönlendirmeye izin verilmelidir.";
 "Mosh requires a direct SSH connection." = "Mosh için doğrudan SSH bağlantısı gerekiyor.";
-"Move Controls" = "Denetimleri taşı";
+"Move Controls" = "Denetimleri Taşı";
 "Move divider down" = "Ayırıcıyı aşağı taşı";
 "Move divider left" = "Ayırıcıyı sola taşı";
 "Move divider right" = "Ayırıcıyı sağa taşı";
@@ -239,14 +239,14 @@
 "Needs a reply" = "Yanıt bekliyor";
 "Needs approval" = "Onay bekliyor";
 "Network" = "Ağ";
-"New Mosh Shell" = "Yeni Mosh kabuğu";
-"New SSH Shell" = "Yeni SSH kabuğu";
+"New Mosh Shell" = "Yeni Mosh Kabuğu";
+"New SSH Shell" = "Yeni SSH Kabuğu";
 "New Terminal" = "Yeni Terminal";
 "Newer" = "Daha yeni";
 "Next" = "Sonraki";
-"Next Page" = "Sonraki sayfa";
-"Next Prompt" = "Sonraki komut istemi";
-"Next Tab" = "Sonraki sekme";
+"Next Page" = "Sonraki Sayfa";
+"Next Prompt" = "Sonraki Komut İstemi";
+"Next Tab" = "Sonraki Sekme";
 "Next Terminal" = "Sonraki Terminal";
 "No Mosh response. Check UDP access or choose SSH." = "Mosh yanıt vermedi. UDP erişimini denetleyin ya da SSH seçin.";
 "Next Waiting Agent" = "Sıradaki Bekleyen";
@@ -282,7 +282,7 @@
 "Page Down" = "Sayfa Aşağı";
 "Page Up" = "Sayfa Yukarı";
 "Pair This iPhone or iPad" = "Bu iPhone veya iPad’i Eşle";
-"Pane Options" = "Bölme seçenekleri";
+"Pane Options" = "Bölme Seçenekleri";
 "Password" = "Parola";
 "Paste" = "Yapıştır";
 "Paste image" = "Görüntü yapıştır";
@@ -297,9 +297,9 @@
 "Preview Report" = "Raporu Önizle";
 "Preview uploaded" = "Önizleme yüklendi";
 "Previous" = "Önceki";
-"Previous Page" = "Önceki sayfa";
-"Previous Prompt" = "Önceki komut istemi";
-"Previous Tab" = "Önceki sekme";
+"Previous Page" = "Önceki Sayfa";
+"Previous Prompt" = "Önceki Komut İstemi";
+"Previous Tab" = "Önceki Sekme";
 "Previous Terminal" = "Önceki Terminal";
 "Program" = "Program";
 "Proxy" = "Proxy";
@@ -427,7 +427,7 @@
 "Unavailable" = "Kullanılamıyor";
 "Undo" = "Geri Al";
 "Unlock Moonship" = "Moonship Kilidini Aç";
-"Unpin" = "Sabitlemeyi kaldır";
+"Unpin" = "Sabitlemeyi Kaldır";
 "Up" = "Yukarı";
 "Upload" = "Yükle";
 "Upload and Add Path" = "Yükle ve Yolu Ekle";
@@ -517,7 +517,7 @@
 "Checked against the computer." = "Bilgisayardaki sürümle karşılaştırıldı.";
 "Choose a UTF-8 text file without control characters." = "Kontrol karakteri içermeyen, UTF-8 kodlu bir metin dosyası seçin.";
 "Choose a text file up to 512 KB." = "En fazla 512 KB boyutunda bir metin dosyası seçin.";
-"File Actions" = "Dosya işlemleri";
+"File Actions" = "Dosya İşlemleri";
 "Loading project files" = "Proje dosyaları yükleniyor";
 "No project files" = "Proje dosyası yok";
 "On this device" = "Bu aygıtta";
@@ -641,7 +641,7 @@
 "Remove from List…" = "Listeden Kaldır…";
 "Remove “%@” from the list?" = "“%@” listeden kaldırılsın mı?";
 "Rename Tab" = "Sekmeyi Yeniden Adlandır";
-"Rename Workspace" = "Çalışma alanının adını değiştir";
+"Rename Workspace" = "Çalışma Alanını Yeniden Adlandır";
 "Return stays yours." = "Return tuşu sizde kalır.";
 "Scan a Code" = "Kod Tara";
 "Screens" = "Ekranlar";
@@ -682,7 +682,7 @@
 "Drop" = "Kaldır";
 "Failed after %@" = "%@ sonra başarısız oldu";
 "Folded" = "Kapalı";
-"Go to the End" = "Sona git";
+"Go to the End" = "Sona Git";
 "Model and Mode" = "Model ve Mod";
 "Model and mode" = "Model ve mod";
 "Not done" = "Yapılmadı";
@@ -765,8 +765,8 @@
 "%lldd" = "%lld gün";
 "%lldw" = "%lld hf";
 "now" = "şimdi";
-"Fold Project" = "Projeyi katla";
-"Show Project" = "Projeyi aç";
+"Fold Project" = "Projeyi Katla";
+"Show Project" = "Projeyi Aç";
 "Fold" = "Katla";
 "Show" = "Aç";
 "%lld agents" = "%lld ajan";
@@ -841,7 +841,7 @@
 "Incoming" = "Gelen";
 "Picked" = "Cherry-pick edilen";
 "Revert" = "Revert";
-"Use %@" = "%@ sürümünü kullan";
+"Use %@" = "%@ Sunucusunu Kullan";
 "Keep the File" = "Dosya Kalsın";
 "Resolved" = "Çözüldü";
 "Took %@" = "%@ kalıyor";
@@ -2001,7 +2001,7 @@
 "Remove Pairing…" = "Eşlemeyi Kaldır…";
 "Remove the pairing?" = "Eşleme kaldırılsın mı?";
 "Remove “%@” from Moonship?" = "“%@” Moonship’ten kaldırılsın mı?";
-"Rename Project" = "Projeyi Adlandır";
+"Rename Project" = "Projeyi Yeniden Adlandır";
 "Renews %@" = "%@ yenilenir";
 "Report" = "Rapor";
 "Reset Keys…" = "Tuşları Sıfırla…";
