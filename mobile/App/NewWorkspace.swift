@@ -1101,9 +1101,9 @@ extension Fleet {
     /// A folder is a project now, and its panel closes. New work that waited
     /// for it goes on in it; words written for another project stay there.
     func added(_ item: ProjectWorkspace?, on host: Computer) {
-        guard case .addProject(host.id) = panel else { return }
+        guard stands(.addProject(host.id)) else { return }
         if newWork, let item, startDraft.empty || startDraft.awaitsFolder { startDraft.move(to: item, on: host.id) }
-        panel = nil
+        close(.addProject(host.id))
     }
 
     /// Its page is in sight: in a place that holds the work, beside the list or over it.

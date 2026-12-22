@@ -143,10 +143,11 @@ final class Fleet {
     /// until it is unlocked. Whatever closes a sheet meanwhile closes it too.
     @ObservationIgnored private var behindLock: Panel?
 
+    /// This sheet is open, or was as the app was locked.
+    func stands(_ sheet: Panel) -> Bool { panel?.id == sheet.id || behindLock?.id == sheet.id }
+
     /// What this sheet was opened for is done.
-    func close(_ done: Panel) {
-        if panel?.id == done.id || behindLock?.id == done.id { panel = nil }
-    }
+    func close(_ done: Panel) { if stands(done) { panel = nil } }
 
     /// The pages open over a session, such as its changes: the path of the
     /// stack the work stands in. It is the window's, so that they stay open
