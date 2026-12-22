@@ -517,8 +517,8 @@ struct TaskFormSheet: View {
                 "Name", text: Binding(get: { draft.form.name }, set: { draft.form.name = $0 }),
                 prompt: Text("Name").foregroundStyle(Ink.tertiary)
             )
-                .focused($typing, equals: .name).submitLabel(.next).onSubmit { typing = .words }
-                .accessibilityIdentifier("task-form-name")
+            .focused($typing, equals: .name).submitLabel(.next).onSubmit { typing = .words }
+            .accessibilityIdentifier("task-form-name")
             TextField(
                 "What to say to the agent", text: Binding(get: { draft.form.words }, set: { draft.form.words = $0 }),
                 prompt: Text("What to say to the agent").foregroundStyle(Ink.tertiary), axis: .vertical

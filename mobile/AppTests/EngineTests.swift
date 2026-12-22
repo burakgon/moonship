@@ -811,12 +811,15 @@ struct EngineTests {
         }
         final class Window: UIView {
             var reached = 0
-            override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) { reached += presses.count }
+            override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+                reached += presses.count
+            }
         }
         let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
         let terminal = Terminal(id: 1, host: host)
         terminal.keyboard = true
-        let input = TerminalInput(), window = Window()
+        let input = TerminalInput()
+        let window = Window()
         input.terminal = terminal
         window.addSubview(input)
         func press(_ code: UIKeyboardHIDUsage, _ flags: UIKeyModifierFlags = []) {

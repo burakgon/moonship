@@ -26,7 +26,8 @@ private struct BarSubtitle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .navigationSubtitle(
-                Text(verbatim: type.isAccessibilitySize ? "" : words).foregroundStyle(Ink.secondary))
+                Text(verbatim: type.isAccessibilitySize ? "" : words).foregroundStyle(Ink.secondary)
+            )
             .toolbar {
                 if type.isAccessibilitySize, !words.isEmpty, width > 0 {
                     ToolbarItem(placement: .subtitle) { line }
