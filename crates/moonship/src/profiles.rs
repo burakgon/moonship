@@ -1493,6 +1493,13 @@ pub const SECRETS: &str = "profileSecrets";
 /// Whether a variable is locked, its value kept apart: not in 0.30.0,
 /// whose judgement of who asks for one cannot yet keep it from a program
 /// that leaves its Terminal. Its words answer `NOT_YET` until it is.
+///
+/// Before it is switched on: the window has two ways to put the value of a
+/// locked variable into the file as plain text, both in
+/// `app/agents/environment.rs`. `NAME=value` pasted over a locked one's name
+/// calls it so and sets the value as `variable` (`paste_env`), and a row
+/// typed or pasted with the name of a locked one is set by its own lock,
+/// which is open (`set_one`).
 pub const LOCKING: bool = false;
 pub const NOT_YET: &str = "Locking a variable comes in a later version of Moonship.";
 
