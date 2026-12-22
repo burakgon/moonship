@@ -37,7 +37,6 @@ struct ChatStartsWith: View {
     let agent: String
     /// The profile the chat runs in.
     let account: String
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @State private var height: CGFloat = 0
 
@@ -71,15 +70,9 @@ struct ChatStartsWith: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.raisedSheet)
-            .navigationTitle(Text(verbatim: profile?.title ?? AgentName.title(agent))).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-                ToolbarItem(placement: .topBarLeading) { AccountHead(agent: agent, account: profile?.account ?? "") }
-                    .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold).tint(Ink.working).accessibilityIdentifier("chat-start-done")
-                }
-            }
+            .navigationTitle(Text(verbatim: AgentName.title(agent))).navigationBarTitleDisplayMode(.inline)
+            .barSubtitle(profile?.account, sheet: true)
+            .closesSheet()
         }
         .presentationDetents(SheetFit.detents(height))
         .presentationDragIndicator(.visible)

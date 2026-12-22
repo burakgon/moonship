@@ -6112,7 +6112,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Pro plan"].waitForExistence(timeout: 10), app.debugDescription)
         capture("A chat's starts with", fold: false)
-        button("chat-start-done").tap()
+        button("Close").tap()
         // The menu of who answers: the mode, the model, what it may do.
         keyboardDown()
         chip.tap()
@@ -6169,7 +6169,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-start-model").waitForExistence(timeout: 5), app.debugDescription)
         _ = app.staticTexts[turkish ? "Pro planı" : "Pro plan"].waitForExistence(timeout: 10)
         capture(name + ", chat starts with", fold: false)
-        button("chat-start-done").tap()
+        button(turkish ? "Kapat" : "Close").tap()
         // The list, with no rings in its head: what each account has left
         // stands in More.
         showList()

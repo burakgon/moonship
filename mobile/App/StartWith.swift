@@ -337,24 +337,3 @@ struct ProfileStartsWith: View {
         }
     }
 }
-
-/// The head of a form of the picker: the agent's tile, its name and the
-/// account's in the second ink.
-struct AccountHead: View {
-    let agent: String
-    let account: String
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
-
-    var body: some View {
-        HStack(spacing: 10) {
-            AgentTile(agent: agent, size: 30 * min(scale, 1.3))
-            Text(verbatim: AgentName.title(agent)).font(.headline).foregroundStyle(.primary).lineLimit(1)
-            if !account.isEmpty {
-                Text(verbatim: account).foregroundStyle(Ink.secondary).lineLimit(1)
-            }
-        }
-        .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
