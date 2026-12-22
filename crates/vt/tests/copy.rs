@@ -159,7 +159,11 @@ fn only_the_rows_still_kept_or_the_alternate_screen_can_be_read() {
     assert_eq!(s.copy_rows(), (3, 5));
     assert_eq!(s.copy_motion((3, 0), WordBackward, 1, ""), (3, 0));
     assert_eq!(s.copy_text((0, 0), (99, 99), Shape::Cells), "alt\nrow");
+    // The history can be shown over it, and is copied as it was.
+    assert_eq!(s.history_text((0, 0), (99, 99), Shape::Cells), "two\nthree\nfour");
+    assert_eq!(s.history_text((2, 1), (3, 2), Shape::Cells), "wo\nthr");
     s.feed(b"\x1b[?1049l");
+    assert_eq!(s.history_text((0, 0), (99, 99), Shape::Cells), s.copy_text((0, 0), (99, 99), Shape::Cells));
     assert_eq!(s.copy_rows(), (2, 5));
 }
 

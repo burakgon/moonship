@@ -1309,7 +1309,13 @@ impl Core {
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::CopyText { id, a, b, shape } => match self.terminals.get(&id) {
-                Some(t) => Reply::Text { text: t.screen.copy_text((a.0, a.1 as usize), (b.0, b.1 as usize), shape) },
+                Some(t) => {
+                    let (a, b) = ((a.0, a.1 as usize), (b.0, b.1 as usize));
+                    // Rows before those of the alternate screen are the
+                    // history's, which a find shows over it.
+                    let before = a.0.min(b.0) < t.screen.copy_rows().0;
+                    Reply::Text { text: if before { t.screen.history_text(a, b, shape) } else { t.screen.copy_text(a, b, shape) } }
+                }
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
             Request::Text { id } => match self.terminals.get(&id) {

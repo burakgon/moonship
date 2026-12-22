@@ -1,6 +1,7 @@
 //! Copy mode. A position is a row as history_total numbers it, then a
 //! column. Only the row being read needs decoding, even for a long count.
 
+use crate::output::Row;
 use crate::{Cell, Grid, Screen};
 
 /// A row number and a column.
@@ -129,7 +130,16 @@ impl Screen {
     /// a line, keeping its spaces but leaving out a wide character's spacer.
     /// Rows no longer kept are left out: where none of it is, there is none.
     pub fn copy_text(&self, a: Point, b: Point, shape: Shape) -> String {
-        let mut read = Reader::new(self);
+        self.text_read(Reader::new(self), a, b, shape)
+    }
+
+    /// The same of the history and the main screen, also while a program
+    /// shows the alternate one, over which a window can show the history.
+    pub fn history_text(&self, a: Point, b: Point, shape: Shape) -> String {
+        self.text_read(Reader::of_main(self), a, b, shape)
+    }
+
+    fn text_read(&self, mut read: Reader, a: Point, b: Point, shape: Shape) -> String {
         let cols = self.grid.cols();
         let (a, b) = ((a.0, a.1.min(cols - 1)), (b.0, b.1.min(cols - 1)));
         let last_row = a.0.max(b.0).min(read.end - 1);
@@ -197,6 +207,9 @@ fn starts_with_text(a: &[u8], b: &[u8]) -> bool {
 struct Reader<'a> {
     /// The Terminal whose rows are being read.
     screen: &'a Screen,
+    /// The rows that follow its history: of the screen shown, or of the main
+    /// one underneath it.
+    cells: &'a [Row],
     /// The oldest row available on this screen.
     first: u64,
     /// The row just past the last.
@@ -210,13 +223,20 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn new(screen: &'a Screen) -> Self {
         let (first, end) = screen.copy_rows();
-        Self { screen, first, end, decoder: None, decoded: None }
+        Self { screen, cells: &screen.grid.cells, first, end, decoder: None, decoded: None }
+    }
+
+    /// The history and the main screen's rows, whichever screen is shown.
+    fn of_main(screen: &'a Screen) -> Self {
+        let g = &screen.grid;
+        let cells = g.underneath.as_deref().map_or(&g.cells, |main| &main.cells);
+        Self { screen, cells, first: screen.history_start(), end: g.history_total + cells.len() as u64, decoder: None, decoded: None }
     }
 
     fn row(&mut self, row: u64) -> (&[Cell], &Grid) {
         let g = &self.screen.grid;
         if let Some(n) = row.checked_sub(g.history_total) {
-            return (&g.cells[n as usize], g);
+            return (&self.cells[n as usize], g);
         }
         let decoder = self.decoder.get_or_insert_with(|| Box::new(Screen::decoder(g.cols())));
         if self.decoded != Some(row) {
@@ -230,7 +250,7 @@ impl<'a> Reader<'a> {
     fn wrapped(&self, row: u64) -> bool {
         let g = &self.screen.grid;
         match row.checked_sub(g.history_total) {
-            Some(n) => g.cells[n as usize].last().is_some_and(Cell::wrapped),
+            Some(n) => self.cells[n as usize].last().is_some_and(Cell::wrapped),
             None => g.history.wrapped((row - self.first) as usize),
         }
     }
