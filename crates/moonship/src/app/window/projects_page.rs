@@ -151,6 +151,10 @@ impl Viewer {
                 if page.poll(&view.waker()) {
                     view.request_frame();
                 }
+                // What was refused of something the page shows no more.
+                for why in page.unsaid() {
+                    self.toast_failed(view, why);
+                }
                 return false;
             }
             Event::Command(number) => match Command::numbered(*number) {

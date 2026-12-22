@@ -41,6 +41,19 @@ fn choose(app: &mut App, name: &str, part: &str) {
     until(|| app.scene().lines().any(|line| line.starts_with(&format!("{part} ")) && line.contains(" chosen")));
 }
 
+/// What the field `name` of the page holds.
+fn field(app: &mut App, name: &str) -> Option<String> {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with(&format!("projects-field {name} ")))?;
+    line.split(" | ").nth(1).map(str::to_owned)
+}
+
+/// The window says `words` over whatever it shows.
+#[track_caller]
+fn said(app: &mut App, words: &str) {
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(words)));
+}
+
 #[test]
 fn what_a_project_of_another_computer_starts_with_is_told_and_changed_there() {
     let pair = Pair::new();
@@ -77,4 +90,45 @@ fn what_a_project_of_another_computer_starts_with_is_told_and_changed_there() {
     until(|| !kept(&pair.there).contains("claude@work"));
     // Nothing of it was the other's.
     assert_eq!(kept(&pair.here).trim(), format!(r#"{{"always":[{{"root":"{atlas}","place":"branch"}}]}}"#));
+}
+
+#[test]
+fn a_folder_that_may_hold_another_repository_is_used_for_the_project_it_was_named_for_alone() {
+    // Its answers come a third of a second late, as a far computer's do.
+    let late = r#" | /usr/bin/perl -e 'binmode STDIN; binmode STDOUT; $| = 1; while (sysread(STDIN, my $b, 65536)) { select(undef, undef, undef, 0.35); syswrite(STDOUT, $b) }'"#;
+    let pair = Pair::through_to(Client::new(), "", late);
+    let (orbit, lantern) = (project(&pair.there, "Orbit"), project(&pair.there, "Lantern"));
+    let list = pair.there.ok(&["projects", "list"]);
+    assert!(list.contains(&orbit) && list.contains(&lantern), "{list}");
+    // Both were moved away, and Orbit's repository has another origin now.
+    let moved = Path::new(&orbit).with_file_name("Moved");
+    std::fs::rename(&orbit, &moved).unwrap();
+    std::fs::rename(&lantern, Path::new(&lantern).with_file_name("Elsewhere")).unwrap();
+    git_in(&moved, &pair.there.0, &["remote", "add", "origin", "https://github.com/team/orbit.git"]);
+    let mut app = page(&pair.here, &["studio.Orbit", "studio.Lantern"]);
+    app.click("projects-tab studio");
+    let folder = |app: &mut App, name: &str| {
+        see(app, &format!("\nprojects-row {name} "));
+        app.click(&format!("projects-row {name}"));
+        see(app, "\nprojects-field moved ");
+    };
+    folder(&mut app, "Orbit");
+    app.click("projects-field moved");
+    app.ask(&format!("paste {}", moved.display()));
+    app.click("button projects-relocate");
+    // Its answer comes while Lantern is shown: that is not asked anything.
+    folder(&mut app, "Lantern");
+    said(&mut app, "Orbit was not found again. ~/Moved may hold another repository. ");
+    let scene = app.scene();
+    assert!(!scene.contains("\nbutton projects-relocate-anyway "), "{scene}");
+    // Shown, Orbit asks, and what was typed for it is no folder of Lantern's.
+    assert_eq!(field(&mut app, "moved").as_deref(), Some(""), "{scene}");
+    folder(&mut app, "Orbit");
+    app.click("projects-field moved");
+    app.ask(&format!("paste {}", moved.display()));
+    app.click("button projects-relocate");
+    see(&mut app, "\nbutton projects-relocate-anyway ");
+    app.click("button projects-relocate-anyway");
+    until(|| pair.there.ok(&["projects", "list"]).contains(moved.to_str().unwrap()));
+    see(&mut app, "\nprojects-row Moved ");
 }

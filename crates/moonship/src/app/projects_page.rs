@@ -681,6 +681,8 @@ impl ProjectsPage {
             self.refused = None;
             self.note = None;
             self.differs = None;
+            // A folder typed for one project is none of another's.
+            self.fields.remove(&Control::Moved);
             self.env_removing = None;
             if matches!(pick, Pick::Cleanup(_))
                 && let Some(section) = self.section_mut()
@@ -752,11 +754,16 @@ impl ProjectsPage {
         std::mem::take(&mut self.unsaid)
     }
 
+    /// What the project at `root` of the computer of section `at` is called.
+    fn called(&self, at: usize, root: &str) -> String {
+        self.sections.get(at).and_then(|section| section.listed(root)).map_or_else(|| root.rsplit('/').next().unwrap_or_default().to_owned(), |listed| listed.name.clone())
+    }
+
     /// What was refused of `asked`, which the page would say under its row,
     /// is the window's to say once the page went.
     fn say_refused(&mut self, at: usize, asked: &Asked) {
         let Some((_, why)) = self.refused.take_if(|_| self.gone) else { return };
-        let named = |root: &str| self.sections.get(at).and_then(|section| section.listed(root)).map_or_else(|| root.rsplit('/').next().unwrap_or_default().to_owned(), |listed| listed.name.clone());
+        let named = |root: &str| self.called(at, root);
         self.unsaid.push(match asked {
             Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
             Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
@@ -1008,14 +1015,21 @@ impl ProjectsPage {
             }
             Asked::Relocate(root, to) => {
                 self.on_way.remove("relocate");
+                // With another project chosen since, nothing of this one is
+                // asked or said under that: the window says it.
+                let shown = in_front && !self.gone && self.root() == Some(root.as_str());
                 match said {
                     Ok(body) => {
                         let value = json::parse(&body);
                         if let Some(differs) = value.as_ref().and_then(|v| super::projects::text(v, "differs")) {
-                            self.differs = Some((to, differs));
+                            if shown {
+                                self.differs = Some((to, differs));
+                            } else {
+                                let to = self.sections.get(at).map_or_else(|| to.clone(), |section| section.shown(&to));
+                                self.unsaid.push(format!("{} was not found again. {to} may hold another repository. {differs}", self.called(at, &root)));
+                            }
                             return;
                         }
-                        self.differs = None;
                         let note = value.as_ref().and_then(|v| super::projects::text(v, "note")).unwrap_or_default();
                         // As its computer has it: its real path.
                         let to = value.as_ref().and_then(|v| super::projects::text(v, "root")).filter(|root| !root.is_empty()).unwrap_or(to);
@@ -1027,14 +1041,16 @@ impl ProjectsPage {
                                 listed.missing = false;
                             }
                         }
-                        if in_front {
+                        if shown {
+                            self.differs = None;
                             self.chosen = Pick::Project(to);
                             self.note = Some((if note.is_empty() { "Found again.".into() } else { note }, Ink::Done));
                             self.fields.remove(&Control::Moved);
                             self.look(waker, false);
                         }
                     }
-                    Err(why) => self.refused = Some(("relocate".into(), why)),
+                    Err(why) if shown => self.refused = Some(("relocate".into(), why)),
+                    Err(why) => self.unsaid.push(format!("{} was not found again. {why}", self.called(at, &root))),
                 }
             }
             Asked::Setup(root) | Asked::SetupChange(root) => {
