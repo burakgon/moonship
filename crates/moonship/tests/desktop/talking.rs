@@ -3035,6 +3035,48 @@ fn the_card_under_a_chats_name_and_the_find_card_take_each_others_place() {
     one(&mut app, "\nfind bar ", "\ntalk-about 1 ");
 }
 
+/// The conversation's name, while it is written anew in the chat's head, has
+/// the keys whole: Select All and Copy are of it, a press in it puts the
+/// caret there, and the message half written under it stays as it was.
+#[test]
+fn a_conversations_name_is_written_as_any_field_and_leaves_the_message_alone() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-head 1 ");
+    app.ask("commit Half a message");
+    until(|| composer(&mut app) == "Half a message");
+    let [x, y, _, h] = rect_of(&app.scene(), "talk-head 1 ");
+    let press = |app: &mut App, x: i32, clicks: u32| {
+        for kind in ["down", "up"] {
+            app.ask(&format!("mouse {kind} 0 {x} {} {clicks}", y + h / 2));
+        }
+    };
+    for clicks in [1, 2] {
+        press(&mut app, x + 40, clicks);
+    }
+    see(&mut app, " renaming ");
+    app.ask("commit Frames that stay");
+    see(&mut app, " renaming Frames that stay\n");
+    press(&mut app, x + 4, 1);
+    app.ask("commit The ");
+    see(&mut app, " renaming The Frames that stay\n");
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim_end(), "ok The Frames that stay");
+    // A letter in the making is the name's as well.
+    app.ask("mark 1 ´");
+    app.ask("commit é");
+    see(&mut app, " renaming é\n");
+    app.ask("commit tude");
+    send_key(&mut app, 0x24, 0);
+    until(|| {
+        let scene = app.scene();
+        !scene.contains(" renaming ") && scene.lines().any(|line| line.starts_with("talk-head 1 ") && line.ends_with(" étude"))
+    });
+    assert_eq!(composer(&mut app), "Half a message");
+}
+
 /// Words the column broke over two lines are lit and found from there with
 /// ⌘E as any others, and a match in a table wider than the column is moved
 /// into its room.

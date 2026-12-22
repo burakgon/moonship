@@ -743,18 +743,42 @@ impl Talk {
     pub(super) fn rename_key(&mut self, view: desktop::window::View, key: &desktop::window::Key) {
         let Some(field) = &mut self.reading.renaming else { return };
         match key.code {
-            0x35 => self.reading.renaming = None,
-            0x24 | 0x4c => self.keep_renaming(),
+            0x35 if !key.composing => self.reading.renaming = None,
+            0x24 | 0x4c if !key.composing => self.keep_renaming(),
             _ => {
                 field.edit_key(view, key);
             }
         }
     }
 
-    /// The field of one line that has the keys before the message's: that
-    /// of a panel over it.
+    /// Where the name is written anew, as wide as the head has room for, and
+    /// where its words stand in that.
+    fn name_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
+        let (title, _) = self.head_place(frame)?;
+        let r = Rect { x: title.x, y: title.y, width: (frame.column.x + frame.column.width - frame.px(180.) - title.x).max(frame.px(120.)), height: title.height };
+        Some((r, Rect { x: r.x + frame.px(8.), width: r.width - frame.px(16.), ..r }))
+    }
+
+    /// A press in the name as it is written anew puts the caret there, twice
+    /// chooses a word. Whether it was one.
+    pub(super) fn press_in_name(&mut self, frame: &Frame, m: &desktop::window::Mouse) -> bool {
+        let Some((r, inner)) = self.name_place(frame) else { return false };
+        match &mut self.reading.renaming {
+            Some(name) if r.contains(m.x, m.y) => {
+                name.locate_in(Style::Tab, m.x, inner, frame.scale, m.modifiers & desktop::window::modifiers::SHIFT != 0, m.clicks);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The field of one line that has the keys before the message's: the
+    /// name written anew, or that of a panel over it.
     pub(super) fn line_written(&mut self) -> Option<&mut TextField> {
-        self.panel.as_mut()?.panel.field()
+        match &mut self.reading.renaming {
+            Some(name) => Some(name),
+            None => self.panel.as_mut()?.panel.field(),
+        }
     }
 
     pub(super) fn rename_type(&mut self, text: &str) {
@@ -838,10 +862,8 @@ impl Talk {
                 let (from, to) = (band.y + band.height * k / 5, band.y + band.height * (k + 1) / 5);
                 p.fill(Rect { y: from, height: to - from, ..band }, 0., tint(t.background, (0xc0 - k * 0x26) as u8));
             }
-            if let Some(field) = &self.reading.renaming {
-                let r = Rect { x: title.x, y: title.y, width: (frame.column.x + frame.column.width - p.px(180.) - title.x).max(p.px(120.)), height: title.height };
+            if let (Some(field), Some((r, inner))) = (&self.reading.renaming, self.name_place(frame)) {
                 card::ring(p, r, 7., t);
-                let inner = Rect { x: r.x + p.px(8.), width: r.width - p.px(16.), ..r };
                 self.reading.caret = field.paint_in(Style::Tab, p, t, inner, true, "Name");
             } else {
                 self.reading.caret = None;

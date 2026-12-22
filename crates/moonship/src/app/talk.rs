@@ -572,6 +572,10 @@ impl Talks {
                 }
                 if m.kind == MouseKind::Down && m.button == 0 {
                     let hit = if in_dock { None } else { talk.hit(&frame, m.x, m.y) };
+                    if talk.press_in_name(&frame, m) {
+                        view.request_frame();
+                        return Some(focus);
+                    }
                     // Leaving the name written anew keeps it.
                     if talk.reading.renaming.is_some() {
                         talk.keep_renaming();
