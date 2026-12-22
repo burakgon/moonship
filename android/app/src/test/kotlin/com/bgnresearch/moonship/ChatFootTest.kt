@@ -171,6 +171,26 @@ class ChatFootTest {
         assertEquals("it did not come", listOf("plan.md", "ring.ml"), files.value)
     }
 
+    @Test fun whatWasReadOfTheConversationBeforeIsNotThatOfTheNext() = runBlocking {
+        val commands = ReadOnce<List<String>>(this)
+        commands.read { listOf("/bench") }
+        delay(20)
+        assertEquals(listOf("/bench"), commands.value)
+        commands.forget()
+        assertNull(commands.value)
+        // Asked of the one before, and answered once another is here.
+        commands.read { delay(40); listOf("/bench") }
+        commands.forget()
+        assertFalse(commands.reads)
+        commands.read { delay(80); listOf("/review") }
+        delay(60)
+        assertNull(commands.value)
+        assertTrue("its own is still being read", commands.reads)
+        delay(60)
+        assertEquals(listOf("/review"), commands.value)
+        assertFalse(commands.reads)
+    }
+
     @Test fun commandsAreThereAtTheNextSlashWhereTheyCouldNotBeReadAtTheFirst() = runBlocking {
         var there = false
         var asked = 0

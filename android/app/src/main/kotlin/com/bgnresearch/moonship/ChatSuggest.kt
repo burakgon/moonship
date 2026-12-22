@@ -110,22 +110,34 @@ internal class ReadOnce<T : Any>(private val scope: CoroutineScope) {
         private set
     var failed by mutableStateOf(false)
         private set
+    /** Stands for what it is read of: another, once that was forgotten. */
+    private var one = Any()
 
     fun read(anew: Boolean = false, from: suspend () -> T) {
         if (value != null && !anew || reads) return
         reads = true
         failed = false
+        val of = one
         scope.launch {
             try {
-                value = from()
+                val found = from()
+                if (of === one) value = found
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                failed = true
+                if (of === one) failed = true
             } finally {
-                reads = false
+                if (of === one) reads = false
             }
         }
+    }
+
+    /** What it was read of is no longer here: nothing of that is known any more, nor what is still being read of it. */
+    fun forget() {
+        one = Any()
+        value = null
+        reads = false
+        failed = false
     }
 }
 
@@ -147,8 +159,10 @@ internal fun suggestions(room: ChatRoom, session: Session): Suggestions? {
     val file = here?.file == true
     // Also for one that was put there whole, "/" and what follows it: what goes on from here depends on whose it is.
     val command by remember(room) { derivedStateOf { field.text.firstOrNull { !it.isWhitespace() } == '/' } }
-    LaunchedEffect(file, room.connected) { if (file) room.readPaths(session) }
-    LaunchedEffect(command, room.ready) { if (command) room.readCommands() }
+    // Another conversation goes on here with an agent and a folder of its own.
+    val chat = room.hello?.chat
+    LaunchedEffect(file, room.connected, chat) { if (file) room.readPaths(session) }
+    LaunchedEffect(command, room.ready, chat) { if (command) room.readCommands() }
     if (here == null) return null
     if (file) {
         val rows = remember(room.paths, here.word) { room.paths?.mentioned(here.word).orEmpty().map { Suggestion(it, it.substringBeforeLast('/', "")) } }

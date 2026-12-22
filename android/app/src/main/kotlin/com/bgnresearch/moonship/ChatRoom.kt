@@ -352,8 +352,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** They are read anew for each "@": the agent makes files meanwhile. */
     fun readPaths(session: Session) {
         val greeting = host.profile.greeting
-        // The chat's own folder, as its hello says; the Terminal's otherwise.
-        val folder = hello?.folder?.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
+        // The chat's own folder, once its hello says which; the Terminal's where it names none.
+        val folder = (hello ?: return).folder.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
             ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
         if (folder.isEmpty() || greeting == null) return
         named.read(anew = true) {
@@ -378,8 +378,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         items = line.items.toList()
         state = line.state
         followAsks()
-        // The ids of another conversation may be those of this one.
-        if (hello != null && line.hello?.chat != hello?.chat) { shelf.clear(); writing.anew() }
+        // The ids of another conversation may be those of this one, and its agent and its folder others.
+        if (hello != null && line.hello?.chat != hello?.chat) {
+            shelf.clear()
+            writing.anew()
+            offered.forget()
+            named.forget()
+        }
         hello = line.hello
         ready = line.ready
         if (change.reset) {
