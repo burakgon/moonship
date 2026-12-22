@@ -264,6 +264,27 @@ import UIKit
         #expect(browser.refusal?.again?.site.port == 5173 && page.trouble != nil)
     }
 
+    /// Nobody at the port on the computer is no lost network. A page of the web keeps the system's words.
+    @Test func aServerThatDoesNotAnswerIsNamed() async throws {
+        let browser = browser("one.invalid")
+        let web = try #require(browser.current)
+        browser.dial = { site, _, _ in try await Self.tunnel(to: site.port) }
+        browser.openTunnel(.init(site: try Site("5173")), on: nil, direct: Self.route)
+        await until { browser.opening == nil }
+        let served = try #require(browser.current)
+        #expect(served.forward != nil && web.forward == nil)
+        for code in [URLError.Code.networkConnectionLost, .cannotConnectToHost, .timedOut] {
+            for page in [web, served] {
+                page.webView(page.web, didFailProvisionalNavigation: nil, withError: URLError(code))
+            }
+            #expect(served.trouble == .failed(String(localized: "\("localhost:5173") didn’t respond.")))
+            #expect(web.trouble == .failed(URLError(code).localizedDescription))
+        }
+        served.webView(served.web, didFailProvisionalNavigation: nil, withError: URLError(.badServerResponse))
+        #expect(served.trouble == .failed(URLError(.badServerResponse).localizedDescription))
+        browser.reset()
+    }
+
     @Test func whatIsAskedForLastCounts() async throws {
         let browser = browser("one.invalid", "two.invalid")
         let calls = Calls()

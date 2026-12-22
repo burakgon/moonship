@@ -1,3 +1,4 @@
+"%@ didn’t respond." = "%@ yanıt vermedi.";
 "%@ of %@" = "%@ / %@";
 "%@ of %@ tokens · %lld%%" = "%1$@ / %2$@ token · %%%3$lld";
 "%@ • %@\n%@ · ~/.moonship-uploads" = "%@ • %@\n%@ · ~/.moonship-uploads";

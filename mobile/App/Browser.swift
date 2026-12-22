@@ -427,7 +427,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         case ended
         /// The system took its memory: read anew, it is back.
         case freed
-        /// An address did not load; the system's words for it.
+        /// An address did not load, and why.
         case failed(String)
         /// A link led to a file that no page can show: the page stays.
         case file
@@ -802,7 +802,12 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         let interrupted = error.domain == WKError.errorDomain || error.domain == "WebKitErrorDomain"
         guard error.code != NSURLErrorCancelled, !(interrupted && error.code == 102) else { return }
         failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        trouble = .failed(error.localizedDescription)
+        // The tunnel is there, and nobody at its end: the system would say
+        // that the network is lost.
+        let silent = [NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut]
+        trouble = .failed(
+            forward != nil && silent.contains(error.code)
+                ? String(localized: "\(place) didn’t respond.") : error.localizedDescription)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
