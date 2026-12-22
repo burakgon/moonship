@@ -183,4 +183,25 @@ extension PatchTests {
         book.close(on: page)
         #expect(book.draft(on: page) == nil)
     }
+
+    @Test @MainActor func aNoteOpenedAgainKeepsWhatWasChangedOfIt() throws {
+        let page = ReviewSource("A", staged: false, version: nil)
+        let note = ReviewComment(
+            source: page, range: 4...4, anchor: ReviewAnchor(rows: [], above: [], below: [], alone: true), quote: "A",
+            text: "Why two?")
+        let book = ReviewBook([note])
+        try book.open(note)
+        book.type("Why two, and not three?", on: page)
+        // Back to the list of the notes, and in again from there.
+        try book.open(note)
+        #expect(book.draft(on: page)?.text == "Why two, and not three?" && book.notes == [note])
+        // Emptied, it is opened as it was saved.
+        book.type(" ", on: page)
+        try book.open(note)
+        #expect(book.draft(on: page) == note)
+        // Another note takes the field: what was changed is saved in its place.
+        book.type("Why two of them?", on: page)
+        try book.open(ReviewComment(source: page, range: 9...9, anchor: note.anchor, quote: "A"))
+        #expect(book.notes.map(\.text) == ["Why two of them?"] && book.notes[0].id == note.id)
+    }
 }

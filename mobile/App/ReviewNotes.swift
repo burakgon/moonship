@@ -132,9 +132,13 @@ final class ReviewBook {
     func draft(on page: ReviewSource) -> ReviewComment? { drafts[page.page] }
 
     /// Opens the field for `note`. What was typed in it for other lines is
-    /// kept as their note.
+    /// kept as their note; a note that stands in it already stays there with
+    /// what was changed of it.
     func open(_ note: ReviewComment) throws {
-        if let draft = drafts[note.source.page], draft.id != note.id, draft.written { try save(draft) }
+        if let draft = drafts[note.source.page], draft.written {
+            guard draft.id != note.id else { return }
+            try save(draft)
+        }
         drafts[note.source.page] = note
     }
 
