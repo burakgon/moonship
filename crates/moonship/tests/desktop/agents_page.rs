@@ -741,6 +741,52 @@ fn each_change_goes_to_the_computer_in_the_words_of_profiles_and_the_page_shows_
     until(|| !app.scene().contains("\nagents page "));
 }
 
+/// What was refused of one profile stays with that profile: the one chosen
+/// next shows what it has itself, and the first, chosen again, what was
+/// typed for it, to be put right. It showed the other's name and arguments,
+/// and a press in the field and out of it kept them there.
+#[test]
+fn what_is_refused_of_one_profile_is_there_again_with_it_and_never_what_another_has() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    std::fs::write(host.0.join("config/profiles"), profiles_file(&host.0) + "\n[claude@home]\nname = Home\narguments = --verbose\n").unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    let long = "x".repeat(41);
+    for (field, typed, why, others) in [("name", long.as_str(), "Name is at most 40 characters", "Home"), ("arguments", "--append-system-prompt \"Be brief", "quote", "--verbose")] {
+        settled(&mut app);
+        app.click(&format!("agents-field {field}"));
+        app.ask("command 21");
+        app.ask(&format!("commit {typed}"));
+        send_key(&mut app, RETURN, 0);
+        holds(&mut app, "agents-refused local.claude@work ", why);
+        app.click("agents-account local.claude@home");
+        see(&mut app, "\nagents-detail local.claude@home ");
+        reads(&mut app, &format!("agents-field {field} "), &format!(" | {others}"));
+        assert!(!app.scene().contains("\nagents-refused "), "{}", app.scene());
+        app.click("agents-account local.claude@work");
+        see(&mut app, "\nagents-detail local.claude@work ");
+        reads(&mut app, &format!("agents-field {field} "), &format!(" | {typed}"));
+        holds(&mut app, "agents-refused local.claude@work ", why);
+        // Into the field and out of it: what it has is still its own.
+        app.click(&format!("agents-field {field}"));
+        app.click("agents-account local.claude@home");
+        see(&mut app, "\nagents-detail local.claude@home ");
+        app.click("agents-account local.claude@work");
+        see(&mut app, "\nagents-detail local.claude@work ");
+        app.click(&format!("agents-field {field}"));
+        send_key(&mut app, ESCAPE, 0);
+        until(|| !app.scene().contains("\nagents-refused "));
+    }
+    settled(&mut app);
+    let file = profiles_file(&host.0);
+    assert!(file.contains("\nname = Work\n") && file.contains("\narguments = --chrome\n"), "{file}");
+}
+
 #[test]
 fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
     let host = Client::new();

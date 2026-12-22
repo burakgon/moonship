@@ -783,6 +783,9 @@ pub struct Agents {
     sending: Option<(Job, mpsc::Receiver<Answer>)>,
     /// What a computer refused last: of which account and control, and why.
     refused: Option<(usize, String, Control, String)>,
+    /// What was typed in the field that was refused, for when its account is
+    /// chosen again: until then the field is another's.
+    refused_words: String,
     /// An account just added with its own sign-in, which is signed in to
     /// finish.
     finishing: Option<String>,
@@ -850,6 +853,7 @@ impl Agents {
             queue: VecDeque::new(),
             sending: None,
             refused: None,
+            refused_words: String::new(),
             finishing: None,
             signing_after: false,
             signing: None,
@@ -1198,6 +1202,7 @@ impl Agents {
                     control => control,
                 };
                 self.refused = Some((job.section, job.id.clone(), control, why));
+                self.refused_words.clone_from(&job.shown);
                 // The form's field it is about takes the keys, or its
                 // select.
                 if job.control == Control::Add
@@ -1338,17 +1343,29 @@ impl Agents {
         }
     }
 
-    /// The fields show what the chosen account holds, where they do not
-    /// hold the keys nor a change on its way.
+    /// The fields that do not hold the keys show what the chosen account
+    /// holds: a change of it on its way, as it was sent, and what it was
+    /// refused, as it was typed, to be put right.
     fn refill(&mut self) {
         self.refill_env();
-        let Some(profile) = self.chosen_profile().cloned() else { return };
-        // A field refused keeps what was typed, to be put right.
-        if self.focus != Some(Spot::Field(Control::Name)) && self.on_its_way(Control::Name).is_none() && self.refusal(Control::Name).is_none() && self.name.value != profile.name {
-            self.name = TextField::new(profile.name.clone(), false);
+        let Some(profile) = self.chosen_profile() else { return };
+        for (control, held) in [(Control::Name, profile.name.clone()), (Control::Arguments, profile.arguments.clone())] {
+            if self.focus == Some(Spot::Field(control)) {
+                continue;
+            }
+            let words = match (self.on_its_way(control), self.refusal(control)) {
+                (Some(sent), _) => sent.to_owned(),
+                (None, Some(_)) => self.refused_words.clone(),
+                (None, None) => held,
+            };
+            if let Some(field) = self.field(control).filter(|field| field.value != words) {
+                *field = TextField::new(words, false);
+            }
         }
-        if self.focus != Some(Spot::Field(Control::Arguments)) && self.on_its_way(Control::Arguments).is_none() && self.refusal(Control::Arguments).is_none() && self.arguments.value != profile.arguments {
-            self.arguments = TextField::new(profile.arguments.clone(), false);
+        // The program's row is a field only while it is changed.
+        if !self.changing && self.refusal(Control::Program).is_some() {
+            self.program = TextField::new(self.refused_words.clone(), false);
+            self.changing = true;
         }
     }
 
@@ -1443,6 +1460,7 @@ impl Agents {
         };
         if let Some(why) = refused {
             self.refused = Some((self.tab, profile.id.clone(), control, why.to_owned()));
+            self.refused_words = value;
             return false;
         }
         let words = vec![vec!["set".to_owned(), profile.id.clone(), control.word().to_owned(), value.clone()]];
