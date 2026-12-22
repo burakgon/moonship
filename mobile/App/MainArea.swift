@@ -167,7 +167,7 @@ struct MainArea: View {
         .fullScreenSurface(immersive)
         // Several panes stand on one ground with the tabs over them.
         .background(several ? theme.backdrop : Color(rgb: theme.background))
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .modifier(SessionName(host: host, tabsInBar: !firstRow && !immersive))
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
         // A pane zoomed to the whole screen hides every bar, its foot's too,
@@ -318,6 +318,24 @@ private struct NextWaiting: View {
             .badge(large ? 0 : count)
             .accessibilityValue(large ? Text(count, format: .number) : Text(verbatim: ""))
             .accessibilityIdentifier("next-waiting")
+    }
+}
+
+/// The session's name for the menu that a page over it opens from its way
+/// back: the tab in front, as the strip names it. Nothing shows it here: in
+/// the bar the tabs stand in the title's place.
+private struct SessionName: ViewModifier {
+    let host: Computer
+    /// On a Duo's cover they do not, and the way back there has no menu.
+    let tabsInBar: Bool
+
+    private var name: String {
+        guard tabsInBar, let terminal = host.selectedTerminal else { return "" }
+        return TabNames.title(terminal.facts.displayName, folder: terminal.workspaceFolder)
+    }
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(Text(verbatim: name)).navigationBarTitleDisplayMode(.inline)
     }
 }
 

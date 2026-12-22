@@ -65,8 +65,10 @@ private struct FolderChoice: View {
                         }
                         .modifier(FolderRowLook(id: "project-folder-" + row.name))
                     }
-                } footer: {
-                    if folders.limited { Text("Only the first folders are shown.") }
+                    if folders.limited {
+                        Text("Only the first folders are shown.").font(.footnote).foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    }
                 }
                 if rows.isEmpty {
                     Group {

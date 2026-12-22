@@ -13,7 +13,7 @@ struct RetryNotice: View {
         } description: {
             Text(verbatim: error).textSelection(.enabled)
         } actions: {
-            Button("Try again", action: retry).buttonStyle(.bordered)
+            Button("Try Again", action: retry).buttonStyle(.bordered)
         }
     }
 }
@@ -231,19 +231,18 @@ struct FolderPage: View {
         let rows = listing.shown(hidden: files.hidden)
         if !drafts.isEmpty {
             Section {
+                heading("On this device", first: true)
                 ForEach(drafts) { draftRow($0) }
-            } header: {
-                SectionTitle("On this device")
             }
         }
         if !recent.isEmpty {
             Section {
+                heading("Recently opened", first: drafts.isEmpty)
                 ForEach(recent) { row($0, named: "recent-file-") }
-            } header: {
-                SectionTitle("Recently opened")
             }
         }
         Section {
+            if !drafts.isEmpty || !recent.isEmpty { heading("In this folder") }
             if listing.trouble != nil || rows.isEmpty {
                 state
             } else {
@@ -253,9 +252,21 @@ struct FolderPage: View {
                         .onDisappear { listing.inSight.remove(file.id) }
                 }
             }
-        } header: {
-            if !drafts.isEmpty || !recent.isEmpty { SectionTitle("In this folder") }
         }
+    }
+
+    /// The name of a group of rows, over them: a row too, which passes under
+    /// the page's foot as they do.
+    private func heading(_ words: LocalizedStringKey, first: Bool = false) -> some View {
+        Group {
+            if first {
+                Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
+                    .titleRow(first: true)
+            } else {
+                TitleRow(words)
+            }
+        }
+        .listRowBackground(Color.clear)
     }
 
     /// Those of files in this folder first, then the others.
