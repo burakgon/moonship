@@ -113,11 +113,18 @@ pub struct Popup {
     pub anchor: Anchor,
     /// The row the keys or the pointer are on.
     pub on: Option<usize>,
-    /// Its sub-menu, open, and whether the keys are in it.
+    /// Its sub-menu, open, the row it is of, and whether the keys are in
+    /// it.
     sub: Option<Box<Popup>>,
+    sub_of: usize,
     keys_in_sub: bool,
-    /// A row whose sub-menu opens once the pointer rests.
+    /// A row that is gone to once the pointer rests there: its sub-menu
+    /// opens, and the one of another row closes.
     resting: Option<(usize, Instant)>,
+    /// Where the pointer is, and where it came from: two places, each some
+    /// way from the next, as one step of it alone tells no direction.
+    pointer: Option<(f64, f64)>,
+    way: Vec<(f64, f64)>,
     typed: (String, Option<Instant>),
     /// How far it is scrolled, in pixels, where it is taller than the
     /// window.
@@ -229,7 +236,7 @@ fn wide(lines: &[Line], lead: bool, two_lines: bool, sub: bool, scale_: f64) -> 
 
 impl Popup {
     pub fn new(lines: Vec<Line>, anchor: Anchor) -> Self {
-        Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, two_lines: false, opened: Instant::now(), pressed: false }
+        Self { lines, anchor, on: None, sub: None, sub_of: 0, keys_in_sub: false, resting: None, pointer: None, way: Vec::new(), typed: (String::new(), None), top: 0, two_lines: false, opened: Instant::now(), pressed: false }
     }
 
     /// Where it lies in a window of `size` pixels: under its button and
@@ -378,8 +385,33 @@ impl Popup {
             sub.on = sub.step_from(None, 1);
         }
         self.sub = Some(Box::new(sub));
+        (self.on, self.sub_of) = (Some(at), at);
         self.keys_in_sub = keys;
         self.resting = None;
+        self.way = self.pointer.into_iter().collect();
+    }
+
+    /// Whether the pointer, now at `x`, `y`, is on its way to the sub-menu:
+    /// the rows it crosses are not what it is for.
+    fn heads_for_sub(&mut self, x: f64, y: f64, size: (usize, usize), scale_: f64) -> bool {
+        let apart = |from: &(f64, f64)| (x - from.0).hypot(y - from.1) >= 4. * scale_;
+        let from = self.way.iter().rev().copied().find(apart);
+        if self.way.last().is_none_or(apart) {
+            self.way.drain(..self.way.len().saturating_sub(1));
+            self.way.push((x, y));
+        }
+        self.pointer = Some((x, y));
+        let Some(sub) = &self.sub else { return false };
+        // This near to where it was as that opened, it may be.
+        let Some(from) = from else { return true };
+        let r = sub.lay_out(size, scale_).rect;
+        // Its near edge, and where the pointer is once it is there, a row
+        // more or less: a hand draws no straight line.
+        let near = f64::from(if f64::from(r.x) > from.0 { r.x } else { r.x + r.width });
+        let (by, far) = (x - from.0, near - from.0);
+        let arrives = from.1 + (y - from.1) * far / by;
+        let slack = px(scale::MENU_ROW, scale_);
+        by * far > 0. && f64::from(r.y - slack) <= arrives && arrives <= f64::from(r.y + r.height + slack)
     }
 
     /// Whether a sub-menu is waiting to open: the window wakes for it.
@@ -391,12 +423,13 @@ impl Popup {
         self.sub.as_ref().and_then(|sub| sub.waits())
     }
 
-    /// What its moment of rest opened: a row's sub-menu, also in the place
-    /// of another row's that was open.
+    /// What its moment of rest did: the row the pointer is on opened its
+    /// sub-menu, also in the place of another row's that was open.
     pub fn tick(&mut self, size: (usize, usize), scale_: f64) -> bool {
         match self.resting {
             Some((at, since)) if since.elapsed() >= REST => {
                 let layout = self.lay_out(size, scale_);
+                (self.on, self.sub, self.keys_in_sub, self.resting) = (Some(at), None, false, None);
                 self.open_sub(at, &layout, false);
                 true
             }
@@ -425,6 +458,7 @@ impl Popup {
             }
             Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => Took::Stay,
             Event::Left => {
+                self.resting = None;
                 if self.sub.is_none() {
                     self.on = None;
                 }
@@ -518,13 +552,15 @@ impl Popup {
 
     fn mouse(&mut self, mouse: &desktop::window::Mouse, size: (usize, usize), scale_: f64) -> Took {
         let layout = self.lay_out(size, scale_);
+        let heads_for_sub = self.heads_for_sub(mouse.x, mouse.y, size, scale_);
         // Its sub-menu first, where the pointer is over it.
         if let Some(sub) = &mut self.sub {
             let inside = sub.lay_out(size, scale_).rect.contains(mouse.x, mouse.y);
             if inside || sub.sub.is_some() {
                 let took = sub.input(&Event::Mouse(*mouse), size, scale_);
                 if inside {
-                    self.keys_in_sub = true;
+                    // The rows it crossed on its way here are done with.
+                    (self.on, self.keys_in_sub, self.resting) = (Some(self.sub_of), true, None);
                 }
                 if took != Took::Pass && (inside || took != Took::Close) {
                     return took;
@@ -535,11 +571,16 @@ impl Popup {
         match mouse.kind {
             MouseKind::Moved | MouseKind::Dragged => {
                 if let Some(at) = row {
-                    if self.on != Some(at) {
+                    if self.on == Some(at) {
+                        // Back from a row it only crossed.
+                        self.resting = self.resting.filter(|&(rests, _)| rests == at);
+                    } else if heads_for_sub {
+                        self.resting = Some((at, Instant::now()));
+                    } else {
                         self.on = Some(at);
                         let opens = self.usable(at) && self.row(at).is_some_and(|row| !row.sub.is_empty());
-                        // Another row: its sub-menu goes after the same
-                        // rest, unless the pointer is on its way to it.
+                        // Another row: the sub-menu of the one before goes,
+                        // where this one has its own after the same rest.
                         if self.sub.is_some() && !opens {
                             (self.sub, self.keys_in_sub) = (None, false);
                         }
@@ -548,8 +589,10 @@ impl Popup {
                     if self.sub.is_none() {
                         self.keys_in_sub = false;
                     }
-                } else if self.sub.is_none() && layout.rect.contains(mouse.x, mouse.y) {
-                    self.on = None;
+                } else if self.sub.is_some() {
+                    self.resting = None;
+                } else if layout.rect.contains(mouse.x, mouse.y) {
+                    (self.on, self.resting) = (None, None);
                 }
                 Took::Stay
             }
@@ -854,6 +897,67 @@ mod tests {
         assert_eq!(rest_on(&mut popup, 0).as_deref(), Some("Split"));
         assert_eq!(rest_on(&mut popup, 1).as_deref(), Some("Off"));
         assert!(popup.waits().is_none() && !popup.tick(size, 1.));
+    }
+
+    #[test]
+    fn a_sub_menu_stays_while_the_pointer_goes_to_it_over_other_rows() {
+        let with = |title: &str, rows: &[&str]| Line::Row(Row { title: title.into(), sub: rows.iter().map(|title| row(title)).collect(), ..Row::default() });
+        let lines = vec![with("Group", &["None", "Work", "Home", "New Group…"]), with("Move To", &["Left", "Right", "Up", "Down"]), row("Rename…"), row("Close")];
+        let size = (900, 600);
+        // To its right, and to its left where there is no room at the right.
+        for anchor in [Anchor::At(100, 100), Anchor::UnderEnd(Rect { x: 700, y: 80, width: 40, height: 20 })] {
+            let mut popup = Popup::new(lines.clone(), anchor);
+            let rows = popup.lay_out(size, 1.).lines;
+            let middle = |r: Rect| (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2));
+            fn go(popup: &mut Popup, (x, y): (f64, f64), size: (usize, usize)) {
+                let moved = desktop::window::Mouse { kind: MouseKind::Moved, button: 0, x, y, modifiers: 0, clicks: 0 };
+                assert_eq!(popup.input(&Event::Mouse(moved), size, 1.), Took::Stay);
+            }
+            fn rest(popup: &mut Popup, size: (usize, usize)) -> bool {
+                popup.resting = popup.resting.map(|(at, _)| (at, Instant::now() - REST));
+                popup.tick(size, 1.)
+            }
+            let named = |popup: &Popup| popup.sub.as_ref().map(|sub| match &sub.lines[0] {
+                Line::Row(row) => row.title.clone(),
+                _ => String::new(),
+            });
+            // In a line from the first row to the last one of what it opened,
+            // over the rows under it, the next of which opens one too.
+            let from = middle(rows[0]);
+            go(&mut popup, from, size);
+            assert!(rest(&mut popup, size));
+            let to = middle(popup.sub.as_ref().unwrap().lay_out(size, 1.).lines[3]);
+            let mut crossed = std::collections::BTreeSet::new();
+            for step in 1..=40 {
+                let at = (from.0 + (to.0 - from.0) * f64::from(step) / 40., from.1 + (to.1 - from.1) * f64::from(step) / 40.);
+                go(&mut popup, at, size);
+                crossed.extend(rows.iter().position(|r| r.contains(at.0, at.1)));
+                assert_eq!((popup.on, named(&popup).as_deref()), (Some(0), Some("None")), "{anchor:?} {step}");
+            }
+            assert!(crossed.contains(&1), "{crossed:?}");
+            // Nothing it crossed takes the place of what it came to.
+            assert!(popup.waits().is_none() && !rest(&mut popup, size) && named(&popup).as_deref() == Some("None"));
+            assert_eq!(popup.sub.as_ref().and_then(|sub| sub.on), Some(3));
+            // It stops on its way: the row it stops on is what it is for.
+            go(&mut popup, from, size);
+            let on_way = (from.0 + (to.0 - from.0) * 0.4, f64::from(rows[1].y + rows[1].height / 2));
+            go(&mut popup, on_way, size);
+            assert_eq!((popup.on, named(&popup).as_deref()), (Some(0), Some("None")), "{anchor:?}");
+            assert!(rest(&mut popup, size));
+            assert_eq!((popup.on, named(&popup).as_deref()), (Some(1), Some("Left")), "{anchor:?}");
+            // Straight down it is for the next row at once.
+            go(&mut popup, (on_way.0, middle(rows[2]).1), size);
+            assert_eq!((popup.on, named(&popup)), (Some(2), None), "{anchor:?}");
+            // At the foot of its row, the first step already leaves it.
+            let foot = (from.0, f64::from(rows[0].y + rows[0].height - 1));
+            go(&mut popup, foot, size);
+            assert!(rest(&mut popup, size));
+            let to = middle(popup.sub.as_ref().unwrap().lay_out(size, 1.).lines[2]);
+            for step in [0.01, 0.02, 0.1, 0.3, 0.6, 0.9, 1.] {
+                go(&mut popup, (foot.0 + (to.0 - foot.0) * step, foot.1 + 1. + (to.1 - foot.1 - 1.) * step), size);
+                assert_eq!((popup.on, named(&popup).as_deref()), (Some(0), Some("None")), "{anchor:?} {step}");
+            }
+        }
     }
 
     #[test]
