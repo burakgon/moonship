@@ -8,6 +8,7 @@ helper). SET is one of:
 
     main        a display, three windows, a browser page and a simulator
     many        main with enough windows to scroll
+    long        main, and windows with names longer than a narrow list is wide
     viewonly    main, and the pointer and the keyboard are not allowed
     none        nothing at all
     permission  macOS has not allowed screen recording
@@ -54,6 +55,13 @@ def shared(name):
         sources[4:4] = [
             surface(f"window-{title.lower()}", "window", title, f"{title} · {n}", 900 + n * 40, 700)
             for n, title in enumerate(titles, 1)
+        ]
+    elif name == "long":
+        sources[2:2] = [
+            surface("window-code", "window", "Visual Studio Code", "row.rs · orbit", 1512, 982),
+            surface("window-slides", "window", "Microsoft PowerPoint", "Frame times.pptx", 2560, 1410),
+            surface("window-settings", "window", "System Settings", "Displays", 723, 1018),
+            surface("window-chrome", "window", "Google Chrome", "Pull requests · orbit", 1440, 900),
         ]
     elif name == "viewonly":
         allows = False

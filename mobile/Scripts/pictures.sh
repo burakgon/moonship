@@ -26,7 +26,7 @@
 #       -MoonshipTestWindow ID opens one of them.
 #   pictures.sh screens SET|off|on|revoked|stall|go|log
 #       What that computer shares from now on: a SET of lab-screens.py (main,
-#       the default, many, viewonly, none, permission, gone, resized, covered,
+#       the default, many, long, viewonly, none, permission, gone, resized, covered,
 #       broken, wide, tall); sharing itself off or on; every device's key
 #       revoked (-MoonshipTestDirect new gets another); the helper made to
 #       answer no one, and to go on; and what input reached it, a line each.

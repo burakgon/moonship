@@ -356,19 +356,13 @@ private struct ClosesWith: ViewModifier {
     }
 }
 
-/// One of them: whose it is, what it shows, and how large.
-private struct LiveRow: View {
+/// One of them: whose it is, what it shows, and how large. Its size stands
+/// beside the name, or under it where the two have no room in one line.
+struct LiveRow: View {
     let surface: SharedSurface
     /// It opens over the list, not beside it.
     let opens: Bool
     @Environment(\.dynamicTypeSize) private var type
-
-    private var size: some View {
-        Text(verbatim: "\(surface.width) × \(surface.height)").font(.system(.footnote, design: .monospaced))
-            .foregroundStyle(Ink.secondary)
-            // Whole, however narrow the list and large the text.
-            .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
-    }
 
     var body: some View {
         let large = type.isAccessibilitySize
@@ -377,23 +371,45 @@ private struct LiveRow: View {
                 Image(systemName: surface.kind.icon).foregroundStyle(Ink.secondary).frame(width: 26)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: surface.name).lineLimit(large ? 2 : 1)
-                if !surface.title.isEmpty, surface.title != surface.name {
-                    Text(verbatim: surface.title).font(.subheadline).foregroundStyle(Ink.secondary)
-                        .lineLimit(large ? 2 : 1)
-                }
+            if large {
                 // At the largest sizes the words need the row's whole width.
-                if large { size }
+                words(over: true)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    words(over: false)
+                    words(over: true)
+                }
             }
-            Spacer(minLength: 4)
-            if !large { size.fixedSize() }
             if opens {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
         }
         .frame(minHeight: 36).contentShape(.rect)
+    }
+
+    /// `over`: they stand over the size, not beside it.
+    private func words(over: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: surface.name).lineLimit(over ? 2 : 1)
+                if !surface.title.isEmpty, surface.title != surface.name {
+                    // A title may be cut: it has no say in where the size goes.
+                    Text(verbatim: surface.title).font(.subheadline).foregroundStyle(Ink.secondary)
+                        .lineLimit(type.isAccessibilitySize ? 2 : 1).frame(idealWidth: 0, alignment: .leading)
+                }
+                if over { size }
+            }
+            Spacer(minLength: 4)
+            if !over { size.fixedSize() }
+        }
+    }
+
+    private var size: some View {
+        Text(verbatim: "\(surface.width) × \(surface.height)").font(.system(.footnote, design: .monospaced))
+            .foregroundStyle(Ink.secondary)
+            // Whole, however narrow the list and large the text.
+            .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
     }
 }
 

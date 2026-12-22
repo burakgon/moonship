@@ -2,6 +2,7 @@ import Foundation
 import MoonshipBridge
 import MoonshipLink
 import Network
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -40,6 +41,27 @@ import Testing
         // A Mac whose displays are all off has none to list, and nothing to search.
         let bare = Page(catalog: .available, empty: true, paired: true, reachable: true, online: true, trouble: nil)
         #expect(bare == .nothing)
+    }
+
+    @Test func aNameIsNotCutForTheSizeBesideIt() {
+        // As narrow as the list beside a picture on an open Duo.
+        func height(
+            _ name: String, _ type: DynamicTypeSize, title: String = "orbit", width: CGFloat = 300
+        ) -> CGFloat {
+            let surface = SharedSurface(
+                id: "window-1", kind: .window, name: name, title: title, width: 2560, height: 1440)
+            let row = LiveRow(surface: surface, opens: false).dynamicTypeSize(type)
+            return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 1000)).height
+        }
+        #expect(height("Studio Display", .large) == height("Safari", .large))
+        for type in [DynamicTypeSize.xxLarge, .xxxLarge] {
+            // Under the name, a third line.
+            #expect(height("Studio Display", type) > height("Safari", type) + 10)
+            #expect(height("Studio Display", type, width: 500) == height("Safari", type, width: 500))
+        }
+        // A long title is cut, and leaves the size where it is.
+        let title = "A window's title that is far longer than any list on a phone is wide"
+        #expect(height("Safari", .large, title: title) == height("Safari", .large))
     }
 
     @Test func aPictureThatEndedSaysWhatTheComputerKnowsOfIt() {
