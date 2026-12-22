@@ -372,4 +372,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
 - (NSString *)testLook {
   return self.reviewing ? (self.review.testDark ? @"dark" : @"light") : @"";
 }
+- (double)testScale {
+  return self.reviewing ? self.review.testScale : 0;
+}
 @end

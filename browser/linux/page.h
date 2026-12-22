@@ -281,6 +281,7 @@ bool captureRecording(const P &page);
 bool captureDraft(const P &page);
 bool captureReviewing(const P &page);
 std::vector<MenuItem> captureChoices(const P &page);
+double captureScale(const P &page);
 bool captureShared(const P &page);
 long captureSeconds(const P &page);
 unsigned captureRecorder(const P &page);

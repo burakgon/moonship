@@ -914,9 +914,11 @@ struct Review {
   }
 };
 
-// The picture keeps its shape inside the canvas.
+// The picture keeps its shape inside the canvas. It is as large as there is
+// room for, and a small one no larger than it is: blown up it would only be
+// blurred.
 void area(Review *r, int w, int h, double &x, double &y, double &scale) {
-  scale = MIN((double)w / MAX(1, r->width), (double)h / MAX(1, r->height));
+  scale = MIN(1, MIN((double)w / MAX(1, r->width), (double)h / MAX(1, r->height)));
   x = (w - r->width * scale) / 2;
   y = (h - r->height * scale) / 2;
 }
@@ -1566,6 +1568,13 @@ bool captureDraft(const P &page) { return page->capture && page->capture->review
 bool captureReviewing(const P &page) { return captureDraft(page) && page->capture->review->visible; }
 std::vector<MenuItem> captureChoices(const P &page) {
   return captureReviewing(page) ? page->capture->review->choices() : std::vector<MenuItem>();
+}
+double captureScale(const P &page) {
+  Review *r = captureReviewing(page) ? page->capture->review.get() : nullptr;
+  double x, y, scale = 0;
+  if (r && r->canvas)
+    area(r, gtk_widget_get_width(r->canvas), gtk_widget_get_height(r->canvas), x, y, scale);
+  return scale;
 }
 bool captureShared(const P &page) { return page->capture && !page->capture->feedback.isNull(); }
 long captureSeconds(const P &page) { return page->capture ? page->capture->seconds : 0; }

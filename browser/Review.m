@@ -25,9 +25,11 @@
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
   return YES;
 }
+// As large as there is room for, and a small picture no larger than a point
+// to each of its pixels: blown up it would only be blurred.
 - (NSRect)area {
   NSSize size = self.image.size;
-  CGFloat scale = MIN(NSWidth(self.bounds) / size.width, NSHeight(self.bounds) / size.height);
+  CGFloat scale = MIN(1, MIN(NSWidth(self.bounds) / size.width, NSHeight(self.bounds) / size.height));
   size = NSMakeSize(size.width * scale, size.height * scale);
   return NSMakeRect(NSMidX(self.bounds) - size.width / 2, NSMidY(self.bounds) - size.height / 2,
                     size.width, size.height);
@@ -686,6 +688,9 @@ static NSColor *byLook(unsigned light, unsigned dark) {
                       : item.enabled     ? item.title
                                          : [NSString stringWithFormat:@"(%@)", item.title]];
   return rows;
+}
+- (double)testScale {
+  return self.canvas ? NSWidth(self.canvas.area) / self.canvas.image.size.width : 0;
 }
 - (BOOL)testDark {
   return isDark(self.panel.effectiveAppearance);

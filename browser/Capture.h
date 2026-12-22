@@ -21,6 +21,7 @@
 - (BOOL)testReview:(NSString *)action;
 - (NSArray *)testChoices;
 - (NSString *)testLook;
+- (double)testScale;
 @end
 
 @interface Review : NSObject <NSWindowDelegate>
@@ -35,5 +36,6 @@
 - (BOOL)hasCover;
 - (BOOL)testClick:(NSString *)action;
 - (NSArray *)testChoices;
+- (double)testScale;
 - (BOOL)testDark;
 @end

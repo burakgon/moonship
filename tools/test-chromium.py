@@ -1032,6 +1032,13 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("feedback", tab) is None
         state("click-review-discard")
         assert not state()["draft"]
+        # A small picture stays as large as it is: blown up it is a blur.
+        run("viewport", tab, "160", "90")
+        choose(int(tab), "Mark Up Screenshot…")
+        wait_for_draft()
+        assert 0 < state()["scale"] <= 1, state()
+        state("click-review-discard")
+        run("viewport", tab, "reset")
 
         def check_video(path, minimum_frames=1):
             movie = path.read_bytes()

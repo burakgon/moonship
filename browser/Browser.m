@@ -1985,9 +1985,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"capturing" : @(page.capture.busy || page.markWhenShown),
     @"draft" : @(page.capture.draft),
     @"reviewing" : @(page.capture.reviewing),
-    // What the mark-up window's "…" offers, and its look.
+    // What the mark-up window's "…" offers, its look, and how large a pixel
+    // of the picture is in it.
     @"choices" : page.capture.testChoices ?: @[],
     @"look" : page.capture.testLook ?: @"",
+    @"scale" : @(page.capture.testScale),
     @"feedback" : @(page.capture.feedback != nil),
     @"failure" : page.capture.failure ?: @"",
     @"dragging" : @(dragging),
