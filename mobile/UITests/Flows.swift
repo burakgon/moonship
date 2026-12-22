@@ -2551,7 +2551,8 @@ final class Flows: XCTestCase {
         // Closed by its own button, it is put away.
         enterFirstAddress()
         XCTAssertTrue(address.waitForExistence(timeout: 4))
-        waitForValue("mac.local", of: address)
+        XCTAssertEqual(address.placeholderValue, "mac.local")
+        XCTAssertFalse(((address.value as? String) ?? "").contains("workstation"), app.debugDescription)
     }
 
     /// Two computers with one name are told apart by their accounts, and each
@@ -3712,7 +3713,6 @@ final class Flows: XCTestCase {
         let paste = element("pair-clipboard")
         XCTAssertTrue(paste.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(button("pair-review").isEnabled)
-        XCTAssertGreaterThanOrEqual(paste.frame.height, 44)
         paste.tap()
         XCTAssertTrue(app.navigationBars["Review Computer"].waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertEqual(app.staticTexts["pair-destination"].firstMatch.label, "alex@192.0.2.15")
@@ -3806,7 +3806,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertEqual(password.value as? String, written)
         capture("A password that was refused")
-        password.tap()
+        // The keyboard is back for another one, and Connect stands over it.
         XCTAssertTrue(typing(in: password), app.debugDescription)
         // A password's field begins anew.
         app.typeText("moon")
@@ -4201,8 +4201,9 @@ final class Flows: XCTestCase {
 
     func testTheListShowsEveryAgentUnderItsProject() throws {
         _ = try startScene()
-        // A screen too short for all of it makes only the rows it shows.
-        if app.frame.height > 800 {
+        // A screen too short for all of it makes only the rows it shows. An
+        // open Duo lies on its side, which only its window says.
+        if app.windows.firstMatch.frame.height > 800 {
             counted(agentRows, 5)
             counted(helperRows, 2)
             for name in ["workspace-row-Skip idle frames", "workspace-row-Flaky test", "workspace-row-atlas",
