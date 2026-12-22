@@ -1658,8 +1658,10 @@ impl Talk {
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.
             Press::Send if self.question_shown() => self.send_over_question(),
+            // Over an approval, as Return does: words begun under it are its
+            // no, those from before it wait their turn.
             Press::Send => {
-                if !self.instead() {
+                if !self.behind_the_card() && !self.instead() {
                     let adds = self.return_adds() || !self.working();
                     self.send(!adds);
                 }

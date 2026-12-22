@@ -409,13 +409,35 @@ impl Talk {
         self.choices().iter().any(|c| c.3)
     }
 
-    /// Words instead of an answer: the approval's "no", with them.
+    /// Words instead of an answer: the approval's "no", with them. Not
+    /// about trust, which takes none, and not those written before the card
+    /// came: a no without them would answer it in their place.
     pub fn instead(&mut self) -> bool {
+        if self.open_ask().is_some_and(of_trust) || self.asking.as_ref().is_some_and(|a| a.before) {
+            return false;
+        }
         let Some(no) = self.choices().into_iter().find(|c| c.3).map(|c| c.0) else { return false };
         if self.composer.text().trim().is_empty() {
             return false;
         }
         self.allow(&no);
+        true
+    }
+
+    /// Words written before an approval came are a message of their own:
+    /// they go to wait their turn, by Return and by the button. Whether the
+    /// field holds such words.
+    pub fn behind_the_card(&mut self) -> bool {
+        let before = self.asking.as_ref().is_some_and(|a| a.before) && self.open_ask().is_some_and(|a| a.str("of") == "allow");
+        if !before || self.composer.empty() {
+            return false;
+        }
+        self.send(true);
+        // Only what went says so; one that sends nothing changes nothing,
+        // and the words stay their own.
+        if self.composer.empty() {
+            self.composer.warning = Some(WAITS.to_owned());
+        }
         true
     }
 
@@ -490,16 +512,9 @@ impl Talk {
                 }
                 return true;
             }
-            // Words written before the card came are a message of their
-            // own: Return sends them to wait their turn.
             if enter && held & modifiers::SHIFT == 0 && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
-                // Only what went says so; a Return that sends nothing
-                // changes nothing, and the words stay their own.
                 if !key.repeat {
-                    self.send(true);
-                    if self.composer.empty() {
-                        self.composer.warning = Some(WAITS.to_owned());
-                    }
+                    self.behind_the_card();
                 }
                 return true;
             }

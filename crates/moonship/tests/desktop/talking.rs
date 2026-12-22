@@ -3168,6 +3168,75 @@ fn words_begun_before_a_card_and_typed_on_after_it_never_answer_it() {
     }
 }
 
+/// The button sends as Return does: words begun before an approval came wait
+/// their turn and leave it open, and those written under it are its no.
+#[test]
+fn the_send_button_over_an_approval_does_as_return_does() {
+    for under in [false, true] {
+        let host = Client::new();
+        let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"write notes/u1.txt: quick 1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"q0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}
+{"after":2000,"hold":true,"set":[{"id":"q3","kind":"ask","turn":"i2","of":"allow","title":"Write notes/u1.txt?","code":"quick 1","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"q4","kind":"text","turn":"i2","text":"Wrote it."}]}
+{"after":0,"end":"done"}
+"#;
+        let id = play(&host, script);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask q0 ");
+        host.ok(&["chat", "answer", &id, "q0", "allow"]);
+        until(|| !app.scene().contains("\ntalk-ask q0 "));
+        if under {
+            see(&mut app, "\ntalk-ask q3 ");
+        }
+        app.ask("commit write it in docs");
+        until(|| composer(&mut app) == "write it in docs");
+        if !under {
+            assert!(!app.scene().contains("talk-ask q3"), "the card came before the words: the test proves nothing");
+            see(&mut app, "\ntalk-ask q3 ");
+        }
+        // Past the time in which a press may be meant for what stood there.
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        app.click("talk-dock send");
+        until(|| composer(&mut app).is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let (answer, all) = (answer_of(&host, &id, "q3"), host.ok(&["chat", "read", &id, "--json"]));
+        let waits = all.lines().any(|l| l.contains(r#""text":"write it in docs""#) && l.contains(r#""state":"waiting""#));
+        if under {
+            assert!(!waits && answer.as_deref().is_some_and(|a| a.contains(r#""choice":"deny""#) && a.contains(r#""words":"write it in docs""#)), "{answer:?}\n{all}");
+        } else {
+            assert!(waits && answer.is_none(), "{answer:?}\n{all}");
+            assert!(app.scene().contains("It waits its turn: it goes once the question above is answered."), "{}", app.scene());
+        }
+    }
+}
+
+/// Words written over the question of trust are no answer to it: by the
+/// button too they wait for the agent.
+#[test]
+fn the_send_button_over_the_question_of_trust_answers_nothing() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/orbit","why":"It can run commands.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","text":"Here."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card choice-trust ");
+    app.ask("commit Then run the tests");
+    until(|| composer(&mut app) == "Then run the tests");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.click("talk-dock send");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("Then run the tests"));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(answer_of(&host, &id, "trust-1").is_none(), "words are no answer about trust: {:?}", answer_of(&host, &id, "trust-1"));
+    assert_eq!(composer(&mut app), "");
+}
+
 /// A Return that sends nothing changes nothing: words that stood in the
 /// field before the card came stay a message of their own after it, and a
 /// second Return never makes them the card's answer.
