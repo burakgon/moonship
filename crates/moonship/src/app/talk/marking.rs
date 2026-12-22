@@ -65,6 +65,10 @@ const TOOLS: [(Tool, &str, &str, &str); 6] = [
     (Tool::Cover, "Cover", "c", "Drag over what nobody should see: it is black in the picture that goes."),
 ];
 
+/// Cover stands apart from the others, after the inks they draw with: it is
+/// black whatever the ink. The browser's editor has the same order.
+const COVER: usize = TOOLS.len() - 1;
+
 /// The inks, the browser's red first.
 pub const INKS: [(&str, [u8; 3]); 6] =
     [("Red", [0xe6, 0x14, 0x30]), ("Yellow", [0xff, 0xcc, 0x00]), ("Green", [0x30, 0xc0, 0x50]), ("Blue", [0x0a, 0x84, 0xff]), ("White", [0xff, 0xff, 0xff]), ("Black", [0, 0, 0])];
@@ -474,36 +478,35 @@ fn places(frame: &Frame, size: (usize, usize)) -> Places {
     let done = Rect { x: room.x + room.width - px(12.) - button("Done"), y: room.y + px((BAR - 28.) / 2.), width: button("Done"), height: px(28.) };
     let cancel = Rect { x: done.x - px(8.) - button("Cancel"), width: button("Cancel"), ..done };
     let title = Rect { x: room.x + px(20.), width: (cancel.x - px(12.) - room.x - px(20.)).max(0), ..done };
-    // The tools, then the inks, then Undo and Redo: in one row where they
-    // go, the inks and Undo under the tools where they do not.
+    // The tools that draw, the inks, Cover, then Undo and Redo: in one row
+    // where they go, all but the first under them where they do not.
     let tool = |label: &str| px(text::wide(Style::Message, label) + 22.);
-    let tools_wide: i32 = TOOLS.iter().map(|t| tool(t.1)).sum::<i32>() + px(4.);
-    let inks_wide = px(INKS.len() as f64 * 26.);
+    let tools_wide: i32 = TOOLS[..COVER].iter().map(|t| tool(t.1)).sum::<i32>() + px(4.);
+    let inks_wide = px(INKS.len() as f64 * 26. - 2.);
+    let cover_wide = tool(TOOLS[COVER].1) + px(4.);
     let undo_wide = tool("Undo") + px(4.) + tool("Redo");
-    let gap = px(20.);
-    let narrow = room.width < px(NARROW) || tools_wide + inks_wide + undo_wide + 2 * gap > room.width - px(24.);
+    let (after, gap) = (inks_wide + cover_wide + undo_wide, px(20.));
+    let narrow = room.width < px(NARROW) || tools_wide + after + 3 * gap > room.width - px(24.);
     let rows = if narrow { 2. } else { 1. };
     let foot = px(rows * (ROW + 10.) + 14.);
     let bottom = room.y + room.height - foot + px(7.);
-    let mut tools = Vec::new();
-    let place_tools = |x: i32, y: i32, tools: &mut Vec<Rect>| {
-        let mut x = x + px(2.);
-        for t in TOOLS {
-            let r = Rect { x, y: y + px(2.), width: tool(t.1), height: px(ROW - 4.) };
-            x += r.width;
-            tools.push(r);
-        }
-    };
-    let (inks_x, inks_y) = if narrow {
-        place_tools(room.x + (room.width - tools_wide) / 2, bottom, &mut tools);
-        (room.x + (room.width - inks_wide - gap - undo_wide) / 2, bottom + px(ROW + 10.))
+    let (tools_x, inks_x, inks_y, gap) = if narrow {
+        let gap = gap.min((room.width - px(16.) - after) / 2).max(px(6.));
+        (room.x + (room.width - tools_wide) / 2, room.x + (room.width - after - 2 * gap) / 2, bottom + px(ROW + 10.), gap)
     } else {
-        let x = room.x + (room.width - tools_wide - inks_wide - undo_wide - 2 * gap) / 2;
-        place_tools(x, bottom, &mut tools);
-        (x + tools_wide + gap, bottom)
+        let x = room.x + (room.width - tools_wide - after - 3 * gap) / 2;
+        (x, x + tools_wide + gap, bottom, gap)
     };
     let inks = (0..INKS.len()).map(|n| Rect { x: inks_x + px(n as f64 * 26.), y: inks_y + px((ROW - 24.) / 2.), width: px(24.), height: px(24.) }).collect();
-    let undo = Rect { x: inks_x + inks_wide + gap, y: inks_y, width: tool("Undo"), height: px(ROW) };
+    let cover_x = inks_x + inks_wide + gap;
+    let mut tools = Vec::new();
+    let mut x = tools_x + px(2.);
+    for (n, t) in TOOLS.iter().enumerate() {
+        let (x_of, y) = if n == COVER { (cover_x + px(2.), inks_y) } else { (x, bottom) };
+        tools.push(Rect { x: x_of, y: y + px(2.), width: tool(t.1), height: px(ROW - 4.) });
+        x += tool(t.1);
+    }
+    let undo = Rect { x: cover_x + cover_wide + gap, y: inks_y, width: tool("Undo"), height: px(ROW) };
     let redo = Rect { x: undo.x + undo.width + px(4.), width: tool("Redo"), ..undo };
     let side = px(if room.width < px(NARROW) { 12. } else { 24. });
     let canvas = Rect { x: room.x + side, y: room.y + px(BAR), width: (room.width - 2 * side).max(1), height: (room.height - px(BAR) - foot - px(4.)).max(1) };
@@ -971,8 +974,10 @@ impl Talk {
         let accent = t.blue();
         p.fill(places.done, 8., if busy { tint(c.label, 0x0c) } else { tint(accent, if hover == Some(Spot::Done) { 0xe6 } else { 0xff }) });
         p.text(places.done, "Done", Style::Heading, Align::Center, if busy { c.tertiary } else { [0xff, 0xff, 0xff] });
-        // The tools, as one control; the inks; Undo and Redo.
-        if let (Some(first), Some(last)) = (places.tools.first(), places.tools.last()) {
+        // The tools that draw, as one control; the inks; Cover; Undo and
+        // Redo.
+        for of in [&places.tools[..COVER], &places.tools[COVER..]] {
+            let (first, last) = (of[0], of[of.len() - 1]);
             let group = Rect { x: first.x - px(2.), y: first.y - px(2.), width: last.x + last.width - first.x + px(4.), height: first.height + px(4.) };
             look::segment_ground(p, group, t);
         }
@@ -1018,11 +1023,13 @@ impl Talk {
         let mut line = |name: &str, r: Rect, chosen: bool| {
             let _ = writeln!(out, "write-markup-{name} {} {} {} {}{}", r.x, r.y, r.width, r.height, if chosen { " chosen" } else { "" });
         };
-        for (r, tool) in places.tools.iter().zip(TOOLS) {
+        for (n, (r, tool)) in places.tools.iter().zip(TOOLS).enumerate() {
+            if n == COVER {
+                for (n, (r, ink)) in places.inks.iter().zip(INKS).enumerate() {
+                    line(&format!("ink-{}", ink.0.to_ascii_lowercase()), *r, n == marking.ink);
+                }
+            }
             line(&tool.1.to_ascii_lowercase(), *r, tool.0 == marking.tool);
-        }
-        for (n, (r, ink)) in places.inks.iter().zip(INKS).enumerate() {
-            line(&format!("ink-{}", ink.0.to_ascii_lowercase()), *r, n == marking.ink);
         }
         line("undo", places.undo, false);
         line("redo", places.redo, false);
@@ -1078,6 +1085,30 @@ mod tests {
         // At least 2.5 % of the shorter side, here 8 pixels, at its edge.
         let black: Vec<usize> = (380..400).filter(|&x| at(&pixels, size.0, x, 150) == [0, 0, 0, 0xff]).collect();
         assert_eq!(black, (392..400).collect::<Vec<_>>());
+    }
+
+    /// The browser's editor has Box, Arrow, Pen, Pin and Cover: what the
+    /// chat alone has stands between Pin and Cover, in one row or in two.
+    #[test]
+    fn the_words_and_the_inks_stand_before_cover_and_nothing_stands_on_another() {
+        for scale in [1., 2.] {
+            let px = |v: f64| (v * scale).round() as i32;
+            for width in [366., 420., 639., 640., 680., 900., 1400.] {
+                let room = Rect { x: px(20.), y: px(40.), width: px(width), height: px(600.) };
+                let none = Rect::default();
+                let places = places(&Frame { area: room, room, feed: room, column: room, dock: none, scale, head: none, strip: none, line: false }, (300, 200));
+                let order: Vec<Rect> = places.tools[..COVER].iter().chain(&places.inks).chain([&places.tools[COVER], &places.undo, &places.redo]).copied().collect();
+                for pair in order.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    let under = b.y - a.y > px(20.);
+                    assert!(if under { a.y + a.height <= b.y } else { a.x + a.width <= b.x }, "{width} at {scale}: {order:?}");
+                }
+                let within = |r: &Rect| r.x >= room.x + px(8.) && r.x + r.width <= room.x + room.width - px(8.) && r.y + r.height <= room.y + room.height;
+                assert!(order.iter().all(within), "{width} at {scale}: {order:?}");
+                assert!(places.picture.y + places.picture.height <= order[0].y, "{width} at {scale}: {:?}", places.picture);
+            }
+        }
+        assert_eq!(TOOLS.map(|t| t.1), ["Box", "Arrow", "Pen", "Pin", "Words", "Cover"]);
     }
 
     #[test]
