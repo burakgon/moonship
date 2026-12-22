@@ -700,7 +700,10 @@ struct ChatBubble: View {
                         .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
                         if !feed.over {
                             Button("Send Again") {
-                                if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
+                                if let chat = terminal.conversation {
+                                    let files = ChatDraftExtras(files: item["files"]?.array ?? [])
+                                    feed.send(item.text, extras: files, after: false, chat: chat)
+                                }
                             }
                             .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                         }

@@ -13,17 +13,6 @@ struct ChatEditing: Equatable {
     let files: [ChatValue]
     /// What stood in the field before.
     let before: String
-
-    /// The files as `send` names those already on the computer.
-    var sent: [[String: Any]] {
-        files.compactMap { file in
-            guard let path = file["path"]?.string else { return nil }
-            return [
-                "path": path, "name": file["name"]?.string ?? (path as NSString).lastPathComponent,
-                "type": file["type"]?.string ?? "application/octet-stream",
-            ]
-        }
-    }
 }
 
 /// What the conversation's draft holds beside its words: quotes and files a
@@ -32,6 +21,33 @@ struct ChatDraftExtras: Codable, Equatable {
     var quotes: [ChatValue] = []
     var files: [ChatValue] = []
     var empty: Bool { quotes.isEmpty && files.isEmpty }
+
+    /// The files as `send` names those already on the computer.
+    var sent: [Any] {
+        files.compactMap { file in
+            guard let path = file["path"]?.string else { return nil }
+            return [
+                "path": path, "name": file["name"]?.string ?? (path as NSString).lastPathComponent,
+                "type": file["type"]?.string ?? "application/octet-stream",
+            ]
+        }
+    }
+
+    /// The words that go: each quote a Markdown quote whose first line says
+    /// in bold where it is from, code fenced inside it, then the words.
+    func quoted(_ words: String) -> String {
+        let quoted = quotes.compactMap { quote -> String? in
+            guard let text = quote["text"]?.string else { return nil }
+            var lines = ["**" + (quote["from"]?.string ?? "") + "**"]
+            if let code = quote["code"]?.string {
+                lines += ["```" + code] + text.components(separatedBy: "\n") + ["```"]
+            } else {
+                lines += text.components(separatedBy: "\n")
+            }
+            return lines.map { "> " + $0 }.joined(separator: "\n")
+        }
+        return (quoted + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
 }
 
 extension ChatFeed {
@@ -109,33 +125,6 @@ extension ChatFeed {
         sayDraft()
     }
 
-    /// The words that go: each quote a Markdown quote whose first line says
-    /// in bold where it is from, code fenced inside it, then the words.
-    func withQuotes(_ words: String) -> String {
-        let quoted = extras.quotes.compactMap { quote -> String? in
-            guard let text = quote["text"]?.string else { return nil }
-            var lines = ["**" + (quote["from"]?.string ?? "") + "**"]
-            if let code = quote["code"]?.string {
-                lines += ["```" + code] + text.components(separatedBy: "\n") + ["```"]
-            } else {
-                lines += text.components(separatedBy: "\n")
-            }
-            return lines.map { "> " + $0 }.joined(separator: "\n")
-        }
-        return (quoted + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n")
-    }
-
-    /// Files of the draft, as `send` names files already on the computer.
-    var keptFiles: [[String: Any]] {
-        extras.files.compactMap { file in
-            guard let path = file["path"]?.string else { return nil }
-            return [
-                "path": path, "name": file["name"]?.string ?? (path as NSString).lastPathComponent,
-                "type": file["type"]?.string ?? "application/octet-stream",
-            ]
-        }
-    }
-
     // MARK: The queue
 
     /// A waiting message into the field to be changed. Where the chat moves
@@ -168,7 +157,8 @@ extension ChatFeed {
         if editing.id == nil {
             Task {
                 try? await session.request([
-                    "do": "send", "text": editing.text, "files": editing.sent, "when": "after", "place": editing.place,
+                    "do": "send", "text": editing.text, "files": ChatDraftExtras(files: editing.files).sent,
+                    "when": "after", "place": editing.place,
                 ])
             }
         }
@@ -186,7 +176,8 @@ extension ChatFeed {
                     try await session.request(["do": "edit", "id": id, "text": words])
                 } else {
                     try await session.request([
-                        "do": "send", "text": words, "files": editing.sent, "when": "after", "place": editing.place,
+                        "do": "send", "text": words, "files": ChatDraftExtras(files: editing.files).sent,
+                        "when": "after", "place": editing.place,
                     ])
                 }
             } catch ChatFailure.refused(let why) {
@@ -273,7 +264,7 @@ struct ChatQueue: View {
             }
             ForEach(feed.outbox) { entry in
                 VStack(alignment: .trailing, spacing: 4) {
-                    outline(Text(verbatim: entry.text.isEmpty ? String(localized: "A file") : entry.text))
+                    outline(Self.words(entry.extras?.quoted(entry.text) ?? entry.text, files: entry.count))
                     Label(
                         feed.ready ? "Sending…" : "Waits for the connection",
                         systemImage: feed.ready ? "arrow.up.circle" : "wifi.slash"
@@ -294,6 +285,12 @@ struct ChatQueue: View {
         let text = item.text.isEmpty ? String(localized: "A file") : item.text
         guard let sender = item.sender else { return text }
         return words.sender(sender) + ": " + text
+    }
+
+    /// The same with how many files go along.
+    private static func words(_ words: String, files: Int) -> Text {
+        let words = words.isEmpty ? String(localized: "A file") : words
+        return files > 0 ? Text("\(words)  \(Image(systemName: "paperclip")) \(files)") : Text(verbatim: words)
     }
 
     /// Words that wait, in a dashed outline where the message will stand.
@@ -345,10 +342,7 @@ struct ChatQueue: View {
     private func message(_ item: ChatItem, at: Int, of count: Int, held: Bool) -> some View {
         let files = (item["files"]?.array ?? []).count
         return VStack(alignment: .trailing, spacing: 4) {
-            outline(
-                files > 0
-                    ? Text("\(Self.words(item))  \(Image(systemName: "paperclip")) \(files)")
-                    : Text(verbatim: Self.words(item)))
+            outline(Self.words(Self.words(item), files: files))
             HStack(spacing: 14) {
                 Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(.secondary)
                 if moves {

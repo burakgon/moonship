@@ -63,7 +63,9 @@ final class ChatFeed {
     /// A message asked about before going back to it.
     var rewinding: ChatItem?
     /// Messages written here that the chat hasn't taken yet.
-    var outbox: [ChatOutbox.Entry] = []
+    var outbox: [ChatOutbox.Entry] { writing.outbox }
+    /// The last of them on its way: the next goes after it.
+    @ObservationIgnored var delivery: Task<Void, Never>?
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
     /// What was chosen and written for the agent's questions (0.31): kept
@@ -77,8 +79,8 @@ final class ChatFeed {
     /// went left them, or a conversation its Terminal showed before.
     var fieldNote: String?
     @ObservationIgnored private var questionsKey: String?
-    /// What this phone kept from before the app closed was sent again.
-    @ObservationIgnored var resumed = false
+    /// The conversation for which what this phone kept was sent again.
+    @ObservationIgnored var resumed: String?
     /// The agent's name, as the chat's hello gives it: "Claude Code".
     var agentName: String { hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent") }
     /// The Terminal holds no conversation to show any more: a followed one

@@ -98,7 +98,8 @@ import Testing
             files["f\(clock)"] = 0
             more += #","file":"f\#(clock)""#
         case "part":
-            guard let id = line["file"] as? String, let data = (line["data"] as? String).flatMap({ Data(base64Encoded: $0) })
+            guard let id = line["file"] as? String,
+                let data = (line["data"] as? String).flatMap({ Data(base64Encoded: $0) })
             else { return [refusal(key, "There is no such file.")] }
             files[id, default: 0] += data.count
         default: break
@@ -118,7 +119,9 @@ import Testing
         clock += 1
         var item: [String: Any] = [
             "id": "u\(clock)", "kind": "user", "at": clock, "text": message["text"] ?? "", "key": key,
-            "files": (message["files"] as? [Any] ?? []).map { $0 as? [String: Any] ?? ["name": $0, "path": "/shop/up/\($0)"] },
+            "files": (message["files"] as? [Any] ?? []).map {
+                $0 as? [String: Any] ?? ["name": $0, "path": "/shop/up/\($0)"]
+            },
         ]
         if working || !asks.isEmpty {
             item["state"] = "waiting"
@@ -153,7 +156,9 @@ import Testing
         working = true
         clock += 1
         let id = "u\(clock)"
-        items.append(["id": id, "kind": "user", "at": clock, "text": words, "files": files, "state": "waiting", "key": id])
+        items.append([
+            "id": id, "kind": "user", "at": clock, "text": words, "files": files, "state": "waiting", "key": id,
+        ])
         queue.append(id)
         open()
         say(line(["n": 0, "set": [items[items.count - 1]], "state": state]))
@@ -247,9 +252,13 @@ import Testing
     /// The app closed and was started again: only what is kept on the phone
     /// is there.
     func startAnew() {
+        shown.terminal = nil
         lose()
         feed.detach()
+        // What was under way ended with the app.
+        feed.session.giveUp(CancellationError())
         ChatWriting.read[chat] = nil
+        ChatOutbox.held = [:]
         terminal = Terminal(id: 5, host: host)
         host.terminals[5] = terminal
     }
@@ -305,7 +314,8 @@ import Testing
     private func element(_ id: String, in element: NSObject?) -> NSObject? {
         guard let element else { return nil }
         if (element as? UIAccessibilityIdentification)?.accessibilityIdentifier == id { return element }
-        let inside = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject } + ((element as? UIView)?.subviews ?? [])
+        let told = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+        let inside = told + ((element as? UIView)?.subviews ?? [])
         return inside.lazy.compactMap { self.element(id, in: $0) }.first
     }
 
@@ -370,6 +380,7 @@ import Testing
         feed.detach()
         computer.stop()
         fleet.shutdown()
+        for entry in feed.outbox { ChatOutbox.forget(entry) }
         for name in ["chat-draft-", "chat-untold-", "chat-answers-", "chat-outbox-", "chat-editing-", "questions-"] {
             UserDefaults.standard.removeObject(forKey: name + chat)
         }

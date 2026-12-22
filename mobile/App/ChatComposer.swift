@@ -1,98 +1,5 @@
 import MoonshipBridge
 import SwiftUI
-import UniformTypeIdentifiers
-
-/// Messages written without a connection: kept on this phone with their
-/// keys until the chat has taken them, and sent once.
-enum ChatOutbox {
-    struct Entry: Codable, Identifiable, Equatable {
-        let key: String
-        let text: String
-        let files: [String]
-        let when: String
-        var id: String { key }
-    }
-
-    private static func name(_ chat: String) -> String { "chat-outbox-" + chat }
-
-    static func entries(_ chat: String) -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: name(chat)) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
-    }
-
-    static func save(_ entries: [Entry], _ chat: String) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(entries), forKey: name(chat))
-    }
-}
-
-extension ChatFeed {
-    /// Sends with a key kept until the chat answers: after a lost connection
-    /// or a restart of the app it goes again with the same key, so it is
-    /// taken once.
-    func send(_ text: String, files: [String] = [], after: Bool, chat: String) {
-        let entry = ChatOutbox.Entry(key: UUID().uuidString, text: text, files: files, when: after ? "after" : "now")
-        ChatOutbox.save(ChatOutbox.entries(chat) + [entry], chat)
-        outbox = ChatOutbox.entries(chat)
-        deliver(entry, chat: chat)
-    }
-
-    func deliver(_ entry: ChatOutbox.Entry, chat: String) {
-        Task {
-            do {
-                try await session.request(
-                    ["do": "send", "text": entry.text, "files": entry.files, "when": entry.when], key: entry.key)
-            } catch ChatFailure.refused(let words) {
-                problemWithSend = words
-                // Words that did not go are where they were written.
-                draft = ChatWriting.joined([entry.text, draft])
-            } catch { return }
-            ChatOutbox.save(ChatOutbox.entries(chat).filter { $0.key != entry.key }, chat)
-            outbox = ChatOutbox.entries(chat)
-        }
-    }
-
-    /// After the app started again: what waited goes, with its keys. Once
-    /// for the tab; what is written later goes by itself.
-    func resume(chat: String) {
-        guard !resumed else { return }
-        resumed = true
-        outbox = ChatOutbox.entries(chat)
-        for entry in outbox { deliver(entry, chat: chat) }
-    }
-
-    /// A file for a message: its bytes in parts under 3 MB, then its id.
-    func upload(_ attachment: Attachment) async throws -> String { try await session.upload(attachment) }
-
-    /// Words and files that did not reach the chat, in its field again:
-    /// over what was written there since.
-    func writeAgain(_ words: String, files: [Attachment], chat: String) {
-        goOn(with: chat)
-        draft = ChatWriting.joined([words, draft])
-        attached = files + attached
-        typed()
-    }
-}
-
-extension ChatSession {
-    /// A file for a message: its bytes in parts under 3 MB, then its id.
-    func upload(_ attachment: Attachment) async throws -> String {
-        let type = UTType(filenameExtension: (attachment.name as NSString).pathExtension)?.preferredMIMEType
-        let answer = try await request([
-            "do": "file", "name": attachment.name, "type": type ?? "application/octet-stream",
-            "bytes": attachment.bytes.count,
-        ])
-        guard let id = answer["file"]?.string else { throw ChatFailure.malformed }
-        var offset = 0
-        while offset < attachment.bytes.count {
-            let end = min(attachment.bytes.count, offset + (2 << 20))
-            try await request([
-                "do": "part", "file": id, "data": attachment.bytes[offset..<end].base64EncodedString(),
-            ])
-            offset = end
-        }
-        return id
-    }
-}
 
 /// A chat something was said in already.
 struct ChatBegun: LocalizedError {
@@ -187,9 +94,8 @@ struct ChatComposer<Over: View>: View {
         get { feed.attached }
         nonmutating set { feed.attached = newValue }
     }
-    @State private var sending = false
-    /// Nothing goes while a message does, or while a file for it is read.
-    private var waits: Bool { sending || feed.reading > 0 }
+    /// Nothing goes while a file for it is read.
+    private var waits: Bool { feed.reading > 0 }
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
     @State private var commands: [(name: String, about: String, hint: String)] = []
@@ -736,10 +642,7 @@ struct ChatComposer<Over: View>: View {
         guard !waits else { return }
         // Sent: the field's note of a question's words goes with them.
         feed.fieldNote = nil
-        // Over a card, what is no answer to it waits its turn.
-        let after = asked || feed.asked != nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let files = attached
         // A waiting message changed in the field goes back to its place.
         if feed.editing != nil {
             guard !words.isEmpty else { return }
@@ -747,7 +650,7 @@ struct ChatComposer<Over: View>: View {
             feed.sayDraft()
             return
         }
-        let slash = files.isEmpty && feed.extras.empty ? ChatSlash.typed(words, feed: feed)?.0 : nil
+        let slash = attached.isEmpty && feed.extras.empty ? ChatSlash.typed(words, feed: feed)?.0 : nil
         if let slash, slash.run != .words {
             choose(slash)
             return
@@ -755,34 +658,9 @@ struct ChatComposer<Over: View>: View {
         // Words begun under a card are its answer: an approval's no, as its
         // Don't Allow gives them, or a question's, as its Answer does.
         if slash == nil, feed.answerWithField() { return }
-        guard !words.isEmpty || !files.isEmpty || !feed.extras.empty, let chat = terminal.conversation else { return }
-        sending = true
-        let typed = text
-        Task {
-            defer { sending = false }
-            var ids = [String]()
-            for file in files {
-                guard let id = try? await feed.upload(file) else {
-                    feed.problemWithSend = String(localized: "\(file.name) could not be sent.")
-                    return
-                }
-                ids.append(id)
-            }
-            let sent = feed.withQuotes(words)
-            let kept = feed.keptFiles
-            // What was written or added while the files went stays.
-            if text.hasPrefix(typed) { text = String(text.dropFirst(typed.count)) }
-            attached.removeAll { file in files.contains { $0.id == file.id } }
-            feed.extras = ChatDraftExtras()
-            feed.problemWithSend = nil
-            feed.sayDraft()
-            if kept.isEmpty {
-                feed.send(sent, files: ids, after: after, chat: chat)
-            } else {
-                // Files of a window's draft are on the computer already.
-                feed.ask(["do": "send", "text": sent, "files": (kept as [Any]) + (ids as [Any]), "when": after ? "after" : "now"])
-            }
-        }
+        guard let chat = terminal.conversation else { return }
+        // Over a card, what is no answer to it waits its turn.
+        feed.sendField(after: asked || feed.asked != nil, chat: chat)
     }
 }
 

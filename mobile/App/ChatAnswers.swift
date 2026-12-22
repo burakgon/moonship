@@ -74,7 +74,8 @@ extension ChatFeed {
     func writtenOverChoice() {
         guard instead != nil, let card = taking, questions.ask == card.id else { return }
         let question = front(card), id = question["id"]?.string ?? ""
-        if question["many"]?.bool != true, questions.draft.chosen[id]?.isEmpty == false { questions.draft.chosen[id] = [] }
+        guard question["many"]?.bool != true, questions.draft.chosen[id]?.isEmpty == false else { return }
+        questions.draft.chosen[id] = []
     }
 
     /// Skip passes over the question in front; Answer keeps its choice, or
@@ -87,7 +88,9 @@ extension ChatFeed {
         let question = front(card), id = question["id"]?.string ?? "", many = question["many"]?.bool == true
         guard next < all.count || lingering?.id != card.id else {
             refused[card.id] = String(
-                localized: "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.")
+                localized:
+                    "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays."
+            )
             return
         }
         if skip {

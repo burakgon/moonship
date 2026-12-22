@@ -1,0 +1,244 @@
+import MoonshipBridge
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Messages on their way: kept on this phone, whole and with their keys,
+/// until the chat has taken them, and sent once.
+enum ChatOutbox {
+    struct Entry: Codable, Identifiable, Equatable {
+        let key: String
+        let text: String
+        /// Files that the chat has under an id: a version before sent them
+        /// up before their message waited here.
+        var files = [String]()
+        let when: String
+        /// A window's quotes and files, which stood with the words.
+        var extras: ChatDraftExtras?
+        /// The names of the files chosen here; what is in them is kept beside.
+        var chosen: [String]?
+        var id: String { key }
+
+        /// How many files go with the words.
+        var count: Int { files.count + (extras?.files.count ?? 0) + (chosen?.count ?? 0) }
+    }
+
+    private static func name(_ chat: String) -> String { "chat-outbox-" + chat }
+
+    static func entries(_ chat: String) -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: name(chat)) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+
+    static func save(_ entries: [Entry], _ chat: String) {
+        UserDefaults.standard.set(entries.isEmpty ? nil : try? JSONEncoder().encode(entries), forKey: name(chat))
+    }
+
+    // MARK: Files chosen here
+
+    /// Those of messages sent in this run: they are not read again.
+    @MainActor static var held = [String: [Attachment]]()
+    /// One after the other: written, read and taken away in this order.
+    private static let disk = DispatchQueue(label: "chat-outbox", qos: .userInitiated)
+    private static var root: URL {
+        .applicationSupportDirectory.appending(path: "ChatOutbox", directoryHint: .isDirectory)
+    }
+    private static func folder(_ key: String) -> URL { root.appending(path: key, directoryHint: .isDirectory) }
+    /// What a run that ended in the middle of it left there of messages that
+    /// have gone, taken away once.
+    @MainActor private static let swept: Void = {
+        let kept = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(name("")) }
+        let keys = Set(kept.flatMap { entries(String($0.dropFirst(name("").count))) }.map(\.key))
+        disk.async {
+            let left = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for folder in left where !keys.contains(folder.lastPathComponent) {
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+    }()
+
+    /// The files of a message, kept on this phone until it has gone.
+    @MainActor static func keep(_ files: [Attachment], for key: String) {
+        guard !files.isEmpty else { return }
+        swept
+        held[key] = files
+        disk.async {
+            var root = root
+            let folder = folder(key)
+            // Read also while the phone is locked: a message goes then too.
+            try? FileManager.default.createDirectory(
+                at: folder, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? root.setResourceValues(values)
+            for (at, file) in files.enumerated() {
+                try? file.bytes.write(
+                    to: folder.appending(path: String(at)),
+                    options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+        }
+    }
+
+    /// The files chosen for a message, in their order; nil for one that is
+    /// not on this phone any more.
+    @MainActor static func files(of entry: Entry) async -> [Attachment?] {
+        guard let names = entry.chosen else { return [] }
+        if let files = held[entry.key] { return files }
+        let folder = folder(entry.key)
+        let read = await withCheckedContinuation { done in
+            disk.async {
+                done.resume(returning: names.indices.map { try? Data(contentsOf: folder.appending(path: String($0))) })
+            }
+        }
+        let files = zip(names, read).map { name, bytes in bytes.map { Attachment(bytes: $0, name: name) } }
+        if !files.contains(where: { $0 == nil }) { held[entry.key] = files.compactMap(\.self) }
+        return files
+    }
+
+    /// The message has gone, or stands in its field again.
+    @MainActor static func forget(_ entry: Entry) {
+        guard entry.chosen != nil else { return }
+        held[entry.key] = nil
+        let folder = folder(entry.key)
+        disk.async { try? FileManager.default.removeItem(at: folder) }
+    }
+}
+
+extension ChatFeed {
+    /// What stands in the field goes, whole: its words, the files chosen
+    /// here, a window's quotes and files. The field is free at once: what is
+    /// written while the files go up is the next message.
+    func sendField(after: Bool, chat: String) {
+        goOn(with: chat)
+        let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty || !attached.isEmpty || !extras.empty else { return }
+        problemWithSend = nil
+        // Kept as a message before it leaves the field.
+        send(words, chosen: attached, extras: extras, after: after, chat: chat)
+        draft = ""
+        attached = []
+        extras = ChatDraftExtras()
+        sayDraft()
+    }
+
+    /// Sends with a key kept until the chat answers: after a lost connection
+    /// or a restart of the app it goes again with the same key, so it is
+    /// taken once.
+    func send(
+        _ text: String, chosen: [Attachment] = [], extras: ChatDraftExtras = ChatDraftExtras(), after: Bool,
+        chat: String
+    ) {
+        goOn(with: chat)
+        let entry = ChatOutbox.Entry(
+            key: UUID().uuidString, text: text, when: after ? "after" : "now", extras: extras.empty ? nil : extras,
+            chosen: chosen.isEmpty ? nil : chosen.map(\.name))
+        ChatOutbox.keep(chosen, for: entry.key)
+        writing.outbox.append(entry)
+        deliver(entry)
+    }
+
+    /// One after the other, as they were written: a message whose files go
+    /// up first keeps those after it.
+    private func deliver(_ entry: ChatOutbox.Entry) {
+        let writing = writing, before = delivery
+        delivery = Task {
+            await before?.value
+            await heard(entry, writing) {
+                let line = try await line(of: entry)
+                // What the chat says to it is heard while the next one goes.
+                Task {
+                    await heard(entry, writing) {
+                        try await session.request(line, key: entry.key)
+                        done(entry, writing)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The request that sends a message, once its files are there.
+    private func line(of entry: ChatOutbox.Entry) async throws -> [String: Any] {
+        let extras = entry.extras ?? ChatDraftExtras()
+        var files: [Any] = extras.sent + entry.files
+        for (at, file) in await ChatOutbox.files(of: entry).enumerated() {
+            let failed = String(localized: "\(entry.chosen?[at] ?? "") could not be sent.")
+            guard let file else { throw ChatFailure.refused(failed) }
+            do {
+                files.append(try await session.upload(file, key: entry.key + "-f\(at)"))
+            } catch ChatFailure.refused(let why) {
+                throw ChatFailure.refused(failed + " " + ChatWords.local(why))
+            } catch ChatFailure.malformed {
+                throw ChatFailure.refused(failed)
+            }
+        }
+        return ["do": "send", "text": extras.quoted(entry.text), "files": files, "when": entry.when]
+    }
+
+    /// What is done for a message, and what the chat said where it did not
+    /// take it: then it is where it was written, whole.
+    private func heard(_ entry: ChatOutbox.Entry, _ writing: ChatWriting, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+        } catch ChatFailure.refused(let why) {
+            let files = await ChatOutbox.files(of: entry).compactMap(\.self)
+            // Once, also where two windows sent it.
+            guard writing.outbox.contains(where: { $0.key == entry.key }) else { return }
+            problemWithSend = why
+            giveBack(ChatShared(entry.text, entry.extras ?? ChatDraftExtras()), files: files)
+            if writing !== self.writing { fieldNote = ChatWriting.moved }
+            done(entry, writing)
+        } catch {}
+    }
+
+    private func done(_ entry: ChatOutbox.Entry, _ writing: ChatWriting) {
+        writing.outbox.removeAll { $0.key == entry.key }
+        ChatOutbox.forget(entry)
+    }
+
+    /// Words and files that did not go, in the field again: before what was
+    /// written there since.
+    func giveBack(_ given: ChatShared, files: [Attachment] = []) {
+        draft = ChatWriting.joined([given.text, draft])
+        extras = ChatShared("", given.extras).with(ChatShared("", extras)).extras
+        attached = files + attached
+        typed()
+    }
+
+    /// The same for what was written elsewhere for a chat that begins with it.
+    func writeAgain(_ words: String, files: [Attachment], chat: String) {
+        goOn(with: chat)
+        giveBack(ChatShared(words), files: files)
+    }
+
+    /// After the app started again: what waited goes, with its keys. Once
+    /// for a conversation; what is written later goes by itself.
+    func resume(chat: String) {
+        guard resumed != chat else { return }
+        resumed = chat
+        goOn(with: chat)
+        for entry in writing.outbox { deliver(entry) }
+    }
+}
+
+extension ChatSession {
+    /// A file for a message: its bytes in parts under 3 MB, then its id.
+    /// Asked again with the same key, no part is taken twice.
+    func upload(_ attachment: Attachment, key: String = UUID().uuidString) async throws -> String {
+        let type = UTType(filenameExtension: (attachment.name as NSString).pathExtension)?.preferredMIMEType
+        let answer = try await request(
+            [
+                "do": "file", "name": attachment.name, "type": type ?? "application/octet-stream",
+                "bytes": attachment.bytes.count,
+            ], key: key)
+        guard let id = answer["file"]?.string else { throw ChatFailure.malformed }
+        var offset = 0
+        while offset < attachment.bytes.count {
+            let end = min(attachment.bytes.count, offset + (2 << 20))
+            try await request(
+                ["do": "part", "file": id, "data": attachment.bytes[offset..<end].base64EncodedString()],
+                key: "\(key)-\(id)-\(offset)")
+            offset = end
+        }
+        return id
+    }
+}

@@ -69,6 +69,8 @@ final class ChatWriting {
     var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
     /// Files chosen here, for as long as the app runs.
     var attached: [Attachment] = []
+    /// Messages written here that the chat has not taken yet.
+    var outbox: [ChatOutbox.Entry] { didSet { if let chat, outbox != oldValue { ChatOutbox.save(outbox, chat) } } }
     /// The card the words were begun under (`ChatAsk.takes`): they are its
     /// answer, and no other's.
     var card: String? {
@@ -105,6 +107,7 @@ final class ChatWriting {
         let kept = mark.flatMap { try? JSONDecoder().decode(Untold.self, from: $0) }
         text = words
         extras = kept?.beside ?? ChatDraftExtras()
+        outbox = chat.map(ChatOutbox.entries) ?? []
         card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
