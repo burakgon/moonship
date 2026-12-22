@@ -161,7 +161,7 @@ struct NetLine: View {
             Image(systemName: "wifi.slash").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         case .dialing:
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         case .needsYou:
             StatusGlyph(state: .question, size: 18 * grown).accessibilityHidden(true)
         case .limited:
