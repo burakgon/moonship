@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.content.Intent
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
@@ -136,6 +137,9 @@ internal class HomeListFlowTest : Tour() {
             wait("snooze-at")
         }
         ask()
+        // It stands in from the window's edges, however long the words under its clock are.
+        val answer = node("snooze-at").fetchSemanticsNode()
+        assertTrue("the question has its margins", answer.boundsInRoot.right <= answer.layoutInfo.coordinates.findRootCoordinates().size.width - dp(20))
         unfold(951, 669)
         wait("snooze-at")
         folded()

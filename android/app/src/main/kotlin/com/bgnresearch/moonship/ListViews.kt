@@ -1,15 +1,15 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerDialog
-import androidx.compose.material3.TimePickerDialogDefaults
+import androidx.compose.material3.TimePickerLayoutType
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,10 +20,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -162,13 +164,31 @@ private fun UntilATime(dismiss: () -> Unit, snooze: (Long, String) -> Unit) {
     val state = rememberTimePickerState(begin, 0, is24Hour = true)
     val until = nextAt(now, state.hour, state.minute)
     val words = ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false)
-    val high = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val window = LocalWindowInfo.current.containerSize
+    val (wide, high) = with(LocalDensity.current) { window.width.toDp() to window.height.toDp() }
+    // A dial where the window has room for the whole question, else its two fields. In a window that lies the dial stands beside the hour.
+    val lies = wide > high
+    val dial = if (lies) wide >= 560.dp && high >= 380.dp + 24.dp.grown() else high >= 500.dp + 112.dp.grown()
     TimePickerDialog(dismiss, confirmButton = { DialogAnswer(t(R.string.snooze_at), "snooze-at") { snooze(until, words) } },
-        title = { NameText(t(R.string.home_snooze_until), style = Type.title) }, dismissButton = { DialogAnswer(t(R.string.cancel), "snooze-cancel", onClick = dismiss) },
-        containerColor = ink.layer) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (high > TimePickerDialogDefaults.MinHeightForTimePicker) TimePicker(state) else TimeInput(state)
-            NameText(words, Modifier.fillMaxWidth(), color = ink.muted, align = TextAlign.Center)
-        }
+        title = { NameText(t(R.string.home_snooze_until), Modifier.padding(bottom = 20.dp), style = Type.title) },
+        dismissButton = { DialogAnswer(t(R.string.cancel), "snooze-cancel", onClick = dismiss) }, containerColor = ink.layer) {
+        UnderClock({
+            Box { if (dial) TimePicker(state, layoutType = if (lies) TimePickerLayoutType.Horizontal else TimePickerLayoutType.Vertical) else TimeInput(state) }
+        }) { NameText(words, color = ink.muted, align = TextAlign.Center) }
+    }
+}
+
+/** A clock in a dialog, and [words] in the middle under it. The dialog is as wide as what it holds and its margins, so neither may ask for the whole width:
+ * the words take what the clock has, and the question stays as wide as it is whatever they say. */
+@Composable
+private fun UnderClock(clock: @Composable () -> Unit, words: @Composable () -> Unit) = Layout(contents = listOf(clock, words)) { (clocks, lines), space ->
+    val most = (space.maxWidth - 48.dp.roundToPx()).coerceAtLeast(0)
+    val face = clocks.first().measure(Constraints(maxWidth = most, maxHeight = space.maxHeight))
+    // Two fields alone are narrower than the answers under them in large text.
+    val wide = maxOf(face.width, minOf(most, 256.dp.roundToPx()))
+    val line = lines.first().measure(Constraints(maxWidth = wide))
+    layout(wide, face.height + line.height) {
+        face.place((wide - face.width) / 2, 0)
+        line.place((wide - line.width) / 2, face.height)
     }
 }
