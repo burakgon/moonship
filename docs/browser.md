@@ -49,7 +49,7 @@ line while it stands beside a Terminal:
 
 | Item | What it does |
 | --- | --- |
-| Point at Elements | On macOS: press parts of the page one after another. A line over the page counts them, with **Send 2 Elements…** and **Done Pointing**. Both open the card where you write a note on each and send them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
+| Point at Elements | On macOS: press parts of the page one after another, then **Send 2 Elements…** in the line over it. A card takes a note on each and sends them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
 | Mark Up Screenshot… ⇧⌘M | Draw on a picture of the page and share it with agents. |
 | Record Page | Up to 60 seconds of the page, silent. The tab shows a red dot. |
 | Find in Page… ⌘F | Chromium's find bar. On macOS. |
@@ -105,9 +105,8 @@ choose is at its right:
 
 A page's tab tells whose it is: the plain globe for Default, a coloured dot
 for a profile of yours, a hat and glasses for Private. Rest the pointer on
-the tab to read the profile's name. To move a page, choose **Work** (or
-another profile) under **Profile** in its **…** menu: it opens again at its
-address there.
+the tab to read the profile's name. **Profile** in its **…** menu moves the
+page to another.
 
 **A private page** opens with **View ▸ New Private Browser Page** (⌃⌘N) or
 **New Private Page** on the Private profile.

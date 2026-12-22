@@ -14,23 +14,23 @@ On the computer, press **Connect a Phone…** in Settings › Computers and Phon
 
 You can also connect with SSH, under **Connect Another Way (SSH)…**: enter the address, the account and, if needed, a port. Moonship shows the computer's key before it signs in. Sign in with a password or a key; a password is kept only when you ask. A jump host or a proxy goes under **Advanced options**.
 
-**More** lists the computers; **Rename…** and **Address…** in the **…** beside one open its page. The first row there says whether it is connected and how; tap it for the details. Under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove this computer…** forgets it on this phone.
+**More** lists the computers; **Rename…** and **Address…** in the **…** beside one open its page, which says how it is connected. Under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove this computer…** forgets it on this phone.
 
 ## The list
 
-**Agents** lists the workspaces of every computer, or of the one chosen by the name at its top. A workspace is a folder with its terminals, often a branch of its own. A project's heading has its colour, its letters and its branch; under it stand the agents in its own folder and its workspaces, each with its agent's mark.
+**Agents** lists the workspaces of every computer, or of the one chosen by the name at its top. A workspace is a folder with its terminals, often a branch of its own. Under a project's heading stand the agents in its own folder and its workspaces, each with its agent's mark.
 
-At the right of a row, a mark shows what its agent does: a turning ring while it works, an amber question mark while it waits for you, a red mark when it failed and a check when it is done. Under the name is the agent's last line or its question.
+At the right of a row is a turning ring while its agent works, an amber question mark while it waits for you, a red mark when it failed and a check when it is done. Under the name is the agent's last line or its question.
 
 Search is at the bottom; **New** beside it starts a new workspace. Swipe a row toward its end for **Done**, toward its start for **Snooze…**. Touch and hold it for **New tab**, **New workspace from here…**, **Rename…**, **Pin**, **Archive (Deletes Nothing)** and **Delete…**. A workspace that is not a worktree of its own is removed from the list instead; its folder stays. Before a delete, Moonship says what would be lost: changes that are not committed, commits that are not pushed, a working agent.
 
 With several computers each has a heading; its menu has **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. An offline computer says so, with **Connect** at the right.
 
-Beside **Agents** are **Inbox**, with what happened, newest first; **Tasks**, the scheduled ones; **Issues**, a project's on GitHub; and **More**, with pull requests, projects, computers, settings and **Usage**: tap an account for every limit of its plan with a bar, a mark where an even pace would stand, and when it starts anew.
+Beside **Agents** are **Inbox**, with what happened, newest first; **Tasks**, the scheduled ones; **Issues**, a project's on GitHub; and **More**, with pull requests, projects, computers, settings and **Usage**, every limit of each account's plan and when it starts anew.
 
 ## A workspace
 
-A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and **Changes** with how many files changed. Under it are the tab in front, how many tabs there are, **Chat** or **Terminal**, and **…** with Find, Full screen, Rename tab… and Close tab. Tap the tab for all of them and for the workspace's Changes, Pull Request, Files, Actions…, Browser, Issues and Screens.
+A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and **Changes** with how many files changed. Under it are the tab in front, how many tabs there are, **Chat** or **Terminal**, and **…** with Find and Close tab. Tap the tab for all of them and for the workspace's Files, Pull Request, Actions…, Browser, Issues and Screens.
 
 **New tab** there opens a sheet: every profile of the agents on that computer, each with what its plan has left, a terminal, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts a profile as it is set up. The sliders at the end of its row open **Starts with**: its model and effort, which you can change for this start, its arguments and every limit of its plan. A profile is made and changed in **Agents**, on a computer.
 

@@ -45,8 +45,8 @@ Claude Code, Codex and Antigravity have two looks. In a **terminal** you work wi
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens Context |
-| See its to-dos, sub-agents and commands in the background | The line over the field, there while something goes on. A press opens the list |
-| See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers**, **Instructions**, **Allowed Commands**, **Sub-agents**, **To-dos** and **Review…**, those the agent has |
+| See its to-dos, sub-agents and commands in the background | The line over the field while something goes on; a press opens the list |
+| See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
 | See a picture the agent made, or open a path it named | The picture stands under its answer. Press it, or a path: a picture opens large, with **Open** and **Mark Up**, a file of the workspace in Files, a folder in Finder |
@@ -68,9 +68,9 @@ For programs: [what is said with a chat](chat.md).
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One card opens under it: a terminal, **Resume a Conversation…**, the browser, every profile of the computer in front with what its plan has left, and last **New Profile…** and **Agents…**. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project starts new work with: its own, else that of **Defaults for All Projects**, else the first agent, as **New Work** on the project’s page in Settings › Projects sets it. It is never the one used last.
+Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One card opens under it: a terminal, **Resume a Conversation…**, the browser, every profile of the computer in front with what its plan has left, and last **New Profile…** and **Agents…**. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project starts new work with, as **New Work** on its page in Settings › Projects sets it, never the one used last.
 
-**›** at the end of a row, or →, opens the **Model** and the **Effort** of that profile in the same card, from the agent’s own list. What you pick there is for this start, and **Default** leaves the choice to the agent. Under them, **Starts with** says what else the profile adds: its arguments, and how many variables. Where a Codex chat was told no models, as offline or right after an install, its model chip and `/model` offer what a start offers, and say “Codex told no models: these are what a start offers.” Codex’s highest effort is **Extra High**.
+**›** at the end of a row, or →, opens the **Model** and the **Effort** of that profile in the same card, from the agent’s own list. What you pick there is for this start, and **Default** leaves it to the agent. **Starts with** says what else the profile adds. Where a Codex chat was told no models, as offline or right after an install, its model chip and `/model` offer what a start offers, and say “Codex told no models: these are what a start offers.” Codex’s highest effort is **Extra High**.
 
 Nothing more is typed at a start. Arguments, variables, another program and another sign-in belong to a profile, which you set up once: **Edit Profile…** opens the one that is lit on the Agents page, and **New Profile…** makes another. To start the same agent in two ways, make two profiles of it: they can share one sign-in, and one plan.
 
@@ -78,7 +78,7 @@ The same picker opens from the chip in the field of the **New workspace** page, 
 
 ### Profiles
 
-**Agents…** in the picker, in the card of the bar at the bottom or in the Moonship menu (⇧⌘A) opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with, its variables, its colour and what starts in its place while its plan is used up. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Change…** beside the program opens its field, and **Choose…** there finds one in the system's panel.
+**Agents…** in the picker, in the card of the bar at the bottom or in the Moonship menu (⇧⌘A) opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and at the right all that is set for the one chosen, also what starts in its place while its plan is used up. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Change…** beside the program opens its field, and **Choose…** there finds one in the system's panel.
 
 Each variable is a row of its name and its value, changed where it stands: **+ Add Variable** adds one, Tab goes from a name to its value, Return sets it. Pasting `NAME=value` into a name fills both. **Paste .env…** reads a whole `.env` file from the clipboard and says what it found before **Add 3 Variables** adds a row of each line. A value is kept as plain text in the profiles file on the profile's computer, which agents can read; locking one comes in a later release.
 

@@ -127,7 +127,7 @@ A scheduled task tells an agent the same words once, every few hours, on weekday
 
 ## Find anything
 
-**⌘P** finds a workspace, a tab or something said in a conversation on any connected computer, a file or a development server of the one in front, and every command and setting, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Files** finds words in every file of the project, and every key can be yours.
+**⌘P** finds workspaces, tabs and what was said in your conversations on every connected computer, and files, development servers, commands and settings, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Files** finds words in every file of the project, and every key can be yours.
 
 ## Work from anywhere
 

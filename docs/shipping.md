@@ -78,10 +78,9 @@ look like keys, such as `.env`, `*.pem` or an SSH key, and names them, and
 **Publish to GitHub…** says first which such files its commits hold.
 
 A review shows every file of a diff on one page, with a list of them and
-**Filter files**; its **…** menu has **Split**, **Word Wrap**, **Hide
-Whitespace**, **Whole File**, **Expand All**, **Collapse All**, **Hide File
-List**, **Find in All Files**, **Copy Patch** and **Copy Path**, and a
-picture shows before and after. A conflict is settled block by block, **Take
+**Filter files**; its **…** menu has how it is drawn, such as **Split** and
+**Hide Whitespace**, **Find in All Files** and **Copy Patch**. A picture
+shows before and after. A conflict is settled block by block, **Take
 Ours**, **Take Theirs**, **Take Both** or, by hand, **Mark Resolved**, each
 with Undo, then **Continue Merge**; **Ask Claude Code to Resolve the
 Conflicts** hands them over.
@@ -91,8 +90,7 @@ card with Edit, Delete and Resolve. **Notes 3** in the head lists them, and
 **Send 3 Notes to Claude Code** hands them to the agent; its arrow has a new
 chat with each agent and **Copy Notes as Text**. **Find in Files** (⇧⌘F)
 finds and replaces in the right panel, with **Match case**, **Whole word**
-and **Regular expression**; a pattern that takes too long says so rather than
-holding the window.
+and **Regular expression**.
 
 ## Commit and push
 
@@ -387,15 +385,13 @@ Moonship before 0.29 says that it does not know the command.
 
 **Pull requests** under the list in the Sidebar, or **Go ▸ Pull Requests…**
 (⌥⌘P), opens in the window's middle a page of the pull requests of every
-project on the computer in front, as GitHub has them: **Needs you**, for
-yours with a failed check or changes asked for and those that ask your
-review, then **Yours** and **Others**. Its tabs are **Needs You**, **Open**,
-**Mine**, **Review Requested**, **Drafts**, **Closed** and **Merged**; choose
-a project, a label or an author, and **Save This View** keeps the choice as a
-tab of your own. A row has its title, labels, number, branch into base,
-project, author and age, and at its right its checks and its review in words:
-"Checks failing", "Changes asked for", "Your review is asked", "Approved".
-Type to filter; ↑ and ↓ choose, Return or a second press opens one, **Start a
+project on the computer in front, as GitHub has them. Its tabs are **Needs
+You**, for yours with a failed check or changes asked for and those that ask
+your review, **Open**, **Mine**, **Review Requested**, **Drafts**, **Closed**
+and **Merged**; choose a project, a label or an author, and **Save This
+View** keeps the choice as a tab of your own. A row says its checks and its
+review in words, such as "Checks failing" or "Your review is asked". Type to
+filter; ↑ and ↓ choose, Return or a second press opens one, **Start a
 Workspace on This Branch** (⌘⏎) begins from it, and **Show More** reads
 further. The row in the Sidebar says "2 need you", else how many are open. A
 project with no GitHub remote, or one gh cannot read, says so, with **Sign In
@@ -405,11 +401,10 @@ A pull request opens as a tab of its workspace, "#128 Title", with
 **Conversation**, **Checks**, **Files** and **Commits**. It comes back after
 a restart; ⌘D, or **Move to Right Split** in its tab's menu, puts it beside
 the chat. One blue button in its head does what it needs next, such as **Ask
-Claude Code to Fix the Checks**, **Ask Claude Code to Answer the Review**,
-**Update Branch** or **Squash and Merge**. Merging past a failed check or a
-review is only **Merge Anyway…** in the arrow's menu, whose question says
-what it passes over. **Close Pull Request…** is only under **…**, and asks
-first.
+Claude Code to Fix the Checks**, **Update Branch** or **Squash and Merge**.
+Merging past a failed check or a review is only **Merge Anyway…** in the
+arrow's menu, whose question says what it passes over. **Close Pull
+Request…** is only under **…**, and asks first.
 
 **Review** opens a card for what you think of it, with **Comment**,
 **Approve** and **Request Changes**, and **Submit Review** sends it; your own
@@ -417,19 +412,19 @@ says "You can't approve your own pull request." In **Files**, tick a file as
 viewed ("2 of 9 viewed"; one pushed since says "Changed since you viewed
 it"), and leave a comment on a line with **Add to Review** or **Comment
 Now**. **+ Reviewer** and **+ Label** stand over the conversation, and your
-own comments have Edit and Delete. A review thread's buttons are words: **Ask
-Claude Code**, **Open on GitHub** and **Resolve**. Where Moonship could not
-tell the agent, a line says why, with **Hand to Claude Code**, and another
-has **Read Them** for comments from outside the repository, each tagged
-"Outside the repository". What the agent is told is chosen in **… ▸ Tell the
-Agent**: **Failures Only**, **Everything** (passed checks, approvals and the
-merge queue too), **Off**, or **As in Settings**.
+own comments have Edit and Delete. A review thread has **Ask Claude Code**,
+**Open on GitHub** and **Resolve**. Where Moonship could not tell the agent,
+a line says why, with **Hand to Claude Code**, and another has **Read Them**
+for comments from outside the repository, each tagged "Outside the
+repository". What the agent is told is chosen in **… ▸ Tell the Agent**:
+**Failures Only**, **Everything** (passed checks, approvals and the merge
+queue too), **Off**, or **As in Settings**.
 
 The form of a new pull request writes title and description with **Write both
 with Claude Code**, chooses reviewers, labels and the issue it closes, says
 "Stacked on #12: it merges after it." where it is, and ends with **Push and
-Open Pull Request**. A computer with an older Moonship says to update it to
-choose reviewers, labels and an issue.
+Open Pull Request**. A computer with an older Moonship says to update it
+first.
 
 From a shell, `moonship projects issues pulls FOLDER` lists the first 50 open
 pull requests of a project's repository as JSON, with `checks`, `review` and

@@ -51,7 +51,7 @@ done and unread, red when it failed. A Helper an agent opened hangs under
 it. The search field finds workspaces, tabs, open files, conversations and
 computers. Swipe a row right for Done, left for Snooze or Archive. A long
 press also offers Pin, Rename Workspace…, New Tab, New Workspace from Here…
-and Delete… (Remove from list… where the computer keeps the folder).
+and Delete….
 
 ## Answer an agent
 
@@ -71,7 +71,7 @@ Options…** says whether they open as a **Chat** or in a **Terminal**, and
 the phone remembers it; **Options** beside a profile opens **Starts with**:
 its model and effort, which you can change for this start, its arguments and
 every limit of its plan. A profile is made and changed in **Agents**, on a
-computer. **Usage** shows every limit of each plan and when it starts anew.
+computer.
 
 **…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
 Screens and Full screen, or a chat's Actions and About, then Rename tab… and
