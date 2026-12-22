@@ -989,22 +989,58 @@ fn pulls_of_orbit(host: &Client) -> App {
 fn a_workspace_not_made_on_a_pull_requests_branch_says_why_with_the_list_gone() {
     let host = Client::new();
     let mut app = pulls_of_orbit(&host);
-    offered_a_workspace(&mut app);
+    offered_a_workspace(&mut app, 119);
     app.at_once(&["click-on pulls start-go".to_owned(), "command 7".to_owned()]);
     until(|| !app.scene().contains("\npulls page "));
     see(&mut app, " #119 of Orbit: topic-119 is not among the project's branches on GitHub.");
 }
 
-/// Presses "Start a Workspace on This Branch" of #119, and has it open with
-/// a Terminal alone.
-fn offered_a_workspace(app: &mut App) {
-    app.click("pulls row #119");
-    until(|| app.scene().lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")));
+/// Presses "Start a Workspace on This Branch" of a pull request, and has it
+/// open with a Terminal alone.
+fn offered_a_workspace(app: &mut App, number: u32) {
+    let row = format!("pulls row #{number}");
+    app.click(&row);
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("{row} ")) && line.contains(" chosen ")));
     app.click("pulls action Start a Workspace on This Branch");
     see(app, "\npulls start-go ");
     app.click("pulls start-agent");
     app.choose("A Terminal alone");
     until(|| app.scene().lines().any(|line| line.starts_with("pulls start-agent ") && line.ends_with(' ')));
+}
+
+/// Puts Orbit's GitHub in a folder, where it has both branches.
+fn with_its_branch(host: &Client) {
+    let folder = host.0.join("Orbit");
+    let there = host.0.join("team/Orbit.git");
+    git(&folder, &host.0, &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    git(&folder, &host.0, &["clone", "-q", "--bare", folder.to_str().unwrap(), there.to_str().unwrap()]);
+    git(&there, &host.0, &["branch", "topic-119"]);
+    git(&there, &host.0, &["branch", "topic-128"]);
+    git(&folder, &host.0, &["config", "--global", &format!("url.{}.insteadOf", there.display()), "git@github.com:team/Orbit.git"]);
+    git(&folder, &host.0, &["fetch", "-q", "origin"]);
+}
+
+/// A workspace started on a pull request's branch comes in front as soon as
+/// it is there. Its sheet put away meanwhile, the person stays where they
+/// are, and finds it in the Sidebar.
+#[test]
+fn a_workspace_of_a_pull_request_comes_in_front_unless_its_sheet_was_put_away() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    with_its_branch(&host);
+    offered_a_workspace(&mut app, 119);
+    app.click("pulls start-go");
+    until(|| app.row("local.Review:_Bump_the_renderer").is_some_and(|row| row.front));
+    assert!(!app.scene().contains("\npulls page "), "{}", app.scene());
+    app.ask("command 121");
+    see(&mut app, "\npulls row #128 ");
+    offered_a_workspace(&mut app, 128);
+    app.at_once(&["click-on pulls start-go".to_owned(), "click-on pulls start-cancel".to_owned()]);
+    until(|| app.row("local.Draw_less").is_some());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let scene = app.scene();
+    assert!(scene.contains("\npulls page ") && !scene.contains("\npulls start "), "{scene}");
+    assert!(app.row("local.Draw_less").is_some_and(|row| !row.front), "{scene}");
 }
 
 /// A workspace started on a pull request's branch and ready once another
@@ -1014,20 +1050,13 @@ fn offered_a_workspace(app: &mut App) {
 fn a_workspace_of_a_pull_request_ready_with_another_computer_in_front_opens_nothing_there() {
     let pair = Pair::new();
     let mut app = pulls_of_orbit(&pair.here);
-    // Its branch is at a stand-in for GitHub in a folder.
-    let folder = pair.here.0.join("Orbit");
-    let there = pair.here.0.join("team/Orbit.git");
-    git(&folder, &pair.here.0, &["commit", "-q", "--allow-empty", "-m", "Start"]);
-    git(&folder, &pair.here.0, &["clone", "-q", "--bare", folder.to_str().unwrap(), there.to_str().unwrap()]);
-    git(&there, &pair.here.0, &["branch", "topic-119"]);
-    git(&folder, &pair.here.0, &["config", "--global", &format!("url.{}.insteadOf", there.display()), "git@github.com:team/Orbit.git"]);
-    git(&folder, &pair.here.0, &["fetch", "-q", "origin"]);
+    with_its_branch(&pair.here);
     // Its first Terminal is the second here; studio has two.
     terminal_in(&pair.there, "Harbor", "First");
     terminal_in(&pair.there, "Harbor", "Second");
     pair.there.ok(&["focus", "1"]);
     until(|| app.row("studio.Harbor").is_some());
-    offered_a_workspace(&mut app);
+    offered_a_workspace(&mut app, 119);
     let core = std::fs::read_to_string(pair.here.0.join("r/core.pid")).unwrap().trim().to_owned();
     assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
     let held = PausedBridge(Some(core));

@@ -804,9 +804,9 @@ impl PullsPage {
         true
     }
 
-    /// Whether the sheet of another pull request than `row` is open.
-    pub fn starts_another(&self, row: &Row) -> bool {
-        self.start.as_ref().is_some_and(|start| !start.of(row))
+    /// Whether the sheet open is the one of `row`.
+    pub fn starts(&self, row: &Row) -> bool {
+        self.start.as_ref().is_some_and(|start| start.of(row))
     }
 
     pub fn start_agent(&mut self, agent: &str) {

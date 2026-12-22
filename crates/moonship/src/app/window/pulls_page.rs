@@ -278,10 +278,10 @@ impl Viewer {
     }
 
     /// What came of the workspaces started on pull requests' branches. The
-    /// Terminal of one comes in front while the page it was started from is
-    /// there and no other's sheet is open: else the person went on, perhaps
-    /// to another computer, and finds it in the Sidebar. Why one was not
-    /// made is said wherever they are.
+    /// Terminal of one comes in front, as soon as its computer lists it,
+    /// where its sheet is still open: else the person went on, perhaps to
+    /// another computer, and finds it in the Sidebar. Why one was not made
+    /// is said wherever they are.
     pub(super) fn tend_pull_begun(&mut self, view: View) {
         use std::sync::mpsc::TryRecvError;
         let mut ended = Vec::new();
@@ -291,17 +291,17 @@ impl Viewer {
                 Err(TryRecvError::Disconnected) => Err("It stopped before it was answered.".into()),
                 Ok(made) => made,
             };
-            ended.push((made, route.clone(), begin.row.clone()));
+            ended.push((made, route.clone(), begin.row.clone(), begin.name.clone()));
             false
         });
-        for (made, route, row) in ended {
+        for (made, route, row, name) in ended {
             let here = self.connection.same(&route);
             let page = self.pulls_page.as_mut().filter(|_| here);
             match made {
                 Ok(terminal) => {
-                    if page.is_some_and(|page| !page.starts_another(&row)) {
+                    if page.is_some_and(|page| page.starts(&row)) {
                         self.close_pulls_page(view);
-                        self.visit_terminal(view, &route, terminal);
+                        self.go_to_opened(view, format!("{} · {name}", row.project), terminal);
                     }
                 }
                 Err(why) => {
