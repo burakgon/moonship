@@ -973,12 +973,17 @@ impl Pane {
     }
 
     /// Scrolls the history so that row `row` is shown, in the middle if it
-    /// was not: the screen if it is there.
+    /// was not: the screen if it is there. A page of the history goes on with
+    /// the main screen's rows, so those of the alternate one are seen only
+    /// where they are.
     fn show_row_with(&mut self, row: u64, request_frame: impl FnOnce()) {
-        let (top, rows) = {
+        let (top, rows, alternate) = {
             let live = lock(&self.live);
-            (live.top(), u64::from(live.screen.size().1))
+            (live.top(), u64::from(live.screen.size().1), live.screen.modes().alt_screen)
         };
+        if alternate && row >= top {
+            return self.leave_history_with(request_frame);
+        }
         let shown = self.wanted.unwrap_or(top);
         if (shown..shown + rows).contains(&row) {
             return;

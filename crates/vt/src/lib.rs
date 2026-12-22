@@ -754,9 +754,9 @@ impl Screen {
         None
     }
 
-    /// Where `text` is written in the history and the main screen, the one
-    /// underneath the alternate screen if that is shown, nearest `from`: a
-    /// row and column numbered as [`Screen::history_total`] numbers them.
+    /// Where `text` is written in the history and the rows shown, the
+    /// alternate screen's while that is shown, nearest `from`: a row and
+    /// column numbered as [`Screen::history_total`] numbers them.
     /// Backwards, the last place that starts before it; else the first that
     /// starts at or after it. Text is found within a line, the rows
     /// autowrap made of it one; its letters in either case if it has no
@@ -767,8 +767,8 @@ impl Screen {
     }
 
     /// Finds `text` nearest `from`, as [`Screen::find`] does, and counts every
-    /// matching place in the history and main screen, numbering from 1 at the
-    /// newest.
+    /// matching place in the history and the rows shown, numbering from 1 at
+    /// the newest.
     pub fn find_count(&self, text: &str, from: (u64, usize), backwards: bool) -> FindCount {
         self.start_find(text, from, backwards, true).step(self, std::time::Duration::MAX).unwrap_or(FindCount { found: None, index: 0, total: 0 })
     }

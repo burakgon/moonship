@@ -1,5 +1,5 @@
-//! Finding and counting text in a screen's history and main screen, one line
-//! or one time slice at a time.
+//! Finding and counting text in a screen's history and in the rows it shows,
+//! one line or one time slice at a time.
 
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,9 @@ const ONE: u64 = 0x0101_0101_0101_0101;
 const HIGH: u64 = 0x8080_8080_8080_8080;
 const CASE: u64 = 0x2020_2020_2020_2020;
 
-/// Searches a screen's history and main screen a piece at a time, so that a
-/// long history never holds a caller's loop for long.
+/// Searches a screen's history and the rows it shows, the alternate screen's
+/// while that is shown, a piece at a time, so that a long history never holds
+/// a caller's loop for long.
 #[derive(Debug)]
 pub struct Finder {
     needle: Vec<char>,
@@ -22,7 +23,7 @@ pub struct Finder {
     from: (u64, usize),
     backwards: bool,
     count: bool,
-    /// Copy mode looks on the active screen, strictly beyond the cursor.
+    /// Copy mode looks in the rows it can read, strictly beyond the cursor.
     copy: bool,
     /// Whether to look again from the other end if nothing is found.
     wrap: bool,
@@ -128,6 +129,14 @@ impl Screen {
         finder.reset(self);
         finder
     }
+
+    /// Every place `text` is in the rows shown, from the first to the last,
+    /// each as [`Screen::find`] finds it: on the alternate screen while that
+    /// is shown. A line that begins above the rows shown is looked at from
+    /// there on.
+    pub fn find_shown(&self, text: &str) -> Vec<Found> {
+        self.start_find(text, (0, 0), false, false).shown(self)
+    }
 }
 
 impl Finder {
@@ -165,13 +174,9 @@ impl Finder {
         finder
     }
 
+    /// The oldest row to look at, and the rows of the screen shown.
     fn rows<'a>(&self, screen: &'a Screen) -> (u64, &'a [Row]) {
-        let g = &screen.grid;
-        if self.copy {
-            (screen.copy_rows().0, &g.cells)
-        } else {
-            (screen.history_start(), g.underneath.as_deref().map_or(&g.cells, |main| &main.cells))
-        }
+        (if self.copy { screen.copy_rows().0 } else { screen.history_start() }, &screen.grid.cells)
     }
 
     fn reset(&mut self, screen: &Screen) {
@@ -199,6 +204,9 @@ impl Finder {
         let (start, main) = self.rows(screen);
         let total = g.history_total;
         let end = total + main.len() as u64;
+        // What goes on past the history does so on the main screen, never on
+        // the alternate one shown over it.
+        let goes_on = |n: u64| row_wrapped(g, main, start, total, n) && (n + 1 != total || g.underneath.is_none());
         let timed = budget != Duration::MAX;
         let started = timed.then(Instant::now);
         let mut checked = 0usize;
@@ -222,10 +230,10 @@ impl Finder {
                 }
             }
             let (mut first, mut last) = (n, n);
-            while first > start && row_wrapped(g, main, start, total, first - 1) {
+            while first > start && goes_on(first - 1) {
                 first -= 1;
             }
-            while last + 1 < end && row_wrapped(g, main, start, total, last) {
+            while last + 1 < end && goes_on(last) {
                 last += 1;
             }
 
@@ -309,8 +317,38 @@ impl Finder {
         true
     }
 
-    /// Exact cell-based search for main-screen lines and non-ASCII lines.
-    fn visit_decoded(&mut self, g: &Grid, main: &[Row], start: u64, total: u64, first: u64, last: u64) {
+    /// The places in the rows the screen shows, each start cell once.
+    fn shown(mut self, screen: &Screen) -> Vec<Found> {
+        let mut all = Vec::new();
+        if self.probe.is_none() {
+            return all;
+        }
+        let g = &screen.grid;
+        let total = g.history_total;
+        let mut first = 0;
+        while first < g.cells.len() {
+            let mut last = first;
+            while last + 1 < g.cells.len() && g.cells[last].last().is_some_and(Cell::wrapped) {
+                last += 1;
+            }
+            self.read_line(g, &g.cells, total, total, total + first as u64, total + last as u64);
+            let mut before = None;
+            for i in places(&self.chars, &self.needle, same(self.exact)) {
+                let (row, col, _) = self.at[i];
+                if before.replace((row, col)) == Some((row, col)) {
+                    continue;
+                }
+                let (end_row, end_col, width) = self.at[i + self.needle.len() - 1];
+                all.push(Found { first: (row, col), last: (end_row, end_col + width - 1) });
+            }
+            first = last + 1;
+        }
+        all
+    }
+
+    /// Reads the text of logical line `first..=last`, without the blanks at
+    /// its end, and the cell each character is in.
+    fn read_line(&mut self, g: &Grid, main: &[Row], start: u64, total: u64, first: u64, last: u64) {
         self.chars.clear();
         self.at.clear();
         let cols = g.cols();
@@ -346,9 +384,11 @@ impl Finder {
             self.chars.pop();
             self.at.pop();
         }
+    }
 
-        let exact = self.exact;
-        let same = |want: char, c: char| want == c || !exact && (fold(c) == want || want == 'ı' && c == 'I');
+    /// Exact cell-based search for main-screen lines and non-ASCII lines.
+    fn visit_decoded(&mut self, g: &Grid, main: &[Row], start: u64, total: u64, first: u64, last: u64) {
+        self.read_line(g, main, start, total, first, last);
         let want_hit = match self.backwards {
             true => self.found.is_none() && first <= self.from.0,
             false => last >= self.from.0,
@@ -356,7 +396,7 @@ impl Finder {
         let mut line_count = 0u32;
         let mut prev_start: Option<(u64, usize)> = None;
         let mut hit: Option<(usize, u32)> = None;
-        for i in places(&self.chars, &self.needle, same) {
+        for i in places(&self.chars, &self.needle, same(self.exact)) {
             let pos = (self.at[i].0, self.at[i].1);
             if self.copy && self.backwards {
                 let (row, col, width) = self.at[i + self.needle.len() - 1];
@@ -651,6 +691,12 @@ fn fold(c: char) -> char {
         _ if c == 'İ' => 'i',
         _ => c,
     }
+}
+
+/// Whether a character there is one wanted: itself, or not `exact` its small
+/// letter.
+fn same(exact: bool) -> impl Fn(char, char) -> bool {
+    move |want, c| want == c || !exact && (fold(c) == want || want == 'ı' && c == 'I')
 }
 
 /// Where each place `needle` is in `hay` starts, as `same` tells a character

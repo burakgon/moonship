@@ -275,8 +275,8 @@ pub enum Request {
     /// What a program in Terminal `id` would tell it by OSC 7577, from a
     /// program that cannot write to it: the body, signature and all.
     Report { id: u32, body: Vec<u8> },
-    /// Where `text` is written in Terminal `id`'s history and main screen
-    /// nearest row `row`, column `col`, rows numbered as `Scrollback`
+    /// Where `text` is written in Terminal `id`'s history and the screen it
+    /// shows nearest row `row`, column `col`, rows numbered as `Scrollback`
     /// numbers them: the last place that starts before it if `backwards`,
     /// else the first that starts at or after it (`vt::Screen::find`).
     /// With `count`, also counts every matching place and numbers this one

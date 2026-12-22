@@ -217,12 +217,59 @@ fn measure_finding_in_a_full_history() {
 }
 
 #[test]
-fn the_main_screen_is_searched_while_the_alternate_one_is_shown() {
+fn the_alternate_screen_is_searched_in_the_place_of_the_one_it_hides() {
+    let mut s = screen(20, 3, b"an old line\r\ntwo\r\nthree\r\na line\x1b[?1049h\x1b[2;1Hits line");
+    assert_eq!(s.history_total(), 1);
+    // By the numbers its rows are shown at: its second is the third there is.
+    assert_eq!(s.find("line", end(&s), true), found((2, 4), (2, 7)));
+    assert_eq!(s.find("line", (1, 0), false), found((2, 4), (2, 7)));
+    assert_eq!(s.find_count("line", end(&s), true), FindCount { found: found((2, 4), (2, 7)), index: 1, total: 2 });
+    // The history before it too, but nothing of what cannot be shown now.
+    assert_eq!(s.find_count("line", (2, 4), true), FindCount { found: found((0, 7), (0, 10)), index: 2, total: 2 });
+    assert_eq!(s.find_count("two", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+    s.feed(b"\x1b[?1049l");
+    assert_eq!(s.find_count("line", end(&s), true), FindCount { found: found((3, 2), (3, 5)), index: 1, total: 2 });
+    assert_eq!(s.find_count("two", end(&s), true), FindCount { found: found((1, 0), (1, 2)), index: 1, total: 1 });
+}
+
+#[test]
+fn a_line_of_the_history_does_not_go_on_in_the_alternate_screen() {
+    // The first row of the line is in the history, its second on the main
+    // screen, which the alternate one hides.
+    let mut s = screen(5, 2, b"\x1b[31mhelloworld\x1b[m\r\nend\x1b[?1049h\x1b[Hworld");
+    assert_eq!(s.history_total(), 1);
+    assert_eq!(s.find_count("oworld", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+    assert_eq!(s.find_count("world", end(&s), true), FindCount { found: found((1, 0), (1, 4)), index: 1, total: 1 });
+    assert_eq!(s.find_count("hello", end(&s), true), FindCount { found: found((0, 0), (0, 4)), index: 1, total: 1 });
+    s.feed(b"\x1b[?1049l");
+    assert_eq!(s.find_count("oworld", end(&s), true), FindCount { found: found((0, 4), (1, 4)), index: 1, total: 1 });
+}
+
+#[test]
+fn the_places_in_the_rows_shown_are_those_a_find_visits_there() {
+    // The first two lines are in the history. Of those shown one goes on in
+    // the next row, one is of wide characters and has two places that lie
+    // over each other, and one is in capitals.
+    let s = screen(10, 5, "apple\r\nan Apple\r\n0123456\x1b[31mapple\x1b[0m\r\naaa 日本\r\nAPPLE ap".as_bytes());
+    assert_eq!(s.history_total(), 1);
+    let visited = |text: &str| {
+        let (mut from, mut all) = (end(&s), Vec::new());
+        while let Some(place) = s.find(text, from, true) {
+            from = place.first;
+            all.insert(0, place);
+        }
+        all.retain(|place| place.first.0 >= s.history_total());
+        all
+    };
+    for text in ["apple", "aa", "a", "日", "日本", "APPLE", "apple ", "pear", " ", ""] {
+        assert_eq!(s.find_shown(text), visited(text), "{text:?}");
+    }
+    assert_eq!(s.find_shown("apple").len(), 3);
+    assert_eq!(Some(s.find_shown("日本")[0]), found((4, 4), (4, 7)));
+    // Of the alternate screen it is what that shows.
     let s = screen(20, 3, b"main\x1b[?1049halternate");
-    assert_eq!(s.find("main", end(&s), true), found((0, 0), (0, 3)));
-    assert_eq!(s.find("alternate", end(&s), true), None);
-    assert_eq!(s.find_count("main", end(&s), true), FindCount { found: found((0, 0), (0, 3)), index: 1, total: 1 });
-    assert_eq!(s.find_count("alternate", end(&s), true), FindCount { found: None, index: 0, total: 0 });
+    assert_eq!(s.find_shown("main"), []);
+    assert_eq!(Some(s.find_shown("alternate")[0]).map(|place| (place.first, place.last)), Some(((0, 4), (0, 12))));
 }
 
 fn counted(first: (u64, usize), last: (u64, usize), index: u32, total: u32) -> FindCount {
