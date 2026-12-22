@@ -311,6 +311,8 @@ private func commit(_ name: String, pushed: Bool?) -> [String: Any] {
         // On the base itself only those not pushed are its own.
         let base = try commits(["branch": "main", "ahead": 1, "recent": [commit("mine", pushed: false), commit("theirs", pushed: true)]])
         #expect(base == (["mine"], []))
+        let quiet = try commits(["branch": "main", "ahead": 1, "recent": [commit("mine", pushed: nil), commit("theirs", pushed: nil)]])
+        #expect(quiet == (["mine"], []))
         // With no remote nothing else has them: its newest are told.
         let two = [commit("two", pushed: true), commit("one", pushed: true)]
         let newest: [String: Any] = ["ahead": 2, "remoteless": true, "recent": two]

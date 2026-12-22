@@ -390,7 +390,8 @@ final class ChangesBook {
         guard let ship else { return ([], false) }
         if let own = ship.commits, !own.list.isEmpty { return (own.list, own.more) }
         if ship.remoteless, ship.since == nil { return (ship.recent, ship.recent.count >= 20) }
-        return (ship.recent.filter { $0.pushed == false }, false)
+        // Of one that does not say which: as many as the remote lacks.
+        return (ship.recent.enumerated().filter { !($1.pushed ?? ($0 >= ship.ahead)) }.map(\.element), false)
     }
 
     var commits: Commits {
