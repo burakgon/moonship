@@ -583,6 +583,41 @@ fn a_saved_view_has_its_search_still_under_its_new_name() {
     assert!(std::fs::read_to_string(host.0.join("state/restore.pull-views")).unwrap().contains(r#""renderer""#));
 }
 
+/// A view saved, or renamed, to the name of another takes nothing of it: the
+/// page says so, and the name can be written anew.
+#[test]
+fn a_saved_view_never_takes_the_place_of_another_with_its_name() {
+    let host = Client::new();
+    let mut app = pulls_of_orbit(&host);
+    app.click("pulls picker-author");
+    app.choose("alex");
+    save_view(&mut app, "Mine");
+    until(|| views_are(&mut app, &["Mine"]));
+    app.click("pulls picker-author");
+    app.choose("sam");
+    save_view(&mut app, "Mine");
+    see(&mut app, "A view is named “Mine” already: give this one another name.");
+    assert!(app.scene().contains("\npulls view-name ") && views_are(&mut app, &["Mine"]), "{}", app.scene());
+    app.ask("select-all");
+    app.ask("commit Theirs");
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| views_are(&mut app, &["Mine", "Theirs"]));
+    assert!(!app.scene().contains(" already: give this one another name."), "{}", app.scene());
+    // Renamed to it, it is refused as well; Esc leaves both as they were.
+    app.right_click("pulls view-1");
+    app.choose("Rename…");
+    see(&mut app, "\npulls view-name ");
+    app.ask("select-all");
+    app.ask("commit Mine");
+    app.ask("key down 24 0 0d 0d 0d");
+    see(&mut app, "A view is named “Mine” already: give this one another name.");
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| views_are(&mut app, &["Mine", "Theirs"]));
+    assert!(!app.scene().contains(" already: give this one another name."), "{}", app.scene());
+    let kept = std::fs::read_to_string(host.0.join("state/restore.pull-views")).unwrap();
+    assert!(kept.contains(r#""author":"alex""#) && kept.contains(r#""author":"sam""#), "{kept}");
+}
+
 /// Rename… on a saved view, then Esc or Cancel, leaves it as it was, in
 /// its place; and kept, also where another view is deleted meanwhile.
 #[test]

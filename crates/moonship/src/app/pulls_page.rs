@@ -1743,13 +1743,15 @@ impl PullsPage {
             Spot::ViewKeep => {
                 if let Some(field) = self.naming.take() {
                     let name: String = field.value.trim().chars().take(80).collect();
-                    if name.is_empty() {
+                    let taken = self.views.iter().any(|(had, _)| *had == name);
+                    if name.is_empty() || taken {
+                        self.says = taken.then(|| format!("A view is named “{name}” already: give this one another name."));
                         self.naming = Some(field);
+                        self.focus = Some(Spot::ViewName);
                     } else {
                         // Renamed: it is kept under its new name alone.
                         self.renamed = None;
                         self.scope.search = self.search.value.clone();
-                        self.views.retain(|(had, _)| *had != name);
                         self.views.push((name, self.scope.clone()));
                         self.says = write_views(&self.views).err();
                         self.focus = Some(Spot::Search);
@@ -1758,6 +1760,7 @@ impl PullsPage {
             }
             Spot::ViewCancel => {
                 self.naming = None;
+                self.says = None;
                 self.put_back();
                 self.focus = Some(Spot::Search);
             }
