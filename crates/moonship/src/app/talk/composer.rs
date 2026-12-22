@@ -991,12 +991,12 @@ impl Composer {
         let who = shown.who;
         let account = who.filter(|who| !who.account.is_empty()).map(|who| who.account);
         let left = who.and_then(|who| who.left);
-        // The dot goes before an account's name; a ring alone follows the
-        // name.
-        let held = match (account, left) {
-            (None, None) => None,
-            (None, Some(_)) => Some(14.),
-            (Some(a), _) => Some(text::wide(Style::Quiet, "·") + 7. + text::wide(Style::Quiet, a) + if left.is_some() { 7. + 14. } else { 0. }),
+        // A "·" goes before an account's name, and the dot of a plan with
+        // little left after it, or after the name alone.
+        let held = match (account, self::low(left)) {
+            (None, false) => None,
+            (None, true) => Some(7.),
+            (Some(a), low) => Some(text::wide(Style::Quiet, "·") + 7. + text::wide(Style::Quiet, a) + if low { 7. + 7. } else { 0. }),
         };
         let model_chip_w = |name: &str, effort: Option<&str>, with_held: bool| {
             let arrow = if model_arrow > 0. { 7. + 10. } else { 0. };
@@ -1511,15 +1511,15 @@ mod tests {
     }
 
     #[test]
-    fn a_ring_with_no_account_follows_the_name_with_no_dot_and_the_chip_ends_after_its_arrow() {
+    fn the_models_chip_ends_after_its_arrow_with_an_account_or_none_and_with_little_left_or_much() {
         let options = J::obj().with("options", J::Arr(vec![J::obj().with("id", "model").with("shown", "Claude Code")]));
         let c = Composer::new(None);
         // The words drawn in the model's chip, and how far it goes on after
         // its arrow, in pixels.
-        let chip = |account: &str| {
+        let chip = |account: &str, left: f32| {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
-            let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
+            let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((left, crate::app::marks::Tone::Plain)) };
             let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0., place: None };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
@@ -1529,13 +1529,15 @@ mod tests {
             let arrow = marks.iter().filter_map(|m| if let Mark::Icon { icon: Icon::Down, x, side, .. } = m { inside(*x).then(|| x + i32::from(*side)) } else { None }).next_back().unwrap();
             (words, r.x + r.width - arrow)
         };
-        // An account: its name after a dot, then the ring.
-        let (words, named) = chip("Work");
-        assert_eq!(words, ["Claude Code", "·", "Work"]);
-        // None: the ring after the name, no dot, and no room kept for one.
-        let (words, alone) = chip("");
-        assert_eq!(words, ["Claude Code"]);
-        assert!((alone - named).abs() <= 2, "{alone} {named}");
+        // Nothing is kept free after the arrow but the chip's own edge.
+        for left in [40., 12.] {
+            let (words, after) = chip("Work", left);
+            assert_eq!(words, ["Claude Code", "·", "Work"]);
+            assert!((16..=24).contains(&after), "{after} at {left}");
+            let (words, after) = chip("", left);
+            assert_eq!(words, ["Claude Code"]);
+            assert!((16..=24).contains(&after), "{after} at {left}");
+        }
     }
 
     #[test]
