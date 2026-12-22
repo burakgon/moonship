@@ -89,13 +89,29 @@ enum ChatAsk {
         return (card["choices"]?.array ?? []).first { $0["no"]?.bool == true }?["id"]?.string
     }
 
-    /// The approval that the field's words are for, once `words` are written
-    /// where `before` stood: the one that stood over the empty field as they
-    /// were begun, and no other after it. Words begun before a card came are
-    /// a message of their own, and never its answer.
-    static func card(for words: String, over before: String, written: String?, asked: ChatItem?) -> String? {
+    /// What tells a card that takes the field's words from every other; nil
+    /// where it takes none. An approval with a no that words can go with is
+    /// told by its id. A question that takes words of one's own is by what
+    /// it asks, and which of its card's it is (`question`): asked again under
+    /// another id, it is the same one.
+    static func takes(_ card: ChatItem?, question: Int = 0) -> String? {
+        guard let card, card["of"]?.string == "choose" else { return no(card) == nil ? nil : card?.id }
+        let questions = card["questions"]?.array ?? []
+        guard questions.indices.contains(question), questions[question]["own"]?.bool == true,
+            let print = QuestionBook.print(card)
+        else { return nil }
+        return print + " \(question)"
+    }
+
+    /// The card that the field's words are for (`takes`), once `words` are
+    /// written where `before` stood: the one that stood over the empty field
+    /// as they were begun, and no other after it. Words begun before a card
+    /// came are a message of their own, and never its answer.
+    static func card(
+        for words: String, over before: String, written: String?, asked: ChatItem?, question: Int = 0
+    ) -> String? {
         if Self.words(words) == nil { return nil }
-        if Self.words(before) == nil { return no(asked) == nil ? nil : asked?.id }
+        if Self.words(before) == nil { return takes(asked, question: question) }
         return written
     }
 
@@ -562,15 +578,13 @@ struct ProminentWhen: PrimitiveButtonStyle {
 }
 
 /// A question, on the plane above the field: one at a time, its choices as
-/// rows, Skip and Answer. What is written in the field is the answer of
-/// one's own: Answer, or the field's send, takes it.
+/// rows, Skip and Answer. What is written in the field under it is the answer
+/// of one's own: Answer, or the field's send, takes it. What stood there
+/// before it came, or was put there otherwise, is no part of the answer.
 struct ChatQuestionCard: View {
     let item: ChatItem
     let feed: ChatFeed
     let typing: Bool
-    /// The agent asks it now; else it is in sight a moment after it went,
-    /// and takes no answer (0.31).
-    var live = true
     var folded = false
     var unfold: (() -> Void)?
     /// How tall its choices may stand before they scroll: four or five of
@@ -579,115 +593,24 @@ struct ChatQuestionCard: View {
     @Environment(\.chatHeight) private var chat
     private var room: CGFloat { min(fiveRows, max(96, chat / 3)) }
     @State private var ready = false
-    @State private var index = 0
-    @State private var chosen: [String: [String]] = [:]
-    @State private var own: [String: String] = [:]
     @State private var rows = ScrollPosition(edge: .top)
-    @State private var sending = false
-    @State private var taken = false
     @State private var content: CGFloat = 0
-
-    private var questions: [ChatValue] { item["questions"]?.array ?? [] }
-
-    private func toggle(_ question: String, _ choice: String, many: Bool) {
-        var list = chosen[question] ?? []
-        if many {
-            if let at = list.firstIndex(of: choice) { list.remove(at: at) } else { list.append(choice) }
-        } else {
-            // One choice takes the place of words of one's own, the field's too.
-            list = [choice]
-            own[question] = nil
-            if ChatAsk.words(feed.draft) != nil {
-                feed.draft = ""
-                feed.typed()
-            }
-        }
-        chosen[question] = list
-    }
-
-    /// Skip passes over this question; Answer keeps its choice and what the
-    /// field holds. The last sends them all, as Android does.
-    private func finish(skip: Bool) {
-        let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
-        let id = question["id"]?.string ?? ""
-        if skip {
-            chosen[id] = nil
-            own[id] = nil
-        } else if let words = ChatAsk.words(feed.draft) {
-            // The field's words: this question's answer of one's own.
-            own[id] = words
-            if question["many"]?.bool != true { chosen[id] = [] }
-            feed.draft = ""
-            feed.typed()
-        }
-        if index + 1 < questions.count {
-            index += 1
-            rows.scrollTo(edge: .top)
-            return
-        }
-        guard live else {
-            feed.refused[item.id] = String(
-                localized: "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.")
-            return
-        }
-        sending = true
-        feed.refused[item.id] = nil
-        var answers = [String: [String]]()
-        for question in questions {
-            guard let id = question["id"]?.string else { continue }
-            var list = chosen[id] ?? []
-            if let words = ChatAsk.words(own[id]) { list.append(words) }
-            answers[id] = list
-        }
-        Task {
-            defer { sending = false }
-            do {
-                try await feed.session.request(["do": "answer", "ask": item.id, "answers": answers])
-                // Answered: nothing of it is carried nor kept.
-                feed.questions.answered(print: QuestionBook.print(item))
-            } catch ChatFailure.refused(let words) {
-                feed.refuse(item.id, words)
-            } catch {}
-        }
-    }
-
-    /// What was chosen and written for it, kept with the conversation.
-    private var kept: QuestionDraft { QuestionDraft(index: index, chosen: chosen, own: own) }
-
-    /// Its kept draft taken up once the book follows this card: before
-    /// that, nothing here is written over it.
-    private func takeUp(_ draft: QuestionDraft) {
-        guard feed.questions.ask == item.id else { return }
-        taken = true
-        guard draft != kept else { return }
-        index = min(max(draft.index, 0), max(questions.count - 1, 0))
-        chosen = draft.chosen
-        own = draft.own
-    }
 
     var body: some View {
         card
-            .onAppear { takeUp(feed.questions.draft) }
-            .onChange(of: kept) { _, now in
-                if taken, feed.questions.ask == item.id, feed.questions.draft != now { feed.questions.draft = now }
-            }
-            // Taken up again by its question, from another id or a restart.
-            .onChange(of: feed.questions.draft) { _, draft in takeUp(draft) }
-            .onChange(of: feed.questions.ask) { _, _ in takeUp(feed.questions.draft) }
-            // The field sent its words while it stands: they answer it.
-            .onReceive(NotificationCenter.default.publisher(for: .answerChatQuestion)) { note in
-                if (note.object as? String) == item.id, ready, !sending { finish(skip: false) }
-            }
+            // Kept from before the app closed, or as it was asked under another id.
+            .onAppear { feed.showOwn(item) }
+            .onChange(of: feed.questions.ask) { feed.showOwn(item) }
+            .onChange(of: feed.given(item).index) { rows.scrollTo(edge: .top) }
     }
 
     @ViewBuilder private var card: some View {
-        let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
-        let id = question["id"]?.string ?? ""
+        let question = feed.front(item), given = feed.given(item)
+        let chosen = given.chosen[question["id"]?.string ?? ""] ?? []
         let many = question["many"]?.bool ?? false
-        let none =
-            (chosen[id] ?? []).isEmpty && ChatAsk.words(own[id]) == nil && ChatAsk.words(feed.draft) == nil
+        let none = !feed.answers(item)
         let title = ChatVisible.text(question["title"]?.string ?? item["title"]?.string ?? "")
-        let place = ChatAsk.place(item, index: index).map { Text("\($0.0) of \($0.1)") }
+        let place = ChatAsk.place(item, index: given.index).map { Text("\($0.0) of \($0.1)") }
         AskPlane(
             sign: .question, title: Text(verbatim: title).accessibilityLabel(Text("\(feed.agentName) asks: \(title)")),
             trailing: place, folded: folded, unfold: unfold
@@ -697,9 +620,9 @@ struct ChatQuestionCard: View {
                     let options = question["choices"]?.array ?? []
                     ForEach(Array(options.enumerated()), id: \.offset) { number, choice in
                         let choiceID = choice["id"]?.string ?? ""
-                        let on = chosen[id]?.contains(choiceID) ?? false
+                        let on = chosen.contains(choiceID)
                         Button {
-                            toggle(id, choiceID, many: many)
+                            feed.choose(choiceID, of: item)
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Image(
@@ -750,10 +673,10 @@ struct ChatQuestionCard: View {
                 // With nothing to go on to, passing it over stops the agent.
                 plain: item["skip"]?.string == "stop" ? Text("Stop") : Text(String(localized: "ask.skip", defaultValue: "Skip")),
                 main: Text("Answer"), mainEnabled: !none, plainID: "ask-skip", mainID: "ask-answer",
-                onPlain: { finish(skip: true) }, onMain: { finish(skip: false) }
+                onPlain: { feed.finish(item, skip: true) }, onMain: { feed.finish(item) }
             )
             .background {
-                Button("") { finish(skip: false) }.keyboardShortcut(.defaultAction).disabled(none || folded).opacity(0)
+                Button("") { feed.finish(item) }.keyboardShortcut(.defaultAction).disabled(none || folded).opacity(0)
                     .accessibilityHidden(true)
             }
             if item["action"]?["id"]?.string == "terminal" {
@@ -766,7 +689,7 @@ struct ChatQuestionCard: View {
                 .accessibilityIdentifier("ask-terminal")
             }
         }
-        .disabled(!ready || sending)
+        .disabled(!ready || feed.answering.contains(item.id))
         .task(id: item.id) {
             try? await Task.sleep(for: ChatAsk.settle(typing: typing))
             ready = true

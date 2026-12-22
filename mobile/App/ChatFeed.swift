@@ -28,13 +28,10 @@ final class ChatFeed {
     var draft: String {
         get { writing.text }
         set {
-            if newValue != writing.text { wordsCard = nil }
+            if newValue != writing.text { writing.card = nil }
             writing.text = newValue
         }
     }
-    /// The approval the field's words were begun under: they are its "don't,
-    /// do this instead", and answer no other card.
-    private var wordsCard: String?
     /// Files chosen here, to go with the words.
     var attached: [Attachment] {
         get { writing.attached }
@@ -44,7 +41,7 @@ final class ChatFeed {
     private(set) var reading = 0
     private var reads = UUID()
     /// The cards an answer from here is on its way to.
-    private(set) var answering: Set<String> = []
+    var answering: Set<String> = []
     /// Quotes and files of the conversation's draft, from a window.
     var extras: ChatDraftExtras {
         get { writing.extras }
@@ -176,22 +173,26 @@ final class ChatFeed {
         state?.asks.lazy.compactMap { id in self.items.first { $0.id == id && $0.state == "open" } }.first
     }
 
-    /// What the person types in the field: begun under an approval, it is
-    /// written for that card. The computer is told a moment after.
+    /// What the person types in the field: begun under a card, it is written
+    /// for that card. The computer is told a moment after.
     func write(_ words: String) {
-        let card = ChatAsk.card(for: words, over: draft, written: wordsCard, asked: asked)
+        let card = ChatAsk.card(
+            for: words, over: draft, written: writing.card, asked: taking, question: taking.map { given($0).index } ?? 0)
         draft = words
-        wordsCard = card
+        writing.card = card
+        writtenOverChoice()
         if ChatAsk.words(words) == nil { fieldNote = nil }
         typed()
     }
 
-    /// The field's words where they are the no to the card that asks. With a
-    /// file or a quote they are a message, as those of one being changed.
+    /// The field's words where they are for the card that asks: an
+    /// approval's no with what to do instead, a question's answer of one's
+    /// own. With a file or a quote they are a message, as those of one being
+    /// changed.
     var instead: String? {
-        guard let asked, asked.id == wordsCard, attached.isEmpty, reading == 0, extras.empty, editing == nil else {
-            return nil
-        }
+        guard let taking, let card = writing.card, card == ChatAsk.takes(taking, question: given(taking).index),
+            attached.isEmpty, reading == 0, extras.empty, editing == nil
+        else { return nil }
         return ChatAsk.words(draft)
     }
 
@@ -225,8 +226,9 @@ final class ChatFeed {
             try await session.request(line)
             // The emptied field is told at once, or the computer's copy of
             // the draft brings the words back.
-            if words != nil, ChatAsk.words(draft) == words {
-                draft = ""
+            let field = String(draft.drop(while: \.isWhitespace))
+            if let words, field.hasPrefix(words) {
+                draft = String(field.dropFirst(words.count).drop(while: \.isWhitespace))
                 typed()
             }
         } catch ChatFailure.refused(let why) {

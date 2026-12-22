@@ -229,10 +229,7 @@ struct ChatView: View {
         let ask = asked ?? feed.lingering
         let unfold = { composing = false }
         if let ask, ask["of"]?.string == "choose" {
-            ChatQuestionCard(
-                item: ask, feed: feed, typing: typing, live: asked != nil, folded: composing, unfold: unfold
-            )
-            .id(ask.id)
+            ChatQuestionCard(item: ask, feed: feed, typing: typing, folded: composing, unfold: unfold).id(ask.id)
         } else if let ask {
             ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: composing, unfold: unfold).id(ask.id)
         } else {

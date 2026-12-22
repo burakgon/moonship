@@ -69,6 +69,11 @@ final class ChatWriting {
     var extras: ChatDraftExtras { didSet { if extras != oldValue { keep() } } }
     /// Files chosen here, for as long as the app runs.
     var attached: [Attachment] = []
+    /// The card the words were begun under (`ChatAsk.takes`): they are its
+    /// answer, and no other's.
+    var card: String? {
+        didSet { if let chat, card != oldValue { UserDefaults.standard.set(card, forKey: Self.answers + chat) } }
+    }
 
     /// What the computer has as the field's draft, by what this phone heard
     /// and said: while the field holds something else, the computer was not
@@ -100,6 +105,7 @@ final class ChatWriting {
         let kept = mark.flatMap { try? JSONDecoder().decode(Untold.self, from: $0) }
         text = words
         extras = kept?.beside ?? ChatDraftExtras()
+        card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
     }
@@ -121,7 +127,7 @@ final class ChatWriting {
         let beside: ChatDraftExtras
     }
 
-    private static let words = "chat-draft-", untold = "chat-untold-"
+    private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-"
     private static let json: JSONEncoder = {
         let json = JSONEncoder()
         json.outputFormatting = .sortedKeys
@@ -211,6 +217,7 @@ extension ChatFeed {
         before.attached = []
         before.extras = ChatDraftExtras()
         before.text = ""
+        before.card = nil
         words.removeAll { ChatAsk.words($0) == nil || $0 == draft }
         guard !words.isEmpty else { return }
         draft = ChatWriting.joined([draft] + words)

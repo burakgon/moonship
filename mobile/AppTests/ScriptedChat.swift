@@ -24,6 +24,14 @@ import Testing
     /// The draft it keeps, as its program tells it: at each hello, and to
     /// all that show it as one of them writes it.
     private(set) var draft: [String: Any]?
+    /// The conversation, what the agent asks and what waits in the queue.
+    private(set) var items = [[String: Any]]()
+    private(set) var asks = [String](), queue = [String]()
+    /// A turn is at work: what is said waits for its end.
+    var working = false
+    /// What it took of files, by their ids: how many bytes of each.
+    private(set) var files = [String: Int]()
+    private var taken = [String: String]()
     private var reached = true
     var can = ["queue", "steer", "draft", "move", "rewind", "stop"]
     private var clock = 1
@@ -50,22 +58,136 @@ import Testing
     }
 
     private func open() {
-        let can = can.map { "\"\($0)\"" }.joined(separator: ",")
         computer.chats[5] =
             [#"{"hello":1,"chat":"\#(chat)","epoch":"\#(chat)","agent":"claude","name":"Claude Code","folder":"/shop"}"#]
+            + (items.isEmpty ? [] : [line(["n": 0, "set": items])])
             + (draft.map { [line(["n": 0, "draft": $0])] } ?? [])
-            + [#"{"n":0,"state":{"phase":"quiet","can":[\#(can)],"form":"chat"}}"#, #"{"ready":true,"n":0}"#]
+            + [line(["n": 0, "state": state]), #"{"ready":true,"n":0}"#]
         computer.talk = { [weak self] _, line in self?.answer(line) ?? [] }
+    }
+
+    private var state: [String: Any] {
+        [
+            "phase": asks.isEmpty ? working ? "working" : "quiet" : "asking", "can": can, "form": "chat", "asks": asks,
+            "queue": queue,
+        ]
     }
 
     private func answer(_ line: [String: Any]) -> [String] {
         guard let key = line["key"] as? String, let what = line["do"] as? String else { return [] }
         asked.append(line)
         if holds.contains(what) { return [] }
-        if let why = refuses[what] { return [#"{"re":"\#(key)","error":"\#(why)"}"#] }
-        let answer = #"{"re":"\#(key)"\#(answers[what].map { "," + $0 } ?? "")}"#
-        guard what == "draft" else { return [answer] }
-        return [keep(line, by: UIDevice.current.name), answer]
+        if let why = refuses[what] { return [refusal(key, why)] }
+        // The same key again gives the same answer, and does nothing twice.
+        if let answer = taken[key] { return [answer] }
+        var more = answers[what].map { "," + $0 } ?? "", told = [String]()
+        switch what {
+        case "draft": told = [keep(line, by: UIDevice.current.name)]
+        case "send": told = [sent(line, key)]
+        case "drop", "edit":
+            guard let id = line["id"] as? String, let at = queue.firstIndex(of: id) else {
+                let there = items.contains { $0["id"] as? String == line["id"] as? String }
+                return [refusal(key, there ? "It is not waiting any more." : "There is no such message.")]
+            }
+            told = [what == "drop" ? dropped(id, at) : tell(id) { $0["text"] = line["text"] }]
+        case "answer":
+            guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
+            told = [unask(id, as: "answered")]
+        case "file":
+            clock += 1
+            files["f\(clock)"] = 0
+            more += #","file":"f\#(clock)""#
+        case "part":
+            guard let id = line["file"] as? String, let data = (line["data"] as? String).flatMap({ Data(base64Encoded: $0) })
+            else { return [refusal(key, "There is no such file.")] }
+            files[id, default: 0] += data.count
+        default: break
+        }
+        let answer = #"{"re":"\#(key)"\#(more)}"#
+        taken[key] = answer
+        return told + [answer]
+    }
+
+    private func refusal(_ key: String, _ why: String) -> String { line(["re": key, "error": why]) }
+
+    // MARK: The conversation
+
+    /// A message was sent: it begins a turn, or waits, at its place where it
+    /// names one.
+    private func sent(_ message: [String: Any], _ key: String) -> String {
+        clock += 1
+        var item: [String: Any] = [
+            "id": "u\(clock)", "kind": "user", "at": clock, "text": message["text"] ?? "", "key": key,
+            "files": (message["files"] as? [Any] ?? []).map { $0 as? [String: Any] ?? ["name": $0, "path": "/shop/up/\($0)"] },
+        ]
+        if working || !asks.isEmpty {
+            item["state"] = "waiting"
+            queue.insert("u\(clock)", at: min(message["place"] as? Int ?? queue.count, queue.count))
+        }
+        items.append(item)
+        open()
+        return line(["n": 0, "set": [item], "state": state])
+    }
+
+    private func dropped(_ id: String, _ at: Int) -> String {
+        queue.remove(at: at)
+        items.removeAll { $0["id"] as? String == id }
+        open()
+        return line(["n": 0, "gone": [id], "state": state])
+    }
+
+    private func tell(_ id: String, _ change: (inout [String: Any]) -> Void) -> String {
+        guard let at = items.firstIndex(where: { $0["id"] as? String == id }) else { return line(["n": 0]) }
+        change(&items[at])
+        open()
+        return line(["n": 0, "set": [items[at]], "state": state])
+    }
+
+    /// The words of what waits, in the order it goes.
+    var waiting: [String] {
+        queue.compactMap { id in items.first { $0["id"] as? String == id }?["text"] as? String }
+    }
+
+    /// A message waits while the agent works.
+    func wait(_ words: String, files: [[String: Any]] = []) async throws -> ChatItem {
+        working = true
+        clock += 1
+        let id = "u\(clock)"
+        items.append(["id": id, "kind": "user", "at": clock, "text": words, "files": files, "state": "waiting", "key": id])
+        queue.append(id)
+        open()
+        say(line(["n": 0, "set": [items[items.count - 1]], "state": state]))
+        try await until { self.feed.queued.contains { $0.id == id } }
+        return try #require(feed.queued.first { $0.id == id })
+    }
+
+    /// The turn ended: the first that waits goes to the agent.
+    func next() {
+        guard let id = queue.first else { return }
+        queue.removeFirst()
+        let told = tell(id) { $0["state"] = nil }
+        if reached { say(told) }
+    }
+
+    /// The agent asks: its card stands over the field.
+    func ask(_ card: [String: Any]) async throws -> ChatItem {
+        clock += 1
+        let card = ["kind": "ask", "state": "open", "at": clock].merging(card) { $1 }, id = card["id"] as? String ?? ""
+        items.removeAll { $0["id"] as? String == id }
+        items.append(card)
+        asks.append(id)
+        open()
+        say(line(["n": 0, "set": [card], "state": state]))
+        try await until { self.feed.items.contains { $0.id == id } && self.feed.state?.asks.contains(id) == true }
+        return try #require(feed.items.first { $0.id == id })
+    }
+
+    /// It asks that no more: withdrawn, or answered elsewhere.
+    func withdraw(_ id: String) { say(unask(id, as: "gone")) }
+
+    private func unask(_ id: String, as state: String) -> String {
+        asks.removeAll { $0 == id }
+        return tell(id) { $0["state"] = state }
     }
 
     /// Its program keeps the draft one of them wrote, and tells all of it.
@@ -151,6 +273,51 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
     }
 
+    /// Presses a control of the chat in sight, as VoiceOver does, once it
+    /// takes a press.
+    func press(_ id: String, _ place: SourceLocation = #_sourceLocation) async throws {
+        Self.heard
+        var control: NSObject?
+        try await until({
+            control = element(id, in: window)
+            return control?.accessibilityTraits.contains(.notEnabled) == false
+        }, place)
+        _ = control?.accessibilityActivate()
+        try await Task.sleep(for: .milliseconds(60))
+    }
+
+    private static func name(of element: NSObject) -> String? {
+        let named = #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)
+        guard element.responds(to: named) else { return nil }
+        return element.perform(named)?.takeUnretainedValue() as? String
+    }
+
+    /// What a view or an element says is in it.
+    private static func inside(_ element: NSObject) -> [NSObject] {
+        var inside = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+        let count = element.accessibilityElementCount()
+        if inside.isEmpty, count > 0, count < 10_000 {
+            inside = (0..<count).compactMap { element.accessibilityElement(at: $0) as? NSObject }
+        }
+        return inside + ((element as? UIView)?.subviews ?? [])
+    }
+
+    private func element(_ id: String, in element: NSObject?) -> NSObject? {
+        guard let element else { return nil }
+        if (element as? UIAccessibilityIdentification)?.accessibilityIdentifier == id { return element }
+        let inside = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject } + ((element as? UIView)?.subviews ?? [])
+        return inside.lazy.compactMap { self.element(id, in: $0) }.first
+    }
+
+    /// SwiftUI says what its views are only while something listens for it.
+    private static let heard: Void = {
+        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        for name in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
+            guard let set = dlsym(library, name) else { continue }
+            unsafeBitCast(set, to: (@convention(c) (Int32) -> Void).self)(1)
+        }
+    }()
+
     /// Another tab is in front: the chat's view goes, as a pane lets it go.
     func leave() async throws {
         host.select(1)
@@ -203,7 +370,7 @@ import Testing
         feed.detach()
         computer.stop()
         fleet.shutdown()
-        for name in ["chat-draft-", "chat-untold-", "chat-outbox-", "questions-"] {
+        for name in ["chat-draft-", "chat-untold-", "chat-answers-", "chat-outbox-", "chat-editing-", "questions-"] {
             UserDefaults.standard.removeObject(forKey: name + chat)
         }
     }

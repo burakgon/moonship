@@ -5184,7 +5184,7 @@ final class Flows: XCTestCase {
         XCTAssertFalse(answer.exists && answer.isHittable, app.debugDescription)
         button("chat-send").tap()
         asked("Where does it go out?", "3 of 3")
-        // Longer words grow the field; a choice takes their place.
+        // Longer words grow the field; a choice is the answer in their place.
         if !app.keyboards.firstMatch.exists { field.tap() }
         field.typeText("To those who asked for it first, and to all the others a week later")
         Thread.sleep(forTimeInterval: 2)
@@ -5195,7 +5195,7 @@ final class Flows: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Where does it go out?")).firstMatch.tap()
         XCTAssertTrue(answer.waitForExistence(timeout: 5), app.debugDescription)
         button("ask-choice-choice-1").tap()
-        XCTAssertFalse((field.value as? String ?? "").contains("week later"), app.debugDescription)
+        XCTAssertTrue(button("ask-choice-choice-1").isSelected, app.debugDescription)
         answer.tap()
         // One was answered there: all are shown before they go.
         XCTAssertTrue(said("Claude Code asks: Send these answers?").waitForExistence(timeout: 10), app.debugDescription)
@@ -5209,8 +5209,12 @@ final class Flows: XCTestCase {
             XCTAssertTrue(said(words).waitForExistence(timeout: 5), "\(words): \(app.debugDescription)")
         }
         capture("What was decided stays", fold: false)
-        // A plan stands in the conversation; what to change in it goes with the no.
+        // The words that were no answer stand in the field still, a message of their own.
         let message = element("chat-field")
+        XCTAssertTrue((message.value as? String ?? "").contains("week later"), app.debugDescription)
+        message.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.9)).tap()
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 70))
+        // A plan stands in the conversation; what to change in it goes with the no.
         write("plan burns", in: message)
         XCTAssertTrue(said("Claude Code asks: Start on this plan?").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(said("Landing burns start too late").exists, app.debugDescription)
@@ -5589,6 +5593,60 @@ final class Flows: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
         sleep(3)
         XCTAssertEqual(words(of: field), whole, app.debugDescription)
+    }
+
+    /// What was begun before a question came is no answer to it: sent, it
+    /// waits as a message of its own. What is written under the question is
+    /// its answer (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testWordsBegunBeforeAQuestionAreAMessageOfTheirOwn() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(list: true)
+        startChat("Draw the ring")
+        write("wait for it", in: element("chat-field"))
+        XCTAssertTrue(element("chat-stop").waitForExistence(timeout: 10), app.debugDescription)
+        queue("question")
+        // Stopped, the one that waits goes on by hand: time to begin another.
+        XCTAssertTrue(element("chat-queue-card-0").waitForExistence(timeout: 10), app.debugDescription)
+        keyboardDown()
+        button("chat-stop").tap()
+        let resume = app.buttons["chat-queue-resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(typeInChat("And then the box"), app.debugDescription)
+        keyboardDown()
+        resume.tap()
+        XCTAssertTrue(said("Claude Code asks: Which color?").waitForExistence(timeout: 20), app.debugDescription)
+        let field = element("chat-field")
+        XCTAssertEqual(words(of: field), "And then the box", app.debugDescription)
+        capture("A question over words begun before it", fold: false)
+        // The card is one line while one writes, and opens at a tap.
+        func opened(_ id: String) -> XCUIElement {
+            if !element(id).waitForExistence(timeout: 3) {
+                app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Claude Code asks: Which color?"))
+                    .firstMatch.tap()
+            }
+            return button(id)
+        }
+        // A choice leaves them where they are, and so does its answer.
+        opened("ask-choice-choice-1").tap()
+        XCTAssertEqual(words(of: field), "And then the box", app.debugDescription)
+        button("chat-send").tap()
+        XCTAssertTrue(element("chat-queue-card-0").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(words(of: field).isEmpty, app.debugDescription)
+        XCTAssertTrue(said("Claude Code asks: Which color?").exists, app.debugDescription)
+        opened("ask-answer").tap()
+        XCTAssertTrue(said("Claude Code asks: Which sizes?").waitForExistence(timeout: 10), app.debugDescription)
+        // Written under it, they are its answer.
+        XCTAssertTrue(typeInChat("Medium"), app.debugDescription)
+        capture("An answer of one's own", fold: false)
+        button("chat-send").tap()
+        let answers = said("Answers: ")
+        XCTAssertTrue(answers.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(answers.label.contains("Red") && answers.label.contains("Medium"), answers.label)
+        // Then the message goes.
+        XCTAssertTrue(said("You said: And then the box").waitForExistence(timeout: 30), app.debugDescription)
+        capture("The answer, then the message", fold: false)
     }
 
     /// Closes the app and opens it again, at the chat of this workspace.

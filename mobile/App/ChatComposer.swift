@@ -385,10 +385,7 @@ struct ChatComposer<Over: View>: View {
     private var field: some View {
         // Typed by hand: the conversation's draft follows a moment after.
         TextField(
-            // Words begun under an approval are its no, with what to do instead.
-            ChatAsk.no(feed.asked) != nil && attached.isEmpty && feed.extras.empty
-                ? String(localized: "Or what should it do?")
-                : String(localized: "chat.field", defaultValue: "Message"),
+            feed.wanted ?? String(localized: "chat.field", defaultValue: "Message"),
             text: Binding(
                 get: { feed.draft },
                 set: { if $0 != feed.draft { feed.write($0) } }
@@ -735,13 +732,6 @@ struct ChatComposer<Over: View>: View {
         feed.write((words + [word]).joined(separator: " ") + " ")
     }
 
-    /// The agent's question in sight: what is typed is the answer of one's
-    /// own to it.
-    private var question: ChatItem? {
-        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
-            .first { $0["of"]?.string == "choose" }
-    }
-
     private func send(after asked: Bool) {
         guard !waits else { return }
         // Sent: the field's note of a question's words goes with them.
@@ -762,16 +752,9 @@ struct ChatComposer<Over: View>: View {
             choose(slash)
             return
         }
-        // Words begun under an approval are its no, as its Don't Allow gives them.
-        if slash == nil, let instead = feed.instead, let card = feed.asked, let no = ChatAsk.no(card) {
-            Task { await feed.answer(card, no, words: instead) }
-            return
-        }
-        // A question stands: the words answer it, as its card's Answer does.
-        if files.isEmpty, feed.extras.empty, !words.isEmpty, let question {
-            NotificationCenter.default.post(name: .answerChatQuestion, object: question.id)
-            return
-        }
+        // Words begun under a card are its answer: an approval's no, as its
+        // Don't Allow gives them, or a question's, as its Answer does.
+        if slash == nil, feed.answerWithField() { return }
         guard !words.isEmpty || !files.isEmpty || !feed.extras.empty, let chat = terminal.conversation else { return }
         sending = true
         let typed = text
@@ -817,12 +800,6 @@ struct ChatRound: View {
             .contentShape(.rect)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
-}
-
-extension Notification.Name {
-    /// The field sent its words while a question stood: they answer it. The
-    /// object is the question's id.
-    static let answerChatQuestion = Notification.Name("answer-chat-question")
 }
 
 /// The camera, for a picture to send.
