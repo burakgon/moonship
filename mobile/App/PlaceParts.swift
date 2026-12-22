@@ -50,26 +50,8 @@ struct AwayLine: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let name = fleet.computerName(host)
-        switch host.state {
-        case .dialing:
-            NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            NetLine(
-                .needsYou, text: Text("\(name) needs a sign-in"), actionTitle: Text("Sign In"),
-                actionID: "away-connect", action: connect)
-        case .verify, .replaced:
-            NetLine(
-                .needsYou, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "away-connect",
-                action: connect)
-        default:
-            NetLine(
-                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "away-connect",
-                action: connect)
-        }
+        NetLine(host, name: fleet.computerName(host), named: true, id: "away-connect") { fleet.reconnect(host) }
     }
-
-    private func connect() { fleet.reconnect(host) }
 }
 
 extension View {

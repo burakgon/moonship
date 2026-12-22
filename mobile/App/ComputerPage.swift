@@ -121,9 +121,9 @@ struct ComputerPage: View {
 
     private var signIn: Text {
         switch login {
-        case .key: Text("SSH Key")
+        case .key: Text("SSH key")
         case .password: Text("Password")
-        case nil: host.profile.activeDirect != nil ? Text("By Code") : Text("Not Saved")
+        case nil: host.profile.activeDirect != nil ? Text("By code") : Text("Not saved")
         }
     }
 

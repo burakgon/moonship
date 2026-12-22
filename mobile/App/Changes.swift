@@ -869,30 +869,10 @@ struct HostLine: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        if let line {
-            line.padding(.horizontal, alone ? Measure.margin : 0).padding(.top, alone ? 6 : 0)
-        }
-    }
-
-    private var line: NetLine? {
-        let name = host.profile.name
-        // A page in a place that holds no work keeps the person there.
-        let connect = { if fleet.homeTab.holdsWork { fleet.connect(host) } else { fleet.reconnect(host) } }
-        switch host.state {
-        case .online: return nil
-        case .dialing: return NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            return NetLine(
-                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: "page-connect",
-                action: connect)
-        case .verify, .replaced:
-            return NetLine(
-                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: "page-connect",
-                action: connect)
-        default:
-            return NetLine(
-                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: "page-connect",
-                action: connect)
+        if !host.online {
+            // A page in a place that holds no work keeps the person there.
+            ComputerLine(host: host, id: "page-connect", stays: !fleet.homeTab.holdsWork)
+                .padding(.horizontal, alone ? Measure.margin : 0).padding(.top, alone ? 6 : 0)
         }
     }
 }

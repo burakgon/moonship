@@ -180,9 +180,9 @@ enum TaskWords {
     static func end(_ end: String) -> String {
         switch end {
         case "running": String(localized: "Running")
-        case "asking": String(localized: "Waiting for You")
+        case "asking": String(localized: "Waiting for you")
         case "done": String(localized: "Done")
-        case "quiet": String(localized: "Done, Nothing to Say")
+        case "quiet": String(localized: "Done, nothing to say")
         case "failed": String(localized: "Failed")
         case "stopped": String(localized: "Stopped")
         case "skipped": String(localized: "Skipped")

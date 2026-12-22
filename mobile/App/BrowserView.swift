@@ -213,24 +213,8 @@ struct BrowserView: View {
     }
 
     /// The computer can't be reached now: neither its servers nor their pages.
-    @ViewBuilder private var reaching: some View {
-        let name = fleet.computerName(host)
-        switch host.state {
-        case .dialing:
-            NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            NetLine(
-                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: "browser-connect",
-                action: connect)
-        case .verify, .replaced:
-            NetLine(
-                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: "browser-connect",
-                action: connect)
-        default:
-            NetLine(
-                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"),
-                actionID: "browser-connect", action: connect)
-        }
+    private var reaching: some View {
+        NetLine(host, name: fleet.computerName(host), id: "browser-connect", connect: connect)
     }
 
     /// Connects with the browser open; what needs a page of its own (a

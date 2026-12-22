@@ -122,8 +122,8 @@ import Testing
     @Test func anAccountWithAProblemSaysItShortOrNothingAndOneAskedShowsTheTrack() throws {
         let tr = try turkish
         let out = PlanReading(json: #"{"read":1,"problem":"signed out","why":""}"#)
-        #expect(PlanLeft.of(out, agent: "claude", asking: false, bundle: english) == .words("Sign in"))
-        #expect(PlanLeft.of(out, agent: "agy", asking: true, bundle: tr) == .words("Giriş yap"))
+        #expect(PlanLeft.of(out, agent: "claude", asking: false, bundle: english) == .words("Not signed in"))
+        #expect(PlanLeft.of(out, agent: "agy", asking: true, bundle: tr) == .words("Giriş yapılmadı"))
         // Pi and OpenCode run on a key of their own; another agent that tells none says nothing.
         let none = PlanReading(json: #"{"read":1,"problem":"unsupported","why":""}"#)
         #expect(PlanLeft.of(none, agent: "pi", asking: false, bundle: english) == .words("Pays per use (API key)"))

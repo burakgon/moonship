@@ -1,29 +1,6 @@
 import MoonshipBridge
 import SwiftUI
 
-extension Computer {
-    var statusLabel: LocalizedStringKey {
-        switch state {
-        case .online: "Connected"
-        case .dialing: "Connecting"
-        case .idle: "Disconnected"
-        case .suspended: "Offline"
-        case .verify: "Verify identity"
-        case .login: "Sign in"
-        case .stopped: "Stopped"
-        case .replaced: "Review terminals"
-        }
-    }
-    var statusColor: Color {
-        switch state {
-        case .online: StatusInk.finished.color
-        case .verify, .login, .replaced, .suspended, .dialing: StatusInk.waiting.color
-        case .idle: .secondary
-        case .stopped: StatusInk.error.color
-        }
-    }
-}
-
 extension Facts {
     var glyph: String {
         if exitStatus != nil { return "stop.circle" }
@@ -37,27 +14,27 @@ extension Facts {
         default: return app.isEmpty ? "terminal" : "sparkle"
         }
     }
-    var subtitle: String { statusLine(includeApp: true) }
-    func statusLine(includeApp: Bool) -> String {
-        if exitStatus != nil { return String(localized: "Exited") }
+    /// How it goes, in the words its row in the list has.
+    var subtitle: String {
+        if exitStatus != nil { return String(localized: "Ended") }
         if !attentionStatus.isEmpty {
             let word: String =
                 switch attentionStatus {
                 case "working": String(localized: "Working")
                 case "blocked":
                     switch attentionKind {
-                    case "question": String(localized: "Needs a reply")
-                    case "permission": String(localized: "Needs approval")
-                    case "auth": String(localized: "Sign in required")
+                    case "question": String(localized: "Needs your answer")
+                    case "permission": String(localized: "Needs your approval")
+                    case "auth": String(localized: "Sign in to continue")
                     default: String(localized: "Waiting for you")
                     }
                 case "done": String(localized: "Done")
                 case "idle": String(localized: "Idle")
-                case "error": String(localized: "Error")
+                case "error": String(localized: "Stopped with an error")
                 default: status
                 }
             let source = inferred ? " · " + String(localized: "Inferred") : ""
-            return (app.isEmpty || !includeApp ? "" : app + " · ") + word + source
+            return (app.isEmpty ? "" : app + " · ") + word + source
         }
         if !folder.isEmpty { return (folder as NSString).lastPathComponent }
         return program.isEmpty ? "#\(id)" : program

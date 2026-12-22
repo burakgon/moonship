@@ -133,9 +133,9 @@ struct ProjectEditor: View {
     private var subtitle: String {
         let word: String? =
             if shownTheirs != nil {
-                String(localized: "On the Computer")
+                String(localized: "On the computer")
             } else if !draft.file.editable {
-                String(localized: "Read Only")
+                String(localized: "Read only")
             } else if draft.changed {
                 String(localized: "Draft")
             } else {

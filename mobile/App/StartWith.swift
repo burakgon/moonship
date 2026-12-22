@@ -89,7 +89,7 @@ extension View {
 
 extension PlanLeft {
     /// What VoiceOver says of it where the plan's words say nothing: "Its
-    /// own key", "Sign in".
+    /// own key", "Not signed in".
     var spoken: String? { if case .words(let words) = self { words } else { nil } }
 }
 

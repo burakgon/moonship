@@ -10,24 +10,30 @@ struct ComputerLine: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let name = fleet.computerName(host)
-        let connect = { stays ? fleet.reconnect(host) : fleet.connect(host) }
-        switch host.state {
-        case .dialing: NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .login:
-            NetLine(
-                .needsYou, text: Text("Sign-in needed"), actionTitle: Text("Sign In"), actionID: id, action: connect)
-        case .verify, .replaced:
-            NetLine(
-                .needsYou, text: Text(host.statusLabel), actionTitle: Text("Connect"), actionID: id, action: connect)
-        // Reached, and looked at again as the app comes back.
-        case .online: NetLine(.dialing, text: Text("Connecting to \(name)"))
-        case .stopped:
-            NetLine(
-                .failed, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
-        default:
-            NetLine(
-                .offline, text: Text("\(name) is offline"), actionTitle: Text("Connect"), actionID: id, action: connect)
+        NetLine(host, name: fleet.computerName(host), id: id) {
+            if stays { fleet.reconnect(host) } else { fleet.connect(host) }
         }
+    }
+}
+
+extension NetLine {
+    /// How a computer that is not reached stands, and the way on from there:
+    /// in the same words wherever it is said. Where several computers are
+    /// listed they name the one they are about (`named`); elsewhere the page
+    /// has. What stopped one is told by its own page, which the way on opens.
+    /// One that is reached is looked at again, as the app comes back.
+    @MainActor init(
+        _ host: Computer, name: String, named: Bool = false, id: String, connect: @escaping () -> Void
+    ) {
+        let need = ComputerStand(host).need
+        let (state, text): (State, Text) =
+            switch need {
+            case .nothing: (.dialing, Text("Connecting to \(name)"))
+            case .connect: (.offline, Text("\(name) is offline"))
+            case .signIn: (.needsYou, named ? Text("\(name) needs a sign-in") : Text("Sign-in needed"))
+            case .verify: (.needsYou, named ? Text("\(name) is not verified") : Text("Not verified"))
+            case .review: (.needsYou, named ? Text("\(name) was restarted") : Text("Restarted"))
+            }
+        self.init(state, text: text, actionTitle: need.title.map { Text($0) }, actionID: id, action: connect)
     }
 }

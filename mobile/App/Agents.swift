@@ -26,7 +26,7 @@ extension Turn {
         case .failed: "Failed"
         case .cancelled: "Stopped"
         case .queued: "Queued"
-        case .needsInput: "Needs a reply"
+        case .needsInput: "Needs your answer"
         case .paused: "Paused"
         case .clarified: "Clarified"
         case .stopping: "Stopping"

@@ -127,7 +127,6 @@
 "Discard Changes" = "Değişiklikleri Sil";
 "Discard your edits?" = "Düzenlemeleriniz silinsin mi?";
 "Disconnect" = "Bağlantıyı Kes";
-"Disconnected" = "Bağlantı kesildi";
 "Dismiss" = "Kapat";
 "Done" = "Bitti";
 "Double tap to lock" = "Kilitlemek için iki kez dokunun";
@@ -146,10 +145,8 @@
 "Enter just your username, without spaces or a host." = "Yalnız kullanıcı adınızı girin; boşluk ve bilgisayar adı olmadan.";
 "Enter the computer’s hostname or IP address." = "Bilgisayarın ağdaki adını ya da IP adresini girin.";
 "Enter your username on this computer." = "Bu bilgisayardaki kullanıcı adınızı girin.";
-"Error" = "Hata";
 "Escape" = "Escape";
 "Essentials" = "Temel Tuşlar";
-"Exited" = "Sonlandı";
 "Expanded" = "Genişletildi";
 "Failed" = "Başarısız";
 "File name" = "Dosya adı";
@@ -236,8 +233,6 @@
 "Named sessions stay on the computer after you close the tab. The selected program must be installed there." = "Sekmeyi kapattığınızda adlandırılmış oturumlar bilgisayarda çalışmaya devam eder. Seçtiğiniz program bilgisayarda yüklü olmalı.";
 "Navigation" = "Gezinme";
 "Nearby" = "Yakında";
-"Needs a reply" = "Yanıt bekliyor";
-"Needs approval" = "Onay bekliyor";
 "Network" = "Ağ";
 "New Mosh Shell" = "Yeni Mosh Kabuğu";
 "New SSH Shell" = "Yeni SSH Kabuğu";
@@ -325,7 +320,6 @@
 "Restore Saved Layout" = "Kayıtlı Yerleşimi Geri Yükle";
 "Return" = "Return";
 "Review" = "İncele";
-"Review terminals" = "Terminalleri incele";
 "Revoke on Mac" = "Mac’te Erişimi İptal Et";
 "Right" = "Sağ";
 "Right Click" = "Sağ Tık";
@@ -363,7 +357,6 @@
 "Show full code" = "Kodun Tamamını Göster";
 "Show keyboard" = "Klavyeyi göster";
 "Sign in" = "Giriş yap";
-"Sign in required" = "Giriş gerekli";
 "Sign in to your jump host first." = "Önce ara sunucuya giriş yapın.";
 "Sign in with" = "Giriş yöntemi";
 "Sign in with SSH" = "SSH ile Giriş Yap";
@@ -395,7 +388,6 @@
 "The computer didn’t respond in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutun gönderilmedi.";
 "The computer is unavailable. Connect again to open links there." = "Bilgisayar şu anda kullanılamıyor. Bağlantıyı orada açmak için yeniden bağlanın.";
-"The computer restarted. Select its new terminals before typing." = "Bilgisayar yeniden başlatıldı. Yazmadan önce yeni Terminallerini seçin.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
@@ -439,7 +431,6 @@
 "Username" = "Kullanıcı adı";
 "Verified servers only" = "Yalnızca doğrulanan sunucular";
 "Verified · %@" = "Doğrulandı · %@";
-"Verify identity" = "Kimliği doğrula";
 "Verify the computer’s SSH fingerprint.\n%@" = "Bilgisayarın SSH parmak izini doğrulayın.\n%@";
 "Verify the jump host and sign in to it first." = "Önce ara sunucunun kimliğini doğrulayın ve giriş yapın.";
 "Verify this fingerprint on the computer before trusting it." = "Güvenmeden önce bu parmak izini bilgisayarınızda doğrulayın.";
@@ -1149,8 +1140,7 @@
 "%@; now: %@: the task's words run without asking." = "%1$@; şu an: %2$@: görevin sözleri sorulmadan çalışır.";
 "Full access" = "Tam erişim";
 "%@; now: %@." = "%1$@; şu an: %2$@.";
-"Waiting for You" = "Sizi Bekliyor";
-"Done, Nothing to Say" = "Bitti, Söylenecek Bir Şey Yok";
+"Done, nothing to say" = "Bitti, söylenecek bir şey yok";
 "Missed" = "Kaçırıldı";
 "Caught up" = "Telafi edildi";
 "After the last" = "Öncekinden sonra";
@@ -1809,8 +1799,8 @@
 "Save a Copy" = "Kopyasını Kaydet";
 "Save a Copy…" = "Kopyasını Kaydet…";
 "Saved as %@" = "%@ adıyla kaydedildi";
-"Read Only" = "Salt Okunur";
-"On the Computer" = "Bilgisayardaki";
+"Read only" = "Salt okunur";
+"On the computer" = "Bilgisayardaki";
 "Line %@, column %@" = "Satır %@, sütun %@";
 "Discard the draft of “%@”?" = "“%@” taslağı silinsin mi?";
 "Draft discarded" = "Taslak silindi";
@@ -1930,7 +1920,7 @@
 "Allow notifications?" = "Bildirimlere izin verilsin mi?";
 "Arrow Key and Held Keys" = "Yön Tuşu ve Basılı Tutulan Tuşlar";
 "Backup Address" = "Yedek Adres";
-"By Code" = "Kodla";
+"By code" = "Kodla";
 "Changes name the next step: commit, push or pull request." = "Değişiklikler sıradaki adımı adıyla söyler: commit, push ya da pull request.";
 "Close the project’s Terminal first: 1 is open." = "Önce projenin Terminal’ini kapatın: 1 tanesi açık.";
 "Close the project’s Terminals first: %lld are open." = "Önce projenin Terminallerini kapatın: %lld tanesi açık.";
@@ -1978,7 +1968,7 @@
 "No open pull requests" = "Açık pull request yok";
 "No projects" = "Proje yok";
 "None open" = "Açık olan yok";
-"Not Saved" = "Kayıtlı değil";
+"Not saved" = "Kayıtlı değil";
 "Not allowed in the phone’s settings" = "Telefonun ayarlarında izin yok";
 "Not connected" = "Bağlı değil";
 "Not paired" = "Eşlenmedi";
@@ -2010,7 +2000,6 @@
 "Right of the Hinge" = "Menteşenin Sağı";
 "Round Trip" = "Gecikme";
 "SSH Fingerprints" = "SSH Parmak İzleri";
-"SSH Key" = "SSH anahtarı";
 "SSH Only" = "Yalnız SSH";
 "Sample" = "Örnek";
 "Saved addresses" = "Kayıtlı adresler";
@@ -2083,3 +2072,7 @@
 "The file was not opened" = "Dosya açılmadı";
 "The conversation was not resumed" = "Konuşma sürdürülmedi";
 "It does not run again" = "Bir daha çalışmaz";
+
+/* A computer that is not reached, named in a list of several. */
+"%@ is not verified" = "%@ doğrulanmadı";
+"%@ was restarted" = "%@ yeniden başladı";

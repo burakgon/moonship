@@ -427,8 +427,8 @@ private struct WorkReading: Equatable {
 struct ComputerState: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
-    @Environment(\.theme) private var theme
     var body: some View {
+        let stand = ComputerStand(host)
         ZStack {
             Horizon()
             ScrollView {
@@ -436,10 +436,10 @@ struct ComputerState: View {
                     MoonMark().frame(width: 116)
                     Text(verbatim: host.profile.name).font(.title2.weight(.bold))
                         .multilineTextAlignment(.center).lineLimit(2)
-                    HStack(spacing: 5) {
-                        StatusDot(color: host.statusColor)
-                        Text(host.statusLabel).foregroundStyle(theme.muted)
-                    }.font(.subheadline)
+                    StandLine(
+                        dot: stand.dot, words: stand.words, ink: stand.asks ? Ink.waitingText : Ink.secondary
+                    )
+                    .font(.subheadline)
                     switch host.state {
                     case .verify(let key):
                         Verification(host: host, key: key)
@@ -479,12 +479,12 @@ struct ComputerState: View {
                     case .login:
                         Button("Sign In with SSH") { fleet.panel = .login(host.id) }.prominentAction()
                     case .replaced:
-                        Text("The computer restarted. Select its new terminals before typing.").foregroundStyle(
-                            theme.muted)
+                        Text("Moonship was started anew there. The Terminals this phone knew are gone.")
+                            .foregroundStyle(Ink.secondary)
                         Button("Review New Terminals") { host.resumeNewKeeper() }.prominentAction()
                     case .idle, .suspended, .stopped:
                         if case .stopped(let error) = host.state {
-                            Text(verbatim: error).font(.footnote).foregroundStyle(theme.muted).textSelection(.enabled)
+                            Text(verbatim: error).font(.footnote).foregroundStyle(Ink.secondary).textSelection(.enabled)
                         }
                         Button("Connect") { fleet.connect(host) }.prominentAction()
                         Button("Edit Computer") { fleet.panel = .computer(host.id) }

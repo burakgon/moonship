@@ -7,7 +7,7 @@ import SwiftUI
 enum PlanLeft: Equatable {
     /// Whole percent left, and the ink it is said in.
     case share(Int, PlanInk)
-    /// "Sign in", "Its own key": in the third ink.
+    /// "Not signed in", "Pays per use": in the third ink.
     case words(String)
     case asking
     case nothing
@@ -17,7 +17,7 @@ enum PlanLeft: Equatable {
     static func of(_ reading: PlanReading?, agent: String, asking: Bool, bundle: Bundle = .main) -> Self {
         guard let reading else { return asking ? .asking : .nothing }
         switch reading.problem {
-        case .signedOut?: return .words(String(localized: "Sign in", bundle: bundle))
+        case .signedOut?: return .words(String(localized: "Not signed in", bundle: bundle))
         // Pi and OpenCode run on a key of their own, which tells no limits.
         case .unsupported? where ["pi", "opencode"].contains(agent):
             return .words(String(localized: "Pays per use (API key)", bundle: bundle))

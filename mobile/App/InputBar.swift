@@ -185,21 +185,13 @@ struct ConnectionLine: View {
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        switch host.state {
-        case .dialing: line(.dialing, Text("Connecting to \(host.profile.name)"), action: nil)
-        case .login: line(.needsYou, Text("Sign-in needed"), action: "Sign In")
-        case .verify, .replaced: line(.needsYou, Text(host.statusLabel), action: "Connect")
-        case .stopped: line(.failed, Text("\(host.profile.name) is offline"), action: "Connect")
-        default: line(.offline, Text("\(host.profile.name) is offline"), action: "Connect")
-        }
-    }
-
-    private func line(_ state: NetLine.State, _ text: Text, action: LocalizedStringKey?) -> some View {
-        NetLine(
-            rejected == nil ? state : .failed, text: rejected ?? text, textID: rejected == nil ? nil : "input-status",
-            actionTitle: action.map { Text($0) }, actionID: id
-        ) {
-            fleet.connect(host)
+        let line = NetLine(host, name: fleet.computerName(host), id: id) { fleet.connect(host) }
+        if let rejected {
+            NetLine(
+                .failed, text: rejected, textID: "input-status", actionTitle: line.actionTitle, actionID: id,
+                action: line.action)
+        } else {
+            line
         }
     }
 }
