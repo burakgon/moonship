@@ -112,7 +112,8 @@ pub struct Composer {
     /// The last draft could not be written on this computer's disk, as the
     /// field said once.
     unkept: bool,
-    /// Files of this computer a draft kept, to send on their way again.
+    /// Files of this computer a draft kept, to send on their way again: of
+    /// the draft like its others until they are.
     pub restore: Vec<J>,
     pub drag: Option<Drag>,
     /// Why the last send did not go.
@@ -352,7 +353,12 @@ impl Composer {
     }
 
     pub fn empty(&self) -> bool {
-        self.text().trim().is_empty() && self.files.is_empty() && self.quotes.is_empty()
+        self.text().trim().is_empty() && self.count() == 0 && self.quotes.is_empty()
+    }
+
+    /// How many files go with what stands in the field.
+    pub fn count(&self) -> usize {
+        self.files.len() + self.restore.len()
     }
 
     /// What stands in the field, whole: its words, quotes and files, a
@@ -363,8 +369,8 @@ impl Composer {
         if !self.quotes.is_empty() {
             draft.set("quotes", J::Arr(self.quotes.iter().map(Quote::j).collect()));
         }
-        if !self.files.is_empty() {
-            draft.set("files", J::Arr(self.files.iter().map(File::j).collect()));
+        if self.count() > 0 {
+            draft.set("files", J::Arr(self.files.iter().map(File::j).chain(self.restore.iter().cloned()).collect()));
         }
         draft
     }
@@ -1510,6 +1516,27 @@ mod tests {
         assert!(back.shared().get("files").is_none());
         back.clear();
         assert!(back.empty() && back.quotes.is_empty());
+    }
+
+    /// A file of this computer a draft kept is of it until it is on its way
+    /// again too: the draft is not empty with nothing else in it, and is kept,
+    /// put aside and handed on with it.
+    #[test]
+    fn a_kept_file_is_of_its_draft_before_it_is_on_its_way_again() {
+        let local = J::obj().with("local", "/w/notes.txt").with("name", "notes.txt").with("type", "text/plain").with("bytes", 13u64);
+        let there = J::obj().with("path", "/up/shot.png").with("name", "shot.png").with("type", "image/png").with("bytes", 9u64);
+        let kept = J::obj().with("text", "").with("files", J::Arr(vec![there.clone(), local.clone()]));
+        let mut c = Composer::new(None);
+        c.take(&J::obj().with("text", "").with("files", J::Arr(vec![local.clone()])));
+        assert!(!c.empty() && c.files.is_empty());
+        c.take(&kept);
+        assert_eq!((c.count(), c.draft().text()), (2, kept.text()));
+        // Only what is on the chat's computer is told to others.
+        assert_eq!(c.shared().text(), J::obj().with("text", "").with("files", J::Arr(vec![there.clone()])).text());
+        c.add(&J::obj().with("text", "Look").with("files", J::Arr(vec![local.clone()])));
+        assert_eq!(c.draft().text(), J::obj().with("text", "Look").with("files", J::Arr(vec![there, local.clone(), local])).text());
+        c.clear();
+        assert!(c.empty() && c.count() == 0);
     }
 
     #[test]

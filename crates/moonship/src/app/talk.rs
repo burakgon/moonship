@@ -383,9 +383,6 @@ impl Talks {
                 redraw |= visible;
             }
             talk.say_draft(false);
-            if !talk.composer.restore.is_empty() && talk.conv.ready {
-                talk.restore_files();
-            }
             if talk.composer.menu.is_some() || talk.files_coming.is_some() {
                 let before = talk.files_coming.is_some();
                 talk.read_files(view);

@@ -640,13 +640,18 @@ impl Talk {
         }
     }
 
-    /// The files of this computer a draft kept, sent on their way again:
-    /// those still there.
+    /// The files of this computer a draft kept, sent on their way again as
+    /// soon as the draft stands in the field, for they are of what is written
+    /// or sent there from then on. One no longer there is named.
     pub fn restore_files(&mut self) {
         for kept in std::mem::take(&mut self.composer.restore) {
             let Some(path) = kept.str("local") else { continue };
             chips::come_back_to(std::path::Path::new(path));
-            let Some(mut file) = File::of(path) else { continue };
+            let Some(mut file) = File::of(path) else {
+                let name = kept.str("name").or_else(|| path.rsplit('/').next()).unwrap_or(path);
+                self.composer.say(format!("{name} could not be read, and does not go with the message."));
+                continue;
+            };
             if let Some(lines) = kept.num("pasted") {
                 file.pasted = Some(lines.max(0.) as usize);
                 file.name = kept.str("name").filter(|n| n.ends_with(".txt")).map_or_else(|| format!("{}.txt", chips::PASTED), str::to_owned);
@@ -946,6 +951,7 @@ impl Talk {
         }
         self.composer.take(&merged);
         self.no_answer();
+        self.restore_files();
         self.composer.keep();
     }
 
@@ -1384,6 +1390,7 @@ impl Talk {
                 // Neither is ever dropped: both stand in the field.
                 Err(why) => {
                     self.composer.add(&theirs);
+                    self.restore_files();
                     self.composer.keep();
                     let line = if self.composer.project.is_none() {
                         "Two versions of this draft differed, and a chat of no project puts none aside: both stand here.".to_owned()
@@ -1427,6 +1434,7 @@ impl Talk {
         // What was sent and not yet answered comes back here if it did not go.
         next.in_flight = std::mem::take(&mut self.composer.in_flight);
         let before = std::mem::replace(&mut self.composer, next);
+        self.restore_files();
         self.hand_over(before);
     }
 
@@ -1444,7 +1452,7 @@ impl Talk {
             drafts.push(editing.before);
         }
         drafts.retain(|draft| !chips::says_nothing(draft));
-        if drafts.is_empty() || drafts.len() == 1 && self.composer.text() == before.text() && self.composer.files.len() == before.files.len() {
+        if drafts.is_empty() || drafts.len() == 1 && self.composer.text() == before.text() && self.composer.count() == before.count() {
             before.clear();
             before.keep();
             return;

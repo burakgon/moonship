@@ -1308,6 +1308,74 @@ fn a_draft_of_another_device_takes_no_file_of_this_computer() {
     nothing_goes(&mut app, "and at that");
 }
 
+/// A file beside the words of a draft is in the field from the moment its
+/// window opens again, before the chat's program is reached: what is written
+/// then keeps it, a message waits for it, and where another device wrote a
+/// newer draft it is put aside with its words. It stood nowhere until the
+/// program answered, and was gone with the first letter typed, from a message
+/// sent then, and from the draft put aside.
+#[test]
+fn a_drafts_file_stays_with_it_before_the_chat_is_reached() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let notes = host.0.join("notes.txt");
+    std::fs::write(&notes, "What it cost\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    until(|| written(&app.scene()).as_deref() == Some(" | files notes.txt"));
+    app.ask("commit Look");
+    phones_told(&host, &id, "Look");
+    drop(app);
+    // Its program answers nothing yet.
+    let held = hold_the_chat(&host);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "Look | files notes.txt");
+    app.ask("commit here");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "\ntalk-warning 1 0 0 0 0 The files are still on their way.");
+    drop(app);
+    drop(held);
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "From the phone")));
+    assert!(answer.as_deref().is_some_and(|answer| !answer.contains("error")), "{answer:?}");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "Two versions of this draft differed: the newer stands here, the other was put aside (/drafts).");
+    assert_eq!(composer(&mut app), "From the phone");
+    app.click("talk-dock parked");
+    see(&mut app, "\nwrite-draft-0 ");
+    app.click("write-draft-0");
+    until(|| written(&app.scene()).as_deref() == Some("Lookhere | files notes.txt"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).lines().any(|line| line.contains("Lookhere") && line.contains(r#""name":"notes.txt""#)));
+}
+
+/// A file a draft kept that is no longer there is named as its window opens
+/// again: the words stood there without it, and nothing said so.
+#[test]
+fn a_drafts_file_that_is_gone_is_named_as_the_chat_opens() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let notes = host.0.join("notes.txt");
+    std::fs::write(&notes, "What it cost\n").unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, notes.display()));
+    until(|| written(&app.scene()).as_deref() == Some(" | files notes.txt"));
+    app.ask("commit Look");
+    phones_told(&host, &id, "Look");
+    drop(app);
+    std::fs::remove_file(&notes).unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-warning 1 0 0 0 0 notes.txt could not be read, and does not go with the message.");
+    assert_eq!(composer(&mut app), "Look");
+}
+
 /// What another device calls a long paste is a file of the chat's computer:
 /// its place names another file here, or none. It has no menu that would open
 /// that one, or put what it says in the field to go with the message.

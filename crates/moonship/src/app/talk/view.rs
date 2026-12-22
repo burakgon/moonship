@@ -393,6 +393,7 @@ impl Talk {
     pub fn new(view: View, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
         let mut talk = Self::made(view.waker(), route, terminal, name, followed);
         talk.line = Some(Line::open(view, route, terminal, followed));
+        talk.restore_files();
         // What an earlier window kept of its questions (0.31).
         talk.read_kept_asks();
         talk
