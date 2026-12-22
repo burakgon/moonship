@@ -604,7 +604,7 @@ pub struct IssuesPage {
     budget: (usize, u64),
     /// The issue Start a Workspace was pressed on while its pictures were
     /// still coming, and what it starts once they are in.
-    starting: Option<u64>,
+    starting: Option<(usize, u64)>,
     started: Option<(String, String, Vec<String>)>,
     /// What was chosen in a menu of an issue before the issue was read: it
     /// is done once it is.
@@ -1518,7 +1518,7 @@ impl IssuesPage {
         // A start that waited for its issue's pictures goes once each is in,
         // or kept on GitHub; it is let go with another issue chosen, or with
         // the issue no longer read.
-        if self.starting.is_some() && (self.starting != self.chosen || self.issue().is_none()) {
+        if self.starting.is_some() && (self.starting != self.read_now() || self.issue().is_none()) {
             self.starting = None;
         }
         if self.starting.is_some() && self.pictures_in() {
@@ -2217,7 +2217,7 @@ impl IssuesPage {
         let project = self.projects.get(self.project).map_or("", |p| p.name.as_str());
         let facts = format!("#{n} · {project} · opened {} by {}", ago(issue.num("created").unwrap_or(0.)), issue.str("author").unwrap_or_default());
         let title = issue.str("title").unwrap_or_default().to_owned();
-        let mut inner = Inner::Issue { title: title.clone(), state: state.into(), open, facts, ask: self.ask_words(), working: self.working_here(), starting: self.starting == Some(n), pill: true };
+        let mut inner = Inner::Issue { title: title.clone(), state: state.into(), open, facts, ask: self.ask_words(), working: self.working_here(), starting: self.starting == Some((self.project, n)), pill: true };
         let r = Self::inner_rect(l, y, page::HEAD_TWO);
         let mut laid = inner.with(|h| page::head_at(r, h, scale));
         if laid.spots.rect(page::Part::Ahead).is_none() {
@@ -2899,7 +2899,7 @@ impl IssuesPage {
                         }
                     }
                 }
-                self.starting = self.chosen;
+                self.starting = self.read_now();
                 self.fetch_sighted(waker);
             }
             Spot::Start => {

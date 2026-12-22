@@ -1020,6 +1020,35 @@ fn a_quit_asks_before_what_is_written_on_the_issues_page_is_lost() {
     until(|| app.child.try_wait().unwrap().is_some());
 }
 
+/// A workspace that waits for its issue's pictures is let go with another
+/// issue read, also where that one has the same number in its project.
+#[test]
+fn a_start_that_waits_for_its_pictures_never_starts_the_issue_of_that_number_in_another_project() {
+    let host = Client::new();
+    orbit(&host);
+    atlas(&host);
+    // The picture is there once somebody writes it.
+    let picture = host.0.join("pictures/checkout.jpg");
+    std::fs::remove_file(&picture).unwrap();
+    assert!(Command::new("mkfifo").arg(&picture).status().unwrap().success());
+    let mut app = window(&host);
+    app.ask("command 402");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues row #41 ") && line.ends_with(" · Atlas")));
+    let row = row_of(&mut app, 41, "Orbit");
+    app.ask(&row);
+    see(&mut app, "#41 · Orbit · opened");
+    let row = row_of(&mut app, 41, "Atlas");
+    app.at_once(&["click-on issues button Start a Workspace".to_owned(), row]);
+    // Read before the window is asked for anything else.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    see(&mut app, "#41 · Atlas · opened");
+    std::fs::write(&picture, "").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let scene = app.scene();
+    assert!(!scene.contains("\nnew-workspace page ") && scene.contains("#41 · Atlas · opened"), "{scene}");
+    assert!(scene.contains("\nissues button Start a Workspace "), "{scene}");
+}
+
 #[test]
 fn an_issue_of_another_project_with_the_same_number_is_never_shown_as_the_one_read() {
     let host = Client::new();
