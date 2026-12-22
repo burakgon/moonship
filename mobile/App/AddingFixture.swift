@@ -50,6 +50,9 @@
         /// - `signin`, `signin-refused`, `signin-silent`, `signin-stopped`,
         ///   `trust`: one that was added by its address.
         ///
+        /// `-MoonshipTestExample NAME,USER,ADDRESS`: the computer of them all;
+        /// else sam's Studio.
+        ///
         /// Nil once it is taken, else why not.
         func openAdding(_ step: String) -> String? {
             let name = String(step.prefix { $0 != "-" })
@@ -83,7 +86,8 @@
                 if name != "review" { adding.agree(in: self) }
             case "signin", "signin-refused", "signin-silent", "signin-stopped", "trust":
                 addComputer(by: .address)
-                adding.profile = Profile(name: "Studio", endpoint: Endpoint(host: "studio.local", user: "sam"))
+                let (name, user, address) = Adding.example
+                adding.profile = Profile(name: name, endpoint: Endpoint(host: address ?? "studio.local", user: user))
                 adding.add(in: self)
                 guard let host = computers.first(where: { $0.id == adding.added }) else { return "it was not added" }
                 switch step {
@@ -102,17 +106,23 @@
             return nil
         }
 
-        /// The steps of a route on a phone that has no computer yet.
+        /// The steps of a route on a phone that has no computer yet. What
+        /// came of each stands in the app's tmp/MoonshipRoute.txt.
         func openAdding(_ steps: [String]) async {
             try? await Task.sleep(for: .milliseconds(600))
+            var said = [String]()
             for step in steps {
                 let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
-                if parts.first == "wait" {
-                    try? await Task.sleep(for: .milliseconds(parts.last.flatMap(Int.init) ?? 0))
-                } else if parts.first == "sheet", let name = parts.last {
-                    if let why = openAdding(name) { notice = why }
+                var why: String?
+                switch parts.first {
+                case "wait": try? await Task.sleep(for: .milliseconds(parts.last.flatMap(Int.init) ?? 0))
+                case "sheet": why = openAdding(parts.last ?? "")
+                default: why = "a phone without a computer has only sheet: and wait:"
                 }
+                said.append("\(step): \(why ?? "done")")
             }
+            let file = URL.temporaryDirectory.appending(path: "MoonshipRoute.txt")
+            try? (said.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
         }
     }
 
@@ -136,19 +146,28 @@
             }
         }
 
+        fileprivate static let example: (name: String, user: String, address: String?) = {
+            let arguments = ProcessInfo.processInfo.arguments
+            let said = arguments.firstIndex(of: "-MoonshipTestExample").flatMap { arguments.dropFirst($0 + 1).first }
+            let parts = (said ?? "").split(separator: ",").map(String.init)
+            return parts.count == 3 ? (parts[0], parts[1], parts[2]) : ("Studio", "sam", nil)
+        }()
+
         /// A code as a computer shows it: of an address that no network has.
         static func sample(ssh: Bool) throws -> Data {
+            let (name, user, address) = example
             guard ssh else {
                 return try LinkInvitation(
-                    name: "Studio", user: "sam", host: "192.0.2.15", port: 7447,
+                    name: name, user: user, host: address ?? "192.0.2.15", port: 7447,
                     server: Data(repeating: 9, count: 32), alternate: "100.64.0.12"
                 ).encoded
             }
             let key = "SHA256:" + String(repeating: "A", count: 43)
             return try JSONEncoder().encode(
                 Pairing(
-                    name: "Studio",
-                    endpoint: Endpoint(host: "studio.local", port: 2222, user: "sam", fingerprints: [key]),
+                    name: name,
+                    endpoint: Endpoint(
+                        host: address ?? "studio.local", port: 2222, user: user, fingerprints: [key]),
                     alternate: "100.64.0.12"))
         }
     }
