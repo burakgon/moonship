@@ -123,6 +123,15 @@ impl Frame {
     fn height(&self) -> f64 {
         f64::from(self.feed.height) / self.scale
     }
+
+    /// How much of the feed's top a `card` over it takes, and a little room
+    /// under it, in points: none where it stands beside the column.
+    fn taken_by(&self, card: Rect) -> f64 {
+        if card.x >= self.column.x + self.column.width {
+            return 0.;
+        }
+        (f64::from(card.y + card.height - self.feed.y) / self.scale + 8.).max(0.)
+    }
 }
 
 /// A place in the text of the feed: a row, a line of it, a character.
@@ -167,6 +176,9 @@ pub struct Talk {
     pub(super) top: f64,
     pub(super) follow: bool,
     anchor: Option<(String, u8, f64)>,
+    /// The card of its find, over the feed's top right, in pixels of the
+    /// window: the first rows can be scrolled out from under it.
+    pub(super) find_card: Option<Rect>,
     /// Requests asked and not answered, by key.
     pub(super) asked: Vec<(String, J)>,
     /// Where a person writes, and where its parts were drawn last.
@@ -389,6 +401,7 @@ impl Talk {
             cache: feed::Cache::default(),
             built: None,
             top: 0.,
+            find_card: None,
             follow: true,
             anchor: None,
             asked: vec![],
@@ -615,7 +628,12 @@ impl Talk {
     /// while it is shorter.
     fn origin(&self, frame: &Frame, height: f64) -> f64 {
         let room = frame.height();
-        if height <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
+        if height + self.under_card(frame) <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
+    }
+
+    /// How far down the feed its find's card reaches, in points.
+    fn under_card(&self, frame: &Frame) -> f64 {
+        self.find_card.map_or(0., |card| frame.taken_by(card))
     }
 
     fn settle(&mut self, frame: &Frame) -> (f64, f64) {
@@ -627,11 +645,12 @@ impl Talk {
         // What waits stands after the last row, in the feed's room.
         let height = self.rows(width).height + self.slot_height();
         let room = frame.height();
-        let end = (height - room).max(0.);
+        let start = -self.under_card(frame);
+        let end = (height - room).max(start);
         if self.follow {
             self.top = end;
         }
-        self.top = self.top.clamp(0., end);
+        self.top = self.top.clamp(start, end);
         self.near(room);
         (height, end)
     }
@@ -674,7 +693,7 @@ impl Talk {
     /// Scrolls by `dy` points; following again at the end.
     pub fn scroll(&mut self, frame: &Frame, dy: f64) {
         let (_, end) = self.settle(frame);
-        self.top = (self.top - dy).clamp(0., end);
+        self.top = (self.top - dy).clamp(-self.under_card(frame), end);
         self.follow = end - self.top <= 1.;
         self.reading.unseen &= !self.follow;
         self.anchor = None;
@@ -692,9 +711,9 @@ impl Talk {
         self.top = (y - 12.).max(0.);
     }
 
-    pub fn scroll_top(&mut self) {
+    pub fn scroll_top(&mut self, frame: &Frame) {
         self.follow = false;
-        self.top = 0.;
+        self.top = -self.under_card(frame);
         self.anchor = None;
     }
 

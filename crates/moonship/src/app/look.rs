@@ -250,6 +250,12 @@ fn ink_of(ink: Rgb, state: State, theme: &Theme) -> Rgb {
     std::array::from_fn(|i| ((u16::from(ink[i]) * 4 + u16::from(under[i]) * 6) / 10) as u8)
 }
 
+/// The ink of what is drawn on a control's face beside its words, as an
+/// arrow: dimmed while it is `off`.
+pub fn ink(ink: Rgb, off: bool, theme: &Theme) -> Rgb {
+    ink_of(ink, State::REST.off(off), theme)
+}
+
 /// The ink and style of a button's words.
 fn words_ink(ink: Rgb, kind: Kind, state: State, theme: &Theme) -> (Rgb, Style) {
     if kind == Kind::Primary || kind.filled() { (ink, Style::Heading) } else { (ink_of(ink, state, theme), Style::Quiet) }

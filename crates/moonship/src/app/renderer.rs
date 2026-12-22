@@ -49,6 +49,9 @@ impl Selection {
     }
 }
 
+/// The first and last cells of some text shown, as (row, column).
+pub type Cells = ((usize, usize), (usize, usize));
+
 /// A screen to draw, with its top-left corner at a pixel of the target.
 #[derive(Debug, Clone, Copy)]
 pub struct View<'a> {
@@ -76,9 +79,10 @@ pub struct View<'a> {
     pub selection: Option<Selection>,
     /// The link under the pointer with ⌘ held: its cells are underlined.
     pub link: Option<super::pane::Marked>,
-    /// The first and last cells of what the find bar found, as (row,
-    /// column).
-    pub found: Option<((usize, usize), (usize, usize))>,
+    /// What the find bar found, and every place in the rows shown that the
+    /// text it looks for is in, in their order.
+    pub found: Option<Cells>,
+    pub lit: &'a [Cells],
 }
 
 /// Where a label lies in its room: at its start, in its middle or at its
@@ -795,12 +799,18 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
         (end, chars) = (end + width, chars + cluster.chars().count());
     }
     let covered = |row: usize, col: usize| row == cursor.row && (cursor.col..end).contains(&col);
+    // The places lit begin in their order and can lie over each other: the
+    // furthest end of those that began by a cell tells whether it is in one.
+    let (mut lit, mut lit_to) = (view.lit.iter().peekable(), None);
     for row in 0..usize::from(rows) {
         let y = grid.y(row);
         let ch = grid.y(row + 1) - y;
         let line = screen.line(row);
         let selected = view.selection.and_then(|selection| selection.columns(row, line));
         for col in 0..usize::from(cols) {
+            while let Some((_, last)) = lit.next_if(|(first, _)| *first <= (row, col)) {
+                lit_to = lit_to.max(Some(*last));
+            }
             if covered(row, col) {
                 colors.push(pack(theme.background));
                 continue;
@@ -817,6 +827,8 @@ fn layout(view: &View<'_>, theme: &Theme, glyphs: &mut Glyphs, colors: &mut Vec<
             }
             if selected.as_ref().is_some_and(|cols| cols.contains(&col)) {
                 bg = theme.selection;
+            } else if lit_to >= Some((row, col)) {
+                bg = theme.found_too(bg);
             }
             if view.found.is_some_and(|(first, last)| (first..=last).contains(&(row, col))) {
                 (fg, bg) = theme.found();

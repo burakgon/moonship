@@ -670,7 +670,7 @@ impl Talks {
                     talk.step_message(true);
                 }
                 Command::AboutConversation => talk.reading.toggle_about(reading::Anchor::Head),
-                Command::ScrollToTop => talk.scroll_top(),
+                Command::ScrollToTop => talk.scroll_top(&frame),
                 Command::ScrollToBottom => talk.follow_end(),
                 Command::ClearScrollback | Command::CopyMode => {}
                 _ => return None,
@@ -809,6 +809,14 @@ impl Talks {
             talk.show_found(&frame);
         }
         count
+    }
+
+    /// The card of a find lies over the chat of a Terminal, or over none:
+    /// that chat leaves it room over its first rows.
+    pub fn under_card(&self, route: &Connection, card: Option<(u32, crate::app::sidebar::Rect)>) {
+        for talk in self.talks.borrow_mut().iter_mut() {
+            talk.find_card = card.filter(|(id, _)| talk.terminal == *id && talk.route.same(route)).map(|(_, card)| card);
+        }
     }
 
     /// Lets go of the finds of chats whose find bar closed; for the others,

@@ -63,6 +63,13 @@ impl Viewer {
         Some(Placed { bar, ask, caret, again })
     }
 
+    /// Where the bar begins, while it stands over the foot of the Terminal
+    /// in front.
+    pub(super) fn failure_top(&self) -> Option<i32> {
+        let (_, action, ..) = self.failed_in_front()?;
+        Some(self.failure_placed(&action)?.bar.y)
+    }
+
     /// "Ask Claude Code to Fix It": the one verb, with the agent's name.
     fn ask_words(&self, _action: &Action) -> String {
         format!("Ask {} to Fix It", self.agent_here().unwrap_or_else(|| "the Agent".into()))

@@ -48,6 +48,16 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
+    /// Opens it at the keys of copy mode, from that mode's card. The mode
+    /// goes on once Settings has closed.
+    pub(super) fn open_copy_keys(&mut self, view: View) {
+        self.open_shortcuts(view, false);
+        let Some(area) = self.screen.as_ref().and_then(|card| card.keys.as_ref()).map(|page| self.shortcuts_card(page)) else { return };
+        if let Some(page) = self.screen.as_mut().and_then(|card| card.keys.as_mut()) {
+            page.show_place("copy-mode", &shortcuts::now(), area, self.glyphs.scale);
+        }
+    }
+
     /// Makes the menus again with the keys the settings give, where they
     /// changed: the Sidebar's item and the secure keyboard's tick as they
     /// were.

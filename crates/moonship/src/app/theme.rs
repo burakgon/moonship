@@ -229,6 +229,9 @@ const DARK_PALETTE: [Rgb; 16] = [
 
 pub const THEMES: [Theme; 4] = [LIGHT, DARK, SLATE, OLED];
 
+/// The yellow of what is found in a Terminal.
+const FOUND: Rgb = [0xff, 0xd6, 0x0a];
+
 /// The one scale everything that floats and every control is measured by:
 /// gaps, type, radii and heights, in points. A vocabulary for every screen:
 /// not every step is used by every one.
@@ -766,11 +769,17 @@ impl Theme {
         }
     }
 
-    /// The colors of text the find bar found, ink and background: the
-    /// Blocked orange, as macOS marks what it finds in yellow, under the
-    /// light theme's ink, in every theme.
+    /// The colors of the match a find in a Terminal shows, ink and
+    /// background: black on yellow, as macOS marks it, in every theme.
     pub fn found(&self) -> (Rgb, Rgb) {
-        (LIGHT.foreground, self.chrome.status[2])
+        ([0, 0, 0], FOUND)
+    }
+
+    /// The background of the other matches on `ground`, a cell's own: a
+    /// little of that yellow, its text in the ink it has.
+    pub fn found_too(&self, ground: Rgb) -> Rgb {
+        let part = if self.is_dark() { 0.3 } else { 0.45 };
+        std::array::from_fn(|i| (f64::from(ground[i]) + (f64::from(FOUND[i]) - f64::from(ground[i])) * part).round() as u8)
     }
 
     /// What a color looks like in this theme; `default` stands for

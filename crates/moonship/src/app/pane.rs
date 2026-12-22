@@ -2,6 +2,7 @@
 //! by a thread of its own, and what the user does to it with the mouse, the
 //! wheel and the keyboard.
 
+use std::cell::Cell;
 use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,7 +14,9 @@ mod copy_mode;
 
 use super::find_bar::{FindBar, Says};
 use super::keys;
+use super::project_find::thousands;
 use super::renderer;
+use super::sidebar::Rect;
 use super::text_field::TextField;
 use crate::cli;
 use crate::wire::{self, Queue, Reply, Request};
@@ -150,9 +153,30 @@ pub struct Count {
 }
 
 impl Count {
-    /// How the find bar writes it: e.g. `"3 of 14"`.
+    /// How the control channel tells it: e.g. `"3 of 14"`.
     pub fn label(self) -> String {
         format!("{} of {}", self.index, self.total)
+    }
+
+    /// How the find card writes it: `"3 of 2,403"`.
+    pub fn written(self) -> String {
+        format!("{} of {}", thousands(self.index as usize), thousands(self.total as usize))
+    }
+
+    /// How it does in little room: `"12K of 248K"`.
+    pub fn short(self) -> String {
+        format!("{} of {}", short(self.index), short(self.total))
+    }
+}
+
+/// A count in few letters: "812", "9.8K", "248K", "1.2M".
+fn short(n: u32) -> String {
+    let tenths = |n: f64| (n * 10.0).floor() / 10.0;
+    match f64::from(n) {
+        many if many >= 1_000_000.0 => format!("{}M", tenths(many / 1_000_000.0)),
+        many if many >= 10_000.0 => format!("{}K", (many / 1000.0).floor()),
+        many if many >= 1000.0 => format!("{}K", tenths(many / 1000.0)),
+        _ => n.to_string(),
     }
 }
 
@@ -455,8 +479,13 @@ pub struct Pane {
     /// A tab we just reattached to. Its first screen carries the row
     /// numbers and tells us whether the program now uses another screen.
     restore_top: Option<u64>,
-    /// The text its find bar looks for, while the bar is open.
+    /// The text its find bar looks for, while the bar is open; and where
+    /// that is in the rows drawn, for all of it to be lit.
     finding: Option<Finding>,
+    lit: Vec<renderer::Cells>,
+    /// Its card is at the foot, as it would lie over what it found at the
+    /// top.
+    low: Cell<bool>,
     /// Its chat is shown in place of its Terminal: its find bar looks in
     /// the chat, and the Core is not asked.
     pub talk: bool,
@@ -723,6 +752,8 @@ impl Pane {
             wanted: None,
             restore_top: None,
             finding: None,
+            lit: Vec::new(),
+            low: Cell::new(false),
             talk: false,
             copy: None,
             seen: 0,
@@ -881,7 +912,8 @@ impl Pane {
             return Some(copy.says());
         }
         let finding = self.finding.as_ref()?;
-        Some(Says { name: "", text: Some(&finding.text), status: FindBar::status(finding) })
+        let acts = finding.place.is_some() || finding.count.is_some();
+        Some(Says { name: "", text: Some(&finding.text), status: FindBar::status(finding), acts })
     }
 
     /// The text that is typed in that bar, if any is.
@@ -901,6 +933,7 @@ impl Pane {
             None => {
                 let reflowed = lock(&self.live).reflowed;
                 self.finding = Some(Finding { reflowed, ..Finding::default() });
+                self.low.set(false);
             }
         }
         view.request_frame();
@@ -1174,6 +1207,57 @@ impl Pane {
             selection,
             link: self.link,
             found,
+            lit: &self.lit,
+        }
+    }
+
+    /// Looks where in the rows it draws next the text of its find is.
+    pub fn light(&mut self, live: &Live) {
+        let text = self.finding.as_ref().filter(|_| !self.talk).map_or("", |finding| &finding.text.value);
+        self.lit = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            let shown = self.shown(live);
+            let top = shown.history_total();
+            let cell = |(row, col): (u64, usize)| (row.saturating_sub(top) as usize, col);
+            // What the alternate screen hides is not looked through, though a
+            // page of the history goes on with it.
+            let hidden = self.back.as_ref().filter(|_| live.screen.modes().alt_screen).map(|back| live.top().saturating_sub(back.top) as usize);
+            let places = shown.find_shown(text).into_iter().map(|at| (cell(at.first), cell(at.last)));
+            places.filter(|(first, _)| hidden.is_none_or(|row| first.0 < row)).collect()
+        };
+    }
+
+    /// What its card is not to lie over, in pixels of the window: the match
+    /// its find shows, and the line copy mode's cursor is in.
+    fn keeps_clear(&self, live: &Live) -> Vec<Rect> {
+        let shown = self.shown(live);
+        let grid = self.grid(shown);
+        let line = |row: usize, x: i32, end: i32| Rect { x, y: grid.y(row), width: end - x, height: grid.y(row + 1) - grid.y(row) };
+        if self.copying() {
+            let top = self.back.as_ref().map_or(live.top(), |back| back.top);
+            let (x, width) = (self.at.0 as i32, self.room.0 as i32);
+            return self.copy_cursor(top, shown).map(|cursor| line(cursor.row, x, x + width)).into_iter().collect();
+        }
+        let Some((first, last)) = self.found_cells(live) else { return Vec::new() };
+        let cols = usize::from(shown.size().0);
+        (first.0..=last.0)
+            .map(|row| line(row, grid.x(if row == first.0 { first.1 } else { 0 }), grid.x(if row == last.0 { last.1 + 1 } else { cols })))
+            .collect()
+    }
+
+    /// Whether its card is at the foot.
+    pub fn card_low(&self) -> bool {
+        self.low.get()
+    }
+
+    /// Puts its card, which `over` lays out at the top or at the foot, where
+    /// it hides nothing of what it is about, now that `live` is drawn: it
+    /// stays where it is until it would, and does not go where it would too.
+    pub fn turn_card(&self, live: &Live, over: impl Fn(bool) -> FindBar) {
+        let (low, clear) = (self.low.get(), self.keeps_clear(live));
+        if over(low).covers(&clear) && !over(!low).covers(&clear) {
+            self.low.set(!low);
         }
     }
 
@@ -1182,14 +1266,11 @@ impl Pane {
     fn found_cells(&self, live: &Live) -> Option<((usize, usize), (usize, usize))> {
         let ((first, first_col), (last, last_col)) = self.finding.as_ref().and_then(|f| f.place).or_else(|| self.copy_found())?;
         let top = self.back.as_ref().map_or(live.top(), |back| back.top);
-        let (cols, rows) = live.screen.size();
-        let (rows, cols) = (u64::from(rows), usize::from(cols));
-        if last < top || first >= top + rows {
-            return None;
-        }
-        let first = if first < top { (0, 0) } else { ((first - top) as usize, first_col as usize) };
-        let last = if last >= top + rows { (rows as usize - 1, cols - 1) } else { ((last - top) as usize, last_col as usize) };
-        Some((first, last))
+        let cells = in_sight((first, first_col as usize), (last, last_col as usize), top, live.screen.size())?;
+        // A Core of before looks behind the alternate screen, where rows of
+        // the same numbers say something else.
+        let behind = self.finding.is_some() && self.back.is_none() && live.screen.modes().alt_screen && !self.lit.contains(&cells);
+        (!behind).then_some(cells)
     }
 
     /// The screen shown: the history if it is scrolled back, else the
@@ -2833,5 +2914,93 @@ mod tests {
         // What is on the screen now is shown there.
         assert_eq!(asked(&mut pane, Laid { reflowed: 3, top: 43, size: (900, 30) }), None);
         assert!(pane.wanted.is_none() && pane.back.is_none());
+    }
+
+    #[test]
+    fn the_find_card_goes_to_the_foot_only_where_it_hides_what_was_found() {
+        let (mut pane, live, _rx) = found_apple();
+        // Forty columns of twelve rows, 200 by 120 points: the card lies
+        // over rows 1 to 4 at the top and 7 to 10 at the foot, from the
+        // third column on.
+        lock(&live).screen = screen(40, 12);
+        (pane.at, pane.room) = ((0, 0), (400, 240));
+        let says = |low: bool| {
+            let text = TextField::default();
+            FindBar::new(Rect { x: 0, y: 0, width: 400, height: 240 }, low, &Says { name: "", text: Some(&text), status: None, acts: false }, 2.)
+        };
+        let mut low = |row: u64, col: u32| {
+            pane.finding.as_mut().unwrap().place = Some(((row, col), (row, col + 1)));
+            pane.turn_card(&lock(&live), says);
+            pane.card_low()
+        };
+        // Over it, and beside it.
+        assert!(!low(0, 14));
+        assert!(!low(2, 0));
+        // Under it it would hide it; and it stays at the foot until it hides
+        // what was found there.
+        assert!(low(2, 14));
+        assert!(low(0, 14));
+        assert!(low(5, 14));
+        assert!(!low(8, 14));
+        // What is not in the rows shown is nothing to hide.
+        assert!(!low(400, 14));
+    }
+
+    #[test]
+    fn a_match_behind_the_alternate_screen_is_not_shown_on_it() {
+        let (mut pane, live, _rx) = found_apple();
+        lock(&live).screen.feed(b"\x1b[5;1Happle\x1b[?1049h\x1b[2;3Happle");
+        let mut shown = |row: u64, col: u32| {
+            pane.finding.as_mut().unwrap().place = Some(((row, col), (row, col + 4)));
+            pane.light(&lock(&live));
+            let live = lock(&live);
+            pane.view(&live, ("", 0)).found
+        };
+        assert_eq!(shown(4, 0), None);
+        assert_eq!(shown(1, 2), Some(((1, 2), (1, 6))));
+    }
+
+    #[test]
+    fn a_match_on_the_alternate_screen_is_shown_there_and_one_before_it_on_its_page() {
+        let (mut pane, live, rx) = found_apple();
+        lock(&live).first = 10;
+        lock(&live).screen.feed(b"\x1b[?1049h\x1b[2;1Happle");
+        // One in the history shows the page around it, which goes on with
+        // the first rows the alternate screen hides.
+        pane.find_further(true);
+        assert!(answer(&mut pane, &live, &rx, Some(9), Some((2, 2))).1);
+        assert_eq!(pane.wanted, Some(7));
+        assert!(pane.take_page(Viewport { top: 7, start: 0, bytes: b"apple\r\n8\r\napple\r\n10\r\napple".to_vec() }, 10, (20, 5), 0));
+        pane.light(&lock(&live));
+        assert_eq!(pane.view(&lock(&live), ("", 0)).found, Some(((2, 0), (2, 4))));
+        assert_eq!(pane.lit, [((0, 0), (0, 4)), ((2, 0), (2, 4))], "what is hidden is not among those counted");
+        // The page ends with row 11, but not with that one of the program's.
+        while rx.try_recv().is_ok() {}
+        pane.find_further(false);
+        let (_, changed, moved) = answer(&mut pane, &live, &rx, Some(11), Some((1, 2)));
+        assert!(changed && moved && pane.wanted.is_none() && pane.back.is_none());
+        pane.light(&lock(&live));
+        assert_eq!(pane.view(&lock(&live), ("", 0)).found, Some(((1, 0), (1, 4))));
+    }
+
+    #[test]
+    fn all_of_what_was_looked_for_is_lit_in_the_rows_drawn() {
+        let (mut pane, live, _rx) = found_apple();
+        lock(&live).screen.feed(b"apple pie\r\nan Apple\r\n\xe6\xa2\xa8 apple");
+        let lit = |pane: &mut Pane| {
+            pane.light(&lock(&live));
+            pane.lit.clone()
+        };
+        assert_eq!(lit(&mut pane), [((0, 0), (0, 4)), ((1, 3), (1, 7)), ((2, 3), (2, 7))]);
+        // In a page of the history those of that page.
+        let mut page = screen(20, 5);
+        page.feed(b"\r\nno pear, an apple");
+        pane.back = Some(Back { top: 2, start: 0, screen: page });
+        assert_eq!(lit(&mut pane), [((1, 12), (1, 16))]);
+        pane.back = None;
+        look_for(&mut pane, " ");
+        assert_eq!(lit(&mut pane), []);
+        pane.finding = None;
+        assert_eq!(lit(&mut pane), []);
     }
 }

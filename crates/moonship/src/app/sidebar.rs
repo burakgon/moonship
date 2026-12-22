@@ -428,6 +428,14 @@ pub struct Shown {
     pub(super) part: Rect,
 }
 
+impl Shown {
+    /// Its part of the Main area under the line over it.
+    pub(super) fn under_line(&self) -> Rect {
+        let line = self.header.height;
+        Rect { y: self.part.y + line, height: self.part.height - line, ..self.part }
+    }
+}
+
 /// A chat's head that is its Pane's line, in a split: where it is, and
 /// its name, its "…" and its cross. The window tells them as it draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -109,15 +109,3 @@ impl Viewer {
         }
     }
 }
-
-impl Viewer {
-    /// Where the find card of a Pane begins: at its top, or in a chat under
-    /// its head, so that it never covers the head's controls.
-    pub(super) fn find_at(&self, pane: &Pane) -> (usize, usize) {
-        let Some(bar) = self.bar.as_ref().filter(|_| pane.talk) else { return pane.at };
-        match self.talks.head_foot(&self.connection, bar, pane.id, self.glyphs.scale).and_then(|y| usize::try_from(y).ok()) {
-            Some(y) if y > pane.at.1 => (pane.at.0, y),
-            _ => pane.at,
-        }
-    }
-}

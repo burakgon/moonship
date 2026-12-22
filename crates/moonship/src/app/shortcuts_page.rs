@@ -788,6 +788,20 @@ impl ShortcutsPage {
         self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
     }
 
+    /// Shows the keys of one place, by its word: its fold open and chosen,
+    /// at the top of the rows as far as they go.
+    pub fn show_place(&mut self, word: &str, map: &Keymap, card: Rect, scale: f64) {
+        let Some(place) = place_keys::PLACES.iter().position(|place| place.word == word) else { return };
+        if !self.unfolded(place) {
+            self.fold(place);
+        }
+        (self.at, self.fold_at) = (None, Some(place));
+        let form = self.form(map, card, scale);
+        if let Some(laid) = form.lines.iter().find(|laid| laid.line == Line::Fold(place)) {
+            self.top = f64::from((form.scrolled + laid.rect.y - form.view.y).clamp(0, form.most)) / scale;
+        }
+    }
+
     /// Records keys for a command from the next ones pressed: in place of
     /// those named, or besides those it has.
     fn record(&mut self, command: Command, instead: Option<Chord>) {

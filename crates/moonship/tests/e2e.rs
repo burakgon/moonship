@@ -13089,10 +13089,11 @@ fn copy_mode_takes_keys_until_escape_or_q_and_shares_its_bar_with_find() {
     assert_eq!(app.ask("find"), "ok");
     find_bar_until(&mut app, "text ");
     assert!(copy_says(&mut app).is_none());
-    let rect = app.describe().find("find", "bar").unwrap();
+    let [x, _, width, height] = app.describe().find("find", "bar").unwrap();
     enter_copy(&mut app);
     copy_until(&mut app, "39 4 28 Copy mode");
-    assert_eq!(app.describe().find("copy", "bar"), Some(rect));
+    let copy = app.describe().find("copy", "bar").unwrap();
+    assert_eq!((copy[0] + copy[2], copy[3]), (x + width, height), "one card in the place of the other");
     assert!(find_bar_says(&mut app).is_none());
     copy_keys(&mut app, "g0v");
     copy_until(&mut app, "0 0 0 Select");
@@ -13105,6 +13106,71 @@ fn copy_mode_takes_keys_until_escape_or_q_and_shares_its_bar_with_find() {
     assert_eq!(ms.ok(&["read", &id]), screen);
     assert_eq!(app.ask("commit ok"), "ok");
     ms.wait_for_screen(&id, |rows| rows[11] == "doneok");
+}
+
+/// Presses a control of the card of copy mode or of a find, and lets go of
+/// it there.
+fn press_card(app: &mut AppWindow, card: &str, control: &str) {
+    let at = app.describe().center(card, control);
+    app.click_at(at);
+}
+
+#[test]
+fn copy_modes_card_copies_ends_it_and_shows_its_keys_by_mouse() {
+    let ms = Moonship::new();
+    let (id, mut app) = copy_terminal(&ms);
+    let screen = ms.ok(&["read", &id]);
+    let says = |app: &mut AppWindow, line: &str| app.ask("describe").replace("\\n", "\n").lines().any(|told| told.starts_with("copy-card ") && told.ends_with(line));
+    enter_copy(&mut app);
+    copy_until(&mut app, "39 4 28 Copy mode");
+    // With nothing chosen Copy has nothing to copy, and the mode goes on.
+    assert!(says(&mut app, " off"));
+    press_card(&mut app, "copy-card", "copy");
+    copy_until(&mut app, "39 4 28 Copy mode");
+    copy_keys(&mut app, "0v2l");
+    copy_until(&mut app, "39 2 28 Select");
+    assert!(!says(&mut app, " off"));
+    // Its keys, in Settings; the mode is there again after them.
+    press_card(&mut app, "copy-card", "shortcuts");
+    app.describe_until(|d| d.find("setting", "card").is_some());
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    app.describe_until(|d| d.find("setting", "card").is_none());
+    copy_until(&mut app, "39 2 28 Select");
+    press_card(&mut app, "copy-card", "copy");
+    copied_by_key(&mut app, "don");
+    // Done ends a search that is typed in it, then the mode.
+    enter_copy(&mut app);
+    copy_keys(&mut app, "/row");
+    copy_until(&mut app, "39 4 28 /row");
+    press_card(&mut app, "copy-card", "done");
+    copy_until(&mut app, "39 4 28 Copy mode");
+    press_card(&mut app, "copy-card", "done");
+    copy_until(&mut app, "");
+    assert_eq!(ms.ok(&["read", &id]), screen);
+}
+
+#[test]
+fn a_right_click_in_copy_mode_offers_what_its_keys_chose() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty raw -echo; printf 'some words'; exec cat -v"]);
+    ms.ok(&["focus", &id]);
+    let mut app = AppWindow::open_app(&ms);
+    let at = app.describe_until(|d| d.find("pane", &id).is_some()).center("pane", &id);
+    ms.wait_for_screen(&id, |rows| rows[0] == "some words");
+    app.frame(&ms);
+    // Nothing could be pasted while it lasts.
+    enter_copy(&mut app);
+    copy_keys(&mut app, "0v3l");
+    copy_until(&mut app, "0 3 0 Select");
+    right_click(&mut app, at, "");
+    assert_eq!(context_shown(&mut app)[..2], ["Copy", "Select All"]);
+    assert_eq!(app.ask("copy"), "ok some");
+    // And nothing copied while nothing is chosen.
+    copy_keys(&mut app, "v");
+    copy_until(&mut app, "0 3 0 Copy mode");
+    right_click(&mut app, at, "");
+    assert_eq!(context_shown(&mut app)[..2], ["Select All", "Find…"]);
+    assert_eq!(ms.ok(&["read", &id]).trim(), "some words");
 }
 
 #[test]
@@ -13707,10 +13773,109 @@ fn the_find_bar_finds_text_in_the_history_and_types_none_of_it() {
 }
 
 #[test]
+fn the_find_card_goes_on_and_ends_by_mouse_and_keeps_clear_of_what_it_found() {
+    let ms = Moonship::new();
+    // Twenty rows, the last twelve on the screen; plums at both ends of the
+    // screen's first row, and one in the history.
+    let id = ms.open(&["sh", "-c", "read x; printf '\\033[?25lplum'; i=1; while [ $i -lt 20 ]; do printf '\\r\\n'; if [ $i = 8 ]; then printf '%-76s%s' plum plum; else printf 'row %d' $i; fi; i=$((i+1)); done; stty raw -echo; exec cat -v"]);
+    ms.ok(&["resize", &id, "80", "12"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[11] == "row 19");
+    let mut app = AppWindow::open(&ms, &id);
+    let (_, height, _) = app.frame(&ms);
+    let screen = ms.ok(&["read", &id]);
+    let low = |app: &mut AppWindow| app.describe().find("find", "bar").unwrap()[1] > height / 2;
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    // With nothing to go on from, the arrows do nothing.
+    press_card(&mut app, "find-card", "up");
+    find_bar_until(&mut app, "text ");
+    assert!(!low(&mut app));
+    // The newest is under where the card opens: it goes to the foot.
+    assert_eq!(app.ask("commit plum"), "ok");
+    let found = |app: &mut AppWindow, index: u32| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !find_bar_says(app).is_some_and(|says| says.contains(&format!(" {index} of 3 "))) {
+            assert!(Instant::now() < deadline, "{:?}, not {index} of 3", find_bar_says(app));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.settles();
+    };
+    found(&mut app, 1);
+    assert!(low(&mut app));
+    // One it hides nothing of leaves it there; Done puts it away, and the
+    // next opens at the top.
+    press_card(&mut app, "find-card", "up");
+    found(&mut app, 2);
+    assert!(low(&mut app));
+    press_card(&mut app, "find-card", "up");
+    found(&mut app, 3);
+    press_card(&mut app, "find-card", "down");
+    found(&mut app, 2);
+    // A right click presses nothing, nor does Control-click on macOS.
+    let (x, y) = app.describe().center("find-card", "done");
+    let second: &[_] = if cfg!(target_os = "macos") { &[("1", ""), ("0", " 1 control")] } else { &[("1", "")] };
+    for (button, held) in second {
+        assert_eq!(app.ask(&format!("mouse down {button} {x} {y}{held}")), "ok");
+        assert_eq!(app.ask(&format!("mouse up {button} {x} {y}{held}")), "ok");
+        found(&mut app, 2);
+    }
+    press_card(&mut app, "find-card", "done");
+    assert_eq!(find_bar_says(&mut app), None);
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    assert!(!low(&mut app));
+    key(&mut app, "down", 0x35, 0, ESCAPE);
+    assert_eq!(ms.ok(&["read", &id]), screen);
+    assert_eq!(app.ask("commit !"), "ok");
+    ms.wait_for_screen(&id, |rows| rows[11] == "row 19!");
+}
+
+/// What is selected stays so while the history is turned by the scroll bar;
+/// and the wheel over the find's card turns the rows under it, as beside it.
+#[test]
+fn the_scroll_bar_keeps_what_is_selected_and_the_wheel_over_the_card_turns_the_rows() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty -echo; i=1; while [ $i -lt 60 ]; do printf 'line-%s\\r\\n' $i; i=$((i+1)); done; printf line-60; read x"]);
+    ms.ok(&["resize", &id, "60", "10"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"line-60"));
+    let (cw, ch) = Picture::render(&ms, &id, 60, 10).cell;
+    let mut app = AppWindow::open(&ms, &id);
+    app.frame(&ms);
+    let [left, high, wide, tall] = app.describe_until(|d| d.find("pane", &id).is_some()).find("pane", &id).unwrap();
+    let shown = ms.ok(&["read", &id]).lines().nth(2).unwrap().to_owned();
+    let (x, y) = (left + 2 * cw, high + 2 * ch + ch / 2);
+    assert_eq!(app.ask(&format!("mouse down 0 {x} {y} 2")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {x} {y}")), "ok");
+    // The whole of it, hyphen and all, or its number: whichever a double
+    // click takes there.
+    let chosen = app.ask("copy");
+    assert!(chosen.len() > "ok ".len() && shown.contains(chosen.strip_prefix("ok ").unwrap()), "{chosen} of {shown}");
+    assert_eq!(app.ask(&format!("wheel {x} {y} 3")), "ok");
+    let thumb = app.describe_until(|d| d.find("scroller", &id).is_some()).find("scroller", &id).unwrap();
+    let (cx, cy) = (thumb[0] + thumb[2] / 2, thumb[1] + thumb[3] / 2);
+    assert_eq!(app.ask(&format!("mouse move 0 {cx} {cy}")), "ok");
+    assert_eq!(app.ask(&format!("mouse down 0 {cx} {cy}")), "ok");
+    assert_eq!(app.ask(&format!("mouse drag 0 {cx} {high}")), "ok");
+    assert_eq!(app.ask(&format!("mouse up 0 {cx} {high}")), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_some_and(|t| t[1] < high + tall / 4));
+    assert_eq!(app.ask("copy"), chosen);
+    // Back at the end, with the card over the rows.
+    assert_eq!(app.ask("scroll-to-bottom"), "ok");
+    assert_eq!(app.ask("find"), "ok");
+    find_bar_until(&mut app, "text ");
+    assert_eq!(app.ask(&format!("mouse move 0 {} {}", left + wide / 4, high + tall - ch)), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_none());
+    let (x, y) = app.describe().center("find", "bar");
+    assert_eq!(app.ask(&format!("wheel {x} {y} 3")), "ok");
+    app.describe_until(|d| d.find("scroller", &id).is_some());
+}
+
+#[test]
 fn command_e_looks_in_the_find_bar_for_what_is_selected_from_where_it_is() {
     let ms = Moonship::new();
     let id = ms.open(&["sh", "-c", "printf '\\033[?25lapple pie\\r\\npear tart\\r\\napple jam\\r\\nsweet pear'; read x"]);
-    ms.ok(&["resize", &id, "30", "4"]);
+    ms.ok(&["resize", &id, "60", "12"]);
     ms.wait_for_screen(&id, |rows| rows[3] == "sweet pear");
     let place = |text: &str| -> (u64, usize) {
         let words: Vec<usize> = text.split(' ').map(|word| word.trim().parse().unwrap()).collect();
@@ -13725,7 +13890,7 @@ fn command_e_looks_in_the_find_bar_for_what_is_selected_from_where_it_is() {
         let length = text.chars().count();
         format!("found {row} {col} {row} {} {index} of {total} selected@0-{length} text {text}", col + length - 1)
     };
-    let (cw, ch) = Picture::render(&ms, &id, 30, 4).cell;
+    let (cw, ch) = Picture::render(&ms, &id, 60, 12).cell;
     let at = |col: usize, row: usize| format!("{} {}", col * cw + cw / 2, row * ch + ch / 2);
     let mut app = AppWindow::open(&ms, &id);
     app.frame(&ms);

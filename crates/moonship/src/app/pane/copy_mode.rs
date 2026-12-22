@@ -8,7 +8,7 @@ use desktop::window::{Key, KeyKind, View, modifiers};
 use vt::{Motion, Shape};
 
 use super::{Asker, Live, Pane, Place, Reply, Request, lock};
-use crate::app::find_bar::Says;
+use crate::app::find_bar::{COPY_NAMES, MISSING, Says, Status};
 use crate::app::renderer;
 use crate::app::text_field::TextField;
 
@@ -34,6 +34,10 @@ enum Input {
     Scroll(i64),
     Copy,
     Find,
+    /// The card's Copy, which does what `y` does, and its Done, which does
+    /// what Escape does.
+    Yank,
+    Done,
 }
 
 /// What to do with the text the Core sends back.
@@ -119,22 +123,23 @@ impl CopyMode {
     /// the mode does.
     pub(super) fn says(&self) -> Says<'_> {
         if let Some((backwards, text)) = &self.prompt {
-            return Says { name: if *backwards { "?" } else { "/" }, text: Some(text), status: None };
+            return Says { name: if *backwards { "?" } else { "/" }, text: Some(text), status: None, acts: false };
         }
+        let [rest, letters, lines, block] = COPY_NAMES;
         let name = match self.anchor {
-            None => "Copy mode",
-            Some((_, Shape::Cells)) => "Select",
-            Some((_, Shape::Rows)) => "Select lines",
-            Some((_, Shape::Block)) => "Select block",
+            None => rest,
+            Some((_, Shape::Cells)) => letters,
+            Some((_, Shape::Rows)) => lines,
+            Some((_, Shape::Block)) => block,
         };
         let status = if self.missing {
-            Some("Not found".into())
+            Some(MISSING.into())
         } else if let Some(key) = self.waiting {
             Some(key.to_string().into())
         } else {
             (self.count > 0).then(|| self.count.to_string().into())
         };
-        Says { name, text: None, status }
+        Says { name, text: None, status: status.map(Status::Word), acts: self.anchor.is_some() || self.found.is_some() }
     }
 
     /// Whether what the last search found is still where it was, now that
@@ -250,6 +255,11 @@ impl CopyMode {
                 Input::Key(key) => self.key(&key, live),
                 Input::Text(text, pasted) => self.typed(&text, pasted),
                 Input::Copy => self.yank(false, true),
+                Input::Yank => self.yank(false, false),
+                Input::Done => match self.prompt.take() {
+                    Some(_) => Action::Nothing,
+                    None => Action::Leave,
+                },
                 Input::Find => {
                     let Some((a, shape)) = self.anchor else { continue };
                     let b = self.cursor;
@@ -459,7 +469,7 @@ impl Pane {
     /// The cursor, top row and bar as the control channel tells them.
     pub fn describe_copy(&self) -> Option<String> {
         let copy = self.copy.as_ref()?;
-        let Says { name, text, status } = copy.says();
+        let Says { name, text, status, .. } = copy.says();
         let text = text.map_or("", |text| &text.value);
         let status = status.map_or(String::new(), |s| format!(" {s}"));
         let busy = if copy.pending.is_some() { " pending" } else { "" };
@@ -474,6 +484,7 @@ impl Pane {
         let mut copy = CopyMode::new(self, &lock(&self.live));
         let request = copy.motion(Motion::Stay, String::new());
         self.copy = Some(copy);
+        self.low.set(false);
         self.advance_copy(view, request);
     }
 
@@ -503,6 +514,17 @@ impl Pane {
     /// Copy from the Edit menu, keeping the selection and the mode.
     pub fn copy_command(&mut self, view: View) {
         self.copy_input(view, Input::Copy);
+    }
+
+    /// Copy as `y` does, from the card: what is selected, or what a search
+    /// found, and then the mode is over.
+    pub fn copy_yank(&mut self, view: View) {
+        self.copy_input(view, Input::Yank);
+    }
+
+    /// End the search being typed, or the mode, from the card.
+    pub fn copy_done(&mut self, view: View) {
+        self.copy_input(view, Input::Done);
     }
 
     /// Give the first line selected to the Find bar, for ⌘E.

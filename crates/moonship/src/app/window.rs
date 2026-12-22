@@ -22,6 +22,7 @@ mod shipping;
 mod starting;
 mod dropping;
 mod failure_bar;
+mod find_card;
 mod finding;
 mod agent_picker;
 mod agent_chosen;
@@ -499,6 +500,7 @@ fn open(
         requests,
         size: (0, 0),
         pressed: None,
+        find_card: Default::default(),
         held: None,
         key: false,
         // Control mode never puts its window on screen, so assume visible
@@ -1066,8 +1068,9 @@ enum Pressed {
     /// from there.
     Tab { id: u32, at: (f64, f64), dragged: bool, whole: bool },
     Pane(usize),
-    /// The find bar, which a press leaves open.
-    Find,
+    /// The card of a find or of copy mode, which a press leaves open, and
+    /// what of it was pressed.
+    Find(Option<super::find_bar::Part>),
     /// A divider between Panes, dragged to divide its row or column anew.
     Divider(Divider),
     BrowserDivider(super::browser_pane::Slot),
@@ -1135,6 +1138,7 @@ struct Viewer {
     size: (usize, usize),
     pressed: Option<Pressed>,
     held: Option<navigation::Held>,
+    find_card: find_card::Card,
     /// The window is at the front, taking keys; whether it is on screen (in
     /// control mode, simulated via `visible`); and the Terminal last told that
     /// keys go to it.
@@ -2008,6 +2012,7 @@ impl Viewer {
                     }
                     view.request_frame();
                 }
+                self.point_card(view, None);
             }
             Event::Open(path) => self.open_folder(view, &path),
             Event::Folder(_) => {}
@@ -2496,15 +2501,7 @@ impl Viewer {
                             view.request_frame();
                         }
                     }
-                    Some(Pressed::Find) => {
-                        if let Some(bar) = self.find_bar()
-                            && let Some(pane) = self.panes.get_mut(self.focused)
-                            && let Some(place) = pane.says().map(|says| bar.place(&mut self.glyphs, &says))
-                            && pane.sought().is_some_and(|text| bar.mouse(&mut self.glyphs, place, text, &mouse))
-                        {
-                            view.request_frame();
-                        }
-                    }
+                    Some(Pressed::Find(part)) => self.card_mouse(view, part, &mouse),
                     Some(Pressed::Pane(i)) => {
                         // A press on a Pane closes the find bar of the one keys
                         // go to: keys go to the Pane again.
@@ -2540,9 +2537,7 @@ impl Viewer {
                     }
                     return;
                 }
-                if let Some(Pressed::Pane(i)) = self.target(scroll.x, scroll.y)
-                    && let Some(pane) = self.panes.get_mut(i)
-                {
+                if let Some(pane) = self.wheeled(scroll.x, scroll.y).and_then(|i| self.panes.get_mut(i)) {
                     pane.scroll(view, scroll);
                 }
             }
@@ -3006,8 +3001,8 @@ impl Viewer {
 
     /// What a pixel of the window is: a row of the Sidebar, or a Pane.
     fn target(&self, x: f64, y: f64) -> Option<Pressed> {
-        if self.find_bar().is_some_and(|bar| bar.inside(x, y)) {
-            return Some(Pressed::Find);
+        if let Some(card) = self.find_bar().filter(|card| card.inside(x, y)) {
+            return Some(Pressed::Find(card.part_at(x, y)));
         }
         match &self.bar {
             None => Some(Pressed::Pane(self.focused)),
@@ -3039,8 +3034,6 @@ impl Viewer {
         }
     }
 
-    /// Underlines the link the pointer is over with ⌘ held, and shows a
-    /// hand over it.
     /// The card and the row under the pointer, which moved, show their
     /// buttons while nothing is pressed and no card is shown over the
     /// window. A button pressed keeps them as they were, to be let go of
@@ -3057,6 +3050,7 @@ impl Viewer {
             view.tool_tip(bar.tip().as_deref());
             view.request_frame();
         }
+        self.point_card(view, Some((x, y)));
     }
 
     /// The card and the row under the pointer show no buttons until it
@@ -3068,8 +3062,11 @@ impl Viewer {
             view.tool_tip(None);
             view.request_frame();
         }
+        self.point_card(view, None);
     }
 
+    /// Underlines the link the pointer is over with ⌘ held, and shows a
+    /// hand over it.
     fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
         self.pointed = Some((x, y));
         let found = match (held & LINK_MODIFIERS != 0, self.target(x, y)) {
@@ -3151,7 +3148,7 @@ impl Viewer {
             Some(Pressed::Divider(_)) => Pointer::ResizeDown,
             Some(Pressed::Edge { .. }) => Pointer::ResizeAcross,
             Some(Pressed::Pane(i)) if self.panes.get(i).is_some_and(|pane| lock(&pane.live).screen.modes().mouse == vt::MouseTracking::None) => Pointer::Text,
-            Some(Pressed::Find) if self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some()) => Pointer::Text,
+            Some(Pressed::Find(part)) => self.card_pointer(part),
             _ => Pointer::Arrow,
         };
         // AppKit may show the arrow again behind our back: set it each time.
@@ -3635,10 +3632,7 @@ impl Viewer {
             .collect();
         let screen = self.describe_settings();
         let hooking = self.hooking.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default();
-        let finding = self.panes.get(self.focused).and_then(|pane| {
-            let bar = self.find_bar()?;
-            pane.finding().map(|f| bar.describe(f)).or_else(|| Some(bar.describe_copy(&pane.describe_copy()?)))
-        }).unwrap_or_default();
+        let finding = self.describe_card();
         let renaming = match (self.name_field(), &self.renaming) {
             (Some(field), Some(renaming)) => field.describe(renaming),
             _ => String::new(),
@@ -3827,6 +3821,7 @@ impl Viewer {
                 pane.found_in_chat(found);
             }
         }
+        self.tend_card(view, &lives);
         let started = Instant::now();
         let changed = lives.iter().any(|live| live.changed);
         let (width, height, _) = view.size();
@@ -3921,7 +3916,7 @@ impl Viewer {
         self.draw_failure_bar(&mut over);
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
-            && let Some(caret) = bar.draw(says, (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
+            && let Some(caret) = bar.draw(&says, self.card_lit(), (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)
         {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
@@ -4215,12 +4210,6 @@ impl Viewer {
         }
     }
 
-    /// The find bar of the Pane keys go to, laid out, if it is open.
-    fn find_bar(&self) -> Option<FindBar> {
-        let pane = self.panes.get(self.focused).filter(|pane| pane.finding().is_some() || pane.copying())?;
-        Some(FindBar::new(self.find_at(pane), pane.room, self.glyphs.scale))
-    }
-
     /// A key pressed while the find bar is open: return finds further up,
     /// with shift further down; escape closes the bar; any other edits the
     /// text looked for, as in any field.
@@ -4246,6 +4235,7 @@ impl Viewer {
     /// The chat in the Pane keys go to looks for what its find bar says,
     /// and moves to the match before (`Some(true)`) or after the one shown.
     pub(super) fn chat_find(&mut self, view: View, older: Option<bool>) {
+        self.tell_chat_card();
         let Some(bar) = &self.bar else { return };
         let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.talk) else { return };
         let Some(typed) = pane.finding().map(|finding| finding.text.value.clone()) else { return };

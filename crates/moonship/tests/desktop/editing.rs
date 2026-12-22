@@ -646,33 +646,33 @@ fn the_find_bar_is_edited_and_copied_from_as_any_field() {
     app.ask("command 8");
     until(|| app.scene().contains("find bar "));
     let says = |app: &mut App| said_in(&app.scene(), "find bar ");
-    app.ask("commit alpha beta gamma");
+    app.ask("commit alpha be ga");
     // A click puts the cursor where it is, two select a word, a drag what
     // it goes over, and typing replaces that.
-    click_in(&mut app, "find bar ", (26, 30), 1);
-    assert_eq!(says(&mut app), "|alpha beta gamma");
-    click_in(&mut app, "find bar ", (40, 30), 2);
-    assert_eq!(says(&mut app), "[alpha] beta gamma");
+    click_in(&mut app, "find-card field ", (62, 26), 1);
+    assert_eq!(says(&mut app), "|alpha be ga");
+    click_in(&mut app, "find-card field ", (76, 26), 2);
+    assert_eq!(says(&mut app), "[alpha] be ga");
     assert_eq!(copied(&mut app), "alpha");
     app.ask("commit delta");
-    assert_eq!(says(&mut app), "delta| beta gamma");
-    let [x, y, width, _] = rect_of(&app.scene(), "find bar ");
-    app.ask(&format!("mouse down 0 {} {} 1", x + 26, y + 30));
+    assert_eq!(says(&mut app), "delta| be ga");
+    let [x, y, width, _] = rect_of(&app.scene(), "find-card field ");
+    app.ask(&format!("mouse down 0 {} {} 1", x + 62, y + 26));
     app.ask(&format!("mouse drag 0 {} {} 1", x + width + 200, y + 300));
     app.ask(&format!("mouse up 0 {} {} 1", x + width + 200, y + 300));
-    assert_eq!(says(&mut app), "[delta beta gamma]");
+    assert_eq!(says(&mut app), "[delta be ga]");
     // Select All is the bar's too. With nothing selected in it, Copy has
     // nothing of it to copy.
     press(&mut app, 0, LEFT);
-    assert_eq!(says(&mut app), "|delta beta gamma");
+    assert_eq!(says(&mut app), "|delta be ga");
     assert_eq!(copied(&mut app), "alpha");
     app.ask("select-all");
-    assert_eq!(copied(&mut app), "delta beta gamma");
+    assert_eq!(copied(&mut app), "delta be ga");
     // Find, while the bar is open, is for something else: what it says is
     // selected, to be typed over.
     press(&mut app, 0, RIGHT);
     app.ask("command 8");
-    assert_eq!(says(&mut app), "[delta beta gamma]");
+    assert_eq!(says(&mut app), "[delta be ga]");
     app.ask("commit zeta");
     assert_eq!(says(&mut app), "zeta|");
 }

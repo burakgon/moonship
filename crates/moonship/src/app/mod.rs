@@ -124,6 +124,7 @@ pub fn render_png(screen: &vt::Screen, theme: &Theme, font: Font, path: &Path) -
         selection: None,
         link: None,
         found: None,
+        lit: &[],
     };
     let frame = renderer.draw(
         Target::Texture(&texture),
