@@ -284,7 +284,7 @@ impl Viewer {
         if self.connection.remote() || self.control {
             self.starting.folders = Some(Folders::open(view, self.connection.clone()));
         } else if let Err(reason) = view.choose_folder("Choose the folder of a project", "Open") {
-            self.opening_failed(view, &format!("Cannot ask for a folder: {reason}"));
+            self.tell_failure(view, &format!("Cannot ask for a folder: {reason}"));
         }
         view.request_frame();
     }

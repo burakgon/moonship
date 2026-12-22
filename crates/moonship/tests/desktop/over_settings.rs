@@ -574,6 +574,35 @@ fn an_actions_new_name_and_command_are_both_kept_though_the_sheet_goes_at_once()
     assert!(!app.scene().contains("no action called"), "{}", app.scene());
 }
 
+/// What a project would not take of an action is said also where its sheet
+/// was closed before the answer: over Settings, which hid it until it was
+/// closed too.
+#[test]
+fn what_a_project_refuses_of_an_action_once_its_sheet_is_closed_is_said_over_settings() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    host.ok(&["projects", "actions", host.0.join("Orbit").to_str().unwrap(), "add", "Serve", "pnpm serve"]);
+    at_orbits_actions(&mut app);
+    app.click("button projects-add-action");
+    app.click("actions-row dev");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-row dev ") && line.contains(" chosen")));
+    app.click("actions-field name");
+    app.ask("command 21");
+    app.ask("commit Serve");
+    until(|| app.scene().lines().any(|line| line.starts_with("actions-field name ") && line.ends_with(" | Serve")));
+    // Its computer answers only once the sheet is gone.
+    let core = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
+    assert!(Command::new("kill").args(["-STOP", &core]).status().unwrap().success());
+    let held = PausedBridge(Some(core));
+    app.ask("command 7");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nactions-page "));
+    see(&mut app, "\nsetting card ");
+    drop(held);
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.ends_with(" This project has an action called Serve already.")));
+    see(&mut app, "\nsetting card ");
+}
+
 /// A right press on a project's row chooses it, and offers where the
 /// pointer is what the "…" of its page does.
 #[test]

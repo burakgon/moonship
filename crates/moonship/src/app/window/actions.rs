@@ -191,7 +191,7 @@ impl Viewer {
                 }
                 view.request_frame();
             }
-            Done::Said(message) => self.opening_failed(view, &message),
+            Done::Said(message) => self.tell_failure(view, &message),
         }
     }
 

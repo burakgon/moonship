@@ -32,7 +32,7 @@ impl Viewer {
     /// Reads the lists again where a change was kept.
     pub(super) fn tend_project_flags(&mut self, view: View) {
         if let Some(why) = REFUSED.lock().ok().and_then(|mut refused| refused.take()) {
-            self.opening_failed(view, &why);
+            self.tell_failure(view, &why);
         }
         if !KEPT.swap(false, Ordering::Relaxed) {
             return;

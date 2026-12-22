@@ -262,7 +262,7 @@ impl Viewer {
                     if let Some(page) = &mut self.projects_page {
                         page.importing = false;
                     }
-                    self.opening_failed(view, &format!("Cannot ask for a file: {reason}"));
+                    self.tell_failure(view, &format!("Cannot ask for a file: {reason}"));
                 }
             }
             Outcome::OpenFolder => {
