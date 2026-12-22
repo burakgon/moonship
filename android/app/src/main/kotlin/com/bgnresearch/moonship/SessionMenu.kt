@@ -16,7 +16,7 @@ import org.json.JSONObject
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Issues, Find, About, Browser, Screens, Full, Form, AsChat, Side, Context, Todos, Mcp, Fork, Continue, Rename, Close,
+    Changes, Files, Pull, Issues, Find, About, Browser, Screens, Full, AsChat, Side, Context, Todos, Mcp, Fork, Continue, Rename, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -29,9 +29,8 @@ internal class SessionOffers(
     /** The pull request in a few words; none where there is none. */
     val pull: String? = null,
     val issues: Boolean = false, val screens: Boolean = false,
-    /** The other form of the conversation: true for the chat, false for its Terminal. */
-    val form: Boolean? = null,
-    /** An agent whose computer can only put a chat in its Terminal's place. */
+    /** An agent whose computer can only put a chat in its Terminal's place. A conversation that has both forms changes them at the session's
+     * foot, and the menu does not say it once more. */
     val asChat: Boolean = false,
     /** Whether the third column is open, where the window has room for one. */
     val side: Boolean? = null,
@@ -53,8 +52,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
     if (can.issues) group { item(t(R.string.issues_title), G.CircleDot, "workspace-issues") { act(SessionAct.Issues) } }
     group {
         if (!can.chat && !can.file) item(t(R.string.space_find), G.Search, "terminal-find") { act(SessionAct.Find) }
-        if (can.form != null) item(t(can.form.formName), if (can.form) G.MessagesSquare else G.SquareTerminal, "chat-form") { act(SessionAct.Form) }
-        else if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
+        if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
         if (can.chat) {
             more(t(R.string.actions_title), G.Zap, "workspace-actions") {
                 chatRows(can, shows, act)
@@ -130,14 +128,13 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     val chat = room?.takeIf { document == null }
     // The list of what was said is another one at each piece an agent writes; the row waits for this one answer and not for all of them.
     val turned = remember(chat) { derivedStateOf { chat != null && chat.items.any { it.kind == "turn" && it.json.has("end") } } }.value
-    val form = if (document == null) state.otherForm(session) else null
     return SessionOffers(
         file = document != null, chat = chat != null, named = !session.raw,
         changed = host.projects.active?.id?.let { host.ships.answers[it] }?.let { changedWords(it.paused?.unresolved?.size ?: 0, it.files, it.added, it.removed) },
         files = host.canUseFiles || !session.raw, pull = ws?.let { host.board.pulls[it.id] }?.let { pullWords(it) } ?: ws?.let { host.ships.answers[it.id]?.pr }?.let { "#${it.number}" },
-        issues = ws != null && ws.git, screens = host.canReadVideo, form = form,
+        issues = ws != null && ws.git, screens = host.canReadVideo,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
-        asChat = document == null && form == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
+        asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
         side = if (LocalFrame.current.third) state.fleet.panelOpen else null,
         panels = chat?.state?.can.orEmpty().filter { it in PANELS }.toSet(),
@@ -194,7 +191,6 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Browser -> open { BrowserPage(host) }
         SessionAct.Screens -> open { LivePage(host) }
         SessionAct.Full -> host.full()
-        SessionAct.Form -> otherForm(session)?.let { showForm(target, it) }
         SessionAct.AsChat -> continueAsChat(target)
         SessionAct.Side -> fleet.panelOpen = !fleet.panelOpen
         SessionAct.Context -> panel("context")

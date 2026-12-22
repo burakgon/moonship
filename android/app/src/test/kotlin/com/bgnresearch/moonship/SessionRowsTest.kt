@@ -42,16 +42,15 @@ class SessionRowsTest {
         assertEquals(listOf("action-run-bench"), rows.at(listOf("workspace-actions")).second.groups.flatMap { it.rows }.map(MenuRow::tag))
     }
 
-    @Test fun aChatsMenuHasItsFormItsActionsAndAboutAndNowhereFind() {
-        val rows = session(SessionOffers(chat = true, pull = "#12", issues = true, screens = true, form = false,
+    @Test fun aChatsMenuHasItsActionsAndAboutAndNowhereFind() {
+        val rows = session(SessionOffers(chat = true, pull = "#12", issues = true, screens = true,
             panels = setOf("status", "context", "todos", "mcp"), forks = true, continues = true), bench)
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
             listOf("workspace-issues"),
-            listOf("chat-form", "workspace-actions", "chat-status", "workspace-browser", "workspace-screens", "workspace-full"),
+            listOf("workspace-actions", "chat-status", "workspace-browser", "workspace-screens", "workspace-full"),
             listOf("tab-rename", "tab-close"),
         ), tags(rows))
-        assertEquals(words(R.string.chat_show_terminal), rows.row("chat-form").words)
         assertEquals(listOf(
             listOf("chat-context", "chat-todos", "chat-mcp", "chat-fork", "chat-continue", "chat-shows"),
             listOf("action-run-bench"),
@@ -61,8 +60,8 @@ class SessionRowsTest {
 
     /** An agent that tells nothing of itself, in a workspace with no actions: a chat's menu still says how much of the work it shows. */
     @Test fun aChatOffersOnlyWhatItsAgentCanTell() {
-        val rows = session(SessionOffers(chat = true, form = false))
-        assertEquals(listOf("chat-form", "workspace-actions", "workspace-browser", "workspace-full"), tags(rows)[1])
+        val rows = session(SessionOffers(chat = true))
+        assertEquals(listOf("workspace-actions", "workspace-browser", "workspace-full"), tags(rows)[1])
         assertEquals(listOf(listOf("chat-shows")), tags(rows.at(listOf("workspace-actions")).second))
     }
 
@@ -90,10 +89,12 @@ class SessionRowsTest {
         assertFalse(session(SessionOffers(file = true, saving = true)).row("file-tab-close").enabled)
     }
 
-    @Test fun theOtherFormIsNamedByWhatItShowsAndAChatInTheTerminalsPlaceOnlyWhereThereIsNoOther() {
-        assertEquals(words(R.string.chat_show), session(SessionOffers(form = true)).row("chat-form").words)
-        assertEquals("terminal-find, as-chat, workspace-browser, workspace-full", tags(session(SessionOffers(asChat = true)))[1].joinToString())
-        assertFalse("as-chat" in everything(session(SessionOffers(form = true, asChat = true))))
+    /** On a computer that shows no conversation both ways; elsewhere the foot changes it. */
+    @Test fun aChatInTheTerminalsPlaceIsOfferedWhereThereIsNoOtherWay() {
+        val rows = session(SessionOffers(asChat = true))
+        assertEquals(listOf("terminal-find", "as-chat", "workspace-browser", "workspace-full"), tags(rows)[1])
+        assertEquals(words(R.string.chat_continue_chat), rows.row("as-chat").words)
+        assertFalse("as-chat" in everything(session(SessionOffers())))
     }
 
     @Test fun theThirdColumnIsShownAndPutAwayWhereTheWindowHasRoomForOne() {

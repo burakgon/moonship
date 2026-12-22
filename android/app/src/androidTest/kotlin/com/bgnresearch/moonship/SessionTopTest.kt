@@ -163,14 +163,17 @@ internal class SessionTopTest : Tour() {
         val (_, _, shell) = three()
         val talk = menu()
         assertFalse("terminal-find" in talk)
-        for (tag in listOf("workspace-changes", "workspace-files", "chat-form", "workspace-actions", "workspace-browser", "workspace-full", "tab-rename", "tab-close"))
+        for (tag in listOf("workspace-changes", "workspace-files", "workspace-actions", "workspace-browser", "workspace-full", "tab-rename", "tab-close"))
             assertTrue("$tag in $talk", tag in talk)
+        // Its other form is changed at its foot, and nowhere else.
+        assertFalse("as-chat" in talk)
+        assertTrue(exists("workspace-form"))
         away("workspace-browser")
         main { host.select(shell) }
         wait("terminal-$shell")
         val terminal = menu()
         assertTrue("terminal-find" in terminal)
-        assertFalse("chat-form" in terminal)
+        assertFalse("as-chat" in terminal)
         tap("terminal-find")
         gone("workspace-browser")
         // It is found in this very Terminal, whose keys are there again after it.

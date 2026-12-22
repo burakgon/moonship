@@ -423,8 +423,7 @@ internal class ShotsTest : ProjectClient() {
         // While it works, going on as a Terminal says what stops and asks; then the agent's own program, and back.
         write("wait for the numbers")
         waitFor("working", 20_000) { room.state?.working == true }
-        press("workspace-tools")
-        click("chat-form")
+        press("workspace-form")
         waitFor("asked first") { room.formQuestion == "terminal" }
         Thread.sleep(500)
         capture("chat-form-question-$theme")
@@ -433,8 +432,7 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_500)
         capture("chat-as-terminal-$theme")
         ui.onNodeWithTag("chat").assertDoesNotExist()
-        press("workspace-tools")
-        click("chat-form")
+        press("workspace-form")
         waitFor("a chat again", 30_000) { room.state?.form == "chat" }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
         // Not signed in: the line leads to signing in in the Terminal.
@@ -703,7 +701,9 @@ internal class ShotsTest : ProjectClient() {
         press("workspace-tools")
         Thread.sleep(600)
         capture("followed-menu-$theme")
-        click("chat-form")
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        Thread.sleep(300)
+        press("workspace-form")
         seen("chat")
         // An approval its Terminal shows whole is answered here.
         type("status blocked kind=permission")

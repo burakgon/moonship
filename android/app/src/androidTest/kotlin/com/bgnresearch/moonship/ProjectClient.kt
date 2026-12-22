@@ -15,9 +15,7 @@ internal abstract class ProjectClient : EmulatorClient() {
 
     /** A press on [tag] where it stands, and in the session's "…" where that is the only place that has it. */
     protected fun press(tag: String) {
-        // Where a session has no control of its own for its other form, the menu changes it.
-        val row = if (tag == "workspace-form") "chat-form" else tag
-        if (row in MENU && !shown(tag)) return choose(row)
+        if (tag in MENU && !shown(tag)) return choose(tag)
         ui.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled().performClick()
     }
 
@@ -90,6 +88,6 @@ internal abstract class ProjectClient : EmulatorClient() {
     private companion object {
         /** What only the session's "…" has. */
         val MENU = setOf("workspace-changes", "workspace-files", "workspace-pull", "workspace-issues", "workspace-actions", "workspace-browser",
-            "workspace-screens", "workspace-full", "terminal-find", "chat-form", "as-chat", "chat-status", "panel-toggle")
+            "workspace-screens", "workspace-full", "terminal-find", "as-chat", "chat-status", "panel-toggle")
     }
 }
