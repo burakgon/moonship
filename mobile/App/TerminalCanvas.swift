@@ -859,4 +859,10 @@ extension UIView {
     /// The system asks something over the window. The keyboard is only lent
     /// to that: nobody put it away, and the system gives it back by itself.
     var isAsked: Bool { (topmost as? UIAlertController)?.isBeingDismissed == false }
+
+    /// Nothing stands over the page this is on, or is still on its way out.
+    var isUncovered: Bool {
+        guard let top = topmost?.viewIfLoaded else { return false }
+        return isDescendant(of: top)
+    }
 }

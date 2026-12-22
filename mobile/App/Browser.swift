@@ -419,6 +419,30 @@ final class Browser {
     }
 }
 
+/// What a page asks by its own script: words to read, a yes or no, or a line
+/// to write. The page stands still until it is answered.
+@MainActor @Observable
+final class PageQuestion: Identifiable {
+    enum Kind { case tells, asks, writes }
+    let kind: Kind
+    /// The server whose words they are, as a person knows it.
+    let host: String
+    let words: String
+    /// The line, as far as it is written.
+    var line: String
+    fileprivate let answered: CheckedContinuation<String?, Never>
+
+    fileprivate init(
+        _ kind: Kind, host: String, words: String, line: String, answered: CheckedContinuation<String?, Never>
+    ) {
+        self.kind = kind
+        self.host = host
+        self.words = String(words.prefix(2000))
+        self.line = line
+        self.answered = answered
+    }
+}
+
 @MainActor @Observable
 final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     /// What went wrong with a page; each has one way out.
@@ -462,6 +486,8 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     /// Words are looked for in it. The bar for them stands over the page and
     /// has the look of its web view: the page's own for as long.
     private(set) var finding = false
+    /// What it asks by itself, until that is answered.
+    private(set) var question: PageQuestion?
     var newTab: ((URL) -> Void)?
     /// What the bars cover of its web view, as last handed to it.
     @ObservationIgnored var covered = UIEdgeInsets.zero
@@ -469,6 +495,9 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     @ObservationIgnored private var failed: URL?
     /// How many times in a row the page was sent on to its own address.
     @ObservationIgnored private var sentOn = 0
+    /// When its last question was answered, and how many came at once after one.
+    @ObservationIgnored private var heard = ContinuousClock.now
+    @ObservationIgnored private var insists = 0
     @ObservationIgnored private var webObservations = [NSKeyValueObservation]()
 
     var address: URL { displayURL ?? site.url }
@@ -539,6 +568,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     /// Asks for an address. That it is on its way is told from the first
     /// moment, while the system still makes ready to show it.
     private func load(_ url: URL) {
+        dropQuestion()
         web.load(URLRequest(url: url))
         update()
     }
@@ -584,6 +614,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     /// Reads the page anew; an address that did not load is asked for once more.
     func reload() {
         guard !stopped else { return }
+        dropQuestion()
         trouble = nil
         if let url = failed ?? (web.url == nil ? try? routed(address) : nil) {
             failed = nil
@@ -636,6 +667,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     private func halt() {
         stopped = true
         forward?.onExpired = nil
+        dropQuestion()
         webObservations.removeAll()
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -731,6 +763,63 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
+    // MARK: What it asks
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo
+    ) async {
+        _ = await ask(.tells, message, in: frame)
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> Bool {
+        await ask(.asks, message, in: frame) != nil
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> String? {
+        await ask(.writes, prompt, line: defaultText ?? "", in: frame)
+    }
+
+    private func ask(
+        _ kind: PageQuestion.Kind, _ words: String, line: String = "", in frame: WKFrameInfo
+    ) async -> String? {
+        // One that asks on and on, each time at once, is no longer heard:
+        // nobody could leave it.
+        insists = heard.duration(to: .now) < .seconds(1) ? insists + 1 : 0
+        guard !stopped, question == nil, insists < 10 else {
+            heard = .now
+            return nil
+        }
+        let origin = frame.securityOrigin
+        let own =
+            frame.isMainFrame || origin.host.isEmpty
+            || origin.host == "127.0.0.1" && origin.port == forward?.localPort
+        let host = own ? place : origin.port == 0 ? origin.host : "\(origin.host):\(origin.port)"
+        return await withCheckedContinuation { answered in
+            question = PageQuestion(kind, host: host, words: words, line: line, answered: answered)
+        }
+    }
+
+    /// Lets the page go on, with a line where it asked for one; with nothing
+    /// where its question was put away.
+    func answer(_ question: PageQuestion, _ line: String?) {
+        guard self.question === question else { return }
+        self.question = nil
+        heard = .now
+        question.answered.resume(returning: line)
+    }
+
+    /// The page goes, or goes on elsewhere: nothing waits for an answer now.
+    private func dropQuestion() {
+        if let question { answer(question, nil) }
+    }
+
     private func update() {
         guard !stopped else { return }
         title = String((web.title ?? "").prefix(512))
@@ -815,6 +904,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        dropQuestion()
         update()
         trouble = .freed
     }

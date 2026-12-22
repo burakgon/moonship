@@ -378,6 +378,74 @@ import UIKit
         #expect(!Page.isLight(UIColor(red: 0.2, green: 0.2, blue: 0.7, alpha: 1)))
     }
 
+    /// A page's script stands still at what it asks, and goes on with the
+    /// answer. Who asks is named as a person knows the server, never by the
+    /// tunnel's own address.
+    @Test func whatAPageAsksIsAnswered() async throws {
+        let browser = browser("one.invalid")
+        browser.dial = { site, _, _ in try await Self.tunnel(to: site.port) }
+        try await dial("localhost:5173", in: browser)
+        await until { browser.pages.count == 2 }
+        for page in browser.pages {
+            let own = page.forward.map { "http://127.0.0.1:\($0.localPort)/" } ?? "https://one.invalid/"
+            func run(_ script: String) {
+                page.web.loadHTMLString("<title>-</title><script>\(script)</script>", baseURL: URL(string: own))
+            }
+            func asked(_ kind: PageQuestion.Kind, _ words: String) async throws -> PageQuestion {
+                await until(seconds: 20) { page.question?.words == words }
+                let question = try #require(page.question)
+                #expect(question.kind == kind && question.host == page.place && !question.host.contains("127.0.0.1"))
+                return question
+            }
+            run("document.title = confirm('Delete it?') ? 'yes' : 'no'")
+            page.answer(try await asked(.asks, "Delete it?"), "")
+            await until { page.title == "yes" && page.question == nil }
+            run("document.title = confirm('And this?') ? 'yes' : 'no'")
+            page.answer(try await asked(.asks, "And this?"), nil)
+            await until { page.title == "no" }
+            run("alert('Read'); document.title = prompt('Its name?', 'orbit')")
+            page.answer(try await asked(.tells, "Read"), nil)
+            let name = try await asked(.writes, "Its name?")
+            #expect(name.line == "orbit")
+            name.line = "moon"
+            page.answer(name, name.line)
+            await until { page.title == "moon" }
+            // An answer that comes late is for no other question.
+            run("document.title = String(prompt('Once more?'))")
+            let last = try await asked(.writes, "Once more?")
+            page.answer(name, "late")
+            #expect(page.question === last && last.line.isEmpty)
+            page.answer(last, nil)
+            await until { page.title == "null" }
+        }
+        // A page that is closed waits for nothing.
+        let page = try #require(browser.current)
+        page.web.loadHTMLString("<script>confirm('Stay?')</script>", baseURL: page.web.url)
+        await until { page.question != nil }
+        browser.close(page)
+        #expect(page.question == nil)
+        browser.reset()
+    }
+
+    /// One that asks on and on would hold the person: it is no longer heard.
+    @Test func aPageThatAsksOnAndOnIsNoLongerHeard() async throws {
+        let browser = browser("one.invalid")
+        let page = try #require(browser.current)
+        page.web.loadHTMLString(
+            "<script>let n = 0; while (n < 60) { alert('Again'); n++ } document.title = 'left ' + n</script>",
+            baseURL: URL(string: "https://one.invalid/"))
+        var answered = 0
+        await until(seconds: 20) {
+            if let question = page.question {
+                page.answer(question, nil)
+                answered += 1
+            }
+            return page.title == "left 60"
+        }
+        #expect(answered > 5 && answered < 15, "\(answered)")
+        browser.reset()
+    }
+
     /// Writes an address on the computer, and answers the question with yes.
     private func dial(_ address: String, in browser: Browser) async throws {
         browser.startWriting()
@@ -386,9 +454,12 @@ import UIKit
         browser.openTunnel(try #require(browser.pending), on: nil, direct: Self.route)
     }
 
-    private func until(_ done: () -> Bool) async {
-        for _ in 0..<300 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
-        #expect(done())
+    /// The first page of a run takes the system some seconds to show.
+    private func until(
+        seconds: Int = 3, at place: SourceLocation = #_sourceLocation, _ done: () -> Bool
+    ) async {
+        for _ in 0..<(seconds * 100) where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(done(), sourceLocation: place)
     }
 
     private final class Calls {

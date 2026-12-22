@@ -70,6 +70,7 @@ struct BrowserView: View {
                 Text("\(Site.place(asked.site.url)) is on \(fleet.computerName(host)).")
             }
         }
+        .modifier(PageAsks(page: browser.pending == nil && browser.capture == nil ? page : nil))
         .fullScreenCover(item: $browser.capture) { capture in
             MarkupView(capture: capture, host: host, terminal: host.selectedTerminal)
                 .preferredColorScheme(theme.isDark ? .dark : .light)
@@ -245,6 +246,44 @@ struct BrowserView: View {
 }
 
 // MARK: - The page
+
+/// What the page in sight asks by its own script, in the system's alert: who
+/// asks, and the words. Only an answer ends it.
+private struct PageAsks: ViewModifier {
+    let page: Page?
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        let question = page?.question
+        // Its name stays while an answered alert goes.
+        let name = question?.host ?? page?.place ?? ""
+        content.inSystemInk {
+            $0.alert(Text(verbatim: name), isPresented: $shown, presenting: question) { question in
+                if question.kind == .writes { TextField("", text: Bindable(question).line) }
+                if question.kind != .tells {
+                    Button("OK") { page?.answer(question, question.line) }.keyboardShortcut(.defaultAction)
+                }
+                Button(question.kind == .tells ? "OK" : "Cancel", role: .cancel) { page?.answer(question, nil) }
+            } message: { question in
+                Text(verbatim: question.words)
+            }
+        }
+        // The system shows none while the last one goes, as where a page asks
+        // twice in a row, nor over a sheet: it comes once nothing is over the
+        // page, and comes again, with what was written, where it was put away.
+        .task(id: question.map(ObjectIdentifier.init)) {
+            shown = false
+            while let page, let question, page.question === question, !Task.isCancelled {
+                if page.web.isUncovered {
+                    shown = false
+                    try? await Task.sleep(for: .milliseconds(20))
+                    shown = true
+                }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+}
 
 /// The page at the width its content has: beside a column's bar, and under
 /// what lies above and below it, clear of both at its two ends.

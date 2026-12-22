@@ -1956,6 +1956,42 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 5))
     }
 
+    /// What a page asks by its own script comes under the name of its host:
+    /// words to read, a line to write and a yes or no, each asked the moment
+    /// the one before is answered. The page goes on with the answers, and a
+    /// Duo may fold in the middle of the line.
+    func testPageAsks() throws {
+        try start()
+        openBrowser()
+        _ = openServerPage()
+        button("browser-address").tap()
+        let field = app.textFields["browser-address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 4), app.debugDescription)
+        let place = try XCTUnwrap(field.value as? String)
+        app.typeText(place + "/asks")
+        app.typeText("\n")
+        let buy = app.webViews.buttons["Buy a ticket"].firstMatch
+        XCTAssertTrue(buy.waitForExistence(timeout: 10), app.debugDescription)
+        buy.tap()
+        let question = app.alerts[place].firstMatch
+        XCTAssertTrue(question.staticTexts["The ferry is late."].waitForExistence(timeout: 5), app.debugDescription)
+        capture("A page tells", fold: false)
+        question.buttons["OK"].tap()
+        let line = question.textFields.firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(line.value as? String, "Ada")
+        app.typeText(" Lovelace")
+        capture("A page asks for a line")
+        question.buttons["OK"].tap()
+        XCTAssertTrue(
+            question.staticTexts["A ticket for Ada Lovelace?"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("A page asks", fold: false)
+        question.buttons["Cancel"].tap()
+        XCTAssertTrue(
+            app.webViews.staticTexts["Ada Lovelace: not bought"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     /// The page's menu: found words are counted, and a picture of the page
     /// is marked up for the agent; both leave the page as it was.
     func testPageMenu() throws {

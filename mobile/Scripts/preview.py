@@ -52,6 +52,18 @@ document.addEventListener('change',update);
 </script>"""
 
 
+# Three questions, each asked the moment the one before is answered.
+ASKS = b"""<p><button onclick="ask()">Buy a ticket</button></p>
+<script>
+function ask() {
+  alert('The ferry is late.');
+  const name=prompt('Name on the ticket?','Ada');
+  const sure=confirm('A ticket for '+name+'?');
+  document.getElementById('headline').textContent=name+(sure?': bought':': not bought');
+}
+</script>"""
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         html = PAGE if not self.path.startswith("/second") else PAGE.replace(
@@ -59,6 +71,8 @@ class Page(BaseHTTPRequestHandler):
         )
         if self.path == "/editor":
             html = html.replace(b"</main>", FIELDS + b"</main>")
+        if self.path == "/asks":
+            html = html.replace(b"<figure ", ASKS + b"<figure ")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=UTF-8")
         self.send_header("Content-Length", str(len(html)))

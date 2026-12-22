@@ -152,6 +152,8 @@ asks.
 **…** holds Reload, Find in Page and Desktop Site, then Share… and
 **Mark Up and Send to Agent**, then Close Page. When a page did not load
 or its tunnel ended, one line over the address says so, with the way back.
+What a page asks by its own script comes as the system's question, under
+the name of the page's host.
 
 <a id="find-computers-and-servers"></a>The browser lists the development
 servers running on the computer; opening one brings it to the phone

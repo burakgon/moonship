@@ -148,7 +148,8 @@ satırını kaydırın. Moonship bir sunucuya tünel açmadan önce sorar.
 **…** menüsünde Yenile, Sayfada Bul ve Masaüstü Sitesi, sonra Paylaş… ve
 **İşaretle ve Ajana Gönder**, en sonda Sayfayı Kapat vardır. Bir sayfa
 yüklenemediğinde ya da tüneli sona erdiğinde adresin üstündeki tek satır
-bunu ve geri dönüş yolunu söyler.
+bunu ve geri dönüş yolunu söyler. Bir sayfanın kendi sorduğu şey, başlığında
+sayfanın adresiyle, sistemin sorusu olarak gelir.
 
 ### Bilgisayarları ve sunucuları bul
 
