@@ -64,18 +64,19 @@ below, with `allowed` true where a person allowed them as they are. A computer b
 
 The Changes panel lists every changed file once. A file's tick stages the
 whole of it, and is a dash while only a part is staged; a press on the file
-opens its diff, with **Stage File** and **Stage this change**. One blue
-button does the next step, such as **Commit 3 Files**, and its arrow has the
-others. A commit takes what is staged, as Git does, and the agent writes a
-message left empty. A commit's menu has **Show Changes**, **Ask Claude Code
-to Explain It**, **Copy Hash**, **Copy Message**, **Revert…**, **Cherry-Pick
-onto…**, **Check Out This Commit…** and **Open on GitHub**. Every dead end
-has its way on: a folder outside Git, **Make It a Git Repository**; a
-repository only on this computer, **Publish to GitHub…**; the default branch,
-**Make a branch first**; a hook that stopped the commit, **Show Output** and
-**Ask Claude Code to Fix It**. A folder's first commit leaves out files that
-look like keys, such as `.env`, `*.pem` or an SSH key, and names them, and
-**Publish to GitHub…** says first which such files its commits hold.
+opens its diff, with **Stage File**, and with **Stage Change** or **Unstage
+Change** on each change of it. One blue button does the next step, such as
+**Commit 3 Files**, and its arrow has the others. A commit takes what is
+staged, as Git does, and the agent writes a message left empty. A commit's
+menu has **Show Changes**, **Ask Claude Code to Explain It**, **Copy Hash**,
+**Copy Message**, **Revert…**, **Cherry-Pick onto…**, **Check Out This
+Commit…** and **Open on GitHub**. Every dead end has its way on: a folder
+outside Git, **Make It a Git Repository**; a repository only on this
+computer, **Publish to GitHub…**; the default branch, **Make a branch
+first**; a hook that stopped the commit, **Show Output** and **Ask Claude
+Code to Fix It**. A folder's first commit leaves out files that look like
+keys, such as `.env`, `*.pem` or an SSH key, and names them, and **Publish to
+GitHub…** says first which such files its commits hold.
 
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and

@@ -113,10 +113,10 @@ than its menus.
 | Show or hide the list | Ctrl+Alt+Shift+B |
 | Full screen | F11 |
 
-The main menu shows the others; what a Mac has under File is under **Go**
-there. While you type in a file, a message or a field, Ctrl+Shift with an
-arrow, Home or End selects text instead. In Search, Ctrl+Home and Ctrl+End
-choose the first and last result.
+The main menu shows the others; what a Mac has under File is under
+**Workspace** there. While you type in a file, a message or a field,
+Ctrl+Shift with an arrow, Home or End selects text instead. In Search,
+Ctrl+Home and Ctrl+End choose the first and last result.
 
 Ctrl+C still reaches the program. Ctrl+click opens a web link in the
 browser on this computer. Ctrl+Shift+click opens it in the default
