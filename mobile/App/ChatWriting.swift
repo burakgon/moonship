@@ -129,8 +129,9 @@ final class ChatWriting {
 
     /// What the field holds, as it is shared.
     var shared: ChatShared { ChatShared(text, extras) }
-    /// The computer was not told yet what the field holds.
-    var untold: Bool { shared != agreed && !Self.pictured }
+    /// The computer was not told yet what the field holds, or may hold what
+    /// was said before that: it has not answered for it.
+    var untold: Bool { (shared != agreed || (said ?? shared) != shared) && !Self.pictured }
     /// Something written here is not with the computer yet.
     var waits: Bool { !outbox.isEmpty || untold || editing?.leaves == true }
 
@@ -183,7 +184,7 @@ final class ChatWriting {
             agreed = theirs
             return nil
         }
-        let told = ours == agreed
+        let told = !untold
         agreed = theirs
         if told || ours.empty { return theirs }
         return theirs.empty || refused == ours ? nil : ours.with(theirs)

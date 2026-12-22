@@ -77,22 +77,64 @@ import Testing
         #expect(talk.feed.fieldNote == nil)
     }
 
-    @Test func aMessageSentBeforeTheAppClosedDoesNotComeBackIntoTheField() async throws {
+    /// When the computer answered for the words as a draft: before they were
+    /// sent, after it, or never, whether they came there or not.
+    enum Answered: CaseIterable { case before, after, neverThoughThere, never }
+
+    /// The connection goes then, and with it the app or not (`closed`).
+    @Test(arguments: Answered.allCases, [false, true])
+    func aSentMessageIsNotInTheFieldAgainWhateverBecameOfItsDraft(answered: Answered, closed: Bool) async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
         try await talk.reach()
+        talk.holds = ["draft"]
         talk.feed.write("Draw the ring")
         try await talk.until { said(talk) == ["Draw the ring"] }
-        talk.lose()
+        /// It tells all what it has now, then the one that said it.
+        func answers() {
+            talk.desk("Draw the ring")
+            talk.reply(to: "draft")
+        }
+        if answered == .before {
+            answers()
+            try await talk.until { !talk.feed.saying }
+        }
+        // As Send does it.
         talk.feed.draft = ""
-        talk.feed.sayDraft()
-        talk.startAnew()
+        talk.feed.typed()
+        if answered == .after {
+            answers()
+            try await talk.until { said(talk) == ["Draw the ring", ""] }
+        }
+        talk.lose()
+        if answered == .neverThoughThere { talk.desk("Draw the ring") }
+        talk.holds = []
+        if closed { talk.startAnew() }
         try await talk.reach()
-        try await holds(talk, "")
-        #expect(talk.feed.draft.isEmpty)
+        try await talk.until { !talk.feed.writing.untold }
+        try await rest()
+        #expect(talk.feed.draft.isEmpty && talk.kept.isEmpty && talk.feed.fieldNote == nil)
+        #expect(talk.draft?["text"] as? String ?? "" == "" && !talk.feed.writing.waits)
     }
 
     // MARK: Written here and elsewhere
+
+    /// Back at what the computer had, which was told other words meanwhile
+    /// and has not answered for them.
+    @Test func wordsTakenBackToWhatTheComputerHadAreNotWrittenOver() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.reach()
+        talk.feed.write("Draw")
+        try await talk.until { !talk.feed.writing.untold }
+        talk.holds = ["draft"]
+        talk.feed.write("Draw the ring")
+        try await talk.until { said(talk) == ["Draw", "Draw the ring"] }
+        talk.feed.write("Draw")
+        talk.desk("Written at the desk")
+        try await talk.until { talk.feed.draft != "Draw" }
+        #expect(talk.feed.draft == "Draw\n\nWritten at the desk" && talk.feed.fieldNote == ChatWriting.differed)
+    }
 
     @Test func whatWasWrittenHereAndAtTheDeskMeanwhileStandsTogether() async throws {
         let talk = try await ScriptedChat()
