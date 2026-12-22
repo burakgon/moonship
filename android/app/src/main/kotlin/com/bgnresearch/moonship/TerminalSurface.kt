@@ -114,9 +114,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     override fun onTakesTaps(takes: Boolean) { session.takesTaps = takes }
     override fun onLink(url: String) {
         if (host.sessions[id] !== session || session.closing) return
-        val link = WebInvitation(host, url, Target(session))
-        link.site?.let(host.browser::remember)
-        workspace.link = link
+        workspace.link = WebInvitation(host, url, Target(session))
     }
     override fun onCopy(text: String) { host.notice = R.string.copied }
     override fun onSelection(selection: TerminalSelection?) { session.selection = selection }

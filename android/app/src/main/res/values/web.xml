@@ -12,7 +12,6 @@
     <string name="web_address">Address or port</string>
     <string name="web_terminal_links">Links from this terminal</string>
     <string name="web_recent">Recently opened</string>
-    <string name="web_in_app">Open in Moonship</string>
     <string name="web_forward">Forward</string>
     <string name="web_new">New tab</string>
     <string name="web_tabs">Tabs</string>

@@ -138,7 +138,7 @@ internal class PasteConfirmationTest : ProjectClient() {
         capture("paste-reconnected")
         // What was approved goes in whole, and each of its lines runs.
         paste(long)
-        press("confirm-action")
+        ui.pressOnceSettled("confirm-action")
         waitFor("all of it ran up to the last line") { session.screen!!.text.trimEnd().endsWith("RAN-%s\\n' last") }
     }
 

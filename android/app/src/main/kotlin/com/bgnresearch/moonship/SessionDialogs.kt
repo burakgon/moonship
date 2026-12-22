@@ -17,7 +17,6 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     state.rename?.let { RenameTab(it) { state.rename = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     FormQuestions(state)
-    state.link?.let { link -> WebReview(link) { state.link = null } }
     TerminalQuestions(state)
     state.attaching?.let { attach ->
         AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },

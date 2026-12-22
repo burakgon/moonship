@@ -1,8 +1,0 @@
-<resources>
-    <string name="web_on_computer">Open on %1$s</string>
-    <string name="web_opening_on">Opening on %1$s…</string>
-    <string name="web_opened_on">Opened on %1$s</string>
-    <string name="web_denied_on">%1$s declined this request. Allow web links in Moonship Direct on that computer.</string>
-    <string name="web_unconfirmed_on">%1$s didn’t confirm. Check the browser there before opening this link again.</string>
-    <string name="web_source_changed">The original connection is unavailable. Tap the link again after reconnecting.</string>
-</resources>

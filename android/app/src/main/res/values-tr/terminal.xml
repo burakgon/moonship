@@ -13,9 +13,6 @@
     <string name="terminal_live">Canlı ekrana dön</string>
     <string name="terminal_page_up">Sayfa yukarı</string>
     <string name="terminal_page_down">Sayfa aşağı</string>
-    <string name="terminal_link">Bağlantıyı aç</string>
-    <string name="terminal_link_here">Bu cihazda aç</string>
-    <string name="terminal_link_review">Açmadan önce adresi kontrol edin.</string>
     <string name="terminal_link_unavailable">Bu adresi açabilecek uyumlu bir uygulama bulunamadı.</string>
     <string name="terminal_keyboard_hide">Klavyeyi gizle</string>
     <string name="terminal_up">Yukarı ok</string>

@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -64,6 +65,7 @@ internal class PasteTarget(val target: Target, val text: String) {
 /** What is asked over the Terminal in front. */
 @Composable
 internal fun TerminalQuestions(state: WorkspaceState) {
+    state.link?.let { WebReview(it) { state.link = null } }
     val paste = state.paste ?: return
     val cancel = { if (state.paste === paste) state.paste = null }
     PasteQuestion(paste, cancel) {
@@ -84,6 +86,8 @@ private fun PasteQuestion(paste: PasteTarget, cancel: () -> Unit, approve: () ->
         return
     }
     var runs by remember(paste) { mutableStateOf(paste.runs) }
+    // A press that was meant for what stood there before says yes to nothing.
+    val settled = remember(paste, runs) { Settled().apply { stands(Offset.Zero) } }
     val first = remember(paste) { FocusRequester() }
     val place = "${visibleText(paste.target.host.profile.name)} · ${visibleText(paste.session.tabTitle)}"
     // It stays in sight while the text is read, where there is room for both.
@@ -101,7 +105,7 @@ private fun PasteQuestion(paste: PasteTarget, cancel: () -> Unit, approve: () ->
     }, confirmButton = {
         DialogAnswer(t(if (runs) R.string.paste_anyway else R.string.paste), "confirm-action", if (runs) ink.danger else Brand.word) {
             // The program can have changed how it takes them since: then that is said first.
-            if (paste.runs && !runs) runs = true else approve()
+            if (paste.runs && !runs) runs = true else if (settled.now) approve()
         }
     }, dismissButton = {
         // A Return that was meant for the program answers with this one.

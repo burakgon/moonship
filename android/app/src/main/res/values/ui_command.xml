@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- What takes the keys' place under a Terminal for a while, and what is asked over it: a command that is written before it is sent. -->
+    <!-- What takes the keys' place under a Terminal for a while: a command that is written before it is sent. -->
     <string name="command_hint">Command</string>
     <string name="command_insert">Insert</string>
     <string name="command_send">Send</string>
@@ -9,6 +9,15 @@
         <item quantity="other">%1$d hidden characters</item>
     </plurals>
     <string name="command_remove">Remove</string>
+    <!-- What is asked over it: whether a long text is pasted, and where a link opens. -->
     <string name="paste_question">Paste this text?</string>
     <string name="paste_anyway">Paste Anyway</string>
+    <string name="link_in_app">Open in Moonship</string>
+    <string name="link_here">Open on This Phone</string>
+    <string name="link_on">Open on %1$s</string>
+    <string name="link_copy">Copy Link</string>
+    <string name="link_opened">Opened on %1$s</string>
+    <string name="link_refused">To open links on %1$s, enable web links in Moonship Direct.</string>
+    <string name="link_unconfirmed">Opening was not confirmed. Check the computer before trying again.</string>
+    <string name="link_changed">The connection to %1$s changed, and nothing was opened. Press the link again.</string>
 </resources>

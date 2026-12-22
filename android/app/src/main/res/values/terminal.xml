@@ -13,9 +13,6 @@
     <string name="terminal_live">Back to live</string>
     <string name="terminal_page_up">Page up</string>
     <string name="terminal_page_down">Page down</string>
-    <string name="terminal_link">Open link</string>
-    <string name="terminal_link_here">Open on this device</string>
-    <string name="terminal_link_review">Check the address before opening it.</string>
     <string name="terminal_link_unavailable">No compatible app could open this address.</string>
     <string name="terminal_keyboard_hide">Hide keyboard</string>
     <string name="terminal_up">Up arrow</string>

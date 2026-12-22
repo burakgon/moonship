@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- What takes the keys' place under a Terminal for a while, and what is asked over it: a command that is written before it is sent. -->
+    <!-- What takes the keys' place under a Terminal for a while: a command that is written before it is sent. -->
     <string name="command_hint">Komut</string>
     <string name="command_insert">Satıra Koy</string>
     <string name="command_send">Gönder</string>
@@ -9,6 +9,15 @@
         <item quantity="other">%1$d gizli karakter</item>
     </plurals>
     <string name="command_remove">Kaldır</string>
+    <!-- What is asked over it: whether a long text is pasted, and where a link opens. -->
     <string name="paste_question">Bu metin yapıştırılsın mı?</string>
     <string name="paste_anyway">Yine de Yapıştır</string>
+    <string name="link_in_app">Moonship’te Aç</string>
+    <string name="link_here">Bu Telefonda Aç</string>
+    <string name="link_on">%1$s Üzerinde Aç</string>
+    <string name="link_copy">Bağlantıyı Kopyala</string>
+    <string name="link_opened">%1$s üzerinde açıldı</string>
+    <string name="link_refused">%1$s üzerinde bağlantı açmak için Moonship Direct’te web bağlantılarına izin verin.</string>
+    <string name="link_unconfirmed">Bağlantının açıldığı doğrulanamadı. Tekrar denemeden önce bilgisayarı kontrol edin.</string>
+    <string name="link_changed">%1$s ile bağlantı değişti, hiçbir şey açılmadı. Adrese yeniden dokunun.</string>
 </resources>

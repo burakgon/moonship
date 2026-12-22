@@ -36,12 +36,13 @@ internal class WebInvitationTest : EmulatorClient() {
     }
 
     private fun receiptsAfterFirst(route: String, item: WebInvitation): List<String> {
-        ui.onNodeWithTag("web-on-computer").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("web-on-computer").assertIsDisplayed()
         capture("web-on-$route")
-        click("web-on-computer")
+        ui.pressOnceSettled("web-on-computer")
         waitFor("verified desktop launch response") { item.result == WebInvitation.Result.Opened }
+        // The question went with the press, and what became of it is told in passing.
         ui.onNodeWithTag("web-on-computer").assertDoesNotExist()
-        ui.onNodeWithTag("web-result-Opened").performScrollTo().assertIsDisplayed()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("link-told").fetchSemanticsNodes().isNotEmpty() }
         val receipts = receipts(route)
         assertEquals(address, receipts.last())
         runBlocking(Dispatchers.Main) { item.open() }

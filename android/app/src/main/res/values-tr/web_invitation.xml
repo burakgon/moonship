@@ -1,8 +1,0 @@
-<resources>
-    <string name="web_on_computer">%1$s üzerinde aç</string>
-    <string name="web_opening_on">%1$s üzerinde açılıyor…</string>
-    <string name="web_opened_on">%1$s üzerinde açıldı</string>
-    <string name="web_denied_on">%1$s isteği reddetti. Bu bilgisayarda Moonship Direct içinde web bağlantılarına izin verin.</string>
-    <string name="web_unconfirmed_on">%1$s açıldığını doğrulamadı. Bağlantıyı tekrar açmadan önce o bilgisayarın tarayıcısını kontrol edin.</string>
-    <string name="web_source_changed">İlk bağlantı kullanılamıyor. Yeniden bağlandıktan sonra bağlantıya tekrar dokunun.</string>
-</resources>
