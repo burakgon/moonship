@@ -873,7 +873,13 @@ struct ChatStep: View {
                     if !running { acted.lineLimit(2) }
                     HStack(spacing: ChatType.gap) {
                         counts
-                        time.foregroundStyle(Ink.secondary).fixedSize()
+                        if running, item["began"] != nil {
+                            // Its line is there before the first second is told,
+                            // so that nothing under it moves then.
+                            longest.overlay(alignment: .leading) { time.fixedSize() }.foregroundStyle(Ink.secondary)
+                        } else {
+                            time.foregroundStyle(Ink.secondary).fixedSize()
+                        }
                     }
                 }
                 .padding(.vertical, 4)
@@ -890,9 +896,7 @@ struct ChatStep: View {
                 // Counts and times on one line, whole: what the step acted on gives way.
                 counts
                 if beside {
-                    // As wide as it can grow within the hour.
-                    Text(verbatim: ChatTime.duration(3_599_000) ?? "").hidden()
-                        .overlay(alignment: .trailing) { time.fixedSize() }.fixedSize().foregroundStyle(Ink.secondary)
+                    longest.overlay(alignment: .trailing) { time.fixedSize() }.foregroundStyle(Ink.secondary)
                 } else {
                     time.foregroundStyle(Ink.secondary).fixedSize()
                 }
@@ -917,6 +921,9 @@ struct ChatStep: View {
             Text(verbatim: "−\(del)").foregroundStyle(Ink.removed).fixedSize()
         }
     }
+
+    /// The room of a running step's time, as wide as it can grow within the hour.
+    private var longest: some View { Text(verbatim: ChatTime.duration(3_599_000) ?? "").hidden().fixedSize() }
 
     /// How long it took; while it runs, how long it has, told on by itself.
     @ViewBuilder private var time: some View {

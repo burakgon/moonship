@@ -68,7 +68,9 @@ struct ChatListColumn<Content: View>: View {
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        content.frame(maxWidth: .infinity, alignment: .leading)
+        // Every row at its own height: a stack in a cell shares the cell's out
+        // evenly, and a row higher than its share was drawn over the next one.
+        content.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Measure.edge).frame(maxWidth: measure).frame(maxWidth: .infinity)
     }
 }
