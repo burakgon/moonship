@@ -20,15 +20,21 @@ Linux bilgisayar ya da SSH ile ulaştığın herhangi bir bilgisayar.
 - **Kod Tara:** Kodu bilgisayarda Settings › Computers and Phones’daki
   **Connect a Phone…** gösterir. Mac’te izin vermeden önce iki aygıttaki
   altı haneyi karşılaştır.
-- **Kod Gir:** Mac’te **Copy code** ile kopyaladığın kodu alır.
+- **Kod Gir:** Mac’te **Copy code** ile kopyaladığın kodu ya da bir dosyayı
+  alır.
 - **Yakındakini Bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
-- **Adres Gir (SSH):** Hesap ve parola ya da anahtar ister. Sunucu
-  anahtarının parmak izini bilgisayarda doğrula. Çalışma alanları ve ajanlar
-  için **Moonship**’i, düz bir oturum için SSH, tmux, Zellij veya Herdr’ı seç.
+- **Adres Gir:** SSH içindir; kullanıcı adı ve parola ya da anahtar ister. İlk
+  bağlantıda anahtarın parmak izini bilgisayardakiyle karşılaştır. Çalışma
+  alanları ve ajanlar için **Moonship**’i, düz bir oturum için SSH, tmux,
+  Zellij veya Herdr’ı seç.
 
-**Diğer → Bilgisayarlar** her bilgisayarın sayfasını açar: nasıl bağlı
-olduğu, adı ve adresi, giriş, Moonship Direct, Tanılama, **Bağlantıyı
-Kes** ve **Bilgisayarı Kaldır…**. Ulaşılamayan bir bilgisayarda **Neden
+Kod önce incelemen için gösterilir: **Bağlan**’a basmadan hiçbir şey eklenmez,
+hiçbir yere bağlanılmaz.
+
+**Diğer → Bilgisayarlar**’daki **+**, aynı dört yolla yeni bir bilgisayar
+ekler. Her satır bilgisayarın sayfasını açar: nasıl bağlı olduğu, adı ve
+adresi, giriş, Moonship Direct, Tanılama, **Bağlantıyı Kes** ve
+**Bilgisayarı Kaldır…**. Ulaşılamayan bir bilgisayarda **Neden
 Bağlanamıyorum?** neyin denendiğini, neyin yanıt verdiğini ve bilgisayarda
 neye bakacağını söyler.
 

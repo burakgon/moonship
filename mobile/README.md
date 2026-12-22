@@ -16,20 +16,24 @@ changed, ship it and start the next thing. English and Turkish are included.
 Add the computer your agents run on: a Mac or Linux computer with
 Moonship, or any computer you reach over SSH.
 
-- **Scan the Code on Your Computer**: **Connect a Phone…** in Settings ›
-  Computers and Phones shows it there. On a Mac, compare the six digits on
-  both devices before you allow access.
-- **Type the Code** takes what **Copy code** copied there.
+- **Scan a Code**: **Connect a Phone…** in Settings › Computers and Phones
+  shows it there. On a Mac, compare the six digits on both devices before you
+  allow access.
+- **Enter a Code** takes what **Copy code** copied there, or a file.
 - **Find One Nearby** lists computers on this network and on Tailscale.
-- **Enter an Address (SSH)** takes an account and a password or key. Check
-  the host key's fingerprint on the computer. Choose **Moonship** for its
-  workspaces and agents, or SSH, tmux, Zellij or Herdr for a plain session.
+- **Enter an Address** is for SSH: it takes a user and a password or key. On
+  the first connection compare the key's fingerprint with the computer's.
+  Choose **Moonship** for its workspaces and agents, or SSH, tmux, Zellij or
+  Herdr for a plain session.
 
-**More → Computers** lists them, each with its Moonship's version, and **Add
-Computer**. A row opens the computer's page: how it is connected, its name
-and address, sign-in, Moonship Direct, Diagnostics, **Disconnect** and
-**Remove Computer…**. For one that is not reached, **Why Can't I Connect?**
-says what was tried, what answered and what to look at.
+A code is shown for review first: nothing is added or reached before you
+press **Connect**.
+
+**More → Computers** lists them, each with its Moonship's version; its **+**
+adds another in the same four ways. A row opens the computer's page: how it
+is connected, its name and address, sign-in, Moonship Direct, Diagnostics,
+**Disconnect** and **Remove Computer…**. For one that is not reached, **Why
+Can't I Connect?** says what was tried, what answered and what to look at.
 
 ## Moonship Direct on a Mac
 

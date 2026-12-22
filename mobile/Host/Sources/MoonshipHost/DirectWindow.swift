@@ -35,7 +35,7 @@ private struct PairPhone: View {
                         if pairing.phase == .authorizing { Text("Connecting…") } else { Text("Preparing your code…") }
                     case .scan(let invitation):
                         Text("Connect phone").font(.title.bold())
-                        Text("In Moonship on your phone, choose Scan pairing code.")
+                        Text("Scan this with Moonship on your phone.")
                             .foregroundStyle(.secondary)
                         if let image {
                             Image(decorative: image, scale: 1).interpolation(.none)
@@ -43,7 +43,7 @@ private struct PairPhone: View {
                                 .padding(22).background(.white, in: RoundedRectangle(cornerRadius: 16))
                                 .frame(width: 292, height: 292)
                                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary))
-                                .accessibilityLabel("Scan pairing code")
+                                .accessibilityLabel("Code for your phone")
                         } else {
                             ProgressView().frame(width: 292, height: 292)
                         }

@@ -9,6 +9,7 @@
 "Check that both devices are on the same network and scan a fresh code." = "İki aygıtın da aynı ağda olduğundan emin olun ve yeni bir kod tarayın.";
 "Choose specific addresses" = "Belirli adresleri seç";
 "Connect over" = "Bağlantı ağı";
+"Code for your phone" = "Telefonunuz için kod";
 "Connect phone" = "Telefon bağla";
 "Connecting…" = "Bağlanıyor…";
 "Copied" = "Kopyalandı";
@@ -20,7 +21,6 @@
 "Direct runs while Moonship is open." = "Direct, Moonship açıkken çalışır.";
 "Do these codes match?" = "İki kod aynı mı?";
 "Done" = "Bitti";
-"In Moonship on your phone, choose Scan pairing code." = "Telefonunuzda Moonship’i açın ve Eşleştirme kodunu tara’yı seçin.";
 "Install Moonship on this Mac before starting Direct." = "Direct’i başlatmadan önce bu Mac’e Moonship’i kurun.";
 "Listening on" = "Etkin adres";
 "Local network" = "Yerel ağ";
@@ -44,7 +44,7 @@
 "Revoke terminal access?" = "Terminal erişimi iptal edilsin mi?";
 "Revoke" = "İptal et";
 "Scan a code on the same network. Only devices you approve can connect." = "Aynı ağdayken kodu tarayın. Yalnızca onayladığınız aygıtlar bağlanabilir.";
-"Scan pairing code" = "Eşleştirme kodunu tara";
+"Scan this with Moonship on your phone." = "Bunu telefonunuzdaki Moonship ile tarayın.";
 "Share displays and windows" = "Ekran ve pencereleri paylaş";
 "Share the Tailscale device list over Direct" = "Tailscale aygıt listesini Direct üzerinden paylaş";
 "Sharing with paired devices" = "Eşlenen aygıtlarla paylaşılıyor";
