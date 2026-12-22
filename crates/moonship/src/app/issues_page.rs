@@ -383,14 +383,21 @@ impl Unsent {
         changed
     }
 
-    /// A comment or an edit was taken in: it is kept no longer.
+    /// A comment or an edit was taken in: it is kept no longer, but for what
+    /// was written on after a comment went.
     fn taken(&mut self, place: Place, sent: &Sent) {
         self.change(place, |words| match sent.first().map(String::as_str) {
-            Some("comment") if sent.get(1).is_some_and(|of| of == words.comment.trim()) => words.comment.clear(),
+            Some("comment") if let Some(rest) = after_sent(&words.comment, sent) => words.comment = rest,
             Some("edit") if words.edit.as_ref().is_some_and(|(title, body)| same_edit(title, body, sent)) => words.edit = None,
             _ => {}
         });
     }
+}
+
+/// What was written on after a comment went, where what is in its field
+/// begins with it.
+fn after_sent(written: &str, sent: &Sent) -> Option<String> {
+    Some(written.trim_start().strip_prefix(sent.get(1)?.as_str())?.trim_start().to_owned())
 }
 
 /// Whether an edit still says what was sent of it.
@@ -853,13 +860,13 @@ impl IssuesPage {
     /// What was sent of the issue read goes from its fields: words written
     /// since stay.
     fn sent(&mut self, sent: &Sent) {
-        match (sent.first().map(String::as_str), sent.get(1)) {
-            (Some("comment"), Some(words)) => {
-                if let Some(rest) = self.comment.field.value.trim_start().strip_prefix(words.as_str()) {
-                    self.comment = Editor::chat(rest.trim_start().to_owned());
+        match sent.first().map(String::as_str) {
+            Some("comment") => {
+                if let Some(rest) = after_sent(&self.comment.field.value, sent) {
+                    self.comment = Editor::chat(rest);
                 }
             }
-            (Some("edit"), _) if self.editing.as_ref().is_some_and(|(title, body)| same_edit(&title.value, &body.field.value, sent)) => self.editing = None,
+            Some("edit") if self.editing.as_ref().is_some_and(|(title, body)| same_edit(&title.value, &body.field.value, sent)) => self.editing = None,
             _ => {}
         }
     }
@@ -3556,6 +3563,21 @@ mod tests {
         };
         assert_eq!(leave(vec![Ok("{}".into()), Ok("{}".into())]), (String::new(), two("", ""), None));
         assert_eq!(leave(vec![Err("No.".into()), Err("GitHub did not answer.".into())]), ("Seen on an iPad too".into(), two("Crash on launch", ""), Some("GitHub did not answer.".into())));
+    }
+
+    #[test]
+    fn words_written_on_after_a_comment_went_come_back_without_it() {
+        let mut page = page();
+        page.turn_to(0, 41);
+        page.comment.insert("Seen on an iPad too.");
+        page.busy = Some((("local".into(), "/p/orbit".into(), 41), "Commenting…".into()));
+        page.comment.insert("\n\nAnd on a phone.");
+        let tell = page.tell.clone();
+        drop(page);
+        tell.send(Answer::Did("/p/orbit".into(), 41, vec!["comment".into(), "Seen on an iPad too.".into()], Ok("{}".into()))).unwrap();
+        let mut page = self::page();
+        page.turn_to(0, 41);
+        assert_eq!(page.comment.field.value, "And on a phone.");
     }
 
     #[test]
