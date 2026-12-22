@@ -330,6 +330,7 @@ impl Talks {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             if talk.poll() {
                 redraw |= visible;
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..))));
                 if let Some(open) = &mut talk.panel {
                     open.panel.state(&talk.conv.state);
                 }

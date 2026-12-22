@@ -11890,12 +11890,12 @@ fn the_app_asks_once_whether_to_add_claude_codes_hook_and_adds_it_only_when_told
     let (mut app, shown) = app_told(&ms);
     assert!(shown.find("hook", "card").is_some());
     assert_eq!(app.ask("hook"), format!("ok settings ~/.claude/settings.json\\ncommand {CLAUDE_HOOK}"));
-    // Drawn as every question's main answer: in the colour of its words,
-    // not in a blue of its own.
+    // Drawn as every question's main answer: in the blue of what Return
+    // does on a page.
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("hook", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Add button is {r} {g} {b}");
+    assert!(b > 200 && b - r > 60 && b - g > 60, "the Add button is {r} {g} {b}");
     // Nothing typed or pasted goes past it, and return does not add the
     // hook: the card comes unasked.
     assert_eq!(app.ask("paste pasted"), "ok");
@@ -12137,7 +12137,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let (width, _, pixels) = app.frame(&ms);
     let (x, y) = shown.center("agents", "add");
     let [r, g, b] = [0, 1, 2].map(|i| i32::from(pixels[(y * width + x) * 4 + i]));
-    assert!((b - r).abs() < 30 && (b - g).abs() < 30, "the Set Up button is {r} {g} {b}");
+    assert!(b > 200 && b - r > 60 && b - g > 60, "the Set Up button is {r} {g} {b}");
     // Nothing typed or pasted goes past it; return sets up, as the card
     // was asked for.
     assert_eq!(app.ask("paste pasted"), "ok");

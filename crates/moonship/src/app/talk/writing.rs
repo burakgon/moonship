@@ -477,6 +477,9 @@ impl Talk {
                 if let Some(more) = more {
                     self.ask(more);
                 }
+                if new {
+                    self.look_came();
+                }
                 new
             }
             "answer" => {
@@ -1797,6 +1800,7 @@ impl Talk {
                 let id = key.strip_prefix("access:").unwrap_or_default().to_owned();
                 self.choose("mode", &id);
             }
+            ("look", _) => self.look_offer(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),
             ("unfile", Some(n)) => self.dock_press(Press::Unfile(n)),

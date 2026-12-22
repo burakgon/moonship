@@ -956,7 +956,7 @@ impl Bar {
     /// Where a Pane of a Split is closed, at the end of the line over it.
     fn pane_close(&self, shown: &Shown) -> Option<Rect> {
         if let Some(line) = self.chat_line(shown.id) {
-            return Some(line.cross);
+            return Some(line.cross).filter(|cross| cross.width > 0);
         }
         let side = self.px(20.);
         let header = shown.header;

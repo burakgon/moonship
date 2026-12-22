@@ -1467,6 +1467,8 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        // A picture that was to be opened before it was here.
+        self.chat_wants(view);
         // What the chats' answers ask of the window (0.29, taking back).
         self.takeback_answered(view);
         // What a chat's turn or command changed shows in Changes (0.29).
@@ -1833,38 +1835,43 @@ impl Viewer {
         let files = bar.selection().and_then(|id| self.explorer.catalog(&self.connection, bar, id));
         if let Some(select) = self.talks.input(view, &self.connection, bar, event, self.glyphs.scale, files) {
             if let Some(id) = select { self.look_at(view, id); }
-            for want in self.talks.take_wants() {
-                match want {
-                    super::talk::Want::Open(uri) => self.open(&uri),
-                    super::talk::Want::Show(path) => self.show_file(&path),
-                    super::talk::Want::Changes => self.toggle_changes(view),
-                    super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
-                    super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
-                    super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
-                    super::talk::Want::Terminal(id) => self.show_form(view, id, false),
-                    super::talk::Want::Choose => {
-                        if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
-                            eprintln!("moonship: {reason}");
-                        }
-                    }
-                    super::talk::Want::Clipboard(_) => {}
-                    super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
-                    super::talk::Want::Reading(read) => self.reading_asks(view, read),
-                    super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
-                    super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
-                    super::talk::Want::Read(path) => self.read_kept(&path),
-                    super::talk::Want::Takeback(ask) => self.takeback(view, ask),
-                    super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
-                    super::talk::Want::Text(path) => self.read_as_text(&path),
-                    super::talk::Want::Message(id, item) => self.message_menu(view, id, &item),
-                }
-            }
+            self.chat_wants(view);
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
                 reply_text(&view.pasteboard_text().unwrap_or_default());
             }
             return true;
         }
         false
+    }
+
+    /// Does what the chats asked of the window.
+    fn chat_wants(&mut self, view: View) {
+        for want in self.talks.take_wants() {
+            match want {
+                super::talk::Want::Open(uri) => self.open(&uri),
+                super::talk::Want::Show(path) => self.show_file(&path),
+                super::talk::Want::Changes => self.toggle_changes(view),
+                super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
+                super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
+                super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
+                super::talk::Want::Terminal(id) => self.show_form(view, id, false),
+                super::talk::Want::Choose => {
+                    if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                        eprintln!("moonship: {reason}");
+                    }
+                }
+                super::talk::Want::Clipboard(_) => {}
+                super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                super::talk::Want::Reading(read) => self.reading_asks(view, read),
+                super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
+                super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
+                super::talk::Want::Read(path) => self.read_kept(&path),
+                super::talk::Want::Takeback(ask) => self.takeback(view, ask),
+                super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
+                super::talk::Want::Text(path) => self.read_as_text(&path),
+                super::talk::Want::Message(id, item) => self.message_menu(view, id, &item),
+            }
+        }
     }
 
     fn handle(&mut self, view: View, event: Event) {

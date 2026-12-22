@@ -93,6 +93,53 @@ fn in_a_split_a_chats_head_is_its_panes_line() {
     assert!(menu.contains(&"Move Back to Tabs".to_owned()) && menu.last().map(String::as_str) == Some("Close"), "{menu:?}");
 }
 
+/// A picture large in a Pane of a split has a head of its own on the Pane's
+/// line, whose cross closes the picture and not the Pane; what has no room
+/// there is under its "…".
+#[test]
+fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
+    let host = Client::new();
+    let id = play(&host, &format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{}",
+        format_args!(r#"{{"after":0,"set":[{{"id":"u1","kind":"user","text":"Look at it","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-70000}},{}]}}"#,
+            looked("one", "/tmp/Orbit/shots/the window on the test machine.png", &[(800, 500)]))
+    ));
+    let beside = terminal_in(&host, "Orbit", "Shell");
+    host.ok(&["join", &beside, &id, "right"]);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("resize 1700 900");
+    see(&mut app, "\ntalk-picture one/0 ");
+    see(&mut app, &format!("\nheader {beside} "));
+    app.click("talk-picture one/0");
+    see(&mut app, "\ntalk-look one/0 ");
+    let scene = app.scene();
+    let (line, other, look) = (rect_of(&scene, &format!("header {id} ")), rect_of(&scene, &format!("header {beside} ")), rect_of(&scene, "talk-look one/0 "));
+    let (mark, close) = (rect_of(&scene, "talk-look-button mark-up "), rect_of(&scene, "talk-look-button close "));
+    for part in [mark, close] {
+        assert!(part[1] >= line[1] && part[1] + part[3] <= line[1] + line[3], "{part:?} {scene}");
+    }
+    assert!(mark[0] + mark[2] <= close[0] && close[0] + close[2] <= line[0] + line[2] && line[0] + line[2] <= other[0], "{scene}");
+    assert!(look[1] >= line[1] + line[3] && look[0] >= line[0] && look[0] + look[2] <= line[0] + line[2], "{scene}");
+    // No cross of the Pane's under its own.
+    assert!(!scene.contains(&format!("\nbutton {id}.close ")), "{scene}");
+    app.click("talk-look-button close");
+    until(|| !app.scene().contains("\ntalk-look "));
+    let scene = app.scene();
+    assert!(scene.contains(&format!("\nheader {id} ")) && scene.contains(&format!("\nbutton {id}.close ")), "{scene}");
+    // In a narrow one its name is kept, and both offers are under "…".
+    app.ask("resize 1060 700");
+    see(&mut app, "\ntalk-picture one/0 ");
+    app.click("talk-picture one/0");
+    see(&mut app, "\ntalk-look-button more ");
+    assert!(!app.scene().contains("\ntalk-look-button mark-up "), "{}", app.scene());
+    assert_eq!(app.menu_from("talk-look-button more"), ["Open", "Mark Up"]);
+    app.choose("Mark Up");
+    // At once, or as soon as the picture has come.
+    until(|| !app.scene().contains("\ntalk-look "));
+    see(&mut app, "says \"Drag a box");
+}
+
 /// From a button of the window straight onto a chat, as a quick hand goes:
 /// the window's own parts know where the pointer is over a chat too, so
 /// what it left is not lit there any more and says nothing.
@@ -165,8 +212,11 @@ fn a_chats_field_has_no_caret_while_the_panel_or_a_search_over_it_has_the_keys()
     app.click("button files");
     see(&mut app, "\nexplorer find ");
     until(|| app.scene().contains(&caret));
-    app.click("explorer find");
-    see(&mut app, "\nexplorer done ");
+    // It opens once the files have been read.
+    until(|| {
+        app.click("explorer find");
+        app.scene().contains("\nexplorer done ")
+    });
     until(|| !app.scene().contains(&caret));
     let (field, told) = (rect_of(&app.scene(), "explorer find "), at(&mut app));
     assert!(inside(told, field), "{told:?} {field:?}");
@@ -3044,10 +3094,11 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     // A small one is no larger than a point for each of its pixels.
     assert_eq!(rect_of(&app.scene(), "talk-look many/5 ")[2..], [40, 40]);
     // Opened by the system as a file of its own, the bytes that are shown.
+    // One press does, also while the bytes are on their way.
     let mut opened = String::new();
+    app.click("talk-look-button open");
     until(|| {
-        app.click("talk-look-button open");
-        let links = app.ask("links");
+        let links = app.ask("links").replace("\\n", "\n");
         opened = links.split_whitespace().find(|word| word.starts_with('/')).unwrap_or_default().to_owned();
         !opened.is_empty()
     });
@@ -3059,8 +3110,8 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     until(|| !app.scene().contains("\ntalk-look "));
     app.click(last.rsplit_once(' ').unwrap().0.split(' ').take(2).collect::<Vec<_>>().join(" ").as_str());
     see(&mut app, &format!("\ntalk-look many/{} ", many - 1));
-    // Beside the buttons over it: Mark Up is the first of them.
-    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button mark-up ");
+    // Beside the buttons over it: Open is the first of them.
+    let [x, y, ..] = rect_of(&app.scene(), "talk-look-button open ");
     app.ask(&format!("mouse down 0 {} {}", x - 60, y + 10));
     app.ask(&format!("mouse up 0 {} {}", x - 60, y + 10));
     until(|| !app.scene().contains("\ntalk-look "));

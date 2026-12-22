@@ -271,6 +271,8 @@ pub struct Talk {
     pub(super) looking: Option<(String, usize)>,
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
+    /// What was asked of it before its bytes were here, done as they come.
+    pub(super) look_asked: Option<&'static str>,
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
@@ -413,6 +415,7 @@ impl Talk {
             looking: None,
             look_hover: None,
             look_pressed: None,
+            look_asked: None,
             reading: Default::default(),
             takeback: Default::default(),
             waker: view.waker(),
