@@ -415,6 +415,44 @@ import Testing
         let met = #""on":true,"last":{"run":"r1","end":"done","met":"Ask Before Edits, Opus 5.5"}"#
         let run = try #require(ScheduledTasks(list(task("t1", "Nightly", met)))?.tasks.first?.last)
         let names = String(localized: "Ask First") + ", Opus 5.5"
-        #expect(TaskWords.under(run) == String(localized: "Ran with \(names)"))
+        #expect(TaskWords.about(run) == String(localized: "Ran with \(names)"))
+    }
+
+    /// A run says what its agent said last, and one that did not end well
+    /// first why.
+    @Test func aRunSaysWhatItsAgentSaidLast() throws {
+        func read(_ rest: String) throws -> TaskRun {
+            let last = #""on":true,"last":{"run":"r1",\#(rest)}"#
+            return try #require(ScheduledTasks(list(task("t1", "Nightly", last)))?.tasks.first?.last)
+        }
+        let done = try read(
+            ##""end":"done","answer":"# Nightly\n\n**All green.**\n\nNothing to fix in `core`.","files":2"##)
+        #expect(
+            TaskWords.lines(done).map(\.words) == [
+                "Nightly All green. Nothing to fix in core.", String(localized: "\(2) files changed"),
+            ])
+        let failed = try read(#""end":"failed","why":"Stopped by you.","answer":"The server did not answer.""#)
+        #expect(TaskWords.lines(failed).map(\.about) == [true, false])
+        #expect(TaskWords.lines(failed).last?.words == "The server did not answer.")
+        // One of a computer that keeps no answer says what it said before.
+        let older = try read(#""end":"done","how":"now""#)
+        #expect(TaskWords.lines(older).map(\.words) == [String(localized: "Run Now")])
+    }
+
+    @Test(arguments: [
+        ("- Fixed the tests\n- Wrote the [notes](https://a.example/n)", "Fixed the tests · Wrote the notes"),
+        ("> Quoted\n\n```sh\ncargo test\n```\nIt *passes*.", "Quoted cargo test It passes."),
+        ("| A | B |\n|---|---|\n| 1 | 2 |", "A · B · 1 · 2"),
+        ("", ""),
+    ])
+    func anAnswerIsSaidInOneLineWithoutItsMarks(answer: String, line: String) {
+        #expect(ChatMarkdown.line(answer) == line)
+    }
+
+    /// A long one is read no further than a row has room for, and its last
+    /// word's mark is not left open.
+    @Test func aLongAnswersLineEndsWithNoOpenMark() {
+        let line = ChatMarkdown.line(String(repeating: "word ", count: 75) + "**bold words that go on** and on")
+        #expect(line.hasPrefix("word word") && !line.contains("*") && line.count < 384)
     }
 }

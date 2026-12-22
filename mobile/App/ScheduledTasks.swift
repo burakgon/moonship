@@ -365,10 +365,23 @@ enum TaskWords {
         return end(run.end) + (run.count > 1 ? " ×\(run.count)" : "")
     }
 
-    /// The line under it: how it came to run where the clock did not start
-    /// it, and why it ended as it did.
-    static func under(_ run: TaskRun) -> String {
+    /// The lines under it: what its agent said last, and what else there is
+    /// to say of it (`about`). One that did not end well says that first.
+    static func lines(_ run: TaskRun) -> [(words: String, about: Bool)] {
+        let said = (words: ChatMarkdown.line(run.answer), about: false)
+        let about = (words: about(run), about: true)
+        return (["done", "quiet"].contains(run.end) ? [said, about] : [about, said]).filter { !$0.words.isEmpty }
+    }
+
+    /// How it came to run where the clock did not start it, why it ended as
+    /// it did, what it changed, and what its conversation had.
+    static func about(_ run: TaskRun) -> String {
         var parts = [how(run.how) ?? "", run.why.isEmpty ? "" : why(run)]
+        if run.files > 0 {
+            parts.append(
+                run.files == 1
+                    ? String(localized: "1 file changed") : String(localized: "\(run.files) files changed"))
+        }
         if run.end == "running" && run.waits {
             parts.append(String(localized: "Its words wait in the conversation’s queue."))
         }

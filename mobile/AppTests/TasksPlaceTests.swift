@@ -54,4 +54,36 @@ import XCTest
         try await stage.until("It is not said") { stage.says(ChatWords.sentences(off)) }
         XCTAssertTrue(stage.says(String(localized: "No tasks")))
     }
+
+    /// A run told nothing of what its agent answered, and one whose workspace
+    /// is gone led nowhere. That one unfolds the whole answer, and a fold of
+    /// the device leaves it open.
+    func testARunSaysWhatItsAgentSaidLast() async throws {
+        let runs = #"""
+            {"version":1,"runs":[
+              {"run":"r2","end":"done","began":1796990000,"ended":1796990252,"workspace":"gone","files":2,
+               "answer":"**All green.**\n\nNothing to fix in `core`."},
+              {"run":"r1","end":"failed","why":"Stopped by you.","answer":"The server did not answer."}]}
+            """#
+        let tasks = list(task)
+        let stage = try await Stage(["tasks": { $0[1] == "history" ? runs : tasks }])
+        defer { stage.close() }
+        stage.fleet.openTask("t1", on: stage.host)
+        try await stage.until("The run does not say it") {
+            stage.label("task-run-r2")?.contains("All green. Nothing to fix in core.") == true
+        }
+        let failed = try XCTUnwrap(stage.label("task-run-r1"))
+        XCTAssertTrue(failed.hasSuffix("The server did not answer."), failed)
+        let last = "Nothing to fix in core."
+        XCTAssertFalse(stage.says(last))
+        try await stage.press("task-run-r2")
+        try await stage.until("It does not unfold") { stage.says(last) }
+        for open in [true, false] {
+            try await stage.fold(open: open)
+            try await stage.until("It is folded again") { stage.says(last) }
+        }
+        try await stage.press("task-run-r2")
+        try await stage.until("It does not fold") { !stage.says(last) }
+        XCTAssertEqual(stage.label("task-run-r2")?.contains("All green."), true)
+    }
 }

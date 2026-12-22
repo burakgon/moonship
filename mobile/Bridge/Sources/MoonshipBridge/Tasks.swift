@@ -204,6 +204,11 @@ public struct TaskRun: Equatable, Sendable, Identifiable {
     public let began, ended, slot: Double
     /// The conversation it went into: its agent and the agent's own id.
     public let agent, session: String
+    /// What its agent said last in it, as it wrote it; empty where it said
+    /// nothing, and from a computer that does not keep it.
+    public let answer: String
+    /// How many files it changed, where its computer counted them.
+    public let files: Int
 
     init?(_ value: ChatValue) {
         guard let id = value["run"]?.string, !id.isEmpty, let end = value["end"]?.string,
@@ -228,6 +233,8 @@ public struct TaskRun: Equatable, Sendable, Identifiable {
         slot = time("slot")
         agent = text("agent", 40)
         session = text("session", 200)
+        answer = text("answer", 4000).trimmingCharacters(in: .whitespacesAndNewlines)
+        files = max(0, min(value["files"]?.int ?? 0, 1_000_000))
     }
 
     /// A task's runs, newest first, as `tasks history ID` tells them.

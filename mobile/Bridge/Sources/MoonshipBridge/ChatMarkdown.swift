@@ -62,6 +62,28 @@ public enum ChatMarkdown {
         }
         return Blocks(lines: lines, open: open, depth: 0).read()
     }
+
+    /// Its first words without their marks, in one line: for a row that says
+    /// what an answer is about.
+    public static func line(_ source: String, most: Int = 384) -> String {
+        words(blocks(String(source.prefix(most)), open: source.count > most))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func words(_ blocks: [MarkdownBlock]) -> String {
+        func said(_ spans: [MarkdownSpan]) -> String { spans.map(\.text).joined() }
+        return blocks.map { block in
+            switch block {
+            case .paragraph(let spans), .heading(_, let spans): said(spans)
+            case .code(_, let text): text
+            case .quote(let inside): words(inside)
+            // Its items stand under each other: in a line they need a sign between them.
+            case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
+            case .rule: ""
+            case .table(_, let head, let rows): ([head] + rows).joined().map(said).joined(separator: " · ")
+            }
+        }.joined(separator: " ")
+    }
 }
 
 /// The column where a line's text starts; a tab counts to the next multiple of four.

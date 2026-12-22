@@ -14,6 +14,8 @@ final class TasksPlace {
     var visibility = NavigationSplitViewVisibility.all
     var column = NavigationSplitViewColumn.sidebar
     var chosen: TaskAt?
+    /// The run whose whole answer is open on its task's page.
+    fileprivate var unfolded: String?
     fileprivate var said: Said?
     fileprivate var about: TaskAt?
 
@@ -598,16 +600,9 @@ struct TaskPage: View {
         return Section {
             if runs.isEmpty { Text("No runs yet.").foregroundStyle(Ink.secondary) }
             ForEach(everyRun ? runs : Array(runs.prefix(Self.runsShown))) { run in
-                let way = way(run)
-                Button {
-                    if let way { go(way) }
-                } label: {
-                    RunLine(run: run, when: TaskTime.ran(run, now: book.clock, zone: book.zone), opens: way != nil)
-                }
-                .buttonStyle(.plain)
-                .allowsHitTesting(way != nil)
-                .accessibilityRemoveTraits(way == nil ? .isButton : [])
-                .accessibilityIdentifier("task-run-" + run.id)
+                RunLine(
+                    run: run, when: TaskTime.ran(run, now: book.clock, zone: book.zone),
+                    go: way(run).map { way in { go(way) } })
             }
             if !everyRun && runs.count > Self.runsShown {
                 Button("Show All") { withAnimation(.snappy) { everyRun = true } }
@@ -819,21 +814,54 @@ struct TaskPage: View {
     }
 }
 
-/// One run: how it ended, when, and how long it took; under them why it
-/// ended so, where its computer says.
+/// One run: how it ended, when, and how long it took; under them what its
+/// agent said last, and what else there is to say of it. It leads to what it
+/// left. Where nothing is left it unfolds all that was said.
 private struct RunLine: View {
     let run: TaskRun
     let when: String
-    let opens: Bool
+    /// The way to what it left; nil where that is gone.
+    let go: (() -> Void)?
+    /// A line of it is longer than its room.
+    @State private var cut = false
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
+    private var place: TasksPlace { fleet.tasksPlace }
+    private var side: CGFloat { 18 * min(scale, 1.5) }
+    private var open: Bool { go == nil && place.unfolded == run.id }
+    /// More was said than its line has room for.
+    private var unfolds: Bool {
+        go == nil && (open || cut || run.answer.count > 384 || run.answer.contains(where: \.isNewline))
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                if let go { return go() }
+                withAnimation(.snappy) { place.unfolded = open ? nil : run.id }
+            } label: {
+                face
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(go != nil || unfolds)
+            .accessibilityRemoveTraits(go == nil && !unfolds ? .isButton : [])
+            .accessibilityIdentifier("task-run-" + run.id)
+            if open && !run.answer.isEmpty {
+                ChatMarkdownView(blocks: ChatMarkdown.blocks(run.answer)).textSelection(.enabled)
+                    .padding(.leading, side + 10)
+            }
+        }
+    }
+
+    private var face: some View {
         let took = TaskWords.took(run)
-        let under = TaskWords.under(run)
+        let lines = TaskWords.lines(run)
         // Half of the words' height: the sign stands in their middle.
         let half = 6 * scale
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            StatusGlyph(state: TaskWords.sign(run.end), size: 18 * min(scale, 1.5))
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            StatusGlyph(state: TaskWords.sign(run.end), size: side)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + half }
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
@@ -848,18 +876,33 @@ private struct RunLine: View {
                         Text(verbatim: took).foregroundStyle(Ink.secondary).monospacedDigit()
                     }
                 }
-                if !under.isEmpty {
-                    Text(verbatim: under).font(.footnote).lineLimit(3)
-                        .foregroundStyle(run.byPlan ? Ink.waitingText : Ink.secondary)
+                ForEach(lines.indices, id: \.self) { at in
+                    let (words, about) = lines[at]
+                    // Open, what was said stands under it whole.
+                    if about || !open {
+                        Text(verbatim: words).font(.footnote)
+                            .lineLimit(open ? nil : (about ? 3 : 2) * (type.isAccessibilitySize ? 2 : 1))
+                            .foregroundStyle(about && run.byPlan ? Ink.waitingText : Ink.secondary)
+                    }
                 }
             }
-            if opens { WaySign() }
+            .onPreferenceChange(Text.LayoutKey.self) { [$cut] shown in
+                $cut.wrappedValue = shown.contains { $0.layout.isTruncated }
+            }
+            // Its room is there in each run: the times stand under each other.
+            WaySign(name: go != nil ? "chevron.right" : open ? "chevron.up" : "chevron.down")
+                .opacity(go != nil || unfolds ? 1 : 0)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             Text(
-                verbatim: [TaskWords.end(run.end), when, took == TaskWords.end(run.end) ? "" : took, under]
-                    .filter { !$0.isEmpty }.joined(separator: ", ")))
+                verbatim: ([TaskWords.end(run.end), when, took == TaskWords.end(run.end) ? "" : took]
+                    + lines.map(\.words)).filter { !$0.isEmpty }.joined(separator: ", "))
+        )
+        .accessibilityValue(
+            !unfolds
+                ? Text(verbatim: "")
+                : open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
     }
 }
