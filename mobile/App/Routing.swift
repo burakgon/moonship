@@ -119,6 +119,8 @@ extension Profile {
 struct RouteEditor: View {
     @Binding var profile: Profile
     let field: FocusState<ConnectionField?>.Binding
+    /// The proxy as it was written, while another way is looked at.
+    @State private var proxy: NetworkProxy?
     @Environment(Fleet.self) private var fleet
 
     private var hosts: [Computer] {
@@ -138,14 +140,20 @@ struct RouteEditor: View {
                 }
             },
             set: { value in
-                if value == 2, let host = hosts.first {
-                    profile.route = .jump(host.id)
-                } else if value == 1 {
-                    profile.route = .proxy(NetworkProxy())
-                } else {
-                    profile.route = nil
-                }
+                var written = proxy
+                profile.route = Self.route(value, after: profile.route, by: hosts.first?.id, proxy: &written)
+                proxy = written
             })
+    }
+
+    /// The way that is chosen, over `host` where it is a jump. A proxy that
+    /// was written is put aside meanwhile, and is there again after it.
+    static func route(
+        _ way: Int, after route: ConnectionRoute?, by host: UUID?, proxy: inout NetworkProxy?
+    ) -> ConnectionRoute? {
+        if case .proxy(let written) = route { proxy = written }
+        if way == 2, let host { return .jump(host) }
+        return way == 1 ? .proxy(proxy ?? NetworkProxy()) : nil
     }
 
     var body: some View {

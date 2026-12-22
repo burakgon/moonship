@@ -479,7 +479,12 @@ struct MoreSheet: View {
         .onAppear { waits = !reached }
         // What was asked here is answered once its computer is reached, or
         // gone: but not over what is being written.
-        .onChange(of: reached) { _, reached in if reached && waits && pages.draft == nil { fleet.panel = nil } }
+        .onChange(of: reached) { _, reached in if reached && waits && !writing { fleet.panel = nil } }
+    }
+
+    private var writing: Bool {
+        guard case .computer(let id) = first else { return false }
+        return pages.draft != nil || fleet.forms[.direct(id)] != nil
     }
 
     private var reached: Bool {

@@ -268,4 +268,48 @@ final class FormWordsTests: XCTestCase {
         XCTAssertNil(gone)
     }
 
+    func testAnAddressForMoonshipDirectOutlivesTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        stage.host.profile.direct = try DirectAccess.sample("paired", for: stage.host)
+        fleet.panel = .connection(stage.host.id)
+        fleet.forms.pages.open(.direct(stage.host.id))
+        let empty = String(localized: "Saved addresses")
+        try await stage.write("100.64.0", in: stage.field(empty))
+        try await stage.until("It is not the window's") { fleet.forms[.direct(stage.host.id)] == "100.64.0" }
+
+        // Left in the middle of it, it is not meant yet.
+        try await stage.leave()
+        XCTAssertEqual(fleet.forms[.direct(stage.host.id)], "100.64.0")
+        XCTAssertNotEqual(stage.host.profile.direct?.preferred, "100.64.0")
+        stage.enter()
+        let address = try await stage.field(empty)
+        try await stage.until("The address is not in its field again") { address.text == "100.64.0" }
+
+        // Written to its end and left, it is what the computer is reached at.
+        try await stage.write("100.64.0.7", in: address)
+        address.resignFirstResponder()
+        try await stage.until("It is not used") {
+            stage.host.profile.direct?.preferred == "100.64.0.7" && fleet.forms[.direct(stage.host.id)] == nil
+        }
+    }
+
+    /// The sheet asks until its computer is reached, but not over what is
+    /// being written in it.
+    func testASheetStaysOverAnAddressThatIsBeingWritten() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let fleet = stage.fleet
+        stage.host.profile.direct = try DirectAccess.sample("paired", for: stage.host)
+        stage.host.state = .stopped("Away")
+        fleet.panel = .connection(stage.host.id)
+        fleet.forms.pages.open(.direct(stage.host.id))
+        try await stage.write("100.64.0", in: stage.field(String(localized: "Saved addresses")))
+        try await stage.until("It is not the window's") { fleet.forms[.direct(stage.host.id)] == "100.64.0" }
+        stage.host.state = .online
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(fleet.panel)
+        XCTAssertNotEqual(stage.host.profile.direct?.preferred, "100.64.0")
+    }
 }

@@ -104,17 +104,23 @@ struct DirectSettings: View {
         .measures([host])
         .pageFoot(cards: true) { ComputerFoot(host: host) }
         .navigationTitle(Text(verbatim: "Moonship Direct")).navigationBarTitleDisplayMode(.inline)
-        // Also the one that a new pairing brings, or another window writes.
-        .onChange(of: access?.preferred, initial: true) { _, now in if !typing { address = now ?? "" } }
+        // Also the one that a new pairing brings, or another window writes; but
+        // first what was being written as the app was locked.
+        .onChange(of: access?.preferred, initial: true) { _, now in
+            if !typing { address = fleet.forms[.direct(host.id)] ?? now ?? "" }
+        }
         .onChange(of: address) {
             found = nil
             problem = nil
+            if typing { fleet.forms[.direct(host.id)] = address }
         }
         // Return, a touch elsewhere, or leaving the page: what was written is meant.
-        .onChange(of: typing) { _, typing in if !typing { useAddress() } }
-        // Not where the page goes because the app was left in the middle of it.
-        .onDisappear { if phase == .active { useAddress() } }
+        .onChange(of: typing) { _, typing in if !typing && !appLeft { useAddress() } }
+        .onDisappear { if !appLeft { useAddress() } }
     }
+
+    /// The page and its keyboard go because the app was left in the middle of it.
+    private var appLeft: Bool { phase != .active || fleet.locked }
 
     // MARK: How it stands
 
@@ -178,7 +184,9 @@ struct DirectSettings: View {
     }
 
     private func useAddress() {
-        guard var next = access, next.ticket.valid, next.mode != .ssh, valid, written != next.preferred else { return }
+        guard var next = access, next.ticket.valid, next.mode != .ssh, valid else { return }
+        fleet.forms[.direct(host.id)] = nil
+        guard written != next.preferred else { return }
         next.preferred = written
         use(next)
     }

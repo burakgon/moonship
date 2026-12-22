@@ -79,6 +79,33 @@ import Testing
         #expect(model.run(awake: true) == idle)
     }
 
+    @Test func wordsForAWindowOutliveItsPage() throws {
+        let host = Computer(
+            Profile(
+                name: "Studio", endpoint: .init(host: "host.invalid", user: "test"),
+                installation: Data(repeating: 1, count: 16)))
+        host.profile.direct = try DirectAccess.sample("paired", for: host)
+        let route = try #require(host.pairedDestinations.first)
+        let other = SharedSurface(id: "window-2", kind: .window, name: "Mail", title: "", width: 1280, height: 800)
+        let words = FormWords()
+        // The page as it is opened, the second time after the app lock.
+        func page(_ surface: SharedSurface) -> LiveScreensModel {
+            let model = LiveScreensModel(host: host, words: words)
+            model.take((ScreenCatalog(state: .available, sources: [window, other]), route))
+            #expect(model.draft.isEmpty)
+            model.choose(surface)
+            return model
+        }
+        let first = page(window)
+        try #require(first.choice != nil)
+        first.draft = "ağaç"
+        #expect(page(other).draft.isEmpty)
+        let next = page(window)
+        #expect(next.draft == "ağaç")
+        next.draft = ""
+        #expect(words[.screen(host.id, window.id)] == nil)
+    }
+
     @Test func wordsForTheMacAreKeptUntilTheyArrive() {
         let playback = LivePlayback()
         // Control ended before they could be sent.

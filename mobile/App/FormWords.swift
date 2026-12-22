@@ -15,6 +15,10 @@ final class FormWords {
         case session(UUID)
         /// What a tab is called from now on.
         case name(TabAsked)
+        /// The address a computer is reached at directly.
+        case direct(UUID)
+        /// A text for a window, a page or a screen of a computer, by its id there.
+        case screen(UUID, String)
     }
 
     private var fields = [Field: String]()

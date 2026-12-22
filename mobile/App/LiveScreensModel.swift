@@ -115,17 +115,20 @@ final class LiveScreensModel {
     var drags = false
     /// The field for the Mac stands over the row of controls.
     var typing = false
-    /// What was written for each and has not reached it.
-    private var drafts = [String: String]()
+    /// What was written for each and has not reached it: the window keeps it.
+    private let words: FormWords
     var draft: String {
-        get { choice.flatMap { drafts[$0.surface.id] } ?? "" }
-        set { if let id = choice?.surface.id { drafts[id] = newValue } }
+        get { choice.flatMap { words[.screen(host.id, $0.surface.id)] } ?? "" }
+        set { if let id = choice?.surface.id { words[.screen(host.id, id)] = newValue.nilIfEmpty } }
     }
     /// Only the picture: the bar and the controls are put away.
     var bare = false
     let pointer = LivePointer()
 
-    init(host: Computer) { self.host = host }
+    init(host: Computer, words: FormWords = FormWords()) {
+        self.host = host
+        self.words = words
+    }
 
     // MARK: The list
 
@@ -159,7 +162,7 @@ final class LiveScreensModel {
         }
     }
 
-    private typealias Answer = (catalog: ScreenCatalog, route: DirectDestination)
+    typealias Answer = (catalog: ScreenCatalog, route: DirectDestination)
 
     private func ask() async -> Result<Answer, any Error> {
         let answer = await askOnce()
@@ -193,7 +196,7 @@ final class LiveScreensModel {
         } catch { return .failure(error) }
     }
 
-    private func take(_ answer: Answer) {
+    func take(_ answer: Answer) {
         catalog = answer.catalog
         route = answer.route
         trouble = nil

@@ -48,9 +48,9 @@ struct LiveScreens: View {
     /// The viewer has slid in over the list, and does not slide out.
     @State private var rested = false
 
-    init(host: Computer) {
+    init(host: Computer, words: FormWords) {
         self.host = host
-        _model = State(initialValue: LiveScreensModel(host: host))
+        _model = State(initialValue: LiveScreensModel(host: host, words: words))
     }
 
     private var wide: Bool { width == .regular }

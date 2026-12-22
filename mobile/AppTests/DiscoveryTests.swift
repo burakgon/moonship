@@ -43,6 +43,21 @@ import Testing
         #expect(form.edited(port: "22").canSave)
     }
 
+    @Test func aProxyIsThereAgainAfterAnotherWayWasLookedAt() {
+        let written = NetworkProxy(kind: .http, host: "proxy.local", port: 3128, username: "u")
+        let jump = UUID()
+        var aside: NetworkProxy?
+        func choose(_ way: Int, after route: ConnectionRoute?, by host: UUID?) -> ConnectionRoute? {
+            RouteEditor.route(way, after: route, by: host, proxy: &aside)
+        }
+        #expect(choose(1, after: nil, by: jump) == .proxy(NetworkProxy()))
+        #expect(choose(2, after: .proxy(written), by: jump) == .jump(jump))
+        #expect(choose(0, after: .jump(jump), by: jump) == nil)
+        #expect(choose(1, after: nil, by: jump) == .proxy(written))
+        // No computer to go through is no way.
+        #expect(choose(2, after: .proxy(written), by: nil) == nil)
+    }
+
     @Test func aVideoCanSurviveTransportChangesButNeverAnIdentityChange() {
         for state in [ConnectionState.online, .suspended, .dialing] {
             #expect(VideoRoutes.allowed(in: state, sameSession: false))
