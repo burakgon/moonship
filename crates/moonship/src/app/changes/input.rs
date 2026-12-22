@@ -7,21 +7,24 @@ use std::borrow::Cow;
 const TOO_LONG: &str = "A note holds up to 16 KB.";
 
 impl Changes {
-    /// Draws it, with a caret where it has the keys.
-    pub fn draw(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) {
+    /// Draws it, with a caret where it has the keys: gives back where that
+    /// is, for a page that what is drawn after it would tell otherwise.
+    pub fn draw(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         self.room = Some((area, scale));
         if let Some(merge) = &mut self.merge {
             merge.draw(view, area, scale, theme, keys, marks);
-            return;
+            return None;
         }
         let g = self.geometry(area, scale);
         self.fit(&g);
         let scene = self.scene(&g, theme, keys, false);
-        if let Some(caret) = scene.caret.filter(|_| keys) {
+        let caret = scene.caret.filter(|_| keys);
+        if let Some(caret) = caret {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }
         self.remember(&scene.hits);
         marks.extend(scene.marks);
+        caret
     }
 
     pub fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {

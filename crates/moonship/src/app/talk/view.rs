@@ -1225,8 +1225,7 @@ impl Talk {
         self.pictures.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
         if self.marking.is_some() {
-            self.paint_marking(frame, p, t);
-            self.caret = None;
+            self.caret = self.paint_marking(frame, p, t);
             return;
         }
         if self.looks() {

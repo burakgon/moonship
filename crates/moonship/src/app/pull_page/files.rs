@@ -548,17 +548,17 @@ impl PullPage {
     }
 
     /// Draws the diff under the tabs: before the page's own head, so that
-    /// Review's card stands over it.
-    pub fn draw_files(&mut self, view: View, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'static>>) {
-        let Some(body) = self.files_room(room, scale) else { return };
+    /// Review's card stands over it. Gives back where a comment on a line of
+    /// it is written.
+    pub fn draw_files(&mut self, view: View, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'static>>) -> Option<Rect> {
+        let body = self.files_room(room, scale)?;
         let keys = self.keys.get() && self.focus.is_none() && self.review.is_none();
         Paint { marks: &mut *marks, scale }.fill(body, 0., tint(theme.background, 0xff));
-        if let Some(files) = &mut self.files {
-            // Its notes are kept in the store of notes, as a diff's are
-            // (0.31): what changed here goes there, and back.
-            files.page.keep_notes();
-            files.page.draw(view, body, scale, theme, keys, marks);
-        }
+        let files = self.files.as_mut()?;
+        // Its notes are kept in the store of notes, as a diff's are (0.31):
+        // what changed here goes there, and back.
+        files.page.keep_notes();
+        files.page.draw(view, body, scale, theme, keys, marks)
     }
 
     /// The diff's lines for the window's seam.

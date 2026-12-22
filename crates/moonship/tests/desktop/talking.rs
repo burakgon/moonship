@@ -249,9 +249,13 @@ fn words_are_written_on_a_picture_with_the_keyboard() {
     send_key(&mut app, 0x33, 0);
     words(&mut app, " typing \"A caf\" ");
     // What is being made of two keys shows with them, and Esc in it is the
-    // input method's.
+    // input method's, whose own window stands where they are written.
     app.ask("mark 1 ´");
     words(&mut app, " typing \"A caf´\" ");
+    app.ask(&format!("frame {}", host.0.join("caret.png").display()));
+    let caret: Vec<i32> = app.ask("text-cursor").split_whitespace().skip(1).map(|n| n.parse().unwrap()).collect();
+    let [x, y, width, height] = app.place_of("write-markup");
+    assert!((x + width / 2..x + width).contains(&caret[0]) && (y + height / 3..y + height * 2 / 3).contains(&caret[1]), "{caret:?} {}", app.scene());
     send_key(&mut app, 0x35, 0);
     app.ask("key down e 0 c3a9 65 45");
     words(&mut app, " typing \"A café\" ");

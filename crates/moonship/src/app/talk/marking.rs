@@ -946,8 +946,11 @@ impl Talk {
         true
     }
 
-    pub fn paint_marking(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
-        let Some(marking) = self.marking.as_deref_mut() else { return };
+    /// Draws the picture being marked. Gives back where words are written on
+    /// it, for the input method.
+    pub fn paint_marking(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
+        let marking = self.marking.as_deref_mut()?;
+        let mut caret = None;
         let (c, places) = (&t.chrome, places(frame, marking.size()));
         let px = |v: f64| (v * frame.scale).round() as i32;
         let r = places.picture;
@@ -967,7 +970,9 @@ impl Talk {
                     let x = r.x + (at.0 * by + reach).round() as i32 + px(1.);
                     let y = r.y + (at.1 * by).round() as i32 - high / 2;
                     let [cr, cg, cb] = INKS.get(typing.ink).map_or(INKS[0].1, |i| i.1);
-                    p.marks.push(Mark::Rect { x, y, width: px(2.).max(1) as u16, height: high.max(1) as u16, radius: 0, color: [cr, cg, cb, 0xff] });
+                    let at = Rect { x, y, width: px(2.).max(1), height: high.max(1) };
+                    p.marks.push(Mark::Rect { x, y, width: at.width as u16, height: at.height as u16, radius: 0, color: [cr, cg, cb, 0xff] });
+                    caret = Some(at);
                 }
             }
             None => {
@@ -1033,6 +1038,7 @@ impl Talk {
             p.fill(r, 8., if can { lit(spot, 0x0c) } else { tint(c.label, 0x06) });
             p.text(r, label, Style::Message, Align::Center, if can { c.label } else { c.tertiary });
         }
+        caret
     }
 
     /// The picture being marked, in words, for the control channel.

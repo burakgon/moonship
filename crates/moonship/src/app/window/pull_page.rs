@@ -437,25 +437,29 @@ impl Viewer {
         self.pull_page.as_ref().is_some_and(PullPage::turns)
     }
 
-    /// The Files tab's diff, drawn before the page's head and cards.
-    pub(super) fn draw_pull_files(&mut self, view: View) -> Vec<Mark<'static>> {
+    /// The Files tab's diff, drawn before the page's head and cards, and
+    /// where a comment on a line of it is written.
+    pub(super) fn draw_pull_files(&mut self, view: View) -> (Vec<Mark<'static>>, Option<Rect>) {
         let room = self.pull_room();
         let mut marks = Vec::new();
         self.tell_pull_notes();
         let keys = self.pull_has_keys();
+        let mut caret = None;
         if let Some(page) = &mut self.pull_page {
             page.has_keys(keys);
-            page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
+            caret = page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
         }
-        marks
+        (marks, caret)
     }
 
-    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, files: Vec<Mark<'static>>) {
+    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, (files, comment): (Vec<Mark<'static>>, Option<Rect>)) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
         marks.extend(files);
         let keys = self.pull_has_keys();
         page.has_keys(keys);
-        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).filter(|_| keys) {
+        // The Terminals behind it told where they are written in since the
+        // diff was drawn.
+        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).or(comment).filter(|_| keys) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
         self.round_off(self.pull_room(), marks);
