@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -9,20 +8,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
-import com.bgnresearch.moonship.bridge.ChatState
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -75,34 +67,4 @@ internal fun shortCount(count: Long, locale: Locale): String = when {
     }
     count >= 1_000 -> "${(count / 1_000.0).roundToLong()}K"
     else -> "$count"
-}
-
-/** A ring that fills as the conversation does, where its agent tells it: amber once it is nearly full, its numbers on a press. */
-@Composable
-internal fun ChatFullness(state: ChatState?, open: (() -> Unit)? = null) {
-    val used = state?.used?.takeIf { it > 0 } ?: return
-    val of = state.of?.takeIf { it > 0 } ?: return
-    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val (held, most, part) = remember(used, of, locale) { fullness(used, of, locale) }
-    val words = t(R.string.chat_fullness, held, most, part)
-    val name = t(R.string.chat_fullness_name)
-    var told by remember { mutableStateOf(false) }
-    Box {
-        // Where the agent tells what fills it, a press opens the Context panel (0.29); else the numbers.
-        Box(Modifier.size(38.dp).clip(CircleShape).clickable(role = Role.Button) { if (open != null) open() else told = true }
-            .semantics { contentDescription = name; stateDescription = words }.testTag("chat-fullness"), contentAlignment = Alignment.Center) {
-            val track = ink.text.copy(alpha = .18f)
-            val arc = if (part >= 80) ink.warning else ink.muted
-            Canvas(Modifier.size(17.dp)) {
-                val line = Stroke(2.dp.toPx(), cap = StrokeCap.Round)
-                val inset = line.width / 2
-                val size = Size(size.width - line.width, size.height - line.width)
-                drawArc(track, 0f, 360f, false, Offset(inset, inset), size, style = line)
-                drawArc(arc, -90f, (360f * used / of).coerceIn(10f, 360f), false, Offset(inset, inset), size, style = line)
-            }
-        }
-        Menu(told, { told = false }) {
-            Text(words, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("chat-fullness-words"), color = ink.text, fontSize = 15.sp)
-        }
-    }
 }

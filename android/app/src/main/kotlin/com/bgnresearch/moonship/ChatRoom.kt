@@ -4,7 +4,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
@@ -18,11 +17,9 @@ import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ChatRefusal
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
@@ -37,6 +34,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val follows: Boolean = false) {
     /** How this phone signs its answers. */
     val by: String = deviceName(host.app)
+    /** The computer as it was started then: after another start the number of this Terminal is another's. */
+    val keeper = host.profile.greeting
     val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by, meant = chat.takeIf { follows })
     var items by mutableStateOf<List<ChatItem>>(emptyList())
         private set
@@ -84,47 +83,29 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     private var bridge: Bridge? = null
     /** The conversation that went on in the Terminal ended. */
     val over get() = follows && (refused != null || state?.phase == "ended")
+    /** It ended, or its Terminal goes on with another one. */
+    val ended get() = over || follows && host.sidebar.talks[terminal] != chat
+    /** It waits for its plan, and the person has not said that it stays so. */
+    val stopsAtPlan get() = !follows && state?.let { !it.working && it.planStop != null && it.planStop != setAside } == true
     /** Whether something can be written to the agent here: to one in its Terminal only where its computer types it there. */
     val writes get() = !follows || state?.can?.contains("queue") == true
 
     // Writing (CONTRACT §5, the composer).
-    private val keep = ChatKeep(host.app, host.id, chat)
-    /** What is being written, kept with the tab also when the app ends. */
-    var draft by mutableStateOf(keep.draft)
-        private set
-    /** Files chosen for the next message. */
-    val files = mutableStateListOf<ChatFile>()
-    /** Messages said and not yet taken by the chat. */
-    val outbox = mutableStateListOf<Outgoing>().apply { addAll(keep.outbox) }
-    /** Why an outgoing message was refused, in the chat's words. */
-    val refusals = mutableStateMapOf<String, String>()
-    /** A waiting message being edited, by its item id. */
-    var editing by mutableStateOf<String?>(null)
-    private val delivering = HashMap<String, Job>()
-
-    /** The approval the field's words were begun under: they are its "don't, do this instead", and answer no other card. */
-    private var wordsCard by mutableStateOf<String?>(null)
+    /** What is written here until the chat has it: it outlives the screen, the connection and the app. */
+    val writing = ChatWriting(line, ChatKeep.of(host.app, host.id, chat, keeper?.keeper), by, follows, host.scope, { asked }, { it in answering }, ::answered,
+        { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
+    val draft: String get() = writing.draft
+    val files get() = writing.files
+    val outbox get() = writing.outbox
+    /** The waiting message that is being changed in the field. */
+    val editing get() = writing.editing
+    /** The field's words where they are the no to the card that stands. */
+    val instead get() = writing.instead
 
     /** Puts words into the field that were not typed there: a message of their own, whatever card stands over it. */
-    fun write(text: String) {
-        draft = text
-        keep.draft = text
-        wordsCard = null
-        tell(text)
-        if (text.isBlank() && fieldNote == QuestionKeeper.MOVED) fieldNote = null
-    }
-
-    /** What a person types in the field: begun under an approval, it is written for that card ([wordsFor]). */
-    fun type(text: String) {
-        val card = wordsFor(wordsCard, draft, text, asked)
-        write(text)
-        wordsCard = card
-    }
-
-    /** The field's words where they are the no to the card that stands: not once its answer is on its way, never those of a
-     * waiting message being changed, and not with a file: an answer takes none, and words with one are a message. */
-    val instead: String?
-        get() = draft.trim().takeIf { it.isNotEmpty() && files.isEmpty() && editing == null && wordsCard !in answering && asked.noFor(wordsCard) != null }
+    fun write(text: String) = writing.write(text)
+    /** What a person types in the field: begun under an approval, it is written for that card. */
+    fun type(text: String) = writing.type(text)
 
     // 0.31, as the window's 0.30.2: what is chosen and written for a question is kept here, with the conversation, by what the
     // question asks and not its id; it outlives the screen, a turn of the phone, the app away and a reconnect.
@@ -132,16 +113,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Something of [answers] changed that a card shows. */
     var answersRevision by mutableStateOf(0)
         private set
-    /** What the field says over its words: that a question went and left them there. */
-    var fieldNote by mutableStateOf<String?>(null)
     private var lingerCheck: Job? = null
     private val answerField = object : AnswerField {
-        override var text: String
-            get() = draft
-            set(value) = write(value)
-        override var note: String?
-            get() = fieldNote
-            set(value) { fieldNote = value }
+        override var text by writing::sharedText
+        override var note by writing::note
     }
 
     /** The card at the chat's foot: what the agent asks now, else the question that stays in sight a moment longer. */
@@ -178,131 +153,21 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
     }
 
-    /** All that was chosen and written for questions, from the chat of the same Terminal before this one. */
-    fun takeAnswers(from: ChatRoom) {
+    /** All that was chosen and written for questions, from the chat of the same Terminal before this one; and from a conversation that
+     * went on in its Terminal and is [over], as "/clear" begins it anew there, what is being written too: nobody but this phone has that. */
+    fun takeOver(from: ChatRoom, over: Boolean) {
         answers.takeFrom(from.answers)
-        fieldNote = from.fieldNote
         answersRevision = answers.revision
+        if (from.follows && over) writing.takeFrom(from.writing)
     }
 
-    // The field's words, the same on every client (0.29, `draft`): said a moment after typing stops, at once when emptied.
-    private var telling: Job? = null
-    /** Files and quotes of a draft that came from elsewhere (the window's field): they go with the message, as there. */
-    var draftKept by mutableStateOf<List<JSONObject>>(emptyList())
-        private set
-    /** Where words came into the field from another client, and who: "Ada's MacBook". */
-    var draftFrom by mutableStateOf<String?>(null)
-        private set
-
-    private fun tell(text: String) {
-        telling?.cancel()
-        if (state?.can?.contains("draft") != true || follows) return
-        if (text == keep.synced) return
-        telling = host.scope.launch {
-            if (text.isNotEmpty()) delay(800)
-            try {
-                line.draft(text)
-                keep.synced = text
-            } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
-        }
-    }
-
-    /** What another client wrote comes in where nothing was typed here since the two last agreed; never over one's typing. */
-    private fun heard(told: com.bgnresearch.moonship.bridge.ChatDraft) {
-        if (told.text == draft) { keep.synced = told.text; return }
-        if (draft != keep.synced && draft.isNotEmpty()) return
-        keep.synced = told.text
-        draft = told.text
-        keep.draft = told.text
-        wordsCard = null
-        draftKept = told.files
-        draftFrom = told.by.takeIf { it.isNotEmpty() && it != by && told.text.isNotEmpty() }
-    }
-
-    /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. */
+    /** Says the draft and the chosen files: now (read at the agent's next step) or after, in the queue. Said now, words begun under an
+     * approval are its "don't, do this instead"; put in the queue, they wait like any other. */
     fun send(now: Boolean) {
-        val text = draft.trim()
-        if (text.isEmpty() && files.isEmpty()) return
-        val editingId = editing
-        if (editingId != null) {
-            editing = null
-            write("")
-            host.scope.launch { try { line.edit(editingId, text) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
-            return
-        }
-        // Said now, words begun under an approval are its "don't, do this instead"; put in the queue, they wait like any other.
+        val words = writing.instead
         val card = asked
-        val no = card.noFor(wordsCard)
-        if (now && card != null && no != null && instead != null) return answer(card.item, no.optString("id"), text)
-        val outgoing = Outgoing(UUID.randomUUID().toString(), text, files.toList(), now, draftKept)
-        files.clear()
-        draftKept = emptyList()
-        draftFrom = null
-        write("")
-        outbox.add(outgoing)
-        keep.outbox = outbox.toList()
-        deliver(outgoing)
-    }
-
-    /** Goes once: its files first, each part with a key of its own, then the message with its key. */
-    private fun deliver(outgoing: Outgoing) {
-        if (delivering[outgoing.key]?.isActive == true) return
-        refusals.remove(outgoing.key)
-        delivering[outgoing.key] = host.scope.launch {
-            try {
-                val ids = outgoing.files.mapIndexed { index, file -> upload(outgoing.key + "-f" + index, file) }
-                line.send(outgoing.text, ids, outgoing.now, key = outgoing.key, kept = outgoing.kept)
-                done(outgoing)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (refusal: ChatRefusal) {
-                refusals[outgoing.key] = refusal.words
-            } catch (_: Exception) {
-                refusals[outgoing.key] = host.app.getString(R.string.chat_not_sent)
-            } finally {
-                delivering.remove(outgoing.key)
-            }
-        }
-    }
-
-    private suspend fun upload(key: String, file: ChatFile): String {
-        val id = line.ask(JSONObject().put("key", key).put("do", "file").put("name", file.name).put("type", file.type)
-            .put("bytes", file.size)).getString("file")
-        val buffer = ByteArray(1 shl 20)
-        var part = 0
-        withContext(Dispatchers.IO) { file.file.inputStream() }.use { input ->
-            while (true) {
-                val n = withContext(Dispatchers.IO) {
-                    var got = 0
-                    while (got < buffer.size) {
-                        val r = input.read(buffer, got, buffer.size - got)
-                        if (r < 0) break
-                        got += r
-                    }
-                    got
-                }
-                if (n <= 0) break
-                val data = android.util.Base64.encodeToString(buffer, 0, n, android.util.Base64.NO_WRAP)
-                line.ask(JSONObject().put("key", "$key-p$part").put("do", "part").put("file", id).put("data", data))
-                part++
-            }
-        }
-        return id
-    }
-
-    private fun done(outgoing: Outgoing) {
-        outbox.removeAll { it.key == outgoing.key }
-        keep.outbox = outbox.toList()
-        for (file in outgoing.files) file.file.delete()
-    }
-
-    /** A refused message is said again by the person, or let go. */
-    fun retry(outgoing: Outgoing) = deliver(outgoing)
-
-    fun forget(outgoing: Outgoing) {
-        delivering.remove(outgoing.key)?.cancel()
-        refusals.remove(outgoing.key)
-        done(outgoing)
+        val no = card.noFor(writing.card)
+        if (now && words != null && card != null && no != null) answer(card.item, no.optString("id"), words) else writing.send(now)
     }
 
     /** Why an answer did not go, in the chat's words, by the card that still waits for one. */
@@ -319,30 +184,35 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Whether a press now is for the card in sight, and not the second tap of one on the card before it. */
     val takesPress: Boolean get() = !forTheLast(cameAfter, android.os.SystemClock.elapsedRealtime() - cameAt)
 
-    private fun refuse(card: ChatItem, words: String) {
-        val open = line.items.firstOrNull { it.id == card.id }?.state == "open"
-        (if (open) notTaken else answeredFirst)[card.id] = words
+    private fun refuse(card: ChatItem, words: String) = refuse(card.id, words)
+    private fun refuse(card: String, words: String) {
+        (if (line.item(card)?.state == "open") notTaken else answeredFirst)[card] = words
     }
 
+    /** The card's answer; [words] are the field's, begun under it, and go with its no. */
     fun answer(card: ChatItem, choice: String, words: String?) {
         if (!answering.add(card.id)) return
         answeredAt = android.os.SystemClock.elapsedRealtime()
         notTaken.remove(card.id)
-        if (words != null) write("")
-        // Words that did not go are where they were written, for the same card, with what was typed there since after them.
-        fun back() {
-            if (words == null) return
-            val same = draft.isBlank() || wordsCard == card.id
-            write(if (draft.isBlank()) words else words + "\n\n" + draft)
-            if (same) wordsCard = card.id
+        if (words != null) {
+            writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", words), card.id)
+            return
         }
         host.scope.launch {
-            try { line.answer(card.id, choice, words) }
+            try { line.answer(card.id, choice) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { refuse(card, refusal.words); back() }
-            catch (_: Exception) { back() }
+            catch (refusal: ChatRefusal) { refuse(card, refusal.words) }
+            catch (_: Exception) {}
             finally { answering.remove(card.id) }
         }
+    }
+
+    /** What the chat said to words that went with a card's no, or with a request of their own: refused, they are in the field again. */
+    private fun answered(away: ChatAway, why: String?) {
+        val card = away.card
+        if (card == null) { problem = why; return }
+        if (why != null) refuse(card, why)
+        answering.remove(card)
     }
 
     fun answer(card: ChatItem, answers: Map<String, List<String>>) {
@@ -354,14 +224,20 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
         if (!answering.add(card.id)) return
         answeredAt = android.os.SystemClock.elapsedRealtime()
+        val given = this.answers.draft(card.id)
         this.answers.sent(card.id)
         host.scope.launch {
             try { line.answer(card.id, answers) }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (refusal: ChatRefusal) { this@ChatRoom.answers.unsent(card.id); refuse(card, refusal.words) }
-            catch (_: Exception) { this@ChatRoom.answers.unsent(card.id) }
+            catch (refusal: ChatRefusal) { notGiven(card.id, given); refuse(card, refusal.words) }
+            catch (_: Exception) { notGiven(card.id, given) }
             finally { answering.remove(card.id) }
         }
+    }
+
+    private fun notGiven(card: String, given: QuestionDraft) {
+        answers.unsent(card, given, answerField)
+        answersRevision = answers.revision
     }
 
     /** What the agent said to an action of one of its notes, by the note's id. */
@@ -373,7 +249,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         actProblem.remove(item.id)
         host.scope.launch {
             // The Undo of a going back is the chat's own request (0.29), as the window asks it.
-            try { if (action == "undo") line.undo() else line.act(item.id, action) }
+            try { if (action == "undo") { line.undo(); writing.unwound() } else line.act(item.id, action) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
@@ -385,12 +261,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         if (follows) host.sessions[terminal]?.let { host.showTalk(it, asChat = false) } else changeForm("terminal")
     }
 
-    /** A form change that would stop what runs, waiting for the person's word. */
+    /** A change of form that waits for the person's word: it would stop what runs, or it was refused. */
     var formQuestion by mutableStateOf<String?>(null)
-    /** Stopping what runs on the way to the other form. */
-    var formStopping by mutableStateOf(false)
     /** Why the program would not change its form, in its words. */
     var formProblem by mutableStateOf<String?>(null)
+    /** On the way to the other form, from stopping what runs until the program has changed. */
+    var formChanging by mutableStateOf(false)
+        private set
 
     /** Whether its turn goes on through a change of form: its agent's own program joins the conversation where it
      * is, as Codex's does. */
@@ -405,10 +282,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** Chat or terminal: the same conversation, the other way. The program changes it only while nothing runs,
      * so what runs is stopped first, once the person said so; one whose turn goes on through it changes at once. */
     fun form(form: String) {
+        if (formChanging) return
+        formChanging = true
+        formProblem = null
         host.scope.launch {
             try {
                 if (state?.working == true && !keepsItsTurn) {
-                    formStopping = true
                     line.stop(state?.can?.contains("hard") == true)
                     withTimeoutOrNull(20_000) { snapshotFlow { state?.working == true }.first { !it } }
                 }
@@ -418,10 +297,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
                 throw cancelled
             } catch (refused: ChatRefusal) {
                 formProblem = refused.words
+                formQuestion = form
             } catch (_: Exception) {
                 formQuestion = null
             } finally {
-                formStopping = false
+                formChanging = false
             }
         }
     }
@@ -434,10 +314,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** The oldest card that waits for an answer. */
     val asking: ChatItem? get() = openAsks(state?.asks.orEmpty(), items).firstOrNull()
 
-    fun stop() {
-        val hard = state?.can?.contains("hard") == true
-        host.scope.launch { try { line.stop(hard) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
-    }
+    private val stops = ChatStop(line, host.scope)
+    fun stop() = stops.stop()
 
     fun drop(id: String) {
         host.scope.launch { try { line.drop(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
@@ -451,41 +329,35 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         host.scope.launch { try { line.option(id, value) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
 
-    /** The agent's commands for "/", asked once a connection. */
-    var commands by mutableStateOf<List<JSONObject>?>(null)
-        private set
+    private val offered = ReadOnce<List<JSONObject>>(host.scope)
+    /** The agent's commands for "/". */
+    val commands get() = offered.value
 
     fun readCommands() {
-        if (commands != null || !ready) return
-        host.scope.launch {
-            commands = try { line.commands() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
-        }
+        if (ready) offered.read(line::commands)
     }
 
-    /** The files of the workspace for "@", read once. */
-    var paths by mutableStateOf<List<String>?>(null)
-        private set
+    private val named = ReadOnce<List<String>>(host.scope)
+    /** The files of the workspace for "@". */
+    val paths get() = named.value
+    val readsPaths get() = named.reads
+    val pathsFailed get() = named.failed
 
     fun readPaths(session: Session) {
-        if (paths != null) return
         val greeting = host.profile.greeting
         // The chat's own folder, as its hello says; the Terminal's otherwise.
         val folder = hello?.folder?.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
             ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
         if (folder.isEmpty() || greeting == null) return
-        paths = emptyList()
-        host.scope.launch {
-            paths = try {
-                com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths
-            } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-        }
+        named.read { com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths }
     }
 
     init {
-        for (outgoing in outbox) deliver(outgoing)
+        answering.addAll(writing.cardsAway)
+        writing.resume()
         line.onChange = ::changed
         line.onEnd = { error ->
-            connected = false
+            parted()
             ready = false
             refused = line.refused
             ended(error)
@@ -497,7 +369,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         state = line.state
         followAsks()
         // The ids of another conversation may be those of this one.
-        if (hello != null && line.hello?.chat != hello?.chat) { shelf.clear(); wordsCard = null }
+        if (hello != null && line.hello?.chat != hello?.chat) { shelf.clear(); writing.anew() }
         hello = line.hello
         ready = line.ready
         if (change.reset) {
@@ -506,7 +378,13 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
         val now = android.os.SystemClock.elapsedRealtime()
         for (id in change.items) if (line.item(id)?.state == "doing") seen.putIfAbsent(id, now)
-        if (change.draft) line.draft?.let(::heard)
+        if (change.draft) line.draft?.let(writing::heard)
+        if (change.ready) {
+            writing.ready()
+            stops.ready()
+        }
+        writing.follow()
+        if (state?.planStop == null) writing.over(GO_ON)
         revision++
     }
 
@@ -517,9 +395,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     fun attach() {
         val current = host.bridge
         if (current == null || !current.active || !host.interactive) {
-            if (connected) line.close()
-            connected = false
-            bridge = null
+            close()
             return
         }
         if (current === bridge && line.connected) return
@@ -533,12 +409,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
     }
 
-    /** A chat that ended while its Bridge lives tries again, once a second, while it is drawn. */
+    /** A chat that ended while its Bridge lives tries again, once a second, while it is drawn or something said in it has not gone. */
     private fun ended(error: LinkException) {
         if (refused != null) return
         host.scope.launch {
             delay(1_000)
-            if (!connected && host.bridge === bridge && bridge?.active == true && drawn > 0) {
+            if (!connected && host.bridge === bridge && bridge?.active == true && (drawn > 0 || writing.goes)) {
                 bridge = null
                 attach()
             }
@@ -550,9 +426,19 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     fun close() {
         line.close()
-        connected = false
+        parted()
         bridge = null
     }
+
+    /** The connection is no more. What was asked of the conversation as it stood is not asked of what goes on in it by the next. */
+    private fun parted() {
+        connected = false
+        stops.lost()
+        if (rewinding == null) goingBack?.cancel()
+    }
+
+    /** Its Terminal is gone: one's own words for what it asked are where this phone keeps what is written. */
+    fun left() = answers.end(answerField)
 
     fun older() {
         if (!more || loadingOlder || !ready) return
@@ -569,13 +455,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         }
     }
 
-    /** A message that may have arrived goes again only when the person says so, as a new message. */
-    fun sendAgain(item: ChatItem) {
-        val files = item.json.optJSONArray("files")
-        host.scope.launch {
-            try { line.send(item.text, emptyList(), now = state?.working != true) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
-        }
-    }
+    /** A message that may have arrived goes again only when the person says so: once, as a new message with the same files. */
+    fun sendAgain(item: ChatItem) = writing.say(item.text, now = state?.working != true, kept = item.onComputer(), once = item.id)
+    fun saidAgain(item: ChatItem) = writing.said(item.id)
+
+    /** Goes on now after a stop of its plan: once for each. */
+    fun goOnNow() = writing.say("continue", now = true, once = GO_ON)
 
     /** Items asked for whole and given: what is still `cut` then was cut at 4 MB. */
     val fetched = mutableStateMapOf<String, Boolean>()
@@ -589,11 +474,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     // The queue as cards (0.29): each waiting message changed, sent now, taken out or moved; the queue paused and resumed.
     /** Why a request of the queue, a takeback or a panel was refused, in the chat's words. */
-    var problem by mutableStateOf<String?>(null)
+    var problem by writing::problem
 
-    private fun request(work: suspend () -> Unit) {
+    private fun request(work: suspend () -> Unit): Job {
         problem = null
-        host.scope.launch {
+        return host.scope.launch {
             try { work() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { problem = refused.words }
@@ -614,15 +499,24 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** The message asked about for Edit from Here, while the question is open. */
     var rewinding by mutableStateOf<ChatItem?>(null)
 
+    private var goingBack: Job? = null
+
     /** Back to before [item]: what came since goes, its words come into the field; the files too where [files]. */
-    fun rewind(item: ChatItem, files: Boolean) = request {
-        val back = line.rewind(item.id, files)
-        rewinding = null
-        val text = back.optString("text")
-        if (draft.isBlank()) write(text)
+    fun rewind(item: ChatItem, files: Boolean) {
+        if (connected && goingBack?.isActive == true) return
+        goingBack?.cancel()
+        goingBack = request {
+            val back = line.rewind(item.id, files)
+            rewinding = null
+            writing.rewound(back.optString("text"), back.optJSONArray("files")?.let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }.orEmpty())
+        }
     }
 
-    fun undo() = request { line.undo() }
+    /** The question of going back is left. What the chat was not there to hear it does not hear later: all that came since would go too. */
+    fun stay() {
+        rewinding = null
+        if (!connected) goingBack?.cancel()
+    }
 
     // The agent's panels (0.29): asked where `can` has the word; an answer may take its time.
     val panels = mutableStateMapOf<String, JSONObject>()
@@ -657,15 +551,40 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** The agent's panel open over the chat: status, context, mcp or todos. */
     var panel by mutableStateOf<String?>(null)
 
-    /** Words that go now, beside the field: "continue" once the plan started anew. */
-    fun sendWords(text: String) = request { line.send(text, now = true) }
-
     companion object {
+        /** What a plan's stop is gone on from once for. */
+        private const val GO_ON = "continue"
         /** The action of a card or a note that leads to the agent's own program. */
         const val TERMINAL = "terminal"
 
         fun deviceName(app: android.content.Context): String =
             Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
+    }
+}
+
+/** Stops the turn that runs, and no other: said into a connection that was lost it is said again once the chat is there, if that turn still
+ * runs then. */
+internal class ChatStop(private val line: ChatLine, private val scope: CoroutineScope) {
+    /** When the turn that is to end began, until the chat has heard so. */
+    private var turn: Long? = null
+    private var asked: Job? = null
+
+    fun stop() {
+        val chat = line.state ?: return
+        turn = chat.began
+        if (!line.ready) return
+        asked?.cancel()
+        asked = scope.launch {
+            try { line.stop("hard" in chat.can) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+            turn = null
+        }
+    }
+
+    fun lost() { asked?.cancel() }
+
+    fun ready() {
+        val began = turn ?: return
+        if (line.state?.working == true && line.state?.began == began) stop() else turn = null
     }
 }
 

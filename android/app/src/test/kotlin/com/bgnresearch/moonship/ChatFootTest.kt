@@ -1,0 +1,233 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatState
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A chat's foot: the one thing over its field, what the round button does, where the pill's controls stand, what "/" and "@" may mean, what
+ * waits at the conversation's end, and what is said of who answers. */
+class ChatFootTest {
+    private fun over(net: Boolean = false, suggestions: Boolean = false, card: Boolean = false, ways: Boolean = false, step: Boolean = false) =
+        Over.of(net, suggestions, card, ways, step)
+
+    @Test fun onlyOneThingStandsOverTheFieldTheMostPressingFirst() {
+        assertEquals(Over.Net, over(net = true, suggestions = true, card = true, ways = true, step = true))
+        assertEquals(Over.Suggestions, over(suggestions = true, card = true, ways = true, step = true))
+        assertEquals(Over.Card, over(card = true, ways = true, step = true))
+        assertEquals(Over.Ways, over(ways = true, step = true))
+        assertEquals(Over.Step, over(step = true))
+        assertEquals(Over.Nothing, over())
+    }
+
+    private val works = Saying(working = true, steers = true, queues = true, stops = true)
+
+    @Test fun stopStandsInTheFieldOnlyWhileTheAgentWorks() {
+        assertEquals(Act.Send, Saying(stops = true).act(Over.Nothing))
+        assertEquals(Act.Send, Saying(stops = true, empty = false).act(Over.Nothing))
+        assertEquals(Act.Stop, works.act(Over.Step))
+        // Words have their two ways over the field, and Stop stays.
+        val written = works.copy(empty = false)
+        assertTrue(written.ways)
+        assertEquals(Act.Stop, written.act(Over.Ways))
+        // Where something else stands there, the button is the words' only way.
+        assertEquals(Act.Send, written.act(Over.Card))
+        assertEquals(Act.Send, written.act(Over.Net))
+        // A chat that cannot be stopped from here has no Stop.
+        assertEquals(Act.Send, works.copy(stops = false).act(Over.Step))
+    }
+
+    @Test fun whatAnAgentReadsAtItsNextStepGoesNowAndTheRestWaits() {
+        val written = works.copy(empty = false)
+        assertTrue(written.now)
+        // One that reads nothing into its turn has one way: the queue.
+        val waits = written.copy(steers = false)
+        assertFalse(waits.now || waits.ways)
+        assertEquals(Act.Queue, waits.act(Over.Step))
+        // Under a card a message of its own waits; the card's no goes at once.
+        assertFalse(written.copy(asks = true).now)
+        assertEquals(Act.Queue, written.copy(asks = true).act(Over.Card))
+        val no = written.copy(asks = true, instead = true)
+        assertTrue(no.now)
+        assertFalse(no.ways)
+        assertEquals(Act.Send, no.act(Over.Card))
+        // An agent of before the queue: said now.
+        assertFalse(written.copy(queues = false).ways)
+    }
+
+    @Test fun aWaitingMessageThatIsChangedGoesBackOrStaysAsItWas() {
+        for (saying in listOf(Saying(changing = true), Saying(changing = true, empty = false), works.copy(changing = true), works.copy(changing = true, empty = false)))
+            assertTrue(saying.ways)
+        assertEquals("both ways are over the field", Act.None, Saying(changing = true, empty = false).act(Over.Ways))
+        assertEquals(Act.Stop, works.copy(changing = true, empty = false).act(Over.Ways))
+        // With the computer away the pair has no room: the button puts it back.
+        assertEquals(Act.Queue, Saying(changing = true, empty = false).act(Over.Net))
+    }
+
+    private fun shape(across: Int, between: Int, besides: Int, most: Int = 5, row: Float = 1.8f, resting: Boolean = false, wide: Boolean = false) =
+        pillShape(across, between, besides, most, row, resting, wide)
+
+    @Test fun theControlsStandBesideTheWordsUntilTheyNeedTheWholeWidth() {
+        assertEquals(PillShape(under = false, who = true), shape(1, 1, 1))
+        // Who answers gives its room where the words then have one line less.
+        assertEquals(PillShape(under = false, who = false), shape(1, 1, 2))
+        assertEquals(PillShape(under = false, who = false), shape(2, 3, 4))
+        // It is there again once the keyboard is away, and always where the pill is wide.
+        assertEquals(PillShape(under = false, who = true), shape(1, 1, 2, resting = true))
+        assertEquals(PillShape(under = false, who = true), shape(2, 2, 3, wide = true))
+        // More words than are seen beside the controls: these go under them.
+        assertEquals(PillShape(under = true, who = true), shape(5, 7, 9))
+        // Large words, which leave little beside the controls: under them takes no more height.
+        assertEquals(PillShape(under = true, who = true), shape(1, 3, 6, row = .8f))
+        // Under is of no use where the words are as many there.
+        assertEquals(PillShape(under = false, who = false), shape(1_000, 1_000, 1_000))
+    }
+
+    @Test fun aSlashBeginsACommandAndAnAtAFile() {
+        assertEquals(Sought(false, 0, 4, "/pla"), sought("/pla", 4))
+        assertEquals(Sought(false, 0, 5, "/plan"), sought("/plan split it", 3))
+        // Behind the command its words are written.
+        assertNull(sought("/plan split it", 9))
+        assertNull(sought("a /plan", 7))
+        assertNull("in front of it nothing is typed", sought("/plan", 0))
+        assertEquals(Sought(true, 0, 1, ""), sought("@", 1))
+        assertEquals(Sought(true, 8, 13, "Orb"), sought("Look at @Orbi!", 12)?.copy(to = 13))
+        assertEquals(14, sought("Look at @Orbi! too", 12)?.to)
+        // In the middle of a word it is an address.
+        assertNull(sought("ada@orbit", 9))
+        assertNull(sought("@Orbit then", 11))
+        assertNull(sought("", 0))
+        assertNull(sought("@a", 0))
+    }
+
+    private val paths = listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md", "app/Row.kt")
+
+    @Test fun aFileIsFoundByItsNameAndByItsWayOnceThereIsASlash() {
+        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md"), mentioned(paths, "main"))
+        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "app/Row.kt"), mentioned(paths, "app/"))
+        assertEquals(paths.take(2), mentioned(paths, "", 2))
+        assertEquals(listOf("app/Main.kt"), mentioned(paths, "main", 1))
+        assertTrue(mentioned(paths, "nothing").isEmpty())
+    }
+
+    @Test fun commandsAreThereAtTheNextSlashWhereTheyCouldNotBeReadAtTheFirst() = runBlocking {
+        var there = false
+        var asked = 0
+        val commands = ReadOnce<List<String>>(this)
+        suspend fun slash() {
+            commands.read { asked++; delay(5); if (there) listOf("/review") else throw LinkException(Failure.Offline) }
+            // More is typed meanwhile: it is read once.
+            commands.read { asked++; emptyList() }
+            assertTrue(commands.reads)
+            delay(50)
+            assertFalse(commands.reads)
+        }
+        slash()
+        assertNull(commands.value)
+        assertTrue(commands.failed)
+        there = true
+        slash()
+        assertEquals(listOf("/review"), commands.value)
+        assertFalse(commands.failed)
+        commands.read { asked++; emptyList() }
+        assertEquals("what is there is kept", 2, asked)
+    }
+
+    @Test fun whatIsChosenTakesThePlaceOfTheWordAndTheCaretStandsBehindIt() {
+        assertEquals("/plan " to 6, inPlace("/pla", sought("/pla", 4)!!, "/plan"))
+        assertEquals("/plan split it" to 6, inPlace("/pl split it", sought("/pl split it", 3)!!, "/plan"))
+        assertEquals("Look at @app/Row.kt " to 20, inPlace("Look at @ro", sought("Look at @ro", 11)!!, "app/Row.kt"))
+        assertEquals("Look at @app/Row.kt first" to 20, inPlace("Look at @ro first", sought("Look at @ro first", 11)!!, "app/Row.kt"))
+        assertEquals("in its own line", "Look at @app/Row.kt \nand say" to 20, inPlace("Look at @ro\nand say", sought("Look at @ro\nand say", 11)!!, "app/Row.kt"))
+    }
+
+    // Through a chat's own line, as the app gets them.
+    private fun chat(program: ChatProgram.() -> Unit, look: (ChatLine) -> Unit) = runBlocking {
+        val line = ChatLine(1, "test", "Ada's phone")
+        ChatProgram(this, "queue", "steer", "move").apply(program).connect(line)
+        delay(20)
+        look(line)
+    }
+
+    private fun Outgoing(key: String, text: String = key, takes: String? = null, place: Int? = null) =
+        Outgoing(key, text, emptyList(), now = false, takes = takes, place = place)
+    private fun rows(all: List<WaitRow>) = all.map { row ->
+        when (row) {
+            is WaitRow.Head -> if (row.held == null) "${row.count} wait" else "held"
+            is WaitRow.Waits -> row.item.text + "@" + row.place
+            is WaitRow.Changing -> "changing"
+            is WaitRow.Rest -> "+${row.more}"
+            is WaitRow.Unsent -> "unsent " + row.outgoing.key
+        }
+    }
+
+    @Test fun whatWaitsStandsInTheOrderItWillBeSaid() {
+        val ids = ArrayList<String>()
+        chat({ for (text in listOf("one", "two", "three", "four", "five")) ids += waiting(text) }) { line ->
+            val all = line.state!!.queue.mapNotNull(line::item)
+            fun of(count: Int = 5, held: String? = null, changing: Pair<String, Int>? = null, outbox: List<Outgoing> = emptyList(), whole: Boolean = false, most: Int = 3) =
+                rows(waitRows(all.take(count), held, changing, outbox, whole, most))
+            assertEquals(emptyList<String>(), of(0))
+            // One alone needs no line over it, unless it is held.
+            assertEquals(listOf("one@0"), of(1))
+            assertEquals(listOf("held", "one@0"), of(1, held = "Paused since you stopped it."))
+            assertEquals(listOf("3 wait", "one@0", "two@1", "three@2"), of(3))
+            assertEquals(listOf("5 wait", "one@0", "two@1", "three@2", "+2"), of())
+            assertEquals(listOf("5 wait", "one@0", "+4"), of(most = 1))
+            assertEquals(listOf("5 wait", "one@0", "two@1", "three@2", "four@3", "five@4", "+0"), of(whole = true))
+            // The one that is being changed keeps its place, in the queue or out of it, and is never folded away.
+            assertEquals(listOf("2 wait", "one@0", "changing"), of(2, changing = ids[1] to 1))
+            assertEquals(listOf("3 wait", "one@0", "changing", "two@1", "three@2"), of(3, changing = "gone" to 1, most = 4))
+            assertEquals(listOf("5 wait", "one@0", "two@1", "three@2", "changing", "+1"), of(changing = ids[4] to 4))
+            // On its way back it stands there too; what is new comes last.
+            assertEquals(listOf("2 wait", "unsent a", "two@1", "unsent b"), of(2, outbox = listOf(Outgoing("b"), Outgoing("a", takes = ids[0]))))
+            assertEquals(listOf("2 wait", "one@0", "unsent a", "two@1"), of(2, outbox = listOf(Outgoing("a", takes = "gone", place = 1))))
+            assertEquals(listOf("unsent b"), of(0, outbox = listOf(Outgoing("b"))))
+            assertEquals("every row has a name of its own", 7, waitRows(all, null, null, emptyList(), true, 3).map { it.key }.toSet().size)
+        }
+    }
+
+    private fun mode(value: String, before: String? = null) = JSONObject().put("options", JSONArray(listOf(JSONObject().put("id", "mode").put("name", "Mode").put("value", value)
+        .put("shown", "Ask before edits").putOpt("before", before).put("choices", JSONArray(listOf(
+            JSONObject().put("id", "default").put("name", "Ask").put("access", "ask"), JSONObject().put("id", "edits").put("name", "Edits").put("access", "edits"),
+            JSONObject().put("id", "auto").put("name", "Auto").put("access", "auto"), JSONObject().put("id", "bypass").put("name", "All").put("access", "full"),
+            JSONObject().put("id", "plan").put("name", "Plan").put("plan", true)))))))
+    private fun state(tells: JSONObject): ChatState {
+        var state: ChatState? = null
+        chat({ this.tells = tells }) { state = it.state }
+        return state!!
+    }
+
+    @Test fun whatTheAgentMayDoIsSaidInOneWord() {
+        assertEquals(R.string.who_asks_word, modeWord(state(mode("default"))).first)
+        assertEquals(R.string.who_edits_word, modeWord(state(mode("edits"))).first)
+        assertEquals(R.string.who_auto, modeWord(state(mode("auto"))).first)
+        assertEquals(R.string.who_full, modeWord(state(mode("bypass"))).first)
+        assertEquals(R.string.who_plan, modeWord(state(mode("plan", before = "edits"))).first)
+        // A chat of before that says it in its own words, and an agent's own mode.
+        val own = JSONObject().put("id", "mode").put("name", "Mode").put("value", "x").put("choices", JSONArray(listOf(JSONObject().put("id", "x").put("name", "x"))))
+        fun plain(shown: String) = modeWord(state(JSONObject().put("options", JSONArray(listOf(own.put("shown", shown))))))
+        assertEquals(R.string.chat_mode_ask to "Ask before edits", plain("Ask before edits"))
+        assertEquals(null to "Read only", plain("Read only"))
+        assertEquals(null to "", modeWord(state(JSONObject())))
+    }
+
+    @Test fun aConversationIsNearlyFullFromFourFifthsOn() {
+        fun full(used: Long, of: Long) = nearlyFull(state(JSONObject().put("context", JSONObject().put("used", used).put("of", of))))
+        assertNull(full(84_000, 1_000_000))
+        assertNull(full(794_000, 1_000_000))
+        assertEquals(80, full(800_000, 1_000_000))
+        assertEquals(100, full(1_100_000, 1_000_000))
+        assertNull(full(0, 1_000_000))
+        assertNull(nearlyFull(state(JSONObject())))
+    }
+}

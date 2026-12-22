@@ -194,17 +194,23 @@ internal val Ink.group: Color get() = if (dark) Color.White.copy(alpha = .07f) e
 /** Figures that stand in a column. */
 internal val FIGURES = TextStyle(fontFeatureSettings = "tnum")
 
-/** The agent's glyph on a rounded square in its maker's tint: 30 in lists, 26 in the picker's list, 22 in a chip. A
- * Terminal with no agent has the prompt's sign. Its tints are the drawing's. */
+/** The ground and the ink an agent's glyph has on a tile; on no tile the glyph alone keeps that ink. Its tints are the drawing's. */
 @Composable
-internal fun AgentTile(program: AgentProgram?, size: Dp = 30.dp, modifier: Modifier = Modifier) {
+internal fun makerInks(program: AgentProgram?): Pair<Color, Color> {
     val dark = ink.dark
-    val (ground, glyph) = when (program) {
+    return when (program) {
         AgentProgram.Claude -> if (dark) Color(0x38D97757) to Color(0xFFEE9A7B) else Color(0xFFFBE3D9) to Color(0xFFB9532F)
         AgentProgram.Antigravity -> if (dark) Color(0x386E8CFF) to Color(0xFF93ABFF) else Color(0xFFDFE6FF) to Color(0xFF3D5BD6)
         AgentProgram.Pi -> if (dark) Color(0x33AA82FF) to Color(0xFFC0A8FF) else Color(0xFFECE4FF) to Color(0xFF6A45C4)
         else -> (if (dark) Color.White.copy(alpha = if (ink.base == Color.Black) .11f else .10f) else Color(0xFF14285A).copy(alpha = .075f)) to ink.text
     }
+}
+
+/** The agent's glyph on a rounded square in its maker's tint: 30 in lists, 26 in the picker's list, 22 in a chip. A
+ * Terminal with no agent has the prompt's sign. */
+@Composable
+internal fun AgentTile(program: AgentProgram?, size: Dp = 30.dp, modifier: Modifier = Modifier) {
+    val (ground, glyph) = makerInks(program)
     val (radius, sign) = when {
         size >= 30.dp -> 9f / 30 to 20f / 30
         size >= 26.dp -> 8f / 26 to 17f / 26

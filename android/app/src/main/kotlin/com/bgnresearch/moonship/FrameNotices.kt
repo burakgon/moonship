@@ -32,6 +32,7 @@ internal fun FrameNews(fleet: Fleet) {
     for (host in fleet.saved) key(host) {
         HostNews(fleet, host, notices)
         Closing(host, notices)
+        Unsent(host, notices)
     }
     val note = ListFoot.note
     val told = note?.let { said(it.words) }

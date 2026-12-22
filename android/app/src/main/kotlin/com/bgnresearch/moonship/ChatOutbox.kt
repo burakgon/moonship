@@ -21,38 +21,174 @@ internal class ChatFile(val name: String, val type: String, val size: Long, val 
  * a lost connection and a restart of the app, and goes once, with its key. */
 internal class Outgoing(val key: String, val text: String, val files: List<ChatFile>, val now: Boolean,
     /** Files already on the chat's computer (0.29): a message taken back, or a draft of the window's. */
-    val kept: List<JSONObject> = emptyList()) {
-    fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now)
-        .put("files", JSONArray().apply { files.forEach { put(it.json()) } })
-        .put("kept", JSONArray().apply { kept.forEach { put(it) } })
+    val kept: List<JSONObject> = emptyList(),
+    /** The waiting message it was changed from, */
+    val takes: String? = null,
+    /** which left the queue for it, from this place; none: it is changed where it waits. */
+    val place: Int? = null,
+    /** What it is said once for: a message of the conversation that may not have arrived, a plan's stop to go on from. */
+    val once: String? = null,
+    /** What the chat has to do before it hears this: to plan first, for words after "/plan". */
+    val first: JSONObject? = null,
+    /** Why it was refused, in the chat's words: then it waits for the person to say it again. */
+    val why: String? = null) {
+    /** What it says where it can only be told of: its words, or by their names the files it was without any. */
+    val told get() = text.trim().ifEmpty { (files.map { it.name } + kept.map { it.optString("name") }).joinToString("\n") }
+
+    fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null) =
+        Outgoing(key, text, files, now, kept, takes, place, once, first, why)
+
+    fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now).put("files", JSONArray(files.map { it.json() }))
+        .put("kept", JSONArray(kept)).putOpt("takes", takes).putOpt("place", place).putOpt("once", once).putOpt("first", first).putOpt("why", why)
 
     companion object {
-        fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"),
-            json.optJSONArray("files")?.let { a -> (0 until a.length()).map { ChatFile.of(a.getJSONObject(it)) } }.orEmpty(),
-            json.optBoolean("now", true),
-            json.optJSONArray("kept")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty())
+        fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"), json.list("files").map(ChatFile::of),
+            json.optBoolean("now", true), json.list("kept"), json.opt("takes") as? String, (json.opt("place") as? Number)?.toInt(),
+            json.opt("once") as? String, json.optJSONObject("first"), json.opt("why") as? String)
     }
 }
 
-/** Where a chat's draft and outbox are kept on this phone, by computer and chat. */
-internal class ChatKeep(context: Context, computer: String, chat: String) {
+/** What stands in a chat's field: the words, the files chosen on this phone, and the quotes and files a window put beside them. */
+internal data class ChatWritten(val text: String, val files: List<ChatFile> = emptyList(), val quotes: List<JSONObject> = emptyList(),
+    val kept: List<JSONObject> = emptyList(),
+    /** The approval the words were begun under. */
+    val card: String? = null) {
+    val empty get() = text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
+
+    fun json(): JSONObject = JSONObject().put("text", text).put("files", JSONArray(files.map { it.json() })).put("quotes", JSONArray(quotes))
+        .put("kept", JSONArray(kept)).putOpt("card", card)
+
+    companion object {
+        fun of(json: JSONObject) = ChatWritten(json.optString("text"), json.list("files").map(ChatFile::of).filter { it.file.isFile },
+            json.list("quotes"), json.list("kept"), json.opt("card") as? String)
+    }
+}
+
+/** The same as the chat's computer holds it for every client: without the files that are only on this phone. */
+internal class ChatField(val text: String, val quotes: List<JSONObject> = emptyList(), val files: List<JSONObject> = emptyList()) {
+    private val beside = quotes.joinToString("\n") + "\n\n" + files.joinToString("\n")
+    val blank get() = text.isBlank() && quotes.isEmpty() && files.isEmpty()
+    override fun equals(other: Any?) = other is ChatField && text == other.text && beside == other.beside
+    override fun hashCode() = text.hashCode() * 31 + beside.hashCode()
+    override fun toString() = json().toString()
+
+    fun json(): JSONObject = JSONObject().put("text", text).put("quotes", JSONArray(quotes)).put("files", JSONArray(files))
+
+    companion object {
+        fun of(json: JSONObject) = ChatField(json.optString("text"), json.list("quotes"), json.list("files"))
+    }
+}
+
+/** A waiting message taken into the field to be changed: where it waited and what it was, to put it back as it was, and what stood in
+ * the field [before], which is there again afterwards. */
+internal class ChatEditing(
+    /** What it goes with once it is put back. */
+    val key: String,
+    val item: String, val place: Int, val text: String, val files: List<JSONObject>,
+    /** It left the queue meanwhile, so that its old words cannot go; else it is changed where it waits. */
+    val out: Boolean, val before: ChatWritten) {
+    fun with(before: ChatWritten) = ChatEditing(key, item, place, text, files, out, before)
+
+    fun json(): JSONObject = JSONObject().put("key", key).put("item", item).put("place", place).put("text", text).put("files", JSONArray(files))
+        .put("out", out).put("before", before.json())
+
+    companion object {
+        fun of(json: JSONObject) = ChatEditing(json.getString("key"), json.getString("item"), json.optInt("place"), json.optString("text"),
+            json.list("files"), json.optBoolean("out"), ChatWritten.of(json.getJSONObject("before")))
+    }
+}
+
+/** Words that went with something else than a message: the no to a card, what a compaction is to keep. They are kept until the chat has
+ * answered, and are in the field again where it refused them. */
+internal class ChatAway(val key: String, val words: String, val request: JSONObject, val card: String? = null) {
+    fun json(): JSONObject = JSONObject().put("key", key).put("words", words).put("request", request).putOpt("card", card)
+
+    companion object {
+        fun of(json: JSONObject) = ChatAway(json.getString("key"), json.optString("words"), json.getJSONObject("request"), json.opt("card") as? String)
+    }
+}
+
+private fun JSONObject.list(key: String): List<JSONObject> =
+    optJSONArray(key)?.let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }.orEmpty()
+
+/** Where what is written in chats lies on this phone, by name; what is empty is not kept. */
+internal interface ChatStore {
+    operator fun get(name: String): String?
+    operator fun set(name: String, value: String?)
+    /** All that begin with [prefix]. */
+    fun names(prefix: String): List<String>
+}
+
+/** The app's own preferences: the phone has written them out by the time the app is away from the screen. */
+internal class ChatPreferences(context: Context) : ChatStore {
     private val file = context.getSharedPreferences("chats", Context.MODE_PRIVATE)
-    private val id = "$computer.$chat"
+    override fun get(name: String): String? = file.getString(name, null)
+    override fun set(name: String, value: String?) = file.edit { if (value.isNullOrEmpty()) remove(name) else putString(name, value) }
+    override fun names(prefix: String) = file.all.keys.filter { it.startsWith(prefix) }
+}
+
+/** What is written in one chat, kept on this phone by computer and chat until the chat has it. */
+internal class ChatKeep(private val store: ChatStore, computer: String, chat: String,
     /** Files of messages under way, in the app's own folder. */
-    val folder = File(context.filesDir, "chat-outbox/" + chat.map { if (it.isLetterOrDigit() || it == '-') it else '_' }.joinToString(""))
+    val folder: File,
+    /** The run of the computer's Terminals this chat is in: once they were started anew, a chat without one may only not be back yet. */
+    private val run: String? = null) {
+    private val id = "$computer.$chat"
 
     var draft: String
-        get() = file.getString("draft.$id", "").orEmpty()
-        set(value) { file.edit { putString("draft.$id", value) } }
-    /** The words this phone and the chat last agreed the field holds (0.29): what differs from them was typed here since. */
-    var synced: String
-        get() = file.getString("synced.$id", "").orEmpty()
-        set(value) { file.edit { putString("synced.$id", value) } }
-
+        get() = store["draft.$id"].orEmpty()
+        set(value) { store["draft.$id"] = value }
+    /** What this phone and the chat last agreed the field holds: what differs from it was written here since. */
+    var agreed: ChatField
+        // By its older name it is the words alone.
+        get() = one("agreed", ChatField::of) ?: ChatField(store["synced.$id"].orEmpty())
+        set(value) {
+            put("agreed", value.takeUnless { it == ChatField("") }?.json())
+            store["synced.$id"] = null
+        }
+    /** What stands beside the words, and the card they were begun under. */
+    var beside: ChatWritten
+        get() = one("beside", ChatWritten::of) ?: ChatWritten("")
+        set(value) = put("beside", value.copy(text = "").takeUnless { it.empty && it.card == null }?.json())
+    var editing: ChatEditing?
+        get() = one("editing", ChatEditing::of)
+        set(value) = put("editing", value?.json())
+    var away: List<ChatAway>
+        get() = many("away", ChatAway::of)
+        set(value) = put("away", value.map { it.json() })
     var outbox: List<Outgoing>
-        get() = try {
-            val array = JSONArray(file.getString("outbox.$id", "[]"))
-            (0 until array.length()).map { Outgoing.of(array.getJSONObject(it)) }
-        } catch (_: Exception) { emptyList() }
-        set(value) { file.edit { putString("outbox.$id", JSONArray().apply { value.forEach { put(it.json()) } }.toString()) } }
+        get() = many("outbox", Outgoing::of)
+        set(value) {
+            put("outbox", value.map { it.json() })
+            store["run.$id"] = run.takeIf { value.isNotEmpty() }
+        }
+    /** The file a picture is being taken into, until it is here: the camera may end the app, or turn the phone, meanwhile. */
+    var shot: File?
+        get() = store["shot.$id"]?.let(::File)
+        set(value) { store["shot.$id"] = value?.path }
+    /** Something said here goes as soon as the chat is there. */
+    val sends get() = store["away.$id"] != null || outbox.any { it.why == null }
+
+    /** What was said here and is on its way goes by itself no more, but once the person says so: its words, to be told of. */
+    fun stopped(why: String): String? {
+        val all = outbox
+        outbox = all.map { if (it.why == null) it.with(why = why) else it }
+        return all.filter { it.why == null }.joinToString("\n\n") { it.told }.ifEmpty { null }
+    }
+
+    private fun put(name: String, value: JSONObject?) { store["$name.$id"] = value?.toString() }
+    private fun put(name: String, all: List<JSONObject>) { store["$name.$id"] = if (all.isEmpty()) null else JSONArray(all).toString() }
+    private fun <T> one(name: String, read: (JSONObject) -> T): T? =
+        try { store["$name.$id"]?.let { read(JSONObject(it)) } } catch (_: Exception) { null }
+    private fun <T> many(name: String, read: (JSONObject) -> T): List<T> =
+        try { store["$name.$id"]?.let { JSONObject().put("all", JSONArray(it)).list("all").map(read) }.orEmpty() } catch (_: Exception) { emptyList() }
+
+    companion object {
+        /** The chats in which something was said in this [run] of [computer] that has not gone. */
+        fun said(store: ChatStore, computer: String, run: String): List<String> =
+            "run.$computer.".let { prefix -> store.names(prefix).filter { store[it] == run }.map { it.removePrefix(prefix) } }
+
+        fun of(context: Context, computer: String, chat: String, run: String?) = ChatKeep(ChatPreferences(context), computer, chat,
+            File(context.filesDir, "chat-outbox/" + chat.map { if (it.isLetterOrDigit() || it == '-') it else '_' }.joinToString("")), run)
+    }
 }

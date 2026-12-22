@@ -74,9 +74,21 @@ internal class QuestionKeeper(private val now: () -> Long) {
         followed?.takeIf { it.id == id }?.sent = true
     }
 
-    /** The answer of [id] did not go: it is still open, with all that was chosen and written. */
-    fun unsent(id: String) {
-        followed?.takeIf { it.id == id }?.sent = false
+    /** The answer of [id] did not go: it is still open, with all that was chosen and written. Where it went meanwhile, answered by somebody
+     * else or withdrawn, one's own words of what was [given] are in the field. */
+    fun unsent(id: String, given: QuestionDraft, field: AnswerField) {
+        val asked = followed?.takeIf { it.id == id }
+        if (asked != null) asked.sent = false
+        else {
+            wordsToField(given.words, field)
+            revision++
+        }
+    }
+
+    /** The chat is gone, and with it what it asked: one's own words for that are in the field. */
+    fun end(field: AnswerField) {
+        followed?.let { wordsToField(it.draft.words, field) }
+        followed = null
     }
 
     /** Whether the question [id] stays in sight only for a moment: it takes no answer. */

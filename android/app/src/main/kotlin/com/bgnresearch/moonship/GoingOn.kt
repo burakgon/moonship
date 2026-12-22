@@ -40,6 +40,15 @@ import kotlinx.coroutines.delay
 // is no failure: said in the warning's ink, by the way its plan's stop waits (`planStop`, or of a program before it `usedUp`
 // and `goOn`), with what can be done then, as the window has it (`app/talk/going_on.rs`).
 
+/** What it waits for in one line: "Plan used up until 15:30". */
+@Composable
+internal fun planStopTitle(room: ChatRoom): String {
+    val stop = room.state?.planStop ?: return ""
+    val now = System.currentTimeMillis()
+    val clock = planClock(now / 1000)
+    return planLine(stop, now / 1000) { ResetWords.at(it, now, clock.zone, clock.locale, ending = false) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GoingOn(room: ChatRoom) {
@@ -65,7 +74,7 @@ internal fun GoingOn(room: ChatRoom) {
         (fallback?.let { t(R.string.going_continue_with, it.title) } ?: t(R.string.going_continue_any)) to {
             if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
         })
-    val goNow: Pair<String, () -> Unit> = t(R.string.going_now) to { room.sendWords("continue") }
+    val goNow: Pair<String, () -> Unit> = t(R.string.going_now) to { room.goOnNow() }
     val case = stop.caseAt(seconds)
     // 0.31, as T3 Code's card: used up until a time told, a switch says whether it goes on by itself then; Go on now,
     // Don't go on and Continue with … beside it. Nothing here says "Failed": the turn waits.
@@ -115,7 +124,6 @@ internal fun GoingOn(room: ChatRoom) {
                         overflow = TextOverflow.Ellipsis)
                 }
             }
-            room.problem?.let { Text(said(it), Modifier.padding(top = 6.dp), color = ink.muted, fontSize = 14.sp) }
         }
     }
     if (picking) ContinuePicker(room, null, room.app(R.string.going_go_on_words)) { picking = false }

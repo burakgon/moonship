@@ -1,196 +1,366 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.AnswerPair
+import com.bgnresearch.moonship.kit.AskPlane
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.Net
+import com.bgnresearch.moonship.kit.NetLine
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.StepLine
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.atMost
+import com.bgnresearch.moonship.kit.tells
+import com.bgnresearch.moonship.kit.yields
+import kotlinx.coroutines.delay
 
-/** What stands under the conversation: the plan of the running turn and the composer. */
-@Composable
-internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, tall: androidx.compose.ui.unit.Dp) {
-    // What the agent asks, by its kind: a question takes the composer's place, an approval stands over it.
-    val ask: ChatAsk.Allow? = when (val asked = room.asked) {
-        is ChatAsk.Question -> return QuestionFoot(room, asked.item, tall)
-        is ChatAsk.Allow -> asked
-        null -> null
-    }
-    // On a short screen (a phone on its side) what stands over the composer scrolls in its own room,
-    // and the conversation keeps the rest.
-    val most = tall * .6f
-    val crowded = crowdedWhileWriting()
-    // Each card is met at its beginning, wherever the one before it was scrolled to.
-    val scroll = remember(ask?.item?.id) { ScrollState(0) }
-    Box(Modifier.heightIn(max = most)) {
-        Column(Modifier.verticalScroll(scroll)) {
-            if (!crowded) {
-                WorkStrip(room)
-                GoingOn(room)
-                Blocked(room)
-            }
-            if (ask != null) key(ask.item.id) { AllowCard(room, ask, most) }
-        }
-        // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
-        if (ask != null && room.codeBoxCut) HiddenLines(room, ask.item, Modifier.align(Alignment.BottomCenter))
-    }
-    if (room.writes) ChatComposer(state, session, room) else if (room.state?.working == true) StopAlone(room)
-}
+/** What the one plane over a chat's field shows: the first of these that has something to say, and never two. */
+internal enum class Over {
+    /** The computer is not reached, or the chat is not. */
+    Net,
+    /** Commands or files the word being written may mean. */
+    Suggestions,
+    /** What the agent waits on. */
+    Card,
+    /** The two ways to say what is written while the agent works; of a waiting message that is being changed, to leave it or to put it back. */
+    Ways,
+    /** What the agent is at, and what goes on beside it. */
+    Step,
+    Nothing;
 
-/** The conversation waits for the question, and it stands in the composer's place: it has most of the room, and nearly all
- * while one's own words are written. Its title and its buttons stay in sight, its choices scroll between them; where that
- * leaves them no room (a phone on its side) it scrolls whole. */
-@Composable
-private fun QuestionFoot(room: ChatRoom, card: ChatItem, tall: androidx.compose.ui.unit.Dp) {
-    val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val most = tall * if (writing) .95f else .75f
-    val whole = most < 280.dp
-    Column(Modifier.heightIn(max = most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-        WorkStrip(room)
-        Blocked(room)
-        QuestionCard(room, card, whole)
-    }
-}
-
-/** The foot of a conversation that takes no words here: what can be done is to stop it. */
-@Composable
-private fun StopAlone(room: ChatRoom) {
-    val label = t(R.string.chat_stop)
-    Box(Modifier.fillMaxWidth().padding(end = 18.dp, bottom = 16.dp), contentAlignment = Alignment.CenterEnd) {
-        Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text).clickable(role = Role.Button) { room.stop() }
-            .semantics { contentDescription = label }.testTag("chat-stop"), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
+    companion object {
+        fun of(net: Boolean, suggestions: Boolean, card: Boolean, ways: Boolean, step: Boolean): Over = when {
+            net -> Net
+            suggestions -> Suggestions
+            card -> Card
+            ways -> Ways
+            step -> Step
+            else -> Nothing
         }
     }
 }
 
-/** One strip over the field (0.29, the window's own): at its left what goes on by itself, "1 agent · 2 shells", the time of
- * the oldest and "Asks you" where one of them waits for an answer; at its right the plan's step on now and "2 of 4". Each
- * opens a list. In a narrow column the two stand one over the other; with neither there is no strip. */
+/** What the round button in the field does. */
+internal enum class Act { Send, Queue, Stop, None }
+
+/** What becomes of the words in a chat's field, by what the chat does now. */
+internal data class Saying(
+    /** A turn runs. */
+    val working: Boolean = false,
+    /** A card waits for an answer: a message of its own is read after it. */
+    val asks: Boolean = false,
+    /** The agent reads what is said into its turn at its next step. */
+    val steers: Boolean = false,
+    /** What is said can wait for the turn's end. */
+    val queues: Boolean = true,
+    /** The turn can be stopped from here, now. */
+    val stops: Boolean = false,
+    val empty: Boolean = true,
+    /** The words are the no to the card that stands. */
+    val instead: Boolean = false,
+    /** A waiting message is being changed in the field. */
+    val changing: Boolean = false,
+) {
+    /** Whether what is said with Return or the round button goes now, and does not wait in the queue. */
+    val now: Boolean get() = instead || !asks && (!working || steers)
+    /** Whether there are two ways on from here: they stand over the field, each by its name. */
+    val ways: Boolean get() = changing || working && steers && queues && !empty && !instead
+
+    /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
+    fun act(over: Over): Act = when {
+        working && stops && (empty || over == Over.Ways) -> Act.Stop
+        over == Over.Ways -> Act.None
+        changing || working && !now -> Act.Queue
+        else -> Act.Send
+    }
+}
+
+/** What the agent waits on. */
+internal sealed interface FootCard {
+    /** Tells one card from the next. */
+    val key: String
+
+    /** An approval, or a question. */
+    data class Asks(val ask: ChatAsk) : FootCard { override val key get() = ask.item.id }
+    /** Its plan stopped it. */
+    data object PlanStopped : FootCard { override val key get() = "plan" }
+    /** It is not signed in, or a limit is reached. */
+    data object Blocked : FootCard { override val key get() = "blocked" }
+}
+
+/** Of all that waits what the person is asked comes first. */
+private val ChatRoom.card: FootCard?
+    get() = asked?.let(FootCard::Asks) ?: FootCard.PlanStopped.takeIf { stopsAtPlan } ?: FootCard.Blocked.takeIf { blocked != null }
+
+/** What stands under a conversation: one plane, which shows one thing at a time, and under it the one row with the field. That row is
+ * never taken apart, whatever comes over it: words being written keep their field and their keyboard. */
 @Composable
-internal fun WorkStrip(room: ChatRoom) {
+internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
+    val writing = room.writing
+    val chat = room.state
+    val there = room.host.online
+    val up = keyboardUp()
+    val focuses = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    // The keyboard is up for this field, and for no other.
+    val typing = focused && up
+    val card = room.card
+    val asks = room.asking != null
+    val can = chat?.can.orEmpty()
+    val saying = Saying(
+        // The agent asks also after its turn, and before its first (trust in a folder): then nothing runs that could be stopped or waited for.
+        working = chat?.working == true && (!asks || chat.began != null), asks = asks, steers = "steer" in can, queues = can.isEmpty() || "queue" in can,
+        stops = there && room.connected && "stop" in can, empty = writing.empty, instead = room.instead != null, changing = room.editing != null)
+    val found = if (focused) suggestions(room, session) else null
     val going = room.background()
-    val plan = room.plan()?.takeIf { planSteps(it).isNotEmpty() }
-    if (going.isEmpty() && plan == null) return
-    var list by remember(room) { mutableStateOf(false) }
-    var steps by remember(room) { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val typing = WindowInsets.ime.getBottom(density) > 0
-    val measurer = rememberTextMeasurer()
-    val (words, asks) = goingWords(room, going)
-    val count = plan?.let { planCount(it) }
-    val asking = t(R.string.strip_asks)
-    BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
-        // Side by side where each half keeps its words whole; in a narrower column (a folding phone's cover, 443 dp) one over
-        // the other. While one types there, each says less, "1 agent · 1 shell" and "2 of 4", and the two stand in one row
-        // where that fits.
-        val narrow = maxWidth < 480.dp
-        val short = narrow && typing && going.isNotEmpty() && plan != null && with(density) {
-            fun wide(text: String, size: Float, strong: Boolean = false) = measurer.measure(text,
-                TextStyle(fontSize = size.sp, fontWeight = if (strong) FontWeight.Medium else null), maxLines = 1).size.width.toDp()
-            // Each half: its padding, its sign, its words and gaps, the arrow.
-            val left = 28.dp + 15.dp + 8.dp + wide(words, 14.5f) + (if (asks) 8.dp + wide(asking, 13f, true) else 0.dp) + 8.dp + 14.dp
-            val right = 28.dp + 15.dp + 8.dp + wide(count ?: "", 14.5f) + 8.dp + 14.dp
-            left + right + 1.dp <= maxWidth
-        }
-        val shape = RoundedCornerShape(14.dp)
-        val ground = ink.text.copy(alpha = .06f)
-        if (!short && (narrow || going.isEmpty() || plan == null)) Column(Modifier.fillMaxWidth().clip(shape).background(ground)) {
-            if (going.isNotEmpty()) GoingHalf(room, going, Modifier.fillMaxWidth()) { list = true }
-            if (going.isNotEmpty() && plan != null) HorizontalDivider(color = ink.hairline)
-            if (plan != null) PlanHalf(plan, Modifier.fillMaxWidth()) { steps = true }
-        } else if (plan != null) Row(Modifier.fillMaxWidth().clip(shape).background(ground), verticalAlignment = Alignment.CenterVertically) {
-            GoingHalf(room, going, Modifier.weight(1f), short) { list = true }
-            Box(Modifier.width(1.dp).height(24.dp).background(ink.hairline))
-            PlanHalf(plan, if (short) Modifier else Modifier.weight(1f), short) { steps = true }
-        }
+    val ended = stood(room.ended)
+    val over = Over.of(!there || room.refused != null || ended, found?.shows == true, card != null, saying.ways, chat?.working == true || going.isNotEmpty())
+    var page by remember { mutableStateOf<FootPage?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val opens = { next: FootPage ->
+        keyboard?.hide()
+        if (next == FootPage.Context) room.panel = "context" else page = next
     }
-    if (list) GoingSheet(room) { list = false }
-    if (steps && plan != null) PlanSheet(plan) { steps = false }
+    val does = ChatDoes(state, room, saying, opens)
+    // A card that comes while nothing is written has the room of the keyboard. Words being written keep it, and the card waits under its title.
+    LaunchedEffect(card?.key) { if (card is FootCard.Asks && typing && writing.empty) focuses.clearFocus() }
+    Column(Modifier.fillMaxWidth()) {
+        val inside = Modifier.padding(start = FOOT_SIDE, end = FOOT_SIDE, bottom = 4.dp)
+        when (over) {
+            Over.Net -> FootNet(state, session, room, ended, inside)
+            Over.Suggestions -> if (found != null) SuggestionList(found, inside) { does.choose(found, it) }
+            Over.Card -> if (card != null) CardSlot(room, card, typing, inside) { focuses.clearFocus() }
+            Over.Ways -> TwoWays(room, does, inside)
+            Over.Step -> WorkLine(room, saying.working, going, inside.yields()) { page = it }
+            Over.Nothing -> Unit
+        }
+        FootNotes(room, inside)
+        // What is written stays in sight also where the conversation takes no words any more.
+        if (room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens,
+            // A question's own words have the keyboard: the room is theirs until it goes down.
+            Modifier.awayWhile { up && !focused && (card as? FootCard.Asks)?.ask is ChatAsk.Question && over == Over.Card }) { focused = it }
+        else StopRow(state, session, room, saying, over)
+    }
+    when (page) {
+        FootPage.Starts -> ChatStartsWith(room) { page = null }
+        FootPage.May -> MaySheet(room) { page = null }
+        FootPage.Going -> GoingSheet(room) { page = null }
+        FootPage.Steps -> room.plan()?.let { PlanSheet(it) { page = null } }
+        FootPage.Clear -> Confirm(t(R.string.slash_clear_title), t(R.string.slash_clear_body), t(R.string.slash_clear_go), { page = null }) {
+            page = null
+            room.clear()
+        }
+        FootPage.Context, null -> Unit
+    }
 }
 
-/** "1 agent · 2 shells", and whether a question of one of them waits. */
+/** A conversation, the [feed], over its [foot]. While it is followed its end stands right over the foot, however high that becomes. Where
+ * somebody scrolled up to read, the lines they read stay where they are: what comes into the foot covers what is under them. */
 @Composable
-private fun goingWords(room: ChatRoom, going: List<ChatItem>): Pair<String, Boolean> {
+internal fun OverFoot(list: LazyListState, follows: () -> Boolean, modifier: Modifier = Modifier, foot: @Composable () -> Unit, feed: @Composable () -> Unit) {
+    val was = remember { intArrayOf(-1) }
+    Layout(listOf(feed, foot), modifier) { (feeds, feet), constraints ->
+        val low = feet.first().measure(constraints.copy(minHeight = 0))
+        val grown = if (was[0] < 0) 0 else low.height - was[0]
+        was[0] = low.height
+        // The list is laid out from its end, so it would move with the foot.
+        if (grown != 0 && !follows()) Snapshot.withoutReadObservation {
+            if (!list.isScrollInProgress) list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + grown)
+        }
+        val high = (constraints.maxHeight - low.height).coerceAtLeast(0)
+        val over = feeds.first().measure(Constraints.fixed(constraints.maxWidth, high))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            over.place(0, 0)
+            low.place(0, high)
+        }
+    }
+}
+
+/** What the foot leads to beyond itself. */
+internal enum class FootPage {
+    /** The model, the effort and the plan of the profile the chat runs in. */
+    Starts,
+    /** What fills the conversation. */
+    Context,
+    /** What each mode lets the agent do, in a line each. */
+    May,
+    /** What goes on beside the conversation. */
+    Going,
+    /** The steps of the plan. */
+    Steps,
+    /** Whether the conversation is to begin anew. */
+    Clear,
+}
+
+/** A moment without a name is no end: the Terminal's program may only be starting anew. */
+@Composable
+private fun stood(gone: Boolean): Boolean {
+    var stands by remember { mutableStateOf(false) }
+    LaunchedEffect(gone) {
+        if (gone) delay(1_000)
+        stands = gone
+    }
+    return gone && stands
+}
+
+/** Whether the keyboard is up, for whatever field. */
+@Composable
+internal fun keyboardUp(): Boolean {
+    val density = LocalDensity.current
+    val keys = WindowInsets.ime
+    val up by remember(density, keys) { derivedStateOf { keys.getBottom(density) > 0 } }
+    return up
+}
+
+/** Gives its room up while it is [away], and is there again after it as it was: its field is not made anew. */
+private fun Modifier.awayWhile(away: () -> Boolean) = layout { measurable, constraints ->
+    val placed = measurable.measure(constraints)
+    if (away()) layout(placed.width, 0) {} else layout(placed.width, placed.height) { placed.place(0, 0) }
+}
+
+/** The way to the computer, to the chat on it, and to a conversation that ended in its Terminal while something was still written for it. */
+@Composable
+private fun FootNet(state: WorkspaceState, session: Session, room: ChatRoom, ended: Boolean, modifier: Modifier) {
+    val refused = room.refused
+    when {
+        !room.host.online -> ConnectionLine(state.fleet, room.host, modifier, tag = "net")
+        ended -> NetLine(Net.Failed, if (room.outbox.isEmpty()) t(R.string.foot_ended) else pluralStringResource(R.plurals.foot_ended_unsent, room.outbox.size, room.outbox.size), modifier, "chat-ended",
+            t(R.string.chat_show_terminal)) { room.host.endTalk(session) }
+        // Over an empty page its reason is said there, at length.
+        refused != null -> NetLine(Net.Failed, if (room.items.isEmpty()) t(R.string.form_no_chat) else said(refused), modifier, "chat-refused",
+            t(R.string.chat_try_again)) { room.attach() }
+    }
+}
+
+/** What the agent waits on, in the plane's place. While one types in the field it is [folded] to its title, so that the words have the
+ * room, and a press on that puts the keyboard down and has all of it back. */
+@Composable
+private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, modifier: Modifier, unfold: () -> Unit) {
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    when (card) {
+        is FootCard.Asks -> when (val ask = card.ask) {
+            is ChatAsk.Allow -> if (folded) FoldedCard(visible(said(ask.item.title), breaks = false).ifEmpty { t(R.string.chat_allow_title) }, Status.Question, modifier, unfold)
+            else {
+                // Each card is met at its beginning, wherever the one before it was scrolled to.
+                val scroll = remember(ask.item.id) { ScrollState(0) }
+                Box(Modifier.atMost(.62f)) {
+                    Column(Modifier.verticalScroll(scroll)) { key(ask.item.id) { AllowCard(room, ask, window * .6f) } }
+                    // Over the foot of the room, taking no room of its own: what of the asked command is out of sight.
+                    if (room.codeBoxCut) HiddenLines(room, ask.item, Modifier.align(Alignment.BottomCenter))
+                }
+            }
+            is ChatAsk.Question -> if (folded) FoldedCard(visible(room.questionTitle(ask.item), breaks = false), Status.Question, modifier, unfold)
+            else {
+                val density = LocalDensity.current
+                val keys = WindowInsets.ime
+                // Nearly all the room while one's own words are written for it. Where that is not enough for its title and its answers too,
+                // it scrolls whole.
+                val own by remember(density, keys) { derivedStateOf { keys.getBottom(density) > 0 } }
+                val most = if (own) .92f else .74f
+                val whole by remember(density, keys, window, most) { derivedStateOf { (window - with(density) { keys.getBottom(density).toDp() }) * most < 280.dp } }
+                Column(Modifier.atMost(most).then(if (whole) Modifier.verticalScroll(rememberScrollState()) else Modifier)) { QuestionCard(room, ask.item, whole) }
+            }
+        }
+        FootCard.PlanStopped -> if (folded) FoldedCard(planStopTitle(room), Status.Limit, modifier.yields(), unfold)
+            else Column(Modifier.atMost(.62f).verticalScroll(rememberScrollState())) { GoingOn(room) }
+        FootCard.Blocked -> Box(Modifier.yields()) { Blocked(room) }
+    }
+}
+
+@Composable
+private fun FoldedCard(title: String, sign: Status, modifier: Modifier, unfold: () -> Unit) =
+    AskPlane(sign, title, modifier, "card-folded", folded = true, unfold = unfold)
+
+/** The two ways on, by their names. While the agent works: into its turn, or after it. Of a waiting message that is being changed: as it
+ * was, or as it is now, both at its place. */
+@Composable
+private fun TwoWays(room: ChatRoom, does: ChatDoes, modifier: Modifier) {
+    val writing = room.writing
+    val ready = !writing.waits
+    if (writing.editing != null) AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) }, modifier,
+        mainEnabled = ready && !writing.empty, busy = writing.waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
+    else AnswerPair(t(R.string.foot_send_now), t(R.string.foot_queue), { does.send(true) }, { does.send(false) }, modifier,
+        plainEnabled = ready, busy = writing.waits, plainTag = "chat-send-now", mainTag = "chat-queue-button")
+}
+
+/** What the agent is at, in one line: the step of its plan and how far along that is, what goes on beside it and for how long; or, once its
+ * turn is over, what it left going on. A press opens what there is to read about it. */
+@Composable
+private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, modifier: Modifier, open: (FootPage) -> Unit) {
+    val steps = room.plan()?.let(::planSteps).orEmpty()
+    val at = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 } ?: steps.indexOfFirst { it.optString("state") != "done" }
     val agents = going.count { it.json.optString("verb") == "agent" }
     val shells = going.size - agents
-    val words = listOfNotNull(
-        agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_agents, it, it) },
-        shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) },
-    ).joinToString(", ")
+    val beside = listOfNotNull(agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_agents, it, it) },
+        shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) }).joinToString(" · ")
+    val began = room.state?.began?.takeIf { working && it > 0 } ?: going.mapNotNull { item -> item.json.optLong("began", 0).takeIf { it > 0 } }.minOrNull()
+    val now = clockOf(room.host)
+    val time = began?.let { now - it }?.takeIf { it >= 1_000 }?.let { duration(it) }
     val ids = going.mapTo(HashSet()) { it.id }
-    return words to room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
+    val asks = going.isNotEmpty() && room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
+    val asked = t(R.string.strip_asks)
+    val page = if (going.isNotEmpty()) FootPage.Going else if (steps.isNotEmpty()) FootPage.Steps else null
+    val status = "status" in room.state?.can.orEmpty()
+    StepLine(
+        when {
+            !working -> beside
+            at >= 0 -> said(steps[at].optString("text"))
+            else -> t(R.string.kit_working)
+        }, modifier,
+        when (page) { FootPage.Going -> "chat-going"; FootPage.Steps -> "chat-plan"; else -> "chat-step" },
+        count = if (working && steps.isNotEmpty()) "${if (at < 0) steps.size else at + 1}/${steps.size}" else null,
+        detail = if (asks) asked else listOfNotNull(beside.takeIf { working && it.isNotEmpty() }, time).joinToString(" · ").ifEmpty { null },
+        short = if (asks) asked else time, asks = asks,
+        open = if (page != null) ({ open(page) }) else if (status) ({ room.panel = "status" }) else null)
 }
 
-/** "2 of 4", or "All done" once every step is. */
+/** What the field has to say of its words: that they were a question's, and why something was not done. */
 @Composable
-private fun planCount(plan: ChatItem): String {
-    val steps = planSteps(plan)
-    val done = steps.count { it.optString("state") == "done" }
-    if (done == steps.size) return t(R.string.strip_all_done)
-    val now = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 }
-        ?: steps.indexOfFirst { it.optString("state") == "next" }.coerceAtLeast(0)
-    return t(R.string.chat_plan_of, now + 1, steps.size)
+private fun FootNotes(room: ChatRoom, modifier: Modifier) {
+    val writing = room.writing
+    if (writing.note == QuestionKeeper.MOVED) FootNote(t(R.string.chat_question_moved), ink.warning, "chat-field-note", modifier) { writing.note = null }
+    writing.problem?.let { FootNote(said(it), ink.danger, "chat-problem", modifier) { writing.problem = null } }
 }
 
-/** What goes on by itself; [short] while one types in a narrow column: without the time of the oldest. */
 @Composable
-private fun GoingHalf(room: ChatRoom, going: List<ChatItem>, modifier: Modifier, short: Boolean = false, open: () -> Unit) {
-    val (words, asks) = goingWords(room, going)
-    val oldest = going.minByOrNull { it.json.optLong("began", Long.MAX_VALUE) } ?: going.first()
-    val time = since(room, oldest)?.takeIf { it >= 1_000 && !short }?.let { duration(it) }
-    Row(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp).testTag("chat-going"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        WorkSign(size = 15.dp)
-        // The words take what the time and "Asks you" leave, and give way only to them: the arrow keeps the end.
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(words, Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (time != null) Text(time, color = ink.quiet, fontSize = 13.sp, maxLines = 1)
-            if (asks) Text(t(R.string.strip_asks), color = ink.warning, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        }
-        Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
-    }
-}
-
-/** The plan's step on now and "2 of 4"; [short] while one types in a narrow column: "2 of 4" alone. */
-@Composable
-private fun PlanHalf(plan: ChatItem, modifier: Modifier, short: Boolean = false, open: () -> Unit) {
-    val steps = planSteps(plan)
-    val done = steps.count { it.optString("state") == "done" }
-    val all = done == steps.size
-    val now = steps.indexOfFirst { it.optString("state") == "doing" }.takeIf { it >= 0 }
-        ?: steps.indexOfFirst { it.optString("state") == "next" }.coerceAtLeast(0)
-    Row(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp).testTag("chat-plan"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (all) Glyph(G.CircleCheck, tint = ink.good, size = 15.dp) else WorkSign(size = 15.dp)
-        if (short) Text(planCount(plan), color = ink.text, fontSize = 14.5.sp, maxLines = 1)
-        else {
-            // "Step 2 of 3 · Fold the field under the keys" (0.31): where it is first, then what.
-            Text(if (all) t(R.string.strip_all_done) else t(R.string.chat_plan_step, now + 1, steps.size) + " · " + said(steps[now].optString("text")),
-                Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
-    }
-}
+private fun FootNote(words: String, tint: Color, tag: String, modifier: Modifier, dismiss: () -> Unit) =
+    NameText(words, modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = t(R.string.close), role = Role.Button, onClick = dismiss)
+        .testTag(tag).padding(horizontal = 4.dp, vertical = 4.dp).tells(words), color = tint, style = Type.second)

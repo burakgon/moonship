@@ -30,14 +30,16 @@ internal fun answersBeside(plain: Int, main: Int, gap: Int, room: Int): Boolean 
 
 /** Two named answers: the plain one, and the one the screen leads to, in blue. "Deny" and "Allow", "Queue" and "Send Now". Side by
  * side and equally wide while both fit; above each other when they do not (large text, a narrow screen), the leading one on top as a
- * dialog stacks them, and nothing cut short. [danger] where the plain one ends or destroys something. */
+ * dialog stacks them, and nothing cut short. [danger] where the plain one ends or destroys something. Each has its name for a test
+ * after the pair's [tag], or one of its own. */
 @Composable
 internal fun AnswerPair(plain: String, main: String, onPlain: () -> Unit, onMain: () -> Unit, modifier: Modifier = Modifier, tag: String = "",
-    danger: Boolean = false, plainEnabled: Boolean = true, mainEnabled: Boolean = true, busy: Boolean = false) {
+    danger: Boolean = false, plainEnabled: Boolean = true, mainEnabled: Boolean = true, busy: Boolean = false,
+    plainTag: String = if (tag.isEmpty()) "" else "$tag-plain", mainTag: String = if (tag.isEmpty()) "" else "$tag-main") {
     Layout({
         // As the row reads: the plain answer first, also for TalkBack.
-        PlainAnswer(plain, tag = if (tag.isEmpty()) "" else "$tag-plain", danger = danger, enabled = plainEnabled, onClick = onPlain)
-        MainAnswer(main, tag = if (tag.isEmpty()) "" else "$tag-main", enabled = mainEnabled, busy = busy, onClick = onMain)
+        PlainAnswer(plain, tag = plainTag, danger = danger, enabled = plainEnabled, onClick = onPlain)
+        MainAnswer(main, tag = mainTag, enabled = mainEnabled, busy = busy, onClick = onMain)
     }, modifier.tagged(tag)) { (first, second), constraints ->
         val gap = Measure.gap.roundToPx()
         val room = constraints.maxWidth

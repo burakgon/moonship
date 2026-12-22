@@ -256,6 +256,43 @@ class ChatGrowthTest {
         stop.cancel()
     }
 
+    @Test fun whatStoodInTheFieldAndWhatNobodyWaitsForAreNotSaidAgain() = runBlocking<Unit> {
+        val loop = Loop()
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        var why: LinkException? = null
+        val draft = launch(start = CoroutineStart.UNDISPATCHED) { try { line.draft("Half") } catch (lost: LinkException) { why = lost } }
+        val left = launch(start = CoroutineStart.UNDISPATCHED) { line.rewind("u1", files = true) }
+        val said = launch(start = CoroutineStart.UNDISPATCHED) { line.send("Go on", key = "k1") }
+        assertEquals(listOf("draft", "rewind", "send"), line.pending.map { it.getString("do") })
+        left.cancel()
+        left.join()
+        line.close()
+        draft.join()
+        assertEquals(Failure.Offline, why?.failure)
+        loop.said.clear()
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        assertEquals(listOf("send"), loop.said.filter { it.has("do") }.map { it.getString("do") })
+        said.cancel()
+    }
+
+    @Test fun aChatThatWasOnceRefusedIsLostLikeAnyOtherAfterwards() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        var end: (LinkException) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        fun connect() = line.connect { _, got, ended -> receive = got; end = ended; loop }
+        connect()
+        receive("{\"error\":\"Terminal 4 holds no chat.\"}\n".encodeToByteArray())
+        end(LinkException(Failure.Offline))
+        assertEquals("Terminal 4 holds no chat.", line.refused)
+        connect()
+        assertNull(line.refused)
+        end(LinkException(Failure.Offline))
+        assertNull(line.refused)
+        assertEquals(Failure.Offline, line.problem?.failure)
+    }
+
     @Test fun growthThatDoesNotFitAsksForTheItemWholeAndAnotherEpochDropsAll() {
         val loop = Loop()
         var receive: (ByteArray) -> Unit = {}

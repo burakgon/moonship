@@ -1,0 +1,239 @@
+package com.bgnresearch.moonship
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.text.format.Formatter
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.OneRow
+import com.bgnresearch.moonship.kit.TurningRing
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.fades
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/** What the phone is asked for to go with a chat's words: photos of its own, one of the camera's, files, what was copied.
+ *
+ * Each is asked for under a name of this chat's, and not under the place of a button on the screen: while the phone shows its photos or its
+ * camera it may fold, turn or let the app go, and what was chosen still comes to the message it was chosen for. */
+internal class ChatPickers(private val room: ChatRoom, private val app: Context) {
+    private val writing = room.writing
+    private var photos: ActivityResultLauncher<PickVisualMediaRequest>? = null
+    private var files: ActivityResultLauncher<Array<String>>? = null
+    private var camera: ActivityResultLauncher<Uri>? = null
+    private var allow: ActivityResultLauncher<String>? = null
+    /** Several chosen at once come in the order they were chosen, however long each takes to read. */
+    private val order = Mutex()
+
+    fun register(registry: ActivityResultRegistry) {
+        val name = "chat-${room.host.id}-${room.chat}"
+        photos = registry.register("$name-photo", ActivityResultContracts.PickMultipleVisualMedia(PHOTOS)) { all -> for (uri in all) take(uri, image = true) }
+        files = registry.register("$name-file", ActivityResultContracts.OpenMultipleDocuments()) { all -> for (uri in all) take(uri, image = false) }
+        camera = registry.register("$name-camera", ActivityResultContracts.TakePicture()) { taken -> if (taken) developed() else writing.shot = null }
+        allow = registry.register("$name-allow", ActivityResultContracts.RequestPermission()) { granted ->
+            val shot = writing.shot
+            if (granted && shot != null) {
+                if (!open(camera, uri(shot))) writing.shot = null
+            } else {
+                writing.shot = null
+                if (!granted) room.host.notice = R.string.foot_no_camera
+            }
+        }
+    }
+
+    fun unregister() {
+        for (one in listOfNotNull(photos, files, camera, allow)) one.unregister()
+        photos = null
+        files = null
+        camera = null
+        allow = null
+    }
+
+    fun photo() { open(photos, PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    fun file() { open(files, arrayOf("*/*")) }
+
+    /** Goes to the app that has it, unless the phone has none: then that is said. */
+    private fun <T> open(way: ActivityResultLauncher<T>?, with: T): Boolean = try {
+        way?.launch(with)
+        true
+    } catch (_: ActivityNotFoundException) {
+        room.host.notice = R.string.foot_no_app
+        false
+    }
+
+    fun photograph() {
+        writing.shot = File(File(app.cacheDir, "exports").apply { mkdirs() }, "Photo-${System.currentTimeMillis()}.jpg")
+        allow?.launch(Manifest.permission.CAMERA)
+    }
+
+    /** The camera's picture is there. One that nobody told of, for the app was gone meanwhile, is taken too. */
+    fun developed() {
+        val shot = writing.shot ?: return
+        writing.shot = null
+        if (shot.length() > 0) take(uri(shot), image = true)
+    }
+
+    /** Waits for whoever tells of a picture before it is looked for. */
+    suspend fun late() {
+        if (writing.shot?.takeIf { it.length() > 0 } == null) return
+        delay(2_000)
+        developed()
+    }
+
+    private fun uri(file: File): Uri = FileProvider.getUriForFile(app, app.packageName + ".exports", file)
+
+    /** What was copied: a picture or a file goes with the words, where that takes [files]; words go where the caret is. */
+    fun paste(files: Boolean) {
+        val clip = app.getSystemService(ClipboardManager::class.java)?.primaryClip
+        val uris = clip?.let { all -> (0 until all.itemCount).mapNotNull { all.getItemAt(it).uri } }.orEmpty()
+        if (uris.isNotEmpty() && files) return uris.forEach { take(it, image = app.contentResolver.getType(it)?.startsWith("image/") == true) }
+        val words = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
+        if (words.isNullOrEmpty()) room.host.notice = R.string.clipboard_empty else writing.insert(words)
+    }
+
+    private fun take(uri: Uri, image: Boolean) = writing.take(null, { room.host.notice = R.string.failure_read }) {
+        order.withLock {
+            val staged = Attachment.read(app, uri, image)
+            try {
+                val target = File(writing.folder.apply { mkdirs() }, UUID.randomUUID().toString() + "-" + staged.name.replace('/', '_'))
+                withContext(Dispatchers.IO) { staged.file.copyTo(target) }
+                val type = app.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
+                ChatFile(staged.name, type ?: "application/octet-stream", target.length(), target, staged.image)
+            } finally {
+                staged.close()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun chatPickers(room: ChatRoom): ChatPickers {
+    val app = LocalContext.current.applicationContext
+    val registry = checkNotNull(LocalActivityResultRegistryOwner.current).activityResultRegistry
+    val pickers = remember(room) { ChatPickers(room, app) }
+    DisposableEffect(pickers, registry) {
+        pickers.register(registry)
+        onDispose { pickers.unregister() }
+    }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(pickers, owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { pickers.late() } }
+    return pickers
+}
+
+/** What goes with the words, over them in the pill: each file with its size, those that are being read, and what a window put beside the words,
+ * each with its way out. */
+@Composable
+internal fun ChatEnclosed(room: ChatRoom) {
+    val writing = room.writing
+    val here = writing.editing?.key
+    val reading = writing.reading.filter { it.of == here }
+    if (writing.files.isEmpty() && reading.isEmpty() && writing.quotes.isEmpty() && writing.kept.isEmpty()) return
+    val scroll = rememberScrollState()
+    val app = LocalContext.current
+    // One row, however large the words: the words over the keyboard need the room more.
+    OneRow {
+        Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(CORNER))
+            .fades(16.dp, vertical = false, { if (scroll.canScrollBackward) 0f else 1f }, { if (scroll.canScrollForward) 0f else 1f }).horizontalScroll(scroll)
+            .testTag("chat-files"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (quote in writing.quotes) Enclosed(quote.optString("from").ifEmpty { t(R.string.foot_quote) }, quote.optString("text").trim().lineSequence().firstOrNull(),
+                { Glyph(G.MessagesSquare, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
+            for (file in writing.kept) Enclosed(named(file), size(app, file), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
+            for (file in writing.files) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { writing.remove(file) }
+            for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, null)
+        }
+    }
+}
+
+private fun named(file: JSONObject) = file.optString("name").ifEmpty { file.optString("path").substringAfterLast('/') }
+private fun size(app: Context, file: JSONObject) = file.optLong("bytes").takeIf { it > 0 }?.let { Formatter.formatShortFileSize(app, it) }
+
+@Composable
+private fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, remove: (() -> Unit)?) {
+    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { sign() }
+        Column(Modifier.padding(start = 2.dp, end = if (remove == null) 12.dp else 0.dp).widthIn(max = 150.dp)) {
+            Text(name, color = ink.text, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (!note.isNullOrEmpty()) Text(note, color = ink.muted, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (remove != null) {
+            val label = t(R.string.foot_remove, name)
+            Box(Modifier.width(40.dp).height(Measure.target).clickable(role = Role.Button, onClick = remove).semantics { contentDescription = label },
+                contentAlignment = Alignment.Center) { Glyph(G.X, tint = ink.muted, size = 16.dp) }
+        }
+    }
+}
+
+/** A picture as itself, small; any other file as a file. One that was chosen before the app ended is read again. */
+@Composable
+private fun Thumb(file: ChatFile) {
+    val picture by produceState(file.image, file) {
+        if (value == null && file.type.startsWith("image/")) value = withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.file.path, bounds)
+            var part = 1
+            while (minOf(bounds.outWidth, bounds.outHeight) / (part * 2) >= 160) part *= 2
+            BitmapFactory.decodeFile(file.file.path, BitmapFactory.Options().apply { inSampleSize = part })
+        }
+    }
+    val shown = picture
+    if (shown == null) Glyph(G.File, tint = ink.muted, size = 18.dp)
+    else Image(remember(shown) { shown.asImageBitmap() }, null, Modifier.size(44.dp), contentScale = ContentScale.Crop)
+}
+
+private val CORNER = 14.dp
+/** As many photos as can be chosen at once. */
+private const val PHOTOS = 4

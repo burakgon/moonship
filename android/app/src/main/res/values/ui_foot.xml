@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A chat's field, and what can be done with the words in it. -->
+    <string name="foot_message">Message</string>
+    <string name="foot_instead">Or what should it do?</string>
+    <string name="foot_queue">Queue</string>
+    <string name="foot_send_now">Send Now</string>
+    <string name="foot_cancel_edit">Cancel Edit</string>
+    <string name="foot_file_waits">Reading a file</string>
+    <string name="foot_a_file">A file</string>
+    <string name="foot_quote">A quote</string>
+    <string name="foot_remove">Remove %1$s</string>
+    <string name="foot_no_camera">Moonship may not use the camera. Allow it in the phone’s settings.</string>
+    <string name="foot_no_app">No app on this phone can do that.</string>
+    <string name="foot_ended">The conversation ended in its Terminal.</string>
+    <plurals name="foot_ended_unsent">
+        <item quantity="one">The conversation ended in its Terminal. Your message was not sent.</item>
+        <item quantity="other">The conversation ended in its Terminal. Your %d messages were not sent.</item>
+    </plurals>
+    <string name="foot_closed_unsent">A chat was closed. What you wrote there was not sent.</string>
+
+    <!-- What goes with the words, under "+", and what is offered while they are written. -->
+    <string name="foot_add">Add</string>
+    <string name="foot_mention">Mention a File</string>
+    <string name="foot_command">Command</string>
+    <string name="foot_paste">Paste from Clipboard</string>
+    <string name="foot_photo">Photo…</string>
+    <string name="foot_camera">Camera…</string>
+    <string name="foot_file">File…</string>
+    <string name="foot_reading_files">Reading the workspace’s files…</string>
+    <string name="foot_no_files">The workspace’s files could not be read.</string>
+
+    <!-- Who answers, and what it may do unasked: in a menu, and in one word beside its mark. -->
+    <string name="who_ask">Ask</string>
+    <string name="who_edits">Accept Edits</string>
+    <string name="who_plan">Plan</string>
+    <string name="who_auto">Auto</string>
+    <string name="who_full">Full Access</string>
+    <string name="who_asks_word">Asks</string>
+    <string name="who_edits_word">Edits</string>
+    <string name="who_may">What It May Do</string>
+    <string name="who_may_more">What It May Do…</string>
+    <string name="who_give_full">Give %1$s Full Access?</string>
+    <string name="who_little_left">The conversation is nearly full</string>
+
+    <!-- The conversation in its other form. -->
+    <string name="form_not_done">%1$s is not done yet</string>
+    <string name="form_doing">Now: %1$s</string>
+    <string name="form_stops">This stops what it does now. The conversation goes on from there.</string>
+    <string name="form_no_terminal">The Terminal did not open</string>
+    <string name="form_no_chat">The chat did not open</string>
+
+    <!-- The messages that wait at a conversation’s end. -->
+    <string name="wait_turn">Sent when the turn ends</string>
+    <string name="wait_held">Waits</string>
+    <string name="wait_changing">Being changed in the field. Queue puts it back here.</string>
+    <string name="wait_change_first">Queue or put back the one being changed first.</string>
+</resources>

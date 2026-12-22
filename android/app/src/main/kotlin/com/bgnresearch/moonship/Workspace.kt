@@ -51,12 +51,13 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
             val chat = live?.let { host.chat(it.id) }
             // A chat going on as a Terminal shows the agent's own program; the room still listens for its way back.
             chat?.let { LaunchedEffect(it, host.bridge, host.connectionId, host.interactive) { it.attach() } }
-            chat?.formQuestion?.let { form -> FormQuestion(chat, form) }
             // A conversation that goes on in its Terminal shows as a chat without a word to its program.
             val talk = live?.takeIf { it.talk.chat }?.let { host.talk(it.id) }
-            // Its end brings the Terminal back; a moment without a name is none.
-            LaunchedEffect(live, live?.talk?.chat, talk == null, talk?.over) {
-                if (live == null || !live.talk.chat || host.chat(live.id) != null || talk != null && !talk.over) return@LaunchedEffect
+            // Its end brings the Terminal back; a moment without a name is none. What is still written for it stays in sight, with the way
+            // to the Terminal.
+            val unsaid by remember(talk) { derivedStateOf { talk?.writing?.unsaid == true } }
+            LaunchedEffect(live, live?.talk?.chat, talk == null, talk?.over, unsaid) {
+                if (live == null || !live.talk.chat || host.chat(live.id) != null || talk != null && (!talk.over || unsaid)) return@LaunchedEffect
                 delay(1_000)
                 host.endTalk(live)
             }
@@ -72,8 +73,8 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
                 } else NoTab(state)
                 // What stands between the person and the computer lies over the session and moves nothing in it: a line that came into the
                 // column would give a program another size, and take the words from under the eyes of who reads.
-                // A file has its own tools at the top: there it lies at the bottom.
-                if (active != null) Box(Modifier.align(if (document == null) Alignment.TopCenter else Alignment.BottomCenter)) { Status(fleet, host) }
+                // A file has its own tools at the top: there it lies at the bottom. A chat says it at its foot, over the field.
+                if (active != null && room == null) Box(Modifier.align(if (document == null) Alignment.TopCenter else Alignment.BottomCenter)) { Status(fleet, host) }
             }
             if (active != null && active.document == null && room == null) SessionFoot(state, active)
         }

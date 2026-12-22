@@ -1,20 +1,17 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,127 +23,266 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.AtFirstLine
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.HeadControl
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.MenuRows
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.Notice
+import com.bgnresearch.moonship.kit.Notices
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.WordsAndEnd
+import com.bgnresearch.moonship.kit.grown
+import kotlinx.coroutines.delay
 
-/** The messages that wait (0.29, as the window's cards): each changed, sent now, taken away or moved; Send All Now where
- * several wait; paused after a stop with Clear All and Resume. Three show, the rest behind "N more wait". While the keyboard
- * is up they fold to one line, "3 waiting", so that the conversation keeps its room. A computer of before 0.29 (no "move" in
- * `can`) has what it had: change, take away, and send what was held. */
-@Composable
-internal fun Queue(room: ChatRoom) {
-    val chat = room.state ?: return
-    val waiting = room.waiting
-    if (waiting.isEmpty() && chat.held == null) return
-    if (crowdedWhileWriting()) return
-    val cards = "move" in chat.can
-    val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    var unfolded by remember(room) { mutableStateOf(false) }
-    var all by remember(room) { mutableStateOf(false) }
-    var clearing by remember(room) { mutableStateOf(false) }
-    LaunchedEffect(typing) { if (!typing) unfolded = false }
-    Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().testTag("chat-queue-list"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (typing && !unfolded && waiting.isNotEmpty() && room.editing == null) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .06f))
-                .clickable(role = Role.Button) { unfolded = true }.padding(horizontal = 14.dp).testTag("queue-folded"),
-                verticalAlignment = Alignment.CenterVertically) {
-                Glyph(G.Clock3, tint = ink.quiet, size = 15.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(pluralStringResource(R.plurals.queue_waiting, waiting.size, waiting.size) +
-                    if (chat.held != null) " · " + t(R.string.queue_paused) else "", Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
-            }
-            return@Column
-        }
-        chat.held?.let { held ->
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(said(held), Modifier.weight(1f), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
-                if (cards && waiting.size > 1) QueueButton(t(R.string.queue_clear_all), "queue-clear-all") { clearing = true }
-                QueueButton(t(if (cards) R.string.queue_resume else R.string.chat_send_waiting), "chat-go", strong = true) { room.go() }
-            }
-        }
-        // Three stand; on a phone held sideways one, so that the conversation keeps a few lines over them.
-        val most = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480) 1 else 3
-        val shown = if (all || waiting.size <= most) waiting else waiting.take(most)
-        for ((place, item) in shown.withIndex()) Card(room, item, place, waiting.size, cards)
-        if (waiting.size > most || cards && waiting.size > 1 && chat.held == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (waiting.size > most) QueueButton(if (all) t(R.string.queue_fewer)
-                else pluralStringResource(R.plurals.queue_more, waiting.size - most, waiting.size - most), "queue-all") { all = !all }
-            Spacer(Modifier.weight(1f))
-            if (cards && waiting.size > 1 && chat.held == null) QueueButton(t(R.string.queue_send_all), "queue-send-all") {
-                for (item in waiting) room.now(item.id)
-            }
-        }
-        room.problem?.let { Text(said(it), Modifier.padding(start = 4.dp), color = ink.muted, fontSize = 13.5.sp) }
+/** What waits at the end of a conversation, row by row in the order it will be said. */
+internal sealed interface WaitRow {
+    val key: String
+
+    /** Why nothing of it goes by itself ([held]), or how many there are, with what can be done with them all. */
+    data class Head(val held: String?, val count: Int) : WaitRow { override val key get() = "waits" }
+    /** A message in the agent's queue; [place] is where in it. */
+    data class Waits(val item: ChatItem, val place: Int) : WaitRow { override val key get() = "w" + item.id }
+    /** Where the one that is being changed in the field goes back to. */
+    data class Changing(val item: String) : WaitRow { override val key get() = "w$item" }
+    /** The next few stand; the rest, [more] of them, by a press. None are left out where all are shown. */
+    data class Rest(val more: Int) : WaitRow { override val key get() = "waits-rest" }
+    /** Said here and not yet taken by the chat: on its way, waiting for the connection, or refused. */
+    data class Unsent(val outgoing: Outgoing) : WaitRow { override val key get() = "o" + outgoing.key }
+}
+
+/** The rows of what waits: the agent's [queue], of which [most] show unless [all] are asked for, with the one that is being changed
+ * ([changing] is it and its place) and those on their way back from that where they belong; then what the chat has not taken yet. */
+internal fun waitRows(queue: List<ChatItem>, held: String?, changing: Pair<String, Int>?, outbox: List<Outgoing>, all: Boolean, most: Int): List<WaitRow> {
+    val back = outbox.filter { it.takes != null }
+    val line = queue.mapIndexedTo(ArrayList<WaitRow>()) { place, item ->
+        if (changing?.first == item.id) WaitRow.Changing(item.id)
+        else back.firstOrNull { it.takes == item.id }?.let { WaitRow.Unsent(it) } ?: WaitRow.Waits(item, place)
     }
-    if (clearing) Confirm(t(R.string.queue_clear_title), pluralStringResource(R.plurals.queue_clear_body, waiting.size, waiting.size),
-        t(R.string.queue_clear_all), { clearing = false }, danger = true) {
-        clearing = false
+    if (changing != null && line.none { it is WaitRow.Changing }) line.add(changing.second.coerceIn(0, line.size), WaitRow.Changing(changing.first))
+    for (outgoing in back) if (line.none { it is WaitRow.Unsent && it.outgoing.key == outgoing.key })
+        line.add((outgoing.place ?: line.size).coerceIn(0, line.size), WaitRow.Unsent(outgoing))
+    val rows = ArrayList<WaitRow>()
+    if (line.isNotEmpty() && (held != null || queue.size > 1)) rows += WaitRow.Head(held, queue.size)
+    // The one that is being changed is never folded away: its way out is there.
+    val shown = if (all || line.size <= most) line else line.filterIndexed { at, row -> at < most || row is WaitRow.Changing || row is WaitRow.Unsent }
+    rows += shown
+    if (line.size > most && (all || shown.size < line.size)) rows += WaitRow.Rest(line.size - shown.size)
+    outbox.filter { it.takes == null }.mapTo(rows) { WaitRow.Unsent(it) }
+    return rows
+}
+
+/** Whether all that waits is shown, for as long as the chat is open. */
+private const val ALL = "waits"
+
+internal fun ChatRoom.waitRows(most: Int): List<WaitRow> =
+    waitRows(waiting, state?.held, editing?.let { it.item to it.place }, outbox, opened[ALL] == true, most)
+
+/** [rows] at the end of a list that is laid out from its end. */
+internal fun LazyListScope.waits(room: ChatRoom, rows: List<WaitRow>) = items(rows.asReversed(), key = { it.key }, contentType = { it::class }) { row ->
+    when (row) {
+        is WaitRow.Head -> WaitHead(room, row)
+        is WaitRow.Waits -> WaitingMessage(room, row)
+        is WaitRow.Changing -> ChangingMessage(room, row)
+        is WaitRow.Rest -> Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.CenterEnd) {
+            WaitAction(if (row.more == 0) t(R.string.queue_fewer) else pluralStringResource(R.plurals.queue_more, row.more, row.more), "queue-all") {
+                room.opened[ALL] = row.more > 0
+            }
+        }
+        is WaitRow.Unsent -> UnsentMessage(room, row.outgoing)
+    }
+}
+
+/** Over what waits: that it is paused, and since when, with Clear All and Resume; or how many wait, to be sent all at once. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
+    // An older chat only lets the queue go on.
+    val each = "move" in room.state?.can.orEmpty()
+    var clears by remember { mutableStateOf(false) }
+    val waiting = room.waiting
+    if (row.held == null && !each) return
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp).testTag("chat-queue-list"), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+        AtFirstLine(Type.row, Modifier.padding(top = 14.dp)) {
+            Glyph(if (row.held == null) G.Clock3 else G.CirclePause, tint = if (row.held == null) ink.muted else ink.warning, size = 18.dp.grown())
+        }
+        WordsAndEnd(Type.row, Modifier.weight(1f), around = 14.dp, below = (-14).dp, hang = ACTION, end = {
+            FlowRow {
+                if (row.held == null) WaitAction(t(R.string.queue_send_all), "queue-send-all") { for (item in waiting) if (item.state != "failed") room.now(item.id) }
+                else {
+                    if (each && row.count > 1) WaitAction(t(R.string.queue_clear_all), "queue-clear-all", quiet = true) { clears = true }
+                    WaitAction(t(if (each) R.string.queue_resume else R.string.chat_send_waiting), "chat-go") { room.go() }
+                }
+            }
+        }) {
+            NameText(row.held?.let { said(it) } ?: pluralStringResource(R.plurals.queue_waiting, row.count, row.count), Modifier.padding(vertical = 14.dp),
+                color = if (row.held == null) ink.muted else ink.warning)
+        }
+    }
+    if (clears) Confirm(t(R.string.queue_clear_title), pluralStringResource(R.plurals.queue_clear_body, waiting.size, waiting.size), t(R.string.queue_clear_all),
+        { clears = false }, danger = true) {
+        clears = false
         for (item in waiting) room.drop(item.id)
     }
 }
 
+/** A message that waits for the turn's end, where it will be said: dashed, for it has not been. A press on it opens what can be done with it. */
 @Composable
-private fun QueueButton(words: String, tag: String, strong: Boolean = false, press: () -> Unit) {
-    Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = press)
-        .padding(horizontal = 10.dp).testTag(tag), contentAlignment = Alignment.Center) {
-        Text(words, color = if (strong) ink.text else ink.muted, fontSize = 14.sp, fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1)
+private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
+    val message = row.item
+    val can = room.state?.can.orEmpty()
+    val each = "move" in can
+    val lost = message.state == "failed"
+    val held = room.state?.held != null
+    val count = room.waiting.size
+    val names = message.objects("files").map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } }
+    val context = LocalContext.current
+    // One the person did not write says who sent it before its words.
+    val who = sender(message)?.let { saidSender(it) }
+    WaitBubble(if (who == null) message.text else "$who: ${message.text}", names, "waiting-${message.id}", more = "waiting-more-${message.id}", menu = {
+        val other = room.editing != null
+        group {
+            if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other) {
+                room.writing.change(message)
+            }
+            if (each && row.place > 0) item(t(R.string.queue_up), G.MoveUp, "waiting-up") { room.move(message.id, row.place - 1) }
+            if (each && row.place < count - 1) item(t(R.string.queue_down), G.MoveDown, "waiting-down") { room.move(message.id, row.place + 1) }
+            if (message.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "waiting-copy") { context.copy(message.text) }
+        }
+        group { item(t(R.string.queue_remove), G.Trash, "waiting-remove-${message.id}", danger = true) { room.drop(message.id) } }
+    }) {
+        WaitState(when {
+            lost -> said(message.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
+            held -> t(R.string.wait_held)
+            else -> t(R.string.wait_turn)
+        }, if (lost) ink.danger else ink.muted, "waiting-state-${message.id}")
+        if (each && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}") { room.now(message.id) }
     }
 }
 
-/** One waiting message (0.31): what it is, "Waits for the turn's end", its words and the marks of its files, then Send now,
- * Edit and Remove in words; a long press moves it up or down among the others. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** The place of the message that is in the field to be changed, and its way back there as it was. */
 @Composable
-private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: Boolean) {
-    var menu by remember(item.id) { mutableStateOf(false) }
-    val editing = room.editing == item.id
-    val files = item.json.optJSONArray("files")?.length() ?: 0
-    val unsent = item.state == "failed"
-    fun change() {
-        room.editing = item.id
-        room.write(item.text)
+private fun ChangingMessage(room: ChatRoom, row: WaitRow.Changing) {
+    WaitBubble(t(R.string.wait_changing), emptyList(), "waiting-${row.item}", tint = Brand.word, menu = null) {
+        WaitAction(t(R.string.foot_cancel_edit), "waiting-leave") { room.writing.leave() }
     }
-    Box {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(if (editing) ink.tint.copy(alpha = .12f) else ink.text.copy(alpha = .06f))
-            .combinedClickable(role = Role.Button, onLongClick = { if (cards && count > 1) menu = true }, onClick = ::change)
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp).testTag("waiting-${item.id}")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(G.Clock3, tint = if (unsent) ink.danger else ink.quiet, size = 13.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(when {
-                    editing -> t(R.string.queue_changing)
-                    unsent -> said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
-                    else -> t(R.string.queue_waits_end)
-                }, color = when { editing -> ink.tint; unsent -> ink.danger; else -> ink.quiet }, fontSize = 13.sp, lineHeight = 17.sp)
-            }
-            // One the person did not write says who sent it before its words, as the window's queue does (0.29).
-            val who = sender(item)?.let { saidSender(it) }
-            Text(if (who != null) "$who: ${item.text}" else item.text.ifEmpty { " " }, Modifier.padding(top = 4.dp, end = 8.dp), color = ink.text,
-                fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (files > 0) Text(pluralStringResource(R.plurals.queue_files, files, files), color = ink.quiet, fontSize = 13.sp)
-            Row(Modifier.fillMaxWidth().offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
-                if (cards && !unsent) QueueButton(t(R.string.chat_send_now), "waiting-now-${item.id}", strong = true) { room.now(item.id) }
-                if (!unsent) QueueButton(t(R.string.queue_edit), "waiting-change-${item.id}") { change() }
-                QueueButton(t(R.string.queue_remove), "waiting-remove-${item.id}") { room.drop(item.id) }
-            }
+}
+
+/** What was said and the chat has not taken: on its way, waiting for the connection, or refused, and then with why. */
+@Composable
+private fun UnsentMessage(room: ChatRoom, outgoing: Outgoing) {
+    val writing = room.writing
+    val why = outgoing.why
+    val context = LocalContext.current
+    val there = room.connected && room.ready
+    // Most are taken in a blink, and say nothing of it.
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(700)
+        slow = true
+    }
+    val names = outgoing.files.map { it.name } + outgoing.kept.map { it.optString("name") }
+    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", menu = if (why == null) null else ({
+        group {
+            item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { writing.recall(outgoing) }
+            if (outgoing.text.isNotEmpty()) item(t(R.string.copy), G.Copy, "unsent-copy") { context.copy(outgoing.text) }
         }
-        Menu(menu, { menu = false }) {
-            if (place > 0) Choice(G.MoveUp, R.string.queue_up, "waiting-up") { menu = false; room.move(item.id, place - 1) }
-            if (place < count - 1) Choice(G.MoveDown, R.string.queue_down, "waiting-down") { menu = false; room.move(item.id, place + 1) }
+        group { item(t(R.string.chat_let_go), G.Trash, "unsent-drop", danger = true) { writing.forget(outgoing) } }
+    })) {
+        when {
+            why != null -> {
+                WaitState(said(why), ink.danger, "unsent-why")
+                WaitAction(t(R.string.chat_try_again), "unsent-again") { writing.retry(outgoing) }
+            }
+            !there -> WaitState(t(R.string.chat_waits), ink.muted, "waits-${outgoing.key}")
+            slow -> WaitState(t(R.string.chat_sending), ink.muted, "sending-${outgoing.key}")
         }
     }
 }
+
+/** The words of a chat whose tab was closed before they went, on this computer or here: they can be taken along. */
+@Composable
+internal fun Unsent(host: Computer, notices: Notices) {
+    val words = host.unsent
+    val says = t(R.string.foot_closed_unsent)
+    val copy = t(R.string.copy)
+    val context = LocalContext.current
+    LaunchedEffect(words) {
+        if (words == null) return@LaunchedEffect
+        host.unsent = null
+        notices.say(Notice(says, copy, failed = true, tag = "chat-unsent", actionTag = "chat-unsent-copy") { context.copy(words) })
+    }
+}
+
+/** Words that have not been said yet, in the place of a message at the right: its outline dashed. Under them what they wait for, with what can
+ * be done at once, and the rest in the [menu] at "…". */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Color = ink.text, more: String = "", menu: (MenuRows.() -> Unit)?, under: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val opens = t(R.string.more)
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.End) {
+        Box(Modifier.fillMaxWidth(.84f), contentAlignment = Alignment.CenterEnd) {
+            Column(Modifier.clip(RoundedCornerShape(CORNER)).then(if (menu == null) Modifier else Modifier.clickable(onClickLabel = opens, role = Role.Button) { open = true })
+                .dashed(ink.text.copy(alpha = .3f)).testTag(tag).padding(horizontal = 15.dp, vertical = 10.dp), horizontalAlignment = Alignment.End) {
+                for (name in files.take(FILES)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AtFirstLine(Type.second, width = 16.dp) { Glyph(G.File, tint = ink.muted, size = 14.dp.grown()) }
+                    Text(name, color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
+                if (files.size > FILES) Text("+${files.size - FILES}", color = ink.muted, style = Type.second)
+                if (words.isNotBlank()) Text(words, color = tint, style = Type.body, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        // Its height is one whatever stands in it, but for large words, which may take a second row.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, itemVerticalAlignment = Alignment.CenterVertically) {
+            under()
+            if (menu != null) Box {
+                HeadControl(G.Ellipsis, opens, tag = more) { open = true }
+                MenuPopup(open, { open = false }, rows = menu)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaitState(words: String, tint: Color, tag: String) = Row(Modifier.heightIn(min = Measure.target).padding(vertical = 6.dp).testTag(tag),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (tint != ink.danger) Glyph(G.Clock3, tint = tint, size = 14.dp.grown())
+    NameText(words, color = tint, style = Type.second)
+}
+
+@Composable
+private fun WaitAction(words: String, tag: String, quiet: Boolean = false, press: () -> Unit) =
+    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
+        .padding(horizontal = ACTION, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Text(words, color = if (quiet) ink.muted else Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))
+    }
+
+private fun Modifier.dashed(tint: Color) = drawBehind {
+    val line = 1.5.dp.toPx()
+    drawRoundRect(tint, Offset(line / 2, line / 2), Size(size.width - line, size.height - line), CornerRadius(CORNER.toPx() - line / 2),
+        Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
+}
+
+private val CORNER = 20.dp
+/** On both sides of what is pressed. */
+private val ACTION = 10.dp
+/** More files than these are counted. */
+private const val FILES = 3

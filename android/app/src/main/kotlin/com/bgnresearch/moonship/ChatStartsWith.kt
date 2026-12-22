@@ -1,10 +1,8 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -18,7 +16,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProgram
@@ -39,46 +36,7 @@ internal object ChatStart {
     fun choices(option: ChatOption?): List<MenuChoice> = option?.choices.orEmpty().map { MenuChoice(it.id, said(it.name.ifEmpty { it.id })) }
 }
 
-/** The chip of a chat's model: the agent's tile, the model, the effort in the second ink, and the ring of the profile the chat
- * runs in. A press opens what it starts with. */
-@Composable
-internal fun ChatModelChip(room: ChatRoom, model: ChatOption, effort: ChatOption?, mark: Boolean = false, open: () -> Unit) {
-    val host = room.host
-    val agent = ChatStart.agent(host.facts[room.terminal], room.hello?.agent)
-    val account = ChatStart.account(host.sidebar.profiles[room.terminal], agent)
-    val profile = host.agentProfiles?.firstOrNull { it.id == account }
-    val say = appWords()
-    val left = profile?.let { host.planLeft(it, say) } ?: PlanLeft.None
-    // The ring of its profile: asked once while it is seen, where none was read.
-    LaunchedEffect(profile?.usageOf) {
-        val id = profile?.usageOf ?: return@LaunchedEffect
-        if (host.plans[id] == null) host.readPlan(id)
-    }
-    val main = said(model.shown).ifEmpty { t(R.string.new_tab_default) }
-    val dim = effort?.shown?.let { said(it) }.orEmpty()
-    val name = profile?.title ?: agent?.label ?: main
-    val value = listOf(main, dim, profile?.let { PlanWords.row(host.reading(it), say)?.first }.orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
-    Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(ink.text.copy(alpha = .08f))
-        .clickable(role = Role.Button, onClick = open)
-        .semantics(mergeDescendants = true) {
-            contentDescription = name
-            stateDescription = value
-        }.testTag("chat-model").padding(start = 7.dp, end = if (mark) 8.dp else 11.dp)
-        .then(if (mark) Modifier.heightIn(min = 38.dp) else Modifier),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mark) 5.dp else 7.dp)) {
-        AgentTile(agent, 22.dp)
-        // As its mark only, in a composer of one row: the words are heard, and seen once it opens.
-        if (!mark) Row(Modifier.weight(1f, fill = false).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(main, Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            if (dim.isNotEmpty()) Text(dim, color = ink.muted, fontSize = 14.5.sp, maxLines = 1, softWrap = false)
-        }
-        PlanRing(left, 15.dp)
-    }
-}
-
-/** The third form of the picker, from a chat's chip: the profile as its heading, what it starts with by the chat's own
+/** The third form of the picker, for a chat that is there: the profile as its heading, what it starts with by the chat's own
  * options, and its plan. No list of profiles: a conversation stays with its profile. No arguments. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

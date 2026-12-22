@@ -18,7 +18,6 @@
         <item quantity="other">%d kabuk</item>
     </plurals>
     <string name="strip_asks">Size soruyor</string>
-    <string name="strip_all_done">Hepsi bitti</string>
     <string name="strip_title">Kendi başına çalışanlar</string>
     <string name="strip_stop_all">Tümünü Durdur</string>
     <string name="step_stop">Durdur</string>
@@ -35,26 +34,19 @@
         <item quantity="one">%d tane daha bekliyor · Tümünü Göster</item>
         <item quantity="other">%d tane daha bekliyor · Tümünü Göster</item>
     </plurals>
-    <plurals name="queue_files">
-        <item quantity="one">%d dosya</item>
-        <item quantity="other">%d dosya</item>
-    </plurals>
     <plurals name="queue_clear_body">
         <item quantity="one">Bekleyen mesaj kaldırılır. Ajana gitmez.</item>
         <item quantity="other">Bekleyen %d mesaj kaldırılır. Hiçbiri ajana gitmez.</item>
     </plurals>
-    <string name="queue_paused">duraklatıldı</string>
     <string name="queue_fewer">Daha Azını Göster</string>
     <string name="queue_send_all">Hepsini Şimdi Gönder</string>
     <string name="queue_clear_all">Tümünü Temizle</string>
     <string name="queue_clear_title">Bekleyenlerin hepsi kaldırılsın mı?</string>
     <string name="queue_resume">Sürdür</string>
-    <string name="queue_changing">Alanda değiştiriliyor</string>
     <string name="queue_up">Yukarı Taşı</string>
     <string name="queue_down">Aşağı Taşı</string>
     <string name="queue_remove">Kaldır</string>
 
-    <string name="access_title">İzinler</string>
     <string name="access_ask">Düzenlemeden Önce Sor</string>
     <string name="access_edits">Düzenlemeleri Kabul Et</string>
     <string name="access_auto">Otomatik</string>

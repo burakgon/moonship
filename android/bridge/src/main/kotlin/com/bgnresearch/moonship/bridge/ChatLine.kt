@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship.bridge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
@@ -153,7 +154,8 @@ class ChatRefusal(val words: String) : Exception(words)
  * [epoch], and comes back after a lost connection with what it held: the
  * program then tells only what changed. A request keeps its key until it is
  * answered and goes again with the same key on the next connection, so the
- * program does it once. */
+ * program does it once; but for what stands in the field, which is told as it
+ * is by then, and for what nobody waits for any more. */
 class ChatLine(
     val terminal: Int,
     private val app: String,
@@ -213,6 +215,8 @@ class ChatLine(
         pipe = null
         ready = false
         problem = null
+        refused = null
+        dropDrafts(LinkException(Failure.Offline))
         inbox = ByteArrayOutputStream()
         val hello = JSONObject().put("hello", 1).put("app", app).put("by", by).put("last", last.coerceIn(1, 500))
         epoch?.let { hello.put("since", JSONObject().put("epoch", it).put("n", n)) }
@@ -235,11 +239,20 @@ class ChatLine(
         pipe = null
         ready = false
         was.close()
+        dropDrafts(LinkException(Failure.Offline))
+    }
+
+    /** What was said of the field into a connection that is no more is not said again: somebody else may have written there since. */
+    private fun dropDrafts(why: LinkException) {
+        for ((key, asked) in waiting.entries.map { it.key to it.value }) if (asked.json.optString("do") == "draft") {
+            waiting.remove(key)
+            asked.answer.completeExceptionally(why)
+        }
     }
 
     /** Says [request] with a key of its own unless it has one, and waits for
      * its answer: the members besides `re` and `ok`. Kept until answered, it
-     * goes again on the next connection. */
+     * goes again on the next connection, unless whoever asked waits no more. */
     suspend fun ask(request: JSONObject): JSONObject {
         val key = request.optString("key").ifEmpty { UUID.randomUUID().toString() }
         request.put("key", key)
@@ -247,7 +260,12 @@ class ChatLine(
         val existing = waiting[key]
         val pending = existing ?: Pending(request, CompletableDeferred()).also { waiting[key] = it }
         if (existing == null) pipe?.write(line(request))
-        return pending.answer.await()
+        try {
+            return pending.answer.await()
+        } catch (cancelled: CancellationException) {
+            if (waiting[key] === pending) waiting.remove(key)
+            throw cancelled
+        }
     }
 
     /** [kept]: files already on the chat's computer, as a message's `files` name them (0.29, a person's client only). */
@@ -471,6 +489,7 @@ class ChatLine(
         pipe = null
         ready = false
         problem = refused?.let { LinkException(Failure.Remote, it) } ?: error
+        dropDrafts(error)
         onEnd(problem!!)
     }
 

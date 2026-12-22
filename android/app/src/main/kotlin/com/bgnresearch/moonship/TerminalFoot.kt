@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -142,14 +141,6 @@ internal fun leadThatFits(count: Int, least: Int, left: (Int) -> Int): Int = (co
 internal fun lead(state: WorkspaceState, session: Session, resting: Boolean): List<@Composable () -> Unit> =
     listOf({ FormSwitch(state, session) }, { AddControl(state, session, resting) })
 
-/** The switch between a conversation's two forms, a chat and its Terminal: at the same place in both. */
-@Composable
-internal fun FormSwitch(state: WorkspaceState, session: Session, modifier: Modifier = Modifier) {
-    val asChat = state.otherForm(session) ?: return
-    RoundTarget(if (asChat) G.MessagesSquare else G.SquareTerminal, t(asChat.formName), Plane.raised, ink.text, modifier, "workspace-form", enabled = true,
-        chosen = null) { state.showForm(Target(session), asChat) }
-}
-
 /** What can be put into the program's line besides what is typed: the clipboard, a file, a photo, or a longer command that is written
  * first. While the menu is up it has the window's focus, so a row asks only whether this is still the same Terminal. Add is dim where the
  * keys are ([resting]) and nothing of this can be done either, and not for every moment without the computer. */
@@ -183,14 +174,6 @@ private fun Context.holdsWords(): Boolean {
 
 /** Its program has ended, and nothing can be typed any more. */
 internal val Session.over get() = ended || facts.exitCode != null
-
-@Composable
-internal fun keyboardUp(): Boolean {
-    val keys = WindowInsets.ime
-    val density = LocalDensity.current
-    val up by remember(keys, density) { derivedStateOf { keys.getBottom(density) > 0 } }
-    return up
-}
 
 /** Nothing can be typed, and it has been so for a moment. A tab that is opened with its program ended, or while its computer is away,
  * is so from the start. */

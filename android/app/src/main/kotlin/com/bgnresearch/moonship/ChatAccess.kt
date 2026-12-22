@@ -25,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatState
@@ -90,12 +89,10 @@ internal fun AccessDot(kind: String?, modifier: Modifier = Modifier) {
     Box(modifier.size(9.dp).clip(CircleShape).background(accessInk(kind)))
 }
 
-/** The four in the options' sheet, each with its line, and Plan First as a switch. Full Access asks once before it holds. */
+/** The four, each with its line, and Plan First as a switch. Full Access asks once before it holds. */
 @Composable
 internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
     var asking by remember { mutableStateOf<String?>(null) }
-    Text(t(R.string.access_title), Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), color = ink.muted, fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold)
     for ((id, kind, about) in access.choices) {
         val chosen = kind == access.current
         Row(Modifier.fillMaxWidth().clickable(enabled = !access.locked && !chosen, role = Role.RadioButton) {

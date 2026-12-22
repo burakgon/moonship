@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.semantics.Role
@@ -55,31 +56,32 @@ internal fun stepFit(step: Int, count: Int, detail: Int, short: Int, gap: Int, r
 }
 
 /** What the agent has under way, folded to one line over the field: the step it is on and how far along ("2/3"), then what runs
- * beside it and for how long ([detail] "1 agent · 1 shell · 4 min 49 s", [short] "4 min 49 s"). A press opens the steps. */
+ * beside it and for how long ([detail] "1 agent · 1 shell · 4 min 49 s", [short] "4 min 49 s"). Where one of those beside it [asks]
+ * the person something the line has that sign, and its end is said in amber. A press opens the steps. */
 @Composable
 internal fun StepLine(step: String, modifier: Modifier = Modifier, tag: String = "", count: String? = null, detail: String? = null, short: String? = detail,
-    open: (() -> Unit)? = null) {
+    asks: Boolean = false, open: (() -> Unit)? = null) {
     val press = remember { MutableInteractionSource() }
     Box(modifier.fillMaxWidth().heightIn(min = Measure.target).then(if (open == null) Modifier.semantics(mergeDescendants = true) {}
         else Modifier.clickable(press, null, onClickLabel = t(R.string.kit_steps), role = Role.Button, onClick = open)).tagged(tag), contentAlignment = Alignment.Center) {
         Row(Modifier.fillMaxWidth().heightIn(min = Measure.line).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised)
             .indication(press, LocalIndication.current).padding(horizontal = Measure.inset, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
-            AtFirstLine(Type.row) { StatusGlyph(Status.Working, size = 18.dp.grown()) }
-            StepWords(step, count, detail, short, Modifier.weight(1f))
+            AtFirstLine(Type.row) { StatusGlyph(if (asks) Status.Question else Status.Working, size = 18.dp.grown(), silent = asks) }
+            StepWords(step, count, detail, short, if (asks) ink.warning else ink.muted, Modifier.weight(1f))
             if (open != null) Glyph(G.ChevronUp, tint = ink.muted, size = 16.dp.grown())
         }
     }
 }
 
 @Composable
-private fun StepWords(step: String, count: String?, detail: String?, short: String?, modifier: Modifier) {
+private fun StepWords(step: String, count: String?, detail: String?, short: String?, tint: Color, modifier: Modifier) {
     val small = Type.small.copy(fontFeatureSettings = "tnum")
     Layout(listOf(
         { Text(step, color = ink.text, style = Type.row.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         { if (count != null) Text(count, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
-        { if (detail != null) Text(detail, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
-        { if (short != null) Text(short, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
+        { if (detail != null) Text(detail, color = tint, style = small, maxLines = 1, softWrap = false) },
+        { if (short != null) Text(short, color = tint, style = small, maxLines = 1, softWrap = false) },
     ), modifier) { (steps, counts, details, shorts), constraints ->
         val gap = Measure.gap.roundToPx()
         val room = constraints.maxWidth

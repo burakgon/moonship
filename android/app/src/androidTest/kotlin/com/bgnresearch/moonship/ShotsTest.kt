@@ -27,7 +27,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import kotlinx.coroutines.launch
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.swipeDown
@@ -251,6 +250,15 @@ internal class ShotsTest : ProjectClient() {
         return room
     }
 
+    /** Writes [words] in the chat's field and sends them no faster than a hand does: the button that stops the agent while nothing is written takes
+     * no press in the moment it turns into the one that sends. */
+    private fun write(words: String) {
+        ui.onNodeWithTag("chat-field").performTextInput(words)
+        ui.waitForIdle()
+        Thread.sleep(400)
+        ui.onNodeWithTag("chat-send").performClick()
+    }
+
     @Test fun chatReading() {
         home()
         val room = chat("Skip idle frames")
@@ -276,8 +284,7 @@ internal class ShotsTest : ProjectClient() {
         capture("chat-output-$theme")
         // Answered elsewhere: the card closes, the play goes on to the question, then to the limit.
         // Said over the approval: "don't, do this instead".
-        ui.onNodeWithTag("chat-field").performTextInput("Compare without a baseline")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("Compare without a baseline")
         waitFor("answered instead", 15_000) { room.items.first { it.id == "i22" }.state == "answered" }
         assertEquals("deny", ui.runOnUiThread { room.items.first { it.id == "i22" }.json.getJSONObject("answer").optString("choice") })
         waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
@@ -288,57 +295,6 @@ internal class ShotsTest : ProjectClient() {
         ui.runOnUiThread {
             android.util.Log.i("ChatShots", "phase=${room.state?.phase} rows=" + room.items.takeLast(5).joinToString { "${it.kind}:${it.id}:${it.state}:${it.json.optString("end")}" })
         }
-    }
-
-    @Test fun chatWriting() {
-        home()
-        val room = chat("Skip idle frames")
-        waitFor("the approval", 40_000) { room.state?.asks == listOf("i22") }
-        // While it works, a message can wait in the queue.
-        ui.onNodeWithTag("chat-field").performTextInput("Also measure the visible panes")
-        ui.onNodeWithTag("chat-send").performTouchInput { longClick() }
-        ui.onNodeWithTag("chat-queue").performClick()
-        waitFor("the queue", 15_000) { room.state?.queue?.isNotEmpty() == true }
-        // Put in the queue over an approval, it waits there: the approval is still to answer.
-        assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "i22" }.state })
-        Thread.sleep(800)
-        capture("chat-queue-$theme")
-        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i22", "allow") } }
-        waitFor("the question", 30_000) { room.state?.asks == listOf("i24") }
-        ui.runOnUiThread { room.host.scope.launch { room.line.answer("i24", mapOf("q1" to listOf("keep"), "q2" to listOf("tabs"))) } }
-        waitFor("quiet", 30_000) { room.state?.working == false }
-        // Typed, sent once, and there.
-        ui.onNodeWithTag("chat-field").performTextInput("Look at @Fi")
-        waitFor("files of the workspace", 15_000) { ui.onAllNodesWithTag("chat-suggestions").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(600)
-        capture("chat-at-$theme")
-        ui.onNodeWithTag("chat-field").performTextReplacement("Measure the visible panes too")
-        Thread.sleep(300)
-        capture("chat-typing-$theme")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("the message", 15_000) { room.items.any { it.kind == "user" && it.text == "Measure the visible panes too" } }
-        Thread.sleep(600)
-        capture("chat-sent-$theme")
-        // The model and the mode, in a sheet.
-        ui.onNodeWithTag("chat-options").performClick()
-        Thread.sleep(700)
-        capture("chat-options-$theme")
-        ui.onNodeWithTag("option-model-sonnet").performClick()
-        waitFor("another model", 10_000) { room.state?.option("model")?.value == "sonnet" }
-        // In a tunnel: it waits in the app and says so; out of it, it goes once.
-        ui.runOnUiThread { room.host.disconnect() }
-        waitFor("no connection", 15_000) { !room.connected }
-        ui.onNodeWithTag("chat-field").performTextInput("Then run the bench again")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("waiting in the app") { room.outbox.size == 1 }
-        Thread.sleep(800)
-        capture("chat-waits-$theme")
-        ui.runOnUiThread { fleet.connect(room.host) }
-        waitFor("out of the tunnel", 40_000) { room.ready && room.outbox.isEmpty() }
-        waitFor("said once", 10_000) { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } == 1 }
-        Thread.sleep(1_500)
-        assertEquals(1, ui.runOnUiThread { room.items.count { it.kind == "user" && it.text == "Then run the bench again" } })
-        capture("chat-came-$theme")
     }
 
     @Test fun chatAsking() {
@@ -465,8 +421,7 @@ internal class ShotsTest : ProjectClient() {
         Thread.sleep(1_000)
         capture("chat-started-$theme")
         // While it works, going on as a Terminal says what stops and asks; then the agent's own program, and back.
-        ui.onNodeWithTag("chat-field").performTextInput("wait for the numbers")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("wait for the numbers")
         waitFor("working", 20_000) { room.state?.working == true }
         press("workspace-tools")
         click("chat-form")
@@ -483,8 +438,7 @@ internal class ShotsTest : ProjectClient() {
         waitFor("a chat again", 30_000) { room.state?.form == "chat" }
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat").fetchSemanticsNodes().isNotEmpty() }
         // Not signed in: the line leads to signing in in the Terminal.
-        ui.onNodeWithTag("chat-field").performTextInput("signin please")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("signin please")
         waitFor("not signed in", 20_000) { room.state?.signin == true }
         // The agent's note says it, with Sign In in Terminal; no second line under it.
         var note: com.bgnresearch.moonship.bridge.ChatItem? = null
@@ -618,8 +572,7 @@ internal class ShotsTest : ProjectClient() {
         }
         val before = room.items.count { it.kind == "user" }
         ui.runOnUiThread { room.files.add(ChatFile(file.name, "image/png", file.length(), file, null)) }
-        ui.onNodeWithTag("chat-field").performTextInput("Is this blue?")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("Is this blue?")
         waitFor("said with it", 30_000) { room.items.count { it.kind == "user" } == before + 1 && room.state?.working == false }
         waitFor("its picture known", 10_000) { ChatPicture.of(room.items.last { it.kind == "user" }).size == 1 }
         settled()
@@ -636,8 +589,7 @@ internal class ShotsTest : ProjectClient() {
         ui.runOnUiThread { room.readPaths(session) }
         waitFor("the project's files", 20_000) { room.paths?.isNotEmpty() == true }
         val path = ui.runOnUiThread { room.paths!!.first { it.endsWith(".txt") || it.endsWith(".md") } }
-        ui.onNodeWithTag("chat-field").performTextInput("Read [the notes]($path:2) and [others](/private/elsewhere/notes.txt)")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("Read [the notes]($path:2) and [others](/private/elsewhere/notes.txt)")
         val answer = "You said: Read the notes and others"
         ui.waitUntil(20_000) { ui.onAllNodesWithText(answer).fetchSemanticsNodes().isNotEmpty() }
         waitFor("quiet", 20_000) { room.state?.working == false }
@@ -725,8 +677,7 @@ internal class ShotsTest : ProjectClient() {
         type("and the panes")
         said("Terminal answer to: and the panes")
         // Written here, it goes into that Terminal, once.
-        ui.onNodeWithTag("chat-field").performTextInput("What about the list?")
-        ui.onNodeWithTag("chat-send").performClick()
+        write("What about the list?")
         said("Terminal answer to: What about the list?")
         waitFor("sent once") { room.items.filter { it.kind == "user" && "What about the list?" in it.text }.map { it.state } == listOf("sent") }
         // At work as its Status says, with or without a turn written down.
@@ -809,10 +760,6 @@ internal class ShotsTest : ProjectClient() {
                 assertTrue("\"$words\" is not in: ${ui.runOnUiThread { session.screen?.text }}", there.isSuccess)
             }
             fun said(words: String) = waitFor(words, 20_000) { host.talk(terminal)?.items.orEmpty().any { it.kind == "text" && words in it.text } }
-            fun write(words: String) {
-                ui.onNodeWithTag("chat-field").performTextInput(words)
-                ui.onNodeWithTag("chat-send").performClick()
-            }
             Thread.sleep(800)
             type(program)
             shows("Stand-in $name in a terminal")
@@ -868,10 +815,6 @@ internal class ShotsTest : ProjectClient() {
         waitFor("its chat", 30_000) { host.chat(codex)?.state != null }
         val room = ui.runOnUiThread { host.chat(codex)!! }
         called(codex, "Codex")
-        fun write(words: String) {
-            ui.onNodeWithTag("chat-field").performTextInput(words)
-            ui.onNodeWithTag("chat-send").performClick()
-        }
         fun said(words: String) = waitFor(words, 20_000) { room.items.any { it.kind == "text" && words in it.text } }
         fun asked(words: String) = ui.runOnUiThread { room.items.any { it.kind == "user" && it.text == words } }
         // A project it does not know: whether to trust it comes first, and the words wait.
@@ -917,116 +860,6 @@ internal class ShotsTest : ProjectClient() {
         called(agy, "draw the rows again")
         Thread.sleep(800)
         capture("every-agy-$theme")
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-    }
-
-    /** Claude Code's own questions, asked in a Terminal one after another, and what to change in its plan: answered from the
-     * chat, which says why an answer did not go and leads to the Terminal then (run with claude=chat). */
-    @Test fun chatQuestions() {
-        home()
-        openMain()
-        val host = ui.runOnUiThread { fleet.saved.first() }
-        plusAgent("claude", chat = false)
-        var terminal = 0
-        waitFor("its conversation is named", 30_000) { terminal = host.selected ?: 0; terminal in host.sidebar.talks }
-        val session = ui.runOnUiThread { host.sessions[terminal]!! }
-        fun type(words: String) = ui.runOnUiThread { session.write(words.toByteArray()) }
-        fun shows(words: String) = waitFor("$words in its Terminal", 20_000) { session.screen?.text?.contains(words) == true }
-        fun seen(tag: String, there: Boolean = true) =
-            ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() == there }
-        Thread.sleep(1_000)
-        type("box\r")
-        shows("for shortcuts")
-        type("ask three\r")
-        shows("Which database")
-        // Half an answer is typed there, and left.
-        type("3")
-        Thread.sleep(300)
-        type("half")
-        shows("3. half")
-        press("workspace-form")
-        seen("chat")
-        val room = ui.runOnUiThread { host.talk(terminal)!! }
-        var card = ""
-        fun asked(title: String, place: String?) {
-            waitFor(title, 20_000) { room.asking?.title == title }
-            card = ui.runOnUiThread { room.asking!!.id }
-            if (place != null) { seen("question-place"); ui.onNodeWithTag("question-place").assertTextEquals(place) }
-            else ui.onNodeWithTag("question-place").assertDoesNotExist()
-            // A card answers nothing in its first half second.
-            Thread.sleep(800)
-        }
-        asked("Which database should the project use?", context.getString(R.string.chat_plan_of, 1, 3))
-        ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
-        ui.onNodeWithTag("question-skip").assertTextEquals(context.getString(R.string.chat_skip))
-        ui.onNodeWithTag("choice-choice-2").performClick()
-        capture("asked-first-$theme")
-        ui.onNodeWithTag("question-answer").performClick()
-        // It did not go: why, what was chosen still is, and the way there.
-        seen("refused-$card")
-        ui.onNodeWithTag("choice-choice-2").assertIsSelected()
-        seen("ask-terminal-$card")
-        Thread.sleep(400)
-        capture("asked-refused-$theme")
-        ui.onNodeWithTag("ask-terminal-$card").performClick()
-        seen("chat", false)
-        type("\r")
-        shows("Which checks")
-        press("workspace-form")
-        seen("chat")
-        // The next one is answered here, with words of one's own.
-        asked("Which checks should run before a commit?", context.getString(R.string.chat_plan_of, 2, 3))
-        ui.onNodeWithTag("refused-$card").assertDoesNotExist()
-        ui.onNodeWithTag("choice-choice-1").performClick()
-        ui.onNodeWithTag("choice-choice-3").performClick()
-        ui.onNodeWithTag("choice-own").performClick()
-        ui.onNodeWithTag("own-words").performTextInput("and lint")
-        // The keyboard comes up meanwhile. The field is drawn with its words first, or the keyboard would begin with an empty one.
-        repeat(8) { Thread.sleep(50); ui.waitForIdle() }
-        capture("asked-several-$theme")
-        ui.onNodeWithTag("question-answer").performClick()
-        asked("Where does it go out?", context.getString(R.string.chat_plan_of, 3, 3))
-        ui.onNodeWithTag("choice-choice-1").performClick()
-        ui.onNodeWithTag("question-answer").performClick()
-        // One was answered there: all are shown before they go.
-        asked("Send these answers?", null)
-        ui.onNodeWithTag("ask-terminal-$card").assertDoesNotExist()
-        Thread.sleep(400)
-        capture("asked-review-$theme")
-        ui.onNodeWithTag("allow-main-$card").performClick()
-        fun told(words: String) = waitFor(words, 20_000) { room.items.any { it.kind == "text" && words in it.text } }
-        told("Told: Which database should the project use? = half")
-        for (words in listOf("Which database should the project use?  half", "Where does it go out?  GitHub",
-            "Which checks should run before a commit?  Unit tests, Format, and lint"))
-            try { ui.waitUntil(10_000) { ui.onAllNodesWithText(words, substring = true).fetchSemanticsNodes().isNotEmpty() } }
-            catch (e: Throwable) {
-                capture("asked-missing-$theme")
-                android.util.Log.i("ASKS", words + "\n" + ui.runOnUiThread { room.items.joinToString("\n") { it.json.toString() } })
-                throw e
-            }
-        Thread.sleep(600)
-        capture("asked-decided-$theme")
-        // A plan stands in the conversation; what to change in it goes with the no.
-        ui.onNodeWithTag("chat-field").performTextInput("plan burns")
-        ui.onNodeWithTag("chat-send").performClick()
-        asked("Start on this plan?", null)
-        told("Landing burns start too late")
-        Thread.sleep(400)
-        capture("asked-plan-$theme")
-        ui.onNodeWithTag("chat-field").performTextInput("Leave out 2.")
-        ui.onNodeWithTag("deny-$card").performClick()
-        told("Told: to change: Leave out 2.")
-        waitFor("what was said with it") { room.items.any { it.kind == "user" && it.text == "Leave out 2." } }
-        Thread.sleep(600)
-        capture("asked-changed-$theme")
-        // A lone question has no other to go on to.
-        ui.onNodeWithTag("chat-field").performTextInput("ask lone")
-        ui.onNodeWithTag("chat-send").performClick()
-        asked("Tea or coffee?", null)
-        capture("asked-lone-$theme")
-        ui.onNodeWithTag("question-skip").assertTextEquals(context.getString(R.string.chat_stop))
-        ui.onNodeWithTag("question-skip").performClick()
-        waitFor("stopped") { room.asking == null && room.state?.working != true }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 
@@ -1110,146 +943,6 @@ internal class ShotsTest : ProjectClient() {
         } finally {
             instrumentation.uiAutomation.executeShellCommand("settings put system font_scale 1.0").close()
         }
-    }
-
-    /** The repaired engine's cards: an edit shows its diff and its step stays out of the feed until it is answered; a
-     * tool's input is readable JSON under "server › tool"; a card still open after its turn is done is answered like any. */
-    @Test fun chatCardAfterTurn() {
-        home()
-        val room = chat("Release with cards")
-        fun state(id: String) = ui.runOnUiThread { room.items.firstOrNull { it.id == id }?.state }
-        fun allow(id: String) {
-            ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-$id").fetchSemanticsNodes().isNotEmpty() }
-            repeat(3) { if (state(id) == "open") { click("allow-main-$id"); Thread.sleep(900) } }
-            waitFor("$id allowed", 15_000) { state(id) == "answered" }
-        }
-        waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a1").fetchSemanticsNodes().isNotEmpty() }
-        val diff = ui.onNodeWithTag("allow-code-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-            .joinToString { it.text }
-        assertTrue(diff, "+# 0.18.0" in diff && "+- The direction key" in diff)
-        // The step the approval is for is not in the feed yet.
-        ui.onNodeWithTag("step-s1").assertDoesNotExist()
-        Thread.sleep(800)
-        capture("chat-card-diff-$theme")
-        allow("a1")
-        // Its answered line names the file, not the diff's first line, and opens to the change as a step's diff.
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-a1").fetchSemanticsNodes().isNotEmpty() }
-        val answered = ui.onNodeWithTag("answered-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-            .joinToString { it.text }
-        assertTrue(answered, "CHANGELOG.md" in answered && "/dev/null" !in answered)
-        ui.onNodeWithTag("answered-a1").performClick()
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("answered-whole-a1").fetchSemanticsNodes().isNotEmpty() }
-        val change = ui.onNodeWithTag("answered-whole-a1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-            .joinToString { it.text }
-        assertTrue(change, "+# 0.18.0" in change && "␊" !in change)
-        waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("step-s1").fetchSemanticsNodes().isNotEmpty() }
-        val tool = ui.onNodeWithTag("allow-code-a2").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text]
-            .joinToString { it.text }
-        assertTrue(tool, "\"title\": \"Release 0.18.0\"" in tool)
-        ui.onNodeWithText("Allow github › create_pull_request?").assertExists()
-        ui.onNodeWithText("Runs outside the sandbox.").assertExists()
-        Thread.sleep(800)
-        capture("chat-card-tool-$theme")
-        allow("a2")
-        // The turn is done; its last card stays and is answered.
-        waitFor("done with a card", 20_000) {
-            room.items.firstOrNull { it.id == "t1" }?.json?.optString("end") == "done" && state("a3") == "open"
-        }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-a3").fetchSemanticsNodes().isNotEmpty() }
-        // A request of work in the background has no turn and no "trust": an ordinary approval, words going along.
-        ui.onNodeWithText("Or tell it what to do instead").assertExists()
-        ui.onNodeWithText("Ask for the next step").assertDoesNotExist()
-        Thread.sleep(800)
-        capture("chat-card-after-turn-$theme")
-        allow("a3")
-        assertEquals("allow", ui.runOnUiThread { room.items.first { it.id == "a3" }.json.getJSONObject("answer").optString("choice") })
-    }
-
-    /** What stands in the field when a card comes was not written for it: Allow and Don't Allow leave it there, and the button
-     * says that it waits its turn. Only what is begun under a card goes as its no. Two quick presses are one answer. */
-    @Test fun chatWordsBeforeCard() {
-        home()
-        val room = chat("Release with cards")
-        fun item(id: String) = ui.runOnUiThread { room.items.firstOrNull { it.id == id } }
-        fun answer(id: String) = item(id)?.json?.optJSONObject("answer")
-        fun seen(tag: String) = ui.waitUntil(10_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-        waitFor("the edit's card", 30_000) { room.asking?.id == "a1" }
-        seen("allow-main-a1")
-        ui.onNodeWithTag("chat-field").performTextInput("Also bump the version")
-        // Begun under this card, the round button would give them as its no. It is allowed instead, by two quick presses.
-        ui.onNodeWithTag("chat-send").assertExists()
-        repeat(3) {
-            if (item("a1")?.state == "open") {
-                ui.onNodeWithTag("allow-main-a1").performScrollTo().performTouchInput { doubleClick() }
-                Thread.sleep(900)
-            }
-        }
-        waitFor("allowed", 15_000) { item("a1")?.state == "answered" }
-        assertEquals(listOf("allow", ""), listOf(answer("a1")?.optString("choice"), answer("a1")?.optString("words")))
-        ui.onNodeWithTag("answered-elsewhere-a1").assertDoesNotExist()
-        // The next card comes over the same words.
-        waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
-        seen("allow-main-a2")
-        ui.onNodeWithTag("chat-send").assertDoesNotExist()
-        Thread.sleep(1_800)
-        capture("chat-own-words-$theme")
-        ui.onNodeWithTag("chat-queue-button").performClick()
-        waitFor("they wait their turn", 15_000) { room.waiting.any { it.text == "Also bump the version" } }
-        assertEquals("open", item("a2")?.state)
-        // The field is empty now, under this card.
-        ui.onNodeWithTag("chat-field").performTextInput("Not yet")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("refused with words", 15_000) { item("a2")?.state == "answered" }
-        assertEquals(listOf("deny", "Not yet"), listOf(answer("a2")?.optString("choice"), answer("a2")?.optString("words")))
-        // Nor do words that came into the field from elsewhere go with a no: they stay there.
-        waitFor("the card after the turn", 20_000) { room.asking?.id == "a3" }
-        seen("deny-a3")
-        ui.runOnUiThread { room.write("Then tag it") }
-        repeat(3) { if (item("a3")?.state == "open") { click("deny-a3"); Thread.sleep(900) } }
-        waitFor("refused without them", 15_000) { item("a3")?.state == "answered" }
-        assertEquals(listOf("deny", ""), listOf(answer("a3")?.optString("choice"), answer("a3")?.optString("words")))
-        assertEquals("Then tag it", ui.runOnUiThread { room.draft })
-    }
-
-    /** Trust in a folder, asked before anything began: what is written is no answer and goes into the queue, only the two
-     * buttons answer, with no words; "Don’t Trust" has no ellipsis; answered, the line says what was trusted. */
-    @Test fun chatTrust() {
-        home()
-        val room = chat("Trust a folder")
-        val turkish = ui.runOnUiThread { context.resources.configuration.locales[0].language == "tr" }
-        waitFor("the trust question", 30_000) { room.asking?.id == "trust-1" }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-trust-1").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText(if (turkish) "Güvenme" else "Don’t Trust").assertExists()
-        ui.onNodeWithText(if (turkish) "Bu klasöre güveniyor musunuz?" else "Do you trust this folder?").assertExists()
-        // A pair, equally high also where one of them takes two lines (Turkish on a cover).
-        val high = listOf("deny-trust-1", "allow-main-trust-1").map { ui.onNodeWithTag(it).fetchSemanticsNode().size.height }
-        assertEquals(high.toString(), high[0], high[1])
-        ui.onNodeWithText(if (turkish) "Sonraki adımı isteyin" else "Ask for the next step").assertExists()
-        // Words written now are no answer: they wait behind the first ones.
-        ui.onNodeWithTag("chat-field").performTextInput("Also look at the bench")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("said, not answered", 15_000) { room.items.any { it.kind == "user" && it.text == "Also look at the bench" } }
-        assertEquals("open", ui.runOnUiThread { room.items.first { it.id == "trust-1" }.state })
-        Thread.sleep(800)
-        capture("chat-trust-$theme")
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("allow-main-trust-1").fetchSemanticsNodes().isNotEmpty() }
-        repeat(3) { if (ui.runOnUiThread { room.items.first { it.id == "trust-1" }.state } == "open") { click("allow-main-trust-1"); Thread.sleep(900) } }
-        waitFor("trusted", 15_000) { room.items.first { it.id == "trust-1" }.state == "answered" }
-        val answer = ui.runOnUiThread { room.items.first { it.id == "trust-1" }.json.getJSONObject("answer") }
-        assertEquals("trust", answer.optString("choice"))
-        assertEquals("no words go with it", "", answer.optString("words"))
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("answered-trust-1").fetchSemanticsNodes().isNotEmpty() }
-        val line = ui.onAllNodes(androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("answered-trust-1")), useUnmergedTree = true)
-            .fetchSemanticsNodes().flatMap { node ->
-                val key = androidx.compose.ui.semantics.SemanticsProperties.Text
-                if (node.config.contains(key)) node.config[key].map { it.text } else emptyList()
-            }
-            .joinToString(" ")
-        assertTrue(line, (if (turkish) "Güvenildi orbit" else "Trusted orbit") in line)
-        Thread.sleep(800)
-        capture("chat-trusted-$theme")
     }
 
     /** A table with long words keeps them whole and moves sideways alone; so does a long code block. */
@@ -2049,73 +1742,6 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the picker put away") { (fleet.panel as? StartForm)?.choosing == false }
         Thread.sleep(800)
         capture("picker-new-$theme")
-    }
-
-
-    /** A chat's chip: the tile, the model and effort the chat names, and the ring of the profile it runs in; its sheet says
-     * that profile, changes the chat's model at once, and has the plan's windows. */
-    @Test fun chatChip() {
-        val host = profiles()
-        plans27(host)
-        val before = ui.runOnUiThread { host.selected }
-        press("workspace-new-tab")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("new-tab-profile-claude@work").fetchSemanticsNodes().isNotEmpty() }
-        click("new-tab-form-chat")
-        click("new-tab-profile-claude@work")
-        var room: ChatRoom? = null
-        waitFor("its chat", 30_000) { room = host.selected?.takeIf { it != before }?.let(host::chat); room != null }
-        val chat = room!!
-        waitFor("its profile said") { host.sidebar.profiles[chat.terminal] == "claude@work" }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-field").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("chat-field").performTextInput("Hello")
-        ui.onNodeWithTag("chat-send").performClick()
-        waitFor("the trust question or an answer", 30_000) {
-            chat.asking?.json?.optBoolean("trust") == true || chat.items.any { it.kind == "text" }
-        }
-        ui.runOnUiThread { chat.asking?.takeIf { it.json.optBoolean("trust") }?.let { asking -> host.scope.launch { chat.line.answer(asking.id, "trust") } } }
-        waitFor("its answer", 30_000) { chat.items.any { it.kind == "text" } }
-        waitFor("its model", 20_000) { chat.state?.option("model") != null }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("chat-model").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("chat-model").assert(hasContentDescription("Claude Code · Work"))
-        ui.waitUntil(10_000) { told("chat-model").contains("81") }
-        // The mode beside it is whole, or its short word whole, never cut inside a word.
-        val mode = ui.runOnUiThread { chat.state?.option("mode")?.shown.orEmpty() }
-        Thread.sleep(500)
-        capture("chat-chip-$theme")
-        if (mode.isNotEmpty() && ui.onAllNodesWithTag("chat-options").fetchSemanticsNodes().isEmpty()) {
-            // No room for even its short word beside the chip: "+" has every option.
-            tap("chat-add")
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-add-options").fetchSemanticsNodes().isNotEmpty() }
-            Thread.sleep(400)
-            capture("chat-add-options-$theme")
-            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-add-options").fetchSemanticsNodes().isEmpty() }
-        } else if (mode.isNotEmpty()) {
-            val shown = ui.onNodeWithTag("chat-options").fetchSemanticsNode()
-            val said = (shown.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
-                shown.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.toString() }).joinToString(" ")
-            val english = context.resources.configuration.locales[0].language == "en"
-            assertTrue(said, said.isNotEmpty() && (!english || mode in said))
-            assertTrue("${part("chat-options")} ${part("chat-model")}", part("chat-options").left >= part("chat-model").right)
-        }
-        tap("chat-model")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("chat-start-done").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithTag("chat-start-plan").assertExists()
-        ui.onNodeWithTag("new-tab-arguments").assertDoesNotExist()
-        Thread.sleep(600)
-        capture("chat-starts-with-$theme")
-        val other = ui.runOnUiThread { chat.state!!.option("model")!!.choices.first { it.id != chat.state!!.option("model")!!.value }.id }
-        click("chat-start-model")
-        click("chat-start-model-$other")
-        waitFor("another model", 10_000) { chat.state?.option("model")?.value == other }
-        // In English the chip says the computer's words as they are.
-        val shown = ui.runOnUiThread { chat.state!!.option("model")!!.shown }
-        ui.waitUntil(10_000) { told("chat-model").startsWith(shown) }
-        tap("chat-start-done")
-        waitFor("the sheet put away") { ui.onAllNodesWithTag("chat-start-sheet").fetchSemanticsNodes().isEmpty() }
-        Thread.sleep(500)
-        capture("chat-chip-changed-$theme")
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 }
 

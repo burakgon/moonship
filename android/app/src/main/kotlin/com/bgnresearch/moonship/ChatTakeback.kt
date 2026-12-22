@@ -70,7 +70,7 @@ internal fun RewindQuestion(room: ChatRoom) {
     val message = if (words.isEmpty()) t(R.string.rewind_the_message) else "“" + (if (words.length > 60) words.take(60).trimEnd() + "…" else words) + "”"
     val turn = room.items.firstOrNull { it.kind == "turn" && it.at > item.at }
     val files = turn?.json?.optJSONObject("checkpoint")?.optString("before")?.isNotEmpty() == true
-    val cancel = { room.rewinding = null }
+    val cancel = room::stay
     AlertDialog(
         onDismissRequest = cancel,
         title = { Text(t(R.string.rewind_title)) },
@@ -156,7 +156,9 @@ internal fun Computer.profileOf(room: ChatRoom): AgentProfile? {
 
 /** A new chat that goes on from [room] at [at] (a turn that ended), in a new tab of its workspace: a fork with the same agent
  * and account, or [with] another agent's profile as a continuation, told what was said. [draft] goes in its field, unsent. */
-internal fun Computer.goOnFrom(room: ChatRoom, at: String?, way: GoOn, with: AgentProfile? = null, draft: String? = null, first: String? = null) {
+internal fun Computer.goOnFrom(room: ChatRoom, at: String?, way: GoOn, with: AgentProfile? = null, draft: String? = null, first: String? = null,
+    /** The chat is there, with all it was given. */
+    begun: () -> Unit = {}) {
     val chat = room.hello?.chat?.takeIf { it.isNotEmpty() }
     val from = at ?: room.items.lastOrNull { it.kind == "turn" && it.json.has("end") }?.id
     if (chat == null || from == null) {
@@ -184,6 +186,7 @@ internal fun Computer.goOnFrom(room: ChatRoom, at: String?, way: GoOn, with: Age
     scope.launch {
         try {
             selectOpened(openWords(words, session), opening)
+            begun()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

@@ -187,20 +187,67 @@ internal class Computer(
     /** The chat Terminal [id] holds, if the Sidebar names one. */
     fun chat(id: Int): ChatRoom? = sidebar.chats[id]?.let { room(id, it, follows = false) }
 
-    /** The conversation that goes on in Terminal [id], as a chat. */
-    fun talk(id: Int): ChatRoom? = if (id in sidebar.chats) null else sidebar.talks[id]?.let { room(id, it, follows = true) }
+    /** The conversation that goes on in Terminal [id], as a chat. One that ended stays for as long as something written for it has not gone. */
+    fun talk(id: Int): ChatRoom? {
+        if (id in sidebar.chats) return null
+        val chat = sidebar.talks[id] ?: return rooms[id]?.takeIf { it.follows && it.writing.unsaid }
+        return room(id, chat, follows = true)
+    }
+
+    /** What was said in Terminal [id]'s chat and has not gone goes on this connection, also where nobody looks at that chat now. */
+    private fun sayUnsent(id: Int) {
+        val chat = sidebar.named(id) ?: return
+        if (kept(chat).sends) (this.chat(id) ?: talk(id))?.attach()
+    }
+
+    private fun kept(chat: String) = ChatKeep.of(app, profile.id, chat, profile.keeper)
+    /** The conversation Terminal [id] holds. */
+    private fun Sidebar.named(id: Int) = chats[id] ?: talks[id]
+
+    /** What was written in a chat and never sent, where its tab was closed meanwhile: the person can still take the words. */
+    var unsent by mutableStateOf<String?>(null)
 
     private fun room(id: Int, chat: String, follows: Boolean): ChatRoom {
         val before = rooms[id]
         if (before != null && before.chat == chat && before.follows == follows) return before
         val room = ChatRoom(this, id, chat, follows)
-        // A conversation begun anew in its Terminal, as "/clear" does: what is being written stays.
-        if (before != null && before.follows && follows && before.connected && room.draft.isEmpty()) room.write(before.draft)
-        // What was chosen and written for its questions goes on with the chat of the same Terminal made next (a reconnect).
-        if (before != null) room.takeAnswers(before)
-        before?.close()
+        if (before != null) {
+            room.takeOver(before, over = !holds(before.chat))
+            leave(before)
+        }
         rooms[id] = room
         return room
+    }
+
+    /** Whether a Terminal here holds the conversation [chat]. */
+    private fun holds(chat: String) = chat in sidebar.chats.values || chat in sidebar.talks.values
+
+    /** Its Terminal is gone, or holds another conversation. What was written for this one and never sent is in its field again where another
+     * Terminal holds it; where none does, the person can still take the words. */
+    private fun leave(room: ChatRoom) {
+        room.close()
+        room.shelf.clear()
+        // The computer was started anew, and its chats come back as their programs do, maybe much later: what was said waits for that.
+        if (room.keeper != profile.greeting) return
+        scope.launch {
+            delay(NAMED)
+            if (!holds(room.chat)) tellUnsent(room.writing.closed())
+        }
+    }
+
+    /** What was said in a chat while there was no connection, and the chat was closed before the app was opened again: nobody was told yet. */
+    private fun tellLost() {
+        val token = connectionId
+        val run = profile.keeper ?: return
+        scope.launch {
+            delay(NAMED)
+            if (token == connectionId) for (chat in ChatKeep.said(ChatPreferences(app), profile.id, run)) if (!holds(chat) && rooms.values.none { it.chat == chat })
+                tellUnsent(kept(chat).stopped(app.getString(R.string.chat_not_sent)))
+        }
+    }
+
+    private fun tellUnsent(words: String?) {
+        if (words != null) unsent = listOfNotNull(unsent, words).joinToString("\n\n")
     }
 
     /** The projects folded in this computer's list, by their folders: kept on this phone, also after the app ended. */
@@ -225,13 +272,16 @@ internal class Computer(
         if (session.talk.chat == asChat) return
         session.talk.choose(asChat)
         talksAsChats = asChat
-        if (asChat) session.keyboard = false else rooms[session.id]?.takeIf { it.follows }?.close()
+        if (asChat) session.keyboard = false else hide(session)
     }
+
+    /** What is said in the conversation is still taken by it while its Terminal is in view. */
+    private fun hide(session: Session) { rooms[session.id]?.takeIf { it.follows && !it.writing.goes }?.close() }
 
     /** The conversation in the Terminal in view ended: it shows as itself. */
     fun endTalk(session: Session) {
         session.talk.end()
-        rooms[session.id]?.takeIf { it.follows }?.close()
+        hide(session)
     }
 
     val online get() = phase == Phase.Online
@@ -708,6 +758,7 @@ internal class Computer(
         // Its ages are counted by this phone's clock from here on: the computer's may be hours off. What a plan read says
         // its time by the computer's, so the difference is kept.
         if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
+        val before = sidebar
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
         // A tone that waited for this answer: its plan's stop, where it names one, decides.
         for (id in hold.answered()) attend(id)
@@ -715,7 +766,12 @@ internal class Computer(
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
             facts.remove(id)
-            rooms.remove(id)?.run { close(); shelf.clear() }
+        }
+        // Once the computer was started anew the numbers of its Terminals are given again, to others.
+        for ((id, room) in rooms.toList()) if (id !in ids || room.keeper != profile.greeting) {
+            rooms.remove(id)
+            room.left()
+            leave(room)
         }
         val known = selectedSession
         for (id in ids) if (id !in sessions) sessions[id] = Session(this, id)
@@ -729,6 +785,9 @@ internal class Computer(
         if (ids.isEmpty()) lostAt = null
         reconcile()
         if (first) selectedSession?.takeIf { it.ready }?.let { firstScreen(it.id) }
+        // A chat has its name at once, or, where the computer was started anew, once its program is there again.
+        for (id in ids) if (first || sidebar.named(id) != before.named(id)) sayUnsent(id)
+        if (first) tellLost()
     }
 
     private fun update(value: Facts) {
@@ -1298,3 +1357,6 @@ internal class Computer(
         scope.cancel()
     }
 }
+
+/** A moment without a name is no end of a chat: a computer's Terminals may only be starting anew. */
+private const val NAMED = 3_000L

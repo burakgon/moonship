@@ -58,6 +58,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val compacting = room.state?.phase == "compacting"
     val shows = prefs.chatSteps
     val rows = remember(room.items, room.opened.toMap(), working, shows) { chatRows(room.items, room.opened, working, shows).asReversed() }
+    // What waits stands at the end: the next few of it, and the next alone where there is little room.
+    val waits = room.waitRows(if (keyboardUp() || shortWindow()) 1 else 3)
     val list = rememberLazyListState()
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
@@ -65,7 +67,15 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // The end is followed until someone scrolls up, and again once they are back at it.
     var follow by rememberSaveable(room) { mutableStateOf(true) }
     LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
-    LaunchedEffect(room.revision, room.outbox.size) { if (follow && (rows.isNotEmpty() || room.outbox.isNotEmpty())) list.scrollToItem(0) }
+    LaunchedEffect(room.revision, waits.size) { if (follow && (rows.isNotEmpty() || waits.isNotEmpty())) list.scrollToItem(0) }
+    // What one says is seen to go, wherever in the conversation one was reading.
+    val seen = remember(room) { intArrayOf(room.writing.sayings) }
+    LaunchedEffect(room.writing.sayings) {
+        if (seen[0] == room.writing.sayings) return@LaunchedEffect
+        seen[0] = room.writing.sayings
+        follow = true
+        list.scrollToItem(0)
+    }
     // Older items come before the top is reached; what is in view stays where it is.
     val nearTop by remember(rows.size) { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size - 8 } }
     LaunchedEffect(nearTop, room.ready, rows.size) { if (nearTop && room.ready) room.older() }
@@ -75,7 +85,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         val at = rows.indexOfFirst { it.key == key }
         if (at >= 0) {
             follow = false
-            list.animateScrollToItem(at + room.outbox.size + if (compacting) 1 else 0)
+            list.animateScrollToItem(at + waits.size + if (compacting) 1 else 0)
             room.goTo = null
         }
     }
@@ -93,19 +103,17 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 session.canFindFiles -> session.openFileTab(path, line = file.line)
                 else -> state.fleet.open(ReviewPage(session, focus = path))
             }
-        }
+        } else context.openOut(target)
     }
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
-        val tall = maxHeight
-        Column(Modifier.widthIn(max = chatColumn).fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+    Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
+        OverFoot(list, { follow }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
+            Box(Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("chat-list"), state = list, reverseLayout = true,
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 12.dp),
                 ) {
+                    waits(room, waits)
                     if (compacting) item("compacting") { CompactingRow() }
-                    // What was said and is not yet taken waits at the end, in the app.
-                    items(room.outbox.asReversed(), key = { "o" + it.key }) { outgoing -> Waiting(room, outgoing) }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         ChatRowView(room, session, state, row, link)
                     }
@@ -129,7 +137,6 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     }
                 }
             }
-            Column(Modifier.foot()) { ChatFoot(state, session, room, tall) }
         }
     }
     invitation?.let { WebReview(it) { invitation = null } }
@@ -208,7 +215,8 @@ private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
         when (item.state) {
             "unsure" -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(t(R.string.chat_unsure), color = ink.warning, fontSize = 14.sp)
-                Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
+                // Once it was said again, that one stands for it.
+                if (!room.saidAgain(item)) Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
                     color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
             // Why it was not sent, in the chat's quiet words, over "Not sent." and Send Again (0.29, the window's rule).
@@ -219,7 +227,7 @@ private fun Said(room: ChatRoom, item: ChatItem, repeat: () -> Unit) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t(R.string.chat_not_sent), color = ink.danger, fontSize = 14.sp)
-                    Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
+                    if (!room.saidAgain(item)) Text(t(R.string.chat_send_again), Modifier.clickable(role = Role.Button) { room.sendAgain(item) }.testTag("send-again"),
                         color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }

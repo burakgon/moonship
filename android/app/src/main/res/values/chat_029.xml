@@ -20,7 +20,6 @@
         <item quantity="other">%d shells</item>
     </plurals>
     <string name="strip_asks">Asks you</string>
-    <string name="strip_all_done">All done</string>
     <string name="strip_title">Running by itself</string>
     <string name="strip_stop_all">Stop All</string>
     <string name="step_stop">Stop</string>
@@ -38,27 +37,20 @@
         <item quantity="one">%d more waits · Show All</item>
         <item quantity="other">%d more wait · Show All</item>
     </plurals>
-    <plurals name="queue_files">
-        <item quantity="one">%d file</item>
-        <item quantity="other">%d files</item>
-    </plurals>
     <plurals name="queue_clear_body">
         <item quantity="one">The message that waits is taken away. It does not go to the agent.</item>
         <item quantity="other">The %d messages that wait are taken away. None of them goes to the agent.</item>
     </plurals>
-    <string name="queue_paused">paused</string>
     <string name="queue_fewer">Show Fewer</string>
     <string name="queue_send_all">Send All Now</string>
     <string name="queue_clear_all">Clear All</string>
     <string name="queue_clear_title">Clear all that waits?</string>
     <string name="queue_resume">Resume</string>
-    <string name="queue_changing">Changing it in the field</string>
     <string name="queue_up">Move Up</string>
     <string name="queue_down">Move Down</string>
     <string name="queue_remove">Remove</string>
 
     <!-- What the agent may do -->
-    <string name="access_title">What it may do</string>
     <string name="access_ask">Ask Before Edits</string>
     <string name="access_edits">Accept Edits</string>
     <string name="access_auto">Auto</string>

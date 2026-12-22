@@ -50,11 +50,19 @@ internal fun ChatRoom.plan(): ChatItem? {
 
 internal fun planSteps(plan: ChatItem) = plan.json.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
 
+/** The clock of [host], once a second: what it tells began by that one, and this phone's may be minutes off. */
+@Composable
+internal fun clockOf(host: Computer): Long {
+    fun read() = System.currentTimeMillis() + (host.clockOffset ?: 0) * 1_000
+    var now by remember(host) { mutableLongStateOf(read()) }
+    LaunchedEffect(host) { while (true) { delay(1_000); now = read() } }
+    return now
+}
+
 /** Milliseconds since [began] (by the computer's clock, as `began` is told), else since this phone first saw it run. */
 @Composable
 internal fun since(room: ChatRoom, item: ChatItem): Long? {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(item.id) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
+    val now = clockOf(room.host)
     val began = item.json.optLong("began", 0)
     return if (began > 0) (now - began).coerceAtLeast(0) else room.running(item.id)
 }
@@ -84,11 +92,12 @@ internal fun PlanList(steps: List<org.json.JSONObject>) {
 }
 
 /** What goes on by itself, each with its time and Stop where it stops alone; Stop All under two or more. A row opens that
- * step in the conversation, also where only messages show. */
+ * step in the conversation, also where only messages show. The steps of the turn's plan stand under it. */
 @Composable
 internal fun GoingSheet(room: ChatRoom, dismiss: () -> Unit) {
     val going = room.background()
-    LaunchedEffect(going.isEmpty()) { if (going.isEmpty()) dismiss() }
+    val steps = room.plan()?.let(::planSteps).orEmpty()
+    LaunchedEffect(going.isEmpty() && steps.isEmpty()) { if (going.isEmpty() && steps.isEmpty()) dismiss() }
     Sheet(t(R.string.strip_title), dismiss) {
         Column(Modifier.testTag("going-list")) {
             for (item in going) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
@@ -111,6 +120,11 @@ internal fun GoingSheet(room: ChatRoom, dismiss: () -> Unit) {
             val stoppable = going.filter { it.json.optBoolean("stop") }
             if (stoppable.size >= 2) Action(t(R.string.strip_stop_all), Modifier.padding(top = 8.dp).fillMaxWidth().testTag("going-stop-all"),
                 secondary = true) { for (item in stoppable) room.act(item, "stop") }
+            if (steps.isNotEmpty()) {
+                Text(t(R.string.todos_title, steps.count { it.optString("state") == "done" }, steps.size), Modifier.padding(top = 16.dp, bottom = 4.dp),
+                    color = ink.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                PlanList(steps)
+            }
         }
     }
 }

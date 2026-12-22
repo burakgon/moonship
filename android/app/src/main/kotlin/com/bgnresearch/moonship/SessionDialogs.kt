@@ -3,7 +3,6 @@ package com.bgnresearch.moonship
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.kit.NameAlert
 
@@ -18,12 +17,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     SideEffect { renaming = named }
     state.rename?.let { RenameTab(it) { state.rename = null } }
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
-    state.asChat?.let { intent ->
-        val facts = intent.target.session.facts
-        val name = AgentProgram.told(facts.app, facts.program)?.label ?: t(R.string.chat_agent)
-        FormQuestion("chat", t(R.string.chat_form_stops, name), intent.problem, intent.stopping, { state.asChat = null },
-            goesOn = host.chat(intent.target.id) == null) { state.continueAsChat(intent) }
-    }
+    FormQuestions(state)
     state.link?.let { link -> WebReview(link) { state.link = null } }
     state.paste?.let { paste ->
         val cancel = { if (state.paste === paste) state.paste = null }

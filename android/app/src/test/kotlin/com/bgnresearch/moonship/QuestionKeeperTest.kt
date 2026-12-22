@@ -93,6 +93,31 @@ class QuestionKeeperTest {
         assertEquals(QuestionDraft(), keeper.draft("c3"))
     }
 
+    @Test fun whatWasWrittenForAnAnswerThatWasNotTakenIsStillThere() {
+        tell("c1")
+        keeper.update("c1", written)
+        keeper.sent("c1")
+        keeper.unsent("c1", written, field)
+        assertEquals("it is still asked", written, keeper.draft("c1"))
+        assertEquals("", field.text)
+        // Somebody else was first: the chat no longer asks it by the time it says so.
+        keeper.sent("c1")
+        answered += "c1"
+        tell(null, null)
+        keeper.unsent("c1", written, field)
+        assertEquals("Merge, then tell me", field.text)
+        assertEquals(QuestionKeeper.MOVED, field.note)
+    }
+
+    @Test fun whatWasWrittenForAQuestionOfAChatThatIsGoneIsInTheField() {
+        field.text = "Also run the bench"
+        tell("c1")
+        keeper.update("c1", written)
+        keeper.end(field)
+        assertEquals("Also run the bench\n\nMerge, then tell me", field.text)
+        assertEquals(QuestionDraft(), keeper.draft("c1"))
+    }
+
     @Test fun anotherQuestionStartsWithNothingAndTheFirstKeepsItsWordsInTheField() {
         tell("c1")
         keeper.update("c1", written)

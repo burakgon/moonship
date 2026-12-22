@@ -1,0 +1,746 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import com.bgnresearch.moonship.bridge.ChatDraft
+import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.kit.afterSent
+import java.io.File
+import java.util.Base64
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What a person writes in a chat until the chat has it: the field's words with the files and quotes that go with them, a waiting
+ * message taken into the field to be changed, and what was said and is on its way.
+ *
+ * It is kept on this phone as it is written, and outlives the screen, a fold, a turn of the phone, a lost connection and the app
+ * itself. Nothing leaves the field but to where it is kept until the chat has answered, and what the chat refuses is there to be said
+ * again. A late answer changes what it was asked for ([shared]), never a message that is being changed in the field meanwhile. */
+@Stable
+internal class ChatWriting(private val line: ChatLine, private val keep: ChatKeep, private val by: String, private val follows: Boolean,
+    private val scope: CoroutineScope, private val asked: () -> ChatAsk?, private val answering: (String) -> Boolean,
+    /** An answer came to words that went with something else than a message; with why, where it was refused. */
+    private val answered: (ChatAway, String?) -> Unit,
+    /** What is said of a message that did not go for no reason the chat gave. */
+    private val unsent: () -> String,
+    private val clock: () -> Long,
+    /** How long nothing is typed before the computer is told what was. */
+    private val pause: Long = 800,
+    /** Somebody writes here while their last key is not longer ago than this: then nothing another client wrote is put into the field. */
+    private val lull: Long = 4_000) {
+    /** The field itself: it is made here and not on the screen, so its words and its caret are there again after a fold. */
+    val field = TextFieldState(keep.draft)
+    val draft: String get() = this.field.text.toString()
+    /** The field's words as they were last told of: it says a change before it holds it. */
+    private var known = keep.draft
+    /** The approval the field's words were begun under: they are its "don't, do this instead", and answer no other card. */
+    var card by mutableStateOf<String?>(null)
+        private set
+    /** Files chosen for the next message. */
+    val files = mutableStateListOf<ChatFile>()
+    /** Files that are being read for a message: it goes once they are here. */
+    val reading = mutableStateListOf<ChatReadingFile>()
+    /** What a window put into the field beside its words: it goes with the message, as there. */
+    var quotes by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+    var kept by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+    /** The waiting message that is being changed in the field. */
+    var editing by mutableStateOf(keep.editing)
+        private set
+    /** Messages said and not yet taken by the chat. */
+    val outbox = mutableStateListOf<Outgoing>()
+    /** Bumps with each message that is said here: whoever says one sees it go, at the end of the conversation. */
+    var sayings by mutableIntStateOf(0)
+        private set
+    /** What the field says over its words: that a question went and left them there. */
+    var note by mutableStateOf<String?>(null)
+    /** Why something asked of the chat from here was refused, in its words. */
+    var problem by mutableStateOf<String?>(null)
+    /** Bumps where the field is to have the keyboard; each is answered once, by whatever screen shows the field then. */
+    var calls by mutableIntStateOf(0)
+        private set
+    private var heeded = 0
+    private val away = ArrayList<ChatAway>()
+    private val once = mutableStateSetOf<String>()
+    private val delivering = HashMap<String, Job>()
+    private val order = Mutex()
+
+    val empty get() = this.field.text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
+    /** The field holds words and nothing beside them, and they are no waiting message: they may name a command. */
+    val alone get() = files.isEmpty() && reading.isEmpty() && quotes.isEmpty() && kept.isEmpty() && editing == null
+    /** Something is written here that nobody has yet. */
+    val unsaid get() = !empty || editing != null || outbox.isNotEmpty()
+    /** Something said here is on its way, or goes as soon as the chat is there. */
+    val goes get() = outbox.any { it.why == null } || away.isNotEmpty()
+    /** A file for what stands in the field is not here yet. */
+    val waits get() = reading.any { it.of == editing?.key }
+
+    init {
+        keep.beside.let { files.addAll(it.files); quotes = it.quotes; kept = it.kept; card = it.card }
+        outbox.addAll(keep.outbox)
+        outbox.mapNotNullTo(once) { it.once }
+        away.addAll(keep.away)
+    }
+
+    /** The cards whose no was on its way as the app ended. */
+    val cardsAway: List<String> get() = away.mapNotNull { it.card }
+
+    /** What was on its way as the app ended goes on: each with its key, so nothing is done twice. What was refused waits for the person. */
+    fun resume() {
+        for (outgoing in outbox.toList()) if (outgoing.why == null) deliver(outgoing)
+        for (one in away.toList()) say(one)
+        editing?.takeIf { it.out }?.let(::takeOut)
+    }
+
+    // The field's words.
+
+    /** What a person types: begun under an approval, it is written for that card ([wordsFor]). */
+    fun type(text: String) {
+        val of = wordsFor(card, known, text, asked())
+        show(text)
+        typed(text, of)
+    }
+
+    /** The person's own hand changes the field to [now]. */
+    fun typed(now: String) {
+        if (now != known) typed(now, wordsFor(card, known, now, asked()))
+    }
+
+    /** The person puts [words] in where the caret is: what was copied. */
+    fun insert(words: String) = edit {
+        val at = selection.min
+        replace(at, selection.max, words)
+        selection = TextRange(at + words.length)
+    }
+
+    /** The field holds [text] from here on, with the caret at [caret]: a command or a file was chosen for what stood there. */
+    fun fill(text: String, caret: Int) = edit {
+        replace(0, length, text)
+        selection = TextRange(caret.coerceIn(0, text.length))
+    }
+
+    /** Begins a command before all that is written, or the name of a file after it, to be gone on with. */
+    fun begin(mark: Char) {
+        val words = draft
+        if (mark == '/') fill(if (words.isBlank()) "/" else "/ " + words.trimStart(), 1)
+        else (words + (if (words.isEmpty() || words.last().isWhitespace()) "" else " ") + mark).let { fill(it, it.length) }
+        call()
+    }
+
+    private fun edit(change: TextFieldBuffer.() -> Unit) {
+        field.edit(change)
+        typed(draft)
+    }
+
+    /** [words] went elsewhere with what they asked for; what was written on since stays. */
+    fun leaves(words: String) {
+        val now = afterSent(draft, words)
+        if (now != draft) write(now)
+    }
+
+    /** The field is to have the keyboard. */
+    fun call() { calls++ }
+    /** Whether somebody called since it was last asked. */
+    fun called(): Boolean = (heeded != calls).also { heeded = calls }
+
+    private fun typed(now: String, of: String?) {
+        typedAt = clock()
+        problem = null
+        changed(now, of)
+    }
+
+    /** Puts words into the field that were not typed there: a message of their own, whatever card stands over it. */
+    fun write(text: String) {
+        show(text)
+        changed(text, null)
+    }
+
+    private fun show(text: String) {
+        if (draft != text) field.setTextAndPlaceCursorAtEnd(text)
+    }
+
+    private fun changed(now: String, of: String?) {
+        known = now
+        keep.draft = now
+        if (card != of) {
+            card = of
+            keep.beside = written()
+        }
+        if (now.isBlank() && editing == null) note = null
+        tell()
+    }
+
+    /** Another conversation goes on here: a card of it may be called as the one these words were begun under. */
+    fun anew() {
+        if (shared.card != null) share(shared.copy(card = null))
+    }
+
+    /** The field's words where they are the no to the card that stands: not once its answer is on its way, never those of a waiting
+     * message being changed, and not with a file or a quote: an answer takes none, and words with one are a message. */
+    val instead: String?
+        get() = draft.trim().takeIf { it.isNotEmpty() && files.isEmpty() && reading.isEmpty() && quotes.isEmpty() && kept.isEmpty() && editing == null &&
+            card?.let(answering) != true && asked().noFor(card) != null }
+
+    private fun written() = ChatWritten(known, files.toList(), quotes, kept, card)
+
+    /** The whole of the field at once. */
+    private fun put(all: ChatWritten) {
+        show(all.text)
+        files.clear()
+        files.addAll(all.files)
+        quotes = all.quotes
+        kept = all.kept
+        card = all.card
+        changed(all.text, all.card)
+        keep.beside = written()
+    }
+
+    /** What stands in the field for every client of the chat. While a waiting message is changed in it, that is what stood there
+     * before: the words of a message that waits are no draft. */
+    private val shared: ChatWritten get() = editing?.before ?: written()
+
+    private fun share(all: ChatWritten) {
+        val changing = editing?.with(before = all) ?: return put(all)
+        editing = changing
+        keep.editing = changing
+        tell()
+    }
+
+    /** The shared words, for the keeper of what was written for a question. */
+    var sharedText: String
+        get() = shared.text
+        set(value) = share(shared.copy(text = value, card = null))
+
+    // The same words on every client: said a moment after typing stops, at once when the field is emptied.
+    private val telling = DraftTelling(keep.agreed)
+    private var typedAt = Long.MIN_VALUE / 2
+    private var pausing: Job? = null
+    private var taking: Job? = null
+    private val told get() = shared.let { ChatField(it.text, it.quotes, it.kept) }
+    private val tells get() = !follows && line.ready && line.state?.can?.contains("draft") == true
+    /** The chat takes a message at a place of its queue, and files with a change to one. */
+    private val moves get() = line.state?.can?.contains("move") == true
+    private val writing get() = editing == null && clock() - typedAt < lull
+
+    private fun tell() {
+        pausing?.cancel()
+        if (telling.contested) takeLater()
+        if (!tells || !telling.owes(told)) return
+        if (told.blank) say() else pausing = scope.launch { delay(pause); say() }
+    }
+
+    private fun say() {
+        val now = told
+        if (!tells || !telling.owes(now)) return
+        telling.says(now)
+        // Only the pause before it is ever cancelled: once said, the computer has it, and what is heard of it is this phone's own.
+        scope.launch {
+            try { line.draft(now.text, now.quotes, now.files); telling.took(now) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: ChatRefusal) { telling.refused(now) }
+            // The connection was lost: whether it was heard shows once the chat is there again.
+            catch (_: Exception) {}
+            keep.agreed = telling.agreed
+        }
+    }
+
+    /** The computer said what stands in the field. */
+    fun heard(draft: ChatDraft) {
+        if (follows) return
+        val now = ChatField(draft.text, draft.quotes, draft.files)
+        val waited = telling.contested
+        if (telling.hears(now, draft.by == by, told, writing)) take(now)
+        keep.agreed = telling.agreed
+        if (telling.contested) takeLater() else if (waited) tell()
+    }
+
+    /** What another client wrote while somebody wrote here is looked at again once they stopped. */
+    private fun takeLater() {
+        taking?.cancel()
+        taking = scope.launch {
+            while (writing) delay((typedAt + lull - clock()).coerceAtLeast(1))
+            telling.late(told)?.let { take(it); keep.agreed = telling.agreed }
+        }
+    }
+
+    private fun take(now: ChatField) = share(shared.copy(text = now.text, quotes = now.quotes, kept = now.files, card = null))
+
+    /** The chat is there, or there again: what was written without it is told now, unless another client wrote there meanwhile. */
+    fun ready() {
+        telling.heardAll()
+        if (telling.contested) takeLater() else say()
+    }
+
+    /** The chat told something new: a message that is changed where it waits may have gone. */
+    fun follow() {
+        val changing = editing ?: return
+        if (!changing.out && line.ready && line.item(changing.item)?.state != "waiting") went(changing, GONE)
+    }
+
+    // Files.
+
+    /** A file for the message in the field, once it is read: for the one it was chosen for, whatever stands in the field by then. Where that
+     * is a waiting message that was left as it was meanwhile, nobody wants the file any more. */
+    fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) {
+        val one = ChatReadingFile(name, editing?.key)
+        reading.add(one)
+        scope.launch {
+            try {
+                val file = read()
+                when {
+                    editing?.key == one.of -> { files.add(file); keep.beside = written() }
+                    one.of == null -> share(shared.let { it.copy(files = it.files + file) })
+                    else -> file.file.delete()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed()
+            } finally {
+                reading.remove(one)
+            }
+        }
+    }
+
+    fun remove(file: ChatFile) {
+        files.remove(file)
+        keep.beside = written()
+        file.file.delete()
+    }
+
+    /** What a window put beside the words can be taken out here too, a quote or a file. */
+    fun removeKept(one: JSONObject) {
+        quotes = quotes.filter { it !== one }
+        kept = kept.filter { it !== one }
+        keep.beside = written()
+        tell()
+    }
+
+    /** The file the camera writes into, until the picture is here. */
+    var shot: File?
+        get() = keep.shot
+        set(value) { keep.shot = value }
+    val folder get() = keep.folder
+
+    // Saying it.
+
+    /** Says what stands in the field: now, read at the agent's next step, or after the turn. A waiting message that was changed goes back
+     * to its place. */
+    fun send(now: Boolean) {
+        typed(draft)
+        if (empty || waits) return
+        problem = null
+        val all = written()
+        val text = withQuotes(all.quotes, all.text.trim())
+        val changing = editing
+        if (changing != null) return back(changing, text, all.files, all.kept)
+        put(Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named)))
+        note = null
+        taken = null
+        put(ChatWritten(""))
+    }
+
+    /** Says [text] as a message of its own, beside what stands in the field; [once] for that: pressed twice it goes once. [first] is asked
+     * of the chat before it, and where that is refused the message does not go. */
+    fun say(text: String, now: Boolean, kept: List<JSONObject> = emptyList(), once: String? = null, first: JSONObject? = null) {
+        if (once == null || this.once.add(once))
+            put(Outgoing(UUID.randomUUID().toString(), text, emptyList(), now, kept.map(::named), once = once, first = first))
+    }
+
+    fun said(once: String) = once in this.once
+    /** What it was said for is over, and may come anew. */
+    fun over(once: String) { if (outbox.none { it.once == once }) this.once.remove(once) }
+
+    private fun put(outgoing: Outgoing) {
+        outbox.add(outgoing)
+        keep.outbox = outbox.toList()
+        sayings++
+        if (outgoing.why == null) deliver(outgoing)
+    }
+
+    /** Goes once, after the one said before it: its files first, each part with a key of its own, then the message with its key. */
+    private fun deliver(outgoing: Outgoing) {
+        if (delivering[outgoing.key]?.isActive == true) return
+        delivering[outgoing.key] = scope.launch {
+            try {
+                order.withLock { line.ask(request(outgoing)) }
+                done(outgoing)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (refusal: ChatRefusal) {
+                refused(outgoing, refusal.words)
+            } catch (_: Exception) {
+                refused(outgoing, unsent())
+            } finally {
+                delivering.remove(outgoing.key)
+            }
+        }
+    }
+
+    /** What the chat is asked for it, once its files are there and the message it was changed from is out of the queue. */
+    private suspend fun request(outgoing: Outgoing): JSONObject {
+        outgoing.first?.let { line.ask(JSONObject(it.toString()).put("key", outgoing.key + "-a")) }
+        val changes = outgoing.takes?.takeIf { outgoing.place == null }
+        if (changes == null) outgoing.takes?.let { drop(outgoing.key, it) }
+        val ids: List<Any> = outgoing.files.mapIndexed { index, file -> upload(outgoing.key + "-f" + index, file) }
+        val request = JSONObject().put("key", outgoing.key).put("text", outgoing.text)
+        // An older chat leaves a changed message its files.
+        if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
+        return if (changes != null) request.put("do", "edit").put("id", changes)
+            else request.put("do", "send").put("when", if (outgoing.now) "now" else "after").putOpt("place", outgoing.place)
+    }
+
+    /** It is said again only where the person says so, and then with another key: the chat answers one it refused as it did. */
+    private fun refused(outgoing: Outgoing, why: String) {
+        val at = outbox.indexOfFirst { it.key == outgoing.key }
+        if (at < 0) return
+        val waiting = outgoing.takes?.let(line::item)
+        // It went as it was while it was on its way back to its place: there is nothing more to say of it.
+        if (waiting != null && waiting.state != "waiting" && waiting.text == outgoing.text && outgoing.files.isEmpty() &&
+            outgoing.kept.map { it.optString("path") } == waiting.onComputer().map { it.optString("path") }) return done(outgoing)
+        // The message it was changed from went, or is out of the queue: what was written is one of its own from now on.
+        val alone = outgoing.takes != null && waiting?.state != "waiting"
+        change(at, outgoing.with(UUID.randomUUID().toString(), outgoing.takes?.takeUnless { alone }, outgoing.place?.takeIf { waiting == null || !alone }, why))
+    }
+
+    private fun change(at: Int, outgoing: Outgoing) {
+        outbox[at] = outgoing
+        keep.outbox = outbox.toList()
+    }
+
+    private suspend fun upload(key: String, file: ChatFile): String {
+        val id = line.ask(JSONObject().put("key", key).put("do", "file").put("name", file.name).put("type", file.type)
+            .put("bytes", file.size)).getString("file")
+        val buffer = ByteArray(1 shl 20)
+        var part = 0
+        withContext(Dispatchers.IO) { file.file.inputStream() }.use { input ->
+            while (true) {
+                val data = withContext(Dispatchers.IO) {
+                    var got = 0
+                    while (got < buffer.size) {
+                        val r = input.read(buffer, got, buffer.size - got)
+                        if (r < 0) break
+                        got += r
+                    }
+                    if (got == 0) null else Base64.getEncoder().encodeToString(if (got == buffer.size) buffer else buffer.copyOf(got))
+                } ?: break
+                line.ask(JSONObject().put("key", "$key-p$part").put("do", "part").put("file", id).put("data", data))
+                part++
+            }
+        }
+        return id
+    }
+
+    private fun done(outgoing: Outgoing) {
+        outbox.removeAll { it.key == outgoing.key }
+        keep.outbox = outbox.toList()
+        for (file in outgoing.files) file.file.delete()
+    }
+
+    /** A refused message is said again by the person, or let go. */
+    fun retry(outgoing: Outgoing) {
+        val at = outbox.indexOfFirst { it.key == outgoing.key }
+        if (at < 0 || outgoing.why == null) return
+        val again = outgoing.with()
+        change(at, again)
+        deliver(again)
+    }
+
+    fun forget(outgoing: Outgoing) {
+        gone(outgoing)
+        for (file in outgoing.files) file.file.delete()
+    }
+
+    /** A message that did not go is in the field again, before what is being written there. */
+    fun recall(outgoing: Outgoing) {
+        val here = shared
+        share(here.copy(text = joined(outgoing.text, here.text), files = outgoing.files + here.files, kept = outgoing.kept + here.kept, card = null))
+        gone(outgoing)
+        if (editing == null) call()
+    }
+
+    private fun gone(outgoing: Outgoing) {
+        delivering.remove(outgoing.key)?.cancel()
+        outgoing.once?.let(once::remove)
+        outbox.removeAll { it.key == outgoing.key }
+        keep.outbox = outbox.toList()
+    }
+
+    /** The field's words go with [request], which is no message: they are kept until it is answered. */
+    fun give(request: JSONObject, of: String? = null) {
+        val one = ChatAway(UUID.randomUUID().toString(), draft, request, of)
+        away.add(one)
+        keep.away = away
+        put(ChatWritten(""))
+        say(one)
+    }
+
+    private fun say(one: ChatAway) {
+        scope.launch {
+            val why = try { line.ask(JSONObject(one.request.toString()).put("key", one.key)); null }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (refusal: ChatRefusal) { refusal.words }
+                catch (_: Exception) { unsent() }
+            if (why != null) {
+                // They are where they were written, for the same card, with what was typed there since after them.
+                val here = shared
+                share(here.copy(text = joined(one.words, here.text), card = one.card?.takeIf { here.text.isBlank() || here.card == it }))
+            }
+            away.remove(one)
+            keep.away = away
+            answered(one, why)
+        }
+    }
+
+    /** The tab of this chat is gone. The words that nobody has, to be taken along. They stay where they are kept, for the conversation may be
+     * taken up again; but no message of them goes by itself then, after it was told that it did not go. */
+    fun closed(): String? {
+        for ((at, outgoing) in outbox.toList().withIndex()) if (outgoing.why == null) {
+            change(at, outgoing.with(why = unsent()))
+            delivering.remove(outgoing.key)?.cancel()
+        }
+        return (outbox.map { it.told } + away.map { it.words } + listOfNotNull(editing?.before?.text) + draft).filter { it.isNotBlank() }
+            .joinToString("\n\n") { it.trim() }.ifEmpty { null }
+    }
+
+    // A waiting message, changed in the field.
+
+    /** Takes [item] into the field to be changed. It leaves the queue meanwhile and goes back to its place, where the chat has places and
+     * the queue moves on; else it is changed where it waits, as is one that somebody else sent: put back it would be this person's. What
+     * stood in the field is there again afterwards. */
+    fun change(item: ChatItem) {
+        val state = line.state ?: return
+        if (editing != null) return
+        val changing = ChatEditing(UUID.randomUUID().toString(), item.id, state.queue.indexOf(item.id).coerceAtLeast(0), item.text,
+            item.onComputer(), moves && state.held == null && sender(item) == null, written())
+        editing = changing
+        keep.editing = changing
+        problem = null
+        put(ChatWritten(item.text, kept = changing.files))
+        if (changing.out) takeOut(changing)
+        call()
+    }
+
+    private suspend fun drop(key: String, item: String) {
+        try { line.ask(JSONObject().put("key", "$key-d").put("do", "drop").put("id", item)) }
+        // Out already: taken out here before the app ended, or by somebody else. One that went long ago is no longer among those held here.
+        catch (refusal: ChatRefusal) { if (line.item(item) != null || knows(item)) throw refusal }
+    }
+
+    private suspend fun knows(item: String) = try { line.ask(JSONObject().put("do", "item").put("id", item)); true } catch (_: ChatRefusal) { false }
+
+    private fun takeOut(changing: ChatEditing) {
+        scope.launch {
+            try { drop(changing.key, changing.item) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (refusal: ChatRefusal) { editing?.takeIf { it.key == changing.key }?.let { went(it, refusal.words) } }
+            catch (_: Exception) {}
+        }
+    }
+
+    /** The message that was being changed went as it was. What was written stays in the field, as a message of its own, and so do the files
+     * that are still being read for it. */
+    private fun went(changing: ChatEditing, why: String) {
+        for (one in reading) if (one.of == changing.key) one.of = null
+        val here = written()
+        val before = changing.before
+        end(if (here.text.trim() == changing.text.trim() && here.files.isEmpty()) before
+            else before.copy(text = joined(before.text, here.text), files = before.files + here.files, card = null))
+        problem = why
+    }
+
+    /** It goes back to its place with [text], and what stood in the field before is there again. With [why] it stays here until the person
+     * says it. */
+    private fun back(changing: ChatEditing, text: String, files: List<ChatFile>, kept: List<JSONObject>, why: String? = null) {
+        if (changing.out || text != changing.text || files.isNotEmpty() || kept != changing.files)
+            put(Outgoing(changing.key, text, files, now = false, kept.map(::named), changing.item, changing.place.takeIf { changing.out }, why = why))
+        end(changing.before)
+    }
+
+    private fun end(before: ChatWritten) {
+        editing = null
+        keep.editing = null
+        put(before)
+    }
+
+    /** Leaves the waiting message as it was, at its place. Where the agent was stopped meanwhile it would begin again with it, so there it
+     * waits here for the person's word. */
+    fun leave() {
+        val changing = editing ?: return
+        for (file in files) file.file.delete()
+        problem = null
+        back(changing, changing.text, emptyList(), changing.files, if (changing.out && stopped) unsent() else null)
+    }
+
+    /** The agent was stopped, or is being, and nothing has begun since. */
+    private val stopped: Boolean
+        get() {
+            val chat = line.state ?: return false
+            return chat.paused || chat.phase == "stopping" ||
+                !chat.working && line.items.lastOrNull { it.kind == "turn" }?.json?.optString("end") == "stopped"
+        }
+
+    // A turn taken back.
+
+    /** The words and files that came into the field from there: they leave it again where the going back is undone. */
+    private var taken: Pair<String, List<JSONObject>>? = null
+
+    /** A message gone back to: it is in the field, before what is being written there. */
+    fun rewound(text: String, files: List<JSONObject>) {
+        val here = shared
+        share(here.copy(text = if (here.text.trim() == text.trim()) here.text else joined(text, here.text), kept = files + here.kept, card = null))
+        taken = text to files
+        call()
+    }
+
+    /** The conversation has the message again, so the field has it no more, unless it was changed there. */
+    fun unwound() {
+        val (text, files) = taken ?: return
+        taken = null
+        val here = shared
+        if (here.text.trimStart().startsWith(text.trim())) share(here.copy(text = afterSent(here.text, text), kept = here.kept.filterNot { it in files }))
+    }
+
+    /** What is being written goes on from [other], the conversation of the same Terminal before this one. What was said there and not
+     * taken by anybody is in the field too. */
+    fun takeFrom(other: ChatWriting) {
+        if (!empty || editing != null) return
+        val changing = other.editing
+        if (changing != null) other.end(changing.before.copy(text = joined(changing.before.text, other.draft), files = changing.before.files + other.files, card = null))
+        val unsaid = other.outbox.toList()
+        val was = other.written()
+        put(was.copy(text = (unsaid.map { it.text } + was.text).reduce(::joined), files = unsaid.flatMap { it.files } + was.files,
+            kept = unsaid.flatMap { it.kept } + was.kept, card = null))
+        note = other.note
+        for (outgoing in unsaid) other.delivering.remove(outgoing.key)?.cancel()
+        other.outbox.clear()
+        other.keep.outbox = emptyList()
+        other.put(ChatWritten(""))
+    }
+
+    private companion object {
+        const val GONE = "It is not waiting any more."
+    }
+}
+
+/** A file that is being read for a message; [of] is the waiting message being changed as it was chosen, by its key. */
+internal class ChatReadingFile(val name: String?, var of: String?)
+
+private fun joined(first: String, then: String) = when {
+    first.isBlank() -> then
+    then.isBlank() -> first
+    else -> first.trimEnd() + "\n\n" + then
+}
+
+/** The files of a message, where they lie on the chat's computer. */
+internal fun ChatItem.onComputer(): List<JSONObject> = objects("files").filter { it.optString("path").isNotEmpty() }
+
+/** A file of the computer as a message names it. */
+private fun named(file: JSONObject): JSONObject = file.optString("path").let { path ->
+    JSONObject().put("path", path).put("name", file.optString("name").ifEmpty { path.substringAfterLast('/') })
+        .put("type", file.optString("type").ifEmpty { "application/octet-stream" })
+}
+
+/** What this phone and the chat's computer know of each other's field.
+ *
+ * The computer tells every client what stands there, and this phone also what it said itself, a moment later: by then the field may
+ * hold something else. So what was [said] is remembered until it is heard, and is never taken for news. What another client wrote is
+ * taken in where nothing was written here since both last [agreed]. Else it waits, and as long as it does the computer is not told what
+ * stands here: that would take its place there, and it would be nowhere any more. */
+internal class DraftTelling(agreed: ChatField) {
+    var agreed = agreed
+        private set
+    private val said = ArrayDeque<ChatField>()
+    /** What another client wrote and the field did not take: the computer holds it now. */
+    private var other: ChatField? = null
+    val contested get() = other != null
+
+    /** Whether the computer is still to hear that the field holds [here]. */
+    fun owes(here: ChatField) = other?.blank != false && here != (said.lastOrNull() ?: other ?: agreed)
+
+    fun says(now: ChatField) { said.addLast(now) }
+
+    /** It answered that it holds [now]: it tells nobody where it did already. */
+    fun took(now: ChatField) { if (said.any { it === now }) agree(now) }
+
+    /** It would not hold [now]: this phone keeps it as its own. */
+    fun refused(now: ChatField) { said.removeAll { it === now } }
+
+    /** The computer told all it holds, on a new connection: what was said into the one before was heard by then, or never will be. */
+    fun heardAll() { said.clear() }
+
+    private fun agree(now: ChatField) {
+        while (said.first() !== now) said.removeFirst()
+        said.removeFirst()
+        agreed = now
+        other = null
+    }
+
+    /** The computer told that the field holds [told], which this phone wrote where it is [mine]. True where [here], what it holds now,
+     * gives way to it; never while somebody is [writing]. */
+    fun hears(told: ChatField, mine: Boolean, here: ChatField, writing: Boolean): Boolean {
+        if (mine) said.firstOrNull { it.text == told.text }?.let { agree(it); return false }
+        val since = here != agreed
+        when {
+            told == here -> { agreed = told; other = null }
+            told == agreed -> other = null
+            // This phone's own from before the app ended: what stands here was written after it.
+            mine && since && said.isEmpty() -> { agreed = told; other = null }
+            // Emptied there: that is nothing which what was written here since could take the place of.
+            told.blank && since && !here.blank -> { agreed = told; other = null }
+            writing || said.isNotEmpty() || since && !here.blank -> other = told
+            else -> { agreed = told; other = null; return true }
+        }
+        return false
+    }
+
+    /** Nobody writes here any more: what another client wrote meanwhile, where nothing here would be written over. */
+    fun late(here: ChatField): ChatField? =
+        other?.takeIf { said.isEmpty() && (here == agreed || here == it || here.blank) }?.also { agreed = it; other = null }
+}
+
+/** The words a message goes with: a draft's quotes first, each a Markdown quote that no line and no fence of its own can leave, then
+ * what was written. */
+internal fun withQuotes(quotes: List<JSONObject>, words: String): String =
+    (quotes.map(::markdown) + words).filter { it.isNotEmpty() }.joinToString("\n\n")
+
+private fun markdown(quote: JSONObject): String {
+    val from = quote.optString("from").replace('\n', ' ')
+    val lines = quote.optString("text").trimEnd('\n', '\r').split("\r\n", "\n", "\u2028", "\u2029")
+    val code = quote.opt("code") as? String
+    val out = ArrayList<String>()
+    if (from.isNotEmpty()) out += "> **$from**"
+    if (code != null) {
+        // A fence longer than any in it.
+        val fence = "`".repeat(maxOf(3, 1 + (Regex("`+").findAll(lines.joinToString("\n")).maxOfOrNull { it.value.length } ?: 0)))
+        out += "> $fence${code.trim()}"
+        lines.mapTo(out) { "> $it" }
+        out += "> $fence"
+    } else {
+        if (from.isNotEmpty()) out += ">"
+        lines.mapTo(out) { if (it.isBlank()) ">" else "> $it" }
+    }
+    return out.joinToString("\n")
+}

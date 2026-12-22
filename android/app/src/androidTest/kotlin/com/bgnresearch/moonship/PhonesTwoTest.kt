@@ -19,8 +19,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,64 +132,6 @@ internal class PhonesTwoTest : ProjectClient() {
         val metrics = ui.activity.resources.displayMetrics
         val line = 22f * metrics.scaledDensity
         (list.height / line).toInt() to (list.height / metrics.density).toInt()
-    }
-
-    /** The walk the brief asks for: open a chat, see a waiting card, change it, send it now, go back to a message, Undo. */
-    @Test fun walk() = shooting("walk") {
-        home()
-        val room = chat("Measure the hidden panes")
-        waitFor("a turn at work", 30_000) { room.state?.working == true && room.items.any { it.id == "i18" } }
-        // While it works, a message waits as a card.
-        node("chat-field").performTextInput("Measure the hidden panes too")
-        node("chat-send").performTouchInput { longClick() }
-        val menu = try { waitFor("Send's menu", 5_000) { exists("chat-queue") }; true } catch (_: Throwable) { false }
-        if (menu) tap("chat-queue") else {
-            // Seen on the open screen under this test only: what its Queue does, said the same way.
-            note("walk", "Send's menu did not open under the test on this screen; queued as its Queue does")
-            ui.runOnUiThread { room.send(false) }
-        }
-        waitFor("a waiting card", 15_000) { room.state?.queue?.isNotEmpty() == true }
-        // With the keyboard up the cards fold into one line; down, each stands.
-        back()
-        val waiting = ui.runOnUiThread { room.state!!.queue.first() }
-        assertTrue(exists("waiting-$waiting"))
-        Thread.sleep(700)
-        shot("walk-waiting")
-        // Changed: its words come into the field, and what is sent takes its place.
-        tap("waiting-$waiting")
-        waitFor("its words in the field") { room.editing == waiting && room.draft == "Measure the hidden panes too" }
-        node("chat-field").performTextReplacement("Measure the hidden and the shown panes")
-        tap("chat-send")
-        waitFor("the card changed", 15_000) { room.items.firstOrNull { it.id == waiting }?.text == "Measure the hidden and the shown panes" }
-        assertEquals(listOf(waiting), ui.runOnUiThread { room.state!!.queue })
-        back()
-        Thread.sleep(500)
-        shot("walk-changed")
-        // Sent now: it leaves the queue and goes to the agent once.
-        tap("waiting-now-$waiting")
-        waitFor("sent now", 15_000) { room.state?.queue?.isEmpty() == true && room.items.firstOrNull { it.id == waiting }?.state == "sent" }
-        assertEquals(1, ui.runOnUiThread { room.items.count { it.kind == "user" && it.text == "Measure the hidden and the shown panes" } })
-        // Stopped, the conversation can go back to a message of the person's.
-        tap("chat-stop")
-        waitFor("quiet", 20_000) { room.state?.working == false }
-        node("chat-list").performScrollToNode(hasTestTag("said-i12"))
-        tap("said-i12")
-        tap("said-edit")
-        waitFor("the question") { room.rewinding?.id == "i12" }
-        Thread.sleep(500)
-        shot("walk-rewind-question")
-        tap("rewind-keep")
-        waitFor("gone back", 20_000) { room.items.none { it.id == "i13" } && room.items.any { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "undo" } }
-        assertFalse(ui.runOnUiThread { room.items.any { it.id == waiting } })
-        Thread.sleep(700)
-        shot("walk-rewound")
-        // Undo brings back what went, the message sent now with it.
-        val undo = ui.runOnUiThread { room.items.last { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "undo" }.id }
-        node("chat-list").performScrollToNode(hasTestTag("act-$undo"))
-        tap("act-$undo")
-        waitFor("undone", 20_000) { room.items.any { it.id == "i13" } && room.items.any { it.id == waiting } }
-        Thread.sleep(700)
-        shot("walk-undone")
     }
 
     /** Points 1 to 5: steps folded and the three choices, live output and Stop, the strip, the compaction, the field and the

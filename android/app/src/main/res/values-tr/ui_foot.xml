@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="foot_message">Mesaj</string>
+    <string name="foot_instead">Ya da ne yapsın?</string>
+    <string name="foot_queue">Sıraya Al</string>
+    <string name="foot_send_now">Şimdi Gönder</string>
+    <string name="foot_cancel_edit">Düzenlemekten Vazgeç</string>
+    <string name="foot_file_waits">Dosya okunuyor</string>
+    <string name="foot_a_file">Bir dosya</string>
+    <string name="foot_quote">Bir alıntı</string>
+    <string name="foot_remove">Kaldır: %1$s</string>
+    <string name="foot_no_camera">Moonship kamerayı kullanamıyor. Telefonun ayarlarından izin verin.</string>
+    <string name="foot_no_app">Bu telefonda bunu yapabilen bir uygulama yok.</string>
+    <string name="foot_ended">Konuşma Terminal’inde sona erdi.</string>
+    <plurals name="foot_ended_unsent">
+        <item quantity="one">Konuşma Terminal’inde sona erdi. Mesajınız gönderilmedi.</item>
+        <item quantity="other">Konuşma Terminal’inde sona erdi. %d mesajınız gönderilmedi.</item>
+    </plurals>
+    <string name="foot_closed_unsent">Bir sohbet kapandı. Orada yazdıklarınız gönderilmedi.</string>
+
+    <string name="foot_add">Ekle</string>
+    <string name="foot_mention">Dosya An</string>
+    <string name="foot_command">Komut</string>
+    <string name="foot_paste">Panodan Yapıştır</string>
+    <string name="foot_photo">Fotoğraf…</string>
+    <string name="foot_camera">Kamera…</string>
+    <string name="foot_file">Dosya…</string>
+    <string name="foot_reading_files">Çalışma alanının dosyaları okunuyor…</string>
+    <string name="foot_no_files">Çalışma alanının dosyaları okunamadı.</string>
+
+    <string name="who_ask">Sor</string>
+    <string name="who_edits">Düzenlemeleri Kabul Et</string>
+    <string name="who_plan">Plan</string>
+    <string name="who_auto">Otomatik</string>
+    <string name="who_full">Tam Erişim</string>
+    <string name="who_asks_word">Sorar</string>
+    <string name="who_edits_word">Düzenler</string>
+    <string name="who_may">İzinler</string>
+    <string name="who_may_more">Neler Yapabilir…</string>
+    <string name="who_give_full">%1$s tam erişim alsın mı?</string>
+    <string name="who_little_left">Konuşma dolmak üzere</string>
+
+    <string name="form_not_done">%1$s henüz bitirmedi</string>
+    <string name="form_doing">Şu an: %1$s</string>
+    <string name="form_stops">Şu an yaptığı iş durur. Konuşma kaldığı yerden sürer.</string>
+    <string name="form_no_terminal">Terminal açılmadı</string>
+    <string name="form_no_chat">Sohbet açılmadı</string>
+
+    <string name="wait_turn">Tur bitince gönderilir</string>
+    <string name="wait_held">Bekliyor</string>
+    <string name="wait_changing">Alanda değiştiriliyor. Sıraya Al, onu buraya geri koyar.</string>
+    <string name="wait_change_first">Önce değiştirilmekte olanı sıraya alın ya da geri koyun.</string>
+</resources>

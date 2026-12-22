@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.positionInWindow
@@ -276,6 +275,12 @@ internal fun visible(text: String, breaks: Boolean): String = buildString {
     }
 }
 
+/** What a question card asks now: of several, the one it stands at. */
+internal fun ChatRoom.questionTitle(card: ChatItem): String {
+    val questions = card.objects("questions")
+    return questions.getOrNull(questionDraft(card.id).at.coerceIn(0, maxOf(questions.lastIndex, 0)))?.optString("title").orEmpty().ifEmpty { card.title }
+}
+
 /** A question takes the composer's place: one question at a time, "1 of 2";
  * choices, "Something else…", Skip and Answer. [whole]: what it stands in scrolls, not its choices alone. */
 @Composable
@@ -395,23 +400,34 @@ private fun Option(number: Int, name: String, about: String?, on: Boolean, many:
     }
 }
 
+/** What keeps the agent from going on, where none of its own notes says so with a way on. */
+internal enum class Hindrance { SignIn, Limit }
+
+internal val ChatRoom.blocked: Hindrance?
+    get() {
+        val chat = state ?: return null
+        fun noted(action: String) = items.any { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == action }
+        val limit = chat.limitUntil
+        return when {
+            chat.signin && !noted("signin") -> Hindrance.SignIn
+            // Where the chat tells of its plan's stop, that says it, with what can be done.
+            limit != null && limit > System.currentTimeMillis() && chat.planStop == null && "go-on" !in chat.can && "fork" !in chat.can &&
+                !noted("continue-at-reset") -> Hindrance.Limit
+            else -> null
+        }
+    }
+
 /** The agent can't go on: its limit, or it is not signed in. */
 @Composable
 internal fun Blocked(room: ChatRoom) {
     val chat = room.state ?: return
-    val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
-    val limit = chat.limitUntil
-    when {
+    when (room.blocked) {
         // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
-        chat.signin && room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "signin" } ->
-            Line(t(R.string.chat_signin, name), t(R.string.chat_signin_action), "chat-signin") { room.showTerminal() }
-        // The agent's own note says it, with its action, where there is one.
-        // On 0.29 the line over the field says it (GoingOn), with what can be done.
-        limit != null && limit > System.currentTimeMillis() && chat.planStop == null && "go-on" !in chat.can && "fork" !in chat.can &&
-            room.items.none { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == "continue-at-reset" } -> {
-            val time = timeOfDay(limit)
-            Line(t(R.string.chat_limit, said(chat.limitName ?: ""), time), null, "chat-limit") {}
+        Hindrance.SignIn -> Line(t(R.string.chat_signin, room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)), t(R.string.chat_signin_action), "chat-signin") {
+            room.showTerminal()
         }
+        Hindrance.Limit -> Line(t(R.string.chat_limit, said(chat.limitName ?: ""), timeOfDay(chat.limitUntil ?: 0)), null, "chat-limit") {}
+        null -> Unit
     }
 }
 
@@ -426,32 +442,4 @@ private fun Line(words: String, action: String?, tag: String, act: () -> Unit) {
             Text(action, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
-}
-
-/** A chat's other form stops what runs: said first, asked once. */
-@Composable
-internal fun FormQuestion(room: ChatRoom, form: String) {
-    val doing = room.state?.doing?.let { said(it) }
-    val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
-    FormQuestion(form, if (doing != null) t(R.string.chat_form_stops_doing, name, doing) else t(R.string.chat_form_stops, name),
-        room.formProblem, room.formStopping, { room.formQuestion = null }) { room.form(form) }
-}
-
-@Composable
-internal fun FormQuestion(form: String, stops: String, problem: String?, stopping: Boolean, cancel: () -> Unit,
-    /** On a computer before 0.19 a chat takes the place of the agent's Terminal. */
-    goesOn: Boolean = false, go: () -> Unit) {
-    val terminal = form == "terminal"
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = cancel,
-        containerColor = ink.card,
-        title = { Text(t(if (goesOn) R.string.chat_continue_chat_title else if (terminal) R.string.chat_show_terminal_title else R.string.chat_show_title)) },
-        text = { Text(problem?.let { said(it) } ?: stops, color = if (problem != null) ink.danger else ink.muted) },
-        confirmButton = {
-            TextButton(go, Modifier.testTag("form-confirm"), enabled = !stopping) {
-                Text(t(if (goesOn) R.string.chat_continue_chat else if (terminal) R.string.chat_stop_show_terminal else R.string.chat_stop_show), color = ink.danger)
-            }
-        },
-        dismissButton = { TextButton(cancel, Modifier.testTag("form-cancel")) { Text(t(R.string.cancel), color = ink.text) } },
-    )
 }
