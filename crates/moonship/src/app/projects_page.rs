@@ -3,6 +3,7 @@
 //! new, and the workspaces that can go. Every change goes to the
 //! project's own computer as a `projects` request, in the background: the
 //! window waits for nothing, and what has not come yet has its own look.
+use super::settings_screen::{self, Work};
 use super::{connection::Connection, text_field::TextField};
 use crate::json::{self, Kind, Value};
 use desktop::window::Waker;
@@ -511,6 +512,14 @@ pub struct ProjectsPage {
     unsaid: Vec<String>,
     tx: mpsc::Sender<Answer>,
     rx: mpsc::Receiver<Answer>,
+}
+
+/// What new work of a computer's projects starts with and where it goes, as
+/// that computer has it: what each project sets of its own, and the profiles
+/// it starts. What all projects follow is this window's.
+pub fn work_of(section: &Section) -> Work {
+    let projects = section.projects.iter().map(|p| (p.root.clone(), p.name.clone(), p.always.clone(), p.goes)).collect();
+    Work { projects, profiles: section.starts.clone().unwrap_or_default(), scope: None, ..settings_screen::work() }
 }
 
 /// How a computer is called on the page.

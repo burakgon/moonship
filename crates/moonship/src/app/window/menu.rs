@@ -163,6 +163,9 @@ pub(super) enum Offer {
     /// The branch new work of a project starts from, chosen on the
     /// Projects page of a computer there.
     ProjectStart(usize, String, String),
+    /// What new work of a project there starts with (`agent`) or where it
+    /// goes (`place`), kept by its computer.
+    ProjectDefault(usize, String, &'static str, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
     /// Of the panel's Changes (0.31): a choice of its menus, and an
@@ -1175,6 +1178,7 @@ impl Viewer {
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectDefault(section, root, key, value) => self.project_default(view, section, &root, key, &value),
             Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, project) => self.card_elsewhere(view, &computer, &project),

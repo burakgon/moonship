@@ -3407,19 +3407,10 @@ pub fn work() -> Work {
     WORK.read().ok().and_then(|work| work.clone()).unwrap_or_default()
 }
 
-/// The window tells what New Work shows; the project chosen stays where
-/// it is still there.
+/// The window tells what New Work shows.
 pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>, settings: &Settings) {
     if let Ok(mut held) = WORK.write() {
-        let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
-        *held = Some(Work { projects, profiles, scope, all_agent: settings.new_work_agent.clone(), all_place: settings.new_work_place.clone() });
-    }
-}
-
-/// The rows are set for the project at `root`, or for All Projects.
-pub fn set_scope(root: Option<String>) {
-    if let Ok(mut held) = WORK.write() {
-        held.get_or_insert_with(Work::default).scope = root;
+        *held = Some(Work { projects, profiles, scope: None, all_agent: settings.new_work_agent.clone(), all_place: settings.new_work_place.clone() });
     }
 }
 

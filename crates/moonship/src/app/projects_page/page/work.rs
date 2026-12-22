@@ -82,7 +82,7 @@ impl ProjectsPage {
             // New Work: who starts it, where it goes, what its branch is.
             0 => {
                 if section.starts.is_some() {
-                    self.default_rows(form, Some((root, name)), listed.git);
+                    self.default_rows(form, section, Some((root, name)), listed.git);
                 }
                 // Each row says what it does in its tip; the branch's name
                 // is said once, under them.

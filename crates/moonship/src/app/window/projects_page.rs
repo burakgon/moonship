@@ -206,20 +206,27 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             // What new work starts with or where it goes, for all projects
-            // or this one: the same choices Settings had in New Work.
+            // or this one: the same choices Settings had in New Work. A
+            // project's are of its computer, and kept there.
             Outcome::Default(under, key, root) => {
-                crate::app::settings_screen::set_scope(root);
                 let part = if key == "agent" { crate::app::settings_screen::Part::NewAgent } else { crate::app::settings_screen::Part::NewPlace };
                 let mut menu = Menu::new();
-                for (title, holds, name, value) in crate::app::settings_screen::work().menu(part, &self.settings) {
-                    menu.choose(title, holds, Offer::Setting(name, value));
+                let work = match (&root, page.section()) {
+                    (Some(root), Some(section)) => crate::app::settings_screen::Work { scope: Some(root.clone()), ..crate::app::projects_page::work_of(section) },
+                    _ => crate::app::settings_screen::work(),
+                };
+                for (title, holds, name, value) in work.menu(part, &self.settings) {
+                    let offer = match &root {
+                        Some(root) => Offer::ProjectDefault(page.tab, root.clone(), key, value),
+                        None => Offer::Setting(name, value),
+                    };
+                    menu.choose(title, holds, offer);
                 }
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::ResetDefault(key, root) => {
-                crate::app::settings_screen::set_scope(Some(root));
-                let name = if key == "agent" { "project-new-work-agent" } else { "project-new-work-place" };
-                let _ = self.write_setting(view, name, "none");
+                let tab = page.tab;
+                self.project_default(view, tab, &root, key, "none");
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::SignIn => self.github_sign_in(view),
@@ -269,6 +276,17 @@ impl Viewer {
         if let Some(page) = &mut self.projects_page {
             page.set_start(section, root, branch, &view.waker());
             view.request_frame();
+        }
+    }
+
+    /// What new work of the project at `root` starts with, or where it
+    /// goes, as chosen on its page: its own computer keeps it.
+    pub(super) fn project_default(&mut self, view: View, section: usize, root: &str, key: &str, value: &str) {
+        let Some(connection) = self.projects_page.as_ref().and_then(|page| page.sections.get(section)).map(|section| section.connection.clone()) else { return };
+        if key == "agent" {
+            self.set_always(view, &connection, root, Some(value).filter(|id| *id != "none"));
+        } else {
+            self.set_always_place(view, &connection, root, value);
         }
     }
 

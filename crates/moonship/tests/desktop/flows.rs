@@ -43,6 +43,8 @@ mod pages;
 mod parity;
 #[path = "placing.rs"]
 mod placing;
+#[path = "projects_page.rs"]
+mod projects_page;
 #[path = "reading.rs"]
 mod reading;
 #[path = "readable.rs"]

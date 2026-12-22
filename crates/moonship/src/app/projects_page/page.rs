@@ -703,9 +703,9 @@ impl ProjectsPage {
 
     /// Starts with and Goes in: for all projects (`of` none), or for one,
     /// each value marked as the project's own, with Reset, or all
-    /// projects'.
-    fn default_rows(&self, form: &mut Form, of: Option<(&str, &str)>, git: bool) {
-        let work = crate::app::settings_screen::work();
+    /// projects'. A project's are read from its computer.
+    fn default_rows(&self, form: &mut Form, section: &Section, of: Option<(&str, &str)>, git: bool) {
+        let work = if of.is_some() { super::work_of(section) } else { crate::app::settings_screen::work() };
         let rows = [
             ("agent", "Starts with", "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts."),
             ("place", "Goes in", "A folder of its own gets its own branch; the project’s folder is shared. Another can still be chosen as it starts."),
@@ -738,7 +738,7 @@ impl ProjectsPage {
         // New work's defaults, Settings › New Work's two rows before 0.31.
         if section.starts.is_some() {
             form.caption("New Work");
-            self.default_rows(form, None, true);
+            self.default_rows(form, section, None, true);
         }
         if section.all.is_none() {
             form.words("Reading the settings…", Ink::Tertiary, Style::Message, 1);
@@ -2435,7 +2435,6 @@ impl ProjectsPage {
                 Part::Select(spot, words) => {
                     let what = match spot {
                         Spot::Default(key) => format!("default-{key}"),
-                        Spot::ResetDefault(key) => format!("reset-{key}"),
                         _ => "start".to_owned(),
                     };
                     let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
@@ -2444,6 +2443,7 @@ impl ProjectsPage {
                     let what = match spot {
                         Spot::Act(act) => act.word(),
                         Spot::Follow(key) => format!("follow-{key}"),
+                        Spot::ResetDefault(key) => format!("reset-{key}"),
                         _ => continue,
                     };
                     let _ = writeln!(out, "button projects-{what} {r}{}{hidden} | {words}", focused(spot));

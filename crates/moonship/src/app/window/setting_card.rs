@@ -279,32 +279,6 @@ impl Viewer {
         if name.starts_with("voice-model-") {
             return self.voice_named_model(view, name, value);
         }
-        // New Work's: which projects its rows are for, and a project's own,
-        // which its computer keeps.
-        match name {
-            "new-work-scope" => {
-                crate::app::settings_screen::set_scope(Some(value.to_owned()).filter(|root| !root.is_empty()));
-                view.request_frame();
-                return Ok(());
-            }
-            "project-new-work-agent" | "project-new-work-place" => {
-                let Some(root) = crate::app::settings_screen::work().scope else { return Ok(()) };
-                let connection = self.connection.clone();
-                if name == "project-new-work-agent" {
-                    let profile = match value {
-                        "none" => None,
-                        "terminal" => Some(""),
-                        id => Some(id),
-                    };
-                    self.set_always(view, &connection, &root, profile);
-                } else {
-                    self.set_always_place(view, &connection, &root, value);
-                }
-                view.request_frame();
-                return Ok(());
-            }
-            _ => {}
-        }
         let written = match settings::path() {
             Some(path) => settings::write_setting(&path, name, value).map_err(|problem| problem.briefly()),
             None => Err("there is no home folder to keep a settings file in".into()),
