@@ -1,0 +1,231 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import com.bgnresearch.moonship.bridge.ListBook
+import com.bgnresearch.moonship.bridge.Notice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** What the Inbox does when it is pressed, held, swiped and left. Run with the scene of agents, `scene=yes`, where a case does not say otherwise. */
+internal class InboxFlowTest : SceneTour() {
+    private fun row(title: String) = "inbox-row-tab-" + terminal(title)
+
+    /** Goes to the Inbox once the computer has told of all four agents that finished, asked or failed. */
+    private fun inbox() {
+        waitFor("what the agents told", 30_000) { (host.board.noticeBook.news?.items?.count { it.unread.isNotEmpty() } ?: 0) >= 4 }
+        tap(HomeTab.Inbox.tag)
+        wait("inbox-list")
+        ui.waitForIdle()
+    }
+
+    private fun fresh(tag: String) = told(tag).startsWith(words(R.string.inbox_unread))
+    private fun unread(): Int = ui.runOnUiThread { fleet.saved.sumOf { it.board.noticeBook.unread } }
+    /** As the computer itself keeps it. */
+    private fun kept(tag: String): Notice = runBlocking(Dispatchers.Main) { checkNotNull(ListBook(host::request).notices()) }.list
+        .first { "inbox-row-tab-${it.terminal}" == tag }
+
+    @Test fun whoAsksStandsBeforeWhatIsOverAndAPressLeadsToItsTab() {
+        scene()
+        val asks = row("Release 0.24 notes and the screenshots for them")
+        val over = row("Review of render.rs")
+        inbox()
+        wait(asks)
+        assertTrue("who waits stands first", place(asks).y < place(over).y)
+        // Each in its agent's own words, with where it is.
+        val said = told(over)
+        for (part in listOf("Review of render.rs", "orbit", words(Signal.Done.label), "Two findings, both in the resize path")) assertTrue("$part in $said", part in said)
+        assertTrue(told(asks), "Delete the old worktrees under ~/Developer?" in told(asks))
+        tap(asks)
+        waitFor("the tab that asks") { fleet.selected === host && "inbox-row-tab-${host.selected}" == asks }
+        assertEquals(HomeTab.Inbox, ui.runOnUiThread { fleet.tab })
+        if (exists("wide")) node(asks).assertIsSelected() else back()
+        wait("inbox-list")
+        // Nothing was answered, so it still waits; but it was seen.
+        ui.waitUntil(12_000) { exists(asks) && !fresh(asks) }
+        assertTrue(place(asks).y < place(over).y)
+        ui.waitUntil(12_000) { kept(asks).read }
+    }
+
+    @Test fun theNumberIsOfWhatIsNotReadAndWhatWasReadStaysInItsPlace() {
+        scene()
+        val row = row("Limits for four routes")
+        inbox()
+        wait(row)
+        val all = unread()
+        val counted = words(R.string.frame_unread, words(R.string.tab_inbox), all)
+        assertTrue("$counted in ${told(HomeTab.Inbox.tag)}", counted in told(HomeTab.Inbox.tag))
+        assertTrue(told(row), fresh(row))
+        val before = place(row)
+        // Not far enough: nothing is done.
+        drag(row, .2f)
+        lift(row)
+        ui.waitForIdle()
+        assertTrue(fresh(row) && unread() == all)
+        // The whole way.
+        node(row).performTouchInput { swipeRight() }
+        ui.waitUntil(8_000) { !fresh(row) }
+        ui.waitForIdle()
+        assertEquals(before.x, place(row).x, .5f)
+        assertEquals(before.y, place(row).y, .5f)
+        assertEquals(all - 1, unread())
+        ui.waitUntil(12_000) { kept(row).read }
+        // What was read cannot be read again: the row stands still.
+        node(row).performTouchInput { swipeLeft() }
+        ui.waitForIdle()
+        assertEquals(before.x, place(row).x, .5f)
+        assertFalse(exists("inbox-read"))
+        // A long press takes it back, for nobody has looked at its tab.
+        hold(row)
+        wait("inbox-mark-unread")
+        tap("inbox-mark-unread")
+        ui.waitUntil(8_000) { fresh(row) && unread() == all }
+        ui.waitUntil(12_000) { !kept(row).read }
+        // The other way the row stands aside for its one button.
+        node(row).performTouchInput { swipeLeft() }
+        wait("inbox-read")
+        tap("inbox-read")
+        ui.waitUntil(8_000) { !fresh(row) && !exists("inbox-read") }
+        ui.waitForIdle()
+        assertEquals(before.x, place(row).x, .5f)
+        // All of it at once.
+        tap("inbox-more")
+        wait("inbox-read-all")
+        node("inbox-read-all").assertIsEnabled()
+        tap("inbox-read-all")
+        waitFor("nothing unread") { host.board.noticeBook.unread == 0 }
+        ui.waitForIdle()
+        assertFalse(words(R.string.frame_unread, words(R.string.tab_inbox), all).substringAfterLast(' ') in told(HomeTab.Inbox.tag))
+        tap("inbox-more")
+        wait("inbox-read-all")
+        node("inbox-read-all").assertIsNotEnabled()
+        back()
+    }
+
+    @Test fun whatWasClosedLeadsToItsWorkspaceAndWhatIsGoneSaysSo() {
+        scene()
+        val review = row("Review of render.rs")
+        val retry = row("Retry test sleeps")
+        val orbit = workspace("orbit")
+        val flaky = "workspace-" + workspace("Flaky test")
+        inbox()
+        tap(HomeTab.Agents.tag)
+        // Closed from its row in the list, it asks on its Terminal.
+        val agent = "agent-row-" + review.substringAfterLast('-')
+        see(agent, "workspace-list")
+        hold(agent)
+        wait("tab-close")
+        tap("tab-close")
+        wait("confirm-action")
+        tap("confirm-action")
+        if (!exists("wide")) back()
+        wait("workspace-list")
+        see(flaky, "workspace-list")
+        hold(flaky)
+        wait("row-delete")
+        tap("row-delete")
+        wait("delete-confirm")
+        waitFor("what goes with it", 20_000) { (fleet.panel as? DeleteWorkspace)?.let { it.preview != null && !it.busy } == true }
+        ui.waitForIdle()
+        tap("delete-confirm")
+        gone(flaky)
+        waitFor("one closed, one gone") {
+            review.substringAfterLast('-').toInt() !in host.sessions && host.projects.listing.workspaces.none { "workspace-${it.id}" == flaky }
+        }
+        tap(HomeTab.Inbox.tag)
+        wait(retry)
+        tap(retry)
+        waitFor("why nothing opened") { fleet.notices.shown?.words == words(R.string.inbox_gone) }
+        assertNull(ui.runOnUiThread { fleet.selected })
+        tap(review)
+        waitFor("its workspace") { fleet.selected === host && host.projects.active?.id == orbit }
+    }
+
+    @Test fun rowsOfAComputerThatIsAwayStayAndReachForIt() {
+        scene()
+        val over = row("Review of render.rs")
+        val asks = row("Release 0.24 notes and the screenshots for them")
+        inbox()
+        val all = unread()
+        main { host.disconnect() }
+        waitFor("offline") { !host.interactive }
+        wait("connect-" + ui.runOnUiThread { host.id })
+        assertTrue(exists(over) && exists(asks))
+        assertEquals(all, unread())
+        tap(over)
+        waitFor("there again", 30_000) { host.interactive }
+        gone("connect-" + ui.runOnUiThread { host.id })
+        // Nothing opened by itself.
+        assertNull(ui.runOnUiThread { fleet.selected })
+        assertTrue(fresh(over))
+    }
+
+    @Test fun oneComputerAloneOrAllOfThem() {
+        scene()
+        val row = row("Review of render.rs")
+        inbox()
+        val studio = studio()
+        see("inbox-away-$studio", "inbox-list")
+        tap("inbox-more")
+        wait("inbox-computer-$studio")
+        tap("inbox-computer-$studio")
+        wait("inbox-place")
+        gone(row)
+        waitForWords(words(R.string.kit_offline, "studio"))
+        // The device is unfolded and folded: it is still that one's.
+        unfold(951, 669)
+        wait("inbox-place")
+        folded()
+        wait("inbox-place")
+        assertFalse(exists(row))
+        tap("inbox-more")
+        wait("inbox-computer-all")
+        tap("inbox-computer-all")
+        wait(row)
+    }
+
+    /** What is told of a pull request opens the app's own page of it. Run with `sample`. */
+    @Test fun aPullRequestOpensItsPageHere() {
+        begin()
+        val atlas = workspace("atlas")
+        waitFor("what was told", 30_000) { host.board.noticeBook.news?.items?.any { it.subject is InboxNews.Subject.Pull } == true }
+        tap(HomeTab.Inbox.tag)
+        wait("inbox-list")
+        ui.waitForIdle()
+        val row = tag("inbox-row-pull-")
+        assertTrue(told(row), "#128 atlas" in told(row))
+        tap(row)
+        waitFor("its page") { fleet.below?.subject == listOf("pull", host, atlas, 128L) }
+        if (exists("wide")) node(row).assertIsSelected() else back()
+        wait("inbox-list")
+        waitFor("read") { host.board.noticeBook.news?.items?.first { it.subject is InboxNews.Subject.Pull }?.unread?.isEmpty() == true }
+    }
+
+    /** Nothing was told yet, and then the computer is away: each says so in its own words. Run with `empty`. */
+    @Test fun theInboxSaysWhyThereIsNothing() {
+        loginDirect()
+        waitFor("its list", 30_000) { host.projects.read }
+        assumeTrue(ui.runOnUiThread { host.projects.listing.workspaces.none { it.terminals.isNotEmpty() } })
+        val name = ui.runOnUiThread { host.profile.name }
+        tap(HomeTab.Inbox.tag)
+        waitForWords(words(R.string.inbox_none))
+        // Its Moonship is of today: it is not called too old for having nothing to tell.
+        waitForWords(words(R.string.inbox_about))
+        main { host.disconnect() }
+        waitForWords(words(R.string.kit_offline, name))
+        tap("inbox-place-action")
+        waitFor("there again", 30_000) { host.interactive }
+        waitForWords(words(R.string.inbox_none))
+        assertFalse(exists("inbox-list"))
+    }
+}
