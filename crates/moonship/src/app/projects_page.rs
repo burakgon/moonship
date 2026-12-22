@@ -392,7 +392,8 @@ enum Asked {
     Change(Option<String>, String),
     Value(String, String),
     About(String),
-    Cleanup,
+    /// What can go: of one project, or of all.
+    Cleanup(Option<String>),
     /// A ticked workspace deleted, or refused: its id and its name.
     Deleted(String, String),
     DeletedAll,
@@ -681,7 +682,14 @@ impl ProjectsPage {
             section.cleanup = None;
         }
         self.deleted.clear();
-        self.ask(at, Asked::Cleanup, words(&["cleanup", of.as_deref().unwrap_or("all")]), waker);
+        self.ask_cleanup(of, waker);
+    }
+
+    /// Asks the computer in front what can go of the project `of`, or of
+    /// all.
+    fn ask_cleanup(&self, of: Option<String>, waker: &Waker) {
+        let args = words(&["cleanup", of.as_deref().unwrap_or("all")]);
+        self.ask(self.tab, Asked::Cleanup(of), args, waker);
     }
 
     /// Shows `pick` on the computer in front.
@@ -886,7 +894,13 @@ impl ProjectsPage {
                     section.about.insert(root, about);
                 }
             }
-            Asked::Cleanup => {
+            Asked::Cleanup(of) => {
+                // Another list was asked for since, or another computer's:
+                // its rows and ticks are not these.
+                let of_all = of.is_none();
+                if !in_front || self.chosen != Pick::Cleanup(of) {
+                    return;
+                }
                 let cleanup = said.and_then(|body| read_cleanup(&body).ok_or_else(|| "The computer told nothing Moonship can read.".to_owned()));
                 if let Ok(found) = &cleanup {
                     // What can go and holds nothing is ticked; the rest only
@@ -894,6 +908,9 @@ impl ProjectsPage {
                     self.ticks = found.items.iter().filter(|gone| !gone.why.is_empty() && gone.safe && !gone.key.is_empty()).map(|gone| gone.id.clone()).collect();
                 }
                 if let Some(section) = self.sections.get_mut(at) {
+                    if of_all {
+                        section.can_go = Some(cleanup.clone());
+                    }
                     section.cleanup = Some(cleanup);
                 }
             }
@@ -916,9 +933,14 @@ impl ProjectsPage {
                 }
             }
             Asked::DeletedAll => {
-                // What can go is counted again.
+                // What can go is counted again: for the list's row and each
+                // project's Cleanup too, where the page is not on the list of
+                // all, whose answer tells it.
                 if let Some(section) = self.sections.get_mut(at) {
                     section.can_go = None;
+                }
+                if !self.gone && !(self.cleans(at) && self.chosen == Pick::Cleanup(None)) {
+                    self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
                 let Some(Deleting { done, stayed, .. }) = self.deleting.take() else { return };
                 // The list it was asked for on is not looked at any more:
@@ -936,7 +958,7 @@ impl ProjectsPage {
                 });
                 // What the computer says now; what each said stays in sight.
                 if let Pick::Cleanup(of) = self.chosen.clone() {
-                    self.ask(at, Asked::Cleanup, words(&["cleanup", of.as_deref().unwrap_or("all")]), waker);
+                    self.ask_cleanup(of, waker);
                 }
             }
             Asked::Clones => {

@@ -216,3 +216,31 @@ fn the_workspaces_ticked_are_deleted_to_the_last_as_the_page_goes_and_one_that_s
     said(&mut app, "Notes was not deleted. ");
     assert!(folders[3].join("keys.txt").exists());
 }
+
+#[test]
+fn what_can_go_of_one_project_is_not_changed_by_the_answer_for_all_that_comes_late() {
+    let host = Client::new();
+    // GitHub answers late for Lantern, and so for all projects.
+    install_in(&host, "gh", "#!/bin/sh\ncase \"$*\" in *team/Lantern*) sleep 2 ;; esac\nexit 1\n");
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    let started = host.command(&["open", "--", "cat"]).env("PATH", path).output().unwrap();
+    assert!(started.status.success(), "{started:?}");
+    let (orbit, lantern) = (project(&host, "Orbit"), project(&host, "Lantern"));
+    git_in(Path::new(&lantern), &host.0, &["remote", "add", "origin", "https://github.com/team/Lantern.git"]);
+    workspaces(&host, &orbit, &["Search"]);
+    workspaces(&host, &lantern, &["Wick"]);
+    let mut app = page(&host, &["local.Search", "local.Wick"]);
+    // What can go of all is asked for, then what can go of Orbit alone.
+    app.click("projects-row cleanup");
+    choose(&mut app, "Orbit", "cleanup");
+    app.click("button projects-clean-up");
+    see(&mut app, "\nprojects-tick Search ");
+    std::thread::sleep(std::time::Duration::from_millis(3500));
+    let scene = app.scene();
+    assert!(scene.contains(" | The workspaces of Orbit.") && scene.contains("\nprojects-tick Search "), "{scene}");
+    assert!(!scene.contains("\nprojects-tick Wick "), "{scene}");
+    // The list of all has both.
+    app.click("projects-row cleanup");
+    see(&mut app, "\nprojects-tick Wick ");
+    assert!(app.scene().contains("\nprojects-tick Search "), "{}", app.scene());
+}
