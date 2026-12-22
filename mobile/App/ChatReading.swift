@@ -386,7 +386,9 @@ struct ChatAboutPage: View {
             }
         }
         if let usage = feed.state?.usage {
-            FactRow(value: ChatCount.used(usage)) { Text(String(localized: "about.used", defaultValue: "Used")) }
+            FactRow(value: ChatCount.used(usage), lines: 2) {
+                Text(String(localized: "about.used", defaultValue: "Used"))
+            }
             if let cost = usage.cost { fact("Cost", ChatCount.cost(cost)) }
         }
     }
