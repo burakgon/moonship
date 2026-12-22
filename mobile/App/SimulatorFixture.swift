@@ -231,6 +231,8 @@
         ///   itself stands. `net:stopped`: with words of why; `net:gone`: none
         ///   of the computers is reached.
         /// - `offline`: the computer in front is no longer reached.
+        /// - `none`: no tab of it is in front, as where none is open; how it
+        ///   stands then: a `net:` after it.
         /// - `task[:NAME]`, `issue[:NUMBER]`: that one's page, NAME part of the
         ///   task's; none: the first. After `place:` and a `wait`: they are
         ///   among those their place has read.
@@ -447,6 +449,10 @@
                 default: return "no connection \(value)"
                 }
             case "offline": host.disconnect()
+            case "none":
+                show(host)
+                host.selected = nil
+                compactColumn = .detail
             case "wait": break
             default: return "no step \(word)"
             }
