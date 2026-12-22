@@ -237,7 +237,7 @@ impl Viewer {
                 }
             }
             Outcome::Remove(tab, root) => self.ask_to_remove_project(view, tab, root),
-            Outcome::Actions(root, project, workspace, id) => self.edit_actions_of(view, root, project, workspace, id),
+            Outcome::Actions(root, project, id) => self.edit_actions_of(view, root, project, id),
             Outcome::ImportEnv => {
                 if let Some(page) = &mut self.projects_page {
                     page.importing = true;

@@ -790,9 +790,9 @@ impl NewWorkspace {
         self.setups && self.branching() && self.place != Place::Folder
     }
 
-    /// The project's "Setup Command…", or ⌘E: the card of where the work
-    /// goes open at the setup's line, whose link opens the project's page
-    /// where it is changed; the page scrolls as far as the card goes.
+    /// ⌘E: the card of where the work goes open at the setup's line, whose
+    /// link opens the project's page where it is changed; the page scrolls
+    /// as far as the card goes.
     pub fn edit_setup(&mut self, bar: &Bar, room: Room) {
         if self.source.is_none() || self.branches.is_some() {
             return;

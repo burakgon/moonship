@@ -814,15 +814,15 @@ impl Viewer {
         if bar.projects.ready && bar.projects.actions.is_none() {
             return self.opening_failed(view, "Update Moonship on this computer to keep actions.");
         }
-        let (root, project, workspace) = (ws.root.clone(), ws.project.clone(), ws.id.clone());
+        let (root, project) = (ws.root.clone(), ws.project.clone());
         view.request_frame();
         let chosen = id.map(crate::app::actions::page::Chosen::Action);
-        self.show_actions_page(view, root, project, workspace, chosen);
+        self.show_actions_page(view, root, project, chosen);
     }
 
     /// The page of a project, on what is `chosen`: opened, or turned to it
     /// where it shows.
-    pub(super) fn show_actions_page(&mut self, view: View, root: String, project: String, workspace: String, chosen: Option<crate::app::actions::page::Chosen>) {
+    pub(super) fn show_actions_page(&mut self, view: View, root: String, project: String, chosen: Option<crate::app::actions::page::Chosen>) {
         if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
             let next = page.choose(chosen);
             return self.page_asks(view, next);
@@ -832,7 +832,7 @@ impl Viewer {
         self.usage_popover = None;
         self.finding = None;
         let unadded = self.desk.unadded.get(&(self.connection.name().to_owned(), root.clone())).cloned();
-        self.desk.page = Some(Page::new(root, project, workspace, chosen, unadded));
+        self.desk.page = Some(Page::new(root, project, chosen, unadded));
         self.pressed = None;
         self.forget_pointer(view);
         self.page_asks(view, Outcome::Ask(vec![vec![]]));
@@ -950,13 +950,13 @@ impl Viewer {
                 }
             }
             Outcome::Setup => {
-                // New Workspace takes the window: Settings, under the
-                // sheet, goes with it.
-                if self.over_settings() == Some(setting_card::Over::Actions) {
-                    self.close_settings(view, true);
-                }
-                let Some(page) = self.take_actions_page(view) else { return };
-                self.setup_command(view, &page.workspace);
+                // It is changed on the project's page in Settings, which
+                // may lie under the sheet already.
+                let Some(root) = self.desk.page.as_ref().map(|page| page.root.clone()) else { return };
+                self.close_actions_page(view);
+                let computer = self.connection.name().to_owned();
+                self.open_projects(view, crate::app::projects_page::Pick::Project(root), Some(computer));
+                self.show_project_tab("setup");
             }
         }
     }

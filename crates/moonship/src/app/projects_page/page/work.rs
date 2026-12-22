@@ -281,7 +281,7 @@ impl ProjectsPage {
     pub(super) fn actions_outcome(&self, chosen: crate::app::actions::page::Chosen) -> Outcome {
         let Some(root) = self.root() else { return Outcome::Stay };
         let Some(listed) = self.section().filter(|section| section.here).and_then(|section| section.listed(root)) else { return Outcome::Stay };
-        Outcome::Actions(root.to_owned(), listed.name.clone(), listed.workspace.clone(), chosen)
+        Outcome::Actions(root.to_owned(), listed.name.clone(), chosen)
     }
 
     /// Keeps each proposal the project's files make, one after another.

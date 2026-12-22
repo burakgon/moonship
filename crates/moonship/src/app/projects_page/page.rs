@@ -218,7 +218,7 @@ pub enum Outcome {
     /// The Edit Actions sheet of a project of the computer in front: its
     /// root, its name, its own folder's row, and what to show: an action,
     /// or a new one.
-    Actions(String, String, String, crate::app::actions::page::Chosen),
+    Actions(String, String, crate::app::actions::page::Chosen),
     /// Import .env…: a file to choose.
     ImportEnv,
 }

@@ -127,8 +127,6 @@ impl Later {
 pub struct Page {
     pub root: String,
     project: String,
-    /// Its workspace that opened it, for the setup's card.
-    pub workspace: String,
     told: Option<Told>,
     says: Option<String>,
     /// Requests on their way, answered in turn: what they change shows once
@@ -195,12 +193,11 @@ impl Page {
     /// one with its name to type; else on the first there is. `unadded` are
     /// the name and command of a new action left in it before: with nothing
     /// chosen, it opens on them.
-    pub fn new(root: String, project: String, workspace: String, chosen: Option<Chosen>, unadded: Option<(String, String)>) -> Page {
+    pub fn new(root: String, project: String, chosen: Option<Chosen>, unadded: Option<(String, String)>) -> Page {
         let first = chosen.or_else(|| unadded.is_some().then_some(Chosen::New));
         let mut page = Page {
             root,
             project,
-            workspace,
             told: None,
             says: None,
             flying: 0,
@@ -1509,7 +1506,7 @@ mod tests {
     const TOLD: &str = r#"{"version":1,"root":"/w/orbit","actions":[{"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","key":1,"opens":true,"source":"own","on":true},{"id":"test","name":"Test","command":"pnpm test","icon":"test","key":2,"source":"repository","when":"made","on":false}],"last":"dev","proposed":[{"id":"lint","name":"Lint","command":"pnpm lint","icon":"lint","from":"package.json"},{"id":"build","name":"Build","command":"pnpm build","icon":"build","from":"package.json"}],"file":".moonship/actions.json"}"#;
 
     fn page() -> Page {
-        let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), None, None);
+        let mut page = Page::new("/w/orbit".into(), "orbit".into(), None, None);
         page.told(TOLD);
         page
     }
@@ -1549,7 +1546,7 @@ mod tests {
     #[test]
     fn add_action_opens_a_new_action_and_on_it_keeps_what_was_typed() {
         // Opened on a new action, it stays on it once the list is read.
-        let mut new = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), Some(Chosen::New), None);
+        let mut new = Page::new("/w/orbit".into(), "orbit".into(), Some(Chosen::New), None);
         new.told(TOLD);
         assert_eq!((new.chosen.clone(), new.focus), (Some(Chosen::New), Some(Field::Name)));
         // On an action, Add Action opens a new one; on it, it keeps it.
@@ -1775,7 +1772,7 @@ mod tests {
         assert_eq!(words, ("Serve".into(), "pnpm serve".into()));
         // The sheet opened again: on them, or beside the action asked for.
         let open = |chosen| {
-            let mut page = Page::new("/w/orbit".into(), "orbit".into(), "ws".into(), chosen, Some(words.clone()));
+            let mut page = Page::new("/w/orbit".into(), "orbit".into(), chosen, Some(words.clone()));
             page.told(&told);
             page
         };

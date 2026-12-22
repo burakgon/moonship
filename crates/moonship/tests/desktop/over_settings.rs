@@ -179,6 +179,40 @@ fn the_actions_sheet_opened_from_the_window_closes_as_before() {
     assert!(!app.scene().contains("\nsetting card "), "{}", app.scene());
 }
 
+/// A project's setup is changed on its page in Settings: Edit Setup… leads
+/// there, from the sheet alone and from the one over Settings.
+#[test]
+fn edit_setup_leads_to_the_page_where_the_setup_is_changed() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let folder = host.0.join("Orbit");
+    host.ok(&["projects", "setup", folder.to_str().unwrap(), "--set", "pnpm install"]);
+    let there = |app: &mut App| {
+        until(|| app.scene().lines().any(|line| line.starts_with("projects-part setup ") && line.contains(" chosen")));
+        let scene = app.scene();
+        assert!(!scene.contains("\nactions-page sheet ") && !scene.contains("\nnew-workspace page "), "{scene}");
+        assert!(scene.lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen")), "{scene}");
+        assert!(scene.lines().any(|line| line.starts_with("projects-field ") && line.contains("| pnpm install |")), "{scene}");
+    };
+    app.ask("command 212");
+    see(&mut app, "\nactions-row setup ");
+    app.click("actions-row setup");
+    see(&mut app, "\nactions-button edit-setup ");
+    app.click("actions-button edit-setup");
+    there(&mut app);
+    // From the sheet over Settings, which was on the project's actions.
+    app.click("projects-part actions");
+    see(&mut app, "\nbutton projects-add-action ");
+    app.click("button projects-add-action");
+    see(&mut app, "\nactions-row setup ");
+    app.click("actions-row setup");
+    see(&mut app, "\nactions-button edit-setup ");
+    app.click("actions-button edit-setup");
+    there(&mut app);
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nsetting card "));
+}
+
 /// What is typed in the sheet is lost by no press: a new action's words are
 /// there again after another row and after ×, and a press as a field is left
 /// does what it says, once what the field says is kept.

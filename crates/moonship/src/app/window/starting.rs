@@ -719,21 +719,6 @@ impl Viewer {
         }
     }
 
-    /// The card for a project, with the field of its setup open: from the
-    /// "Setup Command…" of its menu.
-    pub(super) fn setup_command(&mut self, view: View, id: &str) {
-        let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
-        let Some(source) = bar.projects.main(&ws.root).map(|ws| Source::of(ws, bar)) else { return };
-        if self.starting.card.is_none() {
-            self.compose(view, Some(source), false);
-        }
-        let room = self.page_room();
-        if let (Some(card), Some(bar), Some(room)) = (&mut self.starting.card, &self.bar, room) {
-            card.edit_setup(bar, room);
-        }
-    }
-
     /// The same words for a project of another computer.
     pub(super) fn card_elsewhere(&mut self, view: View, computer: &str, project: &str) {
         self.put_card_away(view);
