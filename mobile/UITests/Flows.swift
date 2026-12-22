@@ -702,6 +702,52 @@ final class Flows: XCTestCase {
         XCTAssertFalse(message.exists)
     }
 
+    /// The connection dies while the field's words are on their way: they are in it again, with the one line
+    /// that says they may have arrived. Nothing sends them a second time but a person.
+    func testWordsSentAsTheConnectionDiesAreInTheirFieldAgain() throws {
+        let text = "echo sent-$((40+2))"
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let message = app.textViews["compose-message"].firstMatch
+        func ran() -> Int { (grid.value as? String ?? "").components(separatedBy: "sent-42").count - 1 }
+        button("keyboard").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        // What the fixture's own sshd serves this phone with stands still from a second that both know, and
+        // then ends: a process for each connection, and one of that for the person.
+        let still = Int(Date.now.timeIntervalSince1970) + 25
+        app.typeText("l=$(pgrep -P $(cat ~/pid)); l=\"$l $(pgrep -P $(echo $l | tr ' ' ,))\"\n")
+        app.typeText("hold() { perl -MTime::HiRes=sleep,time -e 'sleep(\(still) - time)'; kill -STOP $l; }\n")
+        app.typeText("(hold; sleep 9; kill -KILL $l) & clear\n")
+        openCompose()
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        message.typeText(text)
+        let first = button("send-command")
+        XCTAssertLessThan(Date.now.timeIntervalSince1970, Double(still))
+        Thread.sleep(until: Date(timeIntervalSince1970: Double(still) + 0.2))
+        first.tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 3), app.debugDescription)
+        XCTAssertTrue(message.waitForExistence(timeout: 25), app.debugDescription)
+        waitForValue(text, of: message)
+        XCTAssertEqual(element("input-status").label, "Input may have arrived. Check the terminal.")
+        capture("Words that may have arrived", fold: false)
+        let on = app.buttons["resume-typing"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 40), app.debugDescription)
+        capture("Words that may have arrived, connected again", fold: false)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(ran(), 0)
+        XCTAssertEqual(message.value as? String, text)
+        on.tap()
+        let send = button("send-command")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        send.tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5), app.debugDescription)
+        let once = expectation(for: NSPredicate { _, _ in ran() == 1 }, evaluatedWith: grid)
+        wait(for: [once], timeout: 8)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertEqual(ran(), 1)
+        XCTAssertFalse(message.exists)
+    }
+
     func testKeyBarRetainsSelection() throws {
         try start()
         editKeyBar()
@@ -4466,11 +4512,11 @@ final class Flows: XCTestCase {
     /// The window's scene of 0.24 (MS_TEST_SCENE=list): orbit with four
     /// agents in its own folder, a task with two Helpers and one that failed,
     /// atlas with one done, notes with a shell only.
-    private func startScene(large: Bool = false) throws -> XCUIElement {
+    private func startScene(large: Bool = false, drafts: Bool = false) throws -> XCUIElement {
         guard ["list", "more"].contains(ProcessInfo.processInfo.environment["MS_TEST_SCENE"]) else {
             throw XCTSkip("Use the window's scene (MS_TEST_SCENE=list).")
         }
-        try start(large: large, list: true)
+        try start(large: large, list: true, drafts: drafts)
         let orbit = app.buttons["workspace-row-orbit"].firstMatch
         XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
         return orbit
@@ -6500,8 +6546,8 @@ final class Flows: XCTestCase {
 
     /// orbit's shell in the window's scene, with its repository made anew:
     /// `main` with one commit, then what `commands` do to it.
-    private func startChanges(_ commands: String) throws {
-        _ = try startScene()
+    private func startChanges(_ commands: String, drafts: Bool = false) throws {
+        _ = try startScene(drafts: drafts)
         openPlayed("sh", chat: false)
         run(
             "PS1='$ '; git merge --abort 2>/dev/null; git config user.name Test; git config user.email fixture@example.invalid; "
@@ -6576,6 +6622,63 @@ final class Flows: XCTestCase {
         XCTAssertFalse(element("changes-file-rows.txt").exists, app.debugDescription)
         XCTAssertTrue(
             element("changes-commit-Add a tenth row to the list").waitForExistence(timeout: 8), app.debugDescription)
+        leavePages()
+    }
+
+    /// The system ends an app that is not in front. What was written in
+    /// Changes is where it was: the note on a line, and a commit's message,
+    /// which is gone for good once it was committed.
+    func testWordsWrittenInChangesOutliveTheApp() throws {
+        try startChanges("echo ten >> rows.txt", drafts: true)
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(diffLine("ten").waitForExistence(timeout: 8), app.debugDescription)
+        diffLine("ten").tap()
+        let field = element("review-message")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("Why a tenth?")
+        button("review-save").tap()
+        let note = app.buttons["review-note"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
+        back()
+        button("next-step").tap()
+        let message = element("commit-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        message.typeText("Add a tenth row")
+
+        func again() throws {
+            app.terminate()
+            _ = try startScene(drafts: true)
+            openPlayed("sh", chat: false)
+        }
+        try again()
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 8) && note.label.contains("Why a tenth?"), app.debugDescription)
+        capture("A note after the app was ended", fold: false)
+        note.press(forDuration: 1)
+        menuButton("Remove Note").tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5), app.debugDescription)
+        back()
+        button("next-step").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(words(of: message), "Add a tenth row")
+        capture("A message after the app was ended", fold: false)
+        button("commit-confirm").tap()
+        XCTAssertTrue(element("changes-result").waitForExistence(timeout: 20), app.debugDescription)
+        leavePages()
+
+        try again()
+        run("echo eleven >> rows.txt")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        button("next-step").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(words(of: message).contains("tenth"), words(of: message))
+        leavePages()
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        element("changes-file-rows.txt").tap()
+        XCTAssertTrue(diffLine("eleven").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(note.exists)
         leavePages()
     }
 
