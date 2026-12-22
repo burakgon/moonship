@@ -582,6 +582,47 @@ fn a_row_is_asked_until_when_where_its_snooze_was_pressed() {
     assert!(rows(&mut app).contains(&"Orbit".to_owned()), "{}", app.scene());
 }
 
+/// The archived workspaces and the time a row is snoozed until stand over
+/// the dimmed window: ⌘W closes the card and no tab behind it, Select All
+/// and Copy are of what is typed there, and what another command opens takes
+/// the card's place.
+#[test]
+fn a_command_over_a_card_of_the_list_is_the_cards_and_closes_no_tab_behind_it() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1280 800");
+    until(|| rows(&mut app).contains(&"Search".to_owned()));
+    let tabs = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("tab ")).map(str::to_owned).collect::<Vec<_>>();
+    // A shell at its prompt, which closes with no question.
+    app.ask("command 2");
+    until(|| tabs(&mut app).len() == 2 && tabs(&mut app)[1].ends_with(" front sh"));
+    let before = tabs(&mut app);
+    app.ask("command 304");
+    see(&mut app, "\narchived popover ");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\narchived popover "));
+    app.menu_of("workspace local.Search");
+    app.choose("Snooze…");
+    until(|| app.menu().last().is_some_and(|item| item == "Until a Time…"));
+    app.choose("Until a Time…");
+    see(&mut app, "\nuntil card ");
+    app.ask("commit fri 14:00");
+    app.ask("select-all");
+    app.ask("commit 16:30");
+    until(|| app.scene().lines().any(|line| line.starts_with("field until ") && line.ends_with(" 16:30") && !line.contains("14:00")));
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim_end(), "ok 16:30");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nuntil card "));
+    app.still();
+    assert_eq!(tabs(&mut app), before, "{}", app.scene());
+    app.ask("command 304");
+    see(&mut app, "\narchived popover ");
+    app.ask("command 1");
+    see(&mut app, "\nsetting card ");
+    assert!(!app.scene().contains("\narchived popover "), "{}", app.scene());
+}
+
 /// How many rows the bar of the rows chosen says, if it stands.
 fn chosen(app: &mut App) -> Option<String> {
     app.scene().lines().find_map(|line| line.strip_prefix("button list-chosen ")).and_then(|line| line.rsplit(' ').next()).map(str::to_owned)

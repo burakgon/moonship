@@ -493,13 +493,55 @@ impl Viewer {
         }
     }
 
+    /// A command while one of tidy's cards is open. Close is of the card
+    /// over the dimmed window alone, never of the tab behind it, and Select
+    /// All of what is typed there; any other puts the card away, as every
+    /// card, and is done. Whether it was the card's.
+    fn tidy_card_takes(&mut self, view: View, command: Command) -> bool {
+        let sheet = self.tidying.sheet();
+        if !sheet && self.tidying.bell.is_none() {
+            return false;
+        }
+        match command {
+            Command::SelectAll | Command::ClearScrollback if sheet => {
+                if let Some(card) = self.tidying.until.as_mut().filter(|_| command == Command::SelectAll) {
+                    card.field.select_all();
+                }
+            }
+            // The bell's own key puts it away itself.
+            Command::Notifications if !sheet => return false,
+            Command::Bigger | Command::Smaller | Command::ActualSize => return false,
+            _ => {
+                (self.tidying.until, self.tidying.archived, self.tidying.bell) = (None, None, None);
+                self.forget_pointer(view);
+            }
+        }
+        view.request_frame();
+        sheet && matches!(command, Command::SelectAll | Command::ClearScrollback | Command::CloseTerminal)
+    }
+
     /// Events for what tidy shows over the window, and the presses with ⌘
     /// or Shift that choose rows.
     pub(super) fn tidy_input(&mut self, view: View, event: &Event) -> bool {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
+        if let Event::Command(number) = event
+            && let Some(command) = Command::numbered(*number)
+            && self.tidy_card_takes(view, command)
+        {
+            return true;
+        }
         // The card that asks until when holds every key and press.
         if let Some(card) = &mut self.tidying.until {
+            if matches!(event, Event::Copy) {
+                if let Some(words) = card.field.selected_text() {
+                    let _ = view.set_pasteboard_text(words);
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
+                return true;
+            }
             if !matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_)) {
                 return false;
             }
