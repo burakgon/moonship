@@ -38,8 +38,9 @@
 #   pictures.sh tap NAME cover|inner|phone 'STEP|STEP...' [launch arguments...]
 #       As shoot, but a UI test (UITests/Pictures.swift) launches the app and
 #       takes the steps first: tap:ID, label:TEXT, press:ID, swipeleft:ID,
-#       swiperight:ID, type:TEXT, back, scroll, down, wait:S. Needs the
-#       MoonshipFlows build-for-testing beside APP (its .xctestrun).
+#       swiperight:ID, type:TEXT, back, scroll, down, turn:left|right|up,
+#       wait:S. Needs the MoonshipFlows build-for-testing beside APP (its
+#       .xctestrun).
 #   pictures.sh down
 #       Ends the lab: the harness cleans up its sshd, Keeper and folder; the
 #       iPhone's TestHost.json goes; then anything left that runs from the

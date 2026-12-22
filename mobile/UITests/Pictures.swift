@@ -17,6 +17,7 @@ import XCTest
 ///   `swipeleft:ID`, `swiperight:ID`, `drag:X,Y,TOX,TOY` (points of the screen),
 ///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
+///   `turn:left`, `turn:right`, `turn:up` (the device, which stays so).
 ///   ID is an accessibility identifier; one that ends in `*` is a prefix.
 @MainActor
 final class Pictures: XCTestCase {
@@ -90,6 +91,10 @@ final class Pictures: XCTestCase {
             origin.withOffset(.init(dx: at[0], dy: at[1])).press(
                 forDuration: 0.02, thenDragTo: origin.withOffset(.init(dx: at[2], dy: at[3])))
         case "type": app.typeText(value)
+        case "turn":
+            let ways: [String: UIDeviceOrientation] = ["left": .landscapeLeft, "right": .landscapeRight, "up": .portrait]
+            guard let way = ways[value] else { throw XCTSkip("No turn \(value)") }
+            XCUIDevice.shared.orientation = way
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
         case "scroll": app.swipeUp()
         case "down": app.swipeDown(velocity: .fast)
