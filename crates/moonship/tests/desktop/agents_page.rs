@@ -400,11 +400,13 @@ fn leave_form(app: &mut App) {
 }
 
 /// Waits until no change of the page is on its way, so that the next is
-/// taken: while one is, its account's controls take none.
+/// taken: while one is, its account's controls take none; and until the
+/// plan of one of the lab's accounts is told, which moves what is under it.
 #[track_caller]
 fn settled(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held"));
+    let asked = |line: &str| ["claude", "claude@work", "codex"].iter().any(|id| line == format!("agents-says local.{id} | Asking what is left…"));
+    let busy = |line: &str| (line.starts_with("agents-") || line.starts_with("button agents-")) && (line.contains(" sending") || line.contains(" held") || asked(line));
     while app.scene().lines().any(busy) {
         assert!(std::time::Instant::now() < deadline, "a change never arrives: {}", app.scene());
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1210,6 +1212,44 @@ fn the_fields_of_a_profile_are_chosen_from_by_the_pointer_and_pressed_where_it_f
     };
     let (first, second) = (letters_before(2), letters_before(4));
     assert!(first > 4 && second.abs_diff(2 * first) <= 1, "{first} {second}");
+}
+
+/// A field of a profile stays under the pointer that pressed it as what its
+/// plan has left comes over it, a moment after the page opened: it went down
+/// just then, and the next press met what had come in its place.
+#[test]
+fn a_field_stays_where_it_was_pressed_as_what_the_plan_has_left_comes_over_it() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    // What the plan has left is told once the file is there.
+    let plan = host.0.join("plan.sh");
+    let told = std::fs::read_to_string(&plan).unwrap();
+    std::fs::write(&plan, told.replacen("while IFS=", "while [ ! -f \"$HOME/tell\" ]; do sleep 0.05; done\nwhile IFS=", 1)).unwrap();
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    let field = |app: &mut App| place(&line(app, "agents-field arguments "));
+    let [x, y, width, height] = field(&mut app);
+    let (x, y) = (x + width / 2, y + height / 2);
+    app.ask(&format!("click {x} {y}"));
+    app.ask("commit  --verbose");
+    assert!(lines(&mut app, "agents-window ").is_empty(), "{}", app.scene());
+    let was = field(&mut app);
+    std::fs::write(host.0.join("tell"), "").unwrap();
+    see(&mut app, "\nagents-window local.claude@work ");
+    assert_eq!(field(&mut app), was, "{}", app.scene());
+    // Left, and its profile chosen anew, they stand over it in sight.
+    send_key(&mut app, ESCAPE, 0);
+    app.click("agents-account local.codex");
+    see(&mut app, "\nagents-detail local.codex ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-window local.claude@work ");
+    let ([_, top, ..], [_, under, ..]) = (place(&line(&mut app, "agents-window local.claude@work ")), field(&mut app));
+    let [_, page, ..] = place(&line(&mut app, "agents page "));
+    assert!(page < top && top < under && under > was[1], "{}", app.scene());
 }
 
 /// What Paste .env… found while one profile shows is that one's to take: it

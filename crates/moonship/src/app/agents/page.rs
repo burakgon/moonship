@@ -335,12 +335,13 @@ pub struct Layout {
 }
 
 /// What the detail keeps where it is (`Agents::stand_still`): a control of
-/// the profile chosen, or of the form over it, and how far under the top of
-/// the view it stands, in points.
+/// the profile chosen, or of the form over it, how far under the top of the
+/// view it stands, in points, and whether the pointer or the keys are at it.
 pub struct Stands {
     of: (Option<Pick>, bool),
     spot: Spot,
     y: f64,
+    held: bool,
 }
 
 /// The detail's parts, how tall they are, and a profile's head: how many
@@ -2158,16 +2159,18 @@ impl Agents {
     /// Keeps what is in sight of the detail where it is as something above
     /// it grows: what the plan has left and the version come a moment after
     /// the page opens, and a press would meet another control than the one
-    /// it was meant for. At the detail's top they come in sight, as ever.
+    /// it was meant for. At the detail's top they come in sight, as ever, but
+    /// while the pointer or the keys are at a control under them: that stays
+    /// where it is also where the detail's end leaves room under it.
     pub fn stand_still(&mut self, size: (usize, usize), scale: f64) {
         let layout = self.lay_out(size, scale);
-        if self.detail_top > 0.
-            && let Some(stands) = self.stands.as_ref().filter(|stands| stands.of == (self.chosen.clone(), self.adding.is_some()))
+        if let Some(stands) = self.stands.as_ref().filter(|stands| (self.detail_top > 0. || stands.held) && stands.of == (self.chosen.clone(), self.adding.is_some()))
             && let Some(y) = layout.parts.iter().find(|(part, _)| part.spot().as_ref() == Some(&stands.spot)).map(|(_, r)| r.y)
         {
             let by = f64::from(y - layout.detail_view.y) / scale - stands.y;
             if by.abs() * scale >= 1. {
-                self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
+                let most = if stands.held { f64::INFINITY } else { layout.detail_room() };
+                self.detail_top = (self.detail_top + by).clamp(0., most);
                 return self.note_place(&self.lay_out(size, scale), scale);
             }
         }
@@ -2181,10 +2184,13 @@ impl Agents {
         let seen = |r: &Rect| r.y >= view.y && r.y < view.y + view.height;
         let controls = || layout.parts.iter().filter(|(_, r)| seen(r)).filter_map(|(part, r)| Some((part.spot()?, r.y)));
         let at = |wanted: &Option<Spot>| controls().find(|(spot, _)| Some(spot) == wanted.as_ref());
-        self.stands = at(&self.hover).or_else(|| at(&self.focus)).or_else(|| controls().next()).map(|(spot, y)| Stands {
+        let person = at(&self.hover).or_else(|| at(&self.focus));
+        let held = person.is_some();
+        self.stands = person.or_else(|| controls().next()).map(|(spot, y)| Stands {
             of: (self.chosen.clone(), self.adding.is_some()),
             spot,
             y: f64::from(y - view.y) / scale,
+            held,
         });
     }
 
@@ -3274,28 +3280,37 @@ mod tests {
         page.choose(Pick::Profile("claude@work".into()));
         let connection = page.sections[0].connection.clone();
         let (left, version) = (connection.reading("claude@work"), connection.version("claude@work"));
-        for scale in [1., 2.] {
-            let size = ((1000. * scale) as usize, (360. * scale) as usize);
+        let arguments = || Some(Spot::Field(Control::Arguments));
+        // In a window this high and scrolled by `top`, the plan's windows and
+        // the version come: where its arguments stand before and after, in
+        // points.
+        let mut come = |scale: f64, (high, top): (f64, f64), hover: Option<Spot>, focus: Option<Spot>| {
+            let size = ((1000. * scale) as usize, (high * scale) as usize);
             page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale));
-            // Scrolled by `top`, the plan's windows and the version come;
-            // where its arguments stand before and after, in points.
-            let mut come = |top: f64, hover: Option<Spot>| {
-                connection.keep("claude@work", None, None);
-                (page.detail_top, page.hover) = (top, hover);
-                page.note_place(&page.lay_out(size, scale), scale);
-                let stands = |page: &Agents| f64::from(page.lay_out(size, scale).rect(page, &Spot::Field(Control::Arguments)).unwrap().y) / scale;
-                let was = stands(&page);
-                connection.keep("claude@work", left.clone(), version.clone());
-                page.stand_still(size, scale);
-                (was, stands(&page))
-            };
-            let (was, is) = come(60., None);
+            connection.keep("claude@work", None, None);
+            (page.detail_top, page.hover, page.focus) = (top, hover, focus);
+            page.note_place(&page.lay_out(size, scale), scale);
+            let stands = |page: &Agents| f64::from(page.lay_out(size, scale).rect(page, &Spot::Field(Control::Arguments)).unwrap().y) / scale;
+            let was = stands(&page);
+            connection.keep("claude@work", left.clone(), version.clone());
+            page.stand_still(size, scale);
+            (was, stands(&page))
+        };
+        for scale in [1., 2.] {
+            let (was, is) = come(scale, (360., 60.), None, None);
             assert!((was - is).abs() < 1., "@{scale}: {was} then {is}");
-            // So does the control under the pointer.
-            let (was, is) = come(60., Some(Spot::Field(Control::Arguments)));
-            assert!((was - is).abs() < 1., "@{scale}: {was} then {is}");
-            // At the top they come in sight: what is under them goes down.
-            let (was, is) = come(0., None);
+            // So does the control under the pointer, and the one that has the
+            // keys: at the top too, and where the page ends far over the
+            // window's end.
+            for place in [(360., 60.), (720., 0.), (1400., 0.)] {
+                for (hover, focus) in [(arguments(), None), (None, arguments())] {
+                    let (was, is) = come(scale, place, hover, focus);
+                    assert!((was - is).abs() < 1., "@{scale} {place:?}: {was} then {is}");
+                }
+            }
+            // With neither they come in sight at the top: what is under them
+            // goes down.
+            let (was, is) = come(scale, (360., 0.), None, None);
             assert!(is - was >= 60., "@{scale}: {was} then {is}");
         }
     }
