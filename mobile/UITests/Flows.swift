@@ -7440,23 +7440,76 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
     }
 
-    /// The keyboard goes down with a tap on the conversation: on what a
-    /// command writes where one runs, else in the margin. A step's own row
-    /// would open with it, and the keyboard stay.
+    /// The keyboard goes down with a tap on the conversation that presses
+    /// nothing: on what a command writes where one runs, else at the edge
+    /// beside words. A step's own row would open, an answer's Copy copy, and
+    /// the keyboard stay. Where all of the edge is taken it is pulled down:
+    /// a finger that moves lets go of what it began on. A Terminal's goes by
+    /// its key, as a tap there is the program's.
     private func keyboardDown() {
-        guard app.keyboards.firstMatch.exists else { return }
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return }
         let output = app.descendants(matching: .any).matching(identifier: "chat-live-output")
+        let keys = app.buttons.matching(identifier: "keyboard")
+        let sight = overKeyboard()
+        let window = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        var tapped = true
         if let written = output.allElementsBoundByIndex.first(where: { $0.isHittable }) {
             written.tap()
+        } else if let empty = sight?.empty {
+            window.withOffset(CGVector(dx: empty.x, dy: empty.y)).tap()
+        } else if sight == nil, let key = keys.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+            key.tap()
         } else {
-            let window = app.windows.firstMatch
-            let tabs = element("workspace-tabs")
-            let feed = element("chat-feed")
-            let y = tabs.exists ? tabs.frame.maxY + 40 : window.frame.height / 4
-            let x = feed.exists && !feed.frame.isEmpty ? feed.frame.minX + 5 : window.frame.midX
-            window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+            tapped = false
         }
-        _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        if tapped && keyboard.waitForNonExistence(timeout: 3) { return }
+        guard let band = sight?.band else { return }
+        // The pull takes the conversation along: one that stood at its end goes back there.
+        let away = app.buttons["chat-to-end"].firstMatch.exists
+        window.withOffset(CGVector(dx: band.midX, dy: band.midY))
+            .press(
+                forDuration: 0.05, thenDragTo: window.withOffset(CGVector(dx: band.midX, dy: keyboard.frame.maxY - 12)))
+        _ = keyboard.waitForNonExistence(timeout: 3)
+        if !away { toEnd() }
+    }
+
+    /// What of a conversation, or of the page of new work, is in sight over
+    /// the keyboard, and the place in it with the most room around it where
+    /// a tap presses nothing: at the conversation's edge, which its words
+    /// keep off, or in the middle of the page. Nil over a Terminal.
+    private func overKeyboard() -> (band: CGRect, empty: CGPoint?)? {
+        guard let shown = try? app.snapshot() else { return nil }
+        func flat(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] { [node] + node.children.flatMap(flat) }
+        let all = flat(shown).filter { !$0.frame.isEmpty }
+        let feed = all.first { $0.identifier == "chat-feed" }
+        let below = feed == nil ? "new-workspace-task" : "chat-field"
+        guard let field = all.first(where: { $0.identifier == below })?.frame else { return nil }
+        let across = feed?.frame ?? field
+        // Under the bar and the tabs, down to the field.
+        let top =
+            all.filter { $0.elementType == .navigationBar || $0.identifier == "workspace-tabs" }.map(\.frame)
+            .filter { $0.minX < across.midX && across.midX < $0.maxX && $0.maxY < field.minY }.map(\.maxY).max() ?? 0
+        let band = CGRect(x: across.minX, y: top, width: across.width, height: field.minY - top)
+        let x = feed == nil ? band.midX : band.minX + 5
+        // What takes a touch there. What stands over the conversation, as a
+        // line over the field does, takes it at all of its height.
+        let presses: [XCUIElement.ElementType] = [.button, .link, .image, .switch, .textField, .textView]
+        let own = feed.map(flat) ?? []
+        var taken = own.filter { presses.contains($0.elementType) && $0.frame.minX < x + 12 }.map(\.frame)
+        let over = feed == nil ? presses : presses + [.staticText]
+        let inside = own.map(\.frame)
+        taken += all.filter { over.contains($0.elementType) && $0.frame.intersects(band) && !inside.contains($0.frame) }
+            .map(\.frame)
+        var (from, widest) = (band.minY, (top: band.minY, height: CGFloat(0)))
+        func room(to end: CGFloat) { if end - from > widest.height { widest = (from, end - from) } }
+        // Those above and below what is in sight take nothing of it.
+        for row in taken.sorted(by: { $0.minY < $1.minY }) where row.maxY > band.minY && row.minY < band.maxY {
+            room(to: row.minY)
+            from = max(from, row.maxY)
+        }
+        room(to: band.maxY)
+        return (band, widest.height < 16 ? nil : CGPoint(x: x, y: widest.top + widest.height / 2))
     }
 
     /// Writes in the chat's field and queues it: while the agent works the
