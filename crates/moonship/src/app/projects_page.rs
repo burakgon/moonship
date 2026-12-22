@@ -398,10 +398,12 @@ enum Asked {
     Deleted(String, String),
     DeletedAll,
     Clones,
-    Clone,
+    /// The address as it was typed.
+    Clone(String),
     CloneDone,
     Repositories,
-    New,
+    /// The name as it was typed.
+    New(String),
     Publish(String),
     Relocate(String, String),
     Remove(String),
@@ -811,7 +813,7 @@ impl ProjectsPage {
     fn shows(&self, at: usize, asked: &Asked) -> bool {
         let pick = match asked {
             Asked::Change(None, _) => Pick::All,
-            Asked::Clone | Asked::New => Pick::Add,
+            Asked::Clone(_) | Asked::New(_) => Pick::Add,
             Asked::Deleted(..) | Asked::DeletedAll => return self.cleans(at),
             asked => match asked.root() {
                 Some(root) => Pick::Project(root.to_owned()),
@@ -831,8 +833,8 @@ impl ProjectsPage {
             Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
             Asked::Publish(root) => format!("{} was not published. {why}", named(root)),
             Asked::Remove(root) => format!("{} was not removed. {why}", named(root)),
-            Asked::Clone => format!("The repository was not cloned. {why}"),
-            Asked::New => format!("The project was not made. {why}"),
+            Asked::Clone(_) => format!("The repository was not cloned. {why}"),
+            Asked::New(_) => format!("The project was not made. {why}"),
             Asked::Change(Some(root), _) | Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
             _ => why,
         });
@@ -1038,7 +1040,7 @@ impl ProjectsPage {
                     self.poll_clones(at, waker);
                 }
             }
-            Asked::Clone => {
+            Asked::Clone(typed) => {
                 self.on_way.remove(&(at, None, "clone".into()));
                 let again = self.again.take();
                 match said.map(|body| json::parse(&body).and_then(|v| v.get("clone").and_then(|clone| read_clone(&body, clone)))) {
@@ -1057,7 +1059,7 @@ impl ProjectsPage {
                                 self.poll_clones(at, waker);
                             }
                         }
-                        self.fields.insert(Control::Address, TextField::default());
+                        self.sent(Control::Address, &typed);
                         self.refused = None;
                         // The new clone stands at the top of the form.
                         if shown {
@@ -1081,7 +1083,7 @@ impl ProjectsPage {
                     section.repositories = Some(repositories);
                 }
             }
-            Asked::New => {
+            Asked::New(typed) => {
                 self.on_way.remove(&(at, None, "make".into()));
                 if let Ok(body) = &said
                     && let Some(value) = json::parse(body)
@@ -1099,7 +1101,7 @@ impl ProjectsPage {
                     }
                     // Shown, it is looked for on the computer in front.
                     self.adding.made = in_front.then_some((folder, said));
-                    self.fields.insert(Control::NewName, TextField::default());
+                    self.sent(Control::NewName, &typed);
                     self.refused = None;
                 }
                 if let Err(why) = said {
@@ -1603,6 +1605,14 @@ impl ProjectsPage {
         Some(format!("{}/{}", parent.trim_end_matches('/'), crate::review::workspaces::slug(&name)))
     }
 
+    /// What was sent of a field was done, and goes from it: what was typed
+    /// in it since stays.
+    fn sent(&mut self, control: Control, typed: &str) {
+        if self.fields.get(&control).is_some_and(|field| field.value.trim() == typed) {
+            self.fields.insert(control, TextField::default());
+        }
+    }
+
     /// Begins the clone the form says.
     fn clone_now(&mut self, waker: &Waker) {
         let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
@@ -1612,13 +1622,13 @@ impl ProjectsPage {
         }
         let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
         let parent = self.fields.get(&Control::CloneInto).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        let mut args = vec!["clone".to_owned(), typed, parent];
+        let mut args = vec!["clone".to_owned(), typed.clone(), parent];
         if self.adding.by_owner.unwrap_or(all.by_owner) {
             args.push("--by-owner".into());
         }
         self.on_way.insert(self.of("clone"));
         self.refused = None;
-        self.ask(self.tab, Asked::Clone, args, waker);
+        self.ask(self.tab, Asked::Clone(typed), args, waker);
     }
 
     /// Clones again what failed, into the same folder.
@@ -1656,7 +1666,7 @@ impl ProjectsPage {
         }
         let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
         let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
-        let mut args = vec!["new".to_owned(), name, parent, "--ignore".into(), self.adding.ignore.into()];
+        let mut args = vec!["new".to_owned(), name.clone(), parent, "--ignore".into(), self.adding.ignore.into()];
         if self.adding.github {
             args.push("--github".into());
             args.push(if self.adding.private { "private" } else { "public" }.into());
@@ -1664,7 +1674,7 @@ impl ProjectsPage {
         self.on_way.insert(self.of("make"));
         self.refused = None;
         self.adding.made = None;
-        self.ask(self.tab, Asked::New, args, waker);
+        self.ask(self.tab, Asked::New(name), args, waker);
     }
 
     /// Whether the workspaces that can go of the computer of section `at`

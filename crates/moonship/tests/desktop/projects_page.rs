@@ -359,3 +359,30 @@ fn the_eye_of_a_variable_leaves_what_is_typed_and_says_why_it_shows_none() {
     app.click("button projects-eye-1");
     until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(" | OTHER_TOKEN is not set in this project.")));
 }
+
+#[test]
+fn what_is_typed_as_a_clone_or_a_new_project_begins_stays_in_its_field() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    let mut app = page(&host, &["local.Orbit"]);
+    app.click("button projects-add");
+    app.click("projects-choice mode-address");
+    app.click("projects-field address");
+    app.ask(&format!("paste {orbit}"));
+    // The next address is typed over it before the clone was said to begin.
+    let next = |button: &str, name: &str, words: &str| [format!("click-on button {button}"), format!("click-on projects-field {name}"), "select-all".into(), format!("commit {words}")];
+    app.at_once(&next("projects-clone", "address", "team/lantern"));
+    let done = |app: &mut App, how: &str, name: &str| until(|| app.scene().lines().any(|line| line.contains(&format!(" done | {how} ~/")) && line.contains(&format!("/{name}."))));
+    done(&mut app, "Cloned into", "Orbit");
+    assert_eq!(field(&mut app, "address").as_deref(), Some("team/lantern"), "{}", app.scene());
+    app.click("projects-choice mode-new");
+    app.click("projects-field new-name");
+    type_keys(&mut app, "Atlas");
+    app.at_once(&next("projects-make", "new-name", "Lantern"));
+    done(&mut app, "Made", "Atlas");
+    assert_eq!(field(&mut app, "new-name").as_deref(), Some("Lantern"), "{}", app.scene());
+    // One left as it was goes from its field with what was made of it.
+    app.click("button projects-make");
+    done(&mut app, "Made", "Lantern");
+    assert_eq!(field(&mut app, "new-name").as_deref(), Some(""), "{}", app.scene());
+}
