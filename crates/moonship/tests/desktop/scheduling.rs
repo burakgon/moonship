@@ -477,6 +477,33 @@ fn an_issue_made_while_a_row_of_another_project_was_chosen_is_read_in_its_own() 
     see(&mut app, &format!("#101 · {made_in} · opened"));
 }
 
+/// No project on GitHub yet: Make Issue says so, and what was written is
+/// made there once there is one, also with the page left meanwhile.
+#[test]
+fn a_new_issue_with_no_project_yet_says_what_is_missing_and_keeps_its_words() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Notes");
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues button New Issue ");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Crash on launch");
+    app.click("issues button Make Issue");
+    see(&mut app, "Open a folder of a project on GitHub first: the issue is made there.");
+    app.ask("command 121");
+    until(|| !app.scene().contains("\nissues "));
+    orbit(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues button New Issue");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")));
+    assert!(app.scene().lines().any(|line| line.starts_with("issues pick NewProject ") && line.ends_with(" Orbit")), "{}", app.scene());
+    app.click("issues button Make Issue");
+    see(&mut app, "Issue #101 was made.");
+    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/new-1")).unwrap(), "Crash on launch");
+}
+
 #[test]
 fn a_comment_being_written_stays_in_front_as_a_new_issue_is_made() {
     let host = Client::new();

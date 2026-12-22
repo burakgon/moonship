@@ -371,7 +371,8 @@ impl Edit {
 #[derive(Default)]
 struct Unsent {
     words: Vec<(Place, Words)>,
-    /// New issues' forms, each with its computer and its project's folder.
+    /// New issues' forms, each with its computer and its project's folder,
+    /// which is none for one written with no project there.
     forms: Vec<(String, String, NewIssue)>,
     /// What was on its way as its page went.
     going: Vec<Going>,
@@ -800,7 +801,8 @@ impl Drop for IssuesPage {
         self.put_aside();
         let computer = self.connection.name().to_owned();
         let answers = std::mem::replace(&mut self.answers, mpsc::channel().1);
-        let forms: Vec<_> = self.kept.drain(..).filter_map(|form| Some((computer.clone(), self.projects.get(form.at)?.root.clone(), form))).collect();
+        let root = |form: &NewIssue| self.projects.get(form.at).map(|p| p.root.clone()).unwrap_or_default();
+        let forms: Vec<_> = self.kept.drain(..).map(|form| (computer.clone(), root(&form), form)).collect();
         let doing = self.busy.take();
         UNSENT.with_borrow_mut(|unsent| {
             unsent.forms.extend(forms);
@@ -875,13 +877,13 @@ impl IssuesPage {
         let computer = self.connection.name().to_owned();
         let (forms, came) = UNSENT.with_borrow_mut(|unsent| {
             unsent.hear();
-            let mine = |form: &(String, String, NewIssue)| form.0 == computer && self.projects.iter().any(|p| p.root == form.1);
+            let mine = |form: &(String, String, NewIssue)| form.0 == computer && (form.1.is_empty() || self.projects.iter().any(|p| p.root == form.1));
             let forms: Vec<_> = unsent.forms.extract_if(.., |form| mine(form)).collect();
             let came: Vec<_> = unsent.came.extract_if(.., |(of, _)| *of == computer).collect();
             (forms, came)
         });
         for (_, root, mut form) in forms {
-            form.at = self.projects.iter().position(|p| p.root == root).unwrap_or(0);
+            form.at = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
             self.kept.push(form);
         }
         for (_, answer) in came {
@@ -1053,9 +1055,16 @@ impl IssuesPage {
                 self.projects.push(project);
             }
         }
-        self.take_up(Some(waker));
-        if !had && !self.projects.is_empty() {
+        let first = !had && !self.projects.is_empty();
+        if first {
             self.project = front.and_then(|root| self.projects.iter().position(|p| p.root == root)).unwrap_or(0);
+            // A new issue written while there was none is of that one.
+            for form in self.new.iter_mut().chain(&mut self.kept) {
+                (form.at, form.refused) = (self.project, None);
+            }
+        }
+        self.take_up(Some(waker));
+        if first {
             self.ask(waker);
         } else if self.lists.len() < self.projects.len() && self.scope.is_none() {
             // One that came since is asked too.
@@ -1918,11 +1927,14 @@ impl IssuesPage {
     }
 
     fn make(&mut self, waker: &Waker) {
-        let Some(root) = self.new.as_ref().and_then(|form| self.projects.get(form.at)).map(|p| p.root.clone()) else { return };
         let Some(form) = &mut self.new else { return };
         if form.sending {
             return;
         }
+        let Some(root) = self.projects.get(form.at).map(|p| p.root.clone()) else {
+            form.refused = Some("Open a folder of a project on GitHub first: the issue is made there.".into());
+            return;
+        };
         let title = form.title.value.trim().to_owned();
         if title.is_empty() {
             form.refused = Some("An issue needs a title.".into());
