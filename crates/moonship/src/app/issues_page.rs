@@ -354,9 +354,17 @@ struct Unsent {
     words: Vec<(Place, Words)>,
     /// New issues' forms, each with its computer and its project's folder.
     forms: Vec<(String, String, NewIssue)>,
-    /// Where the answers come to what was on its way as its page went, by
-    /// its computer.
-    answers: Vec<(String, mpsc::Receiver<Answer>)>,
+    /// What was on its way as its page went.
+    going: Vec<Going>,
+}
+
+/// What was on its way to a computer as its page went.
+struct Going {
+    computer: String,
+    /// The issue something was being done to, and the words for that.
+    doing: Option<(Place, String)>,
+    /// Where the answers to it come.
+    answers: mpsc::Receiver<Answer>,
 }
 
 thread_local! {
@@ -496,8 +504,8 @@ pub struct IssuesPage {
     /// The issues programs in Terminals drafted, for the person to read
     /// and send.
     drafts: Vec<J>,
-    /// What is being done to the issue read, in words.
-    busy: Option<String>,
+    /// The issue something is being done to, and the words for that.
+    busy: Option<(Place, String)>,
     /// The last notice, in the tone it was raised with.
     notice: Option<(String, Tone, Instant)>,
     /// What a head folded into its "…" when it was pressed, and the
@@ -702,10 +710,11 @@ impl Drop for IssuesPage {
         let computer = self.connection.name().to_owned();
         let answers = std::mem::replace(&mut self.answers, mpsc::channel().1);
         let forms: Vec<_> = self.kept.drain(..).filter_map(|form| Some((computer.clone(), self.projects.get(form.at)?.root.clone(), form))).collect();
+        let doing = self.busy.take();
         UNSENT.with_borrow_mut(|unsent| {
             unsent.forms.extend(forms);
             if waits {
-                unsent.answers.push((computer, answers));
+                unsent.going.push(Going { computer, doing, answers });
             }
         });
     }
@@ -763,26 +772,31 @@ impl IssuesPage {
             tell,
             answers,
         };
-        page.take_up();
+        page.take_up(None);
         page
     }
 
     /// Takes up what a page before this one left of its computer: the new
     /// issues of the projects this one has, and the answers to what was on
-    /// its way.
-    fn take_up(&mut self) {
+    /// its way: with a waker, what they changed is read again.
+    fn take_up(&mut self, waker: Option<&Waker>) {
         let computer = self.connection.name().to_owned();
         let (forms, answers) = UNSENT.with_borrow_mut(|unsent| {
             let mine = |form: &(String, String, NewIssue)| form.0 == computer && self.projects.iter().any(|p| p.root == form.1);
             let forms: Vec<_> = unsent.forms.extract_if(.., |form| mine(form)).collect();
             let mut answers = Vec::new();
-            unsent.answers.retain(|(of, from)| {
-                if *of != computer {
+            unsent.going.retain_mut(|going| {
+                if going.computer != computer {
                     return true;
                 }
                 loop {
-                    match from.try_recv() {
-                        Ok(answer) => answers.push(answer),
+                    match going.answers.try_recv() {
+                        Ok(answer) => {
+                            if matches!(answer, Answer::Did(..)) {
+                                going.doing = None;
+                            }
+                            answers.push(answer);
+                        }
                         Err(gone) => return gone == mpsc::TryRecvError::Empty,
                     }
                 }
@@ -795,18 +809,45 @@ impl IssuesPage {
         }
         for answer in answers {
             match answer {
-                Answer::Did(root, n, sent, Ok(_)) => {
-                    UNSENT.with_borrow_mut(|unsent| unsent.taken((computer.clone(), root.clone(), n), &sent));
-                    if self.written_for.is_some_and(|(at, of)| of == n && self.projects.get(at).is_some_and(|p| p.root == root)) {
-                        self.sent(&sent);
-                    }
-                }
+                Answer::Did(root, n, sent, result) => self.did(waker, root, n, &sent, result),
                 Answer::Made(id, _, _, result) => {
                     self.made(id, result.err().as_deref());
                 }
                 _ => {}
             }
         }
+    }
+
+    /// What came of something done to an issue, on this page or one before
+    /// it. Of the issue read still, what was sent goes from its field: words
+    /// being typed for another issue stay.
+    fn did(&mut self, waker: Option<&Waker>, root: String, n: u64, sent: &Sent, result: Result<String, String>) {
+        let same = Some(n) == self.chosen && self.root() == Some(root.as_str());
+        if let Err(why) = result {
+            return self.say(why, Tone::Bad);
+        }
+        if same {
+            self.sent(sent);
+        }
+        UNSENT.with_borrow_mut(|unsent| unsent.taken((self.connection.name().to_owned(), root, n), sent));
+        // A page just opened, or turning to an issue, reads it all anyway.
+        let Some(waker) = waker else { return };
+        let said = match sent.first().map_or("", String::as_str) {
+            "comment" => "Commented.",
+            "close" => "Closed.",
+            "reopen" => "Reopened.",
+            "assign" => "Assigned to you.",
+            "unassign" => "No longer assigned to you.",
+            "assignee" => "Assignees changed.",
+            "milestone" => "Milestone changed.",
+            "edit" => "Saved.",
+            _ => "Labels changed.",
+        };
+        self.say(said, Tone::Good);
+        if same {
+            self.read(waker, n);
+        }
+        self.ask(waker);
     }
 
     /// What was sent of the issue read goes from its fields: words written
@@ -857,7 +898,7 @@ impl IssuesPage {
             _ => None,
         };
         let Some(place) = self.place().filter(|_| own.as_ref() != Some(&edit)) else { return };
-        if self.busy.is_none() {
+        if self.doing().is_none() {
             self.say(format!("What you changed in #{} is kept: Edit brings it back.", place.2), Tone::Plain);
         }
         UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| words.edit = Some(edit)));
@@ -883,7 +924,7 @@ impl IssuesPage {
     /// Turns to an issue: the words written for it before are in its field.
     fn turn_to(&mut self, at: usize, number: u64) {
         self.put_aside();
-        self.take_up();
+        self.take_up(None);
         self.written_for = Some((at, number));
         if let Some(place) = self.place() {
             self.comment = Editor::chat(UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| std::mem::take(&mut words.comment))));
@@ -901,7 +942,7 @@ impl IssuesPage {
                 self.projects.push(project);
             }
         }
-        self.take_up();
+        self.take_up(Some(waker));
         if !had && !self.projects.is_empty() {
             self.project = front.and_then(|root| self.projects.iter().position(|p| p.root == root)).unwrap_or(0);
             self.ask(waker);
@@ -1056,8 +1097,8 @@ impl IssuesPage {
             }
         }
         // Saving an edit says so in its Save.
-        if let Some(busy) = self.busy.as_ref().filter(|_| self.editing.is_none()) {
-            return Some((Tone::Plain, busy.clone(), Some(Icon::Spinner(0))));
+        if let Some(doing) = self.doing().filter(|_| self.editing.is_none()) {
+            return Some((Tone::Plain, doing, Some(Icon::Spinner(0))));
         }
         self.notice.as_ref().filter(|(.., at)| at.elapsed() < NOTICE_FOR).map(|(words, tone, _)| (*tone, words.clone(), None))
     }
@@ -1187,12 +1228,23 @@ impl IssuesPage {
         self.send(waker, vec!["issues".into(), "view".into(), root, number.to_string()], move |result| Answer::Viewed(at, number, result));
     }
 
-    fn act(&mut self, waker: &Waker, verb: &str, extra: Vec<String>, busy: &str) {
+    /// What is being done to the issue read, in words: asked for on this
+    /// page, or on one before it that went before the answer came. Asked
+    /// for again, it would be done twice.
+    fn doing(&self) -> Option<String> {
+        if let Some((_, doing)) = &self.busy {
+            return Some(doing.clone());
+        }
+        let place = self.place()?;
+        UNSENT.with_borrow(|unsent| unsent.going.iter().filter_map(|going| going.doing.as_ref()).find(|(of, _)| *of == place).map(|(_, doing)| doing.clone()))
+    }
+
+    fn act(&mut self, waker: &Waker, verb: &str, extra: Vec<String>, doing: &str) {
         let (Some(root), Some(number)) = (self.root().map(str::to_owned), self.chosen) else { return };
-        if self.busy.is_some() {
+        if self.doing().is_some() {
             return;
         }
-        self.busy = Some(busy.to_owned());
+        self.busy = Some(((self.connection.name().to_owned(), root.clone(), number), doing.to_owned()));
         let mut args = vec!["issues".to_owned(), verb.into(), root.clone(), number.to_string()];
         args.extend(extra.iter().cloned());
         let sent = std::iter::once(verb.to_owned()).chain(extra).collect();
@@ -1289,35 +1341,7 @@ impl IssuesPage {
                 Answer::Viewed(..) => {}
                 Answer::Did(root, n, sent, result) => {
                     self.busy = None;
-                    // Of the issue read still: what was sent goes from its
-                    // field. Words being typed for another issue stay.
-                    let same = Some(n) == self.chosen && self.root() == Some(root.as_str());
-                    match result {
-                        Ok(_) => {
-                            if same {
-                                self.sent(&sent);
-                            }
-                            let place = (self.connection.name().to_owned(), root, n);
-                            UNSENT.with_borrow_mut(|unsent| unsent.taken(place, &sent));
-                            let said = match sent.first().map_or("", String::as_str) {
-                                "comment" => "Commented.",
-                                "close" => "Closed.",
-                                "reopen" => "Reopened.",
-                                "assign" => "Assigned to you.",
-                                "unassign" => "No longer assigned to you.",
-                                "assignee" => "Assignees changed.",
-                                "milestone" => "Milestone changed.",
-                                "edit" => "Saved.",
-                                _ => "Labels changed.",
-                            };
-                            self.say(said, Tone::Good);
-                            if same {
-                                self.read(&waker, n);
-                            }
-                            self.ask(&waker);
-                        }
-                        Err(why) => self.say(why, Tone::Bad),
-                    }
+                    self.did(Some(&waker), root, n, &sent, result);
                 }
                 Answer::Made(id, draft, root, result) => {
                     // Taken in also where the form was left while it went;
@@ -1855,7 +1879,7 @@ impl IssuesPage {
     }
 
     pub fn turns(&self) -> bool {
-        self.lists.iter().any(|l| l.listing == Listing::Asking) || self.busy.is_some() || self.fetched.values().any(Option::is_none) || self.new.as_ref().is_some_and(|f| f.sending)
+        self.lists.iter().any(|l| l.listing == Listing::Asking) || self.doing().is_some() || self.fetched.values().any(Option::is_none) || self.new.as_ref().is_some_and(|f| f.sending)
     }
 }
 
@@ -2133,7 +2157,7 @@ impl IssuesPage {
     fn lay_out_edit(&self, l: &mut Layout) {
         let scale = l.scale;
         let p = |n: f64| px(n, scale);
-        let mut y = Self::form_head(l, Inner::Edit { saving: self.busy.is_some() }) - self.detail_scroll;
+        let mut y = Self::form_head(l, Inner::Edit { saving: self.doing().is_some() }) - self.detail_scroll;
         let Some((_, body)) = &self.editing else { return };
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
@@ -2892,7 +2916,7 @@ impl IssuesPage {
                 }
                 Part::Rule => p.fill(r, 0., theme.edge()),
                 Part::Button(spot, words, look) => {
-                    let quiet = self.busy.is_some() && *spot == Spot::Send;
+                    let quiet = *spot == Spot::Send && self.doing().is_some();
                     let kind = match if quiet { Look::Quiet } else { *look } {
                         Look::Primary => the::Kind::Primary,
                         Look::Danger => the::Kind::Danger,
@@ -3506,7 +3530,7 @@ mod tests {
             let mut page = page();
             page.turn_to(0, 41);
             page.comment.insert("Seen on an iPad too");
-            page.busy = Some("Commenting…".into());
+            page.busy = Some((("local".into(), "/p/orbit".into(), 41), "Commenting…".into()));
             page.new_issue("", "");
             let form = page.new.as_mut().unwrap();
             form.title.insert("Crash on launch", false);
@@ -3514,11 +3538,19 @@ mod tests {
             let id = form.id;
             let tell = page.tell.clone();
             drop(page);
+            // A page opened before its answer says so of that issue alone.
+            let mut page = self::page();
+            page.turn_to(0, 41);
+            assert_eq!((page.comment.field.value.as_str(), page.doing().as_deref()), ("Seen on an iPad too", Some("Commenting…")));
+            page.turn_to(0, 40);
+            assert_eq!(page.doing(), None);
+            drop(page);
             let [comment, made]: [Result<String, String>; 2] = answers.try_into().unwrap();
             tell.send(Answer::Did("/p/orbit".into(), 41, vec!["comment".into(), "Seen on an iPad too".into()], comment)).unwrap();
             tell.send(Answer::Made(id, None, "/p/orbit".into(), made)).unwrap();
             let mut page = self::page();
             page.turn_to(0, 41);
+            assert_eq!(page.doing(), None);
             page.new_issue("", "");
             (page.comment.field.value.clone(), written(&page), page.new.as_ref().unwrap().refused.clone())
         };

@@ -509,6 +509,61 @@ fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it
     assert!(scene.lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Words for this one.")), "{scene}");
 }
 
+/// A comment on its way as the page goes is so on the page opened after: its
+/// issue says so, and it is not sent again; another issue takes one of its
+/// own meanwhile.
+#[test]
+fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
+    let host = Client::new();
+    orbit(&host);
+    // GitHub takes the comment on #41 at once, and answers once `held` goes.
+    let gh = include_str!("../projects/issues-gh");
+    let held = gh.replace(r#"add("comments-$id", "$body\n"); print"#, r#"add("comments-$id", "$body\n"); while ($id == 41 && -f "$ENV{HOME}/held") { select(undef, undef, undef, 0.05); } print"#);
+    assert_ne!(held, gh);
+    install_in(&host, "gh", &held);
+    std::fs::write(host.0.join("held"), "").unwrap();
+    let mut app = window(&host);
+    app.ask("resize 1360 1300");
+    let comments = |number: u32| std::fs::read_to_string(host.0.join(format!("gh-state/comments-{number}"))).unwrap_or_default();
+    let field = |app: &mut App, words: &str| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(words));
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Seen on an iPad too.");
+    // ⌘Return sends it from its field, as Comment.
+    app.ask("key down 24 100000 0d 0d 0d");
+    until(|| !comments(41).is_empty());
+    // Pull Requests over the page, and Issues again.
+    app.ask("command 121");
+    until(|| !app.scene().contains("\nissues "));
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    see(&mut app, " Commenting…");
+    assert!(field(&mut app, " Seen on an iPad too."), "{}", app.scene());
+    app.click("issues field Comment");
+    app.ask("key down 24 100000 0d 0d 0d");
+    app.click("issues button Comment");
+    // Another issue has nothing on its way.
+    app.click("issues row #38");
+    see(&mut app, "#38 · Orbit · opened");
+    assert!(!app.scene().contains(" Commenting…"), "{}", app.scene());
+    app.click("issues field Comment");
+    app.ask("commit Words for this one.");
+    app.ask("key down 24 100000 0d 0d 0d");
+    see(&mut app, " Commented.");
+    assert_eq!(comments(38), "Words for this one.\n");
+    // Answered while it is read, it is in the issue and no longer written.
+    app.click("issues row #41");
+    see(&mut app, " Commenting…");
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    until(|| field(&mut app, " ") && !app.scene().contains(" Commenting…"));
+    assert_eq!(comments(41), "Seen on an iPad too.\n");
+}
+
 #[test]
 fn what_was_written_for_an_issue_is_there_again_once_another_page_was_opened_over_it() {
     let host = Client::new();
