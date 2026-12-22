@@ -456,6 +456,30 @@ fn a_new_profiles_form_that_is_left_is_there_again_with_new_profile() {
     assert!(line(&mut app, "agents-field new-arguments ").ends_with(" | "), "{}", app.scene());
 }
 
+/// Esc on a New Profile form with something in it says first that another
+/// leaves it. Written on at the keyboard, it says so again before anything
+/// goes.
+#[test]
+fn a_form_written_on_after_esc_says_again_that_the_next_one_leaves_it() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add local ");
+    let said = "Esc again leaves it, and what was typed.";
+    for words in ["Night", "ly"] {
+        type_keys(&mut app, words);
+        until(|| !app.scene().contains(said));
+        send_key(&mut app, ESCAPE, 0);
+        until(|| app.scene().contains(said));
+    }
+    holds(&mut app, "agents-field add ", " | Nightly");
+    send_key(&mut app, ESCAPE, 0);
+    until(|| !app.scene().contains("\nagents-form add "));
+}
+
 /// A right press on a profile's row chooses it and offers what its page has
 /// a button for; on an agent that is not installed it offers nothing.
 #[test]

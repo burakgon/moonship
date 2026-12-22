@@ -2188,6 +2188,16 @@ impl Agents {
         self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
     }
 
+    /// Something was typed in a field: what was said of it is over, and Esc
+    /// asks anew before a form with words in it goes.
+    fn was_typed(&mut self, control: Control) {
+        self.forget_refusal(control);
+        self.grow_env(control);
+        if let Some(adding) = &mut self.adding {
+            adding.asked = false;
+        }
+    }
+
     fn take(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
@@ -2341,8 +2351,7 @@ impl Agents {
                             && let Some(text) = self.field(control)
                             && text.edit_key(view, key)
                         {
-                            self.forget_refusal(control);
-                            self.grow_env(control);
+                            self.was_typed(control);
                         }
                     }
                 }
@@ -2359,15 +2368,8 @@ impl Agents {
             } => {}
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
-                if let Some(text) = self.field(control) {
-                    text.clear_composing();
-                    if text.insert(words, matches!(event, Event::Paste(_))) {
-                        self.forget_refusal(control);
-                        self.grow_env(control);
-                        if let Some(adding) = &mut self.adding {
-                            adding.asked = false;
-                        }
-                    }
+                if self.field(control).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {
+                    self.was_typed(control);
                 }
             }
             Event::Marked { text, selected } if field.is_some() => {

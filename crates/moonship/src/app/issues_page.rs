@@ -2608,6 +2608,11 @@ impl IssuesPage {
         let waker = view.waker();
         let l = self.lay_out(room, scale);
         (self.list_scroll, self.detail_scroll) = l.scrolled;
+        // Anything else done takes back an Esc that was to leave.
+        let other = matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code != 0x35) || matches!(event, Event::Text(_) | Event::Paste(_)) || matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
+        if other && let Some(form) = self.new.as_mut().filter(|form| form.leaving) {
+            (form.leaving, form.refused) = (false, None);
+        }
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(&l, m.x, m.y);
@@ -2780,10 +2785,6 @@ impl IssuesPage {
             }
             Event::Text(text) | Event::Paste(text) => {
                 let pasted = matches!(event, Event::Paste(_));
-                if let Some(form) = self.new.as_mut().filter(|f| f.leaving) {
-                    form.leaving = false;
-                    form.refused = None;
-                }
                 if !text.trim().is_empty() {
                     self.typed();
                 }

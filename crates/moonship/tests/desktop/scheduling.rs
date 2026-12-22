@@ -1488,6 +1488,32 @@ fn what_is_typed_on_a_list_page_is_a_search_at_once_and_esc_empties_it_before_it
     }
 }
 
+/// Esc on a new issue with something in it says first that another leaves it
+/// unmade. Written on at the keyboard, it says so again before its words go.
+#[test]
+fn a_new_issue_written_on_after_esc_says_again_that_the_next_one_leaves_it() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    let said = "Press Esc again to leave this issue unmade";
+    for words in ["Crash", " on launch"] {
+        app.click("issues field Title");
+        type_keys(&mut app, words);
+        until(|| !app.scene().contains(said));
+        // Its field first, then the issue.
+        send_key(&mut app, 0x35, 0);
+        send_key(&mut app, 0x35, 0);
+        until(|| app.scene().contains(said));
+    }
+    assert!(app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nissues button Make Issue "));
+}
+
 /// What is written in each field of Issues and of Scheduled Tasks is
 /// selected and copied there, by their keys and by the Edit menu.
 #[test]
