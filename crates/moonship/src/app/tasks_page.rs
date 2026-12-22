@@ -332,9 +332,13 @@ impl Form {
     }
 
     /// What it cannot be sent without: a new workspace is made in a project,
-    /// and none is chosen before its computer's are known.
+    /// and none is chosen before its computer's are known; and its words,
+    /// which its computer would ask for as the command line writes them.
     fn lacks(&self) -> Option<&'static str> {
-        (self.new_workspace && self.project.is_empty()).then_some("Choose the project it works in.")
+        if self.new_workspace && self.project.is_empty() {
+            return Some("Choose the project it works in.");
+        }
+        self.words.field.value.trim().is_empty().then_some("Say what the agent is to do.")
     }
 
     /// Sends it to its computer, its files first. `tell` hears of what a
@@ -3593,10 +3597,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_workspace_is_not_asked_for_before_a_project_is_chosen() {
+    fn a_task_is_not_asked_for_before_a_project_is_chosen_and_its_words_are_there() {
         let mut form = Form::new(0, "2026-12-22");
         assert_eq!(form.lacks(), Some("Choose the project it works in."));
         form.new_workspace = false;
+        assert_eq!(form.lacks(), Some("Say what the agent is to do."));
+        form.words = Editor::chat("Sum up the week.".into());
         assert_eq!(form.lacks(), None);
         (form.new_workspace, form.project) = (true, "/p/orbit".into());
         assert_eq!(form.lacks(), None);
