@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da iPad gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
+			<key>iphone</key>
+			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
+		</dict>
+	</dict>
+	<key>For every chat on this phone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’deki tüm sohbetlerde.</string>
+			<key>iphone</key>
+			<string>Bu telefondaki tüm sohbetlerde.</string>
+		</dict>
+	</dict>
+	<key>Installed on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de kurulu</string>
+			<key>iphone</key>
+			<string>Bu telefonda kurulu</string>
+		</dict>
+	</dict>
+	<key>It was sent to this phone. Connect only if it is yours: what you write goes there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’e gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.</string>
+			<key>iphone</key>
+			<string>Bu telefona gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.</string>
+		</dict>
+	</dict>
+	<key>Not allowed in the phone’s settings</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>iPad’in ayarlarında izin yok</string>
+			<key>iphone</key>
+			<string>Telefonun ayarlarında izin yok</string>
+		</dict>
+	</dict>
+	<key>On %@’s clock, %@ ahead of this phone’s.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Zamanlar %1$@ bilgisayarının saatine göre; bu iPad’den %2$@ ileride.</string>
+			<key>iphone</key>
+			<string>Zamanlar %1$@ bilgisayarının saatine göre; bu telefondan %2$@ ileride.</string>
+		</dict>
+	</dict>
+	<key>On %@’s clock, %@ behind this phone’s.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Zamanlar %1$@ bilgisayarının saatine göre; bu iPad’den %2$@ geride.</string>
+			<key>iphone</key>
+			<string>Zamanlar %1$@ bilgisayarının saatine göre; bu telefondan %2$@ geride.</string>
+		</dict>
+	</dict>
+	<key>Open on This Phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’de Aç</string>
+			<key>iphone</key>
+			<string>Bu Telefonda Aç</string>
+		</dict>
+	</dict>
+	<key>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’i oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.</string>
+			<key>iphone</key>
+			<string>Bu telefonu oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.</string>
+		</dict>
+	</dict>
+	<key>Settings › Computers and Phones lists this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Settings › Computers and Phones bu iPad’i listeliyor</string>
+			<key>iphone</key>
+			<string>Settings › Computers and Phones bu telefonu listeliyor</string>
+		</dict>
+	</dict>
+	<key>The phone and the computer are on one network, or both on Tailscale</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>iPad ve bilgisayar aynı ağda ya da Tailscale’de</string>
+			<key>iphone</key>
+			<string>Telefon ve bilgisayar aynı ağda ya da Tailscale’de</string>
+		</dict>
+	</dict>
+	<key>The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>iPad ve bilgisayar aynı ağda ya da ikisi de Tailscale’de olmalı; Moonship’in yerel ağa erişmesine de izin verilmeli.</string>
+			<key>iphone</key>
+			<string>Telefon ve bilgisayar aynı ağda ya da ikisi de Tailscale’de olmalı; Moonship’in yerel ağa erişmesine de izin verilmeli.</string>
+		</dict>
+	</dict>
+	<key>The phone’s settings do not let Moonship send any.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>iPad’in ayarları Moonship’in bildirim göndermesine izin vermiyor.</string>
+			<key>iphone</key>
+			<string>Telefonun ayarları Moonship’in bildirim göndermesine izin vermiyor.</string>
+		</dict>
+	</dict>
+	<key>This phone’s access to your computer has run out. Scan a new code there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’in bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.</string>
+			<key>iphone</key>
+			<string>Bu telefonun bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.</string>
+		</dict>
+	</dict>
+	<key>“%@” was sent to this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>“%@” bu iPad’e gönderildi</string>
+			<key>iphone</key>
+			<string>“%@” bu telefona gönderildi</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

@@ -8,8 +8,6 @@ struct NewsPage: View {
     @AppStorage(NewsPage.read) private var readVersion = ""
     @Environment(\.dynamicTypeSize) private var type
 
-    private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-
     var body: some View {
         Form {
             Section {
@@ -17,8 +15,7 @@ struct NewsPage: View {
                     if !type.isAccessibilitySize { MoonMark().frame(width: 46).accessibilityHidden(true) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: ComputerStand.phone).font(.title2.weight(.bold)).monospacedDigit()
-                        Text(pad ? "Installed on this iPad" : "Installed on this phone").font(.subheadline)
-                            .foregroundStyle(Ink.secondary)
+                        Text("Installed on this phone").font(.subheadline).foregroundStyle(Ink.secondary)
                     }
                 }
                 .accessibilityElement(children: .combine)

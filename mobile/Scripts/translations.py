@@ -64,6 +64,32 @@ def check(bundle, tables):
     print(f"Turkish • {bundle.name} • {read} rows read")
 
 
+def by_device(bundle):
+    """The sentences a tablet says otherwise, as "this iPad" for "this phone":
+    every one that names the phone it stands on is there, has the phone's
+    words of the table beside it (the key itself, in English), so that one
+    written anew cannot leave the tablet's behind, and fills in the same."""
+    told = {}
+    for language in ("en", "tr"):
+        folder = bundle / (language + ".lproj")
+        with (folder / "Localizable.stringsdict").open("rb") as stream:
+            told[language] = plistlib.load(stream)
+        words = {key: key for key in told[language]}
+        if language != "en":
+            with (folder / "Localizable.strings").open("rb") as stream:
+                words = plistlib.load(stream)
+        for key, entry in told[language].items():
+            ways = entry["NSStringDeviceSpecificRuleType"]
+            if key not in words or ways["iphone"] != words[key] or fields(ways["ipad"]) != fields(words[key]):
+                raise SystemExit(f"Check a tablet's words in {folder.name}: {key!r}")
+    if told["en"].keys() != told["tr"].keys():
+        raise SystemExit(f"A tablet says in one language alone: {sorted(told['en'].keys() ^ told['tr'].keys())!r}")
+    alone = [key for key in words if re.search(r"\bth(is|e) phone\b", key, re.I) and key not in told["tr"]]
+    if alone:
+        raise SystemExit(f"A tablet calls itself a phone: {alone!r}")
+    print(f"Turkish • {bundle.name} • {len(told['tr'])} sentences a tablet says otherwise")
+
+
 def said(english, turkish):
     """A row of a phone's section as the other phone writes it: %s and %d are
     %@ and %lld, and a plural ("one: %d step | other: %d steps") is each form."""
@@ -116,6 +142,7 @@ def main(app):
     for table, entries in keys(screens, required=False).items():
         tables[table].update(entries)
     check(app, tables)
+    by_device(app)
 
 
 if __name__ == "__main__":

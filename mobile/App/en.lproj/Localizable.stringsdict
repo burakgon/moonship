@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Check its address, and that it is awake and on this network or, like the iPad, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
+			<key>iphone</key>
+			<string>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
+		</dict>
+	</dict>
+	<key>For every chat on this phone.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>For every chat on this iPad.</string>
+			<key>iphone</key>
+			<string>For every chat on this phone.</string>
+		</dict>
+	</dict>
+	<key>Installed on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Installed on this iPad</string>
+			<key>iphone</key>
+			<string>Installed on this phone</string>
+		</dict>
+	</dict>
+	<key>It was sent to this phone. Connect only if it is yours: what you write goes there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>It was sent to this iPad. Connect only if it is yours: what you write goes there.</string>
+			<key>iphone</key>
+			<string>It was sent to this phone. Connect only if it is yours: what you write goes there.</string>
+		</dict>
+	</dict>
+	<key>Not allowed in the phone’s settings</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Not allowed in the iPad’s settings</string>
+			<key>iphone</key>
+			<string>Not allowed in the phone’s settings</string>
+		</dict>
+	</dict>
+	<key>On %@’s clock, %@ ahead of this phone’s.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>On %@’s clock, %@ ahead of this iPad’s.</string>
+			<key>iphone</key>
+			<string>On %@’s clock, %@ ahead of this phone’s.</string>
+		</dict>
+	</dict>
+	<key>On %@’s clock, %@ behind this phone’s.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>On %@’s clock, %@ behind this iPad’s.</string>
+			<key>iphone</key>
+			<string>On %@’s clock, %@ behind this phone’s.</string>
+		</dict>
+	</dict>
+	<key>Open on This Phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Open on This iPad</string>
+			<key>iphone</key>
+			<string>Open on This Phone</string>
+		</dict>
+	</dict>
+	<key>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Pairs this iPad with Moonship there for up to 90 days. SSH stays as a backup.</string>
+			<key>iphone</key>
+			<string>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</string>
+		</dict>
+	</dict>
+	<key>Settings › Computers and Phones lists this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Settings › Computers and Phones lists this iPad</string>
+			<key>iphone</key>
+			<string>Settings › Computers and Phones lists this phone</string>
+		</dict>
+	</dict>
+	<key>The phone and the computer are on one network, or both on Tailscale</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>The iPad and the computer are on one network, or both on Tailscale</string>
+			<key>iphone</key>
+			<string>The phone and the computer are on one network, or both on Tailscale</string>
+		</dict>
+	</dict>
+	<key>The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>The iPad and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network.</string>
+			<key>iphone</key>
+			<string>The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network.</string>
+		</dict>
+	</dict>
+	<key>The phone’s settings do not let Moonship send any.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>The iPad’s settings do not let Moonship send any.</string>
+			<key>iphone</key>
+			<string>The phone’s settings do not let Moonship send any.</string>
+		</dict>
+	</dict>
+	<key>This phone’s access to your computer has run out. Scan a new code there.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>This iPad’s access to your computer has run out. Scan a new code there.</string>
+			<key>iphone</key>
+			<string>This phone’s access to your computer has run out. Scan a new code there.</string>
+		</dict>
+	</dict>
+	<key>“%@” was sent to this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>“%@” was sent to this iPad</string>
+			<key>iphone</key>
+			<string>“%@” was sent to this phone</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

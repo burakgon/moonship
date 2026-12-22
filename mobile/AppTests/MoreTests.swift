@@ -1,6 +1,7 @@
 import Foundation
 import MoonshipBridge
 import Testing
+import UIKit
 
 @testable import Moonship
 
@@ -526,5 +527,26 @@ import Testing
         #expect(TimingSamples.shown(3.26, locale: Locale(identifier: "tr_TR")) == "3,3 ms")
         #expect(DiagnosticsPage.seconds(412, locale: Locale(identifier: "tr_TR")).hasPrefix("0,4"))
         #expect(!ConnectionHistory.ago(240, locale: english).contains("in "))
+    }
+
+    // MARK: A phone and a tablet
+
+    /// The same page stands on both: what says "this phone" on an iPhone says
+    /// "this iPad" on a tablet, with a name in it too.
+    @Test func aTabletDoesNotCallItselfAPhone() throws {
+        func table(_ language: String) throws -> Bundle {
+            try #require(Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:)))
+        }
+        let (english, turkish) = (try table("en"), try table("tr"))
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        #expect(
+            String(localized: "Installed on this phone", bundle: english)
+                == (pad ? "Installed on this iPad" : "Installed on this phone"))
+        #expect(
+            String(localized: "Installed on this phone", bundle: turkish)
+                == (pad ? "Bu iPad’de kurulu" : "Bu telefonda kurulu"))
+        #expect(
+            String(localized: "“\("Studio")” was sent to this phone", bundle: turkish)
+                == (pad ? "“Studio” bu iPad’e gönderildi" : "“Studio” bu telefona gönderildi"))
     }
 }
