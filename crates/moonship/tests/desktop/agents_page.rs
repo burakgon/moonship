@@ -1196,6 +1196,8 @@ fn the_fields_of_a_profile_are_chosen_from_by_the_pointer_and_pressed_where_it_f
     // It is shown from its beginning: twice as far in it are twice as many
     // letters.
     let mut letters_before = |along: i32| {
+        // A press goes to the letters that were drawn last.
+        maybe_save_frame(&mut app, &host.0, "drawn");
         let [x, y, width, height] = app.place_of(field);
         let (x, y) = (x + 20 + (width - 40) * along / 8, y + height / 2);
         app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
