@@ -215,10 +215,11 @@ final class Flows: XCTestCase {
     }
 
     /// Turns the list, also where it stands beside the work: in the middle
-    /// of a wide screen it is the work that would be turned.
+    /// of a wide screen it is the work that would be turned. On a Duo's
+    /// cover the button stands beside the list, in the side column.
     private func turnList(up: Bool) {
         let window = app.windows.firstMatch
-        let x = app.buttons["new-workspace"].firstMatch.frame.midX / max(1, window.frame.width)
+        let x = min(0.4, app.buttons["new-workspace"].firstMatch.frame.midX / max(1, window.frame.width))
         let ends = up ? (0.8, 0.3) : (0.3, 0.8)
         window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: ends.0)).press(
             forDuration: 0.02, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: ends.1)),
