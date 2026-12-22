@@ -146,5 +146,16 @@ internal class CardsTest : Tour() {
         tap("card-folded")
         seen("chat-going-at")
         assertEquals("nothing was said", 0, ask { room.outbox.size })
+        // Now after all: pressed twice it is said once, and the line goes with the word.
+        settle(16)
+        tap("chat-going-at")
+        waitFor("set to go on again", 15_000) { case() == PlanStop.Case.GoesOn }
+        seen("chat-going-now")
+        settle(16)
+        main { repeat(2) { room.asks.goOnNow() } }
+        waitFor("it goes on", 15_000) { room.hindrance == null && room.outbox.isEmpty() }
+        settle()
+        assertEquals("said once", 1, ask { room.items.count { it.kind == "user" && it.text == "continue" } })
+        assertFalse(exists("going-on"))
     }
 }

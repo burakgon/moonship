@@ -274,7 +274,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         asks.told(change)
         if (over) asks.end()
         if (change.ready) stops.ready()
-        if (state?.planStop == null) writing.over(GO_ON)
         revision++
     }
 
@@ -352,9 +351,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     /** A message that may have arrived goes again only when the person says so: once, as a new message with the same files. */
     fun sendAgain(item: ChatItem) = writing.say(item.text, now = state?.working != true, kept = item.onComputer(), once = item.id)
     fun saidAgain(item: ChatItem) = writing.said(item.id)
-
-    /** Goes on now after a stop of its plan: once for each. */
-    fun goOnNow() = writing.say("continue", now = true, once = GO_ON)
 
     /** The item whole: a long output or diff. */
     fun whole(id: String) {
@@ -440,8 +436,6 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     var panel by mutableStateOf<String?>(null)
 
     companion object {
-        /** What a plan's stop is gone on from once for. */
-        private const val GO_ON = "continue"
         /** The action of a card or a note that leads to the agent's own program. */
         const val TERMINAL = "terminal"
 

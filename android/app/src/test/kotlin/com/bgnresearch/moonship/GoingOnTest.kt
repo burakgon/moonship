@@ -10,11 +10,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** What keeps an agent from going on, and the ways on from it, as the iPhone and the window offer them. */
 class GoingOnTest {
+    @get:Rule val files = TemporaryFolder()
+
     /** What keeps back a chat that [tells] this and [can] do that, as it comes through its line. */
     private fun hindrance(tells: JSONObject, vararg can: String, phase: String = "quiet", follows: Boolean = false, noted: String? = null): Hindrance? = runBlocking {
         val line = ChatLine(1, "test", "Ada's phone")
@@ -69,6 +75,37 @@ class GoingOnTest {
             assertEquals(emptyList<GoingWay>(), ways(case, carries = false))
         }
         assertEquals(listOf(Carry), ways(PlanStop.Case.Passed, until = NOW - 60))
+    }
+
+    /** However often it is pressed it is said once for each stop, and what did not go is said again and not once more beside it. */
+    @Test fun goOnNowIsSaidOnceForEachStop() = played(files.root) {
+        program.phase = "quiet"
+        program.tells = used
+        val phone = phone()
+        fun said() = program.did("send").map { it.getString("text") + " " + it.getString("when") }
+        assertFalse(phone.asks.goesOn)
+        program.slow = true
+        repeat(2) { phone.asks.goOnNow() }
+        assertTrue(phone.asks.goesOn)
+        soon()
+        phone.asks.goOnNow()
+        program.slow = false
+        soon()
+        assertFalse(phone.asks.goesOn)
+        assertEquals(listOf("continue now"), said())
+        // It ran into the limit again: that is another stop.
+        program.refuses["send"] = "The agent is not there."
+        phone.asks.goOnNow()
+        soon()
+        assertEquals("The agent is not there.", phone.writing.outbox.single().why)
+        assertFalse(phone.asks.goesOn)
+        program.refuses.clear()
+        phone.asks.goOnNow()
+        assertTrue(phone.asks.goesOn)
+        assertEquals(1, phone.writing.outbox.size)
+        soon()
+        assertEquals(0, phone.writing.outbox.size)
+        assertEquals(3, said().size)
     }
 
     private companion object {

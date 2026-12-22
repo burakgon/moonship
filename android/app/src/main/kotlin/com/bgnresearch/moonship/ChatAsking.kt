@@ -185,6 +185,20 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         turned()
     }
 
+    // Its plan stopped it.
+
+    /** The word to go on is on its way. Once the chat has it, its plan's stop is no more. */
+    val goesOn: Boolean get() = writing.outbox.any { it.once == GO_ON && it.why == null }
+
+    /** Tells the agent to go on now, once for each stop however often it is pressed. What did not go is said again. */
+    fun goOnNow() {
+        if (goesOn) return
+        val unsaid = writing.outbox.firstOrNull { it.once == GO_ON }
+        if (unsaid != null) return writing.retry(unsaid)
+        writing.over(GO_ON)
+        writing.say(GO_ON, now = true, once = GO_ON)
+    }
+
     // What the person gives.
 
     /** Says what stands in the field: [now], or after the turn. Now, words begun under a card are its answer; put in the queue they wait like
@@ -341,5 +355,10 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     /** [words] that are no answer any more are a message of their own, after what stands in the field. */
     private fun leaves(words: String?) {
         if (!words.isNullOrBlank()) field.text = joined(field.text, words.trim())
+    }
+
+    private companion object {
+        /** What an agent is told that is to go on after its plan stopped it. */
+        const val GO_ON = "continue"
     }
 }

@@ -112,7 +112,7 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
             GoingWay.Carry -> if (instead == null) room.continuing = true else host.goOnFrom(room, null, GoOn.Continue, instead, room.app(R.string.going_go_on_words))
             GoingWay.Off -> room.goOn("off")
             GoingWay.At -> room.goOn("reset")
-            GoingWay.Now -> room.goOnNow()
+            GoingWay.Now -> room.asks.goOnNow()
         }
     }
     AskPlane(Status.Limit, if (brief) planLine(stop, now) { times(it, false) } else whole, modifier, if (folded) "card-folded" else "going-on",
@@ -126,8 +126,9 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
                     GoingWay.Now -> t(R.string.card_go_on_now)
                 }
             }
-            if (ways.size > 1) AnswerPair(words[0], words[1], { go(ways[0]) }, { go(ways[1]) }, plainTag = ways[0].tag, mainTag = ways[1].tag)
-            else MainAnswer(words[0], tag = ways[0].tag) { go(ways[0]) }
+            val busy = ways.last() == GoingWay.Now && room.asks.goesOn
+            if (ways.size > 1) AnswerPair(words[0], words[1], { go(ways[0]) }, { go(ways[1]) }, busy = busy, plainTag = ways[0].tag, mainTag = ways[1].tag)
+            else MainAnswer(words[0], tag = ways[0].tag, busy = busy) { go(ways[0]) }
         }), content = when {
             brief -> ({ NameText(whole) })
             whose != null -> ({ NameText(whose, color = ink.muted, style = Type.second) })
