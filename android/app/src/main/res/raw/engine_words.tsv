@@ -29,8 +29,8 @@ The file could not be read: the change is shown as Claude gave it.	Dosya okunama
 %s was not started. Its folder is not trusted.	%s başlatılmadı. Klasörüne güvenilmiyor.
 Claude Code has not started here: its folder is not trusted yet.	Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.
 Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda oturum açmamış.
-Sign In in Terminal	Terminalde Oturum Aç
-Sign in with claude in a Terminal, then send again.	Bir Terminalde claude ile oturum açıp yeniden gönderin.
+Sign In in Terminal	Terminal’de Oturum Aç
+Sign in with claude in a Terminal, then send again.	Bir Terminal’de claude ile oturum açıp yeniden gönderin.
 Your usage limit is used up until %s.	Kullanım sınırınız doldu. Yenilenme: %s.
 Your usage limit is used up.	Kullanım sınırınız doldu.
 Go On at %s	%s Olunca Sürdür
@@ -46,10 +46,10 @@ It may have arrived.	Ulaşmış olabilir.
 It was not sent.	Gönderilmedi.
 Could not keep it on disk.	Diske yazılamadı.
 It works now: stop it first.	Şu an çalışıyor: önce durdurun.
-It goes on in the Terminal now: bring the chat back first.	Şu an Terminalde sürüyor: önce sohbeti geri getirin.
+It goes on in the Terminal now: bring the chat back first.	Şu an Terminal’de sürüyor: önce sohbeti geri getirin.
 It goes on here as its own program; a window or a phone can bring the chat back.	Burada kendi programı olarak sürüyor; bir pencere ya da telefon sohbeti geri getirebilir.
 It changes form now: a moment.	Şu an biçim değiştiriyor: bir an bekleyin.
-Chat or terminal.	Sohbet ya da terminal.
+Chat or terminal.	Sohbet ya da Terminal.
 Claude Code is working: stop it first.	Claude Code çalışıyor: önce durdurun.
 Claude Code asks something: answer it first.	Claude Code bir şey soruyor: önce yanıtlayın.
 This Terminal tells of no Claude Code conversation to go on with.	Bu Terminal sürdürülecek bir Claude Code konuşması bildirmiyor.
@@ -65,7 +65,7 @@ It no longer waits for this.	Artık bunu beklemiyor.
 The picture is no longer there.	Resim artık yerinde değil.
 Claude Code is not installed on this computer.	Claude Code bu bilgisayarda kurulu değil.
 Codex is not installed on this computer.	Codex bu bilgisayarda kurulu değil.
-Claude Code still runs in the Terminal this chat came from.	Claude Code bu sohbetin geldiği Terminalde hâlâ çalışıyor.
+Claude Code still runs in the Terminal this chat came from.	Claude Code bu sohbetin geldiği Terminal’de hâlâ çalışıyor.
 Claude Code has no record of this conversation on this computer: it goes on without what was said before.	Claude Code’un bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.
 Claude is overloaded right now. Try again in a moment.	Claude şu an çok yoğun. Biraz sonra yeniden deneyin.
 Claude Code ended unexpectedly (%s).	Claude Code beklenmedik biçimde sona erdi (%s).
@@ -80,7 +80,7 @@ Choose one of the choices.	Seçeneklerden birini seçin.
 Compact once it is quiet.	İşi bitince özetleyin.
 Moonship was restarted.	Moonship yeniden başlatıldı.
 Moonship could not read this request.	Moonship bu isteği okuyamadı.
-This conversation is open in another Terminal already.	Bu konuşma zaten başka bir Terminalde açık.
+This conversation is open in another Terminal already.	Bu konuşma zaten başka bir Terminal’de açık.
 This conversation is open in Terminal %s already.	Bu konuşma zaten Terminal %s içinde açık.
 Retrying	Yeniden deneniyor
 Thinking	Düşünüyor
@@ -142,31 +142,31 @@ Asking a sub-agent %s	Alt ajana soruyor: %s
 Asking a sub-agent: %s	Alt ajana soruyor: %s
 Calling %s	Çağırıyor: %s
 Using %s	Kullanıyor: %s
-Show Terminal	Terminali Göster
+Show Terminal	Terminal’i Göster
 Undo	Geri Al
 Send these answers?	Bu yanıtlar gönderilsin mi?
 Submit Answers	Yanıtları Gönder
 Cancel	Vazgeç
 Yes, and use auto mode	Evet, otomatik modda başla
 Yes, manually approve edits	Evet, düzenlemeleri ben onaylayayım
-A new conversation began in the Terminal.	Terminalde yeni bir konuşma başladı.
-Claude Code asks something in the Terminal.	Claude Code Terminalde bir şey soruyor.
+A new conversation began in the Terminal.	Terminal’de yeni bir konuşma başladı.
+Claude Code asks something in the Terminal.	Claude Code Terminal’de bir şey soruyor.
 Claude Code asks you something.	Claude Code size bir şey soruyor.
-Answer it in the Terminal.	Terminalde yanıtlayın.
-Choose it in the Terminal.	Terminalde seçin.
-Do it in the Terminal.	Bunu Terminalde yapın.
-Write to this conversation in its Terminal.	Bu konuşmaya Terminalinde yazın.
-Claude Code is not working in the Terminal.	Claude Code Terminalde çalışmıyor.
-Claude Code in a Terminal is stopped with Esc only.	Terminaldeki Claude Code yalnızca Esc ile durdurulur.
-It goes on in its Terminal already.	Zaten Terminalinde sürüyor.
-There is unsent text in the Terminal's own prompt.	Terminalin kendi satırında gönderilmemiş yazı var.
-There is an unsent answer in the Terminal.	Terminalde gönderilmemiş bir yanıt var.
+Answer it in the Terminal.	Terminal’de yanıtlayın.
+Choose it in the Terminal.	Terminal’de seçin.
+Do it in the Terminal.	Bunu Terminal’de yapın.
+Write to this conversation in its Terminal.	Bu konuşmaya Terminal’inde yazın.
+Claude Code is not working in the Terminal.	Claude Code Terminal’de çalışmıyor.
+Claude Code in a Terminal is stopped with Esc only.	Terminal’deki Claude Code yalnızca Esc ile durdurulur.
+It goes on in its Terminal already.	Zaten Terminal’inde sürüyor.
+There is unsent text in the Terminal's own prompt.	Terminal’in kendi satırında gönderilmemiş yazı var.
+There is an unsent answer in the Terminal.	Terminal’de gönderilmemiş bir yanıt var.
 The Terminal shows something else now.	Terminal şimdi başka bir şey gösteriyor.
 The Terminal asks something else now.	Terminal şimdi başka bir şey soruyor.
 The Terminal did not take the message.	Terminal mesajı almadı.
 The Terminal did not take the answer.	Terminal yanıtı almadı.
-The Terminal could not be written to.	Terminale yazılamadı.
-This Moonship cannot show a Terminal's conversation.	Bu Moonship bir Terminalin konuşmasını gösteremiyor.
+The Terminal could not be written to.	Terminal’e yazılamadı.
+This Moonship cannot show a Terminal's conversation.	Bu Moonship bir Terminal’in konuşmasını gösteremiyor.
 The conversation was compacted.	Konuşma özetlendi.
 Moonship is not running.	Moonship çalışmıyor.
 Moonship's Core cannot be reached.	Moonship’e ulaşılamıyor.
@@ -200,9 +200,9 @@ Too many files are under way.	Yolda çok fazla dosya var.
 A file needs a name and is at most 50 MB.	Bir dosyanın adı olmalı ve en çok 50 MB olabilir.
 A message says at most 1 MB.	Bir mesaj en çok 1 MB olabilir.
 %s answered it already.	%s zaten yanıtladı.
-%s cannot start as a chat on this computer yet. Start it as a Terminal.	%s bu bilgisayarda henüz sohbet olarak başlayamaz. Terminalde başlatın.
+%s cannot start as a chat on this computer yet. Start it as a Terminal.	%s bu bilgisayarda henüz sohbet olarak başlayamaz. Terminal’de başlatın.
 Agent	Alt ajan
-Claude Code shows this in the Terminal.	Claude Code bunu Terminalde gösteriyor.
+Claude Code shows this in the Terminal.	Claude Code bunu Terminal’de gösteriyor.
 Not trusted: %s	Güvenilmedi: %s
 Run?	Çalıştırılsın mı?
 Trusted %s	%s klasörüne güvenildi
@@ -259,27 +259,27 @@ Implement this plan?	Bu plan uygulansın mı?
 Implement	Uygula
 Does what you ask	İstediğinizi yapar
 Plans first and changes nothing	Önce plan yapar, hiçbir şeyi değiştirmez
-Codex asks something in the Terminal.	Codex Terminalde bir şey soruyor.
+Codex asks something in the Terminal.	Codex Terminal’de bir şey soruyor.
 Codex’s server does not answer.	Codex’in sunucusu yanıt vermiyor.
 Codex’s server stopped in the middle of this turn.	Codex’in sunucusu bu turun ortasında durdu.
 This Codex is too old to start as a chat. Update Codex, or start it as a Terminal.	Bu Codex sohbet olarak başlayamayacak kadar eski. Codex’i güncelleyin ya da Terminal olarak başlatın.
 Codex’s server did not start. Start Codex as a Terminal.	Codex’in sunucusu başlamadı. Codex’i Terminal olarak başlatın.
 Codex is not signed in on this computer.	Codex bu bilgisayarda oturum açmamış.
 Codex no longer has this conversation. What was said stays here; the next message begins a new one.	Codex’te bu konuşma artık yok. Söylenenler burada kalıyor; sonraki mesaj yenisini başlatır.
-This Codex runs by itself, so its conversation is in the Terminal only.	Bu Codex tek başına çalışıyor; konuşması yalnızca Terminalde.
-This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.	Codex’in bu sürümü konuşmasını yalnızca Terminalde gösteriyor. Burada görmek için Codex’i güncelleyin.
-Codex takes %s in the Terminal only.	Codex %s komutunu yalnızca Terminalde alır.
+This Codex runs by itself, so its conversation is in the Terminal only.	Bu Codex tek başına çalışıyor; konuşması yalnızca Terminal’de.
+This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.	Codex’in bu sürümü konuşmasını yalnızca Terminal’de gösteriyor. Burada görmek için Codex’i güncelleyin.
+Codex takes %s in the Terminal only.	Codex %s komutunu yalnızca Terminal’de alır.
 Codex has nothing to stop.	Codex’in durduracağı bir şey yok.
 Codex has nothing to do about this here.	Codex’in burada bununla ilgili yapacağı bir şey yok.
 Codex did not take it: %s	Codex almadı: %s
 It did not say why.	Nedenini söylemedi.
 Codex did not take it: It did not say why.	Codex almadı ve nedenini söylemedi.
-What was said before this is in the Terminal.	Bundan öncesi Terminalde.
+What was said before this is in the Terminal.	Bundan öncesi Terminal’de.
 Trying again	Yeniden deniyor
-Antigravity asks something in the Terminal.	Antigravity Terminalde bir şey soruyor.
+Antigravity asks something in the Terminal.	Antigravity Terminal’de bir şey soruyor.
 Antigravity’s server does not answer.	Antigravity’nin sunucusu yanıt vermiyor.
-This version of Antigravity shows its conversation in the Terminal only.	Antigravity’nin bu sürümü konuşmasını yalnızca Terminalde gösteriyor.
-Antigravity takes %s in the Terminal only.	Antigravity %s komutunu yalnızca Terminalde alır.
+This version of Antigravity shows its conversation in the Terminal only.	Antigravity’nin bu sürümü konuşmasını yalnızca Terminal’de gösteriyor.
+Antigravity takes %s in the Terminal only.	Antigravity %s komutunu yalnızca Terminal’de alır.
 Antigravity has nothing to stop.	Antigravity’nin durduracağı bir şey yok.
 Antigravity has nothing to do about this here.	Antigravity’nin burada bununla ilgili yapacağı bir şey yok.
 Antigravity no longer waits for this.	Antigravity artık bunu beklemiyor.
@@ -291,14 +291,14 @@ Antigravity is not installed on this computer.	Antigravity bu bilgisayarda kurul
 That conversation is no longer there.	O konuşma artık yok.
 Its folder is gone: %s	Klasörü artık yok: %s
 This conversation is running outside Moonship. Resume it once it has ended there.	Bu konuşma Moonship dışında çalışıyor. Orada bittiğinde sürdürün.
-Claude Code cannot go on as a chat yet. Resume it in a Terminal.	Claude Code henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
-Codex cannot go on as a chat yet. Resume it in a Terminal.	Codex henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
-Antigravity cannot go on as a chat yet. Resume it in a Terminal.	Antigravity henüz sohbet olarak sürdürülemiyor. Terminalde sürdürün.
+Claude Code cannot go on as a chat yet. Resume it in a Terminal.	Claude Code henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.
+Codex cannot go on as a chat yet. Resume it in a Terminal.	Codex henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.
+Antigravity cannot go on as a chat yet. Resume it in a Terminal.	Antigravity henüz sohbet olarak sürdürülemiyor. Terminal’de sürdürün.
 Name claude, codex or antigravity, and the id of one of its conversations.	claude, codex ya da antigravity ile konuşmalarından birinin kimliğini yazın.
 arguments has a quote or a backslash left open	Argümanlarda açık kalmış bir tırnak ya da ters eğik çizgi var
 arguments are options, as --chrome: %s would be said to the agent on every start	Argümanlar --chrome gibi seçeneklerdir: %s her başlatmada ajana söylenirdi
 %s picks the conversation, which Moonship does: leave it out	%s konuşmayı seçer, bunu Moonship yapar: onu çıkarın
-A chat with %s takes no arguments: open it in a Terminal to use them.	%s ile sohbet argüman almaz: kullanmak için Terminalde açın.
+A chat with %s takes no arguments: open it in a Terminal to use them.	%s ile sohbet argüman almaz: kullanmak için Terminal’de açın.
 A chat is told an effort only with a model: choose a model too.	Sohbete çaba yalnızca modelle birlikte söylenir: bir model de seçin.
 There is no profile called %s on this computer.	Bu bilgisayarda %s adında bir profil yok.
 %s reached its 5-hour limit	%s 5 saatlik sınırına ulaştı
@@ -761,7 +761,7 @@ The change has moved on. Refresh to review it again.	Değişiklik artık başka.
 Could not read changes. Check Git and folder access.	Değişiklikler okunamadı. Git’i ve klasöre erişimi denetleyin.
 Use Git to review this file type.	Bu dosya türünü incelemek için Git’i kullanın.
 Git took too long. Refresh to check the current state.	Git çok uzun sürdü. Şimdiki durumu görmek için yenileyin.
-No Git repository in this terminal’s folder.	Bu terminalin klasöründe Git deposu yok.
+No Git repository in this terminal’s folder.	Bu Terminal’in klasöründe Git deposu yok.
 Could not update the index. Refresh and check the change.	Index güncellenemedi. Yenileyin ve değişikliğe bakın.
 Resolve the merge conflict before staging this file.	Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.
 Nothing changed in this workspace since the last commit.	Bu çalışma alanında son commit’ten beri hiçbir şey değişmedi.
@@ -1158,7 +1158,7 @@ Too many temp projects are open. Close one first.	Çok fazla geçici proje açı
 Cannot start a temp project. Check Moonship’s runtime folder on this computer.	Geçici proje başlatılamıyor. Bu bilgisayarda Moonship’in çalışma klasörünü denetleyin.
 Keep this temp project first.	Önce bu geçici projeyi saklayın.
 This is not a temp project. Refresh Projects.	Bu, geçici bir proje değil. Projeler’i yenileyin.
-Close this workspace’s Terminals before forgetting it.	Unutmadan önce bu çalışma alanının Terminal’lerini kapatın.
+Close this workspace’s Terminals before forgetting it.	Unutmadan önce bu çalışma alanının Terminallerini kapatın.
 Enter a workspace name on one line, up to 512 bytes.	Çalışma alanına tek satırlık, en çok 512 baytlık bir ad verin.
 This workspace folder moved or is unavailable. Check the folder on this computer.	Bu çalışma alanının klasörü taşınmış ya da ona ulaşılamıyor. Klasöre bu bilgisayarda bakın.
 That name is already in use here. Choose another workspace name.	Bu ad burada zaten kullanılıyor. Çalışma alanına başka bir ad seçin.
@@ -1215,7 +1215,7 @@ That folder holds another repository: its first commit is not this project’s.	
 That folder is a project in Moonship already. Remove it from Moonship first, if it is the same.	O klasör Moonship’te zaten bir proje. Aynı projeyse önce onu Moonship’ten kaldırın.
 The workspace at %s stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.	Şuradaki çalışma alanı engel oluyor: %s. O klasörün Git’i aynı adlı bir çalışma alanını başka bir klasör için tutuyor, yani projenin taşındığı depo o değil.
 Close the project’s Terminal first: 1 is open.	Önce projenin Terminal’ini kapatın: 1 tane açık.
-Close the project’s Terminals first: %s are open.	Önce projenin Terminal’lerini kapatın: %s tane açık.
+Close the project’s Terminals first: %s are open.	Önce projenin Terminallerini kapatın: %s tane açık.
 Git could not join every workspace to the new folder: run git worktree repair in it.	Git bütün çalışma alanlarını yeni klasöre bağlayamadı: orada git worktree repair çalıştırın.
 Paste a repository’s address, or type owner/name.	Bir deponun adresini yapıştırın ya da sahip/ad yazın.
 An address is one line.	Adres tek satır olmalı.

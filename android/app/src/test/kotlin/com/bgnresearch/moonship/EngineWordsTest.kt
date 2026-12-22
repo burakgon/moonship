@@ -160,7 +160,7 @@ class EngineWordsTest {
         // What the list says of a chat that asks, and a conversation in its Terminal.
         assertEquals("cargo bench idle_frames çalıştırılsın mı?", words.say("Run cargo bench idle_frames?"))
         assertEquals("Bu komut çalıştırılsın mı?", words.say("Run this command?"))
-        assertEquals("Terminali Göster", words.say("Show Terminal"))
+        assertEquals("Terminal’i Göster", words.say("Show Terminal"))
         // A place filled in: a command that is being run.
         assertEquals("Çalıştırıyor: cargo bench idle_frames", words.say("Running cargo bench idle_frames"))
         assertEquals("Web’de arıyor: ghostty font", words.say("Searching the web ghostty font"))

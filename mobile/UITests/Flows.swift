@@ -7023,7 +7023,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.staticTexts["Diğer Projeler"].exists, app.debugDescription)
         capture("Konuşmayı sürdür", fold: false)
         conversation("Rate limits for the routes").press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Terminalde Sürdür"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Terminal’de Sürdür"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         capture("Uzun basış", fold: false)
     }
 

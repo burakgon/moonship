@@ -41,13 +41,13 @@
 "Confirm a matching code on this Mac to connect without an SSH password." = "SSH parolası girmeden bağlanmak için aynı kodu Mac’inizde onaylayın.";
 "Confirm on your Mac" = "Mac’inizde onaylayın";
 "Connecting…" = "Bağlanıyor…";
-"No Git repository in this terminal’s folder." = "Bu terminalin klasöründe Git deposu yok.";
+"No Git repository in this terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
 "On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection." = "Mac’inizde Moonship’ten Computers → Connect phone’u seçin. Bu aygıta doğrulanmış bir SSH bağlantısıyla da izin verebilirsiniz.";
 "Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştirin. Gerekirse SSH ile de bağlanabilirsiniz.";
 "Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Scan again" = "Yeniden tara";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
-"Terminal folder changed. Reopen Changes from the terminal." = "Terminalin klasörü değişti. Değişiklikler’i terminalden yeniden açın.";
+"Terminal folder changed. Reopen Changes from the terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
 "Cancel" = "Vazgeç";
 "Can’t preserve the file permissions. Save a copy instead." = "Dosya izinleri korunamıyor. Bir kopya kaydedin.";
 "Change Moonship lock" = "Moonship kilidini değiştir";
@@ -82,7 +82,7 @@
 "Close search" = "Aramayı kapat";
 "Close tab" = "Sekmeyi Kapat";
 "Closing terminal" = "Terminal kapatılıyor";
-"Closing this terminal may end running work." = "Terminali kapatırsanız çalışan işlemler sona erebilir.";
+"Closing this terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
 "Code" = "Kod";
 "Collapsed" = "Daraltıldı";
 "Command" = "Komut";
@@ -160,7 +160,7 @@
 "Files" = "Dosyalar";
 "Filter computers" = "Bilgisayarları filtrele";
 "Find" = "Bul";
-"Find a command or terminal" = "Komut veya terminal ara";
+"Find a command or terminal" = "Komut veya Terminal ara";
 "Find computers" = "Bilgisayar bul";
 "Find in history" = "Geçmişte ara";
 "Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required." = "Bonjour üzerinden kendini duyuran yakındaki Mac’leri ve SSH sunucularını bulun. VPN gerekmez.";
@@ -191,7 +191,7 @@
 "Indent" = "Girintiyi artır";
 "Inferred" = "Tahmini";
 "Ink" = "Mürekkep";
-"Input may have arrived. Check the terminal." = "İletilmiş olabilir. Terminali kontrol edin.";
+"Input may have arrived. Check the terminal." = "İletilmiş olabilir. Terminal’i kontrol edin.";
 "Input wasn’t sent" = "Girdi gönderilmedi";
 "Insert" = "Insert";
 "Insert path" = "Yolu Ekle";
@@ -222,7 +222,7 @@
 "Moonship" = "Moonship";
 "Moonship Bridge exited with code %lld." = "Moonship Bridge %lld koduyla sonlandı.";
 "Moonship Direct" = "Moonship Direct";
-"Moonship restarted. Choose this computer again to open its new terminals." = "Moonship yeniden başladı. Yeni terminallerini görmek için bu bilgisayarı yeniden seçin.";
+"Moonship restarted. Choose this computer again to open its new terminals." = "Moonship yeniden başladı. Yeni Terminallerini görmek için bu bilgisayarı yeniden seçin.";
 "Moonship verifies both computers. The jump host must allow SSH port forwarding." = "Moonship her iki bilgisayarın kimliğini doğrular. Ara sunucuda SSH port yönlendirmeye izin verilmelidir.";
 "Mosh requires a direct SSH connection." = "Mosh için doğrudan SSH bağlantısı gerekiyor.";
 "Move controls" = "Denetimleri taşı";
@@ -255,10 +255,10 @@
 "Next page" = "Sonraki sayfa";
 "Next prompt" = "Sonraki komut istemi";
 "Next tab" = "Sonraki sekme";
-"Next terminal" = "Sonraki terminal";
+"Next terminal" = "Sonraki Terminal";
 "No Mosh response. Check UDP access or choose SSH." = "Mosh yanıt vermedi. UDP erişimini denetleyin ya da SSH seçin.";
 "Next waiting agent" = "Sıradaki Bekleyen";
-"No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
+"No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu Terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
 "No matches" = "Eşleşme yok";
 "No matching computers" = "Eşleşen bilgisayar yok";
 "No verified servers" = "Doğrulanmış sunucu yok";
@@ -308,7 +308,7 @@
 "Previous page" = "Önceki sayfa";
 "Previous prompt" = "Önceki komut istemi";
 "Previous tab" = "Önceki sekme";
-"Previous terminal" = "Önceki terminal";
+"Previous terminal" = "Önceki Terminal";
 "Program" = "Program";
 "Proxy" = "Proxy";
 "Proxy address" = "Proxy adresi";
@@ -403,7 +403,7 @@
 "The computer didn’t respond in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutun gönderilmedi.";
 "The computer is unavailable. Connect again to open links there." = "Bilgisayar şu anda kullanılamıyor. Bağlantıyı orada açmak için yeniden bağlanın.";
-"The computer restarted. Select its new terminals before typing." = "Bilgisayar yeniden başlatıldı. Yazmadan önce yeni terminallerini seçin.";
+"The computer restarted. Select its new terminals before typing." = "Bilgisayar yeniden başlatıldı. Yazmadan önce yeni Terminallerini seçin.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
@@ -506,7 +506,7 @@
 "Project" = "Proje";
 "Workspaces" = "Çalışma alanları";
 "Check that Moonship can create folders in your home folder." = "Moonship’in ana klasörünüzde yeni klasör oluşturabildiğini kontrol edin.";
-"Choose a terminal in a Git project to see its workspaces." = "Çalışma alanlarını görmek için Git projesinde açık bir terminal seçin.";
+"Choose a terminal in a Git project to see its workspaces." = "Çalışma alanlarını görmek için Git projesinde açık bir Terminal seçin.";
 "Couldn’t read this folder. Choose another or check its permissions." = "Klasör okunamadı. Başka bir klasör seçin veya izinleri kontrol edin.";
 "Couldn’t read this project. Check Git and folder access." = "Proje okunamadı. Git’i ve klasör izinlerini kontrol edin.";
 "Couldn’t start a session. Check the shell or agent on the computer." = "Oturum başlatılamadı. Bilgisayardaki kabuğu veya ajanı kontrol edin.";
@@ -581,16 +581,16 @@
 "Every workspace has its own row and keeps the name you give it." = "Her çalışma alanının kendi satırı var ve verdiğiniz adla kalır.";
 "For names and shared folders, update Moonship on the computer to 0.16." = "Adlar ve ortak klasörler için bilgisayardaki Moonship’i 0.16’ya güncelleyin.";
 "Tap **New workspace** under your projects. An unused name and the project you are in are already filled in, so you can start right away." = "Projelerinizin altındaki **Yeni çalışma alanı**’na dokunun. Kullanılmayan bir ad ve içinde olduğunuz proje hazır gelir, hemen başlayabilirsiniz.";
-"To work on the same files in separate terminals, choose **This folder** under **Start from**." = "Aynı dosyalarda ayrı terminallerle çalışmak için **Başlangıç** altında **Bu klasör**’ü seçin.";
-"Tap a workspace in **Projects** to return to its last terminal." = "**Projeler**’de çalışma alanına dokunup son terminaline dönün.";
+"To work on the same files in separate terminals, choose **This folder** under **Start from**." = "Aynı dosyalarda ayrı Terminallerle çalışmak için **Başlangıç** altında **Bu klasör**’ü seçin.";
+"Tap a workspace in **Projects** to return to its last terminal." = "**Projeler**’de çalışma alanına dokunup son Terminal’ine dönün.";
 "Link an issue to a workspace in **GitHub tasks**." = "**GitHub görevleri**’nde bir talebi çalışma alanına bağlayın.";
 "Save instructions for recurring work in **Bots**." = "**Botlar**’da sık yaptığınız işler için talimatlarınızı kaydedin.";
 "For the new project tools, update Moonship on the computer you connect to." = "Yeni proje araçları için bağlandığınız bilgisayarda da Moonship’i güncelleyin.";
 "Earlier versions" = "Önceki sürümler";
 "Read the latest GitHub release notes here before updating. Installed notes still work offline." = "Güncellemeden önce GitHub’daki son sürümün notlarını artık buradan okuyabilirsiniz. Yüklü sürümün notları çevrimdışı da açılır.";
 "Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft." = "Bazı terminaller yapıştırılan satırları hemen çalıştırır. Bu durumda **Ekle** ve **Gönder** önce onay ister. Vazgeçtiğinizde taslağınız korunur.";
-"Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni terminal’i seçin. Sekme açılırken bastığınız tuşlar önceki terminale gitmez. Ajana yazdığınız yanıt taslak olarak kalır.";
-"Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminalde yukarı kaydırıp birkaç sekme değiştirin. Geri döndüğünüzde okuduğunuz satır yerinde kalır.";
+"Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni Terminal’i seçin. Sekme açılırken bastığınız tuşlar önceki Terminal’e gitmez. Ajana yazdığınız yanıt taslak olarak kalır.";
+"Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminal’de yukarı kaydırıp birkaç sekme değiştirin. Geri döndüğünüzde okuduğunuz satır yerinde kalır.";
 "#%lld is open already." = "#%lld zaten açık.";
 "%@ is still working there." = "%@ orada hâlâ çalışıyor.";
 "%lld agents are still working there." = "Orada %lld ajan hâlâ çalışıyor.";
@@ -704,7 +704,7 @@
 "Queue" = "Sıraya Al";
 "Say something to add" = "Eklemek istediğinizi yazın";
 "Sending…" = "Gönderiliyor…";
-"Sign In in Terminal" = "Terminalde Oturum Aç";
+"Sign In in Terminal" = "Terminal’de Oturum Aç";
 "Skip" = "Atla";
 "Skipped" = "Atlandı";
 "Something else…" = "Başka bir şey…";
@@ -712,7 +712,7 @@
 "The agent" = "Ajan";
 "The chat sent something this app can't read." = "Sohbet, bu uygulamanın okuyamadığı bir şey gönderdi.";
 "Thinking" = "Düşünüyor";
-"This Terminal holds no chat." = "Bu terminalde sohbet yok.";
+"This Terminal holds no chat." = "Bu Terminal’de sohbet yok.";
 "Thought" = "Düşündü";
 "Waits" = "Bekliyor";
 "Waits for the connection" = "Bağlantıyı bekliyor";
@@ -739,15 +739,15 @@
 "Only the first 4 MB are shown." = "Yalnızca ilk 4 MB gösteriliyor.";
 "%@ is not done yet." = "%@ henüz bitirmedi.";
 "Stop and Continue as Chat" = "Durdur ve Sohbet Olarak Sürdür";
-"Stop and Continue as Terminal" = "Durdur ve Terminalde Sürdür";
+"Stop and Continue as Terminal" = "Durdur ve Terminal’de Sürdür";
 "This stops what it does now. The conversation goes on from there." = "Şu an yaptığı iş durur. Konuşma kaldığı yerden sürer.";
 "Chat" = "Sohbet";
 "Continue as Chat" = "Sohbet Olarak Sürdür";
-"Continue as Terminal" = "Terminalde Sürdür";
+"Continue as Terminal" = "Terminal’de Sürdür";
 "Show as Chat" = "Sohbet Olarak Göster";
-"Show Terminal" = "Terminali Göster";
+"Show Terminal" = "Terminal’i Göster";
 "Stop and Show as Chat" = "Durdur ve Sohbet Olarak Göster";
-"Stop and Show Terminal" = "Durdur ve Terminali Göster";
+"Stop and Show Terminal" = "Durdur ve Terminal’i Göster";
 "Form" = "Biçim";
 "Not trusted: %@" = "Güvenilmedi: %@";
 "Send Again" = "Yeniden Gönder";
@@ -1083,7 +1083,7 @@
 /* 0.29: actions; the pull request page */
 "Connect to the computer first." = "Önce bilgisayara bağlanın.";
 "Actions" = "Eylemler";
-"Show Its Terminal" = "Terminalini Göster";
+"Show Its Terminal" = "Terminal’ini Göster";
 "Asks to run by itself" = "Kendiliğinden çalışmak istiyor";
 "Pull Request #%lld" = "Pull Request #%lld";
 "Let “%@” Run by Itself?" = "“%@” Kendiliğinden Çalışsın mı?";
@@ -1772,7 +1772,7 @@
 /* Files: a folder and what is found in its project, files on their way to and from the computer, and a file open to read and to change, with its draft. */
 "files.home" = "Ev";
 "files.show.hidden" = "Gizli Dosyaları Göster";
-"Terminal’s Folder" = "Terminalin Klasörü";
+"Terminal’s Folder" = "Terminal’in Klasörü";
 "Name or path:line" = "Ad ya da yol:satır";
 "Searching the project" = "Projede aranıyor";
 "Go to %@" = "Şuraya git: %@";
@@ -1866,7 +1866,7 @@
 /* A tab opened with options, and a conversation resumed. */
 "%@ starts instead while the plan is used up." = "Plan doluyken yerine %@ başlar.";
 "Resume a Conversation" = "Konuşmayı Sürdür";
-"Resume in a Terminal" = "Terminalde Sürdür";
+"Resume in a Terminal" = "Terminal’de Sürdür";
 "Other Projects" = "Diğer Projeler";
 "Its conversations are here again once it is reached." = "Bağlanınca konuşmaları yine burada olur.";
 "No agent is installed on %@." = "%@ bilgisayarında yüklü ajan yok.";
@@ -1944,8 +1944,8 @@
 "Backup Address" = "Yedek Adres";
 "By Code" = "Kodla";
 "Changes name the next step: commit, push or pull request." = "Değişiklikler sıradaki adımı adıyla söyler: commit, push ya da pull request.";
-"Close the project’s Terminal first: 1 is open." = "Önce projenin terminalini kapatın: 1 tanesi açık.";
-"Close the project’s Terminals first: %lld are open." = "Önce projenin terminallerini kapatın: %lld tanesi açık.";
+"Close the project’s Terminal first: 1 is open." = "Önce projenin Terminal’ini kapatın: 1 tanesi açık.";
+"Close the project’s Terminals first: %lld are open." = "Önce projenin Terminallerini kapatın: %lld tanesi açık.";
 "Colors" = "Renkler";
 "Computer Settings…" = "Bilgisayar Ayarları…";
 "Connect on Launch" = "Açılışta Bağlan";
@@ -1963,7 +1963,7 @@
 "For SSH: Remote Login is on" = "SSH için: Uzaktan Oturum Açma açık";
 "Function Keys" = "İşlev Tuşları";
 "Haptic Keys" = "Dokunsal Tuşlar";
-"If this stays, quit Moonship there and open it again: your Terminals keep running." = "Böyle kalırsa oradaki Moonship’ten çıkıp yeniden açın: terminalleriniz çalışmayı sürdürür.";
+"If this stays, quit Moonship there and open it again: your Terminals keep running." = "Böyle kalırsa oradaki Moonship’ten çıkıp yeniden açın: Terminalleriniz çalışmayı sürdürür.";
 "Installed on this iPad" = "Bu iPad’de kurulu";
 "Installed on this phone" = "Bu telefonda kurulu";
 "Interrupted Terminal Views" = "Kesilen Terminal Görünümü";
@@ -1979,10 +1979,10 @@
 "Moonship forgets this project, its rows in the list and its settings here. It does not delete the folder or its workspaces." = "Moonship bu projeyi, listedeki satırlarını ve buradaki ayarlarını unutur. Klasörü ve çalışma alanlarını silmez.";
 "Moonship is open, the computer is awake" = "Moonship açık, bilgisayar uyanık";
 "Moonship there lost touch with its background program, and reconnects." = "Oradaki Moonship arka plan programıyla bağını yitirdi, yeniden bağlanıyor.";
-"Moonship was started anew there. The Terminals this phone knew are gone." = "Moonship orada yeniden başlatıldı. Bu telefonun bildiği terminaller artık yok.";
+"Moonship was started anew there. The Terminals this phone knew are gone." = "Moonship orada yeniden başlatıldı. Bu telefonun bildiği Terminaller artık yok.";
 "Name and Address" = "Ad ve Adres";
 "Needs mosh-server on the computer." = "Bilgisayarda mosh-server kurulu olmalı.";
-"No account names, addresses, keys or Terminal contents are in it." = "İçinde hesap adı, adres, anahtar ya da terminal içeriği yoktur.";
+"No account names, addresses, keys or Terminal contents are in it." = "İçinde hesap adı, adres, anahtar ya da Terminal içeriği yoktur.";
 "No account there tells what its plan has left." = "Oradaki hiçbir hesap planından ne kaldığını söylemiyor.";
 "No accounts" = "Hesap yok";
 "No answer: the computer was not reached." = "Yanıt gelmedi: bilgisayara ulaşılamadı.";
@@ -2016,7 +2016,7 @@
 "Report" = "Rapor";
 "Reset Keys…" = "Tuşları Sıfırla…";
 "Restarted" = "Yeniden başladı";
-"Restarted: its Terminals are new" = "Yeniden başladı: terminalleri yeni";
+"Restarted: its Terminals are new" = "Yeniden başladı: Terminalleri yeni";
 "Review New Terminals" = "Yeni Terminalleri İncele";
 "Review…" = "İncele…";
 "Right of the Hinge" = "Menteşenin Sağı";
@@ -2044,7 +2044,7 @@
 "These come from computers that run Moonship." = "Bunlar Moonship çalışan bilgisayarlardan gelir.";
 "They are read from GitHub." = "GitHub’dan okunur.";
 "This computer was removed" = "Bu bilgisayar kaldırıldı";
-"This device may open Terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac." = "Bu aygıt 90 güne kadar Mac’te terminal açabilir. Yalnız açık anahtarı gönderilir. Ekran paylaşımı Mac’te ayrıca yönetilir.";
+"This device may open Terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac." = "Bu aygıt 90 güne kadar Mac’te Terminal açabilir. Yalnız açık anahtarı gönderilir. Ekran paylaşımı Mac’te ayrıca yönetilir.";
 "To the First Screen" = "İlk Ekrana";
 "To the Terminal List" = "Terminal Listesine";
 "Transport Errors" = "Taşıma Hataları";
