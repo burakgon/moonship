@@ -373,7 +373,7 @@ final class PullBook {
         }
         guard let host, let revision = host.projects.ships[key]?.commits?.revision else {
             throw BridgeFailure.remote(
-                String(localized: "This branch's commits are not here yet. Pull it in Changes first."))
+                String(localized: "This branch’s commits are not here yet. Pull it in Changes first."))
         }
         do {
             return try await FileDiff.read(path, of: revision, in: host.projects.changes(of: terminal, on: host), on: host)
@@ -605,7 +605,7 @@ final class PullBook {
                 return
             }
             guard page.number == about else {
-                issue = String(localized: "The workspace's pull request is #\(String(page.number)) now. What you wrote stays with the one before.")
+                issue = String(localized: "The workspace’s pull request is #\(String(page.number)) now. What you wrote stays with the one before.")
                 return
             }
             var line = draft

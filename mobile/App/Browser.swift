@@ -896,7 +896,7 @@ final class Page: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
         let silent = [NSURLErrorNetworkConnectionLost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut]
         trouble = .failed(
             forward != nil && silent.contains(error.code)
-                ? String(localized: "\(place) didn’t respond.") : error.localizedDescription)
+                ? String(localized: "\(place) did not answer.") : error.localizedDescription)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

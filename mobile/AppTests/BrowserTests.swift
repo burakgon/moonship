@@ -277,7 +277,7 @@ import UIKit
             for page in [web, served] {
                 page.webView(page.web, didFailProvisionalNavigation: nil, withError: URLError(code))
             }
-            #expect(served.trouble == .failed(String(localized: "\("localhost:5173") didn’t respond.")))
+            #expect(served.trouble == .failed(String(localized: "\("localhost:5173") did not answer.")))
             #expect(web.trouble == .failed(URLError(code).localizedDescription))
         }
         served.webView(served.web, didFailProvisionalNavigation: nil, withError: URLError(.badServerResponse))

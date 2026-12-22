@@ -262,7 +262,7 @@ struct ChatSlash: Identifiable, Equatable {
             if offered { list.append(ChatSlash(name: name, about: about, hint: "", run: run)) }
         }
         add("/status", String(localized: "Version, account, model, folder and what is left"), .panel(.status), can.contains("status"))
-        add("/context", String(localized: "What fills the conversation's room, by kind"), .panel(.context), can.contains("context"))
+        add("/context", String(localized: "What fills the conversation’s room, by kind"), .panel(.context), can.contains("context"))
         add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), can.contains("mcp"))
         add("/todos", String(localized: "The to-do list of this conversation"), .panel(.todos), ["claude", "codex"].contains(agent))
         add("/cost", String(localized: "What this conversation used, with its status"), .panel(.context), can.contains("status"))

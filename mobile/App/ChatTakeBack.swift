@@ -236,7 +236,7 @@ struct ChatContinueSheet: View {
         }
         guard let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: profile)
         else {
-            feed.problemWithSend = String(localized: "This chat's computer runs an older Moonship: update it first.")
+            feed.problemWithSend = String(localized: "This chat’s computer runs an older Moonship: update it first.")
             dismiss()
             return
         }

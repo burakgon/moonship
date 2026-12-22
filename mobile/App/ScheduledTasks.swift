@@ -166,7 +166,7 @@ enum TaskWords {
         }
         if words == "This computer's Moonship is still an earlier version: restart it to use scheduled tasks." {
             return String(
-                localized: "This computer's Moonship is still an earlier version: restart it to use scheduled tasks.")
+                localized: "This computer’s Moonship is still an earlier version: restart it to use scheduled tasks.")
         }
         return ChatWords.sentences(words)
     }
@@ -264,7 +264,7 @@ enum TaskWords {
         case "stop":
             (
                 String(localized: "Stop the Last Run"),
-                String(localized: "The last run's turn is stopped, and the new one starts.")
+                String(localized: "The last run’s turn is stopped, and the new one starts.")
             )
         default:
             (String(localized: "Skip This Run"), String(localized: "The new run is left out, and its history says so."))
@@ -358,7 +358,7 @@ enum TaskWords {
     static func under(_ run: TaskRun) -> String {
         var parts = [how(run.how) ?? "", run.why.isEmpty ? "" : why(run)]
         if run.end == "running" && run.waits {
-            parts.append(String(localized: "Its words wait in the conversation's queue."))
+            parts.append(String(localized: "Its words wait in the conversation’s queue."))
         }
         if !run.met.isEmpty { parts.append(String(localized: "Ran with \(met(run.met))")) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -532,7 +532,7 @@ extension TaskWords {
         }
         if !now.open {
             return (
-                String(localized: "\(runs). It is closed now, and opens as its agent's own settings say."),
+                String(localized: "\(runs). It is closed now, and opens as its agent’s own settings say."),
                 Ink.secondary
             )
         }
@@ -540,7 +540,7 @@ extension TaskWords {
             return (
                 String(
                     localized:
-                        "\(runs). It goes on in its agent's own program now, where a task cannot add a message: go on with it as a chat there."
+                        "\(runs). It goes on in its agent’s own program now, where a task cannot add a message: go on with it as a chat there."
                 ), Ink.waitingText
             )
         }
@@ -549,7 +549,7 @@ extension TaskWords {
             return (
                 String(
                     localized:
-                        "\(runs); now: \(mode.isEmpty ? String(localized: "Full access") : mode): the task's words run without asking."
+                        "\(runs); now: \(mode.isEmpty ? String(localized: "Full access") : mode): the task’s words run without asking."
                 ), Ink.waitingText
             )
         }

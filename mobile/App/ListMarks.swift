@@ -139,7 +139,7 @@ final class ListMarking {
     }
 
     func done(_ host: Computer, _ row: MarkedRow) {
-        act(host, ["done", row.word], done: String(localized: "Marked Done."), undo: ["restore", row.word])
+        act(host, ["done", row.word], done: String(localized: "Marked done."), undo: ["restore", row.word])
     }
 
     func snooze(_ host: Computer, _ row: MarkedRow, _ choice: SnoozeChoice) {

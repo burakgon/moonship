@@ -778,7 +778,7 @@ final class ChangesBook {
                 String(localized: "Rebase onto \(base)?"),
                 String(
                     localized:
-                        "This branch's commits are made again on top of \(base). Where they conflict, it pauses and says so."
+                        "This branch’s commits are made again on top of \(base). Where they conflict, it pauses and says so."
                 ), String(localized: "Rebase"), yes + ["rebase"])
         case .replace:
             // As the window asks: how many commits of the remote it takes
@@ -801,7 +801,7 @@ final class ChangesBook {
         case .continue where preview["hooks"]?.bool == true:
             return question(
                 Onward.continueQuestion(operation),
-                String(localized: "The repository's hooks run on \(computer) as it commits."),
+                String(localized: "The repository’s hooks run on \(computer) as it commits."),
                 String(localized: "Continue"), yes, destructive: false)
         case .abort:
             return question(
@@ -815,7 +815,7 @@ final class ChangesBook {
             return question(
                 paths.count == 1
                     ? String(localized: "Discard 1 file?") : String(localized: "Discard \(paths.count) files?"),
-                named + "\n\n" + String(localized: "They are kept in Git's stash first, and Undo brings them back."),
+                named + "\n\n" + String(localized: "They are kept in Git’s stash first, and Undo brings them back."),
                 String(localized: "Discard"), yes)
         default: return nil
         }

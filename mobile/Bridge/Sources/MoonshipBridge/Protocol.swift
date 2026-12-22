@@ -21,7 +21,7 @@ public enum BridgeFailure: Error, LocalizedError, Equatable, Sendable {
         case .changedKeeper:
             String(localized: "Moonship restarted. Choose this computer again to open its new terminals.")
         case .ended: String(localized: "The computer closed the connection.")
-        case .timeout: String(localized: "The computer didn’t respond in time.")
+        case .timeout: String(localized: "The computer did not answer in time.")
         case .overflow: String(localized: "Too much data in flight. No input was replayed.")
         case .disconnected: String(localized: "The computer is offline. Your command was not sent.")
         case .remote(let message): message

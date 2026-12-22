@@ -233,7 +233,7 @@ struct OptionsSheet: View {
                 }
             } footer: {
                 if let profile, !arguments(profile).isEmpty {
-                    Text("Arguments are the profile's. Change them in Agents, on a computer.")
+                    Text("Arguments are the profile’s. Change them in Agents, on a computer.")
                         .foregroundStyle(Ink.secondary)
                 }
             }

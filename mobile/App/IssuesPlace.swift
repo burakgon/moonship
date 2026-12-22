@@ -338,7 +338,7 @@ private struct IssuesList: View {
         switch who {
         case "mine": String(localized: "Opened by Me")
         case "assigned": String(localized: "Assigned to Me")
-        default: String(localized: "Everyone's")
+        default: String(localized: "Everyone’s")
         }
     }
 

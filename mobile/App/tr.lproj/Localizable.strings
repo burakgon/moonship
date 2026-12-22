@@ -1,4 +1,4 @@
-"%@ didn’t respond." = "%@ yanıt vermedi.";
+"%@ did not answer." = "%@ yanıt vermedi.";
 "%@ of %@" = "%@ / %@";
 "%@ of %@ tokens · %lld%%" = "%1$@ / %2$@ token · %%%3$lld";
 "%@ • %@\n%@ · ~/.moonship-uploads" = "%@ • %@\n%@ · ~/.moonship-uploads";
@@ -385,7 +385,7 @@
 "Text for the Mac" = "Mac’e yazılacak metin";
 "The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrula ve yeniden eşle.";
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
-"The computer didn’t respond in time." = "Bilgisayar zamanında yanıt vermedi.";
+"The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutun gönderilmedi.";
 "The computer is unavailable. Connect again to open links there." = "Bilgisayar şu anda kullanılamıyor. Bağlantıyı orada açmak için yeniden bağlanın.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
@@ -690,7 +690,7 @@
 "Something else…" = "Başka bir şey…";
 "Stopped after %@" = "%@ sonra durduruldu";
 "The agent" = "Ajan";
-"The chat sent something this app can't read." = "Sohbet, bu uygulamanın okuyamadığı bir şey gönderdi.";
+"The chat sent something this app can’t read." = "Sohbet, bu uygulamanın okuyamadığı bir şey gönderdi.";
 "Thinking" = "Düşünüyor";
 "This Terminal holds no chat." = "Bu Terminal’de sohbet yok.";
 "Thought" = "Düşündü";
@@ -715,7 +715,7 @@
 "used 1 tool" = "1 araç kullandı";
 "you, on the iPhone" = "siz, iPhone’da";
 "you, on the iPad" = "siz, iPad’de";
-"The rest didn't come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar basın.";
+"The rest didn’t come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar basın.";
 "Only the first 4 MB are shown." = "Yalnızca ilk 4 MB gösteriliyor.";
 "%@ is not done yet." = "%@ henüz bitirmedi.";
 "Stop and Continue as Chat" = "Durdur ve Sohbet Olarak Sürdür";
@@ -782,7 +782,7 @@
 "used up · resets %@" = "bitti · %@ sıfırlanır";
 "Signed out on this computer. Start it in a Terminal to sign in." = "Bu bilgisayarda oturum kapalı. Giriş yapmak için onu bir Terminal’de başlatın.";
 "A chat with %@ takes no arguments." = "%@ ile sohbet argüman almaz.";
-"After the profile's own: %@" = "Profilin kendi argümanlarından sonra: %@";
+"After the profile’s own: %@" = "Profilin kendi argümanlarından sonra: %@";
 "Its own key" = "Kendi anahtarı";
 "5 h" = "5 sa";
 "%@ 5 h" = "%@ 5 sa";
@@ -799,7 +799,7 @@
 "Not signed in" = "Giriş yapılmadı";
 "Usage" = "Kullanım";
 "%@ is not signed in." = "%@ için giriş yapılmadı.";
-"Arguments are the profile's. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar'da değiştirin.";
+"Arguments are the profile’s. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar’da değiştirin.";
 
 /* A chat's mode in one word, where its whole words do not fit (0.27). */
 "Ask" = "Sor";
@@ -819,12 +819,12 @@
 "The push takes the place of 1 commit on %@ that this branch no longer has. It stays only where someone else has it." = "Gönderme, %@ üzerindeki ve bu dalda artık olmayan 1 commit’in yerini alır. O commit yalnızca başka birinde varsa kalır.";
 "The push takes the place of %lld commits on %@ that this branch no longer has. They stay only where someone else has them." = "Gönderme, %2$@ üzerindeki ve bu dalda artık olmayan %1$lld commit’in yerini alır. Bu commit’ler yalnızca başka birinde varsa kalır.";
 "Push and Replace" = "Gönder ve Üzerine Yaz";
-"The repository's hooks run on %@ as it commits." = "Commit sırasında deponun kancaları %@ üzerinde çalışır.";
+"The repository’s hooks run on %@ as it commits." = "Commit sırasında deponun kancaları %@ üzerinde çalışır.";
 "Continue" = "Sürdür";
 "The branch goes back to before it began. The files settled meanwhile go back with it." = "Dal, işlem başlamadan önceki hâline döner. Bu arada çözülen dosyalar da onunla birlikte döner.";
 "Discard 1 file?" = "1 dosyadaki değişiklikler silinsin mi?";
 "Discard %lld files?" = "%lld dosyadaki değişiklikler silinsin mi?";
-"They are kept in Git's stash first, and Undo brings them back." = "Önce Git’in stash’ine konur; Geri Al onları geri getirir.";
+"They are kept in Git’s stash first, and Undo brings them back." = "Önce Git’in stash’ine konur; Geri Al onları geri getirir.";
 
 /* 0.29: Changes: the next step, a paused merge, rebase or conflict */
 "Merging %@" = "%@ birleştiriliyor";
@@ -851,7 +851,7 @@
 "For every chat on this phone." = "Bu telefondaki tüm sohbetlerde.";
 "Chats Show" = "Sohbetlerde Görünen";
 "Version, account, model, folder and what is left" = "Sürüm, hesap, model, klasör ve kalan kullanım";
-"What fills the conversation's room, by kind" = "Konuşmanın alanını dolduranlar, türüne göre";
+"What fills the conversation’s room, by kind" = "Konuşmanın alanını dolduranlar, türüne göre";
 "MCP servers, their tools, and turning one off" = "MCP sunucuları, araçları ve birini kapatma";
 "The to-do list of this conversation" = "Bu konuşmanın yapılacaklar listesi";
 "What this conversation used, with its status" = "Bu konuşmanın harcadığı ve durumu";
@@ -876,7 +876,7 @@
 "%@ is used up." = "%@ doldu.";
 "%@'s plan" = "%@ planı";
 "Its plan" = "Planı";
-"Don't Go On" = "Devam Etme";
+"Don’t Go On" = "Devam Etme";
 "Go On Now" = "Şimdi Devam Et";
 "Go On at %@" = "%@ Sürdür";
 "Continue with %@" = "%@ ile Sürdür";
@@ -996,7 +996,7 @@
 "No other agent here has a chat yet." = "Burada henüz sohbeti olan başka bir ajan yok.";
 "A new chat begins with this conversation so far; this one stays as it is." = "Bu konuşmanın şimdiye kadarki hâliyle yeni bir sohbet başlar; bu sohbet olduğu gibi kalır.";
 "Continue with Another Agent" = "Başka Bir Ajanla Sürdür";
-"This chat's computer runs an older Moonship: update it first." = "Bu sohbetin bilgisayarında daha eski bir Moonship var: önce onu güncelleyin.";
+"This chat’s computer runs an older Moonship: update it first." = "Bu sohbetin bilgisayarında daha eski bir Moonship var: önce onu güncelleyin.";
 "Used up until %@" = "%@ olana kadar dolu";
 "Used up" = "Doldu";
 
@@ -1021,7 +1021,7 @@
 "This Evening" = "Bu Akşam";
 "Tomorrow" = "Yarın";
 "Next Week" = "Gelecek Hafta";
-"Marked Done." = "Bitti olarak işaretlendi.";
+"Marked done." = "Bitti olarak işaretlendi.";
 "Snoozed until %@." = "%@ olana kadar ertelendi.";
 "Archived. Its folder and Terminals stay as they are." = "Arşivlendi. Klasörü ve Terminalleri olduğu gibi kalır.";
 "Its notifications are muted." = "Bildirimleri susturuldu.";
@@ -1104,7 +1104,7 @@
 "No more runs" = "Başka çalıştırma yok";
 "Made by %@. Switch it on to let it run." = "Oluşturan: %@. Çalışabilmesi için açın.";
 "Update Moonship on that computer to use Scheduled Tasks there." = "Zamanlanmış Görevleri orada kullanmak için o bilgisayardaki Moonship’i güncelleyin.";
-"This computer's Moonship is still an earlier version: restart it to use scheduled tasks." = "Bu bilgisayardaki Moonship hâlâ eski bir sürüm: zamanlanmış görevleri kullanmak için yeniden başlatın.";
+"This computer’s Moonship is still an earlier version: restart it to use scheduled tasks." = "Bu bilgisayardaki Moonship hâlâ eski bir sürüm: zamanlanmış görevleri kullanmak için yeniden başlatın.";
 "Its answer could not be read." = "Yanıtı okunamadı.";
 "Today at %@" = "Bugün %@";
 "Tomorrow at %@" = "Yarın %@";
@@ -1135,22 +1135,22 @@
 "%@: its agent asks first at most" = "%@: ajanı en çok Önce Sor ile çalışır";
 "Runs with what that conversation has when the time comes" = "Zamanı gelince o konuşmada ne varsa onunla çalışır";
 "%@; what it has now could not be read." = "%@; şu an ne olduğu okunamadı.";
-"%@. It is closed now, and opens as its agent's own settings say." = "%@. Şu an kapalı; ajanının kendi ayarlarının dediği gibi açılır.";
-"%@. It goes on in its agent's own program now, where a task cannot add a message: go on with it as a chat there." = "%@. Şu an ajanının kendi programında sürüyor ve görev oraya mesaj ekleyemez: konuşmayı orada sohbet olarak sürdürün.";
-"%@; now: %@: the task's words run without asking." = "%1$@; şu an: %2$@: görevin sözleri sorulmadan çalışır.";
+"%@. It is closed now, and opens as its agent’s own settings say." = "%@. Şu an kapalı; ajanının kendi ayarlarının dediği gibi açılır.";
+"%@. It goes on in its agent’s own program now, where a task cannot add a message: go on with it as a chat there." = "%@. Şu an ajanının kendi programında sürüyor ve görev oraya mesaj ekleyemez: konuşmayı orada sohbet olarak sürdürün.";
+"%@; now: %@: the task’s words run without asking." = "%1$@; şu an: %2$@: görevin sözleri sorulmadan çalışır.";
 "Full access" = "Tam erişim";
 "%@; now: %@." = "%1$@; şu an: %2$@.";
 "Done, nothing to say" = "Bitti, söylenecek bir şey yok";
 "Missed" = "Kaçırıldı";
 "Caught up" = "Telafi edildi";
 "After the last" = "Öncekinden sonra";
-"Its words wait in the conversation's queue." = "Sözleri konuşmanın kuyruğunda bekliyor.";
+"Its words wait in the conversation’s queue." = "Sözleri konuşmanın kuyruğunda bekliyor.";
 "Open a folder of a project on GitHub first: its issues show here." = "Önce GitHub’daki bir projenin klasörünü açın: issue’ları burada görünür.";
 "Update Moonship on that computer to see its issues here." = "Issue’larını burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
 "issue.open" = "Açık";
 "Open and Closed" = "Açık ve Kapalı";
 "Whose" = "Kimin";
-"Everyone's" = "Herkesin";
+"Everyone’s" = "Herkesin";
 "Opened by Me" = "Benim Açtıklarım";
 "Assigned to Me" = "Bana Atananlar";
 "Label" = "Etiket";
@@ -1256,7 +1256,7 @@
 "Stop the Last Run" = "Öncekini Durdur";
 "The new run is left out, and its history says so." = "Yeni çalıştırma yapılmaz ve geçmişi bunu söyler.";
 "One run waits and starts when the last one ends; never more than one." = "Bir çalıştırma bekler ve öncekisi bitince başlar; asla birden fazlası beklemez.";
-"The last run's turn is stopped, and the new one starts." = "Önceki çalıştırmanın turu durdurulur ve yenisi başlar.";
+"The last run’s turn is stopped, and the new one starts." = "Önceki çalıştırmanın turu durdurulur ve yenisi başlar.";
 "Catch Up After Sleep" = "Uykudan Sonra Yetiş";
 "What you wrote before is back, as you left it. Cancel lets it go." = "Daha önce yazdıklarınız bıraktığınız gibi geri geldi. Vazgeç onları bırakır.";
 "Update Moonship there to schedule tasks on it." = "Orada görev zamanlamak için oradaki Moonship’i güncelleyin.";
@@ -1307,7 +1307,7 @@
 "Convert to Draft" = "Taslağa Çevir";
 "Copy Code there, then paste it here" = "Orada Kodu Kopyala’ya basın, sonra buraya yapıştırın";
 "Deleted" = "Silindi";
-"Don't go on" = "Sürdürme";
+"Don’t go on" = "Sürdürme";
 "Enter an Address (SSH)" = "Adres Gir (SSH)";
 "Find One Nearby" = "Yakındakini Bul";
 "Fork" = "Çatalla";
@@ -1351,17 +1351,17 @@
 "Shift Tab" = "Shift Sekme";
 "Show Keyboard" = "Klavyeyi Göster";
 "Step %lld of %lld" = "Adım %lld / %lld";
-"Stopped at its plan's limit" = "Planının sınırında durdu";
-"Stopped at its plan's limit after %@" = "%@ sonra planının sınırında durdu";
+"Stopped at its plan’s limit" = "Planının sınırında durdu";
+"Stopped at its plan’s limit after %@" = "%@ sonra planının sınırında durdu";
 "Swipe a row to put it away" = "Kaldırmak için satırı kaydırın";
 "Switch Branch" = "Dal Değiştir";
 "Switch Branch…" = "Dal Değiştir…";
 "Tasks" = "Görevler";
 "The %lld staged files go into it too." = "Hazırdaki %lld dosya da ona girer.";
-"The workspace's tabs and its places" = "Çalışma alanının sekmeleri ve yerleri";
+"The workspace’s tabs and its places" = "Çalışma alanının sekmeleri ve yerleri";
 "Their GitHub login" = "GitHub kullanıcı adı";
-"This branch's commits are made again on top of %@. Where they conflict, it pauses and says so." = "Bu dalın commit’leri %@ üzerinde yeniden yapılır. Çakıştıkları yerde durur ve söyler.";
-"This branch's commits are not here yet. Pull it in Changes first." = "Bu dalın commit’leri henüz burada değil. Önce Değişiklikler’de çekin.";
+"This branch’s commits are made again on top of %@. Where they conflict, it pauses and says so." = "Bu dalın commit’leri %@ üzerinde yeniden yapılır. Çakıştıkları yerde durur ve söyler.";
+"This branch’s commits are not here yet. Pull it in Changes first." = "Bu dalın commit’leri henüz burada değil. Önce Değişiklikler’de çekin.";
 "This task has %lld files. Files can be changed on the computer only." = "Bu görevin %lld dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.";
 "This task has 1 file. Files can be changed on the computer only." = "Bu görevin 1 dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.";
 "This workspace" = "Bu çalışma alanı";
@@ -1371,7 +1371,7 @@
 "Update Moonship on that computer to see the commits here." = "Commit’leri burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
 "Update Moonship on that computer to see the files here." = "Dosyaları burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
 "Viewed" = "Görüldü";
-"Waits for the turn's end" = "Turun sonunu bekliyor";
+"Waits for the turn’s end" = "Turun sonunu bekliyor";
 "%@ asks whether it may work in %@." = "%1$@, %2$@ içinde çalışıp çalışamayacağını soruyor.";
 "%lld%% of 5 hours left" = "5 saatin %%%lld kadarı kaldı";
 "%lld%% of the month left" = "Ayın %%%lld kadarı kaldı";
@@ -1679,7 +1679,7 @@
 "was dismissed" = "geçersiz sayıldı";
 "fold.open" = "Açık";
 "The last commit or the staged files changed. Look at them, then amend." = "Son commit ya da hazırlanan dosyalar değişti. Onlara bakın, sonra düzeltin.";
-"The workspace's pull request is #%@ now. What you wrote stays with the one before." = "Çalışma alanının pull request’i artık #%@. Yazdıklarınız önceki pull request’te duruyor.";
+"The workspace’s pull request is #%@ now. What you wrote stays with the one before." = "Çalışma alanının pull request’i artık #%@. Yazdıklarınız önceki pull request’te duruyor.";
 "%@ takes merges from the merge queue only. Add it there on GitHub." = "%@ yalnızca birleştirme sırasından birleştirme alır. Onu GitHub’da sıraya ekleyin.";
 "The last %lld commits" = "Son %lld commit";
 "Comments that wait in your review go with it." = "İncelemenizde bekleyen yorumlar da onunla gider.";

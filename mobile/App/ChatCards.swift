@@ -489,7 +489,7 @@ struct ChatApprovalCard: View {
             Text("Only the first 4 MB are shown.").font(.footnote).foregroundStyle(Ink.waitingText)
         }
         if known.failed {
-            Text("The rest didn't come. Press again to fetch it.").font(.footnote)
+            Text("The rest didn’t come. Press again to fetch it.").font(.footnote)
                 .foregroundStyle(Ink.waitingText).accessibilityIdentifier("ask-fetch-failed")
         }
     }
@@ -785,8 +785,8 @@ enum PlanStopWords {
     static func fold(_ ms: Int?, words: ChatWords = .shared) -> String {
         // The phone's own words since 0.31, as the drawing has them: it
         // stopped, nothing failed.
-        ms.flatMap(ChatTime.duration).map { String(localized: "Stopped at its plan's limit after \($0)") }
-            ?? String(localized: "Stopped at its plan's limit")
+        ms.flatMap(ChatTime.duration).map { String(localized: "Stopped at its plan’s limit after \($0)") }
+            ?? String(localized: "Stopped at its plan’s limit")
     }
 }
 
@@ -905,7 +905,7 @@ struct ChatBlocked: View {
                 }
             case .goesOn?:
                 AnswerPair(
-                    plain: Text("Don't Go On"), main: Text("Go On Now"), plainID: "chat-going-off", mainID: "chat-going-now",
+                    plain: Text("Don’t Go On"), main: Text("Go On Now"), plainID: "chat-going-off", mainID: "chat-going-now",
                     onPlain: { feed.ask(["do": "go-on", "at": "off"]) }, onMain: { goOnNow() })
             default:
                 if presses.contains(.now) {

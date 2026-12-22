@@ -192,7 +192,7 @@ struct StartsWithRows: View {
             .padding(.horizontal, 14)
             .background(GroupInk.ground, in: .rect(cornerRadius: 16))
             if !arguments.isEmpty {
-                Text("Arguments are the profile's. Change them in Agents, on a computer.")
+                Text("Arguments are the profile’s. Change them in Agents, on a computer.")
                     .font(.footnote).foregroundStyle(Ink.tertiary).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4).padding(.top, 7)
             }

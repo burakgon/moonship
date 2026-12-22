@@ -229,7 +229,7 @@ public enum ChatFailure: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .refused(let words): words
-        case .malformed: String(localized: "The chat sent something this app can't read.")
+        case .malformed: String(localized: "The chat sent something this app can’t read.")
         case .none: String(localized: "This Terminal holds no chat.")
         }
     }
