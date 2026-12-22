@@ -13,6 +13,15 @@ pub(super) fn process(words: &str) -> Option<String> {
     })
 }
 
+/// Until the setup printed `installing`: where it was quicker than the
+/// client, what was told at `first` holds it.
+fn installing(client: &mut Client, first: &[String]) {
+    let printed = |l: &str| l.contains(r#""out":"installing"#);
+    if !first.iter().any(|l| printed(l)) {
+        client.until(printed);
+    }
+}
+
 #[test]
 fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_again_only_when_asked() {
     let ms = agents();
@@ -33,7 +42,7 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
     }
     let state = lines.iter().rev().find(|l| l.contains(r#""setup":{"doing""#)).unwrap();
     assert!(state.contains(r#""can":["stop","move","draft","status","memory","agents","rules"]"#), "{state}");
-    client.until(|l| l.contains("installing"));
+    installing(&mut client, &lines);
     let deadline = Instant::now() + Duration::from_secs(8);
     while process("sleep 6087").is_none() {
         assert!(Instant::now() < deadline, "the setup sleeps");
@@ -162,7 +171,7 @@ fn an_update_renews_the_program_only_once_its_setup_is_done_and_it_never_runs_ag
     let id = ms.open(&["sh", "-c", &line]);
     let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
     let epoch = field(&first[0], "epoch").unwrap();
-    client.until(|l| l.contains("installing"));
+    installing(&mut client, &first);
     // An update while it runs: the program waits for it.
     ms.install_update();
     std::thread::sleep(Duration::from_millis(2500));
