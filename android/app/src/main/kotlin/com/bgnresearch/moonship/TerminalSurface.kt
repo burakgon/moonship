@@ -241,7 +241,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     )
     // While its words are looked for, or a command is written, that field has the focus. A line that drops and comes back begins a new
     // epoch: asked for here then, the focus would leave the field, and the next letters would go to the program.
-    val elsewhere = motion.workspace.finding?.session === session || session.field != null
+    val elsewhere = session.field != null
     LaunchedEffect(session, selected, keyboard, enabled, epoch, elsewhere) {
         if (selected && enabled && !elsewhere && session.inputEpoch == epoch) {
             val target = session.view

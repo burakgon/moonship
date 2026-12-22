@@ -14,16 +14,20 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var asChat by mutableStateOf<ChatIntent?>(null)
     var paste by mutableStateOf<PasteTarget?>(null)
     var link by mutableStateOf<WebInvitation?>(null)
-    var finding by mutableStateOf<Target?>(null)
     var attaching by mutableStateOf<Attaching?>(null)
 
     /** Nothing of the app's own stands over the work: a hand on it means the work. */
     val undisturbed get() = fleet.inFront(host) && rename == null && closing == null && attaching == null && paste == null && link == null
 
     /** The keys speak to the program: no field is open in their place. */
-    val keyBarAvailable get() = undisturbed && finding == null && host.selectedSession?.field == null
+    val keyBarAvailable get() = undisturbed && host.selectedSession?.field == null
 
-    /** Another tab, by the keyboard. From [inField], where a command is written, only with a key that writes nothing there. */
+    /** Opens Find in the Terminal whose menu it was chosen in. */
+    var finding: Target?
+        get() = host.selectedSession?.takeIf { it.finding != null }?.let { Target(it) }
+        set(value) { value?.session?.openFind() }
+
+    /** Another tab, by the keyboard. From [inField], a field in the keys' place, only with a key that writes nothing there. */
     fun tabShortcut(event: KeyEvent, inField: Boolean = false): Boolean {
         if (!undisturbed || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
         val code = event.keyCode
@@ -46,7 +50,7 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         val code = event.keyCode
         if (!command) return false
         when (code) {
-            KeyEvent.KEYCODE_F -> finding = Target(terminal)
+            KeyEvent.KEYCODE_F -> terminal.openFind()
             KeyEvent.KEYCODE_L -> fleet.open(BrowserPage(host).apply { address(true) })
             KeyEvent.KEYCODE_O -> if (event.isShiftPressed && !terminal.raw && terminal.facts.folder.startsWith('/') &&
                 (host.interactive || terminal.projectDrafts.isNotEmpty())

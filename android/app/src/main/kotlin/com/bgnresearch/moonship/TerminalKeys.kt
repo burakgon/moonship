@@ -113,7 +113,7 @@ internal class PressTarget(val state: WorkspaceState, val session: Session, val 
         if (!enabled) return false
         when (item.tool) {
             KeyTool.Paste -> state.paste(session, terminal.context.pasted())
-            KeyTool.Search -> state.finding = Target(session)
+            KeyTool.Search -> session.openFind()
             KeyTool.ProjectFile -> if (!session.raw && session.facts.folder.startsWith('/')) {
                 state.fleet.open(ProjectFilesPage(session))
             } else return false

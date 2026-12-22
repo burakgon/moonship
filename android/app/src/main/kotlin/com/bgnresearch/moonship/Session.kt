@@ -176,8 +176,11 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     /** How often a press on the work asked an open field to have its keyboard again. */
     var raised by mutableIntStateOf(0)
         private set
+    /** What is looked for in this Terminal, while it is. A command that was being written waits behind it. */
+    var finding by mutableStateOf<TerminalFind?>(null)
+        private set
     /** The field that is open in the keys' place: what is typed belongs to it, and not to the program. */
-    val field: TextFieldState? get() = command.takeIf { composing }
+    val field: TextFieldState? get() = finding?.words ?: command.takeIf { composing }
     private val handed = HandedWords()
     /** What is being handed over right now: each write until that is done is a part of it. */
     private var handing: HandedWords.Handed? = null
@@ -236,6 +239,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (chat ?: true) {
             view?.hideKeyboard()
             keyboard = false
+            closeFind()
             cancelInput()
         }
         chatOverride = chat
@@ -344,6 +348,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     fun historyChanged(value: TerminalHistoryPosition?) {
         history = value
         if (value != null) arrows = false
+        // What was found stays marked after the search for as long as it is read.
+        if (value == null && finding == null) view?.match = null
         // Incoming lines advance the history end. Restarting the delay
         // on every line can postpone a keyboard resize indefinitely.
         if (value == null || desired != offered && resize?.isActive != true) fit()
@@ -393,6 +399,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
             if (surface.columns != size.columns || surface.rows != size.rows) {
                 shell?.resize(size)
                 surface.resize(size.columns, size.rows)
+                finding?.resized()
             }
         } else host.bridge?.present(id, size, claim && active)
         offered = size
@@ -652,6 +659,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     /** Puts [text] into that field after what stands there, never over it, and opens it. The keyboard stays as it is. */
     fun compose(text: String) {
+        closeFind()
         val words = text.withPlainBreaks()
         val all = if (composing && !words.hasSeveralLines()) draft.goingOn(words) else draft.followedBy(words.withoutLastBreak())
         opens()
@@ -693,9 +701,22 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         } else reportMissed()
     }
 
+    /** Opens the field for what is looked for in this Terminal. Its keyboard comes with it, and goes with it where the Terminal had none. */
+    fun openFind() {
+        if (finding == null) finding = TerminalFind() else raiseField()
+    }
+
+    /** The search ends where it has come to: what was found in the history stays in sight and marked, and the way back is under it. */
+    fun closeFind() {
+        if (finding == null) return
+        reclaim()
+        finding = null
+        view?.let { if (!it.readingHistory) it.match = null }
+    }
+
     /** The open field has its keyboard again. */
     fun raiseField() {
-        if (composing) keyboard = true
+        if (finding == null && composing) keyboard = true
         raised++
     }
 
@@ -742,6 +763,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         agent.recovery?.flush()
         closed = true
         composing = false
+        finding = null
         command.clearText()
         fileDraft = null
         document = null

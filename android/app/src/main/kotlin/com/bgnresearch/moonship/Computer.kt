@@ -274,7 +274,8 @@ internal class Computer(
         if (session.talk.chat == asChat) return
         session.talk.choose(asChat)
         talksAsChats = asChat
-        if (asChat) session.keyboard = false else hide(session)
+        // Its search is over with it; a command that is being written waits for the way back.
+        if (asChat) { session.keyboard = false; session.closeFind() } else hide(session)
     }
 
     /** What is said in the conversation is still taken by it while its Terminal is in view. */

@@ -132,6 +132,8 @@ class TerminalView @JvmOverloads constructor(
             field?.observe(observer, false)
             val restore = if (value != null && value.columns == field?.columns &&
                 value.history == field?.history && pages.reading) pages.currentTop else null
+            // Where it is read on at in the new one, what was found there stands in the same row.
+            val found = if (restore != null) match else null
             val handoff = awaitingScreen && inputEnabled && !previewOnly && value != null
             discardState(keepInput = handoff)
             // The same rows in another height: they stay where they stand until they have come to rest.
@@ -141,6 +143,7 @@ class TerminalView @JvmOverloads constructor(
             if (!detached) value?.observe(observer, true)
             updateProjection()
             if (restore != null && !previewOnly) pages.seek(restore)
+            match = found
             historyChanged()
             if (!handoff) restartEditor()
             if (value == null) lastSize = null
@@ -446,7 +449,8 @@ class TerminalView @JvmOverloads constructor(
                 pages.reset(notify = false)
                 layers.clear()
                 painter.clear()
-                match = null
+                // Of the same width it has the same rows, and what was found stands where it stood. A program draws a screen of its own anew.
+                if (change != ScreenChange.RESIZE || source.columns != projection?.columns || source.alternate) match = null
                 clearSelection()
                 if (change == ScreenChange.RESET) cancelInput()
                 if (change == ScreenChange.RESIZE && source.columns == projection?.columns && isOwn(source))
@@ -829,11 +833,11 @@ class TerminalView @JvmOverloads constructor(
         return pages.prompt(forward)
     }
 
-    fun showMatch(result: TerminalMatch?) {
+    /** Marks [result] and brings it in sight: on the live screen where it stands there, else in the middle of the history's page. */
+    fun showMatch(result: TerminalMatch) {
         match = result
         val live = screen ?: return
-        if (result == null || result.first.row >= live.first) scrollToBottom()
-        else scrollToRow(maxOf(0, result.first.row - live.rows / 2))
+        if (result.first.row >= live.first) scrollToBottom() else scrollToRow(maxOf(0, result.first.row - live.rows / 2))
     }
 
     internal fun historyChanged() {
@@ -843,7 +847,8 @@ class TerminalView @JvmOverloads constructor(
             layers.clear()
             pages.warm()
         }
-        if (position != lastPosition) {
+        // While the page it is read on at is on its way, after a change of size, it is read still.
+        if (position != lastPosition && (position != null || !readingHistory)) {
             lastPosition = position
             callbacks.onHistory(position)
         }

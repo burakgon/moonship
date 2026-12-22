@@ -65,15 +65,16 @@ internal fun SessionFoot(state: WorkspaceState, session: Session) {
             session.field != null -> if (session.history != null) RoundControl(G.ArrowDown, t(R.string.terminal_live), tag = "field-live") {
                 session.view?.scrollToBottom()
             }
-            over && session.takesTaps && session.history == null && state.finding == null ->
+            over && session.takesTaps && session.history == null ->
                 RoundControl(G.Keyboard, t(R.string.keys_keyboard_show), tag = "terminal-keyboard") {
                     session.keyboard = true
                     session.view?.requestKeyboard()
                 }
         }
     }) {
+        val find = session.finding
         when {
-            state.finding?.session === session -> Box(Modifier.foot()) { FindBar(state, session) }
+            find != null -> key(find) { BesideHinge { FindRow(state, session, find, over) } }
             session.composing -> key(session) { BesideHinge { CommandRow(state, session) } }
             session.history != null -> OneRow { HistoryRow(state, session, up, over) }
             !over -> OneRow { KeyRow(state, session, up, resting) }
@@ -90,7 +91,7 @@ private fun hiddenIn(session: Session): Int {
             count = if (words.isEmpty()) 0 else withContext(Dispatchers.Default) { HiddenCharacters.count(words) }
         }
     }
-    return if (session.composing) count else 0
+    return if (session.composing && session.finding == null) count else 0
 }
 
 /** The room under a Terminal: [Measure.foot] of it, whatever stands there, and in Full Screen ([full]) as much as has come up of the
