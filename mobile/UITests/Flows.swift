@@ -3524,10 +3524,14 @@ final class Flows: XCTestCase {
         return target
     }
 
+    /// The whole of a button is in sight over the keyboard. The keyboard's own
+    /// frame begins at its keys: what stands over them, a margin and at times
+    /// a bar of suggestions, is of its ground.
     private func assertAboveKeyboard(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        let keyboard = app.keyboards.firstMatch
+        let (keyboard, ground) = (app.keyboards.firstMatch, app.otherElements["inputView"].firstMatch)
         XCTAssertTrue(control.waitForExistence(timeout: 4), file: file, line: line)
-        let edge = keyboard.exists && !keyboard.frame.isEmpty ? keyboard.frame.minY : app.frame.maxY
+        let covers = [keyboard, ground].filter { $0.exists && !$0.frame.isEmpty }.map(\.frame.minY)
+        let edge = covers.min() ?? app.frame.maxY
         XCTAssertGreaterThanOrEqual(control.frame.height, 44, file: file, line: line)
         XCTAssertLessThanOrEqual(control.frame.maxY, edge - 4, file: file, line: line)
     }

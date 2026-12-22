@@ -229,10 +229,11 @@ import Testing
         host.state = .idle
     }
 
-    @Test func aMainActionStandsClearOfThePlaces() {
+    @Test func aMainActionStandsClearOfThePlacesAndOfAKeyboard() {
         #expect(Measure.action(below: 0) < 0 && Measure.action(below: 34) < 0)
         #expect(Measure.action(below: 83) == Measure.gap)
-        #expect(Measure.action(below: 336) < 0)
+        // An iPhone's keyboard, and the lower one of a Duo's cover.
+        #expect(Measure.action(below: 336) == Measure.gap && Measure.action(below: 249) == Measure.gap)
     }
 
     // MARK: How a computer stands
