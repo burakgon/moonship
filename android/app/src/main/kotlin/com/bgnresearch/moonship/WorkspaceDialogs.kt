@@ -60,6 +60,8 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
             host.scope.launch { host.projects.refresh(true) }
         }) {
             val kept = api.delete(seen)
+            // A folder that is only taken off the list stays as it is, and is found with its words once it is added again.
+            if (seen.folder != "kept") host.ships.forget(row.id)
             host.scope.launch { host.projects.refresh(true) }
             kept.words()?.let { ListFoot.say(host.app.getString(R.string.home_kept, it), null) }
             // Leaving a workspace that is gone: back to the list, in whatever place it was asked for.
@@ -123,6 +125,7 @@ private fun lines(host: Computer, row: WorkspaceInfo, seen: Deletion): List<Pair
         }
         // Where the folder stays, what is not saved can still be saved there.
         if (unsaved > 0 && seen.folder == "deleted") add(pluralStringResource(R.plurals.home_unsaved, unsaved, unsaved) to ink.danger)
+        if (seen.folder != "kept" && WorkShelf.of(host.app).holds(host.id, row.id)) add(t(R.string.changes_words_go) to ink.danger)
         if (working.size == 1) add(t(R.string.delete_working_one, working.first()) to ink.warning)
         else if (working.isNotEmpty()) add(pluralStringResource(R.plurals.home_still_working, working.size, working.size) to ink.warning)
         add(when {
