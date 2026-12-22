@@ -101,7 +101,7 @@
 "Copy Version" = "Sürümü Kopyala";
 "Couldn’t load" = "Yüklenemedi";
 "Couldn’t read Tailscale status. Check that Tailscale is running on the selected computer or choose a current JSON export." = "Tailscale durumu okunamadı. Seçilen bilgisayarda Tailscale’in çalıştığını denetleyin veya güncel bir JSON dosyası seçin.";
-"Couldn’t resolve this address. Try again or add it manually." = "Adres çözümlenemedi. Yeniden deneyin veya elle ekleyin.";
+"Couldn’t resolve this address. Try again or add it manually." = "Adres çözümlenemedi. Tekrar deneyin veya elle ekleyin.";
 "Couldn’t start Moonship Bridge. Check the installation and shell startup output." = "Moonship Bridge başlatılamadı. Kurulumu ve kabuğun başlangıç çıktısını denetleyin.";
 "Cover" = "Karart";
 "Cover interrupted" = "Karartma yarıda kaldı";
@@ -132,7 +132,7 @@
 "Enter a port from 1 to 65535." = "1 ile 65535 arasında bir port girin.";
 "Enter an HTTP or HTTPS address." = "Bir HTTP veya HTTPS adresi girin.";
 "Enter an address" = "Adres gir";
-"Enter just your username, without spaces or a host." = "Yalnız kullanıcı adınızı girin; boşluk ve bilgisayar adı olmadan.";
+"Enter just your username, without spaces or a host." = "Yalnızca kullanıcı adınızı girin; boşluk ve bilgisayar adı olmadan.";
 "Enter the computer’s hostname or IP address." = "Bilgisayarın ağdaki adını ya da IP adresini girin.";
 "Enter your username on this computer." = "Bu bilgisayardaki kullanıcı adınızı girin.";
 "Escape" = "Escape";
@@ -382,7 +382,7 @@
 "Try again" = "Tekrar Dene";
 "Type" = "Tür";
 "Update Moonship on the computer to review changes over Direct." = "Değişiklikleri Direct üzerinden incelemek için bilgisayardaki Moonship’i güncelleyin.";
-"Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Yeniden denemeden önce yenileyin.";
+"Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Tekrar denemeden önce yenileyin.";
 "Unavailable" = "Kullanılamıyor";
 "Undo" = "Geri Al";
 "Unlock Moonship" = "Moonship Kilidini Aç";
@@ -393,7 +393,7 @@
 "Upload to private folder?" = "Özel klasöre yüklensin mi?";
 "Use Direct when available" = "Mümkünse Direct kullan";
 "Use Git to review this file type." = "Bu dosya türünü incelemek için Git’i kullanın.";
-"Use a hostname or IP address without a URL scheme or port." = "Yalnız bilgisayarın adını ya da IP adresini yazın: başında protokol, sonunda port olmadan.";
+"Use a hostname or IP address without a URL scheme or port." = "Yalnızca bilgisayarın adını ya da IP adresini yazın: başında protokol, sonunda port olmadan.";
 "Use a hostname or IP address. Enter the username and port separately." = "Bilgisayarın adını ya da IP adresini girin. Kullanıcı adı ve port ayrı alanlara yazılır.";
 "Username" = "Kullanıcı adı";
 "Verified servers only" = "Yalnızca doğrulanan sunucular";
@@ -762,7 +762,7 @@
 "What %@ may do unasked" = "%@ sormadan neler yapabilir";
 "Plan First" = "Önce Planla";
 "It plans and changes nothing until you agree." = "Plan yapar; siz onaylayana kadar hiçbir şeyi değiştirmez.";
-"What It May Do" = "İzinler";
+"What It May Do" = "Neler Yapabilir";
 "Give %@ Full Access?" = "%@ tam erişim alsın mı?";
 "Give Full Access" = "Tam Erişim Ver";
 "For every chat on this phone." = "Bu telefondaki tüm sohbetlerde.";
@@ -1162,7 +1162,7 @@
 "It did not start: the connection was lost." = "Başlamadı: bağlantı koptu.";
 "new-workspace.subtitle" = "Yeni çalışma alanı";
 "Update Moonship on %@ to start its agents with files." = "Ajanları dosyalarla başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
-"%@ Nothing was started. Try again." = "%@ Hiçbir şey başlatılmadı. Yeniden deneyin.";
+"%@ Nothing was started. Try again." = "%@ Hiçbir şey başlatılmadı. Tekrar deneyin.";
 "The first message did not reach the chat: %@" = "İlk mesaj sohbete ulaşmadı: %@";
 "Something was said in it already." = "Orada zaten bir şey söylendi.";
 
@@ -1371,7 +1371,7 @@
 "Asking for a review…" = "İnceleme isteniyor…";
 "Bringing Back…" = "Geri Getiriliyor…";
 "Cancelled" = "İptal edildi";
-"Changes asked for" = "Değişiklik isteniyor";
+"Changes asked for" = "Değişiklik istendi";
 "Changes asked for by %@" = "%@ değişiklik istiyor";
 "Checking GitHub…" = "GitHub’a bakılıyor…";
 "Cherry-picking" = "Cherry-pick ediliyor";
@@ -1464,7 +1464,7 @@
 "Rebasing" = "Rebase ediliyor";
 "Rebasing onto %@" = "%@ üzerine rebase ediliyor";
 "Rebasing onto %@ (%lld of %lld)" = "%@ üzerine rebase ediliyor (%lld / %lld)";
-"Rebasing…" = "Rebase Ediliyor…";
+"Rebasing…" = "Rebase ediliyor…";
 "Remove Note" = "Notu Kaldır";
 "Renamed from %@." = "Önceki adı: %@.";
 "Repository" = "Depo";
@@ -1700,7 +1700,7 @@
 "Other Branch" = "Başka Dal";
 "In the Project’s Folder" = "Projenin Klasöründe";
 "Find a branch" = "Dal ara";
-"Terminal Only" = "Yalnız Terminal";
+"Terminal Only" = "Yalnızca Terminal";
 "No project yet" = "Henüz proje yok";
 "Open a folder on %@ to work in." = "Çalışmak için %@ üzerinde bir klasör açın.";
 "Waiting for the computer…" = "Bilgisayar bekleniyor…";
@@ -1754,7 +1754,7 @@
 "Your last input wasn’t confirmed. Check the Mac before you repeat it." = "Son girişiniz onaylanmadı. Yinelemeden önce Mac’e bakın.";
 "Control ended. The window must be open and in front on the Mac." = "Denetim kapandı. Pencere Mac’te açık ve önde olmalı.";
 "The window changed size. Take control again." = "Pencerenin boyutu değişti. Denetimi yeniden alın.";
-"The Mac did not give control. Try again." = "Mac denetimi vermedi. Yeniden deneyin.";
+"The Mac did not give control. Try again." = "Mac denetimi vermedi. Tekrar deneyin.";
 "Another device took control." = "Denetimi başka bir aygıt aldı.";
 
 /* The browser: the address, where one can go, the page's menu, and a page that did not open. */
@@ -1799,7 +1799,7 @@
 "Delay Before Repeating" = "Yineleme Gecikmesi";
 "Device Key" = "Aygıt Anahtarı";
 "Direct Address" = "Direct Adresi";
-"Direct Only" = "Yalnız Direct";
+"Direct Only" = "Yalnızca Direct";
 "Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminallerin Mac’te açık kalır.";
 "Direct did not answer. Check the address, and UDP on the Mac." = "Direct yanıt vermedi. Adresi ve Mac’te UDP’yi denetleyin.";
 "Every workspace of every computer is in one list; the one that waits for you says so." = "Her bilgisayarın her çalışma alanı tek listede; sizi bekleyen bunu söyler.";
@@ -1867,7 +1867,7 @@
 "Right of the hinge" = "Menteşenin sağı";
 "Round Trip" = "Gecikme";
 "SSH Fingerprints" = "SSH Parmak İzleri";
-"SSH Only" = "Yalnız SSH";
+"SSH Only" = "Yalnızca SSH";
 "Sample" = "Örnek";
 "Saved addresses" = "Kayıtlı adresler";
 "Session" = "Oturum";
@@ -1888,7 +1888,7 @@
 "These come from computers that run Moonship." = "Bunlar Moonship çalışan bilgisayarlardan gelir.";
 "They are read from GitHub." = "GitHub’dan okunur.";
 "This computer was removed" = "Bu bilgisayar kaldırıldı";
-"This device may open Terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac." = "Bu aygıt 90 güne kadar Mac’te Terminal açabilir. Yalnız açık anahtarı gönderilir. Ekran paylaşımı Mac’te ayrıca yönetilir.";
+"This device may open Terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac." = "Bu aygıt 90 güne kadar Mac’te Terminal açabilir. Yalnızca açık anahtarı gönderilir. Ekran paylaşımı Mac’te ayrıca yönetilir.";
 "To the First Screen" = "İlk Ekrana";
 "To the Terminal List" = "Terminal Listesine";
 "Transport Errors" = "Taşıma Hataları";

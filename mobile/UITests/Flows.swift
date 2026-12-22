@@ -2855,7 +2855,7 @@ final class Flows: XCTestCase {
     private func useDirectOnly(turkish: Bool = false) throws {
         try pairDirect(turkish: turkish)
         button("direct-use").tap()
-        menuButton(turkish ? "Yalnız Direct" : "Direct Only").tap()
+        menuButton(turkish ? "Yalnızca Direct" : "Direct Only").tap()
         // Chosen, it is used at once: the page stays while it connects anew.
         XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
         homeTab("agents")
