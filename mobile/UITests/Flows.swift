@@ -3023,8 +3023,8 @@ final class Flows: XCTestCase {
     }
 
     /// At the largest text the numbers under the title are whole, on their one
-    /// line between the bar's buttons, held upright or on its side. They keep
-    /// their size as they change, and so does a menu that is open.
+    /// line between the bar's buttons, held upright or on its side, and after a
+    /// fold. They keep their size as they change, and so does a menu that is open.
     func testTheNumbersAreWholeAtTheLargestText() throws {
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
@@ -3049,7 +3049,7 @@ final class Flows: XCTestCase {
             XCTAssertLessThanOrEqual(numbers.frame.maxY, liveCanvas.frame.minY + 1)
         }
         checkNumbers()
-        capture("Numbers at the largest text", fold: false)
+        if capture("Numbers at the largest text") { checkNumbers() }
         sessionMenu().tap()
         let fill = menuButton("Fill Screen")
         for _ in 0..<10 {
