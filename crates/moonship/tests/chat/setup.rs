@@ -87,8 +87,10 @@ fn a_chat_opened_again_after_its_setup_failed_keeps_its_words_and_the_choice() {
     let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
     let program = [exe, "chat", "--agent", "claude", "--first", "Count the beams", "--setup", "echo lockfile is old; exit 3", "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the beams"];
     let id = ms.open(&program);
-    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
-    client.until(|l| l.contains("Setup ended with 3."));
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains("Setup ended with 3.")) {
+        client.until(|l| l.contains("Setup ended with 3."));
+    }
     let pid = process(&program.join(" ")).expect("the chat's program");
     Command::new("kill").args(["-9", &pid]).status().unwrap();
     drop(client);
@@ -208,8 +210,10 @@ fn a_codex_chats_setup_runs_before_codex_is_asked_anything() {
     let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
     let program = [exe, "chat", "--agent", "codex", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"];
     let id = ms.open(&program);
-    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
-    client.until(|l| l.contains("You said: Count the frames"));
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains("You said: Count the frames")) {
+        client.until(|l| l.contains("You said: Count the frames"));
+    }
     let log = std::fs::read_to_string(&log).unwrap();
     let lines: Vec<&str> = log.lines().collect();
     let at = |wanted: &str| lines.iter().position(|line| line.starts_with(wanted)).unwrap_or_else(|| panic!("no {wanted}: {log}"));
