@@ -118,12 +118,15 @@ final class WorkShelf {
         var data: Data?
     }
     private static let key = "work-words"
-    /// More places than anyone has words in. For one more, the one that was
-    /// written in longest ago goes.
+    /// More places than anyone has words in, and more bytes than anyone types
+    /// in all of them. The chats' words are in the same store, and iOS takes
+    /// only so much there. For more than this, the place that was written in
+    /// longest ago goes.
     private static let most = 200
+    private static let room = 2 << 20
     /// Nobody types as many bytes in one place. A paste that is larger is
     /// not kept, and what was kept there before it stays.
-    private static let limit = 1 << 20
+    private static let limit = 256 << 10
     private let store: UserDefaults?
     private var open = [Open]()
 
@@ -191,7 +194,7 @@ final class WorkShelf {
         guard kept != open[at].kept else { return }
         (open[at].kept, open[at].written) = (kept, .now)
         seal(at)
-        makeRoom()
+        makeRoom(for: at)
         write()
     }
 
@@ -206,12 +209,18 @@ final class WorkShelf {
         open[at].data = data
     }
 
-    private func makeRoom() {
-        let kept = open.indices.filter { open[$0].data != nil }
+    /// What is being written stays, also where the clock was put back.
+    private func makeRoom(for written: Int) {
         func age(_ at: Int) -> Date { open[at].written ?? .distantPast }
-        guard kept.count > Self.most, let oldest = kept.min(by: { age($0) < age($1) }) else { return }
-        // A page that still shows it goes on, and is kept with its next word.
-        (open[oldest].kept, open[oldest].data) = (.init(), nil)
+        while true {
+            let kept = open.indices.filter { open[$0].data != nil }
+            let size = kept.reduce(0) { $0 + (open[$1].data?.count ?? 0) }
+            guard kept.count > Self.most || size > Self.room,
+                let oldest = kept.filter({ $0 != written }).min(by: { age($0) < age($1) })
+            else { return }
+            // A page that still shows it goes on, and is kept with its next word.
+            (open[oldest].kept, open[oldest].data) = (.init(), nil)
+        }
     }
 
     private func write() {

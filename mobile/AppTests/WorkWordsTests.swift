@@ -414,6 +414,33 @@ import Testing
         #expect(!isKept(0) && isKept(3) && isKept(201))
     }
 
+    /// The chats' words are in the same store of the app, and it has an end.
+    @Test func longWordsInManyPlacesLeaveRoomForTheChats() throws {
+        let kept = Kept()
+        let shelf = WorkShelf(store: kept.store)
+        func words(_ place: Int, of shelf: WorkShelf) -> WorkWords {
+            shelf.words(of: Data(String(place).utf8), in: nil, on: profile)
+        }
+        func length(_ place: Int) -> Int { words(place, of: WorkShelf(store: kept.store)).message.text.count }
+        func size() throws -> Int {
+            try #require(kept.store.array(forKey: "work-words") as? [Data]).reduce(0) { $0 + $1.count }
+        }
+        let long = String(repeating: "x", count: 200 << 10)
+        words(99, of: shelf).message.text = "Words"
+        for place in 0..<10 { words(place, of: shelf).message.text = long }
+        #expect(length(99) == 5 && (0..<10).allSatisfy { length($0) == long.count })
+        // Written in again, it is not the oldest one any more.
+        words(0, of: shelf).message.text += "y"
+        // The oldest is short, and its room is not enough: the next goes too.
+        words(10, of: shelf).message.text = long
+        #expect(length(99) == 0 && length(1) == 0 && length(0) == long.count + 1)
+        #expect((2...10).allSatisfy { length($0) == long.count })
+        #expect(try size() <= 2 << 20)
+        // A paste that is too large for its own place costs no other its words.
+        words(2, of: shelf).message.text = String(repeating: "z", count: 256 << 10)
+        #expect((2...10).allSatisfy { length($0) == long.count })
+    }
+
     /// A paste that nobody would type costs no other words.
     @Test func whatIsTooLargeToKeepTakesNothingWithIt() async throws {
         let kept = Kept()
