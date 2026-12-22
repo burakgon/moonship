@@ -1,5 +1,81 @@
 # Moonship release notes
 
+## 0.33.0 · 2026-12-22
+
+- In Changes: one list of files with ticks, one blue button that commits them, and a view of a merge’s conflicts that says what is left and hands it to your agent.
+- In the tab strip: every button keeps its name, tabs without room are counted in one menu, and a profile’s choices open in place in the card under +.
+- Every menu has words only, in one order, with what takes away at its end, and red only for what destroys.
+- In Search: four tabs, and rows that follow the window while it is open. Files and Find in Files stand beside Changes.
+- What you write is kept until you send or cancel it, and saved only to what it was written for: an issue, a comment, a scheduled task, a review of a pull request.
+- On the iPhone: a chat laid out anew, one row of keys in the Terminal, and Changes, pull requests, Files, Inbox, Tasks and Issues as pages of their own.
+
+### Changes and conflicts
+
+- The files stand in one list, each with a tick that stages it. The commit is one blue button that says how many files go, such as Commit 3 Files, with the other ways to commit behind its arrow.
+- A file’s head in the diff stages it, or takes it out again.
+- What the repository’s own programs would do, such as its Git hooks, stands on one line and waits for your Allow.
+- A paused merge says which files are left, and one blue button hands them to your agent. Once nothing is in conflict, Continue Merge takes its place.
+- A commit message you are writing goes only with its commit: a push, a pull or another branch leaves it where it is. Ticks pressed one after another all count.
+- A push that did not go after its commit is said, and so is what a hook printed. An amend closes if another commit came meanwhile, and gives your message back.
+
+### Tabs and the list
+
+- The buttons beside the tabs keep their names, and tabs that have no room are counted in one menu, such as +3.
+- In the card under +, a profile’s models and efforts open in place, and New Profile… and Agents… are its last rows. A press that comes just as its rows move does nothing.
+- Rows chosen together in the list have a bar with Mark as Done and a menu. A filter that leaves nothing says so, with Show All under it.
+- The list’s foot opens a menu of your computers.
+
+### Menus, cards and pages
+
+- A button stays lit while its menu is open, and a key acts on what the menu is of.
+- In the bar at the window’s bottom, an account and its limits are one button.
+- A question shows the whole name of what it asks about, over several lines if it must.
+- Welcome, the update’s card, the archived workspaces and the bar under a failed action have the same blue button and the same cross as the other pages. Welcome says how much is done in one place.
+- In Archived Workspaces, only Restore brings one back. A press beside it used to.
+- While you point at a page’s elements in the Browser, a line over the page says so.
+- A picture in a chat opens large in the chat’s own frame, with Open and Mark Up by their names.
+
+### Search and files
+
+- Search has All, Commands, Conversations and Servers, and its rows follow the window while it is open.
+- Files and Find in Files stand beside Changes, and a file’s head is the same as a diff’s.
+- Find in Files goes along with the project in front, and each line found opens its file, also one after another. A file opens in the project it was found in, even if that tab’s shell went to another one.
+- A file that does not open says why, by its name, and holds nothing else up. A repository’s settings are read again as soon as they change.
+- The search over the files opens while the folder is still being read, and takes what you type.
+
+### Repairs
+
+- An issue’s edit, a scheduled task’s change and a review of a pull request are saved only to what they were written for, also when another one is opened meanwhile. A half-written issue or comment stays when you open another page, and a review’s words stay when its card is put away.
+- An issue’s edit that you come back to has in it what others wrote meanwhile, and the page says where Save would put your words in place of theirs. A comment goes once, also if you leave the page while it is on its way.
+- A quit asks first while words on the Issues page are not sent, and the restart after an update waits for them.
+- A name you write in the Sidebar goes to its row, whatever page is open beside it. With New Workspace open it became the task, and Return started it.
+- Another computer, or the form that adds one, comes to the front without the page or file of the one before.
+- Work begun while a computer’s projects are still being read goes to its own project.
+- Remove and Delete take away only what their question names.
+- Install and Connect works right after a try that found no Moonship on that computer.
+- An agent brought back with fg keeps its status in the list.
+- Words written in a chat before the agent asks for permission wait their turn as a message. Only words written under the question are its no.
+- Only the field that has the keys shows a caret, and what you type under Archived Workspaces no longer goes to the chat or Terminal behind it.
+- The actions sheet keeps a new action’s words until you add it, also when you look at another computer’s.
+- Every scheduled task left half written is kept, not the last one alone, and a task’s “…” acts on that task whatever happens in the list behind it.
+- A saved view of pull requests keeps what it searches for when you rename it, and a name another view has is refused.
+- New work or a tab opened from a row’s menu comes in front of the page that was open.
+
+### On the iPhone
+
+- In a chat, who answers is a chip with its own menu, queued messages wait at the end of the conversation, and a finished turn folds to one line over its answer.
+- In the Terminal, the keys are one row, with the arrows and the keyboard’s key always in sight. A long command is written in a field of its own, and several pasted lines wait there to be read before they run.
+- Full screen is as large as the screen. A pull on the tabs turns them, and only one from the back button’s side leaves the page.
+- The list fades out under its search field, and rows of several lines stand apart at the largest text.
+- Changes, a diff and a pull request are pages with one main button at their foot. Notes stay on their lines, a conflict shows what is left, and a push that failed after its commit says so.
+- In Files, each folder and each file is a page, and back is one step up. What you write in a file stays on the iPhone until you save or discard it, and a file changed on the computer meanwhile asks which of the two to keep.
+- The Inbox, Tasks and Issues are lists with pages: what waits for you first, a task’s form that keeps its words, and an issue’s comments.
+- Times, places and the names over groups of rows are written in an ink that can be read, in every look.
+
+### On Android
+
+- The chat shows again what an agent asks permission for, with Allow and Don’t Allow.
+
 ## 0.32.0 · 2026-12-21
 
 - In the window: every page that opens in its middle has the same head, with the page’s name, its tools, one blue button for what Return does, and a cross that closes it.
