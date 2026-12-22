@@ -103,12 +103,19 @@ struct UsageSheet: View {
     }
 }
 
-/// Reads what the plans have left when the page comes, and when a computer
-/// is reached; drawn down, it has the computers ask anew.
+/// Reads what the plans have left when the page comes, when a computer is
+/// reached, and every five minutes while it is seen; drawn down, it has the
+/// computers ask anew.
 private struct ReadsPlans: ViewModifier {
     let hosts: [Computer]
     /// Those that were asked: what they did not tell by then, they did not answer.
     @Binding var asked: Set<UUID>
+    @Environment(\.scenePhase) private var phase
+
+    private struct Asking: Equatable {
+        let seen: Bool
+        let hosts: [UUID]
+    }
 
     /// Those whose accounts are known: only then is there what to ask.
     private var able: [Computer] { hosts.filter { $0.canInteract && $0.agentProfiles != nil } }
@@ -116,7 +123,13 @@ private struct ReadsPlans: ViewModifier {
     func body(content: Content) -> some View {
         content
             .refreshable { await read(fresh: true) }
-            .task(id: able.map(\.id)) { await read() }
+            .task(id: Asking(seen: phase == .active, hosts: able.map(\.id))) {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    await read()
+                    try? await Task.sleep(for: .seconds(300))
+                }
+            }
     }
 
     private func read(fresh: Bool = false) async {
@@ -174,7 +187,12 @@ private struct UsageRows: View {
             if !host.online, name != nil { away }
             ForEach(shown) { profile in
                 Section {
-                    ForEach(Array(lines(profile).enumerated()), id: \.offset) { _, line in LimitMeter(line: line) }
+                    ForEach(Array((host.plans[profile.id]?.windows ?? []).enumerated()), id: \.offset) { _, window in
+                        // Its tick goes on with the time while the page is read.
+                        TimelineView(.everyMinute) { _ in
+                            LimitMeter(line: LimitLine(window, now: host.clockNow, ending: true))
+                        }
+                    }
                 } header: {
                     AccountTitle(profile: profile, plan: host.plans[profile.id]?.plan ?? "", computer: name)
                         .accessibilityIdentifier("usage-" + profile.id)
@@ -229,16 +247,14 @@ private struct UsageRows: View {
         let said = UsageList.leftOut(profiles, plans: host.plans)
         return VStack(alignment: .leading, spacing: 2) {
             if let read = UsageList.read(shown, plans: host.plans) {
-                Text("Last read: \(ReadingAge.words(read: read, now: host.clockNow))")
-                    .accessibilityIdentifier("usage-age")
+                TimelineView(.everyMinute) { _ in
+                    Text("Last read: \(ReadingAge.words(read: read, now: host.clockNow))")
+                        .accessibilityIdentifier("usage-age")
+                }
             }
             if !said.isEmpty { Text(verbatim: said).accessibilityIdentifier("usage-left-out") }
         }
         .foregroundStyle(Ink.secondary)
-    }
-
-    private func lines(_ profile: AgentProfile) -> [LimitLine] {
-        (host.plans[profile.id]?.windows ?? []).map { LimitLine($0, now: host.clockNow, ending: true) }
     }
 }
 
