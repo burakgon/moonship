@@ -10,58 +10,62 @@ Moonship for Android shows the workspaces of your computers in one list. Open on
 
 ## Connect a computer
 
-On the Mac, choose **Computers → Connect phone**. On Android, tap **Add a computer**, then scan the code or paste the invitation. Check that the computer's name and the six-digit code are the same on both screens before you approve on the Mac. The phone then connects with Moonship Direct, over QUIC.
+On the computer, press **Connect a Phone…** in Settings › Computers and Phones. On Android, tap **Scan the Code on Your Computer**, or **Type the Code** to paste it. A Mac connects with Moonship Direct, over QUIC: check that its name and the six-digit code are the same on both screens before you approve there.
 
-You can also connect with SSH: enter the address, the account and, if needed, a port. Moonship shows the computer's key before it signs in. Sign in with a password or a key; a password is kept only when you ask. A jump host or a proxy goes under **Advanced**.
+You can also connect with SSH, under **Connect Another Way (SSH)…**: enter the address, the account and, if needed, a port. Moonship shows the computer's key before it signs in. Sign in with a password or a key; a password is kept only when you ask. A jump host or a proxy goes under **Advanced options**.
 
-Each computer has a page under **Computers**. The first row says whether it is connected and how; tap it for the details. Change its name there, or under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove this computer…** forgets it on this phone.
+**More** lists the computers; **Rename…** and **Address…** in the **…** beside one open its page. The first row there says whether it is connected and how; tap it for the details. Under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove this computer…** forgets it on this phone.
 
 ## The list
 
-Every workspace of every connected computer is in one list, under the computer's name. A workspace is a folder with its terminals, often a branch of its own. The workspaces of one project stay together, each project with its own colour and two letters. The project's own folder comes first and shows its branch; the others show the project.
+**Agents** lists the workspaces of every computer, or of the one chosen by the name at its top. A workspace is a folder with its terminals, often a branch of its own. A project's heading has its colour, its letters and its branch; under it stand the agents in its own folder and its workspaces, each with its agent's mark.
 
 At the right of a row, a mark shows what its agent does: a turning ring while it works, an amber question mark while it waits for you, a red mark when it failed and a check when it is done. Under the name is the agent's last line or its question.
 
-Search is at the bottom; **+** starts a new workspace. Touch and hold a row for **New tab**, **New workspace from here…**, **Rename…**, **Pin** and **Delete…**. A workspace that is not a worktree of its own is removed from the list instead; its folder stays. Before a delete, Moonship says what would be lost: changes that are not committed, commits that are not pushed, a working agent.
+Search is at the bottom; **New** beside it starts a new workspace. Swipe a row toward its end for **Done**, toward its start for **Snooze…**. Touch and hold it for **New tab**, **New workspace from here…**, **Rename…**, **Pin**, **Archive (Deletes Nothing)** and **Delete…**. A workspace that is not a worktree of its own is removed from the list instead; its folder stays. Before a delete, Moonship says what would be lost: changes that are not committed, commits that are not pushed, a working agent.
 
-A computer's name has its own menu: **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. The rings beside the name show what each plan has left; tap them for **Usage**: every limit with a bar, a mark where an even pace would stand, and when it starts anew. An offline computer says so, with **Connect** at the right.
+With several computers each has a heading; its menu has **New workspace…**, **Open folder…**, **Connect** or **Disconnect** and its settings. An offline computer says so, with **Connect** at the right.
+
+Beside **Agents** are **Inbox**, with what happened, newest first; **Tasks**, the scheduled ones; **Issues**, a project's on GitHub; and **More**, with pull requests, projects, computers, settings and **Usage**: tap an account for every limit of its plan with a bar, a mark where an even pace would stand, and when it starts anew.
 
 ## A workspace
 
-A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and what it has changed: lines, files, a pull request or commits to push. Tap that to open Changes. Its tabs are below. **+** opens a sheet: a terminal, every profile of the agents on that computer, each with what its plan has left, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts a profile as it is set up. The sliders at the end of its row open **Starts with**: its model and effort, which you can change for this start, its arguments and every limit of its plan. Arguments are the profile's own; a profile is made and changed in **Agents**, on a computer. Touch and hold a tab to rename or close it. **…** has Find, Files, Browser, Screens and Full screen.
+A workspace shows its terminal full size. The bar above it has the way back, the workspace's name and branch, and **Changes** with how many files changed. Under it are the tab in front, how many tabs there are, **Chat** or **Terminal**, and **…** with Find, Full screen, Rename tab… and Close tab. Tap the tab for all of them and for the workspace's Changes, Pull Request, Files, Actions…, Browser, Issues and Screens.
 
-The key bar above the keyboard has Escape, Tab, Control, Return and more; it scrolls sideways. The arrows are one key beside it that is always in sight: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The **+** writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
+**New tab** there opens a sheet: every profile of the agents on that computer, each with what its plan has left, a terminal, **Resume a conversation…** and the browser. **Chat** or **Terminal** beside "Agents" says how they open, and the phone remembers it. A tap starts a profile as it is set up. The sliders at the end of its row open **Starts with**: its model and effort, which you can change for this start, its arguments and every limit of its plan. A profile is made and changed in **Agents**, on a computer.
+
+The key bar above the keyboard has Escape, Tab, Shift-Tab, Control and Control-C; **More** opens the others. The arrows are one key that is always in sight: drag it any way to move, further to go faster; tap or hold an edge; tap its middle for large arrow keys. The paperclip writes a command in a sheet first, sends a photo or a file, or pastes. Where a program would run each pasted line at once, Moonship shows the text and the terminal first.
 
 With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size.
 
 ## Answer an agent
 
-When an agent waits, its row shows an amber question mark and its question. Inside a workspace, the back button shows how many others wait. Tap the row and answer in its terminal. Turn on **Alerts** in Settings to hear a sound when an agent starts waiting while the app is open.
+Tap the row that waits and answer in its terminal or its chat. The number on **Inbox** counts what you have not read. Turn on **Alerts** in Settings to hear a sound when an agent starts waiting or is done while the app is open.
 
 ## Chat
 
-An agent that runs as a chat shows its answers as text and its steps as short lines that open on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field, send pictures and files with **+**, let a message wait, or stop it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts.
+An agent that runs as a chat shows its answers as text; the steps of a finished turn are one line that opens on a tap. When it asks, the card shows the whole command or change, and **Allow** works once you have seen its end. Write in the field and send pictures and files with the paperclip. While the agent works, **Send now** goes into its turn, **Queue** waits for its end, and with nothing written the button stops it. What you write without a connection waits on the phone and is sent once. The computer, the desktop window and the phone show the same conversation, and the first answer counts.
 
-A new workspace starts Claude Code as a chat; choose its terminal beside the agent if you want that, and the phone remembers it. **…** goes on with the same conversation as a terminal or back, also for a Claude Code typed in a shell. It asks first while the agent works.
+A new workspace starts its agent as a chat; choose **Terminal** there if you want that, and the phone remembers it. **Terminal** or **Chat** over a conversation shows it in its other form, also one typed in a shell. It asks first while the agent works.
 
 ## Start something
 
-Tap **+** under the list, or **New workspace…** in a menu. Say what an agent should do, or, for a terminal alone, give the workspace a name. Below the text, choose the project, the agent and where it works: a new branch from main, from another branch, or in the project's own folder. The agent's chip opens the same list of profiles, with what each plan has left and the one this project was started with last already chosen. **Start** closes the sheet at once. The new workspace shows **Starting…** in the list and opens when it is ready, unless you went elsewhere meanwhile. If it fails, its row says why; tap it to try again, or swipe it away.
+Tap **New** under the list. Say what an agent should do, or, for a terminal alone, give the workspace a name. Below the text, choose the agent, the project and where it works: a new branch from main, from another branch, or in the project's own folder. The agent's chip opens the same list of profiles, with the one this project starts with already chosen. **Start** closes the sheet at once. The new workspace shows **Starting…** in the list and opens when it is ready, unless you went elsewhere meanwhile. If it fails, its row says why; tap it to try again, or swipe it away.
 
 A computer with Moonship before 0.17 starts the workspace without a task: the text becomes its name.
 
 ## Review and ship
 
-**Changes** shows the branch and where it started from, its pull request with its checks, the next step as one button, the changed files and the commits since the base. Tap a file for its diff, or a commit for its files. Pull down to read again.
+**Changes** shows the branch and where it started from, its pull request with its checks, the next step as one button, the changed files, staged and not, and the commits since the base. Tap a file for its diff, or a commit for its files; tap a line of a diff to add a note. **Move notes to draft** puts the notes in a message to the agent. Pull down to read again.
 
 - **Commit 3 files…** opens a sheet with a proposed message and the files to choose. Moonship commits exactly the chosen files as they are on disk.
 - **Push 2 commits** pushes at once. Moonship asks first only when the push runs hooks.
 - **Open pull request…** opens a sheet with its title, text, the branch it goes into and a switch for a draft.
-- **View #12** opens the pull request. Once it is merged, **Delete workspace…** is next.
+- **View #12** opens the pull request, to review, answer and merge. Once it is merged, **Delete workspace…** is next.
 
 The arrow beside the button lists the other steps. Where there is nothing to do, a line says why and **…** at the top has the steps.
 
-A computer with Moonship before 0.17 shows the changes as before, without the button: stage files in their diff and choose **Commit staged**.
+A computer with Moonship before 0.17 shows the changes without the button: stage files in their diff and choose **Commit staged**.
 
 ## Browser and screens
 
@@ -71,7 +75,7 @@ The browser opens the computer's pages through the connection. Its empty page is
 
 ## Wide screens
 
-From 840 dp, on a tablet or an open foldable, the list stays at the left and the workspace sits beside it. On a wide tablet, Changes and Files open in a panel at the right. On a foldable held like a book, the list and the workspace each take one half.
+From 700 dp, on a tablet or an open foldable, the list stays at the left and the workspace sits beside it. Where there is room, Changes, the pull request, About and Files stand in a panel at the right. On a foldable held like a book, the list and the workspace each take one half.
 
 ## Settings
 
