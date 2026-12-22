@@ -3204,6 +3204,30 @@ fn a_release_is_reported_only_if_its_press_was() {
 }
 
 #[test]
+fn a_page_of_the_history_is_drawn_anew_where_it_was_once_the_window_has_another_size() {
+    let ms = Moonship::new();
+    let id = ms.open(&["sh", "-c", "stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J'; i=1; while [ $i -le 60 ]; do echo \"line $i\"; i=$((i+1)); done; read y"]);
+    ms.ok(&["resize", &id, "20", "5"]);
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows[3] == "line 60");
+    let mut app = AppWindow::open(&ms, &id);
+    let (_, height, _) = app.frame(&ms);
+    let (cw, ch) = Picture::render(&ms, &id, 20, 5).cell;
+    // From line 21 on, in a wider window, then in a higher one.
+    assert_eq!(app.ask("wheel 10 10 36"), "ok");
+    for (cols, rows) in [(30, 5), (30, 8)] {
+        assert_eq!(app.ask(&format!("resize {} {}", cols * cw / 2, (height + (rows - 5) * ch) / 2)), "ok");
+        let lines: Vec<String> = (21..21 + rows).map(|n| format!("line {n}")).collect();
+        let reference = ms.open(&["sh", "-c", &format!("stty -echo; read x; printf '\\033[?25l\\033[H\\033[2J{}'; read y", lines.join("\\r\\n"))]);
+        ms.ok(&["resize", &reference, &cols.to_string(), &rows.to_string()]);
+        ms.ok(&["write", &reference, "\r"]);
+        ms.wait_for_screen(&reference, |shown| shown[rows - 1] == lines[rows - 1]);
+        let wanted = Picture::render(&ms, &reference, cols, rows).rgba;
+        app.frame_until(&ms, |pixels| pixels.len() >= wanted.len() && pixels[..wanted.len()] == wanted[..]);
+    }
+}
+
+#[test]
 fn history_shown_with_rows_of_the_screen_shows_them_as_they_are_now() {
     let ms = Moonship::new();
     // Prints each line it reads, escapes and all.

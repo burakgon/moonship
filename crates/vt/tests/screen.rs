@@ -1850,6 +1850,25 @@ fn the_history_counts_every_row_that_entered_it_even_those_it_did_not_keep() {
 }
 
 #[test]
+fn a_row_keeps_its_number_on_a_screen_of_another_height() {
+    // The number of the first row that says `text`, in the history or not.
+    let number = |s: &Screen, text: &str| {
+        let rows: Vec<String> = s.history().into_iter().chain(s.rows()).collect();
+        s.history_start() + rows.iter().position(|row| row == text).unwrap() as u64
+    };
+    let mut s = screen(8, 6, b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8\r\n9");
+    let before: Vec<u64> = ["1", "4", "7", "9"].iter().map(|text| number(&s, text)).collect();
+    for rows in [3, 9, 1, 12, 6] {
+        s.resize(8, rows);
+        assert_eq!(["1", "4", "7", "9"].iter().map(|text| number(&s, text)).collect::<Vec<_>>(), before, "{rows} rows");
+    }
+    // The cursor above the last row, as after a program that drew under it.
+    s.feed(b"\x1b[2;1H");
+    s.resize(8, 4);
+    assert_eq!(number(&s, "4"), before[1]);
+}
+
+#[test]
 fn a_viewport_shows_the_rows_from_any_row_of_the_history_on() {
     let mut s = screen(6, 3, b"\x1b[31m1\x1b[0m\r\n2\r\n3\r\n4\r\n5");
     assert_eq!((s.history_start(), s.history_total()), (0, 2));

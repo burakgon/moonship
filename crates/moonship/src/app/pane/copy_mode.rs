@@ -83,7 +83,7 @@ pub(super) struct CopyMode {
     /// Whether the bar must say that the search found nothing.
     missing: bool,
     /// The last resize seen, after which rows may have new numbers.
-    resized: u64,
+    reflowed: u64,
     /// Whether these places belong to the alternate screen.
     alternate: bool,
     /// The last change of the screen seen, to forget a stale match.
@@ -110,7 +110,7 @@ impl CopyMode {
         Self {
             id: pane.id, entry, top, cursor, first: pane.oldest_row(live).unwrap_or(0),
             anchor: None, count: 0, waiting: None, jump: None, prompt: None, search: None, found: None, missing: false,
-            resized: live.resized, alternate: modes.alt_screen, version: live.version,
+            reflowed: live.reflowed, alternate: modes.alt_screen, version: live.version,
             queue: VecDeque::new(), pending: None, destination: Destination::Clipboard,
         }
     }
@@ -135,6 +135,20 @@ impl CopyMode {
             (self.count > 0).then(|| self.count.to_string().into())
         };
         Says { name, text: None, status }
+    }
+
+    /// Whether what the last search found is still where it was, now that
+    /// the screen changed: the history does not, and on the screen it is
+    /// read again. So output that goes on does not take away what is to be
+    /// copied.
+    fn holds(&self, live: &Live) -> bool {
+        let (Some((first, last)), Some((_, text))) = (self.found, &self.search) else { return false };
+        let top = live.top();
+        if last.0 < top {
+            return first.0 >= self.first;
+        }
+        let row = |row: u64| (row + live.screen.history_total()).checked_sub(top);
+        live.screen.find_shown(text).iter().any(|at| Some(at.first.0) == row(first.0) && at.first.1 == first.1 as usize && Some(at.last.0) == row(last.0) && at.last.1 == last.1 as usize)
     }
 
     /// The text of the search being typed.
@@ -592,10 +606,10 @@ impl Pane {
         let Some(copy) = &mut self.copy else { return };
         if live.owed != 0 { return }
         let alternate = live.screen.modes().alt_screen;
-        if live.resized != copy.resized || alternate != copy.alternate {
-            // A resize can reflow the text. No selection or reply made
-            // against the former rows is safe to use with the new ones.
-            copy.resized = live.resized;
+        if live.reflowed != copy.reflowed || alternate != copy.alternate {
+            // Another width breaks the lines anew. No selection or reply
+            // made against the former rows is safe to use with the new ones.
+            copy.reflowed = live.reflowed;
             copy.alternate = alternate;
             copy.anchor = None;
             copy.pending = None;
@@ -607,9 +621,11 @@ impl Pane {
         }
         if copy.version != live.version {
             copy.version = live.version;
-            copy.found = None;
+            if !copy.holds(live) {
+                copy.found = None;
+            }
         }
-        if let Some((oldest, resized)) = self.oldest && resized == live.resized {
+        if let Some((oldest, reflowed)) = self.oldest && reflowed == live.reflowed {
             copy.first = copy.first.max(oldest);
         }
         copy.clamp(live);
@@ -645,6 +661,62 @@ impl Pane {
         let copy = self.copy.as_ref()?;
         if copy.anchor.is_some() { None } else { copy.found }
     }
+}
+
+#[test]
+fn what_a_search_found_is_kept_while_output_goes_on_and_forgotten_once_it_is_gone() {
+    let live = super::tests::test_live(0, false);
+    let mut pane = Pane::new(7, live.clone(), mpsc::channel().0, (10, 20), 2.0);
+    let mut live = lock(&live);
+    live.first = 10;
+    live.screen.feed(b"\r\nan apple\r\nand");
+    let mut copy = CopyMode::new(&pane, &live);
+    copy.search = Some((false, "apple".into()));
+    copy.found = Some(((11, 3), (11, 7)));
+    pane.copy = Some(copy);
+    let kept = |pane: &mut Pane, live: &mut Live, output: &[u8]| {
+        live.screen.feed(output);
+        live.version += 1;
+        pane.refresh_copy(live);
+        pane.copy_found().is_some()
+    };
+    assert!(kept(&mut pane, &mut live, b" a pear"));
+    // Another line where it is, and it is not there any more.
+    assert!(!kept(&mut pane, &mut live, b"\x1b[2;1Hthe apple"));
+    pane.copy.as_mut().unwrap().found = Some(((11, 4), (11, 8)));
+    // Scrolled off the screen it is in the history, which does not change,
+    // until that keeps it no more.
+    assert!(kept(&mut pane, &mut live, b"\x1b[5;1H\n\n\n"));
+    assert_eq!(live.screen.history_total(), 3);
+    pane.copy.as_mut().unwrap().first = 12;
+    assert!(!kept(&mut pane, &mut live, b""));
+}
+
+/// A window made higher or lower gives the rows no other numbers: what the
+/// keys chose stays chosen. Another width breaks the lines anew.
+#[test]
+fn what_the_keys_chose_is_kept_on_a_screen_of_another_height_and_let_go_of_at_another_width() {
+    let live = super::tests::test_live(0, false);
+    let mut pane = Pane::new(7, live.clone(), mpsc::channel().0, (10, 20), 2.0);
+    let mut live = lock(&live);
+    live.first = 100;
+    let mut copy = CopyMode::new(&pane, &live);
+    copy.anchor = Some(((101, 2), Shape::Rows));
+    copy.cursor = (103, 1);
+    pane.copy = Some(copy);
+    let mut at = |live: &mut Live, cols: u16, rows: u16| {
+        let before = live.screen.size().0;
+        live.screen.resize(cols, rows);
+        live.reflowed += u64::from(before != cols);
+        live.version += 1;
+        pane.refresh_copy(live);
+        let copy = pane.copy.as_ref().unwrap();
+        (copy.anchor, copy.cursor)
+    };
+    let chosen = (Some(((101, 2), Shape::Rows)), (103, 1));
+    assert_eq!(at(&mut live, 20, 9), chosen);
+    assert_eq!(at(&mut live, 20, 4), chosen);
+    assert_eq!(at(&mut live, 12, 4).0, None);
 }
 
 #[test]

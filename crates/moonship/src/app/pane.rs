@@ -30,6 +30,12 @@ const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 /// them: Control-C, /exit, `exit`, q.
 const ENDED_BY_TYPING: Duration = Duration::from_secs(3);
 
+/// How long what a find counted stands before what was printed since is
+/// counted too: this long at least, and this many times as long as the Core
+/// took to count.
+const RECOUNT: Duration = Duration::from_millis(250);
+const RECOUNT_SHARE: u32 = 4;
+
 /// What the thread that reads the screen's changes shares with the main
 /// thread.
 pub struct Live {
@@ -72,10 +78,11 @@ pub struct Live {
     /// What the Core answered a find, by the number it was asked by: where
     /// the text is, if anywhere further, and which match of how many.
     found: Option<FoundReply>,
-    /// How many times the Core has sent the screen anew at another size, as
-    /// after a resize: its rows may be numbered anew. Sent anew at the same
-    /// size, as when this fell behind, they keep their numbers.
-    resized: u64,
+    /// How many times the Core has sent the screen anew at another width:
+    /// its lines are broken anew, and its rows numbered so. Sent anew at the
+    /// same width, as when it is higher or lower or this fell behind, they
+    /// keep their numbers.
+    reflowed: u64,
     /// A new screen may also change pixel size or colors without moving
     /// the rows. Keep that separate from history row numbering.
     screens: u64,
@@ -155,6 +162,9 @@ pub struct Finding {
     pub text: TextField,
     /// Where the text was found last; none once it was found nowhere.
     pub place: Option<Place>,
+    /// Where it was found before the screen's lines were broken anew, until
+    /// it is found again.
+    lost: Option<(u64, u32)>,
     /// Which match is shown and how many there are; none before a counted
     /// answer, when nothing was found, or under a Core that does not count.
     pub count: Option<Count>,
@@ -163,8 +173,15 @@ pub struct Finding {
     /// The number the find asked last was asked by, and what it asked.
     asked: u64,
     look: Option<Look>,
-    /// The screen sent at another size as often as when it was found.
-    resized: u64,
+    /// The screen's lines broken anew as often as when it was found, and its
+    /// version as it was asked last: what changed since is not counted.
+    reflowed: u64,
+    version: u64,
+    /// When it was asked last, and when it was answered last and how long
+    /// that took; and for when a wake is on its way to count again.
+    asked_at: Option<Instant>,
+    told: Option<(Instant, Duration)>,
+    due: Option<Instant>,
 }
 
 /// A find asked of the Core: from where, which way, and whether to go
@@ -174,6 +191,19 @@ struct Look {
     from: (u64, u32),
     backwards: bool,
     round: bool,
+    /// Asked by the window itself, to count what was printed since: what it
+    /// finds is not scrolled to.
+    quiet: bool,
+}
+
+/// The rows of a Terminal as the window saw them last: as often as their
+/// lines had been broken anew by then, where among them the screen began,
+/// and its size.
+#[derive(Debug, Clone, Copy, Default)]
+struct Laid {
+    reflowed: u64,
+    top: u64,
+    size: (u16, u16),
 }
 
 /// A link a Pane underlines: one a program marked, by its number in the
@@ -428,9 +458,10 @@ pub struct Pane {
     /// The Core told that its Terminal's output ended.
     over: bool,
     /// The history's oldest row as the Core last told it, and the count of
-    /// the screen's resizes then, which may number the rows anew: the
-    /// scroll bar measures the history from it.
+    /// the times its lines had been broken anew then, which numbers the rows
+    /// anew: the scroll bar measures the history from it.
     oldest: Option<(u64, u64)>,
+    laid: Laid,
     /// When the scroll bar starts to fade, once out; and where its thumb is
     /// held, in pixels from the thumb's top, while it is dragged.
     scroller: Option<Instant>,
@@ -489,7 +520,7 @@ fn subscribed(stream: UnixStream, cols: u16, rows: u16, owed: u64, connection: s
         first: 0,
         viewport: None,
         found: None,
-        resized: 0,
+        reflowed: 0,
         screens: 0,
         version: 0,
     };
@@ -600,7 +631,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 Some(Reply::Attached { cols, rows, len }) => {
                     let seen = live.keeps();
                     live.screens += 1;
-                    live.resized += u64::from(live.screen.size() != (cols, rows));
+                    live.reflowed += u64::from(live.screen.size().0 != cols);
                     let before = std::mem::replace(&mut live.screen, screen(cols, rows));
                     if seen && live.last.is_none() {
                         live.last = Some((live.screen_connection, before));
@@ -688,6 +719,7 @@ impl Pane {
             since: Instant::now(),
             over: false,
             oldest: None,
+            laid: Laid::default(),
             scroller: None,
             gripped: None,
         }
@@ -707,16 +739,22 @@ impl Pane {
     /// whether it must be drawn again, and whether the Terminal is gone.
     pub fn woken(&mut self, view: View) -> (bool, bool) {
         self.resume_reading_if_ready();
-        let (changed, done, viewport, top, size, connections, found, resized, version) = {
+        let (changed, done, viewport, top, size, connections, found, reflowed, version, whole) = {
             let mut live = lock(&self.live);
             let changed = live.changed && live.owed == 0;
             let version = if live.owed == 0 { live.version } else { self.seen };
-            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.resized, version)
+            (changed, live.done, live.viewport.take(), live.top(), live.screen.size(), live.connections, live.found.take(), live.reflowed, version, live.owed == 0)
         };
         if !self.pending.is_empty() {
             self.flush_input();
         }
-        let found = self.take_found(view, found, resized);
+        let found = self.take_found(view, found, reflowed);
+        if whole {
+            self.lay_out(Laid { reflowed, top, size }, version, || view.request_frame());
+            if let Some(rest) = self.recount(version, Instant::now()) {
+                view.waker().wake_after(rest);
+            }
+        }
         // Rejoining a Bridge offers our size, without taking it from
         // someone who has been working on the other computer.
         if let Some((told, size)) = self.told
@@ -725,7 +763,7 @@ impl Pane {
             self.present(connections, size, None);
         }
         if let Some(viewport) = viewport
-            && self.take_page(viewport, top, size, resized)
+            && self.take_page(viewport, top, size, reflowed)
         {
             view.request_frame();
         }
@@ -744,8 +782,8 @@ impl Pane {
     /// one wanted now is shown too: the Core answers in order, so the one
     /// wanted comes after it, and meanwhile the history moves with the
     /// wheel though the Core answers slower than it turns.
-    fn take_page(&mut self, viewport: Viewport, top: u64, size: (u16, u16), resized: u64) -> bool {
-        self.oldest = Some((viewport.start, resized));
+    fn take_page(&mut self, viewport: Viewport, top: u64, size: (u16, u16), reflowed: u64) -> bool {
+        self.oldest = Some((viewport.start, reflowed));
         if self.wanted.is_none() || viewport.top >= top {
             return false;
         }
@@ -762,6 +800,39 @@ impl Pane {
         }
         self.back = Some(Back { top: viewport.top, start: viewport.start, screen });
         true
+    }
+
+    /// Takes in that the screen is whole, its rows `laid` out so. A page of
+    /// the history has the size the screen had as it was asked for: at
+    /// another size it is asked for again, from the row it began with. Where
+    /// the lines were broken anew too, all rows but the oldest have other
+    /// numbers: what was shown, and what was found, is about as far down
+    /// all of them as it was, and exactly where no line is longer than a
+    /// row.
+    fn lay_out(&mut self, laid: Laid, version: u64, request_frame: impl FnOnce()) {
+        let before = std::mem::replace(&mut self.laid, laid);
+        if before.size == laid.size || before.size.0 == 0 {
+            return;
+        }
+        let oldest = self.oldest.map_or(0, |(oldest, _)| oldest);
+        let down = |row: u64| row.saturating_sub(oldest) as f64;
+        let all = |laid: Laid| down(laid.top + u64::from(laid.size.1));
+        let anew = |row: u64| match before.reflowed == laid.reflowed || all(before) == 0. {
+            true => row,
+            false => oldest + (down(row) / all(before) * all(laid)).round() as u64,
+        };
+        if before.reflowed != laid.reflowed
+            && let Some(place) = self.finding.as_mut().and_then(|finding| finding.lost.as_mut())
+        {
+            let cols = u32::from(laid.size.0);
+            *place = (anew(place.0) + u64::from(place.1 / cols), place.1 % cols);
+        }
+        if let Some(wanted) = self.wanted.filter(|_| !self.copying()) {
+            match anew(wanted) {
+                to if to >= laid.top => self.leave_history_with(request_frame),
+                to => self.want_at(to, version),
+            }
+        }
     }
 
     /// History shown with the screen's rows below it shows them as they
@@ -814,7 +885,10 @@ impl Pane {
         self.leave_copy(view);
         match &mut self.finding {
             Some(finding) => finding.text.select_all(),
-            None => self.finding = Some(Finding { resized: lock(&self.live).resized, ..Finding::default() }),
+            None => {
+                let reflowed = lock(&self.live).reflowed;
+                self.finding = Some(Finding { reflowed, ..Finding::default() });
+            }
         }
         view.request_frame();
     }
@@ -845,7 +919,7 @@ impl Pane {
             (finding.place, finding.count, finding.missing, finding.look) = (None, None, false, None);
             return;
         }
-        self.look(Look { from, backwards: true, round: true });
+        self.look(Look { from, backwards: true, round: true, quiet: false });
     }
 
     /// Looks in its find bar for what is selected, as Terminal.app's,
@@ -880,7 +954,7 @@ impl Pane {
         let Some(finding) = &mut self.finding else { return };
         finding.text = TextField::new(text, true);
         (finding.place, finding.count, finding.missing) = (None, None, false);
-        self.look(Look { from, backwards: true, round: true });
+        self.look(Look { from, backwards: true, round: true, quiet: false });
         view.request_frame();
     }
 
@@ -897,7 +971,7 @@ impl Pane {
             None if older => (u64::MAX, 0),
             None => (0, 0),
         };
-        self.look(Look { from, backwards: older, round: true });
+        self.look(Look { from, backwards: older, round: true, quiet: false });
     }
 
     /// Asks the Core where the text is.
@@ -905,22 +979,48 @@ impl Pane {
         if self.talk {
             return;
         }
+        let version = lock(&self.live).version;
         let Some(finding) = &mut self.finding else { return };
         finding.asked += 1;
         finding.look = Some(look);
+        (finding.version, finding.asked_at) = (version, Some(Instant::now()));
         let (row, col) = look.from;
         let request = Request::Find { id: self.id, text: finding.text.value.clone(), row, col, backwards: look.backwards, count: true };
         let _ = self.requests.send((request, Some(Asker::Found(self.live.clone(), finding.asked))));
     }
 
+    /// What was printed since the text was looked for may hold it too, or be
+    /// where it was: it is looked for again from where it was found, and
+    /// nothing is scrolled to. A program can print faster than a long
+    /// history is looked through, so that what was counted stands a while:
+    /// how long still, where the window is not woken for that yet.
+    fn recount(&mut self, version: u64, now: Instant) -> Option<Duration> {
+        let finding = self.finding.as_mut().filter(|_| !self.talk)?;
+        if finding.look.is_some() || finding.version == version || finding.text.value.trim().is_empty() {
+            return None;
+        }
+        if let Some((at, took)) = finding.told
+            && let next = at + RECOUNT.max(took * RECOUNT_SHARE)
+            && now < next
+        {
+            // A little later, as a timer may be a little early.
+            let rest = next - now + Duration::from_millis(2);
+            return (finding.due.replace(next) != Some(next)).then_some(rest);
+        }
+        let from = finding.place.map(|(first, _)| first).or(finding.lost.take()).map_or((u64::MAX, 0), |(row, col)| (row, col + 1));
+        self.look(Look { from, backwards: true, round: true, quiet: true });
+        None
+    }
+
     /// Takes in what the Core answered the find asked last, if it did: shows
     /// the place found, or asks again round from the far end; whether the
-    /// bar changed. A screen sent anew at another size may number its rows
-    /// anew: a place found before is forgotten. At the same size, as while a
-    /// Terminal outruns the window, they keep their numbers, and a find
-    /// that takes the Core a while is still answered.
-    fn take_found(&mut self, view: View, found: Option<FoundReply>, resized: u64) -> bool {
-        self.apply_found(found, resized, || view.request_frame())
+    /// bar changed. A screen sent anew at another width numbers its rows
+    /// anew, as its lines are laid out anew: a place found before is looked
+    /// for again. At the same width they keep their numbers, higher or
+    /// lower or as while a Terminal outruns the window, and a find that
+    /// takes the Core a while is still answered.
+    fn take_found(&mut self, view: View, found: Option<FoundReply>, reflowed: u64) -> bool {
+        self.apply_found(found, reflowed, || view.request_frame())
     }
 
     /// What the chat in its place found: which match is shown of how many,
@@ -933,17 +1033,18 @@ impl Pane {
         changed
     }
 
-    fn apply_found(&mut self, found: Option<FoundReply>, resized: u64, request_frame: impl FnOnce()) -> bool {
+    fn apply_found(&mut self, found: Option<FoundReply>, reflowed: u64, request_frame: impl FnOnce()) -> bool {
         if self.talk {
             return false;
         }
         let Some(finding) = &mut self.finding else { return false };
         let mut changed = false;
-        if finding.resized != resized {
-            finding.resized = resized;
-            let had_place = finding.place.take().is_some();
+        if std::mem::replace(&mut finding.reflowed, reflowed) != reflowed {
+            finding.lost = finding.place.take().map(|(first, _)| first).or(finding.lost);
             let had_count = finding.count.take().is_some();
-            changed = had_place || had_count;
+            changed = finding.lost.is_some() || had_count;
+            // Counted again at once.
+            (finding.told, finding.version) = (None, u64::MAX);
             // A find asked before may be answered in the rows' old numbers,
             // as its answer comes another way than the screen: it is asked
             // again, from the end, and its answer not heeded.
@@ -955,21 +1056,34 @@ impl Pane {
         }
         let Some(FoundReply { place, count, .. }) = found.filter(|reply| reply.asked == finding.asked) else { return changed };
         let Some(look) = finding.look.take() else { return changed };
+        let now = Instant::now();
+        finding.told = Some((now, finding.asked_at.map_or(Duration::ZERO, |asked| now.saturating_duration_since(asked))));
+        let before = (finding.place, finding.count, finding.missing);
         match place {
             Some(place) => {
                 let count = count.filter(|&(index, total)| index > 0 && index <= total).map(|(index, total)| Count { index, total });
                 (finding.place, finding.count, finding.missing) = (Some(place), count, false);
-                self.show_row_with(place.0.0, request_frame);
+                if !look.quiet {
+                    self.show_row_with(place.0.0, request_frame);
+                    return true;
+                }
             }
             // When the Core already counted zero matches across the whole
             // history, wrapping round from the far end would find nothing too.
             None if look.round && !matches!(count, Some((_, 0))) => {
-                let from = if look.backwards { (u64::MAX, 0) } else { (0, 0) };
-                self.look(Look { from, round: false, ..look });
+                let look = match look {
+                    // What was found is gone, and all before it: the nearest
+                    // after it.
+                    Look { quiet: true, .. } => Look { backwards: false, round: false, ..look },
+                    Look { backwards: true, .. } => Look { from: (u64::MAX, 0), round: false, ..look },
+                    _ => Look { from: (0, 0), round: false, ..look },
+                };
+                self.look(look);
+                return true;
             }
             None => (finding.place, finding.count, finding.missing) = (None, None, true),
         }
-        true
+        changed || !look.quiet || before != (finding.place, finding.count, finding.missing)
     }
 
     /// Scrolls the history so that row `row` is shown, in the middle if it
@@ -1398,10 +1512,10 @@ impl Pane {
         Some((self.at.0 as f64 + self.room.0 as f64 - px(SCROLLER_INSET) - width, y, width, height))
     }
 
-    /// The history's oldest row, unless the screen was resized since the
+    /// The history's oldest row, unless its lines were broken anew since the
     /// Core told it.
     fn oldest_row(&self, live: &Live) -> Option<u64> {
-        self.oldest.filter(|&(_, resized)| resized == live.resized).map(|(oldest, _)| oldest)
+        self.oldest.filter(|&(_, reflowed)| reflowed == live.reflowed).map(|(oldest, _)| oldest)
     }
 
     /// Brings the scroll bar out, or keeps it out, for a moment more.
@@ -1738,7 +1852,7 @@ mod tests {
             first: 0,
             viewport: None,
             found: None,
-            resized: 0,
+            reflowed: 0,
             screens: 0,
             version: 0,
         }))
@@ -1952,8 +2066,8 @@ mod tests {
             assert_eq!(shared.version, 4);
         }
 
-        // Attached resets screen, owed and first; at another size, it counts
-        // as a resize.
+        // Attached resets screen, owed and first; at another width, its lines
+        // are broken anew.
         inbox.push(&Reply::Attached { cols: 10, rows: 3, len: 7 }.encode());
         assert!(!take(&mut inbox, &live, || wakes += 1));
         assert_eq!(wakes, 2);
@@ -1962,7 +2076,7 @@ mod tests {
             assert_eq!(shared.screen.size(), (10, 3));
             assert_eq!(shared.owed, 7);
             assert_eq!(shared.first, 0);
-            assert_eq!(shared.resized, 1);
+            assert_eq!(shared.reflowed, 1);
         }
 
         // Output reduces owed without underflowing.
@@ -2350,11 +2464,11 @@ mod tests {
         take(&mut inbox, &live, || {});
         let place = ((4, 0), (4, 4));
         found(&live, asked, &Reply::Found { place: Some(place), count: Some((1, 2)) }.encode()[4..]);
-        let (got, resized) = {
+        let (got, reflowed) = {
             let mut shared = lock(&live);
-            (shared.found.take(), shared.resized)
+            (shared.found.take(), shared.reflowed)
         };
-        assert!(pane.apply_found(got, resized, || {}));
+        assert!(pane.apply_found(got, reflowed, || {}));
         assert!(rx.try_recv().is_err(), "a find asked again");
         assert_eq!(pane.finding().unwrap().place, Some(place));
         assert_eq!(pane.finding().unwrap().count, Some(Count { index: 1, total: 2 }));
@@ -2365,11 +2479,174 @@ mod tests {
         rx.try_recv().expect("expected Find Next");
         inbox.push(&Reply::Attached { cols: 10, rows: 5, len: 0 }.encode());
         take(&mut inbox, &live, || {});
-        let resized = lock(&live).resized;
-        assert!(pane.apply_found(None, resized, || {}));
+        let reflowed = lock(&live).reflowed;
+        assert!(pane.apply_found(None, reflowed, || {}));
         let (again, _) = rx.try_recv().expect("expected the Find asked again");
         assert_eq!(again, Request::Find { id: 7, text: "apple".into(), row: u64::MAX, col: 0, backwards: true, count: true });
         assert_eq!(pane.finding().unwrap().place, None);
         assert_eq!(pane.finding().unwrap().count, None);
+    }
+
+    /// A Pane whose find is open on a screen 20 columns wide and has found
+    /// "apple" in row 4 as the first of two; what it asks comes out of the
+    /// receiver, and its last answer was told just now.
+    fn found_apple() -> (Pane, Shared, mpsc::Receiver<Ask>) {
+        let live = test_live(0, false);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live.clone(), tx, (10, 20), 2.0);
+        pane.finding = Some(Finding::default());
+        look_for(&mut pane, "apple");
+        assert!(answer(&mut pane, &live, &rx, Some(4), Some((1, 2))).1);
+        (pane, live, rx)
+    }
+
+    /// The Core answers the find asked last with a match at the start of
+    /// `row`: what was asked, whether the card changed, and whether the Pane
+    /// moved to it.
+    fn answer(pane: &mut Pane, live: &Shared, rx: &mpsc::Receiver<Ask>, row: Option<u64>, count: Option<(u32, u32)>) -> (Request, bool, bool) {
+        let (request, asker) = rx.try_recv().expect("a Find asked");
+        let Some(Asker::Found(_, asked)) = asker else { panic!("not a Find: {request:?}") };
+        found(live, asked, &Reply::Found { place: row.map(|row| ((row, 0), (row, 4))), count }.encode()[4..]);
+        let (got, reflowed) = {
+            let mut shared = lock(live);
+            (shared.found.take(), shared.reflowed)
+        };
+        let mut moved = false;
+        let changed = pane.apply_found(got, reflowed, || moved = true);
+        (request, changed, moved)
+    }
+
+    fn asks(row: u64, col: u32, backwards: bool) -> Request {
+        Request::Find { id: 7, text: "apple".into(), row, col, backwards, count: true }
+    }
+
+    #[test]
+    fn what_is_printed_while_a_find_is_open_is_counted_and_nothing_is_scrolled_to() {
+        let (mut pane, live, rx) = found_apple();
+        let now = Instant::now();
+        let print = || lock(&live).version += 1;
+        // Nothing printed: nothing to count, however long it stands.
+        assert_eq!(pane.recount(0, now + Duration::from_secs(60)), None);
+        // Printed at once after an answer: the window is to be woken for it
+        // once, however much is printed until then.
+        print();
+        let rest = pane.recount(1, now).expect("a wake to count again");
+        assert!(rest <= RECOUNT + Duration::from_millis(2), "{rest:?}");
+        print();
+        assert_eq!(pane.recount(2, now), None);
+        assert!(rx.try_recv().is_err(), "a find asked too soon");
+        // By then it is asked from the match shown, which is found again: the
+        // count is the one thing that is new, and the Pane stays.
+        let later = now + Duration::from_secs(1);
+        assert_eq!(pane.recount(2, later), None);
+        assert_eq!(pane.recount(2, later), None);
+        lock(&live).first = 100;
+        assert_eq!(answer(&mut pane, &live, &rx, Some(4), Some((2, 3))), (asks(4, 1, true), true, false));
+        assert_eq!(pane.finding().unwrap().count, Some(Count { index: 2, total: 3 }));
+        assert!(rx.try_recv().is_err(), "a page of history asked for");
+        // The same again is no change to draw.
+        print();
+        pane.recount(3, later + Duration::from_secs(1));
+        assert_eq!(answer(&mut pane, &live, &rx, Some(4), Some((2, 3))), (asks(4, 1, true), false, false));
+        // Where the match and all before it are gone, the nearest after it.
+        print();
+        pane.recount(4, later + Duration::from_secs(2));
+        answer(&mut pane, &live, &rx, None, Some((0, 1)));
+        assert_eq!(answer(&mut pane, &live, &rx, Some(9), Some((1, 1))), (asks(4, 1, false), true, false));
+        assert_eq!(pane.finding().unwrap().place, Some(((9, 0), (9, 4))));
+        // And where there is none any more it says so, and finds it again
+        // once it is printed.
+        print();
+        pane.recount(5, later + Duration::from_secs(3));
+        assert_eq!(answer(&mut pane, &live, &rx, None, Some((0, 0))), (asks(9, 1, true), true, false));
+        assert!(pane.finding().unwrap().missing);
+        print();
+        pane.recount(6, later + Duration::from_secs(4));
+        assert_eq!(answer(&mut pane, &live, &rx, Some(12), Some((1, 1))), (asks(u64::MAX, 0, true), true, false));
+        assert_eq!((pane.finding().unwrap().count, pane.finding().unwrap().missing), (Some(Count { index: 1, total: 1 }), false));
+        // A person's own find goes on its way, and is scrolled to.
+        pane.find_further(true);
+        assert_eq!(pane.recount(7, later + Duration::from_secs(9)), None);
+        assert_eq!(answer(&mut pane, &live, &rx, Some(3), Some((2, 2))), (asks(12, 0, true), true, false));
+        assert!(matches!(rx.try_recv(), Ok((Request::Scrollback { id: 7, .. }, _))));
+        // An empty field, or a chat's, asks nothing.
+        look_for(&mut pane, "");
+        assert_eq!(pane.recount(8, later + Duration::from_secs(12)), None);
+        look_for(&mut pane, "apple");
+        rx.try_iter().for_each(drop);
+        pane.talk = true;
+        assert_eq!(pane.recount(9, later + Duration::from_secs(15)), None);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_long_count_is_made_again_only_after_many_times_as_long() {
+        let (mut pane, live, _rx) = found_apple();
+        let now = Instant::now();
+        pane.finding.as_mut().unwrap().told = Some((now, Duration::from_millis(200)));
+        lock(&live).version += 1;
+        let rest = pane.recount(1, now).unwrap();
+        assert!(rest >= Duration::from_millis(200) * RECOUNT_SHARE, "{rest:?}");
+        assert_eq!(pane.recount(1, now + Duration::from_millis(200) * (RECOUNT_SHARE - 1)), None);
+        assert!(pane.finding.as_ref().unwrap().look.is_none());
+        pane.recount(1, now + rest);
+        assert!(pane.finding.as_ref().unwrap().look.is_some());
+    }
+
+    #[test]
+    fn a_screen_of_another_height_keeps_what_was_found_and_one_of_another_width_has_it_counted_anew() {
+        let (mut pane, live, rx) = found_apple();
+        let mut inbox = Queue::default();
+        let mut size = |cols: u16, rows: u16| {
+            inbox.push(&Reply::Attached { cols, rows, len: 0 }.encode());
+            take(&mut inbox, &live, || {});
+            let shared = lock(&live);
+            (shared.reflowed, shared.version)
+        };
+        // Higher or lower, its rows keep their numbers.
+        let (reflowed, _) = size(20, 9);
+        assert!(!pane.apply_found(None, reflowed, || {}));
+        assert_eq!(pane.finding().unwrap().count, Some(Count { index: 1, total: 2 }));
+        // Its lines laid out anew have others: what was found is forgotten,
+        // and looked for again at once, about where it was, with no answer
+        // to wait for.
+        pane.lay_out(Laid { reflowed, top: 6, size: (20, 9) }, 1, || {});
+        let (reflowed, version) = size(12, 9);
+        assert!(pane.apply_found(None, reflowed, || {}));
+        assert_eq!((pane.finding().unwrap().place, pane.finding().unwrap().count), (None, None));
+        pane.lay_out(Laid { reflowed, top: 21, size: (12, 9) }, version, || {});
+        assert_eq!(pane.recount(version, Instant::now()), None);
+        assert_eq!(answer(&mut pane, &live, &rx, Some(8), Some((1, 2))), (asks(8, 1, true), true, false));
+        assert_eq!(pane.finding().unwrap().place, Some(((8, 0), (8, 4))));
+    }
+
+    #[test]
+    fn a_page_of_the_history_is_asked_for_again_at_another_size_about_where_it_was() {
+        let live = test_live(0, false);
+        let (tx, rx) = mpsc::channel();
+        let mut pane = Pane::new(7, live, tx, (10, 20), 2.0);
+        let page = |top: u64| Viewport { top, start: 40, bytes: format!("row {top}").into_bytes() };
+        pane.lay_out(Laid { reflowed: 0, top: 235, size: (20, 5) }, 1, || {});
+        pane.want(90);
+        assert!(pane.take_page(page(90), 235, (20, 5), 0));
+        while rx.try_recv().is_ok() {}
+        // Nothing but its height changed: from the same row on.
+        let asked = |pane: &mut Pane, laid: Laid| {
+            pane.lay_out(laid, 2, || {});
+            let asked = rx.try_recv().ok().map(|(request, _)| request);
+            assert!(rx.try_recv().is_err());
+            asked
+        };
+        let want = |top: u64| Some(Request::Scrollback { id: 7, top });
+        assert_eq!(asked(&mut pane, Laid { reflowed: 0, top: 236, size: (20, 5) }), None, "as it is");
+        assert_eq!(asked(&mut pane, Laid { reflowed: 0, top: 231, size: (20, 10) }), want(90));
+        // Its two hundred rows broken into four hundred, a quarter down.
+        assert_eq!(asked(&mut pane, Laid { reflowed: 1, top: 433, size: (10, 9) }), want(140));
+        // Wider and higher, with no line longer than a row: from the same
+        // row on, though the screen begins higher up.
+        assert_eq!(asked(&mut pane, Laid { reflowed: 2, top: 412, size: (90, 30) }), want(140));
+        // What is on the screen now is shown there.
+        assert_eq!(asked(&mut pane, Laid { reflowed: 3, top: 43, size: (900, 30) }), None);
+        assert!(pane.wanted.is_none() && pane.back.is_none());
     }
 }
