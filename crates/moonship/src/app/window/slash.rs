@@ -31,7 +31,7 @@ impl Viewer {
             // Taking back's (`window/takeback.rs`). No chat offers them
             // before its program says it can.
             "/fork" => self.fork_conversation(view, terminal),
-            "/btw" | "/side" => self.side_question(view, terminal, words),
+            "/btw" | "/side" => self.side_question(view, terminal, name, words),
             _ => self.talks.warn(&self.connection, terminal, &format!("{name} is not a command here.")),
         }
     }

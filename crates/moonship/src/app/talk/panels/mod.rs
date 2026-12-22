@@ -299,22 +299,24 @@ pub fn bang(talk: &mut Talk, _text: &str) -> Option<bool> {
     let draft = talk.composer.draft();
     let key = talk.ask(J::obj().with("do", "shell").with("command", line));
     // It comes back into the field if it does not run.
-    if talk.composer.in_flight.len() >= 20 {
-        talk.composer.in_flight.remove(0);
-    }
-    talk.composer.in_flight.push((key, draft));
+    talk.keep_sent(key, draft);
     Some(true)
 }
 
 /// The answer to a line run with `!`: where it did not run, why, and the
 /// line back in the field, as a line to run still, where the field is
-/// empty. Whether to draw.
+/// empty; where something else stands there by then, why names the line.
+/// Whether to draw.
 pub fn shell_refused(talk: &mut Talk, given: Option<J>, error: Option<String>) -> bool {
-    let Some(error) = error else { return false };
-    if let Some(given) = given.filter(|_| talk.composer.empty() && talk.composer.editing.is_none()) {
-        talk.composer.take(&given);
-        talk.composer.bang = given.str("text").is_some_and(|t| t.starts_with('!'));
-        talk.composer.keep();
+    let Some(mut error) = error else { return false };
+    if let Some(given) = given {
+        if talk.composer.empty() && talk.composer.editing.is_none() {
+            talk.composer.take(&given);
+            talk.composer.bang = given.str("text").is_some_and(|t| t.starts_with('!'));
+            talk.composer.keep();
+        } else if let Some(line) = given.str("text") {
+            error = format!("“{}” did not run: {error}", line.trim());
+        }
     }
     talk.composer.warning = Some(error);
     true

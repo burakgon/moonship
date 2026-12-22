@@ -4048,6 +4048,49 @@ fn a_command_written_under_an_approval_is_no_answer_to_it() {
     }
 }
 
+/// What was written after a command that could not be done is in the field
+/// again, as it was written, with why over it: the question of a side
+/// question asked before the first answer, or that the agent has no record
+/// to begin from, and what the summary of a compacting was to keep. They
+/// were gone from the field, and stood nowhere.
+#[test]
+fn what_was_written_after_a_command_that_is_refused_is_in_the_field_again() {
+    let of = |script: &str| script.replacen(r#""name":"Claude Code"}"#, r#""name":"Claude Code","session":"3f1c5a0e-9b1d-4c58-9a55-0d2f3c6b7a10"}"#, 1).replacen(r#""queue","steer""#, r#""queue","steer","side","compact""#, 1).replacen(r#""compact","compact""#, r#""compact""#, 1);
+    let host = Client::new();
+    let id = play(&host, &of(RUNNING));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    let said = |app: &mut App, why: &str| {
+        until(|| app.scene().lines().any(|l| l.starts_with("talk-warning ") && l.contains(why)));
+        composer(app)
+    };
+    // No turn is whole yet for a side question to go on from.
+    app.ask("commit /btw is this safe?");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    assert_eq!(said(&mut app, "Available after the first answer."), "/btw is this safe?");
+    // Written on, it goes as what it is then.
+    app.ask("command 21");
+    app.ask("commit /compact keep the numbers");
+    until(|| composer(&mut app) == "/compact keep the numbers");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    assert_eq!(said(&mut app, "A play does not do that."), "/compact keep the numbers");
+    assert!(!host.ok(&["chat", "read", &id, "--json"]).contains("keep the numbers"));
+    drop(app);
+
+    // The agent keeps no record of the conversation: its program says so,
+    // after the field was given back.
+    let host = Client::new();
+    play(&host, &of(DONE));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    app.ask("commit /side what is dirty?");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| app.scene().contains("\ntalk-warning "));
+    assert_eq!(composer(&mut app), "/side what is dirty?", "{}", app.scene());
+}
+
 /// The words from before an approval sent to wait their turn, by Return or by
 /// the button, what is pasted then is written under it: it is its no.
 #[test]

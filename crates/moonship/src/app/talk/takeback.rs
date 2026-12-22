@@ -442,6 +442,15 @@ impl super::Talks {
         }
     }
 
+    /// The same of a question asked with `command` that no side question
+    /// began for: it is in the field again, as it was written.
+    pub fn side_refused(&mut self, route: &crate::app::connection::Connection, terminal: u32, command: &str, why: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.back_in_the_field(&J::obj().with("text", command));
+            talk.composer.warning = Some(why.to_owned());
+        }
+    }
+
     /// The Terminal of the chat whose program is chat `chat`, where one of
     /// this window shows it.
     pub fn terminal_of_chat(&self, route: &crate::app::connection::Connection, chat: &str) -> Option<u32> {

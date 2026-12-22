@@ -261,6 +261,25 @@ pub struct Parked {
     pub unreadable: Option<String>,
 }
 
+/// Two drafts as one: the words, quotes and files of the first, then those
+/// of the other.
+pub fn together(first: &J, then: &J) -> J {
+    let words = |draft: &J| draft.str("text").unwrap_or_default().to_owned();
+    let text = match (words(first), words(then)) {
+        (first, then) if then.trim().is_empty() => first,
+        (first, then) if first.trim().is_empty() => then,
+        (first, then) => format!("{}\n\n{}", first.trim_end(), then.trim()),
+    };
+    let mut both = J::obj().with("text", text);
+    for part in ["quotes", "files"] {
+        let all: Vec<J> = first.arr(part).iter().chain(then.arr(part)).cloned().collect();
+        if !all.is_empty() {
+            both.set(part, J::Arr(all));
+        }
+    }
+    both
+}
+
 /// Whether a draft says nothing: no words but spaces, no quote, no file.
 pub fn says_nothing(draft: &J) -> bool {
     draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
@@ -411,6 +430,35 @@ impl Parked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What came back stands before what was written since, a blank line
+    /// between; its quotes and files go before the others, and nothing is
+    /// there twice or gone.
+    #[test]
+    fn two_drafts_made_one_hold_the_words_quotes_and_files_of_both() {
+        let quote = |from: &str| J::obj().with("from", from).with("text", "x");
+        let draft = |text: &str, quotes: Vec<J>, files: Vec<J>| {
+            let mut draft = J::obj().with("text", text);
+            if !quotes.is_empty() {
+                draft.set("quotes", J::Arr(quotes));
+            }
+            if !files.is_empty() {
+                draft.set("files", J::Arr(files));
+            }
+            draft
+        };
+        let pasted = J::obj().with("local", "/tmp/Pasted text.txt").with("pasted", 80.);
+        let sent = draft("/compact keep the numbers\n", vec![quote("a.rs:1")], vec![pasted.clone()]);
+        let there = J::obj().with("path", "/work/b.png").with("name", "b.png");
+        let since = draft("  And then the bench. ", vec![quote("b.rs:2")], vec![there.clone()]);
+        let both = together(&sent, &since);
+        assert_eq!(both.str("text"), Some("/compact keep the numbers\n\nAnd then the bench."));
+        assert_eq!(both.arr("quotes").iter().map(|q| q.str("from").unwrap()).collect::<Vec<_>>(), ["a.rs:1", "b.rs:2"]);
+        assert_eq!(both.arr("files").iter().map(J::text).collect::<Vec<_>>(), [pasted.text(), there.text()]);
+        // Nothing written since: as it was, to the letter.
+        assert_eq!(together(&sent, &draft(" ", vec![], vec![])).text(), sent.text());
+        assert_eq!(together(&draft("", vec![], vec![]), &since).text(), since.text());
+    }
 
     #[test]
     fn a_quote_goes_as_a_quoted_block_that_no_line_or_fence_of_its_own_can_leave() {

@@ -30,19 +30,21 @@ pub(super) struct Taking {
     /// The chat "Continue with Another Agent…" continues, by its computer
     /// and Terminal, while the agent picker is open for it.
     continuing: Option<(Connection, u32)>,
-    /// A copy whose chat's program is asked whether it can begin, to be
-    /// opened once it says so.
-    checking: Option<Checking>,
+    /// Copies whose chats' programs are asked whether they can begin, to be
+    /// opened once they say so.
+    checking: Vec<Checking>,
 }
 
 /// A copy asked about: of the chat of `terminal` on `route`, after `at`,
-/// started as `argv` once its chat's program says it can begin.
+/// started as `argv` once its chat's program says it can begin; `asked` is
+/// the command it was asked with, where a question of one's own goes along.
 struct Checking {
     route: Connection,
     terminal: u32,
     at: String,
     argv: Vec<String>,
     way: Way,
+    asked: Option<String>,
     since: Instant,
 }
 
@@ -93,10 +95,11 @@ impl Viewer {
         }
     }
 
-    /// `/btw` and `/side` with the question after it: asked at once, beside
-    /// the chat. With none, the side question opens for it to be written.
-    pub(super) fn side_question(&mut self, view: View, terminal: u32, question: &str) {
-        let first = Some(question.trim()).filter(|q| !q.is_empty()).map(|q| Begin::First(q.to_owned()));
+    /// `/btw` and `/side`, as `command`, with the question after it: asked at
+    /// once, beside the chat. With none, the side question opens for it to be
+    /// written.
+    pub(super) fn side_question(&mut self, view: View, terminal: u32, command: &str, question: &str) {
+        let first = Some(question.trim()).filter(|q| !q.is_empty()).map(|q| Begin::First(q.to_owned(), format!("{command} {q}")));
         self.go_on_from(view, terminal, None, Way::Side, first);
     }
 
@@ -216,26 +219,37 @@ impl Viewer {
         true
     }
 
+    /// Says in the chat of `terminal` why no copy of it begins. The question
+    /// it was `asked` with is in its field again.
+    fn not_begun(&mut self, route: &Connection, terminal: u32, asked: Option<&str>, why: &str) {
+        match asked {
+            Some(asked) => self.talks.side_refused(route, terminal, asked, why),
+            None => self.talks.takeback_refused(route, terminal, why),
+        }
+    }
+
     /// A new chat that goes on from the chat of `terminal`: from `item`, or
     /// from its last whole turn.
     fn go_on_from(&mut self, view: View, terminal: u32, item: Option<&str>, way: Way, words: Option<Begin>) {
-        if way == Way::Side && self.talks.is_side(&self.connection, terminal) {
-            self.talks.takeback_refused(&self.connection, terminal, "A side question cannot have a side question of its own.");
+        let route = self.connection.clone();
+        let asked = words.as_ref().and_then(Begin::asked).map(str::to_owned);
+        if way == Way::Side && self.talks.is_side(&route, terminal) {
+            self.not_begun(&route, terminal, asked.as_deref(), "A side question cannot have a side question of its own.");
             return;
         }
         // Antigravity forks nothing, nor an agent that never began this
         // conversation: another agent can go on with it.
         let needs = if way == Way::Side { "side" } else { "fork" };
-        if way != Way::Continue && !self.talks.can(&self.connection, terminal, needs) {
-            self.talks.takeback_refused(&self.connection, terminal, "This chat's agent cannot go on from a copy of it: Continue with Another Agent can.");
+        if way != Way::Continue && !self.talks.can(&route, terminal, needs) {
+            self.not_begun(&route, terminal, asked.as_deref(), "This chat's agent cannot go on from a copy of it: Continue with Another Agent can.");
             return;
         }
         let Some(bar) = &self.bar else { return };
         let profile = bar.profile_of(terminal).cloned();
-        let from = match self.talks.start_of(&self.connection, terminal, item) {
+        let from = match self.talks.start_of(&route, terminal, item) {
             Ok(from) => from,
             Err(why) => {
-                self.talks.takeback_refused(&self.connection, terminal, &why);
+                self.not_begun(&route, terminal, asked.as_deref(), &why);
                 return;
             }
         };
@@ -263,15 +277,20 @@ impl Viewer {
             Way::Side => argv.extend(["--as".to_owned(), "side".to_owned()]),
             Way::Continue => argv.extend(["--as".to_owned(), "continue".to_owned()]),
         }
+        let asked = words.as_ref().and_then(Begin::asked).map(str::to_owned);
         match words {
-            Some(Begin::First(text)) => argv.extend(["--first".to_owned(), text]),
+            Some(Begin::First(text, _)) => argv.extend(["--first".to_owned(), text]),
             Some(Begin::Draft(text)) => argv.extend(["--draft".to_owned(), text]),
             None => {}
         }
         // The agent's own record is read first, by the chat's program: a
         // copy it cannot begin opens no tab, and the chat says why.
         if way != Way::Continue && self.talks.check_fork(&self.connection, terminal, &from.at, way == Way::Side) {
-            self.takeback.checking = Some(Checking { route: self.connection.clone(), terminal, at: from.at, argv, way, since: Instant::now() });
+            // One whose chat closed meanwhile is never answered.
+            if self.takeback.checking.len() >= 8 {
+                self.takeback.checking.remove(0);
+            }
+            self.takeback.checking.push(Checking { route: self.connection.clone(), terminal, at: from.at, argv, way, asked, since: Instant::now() });
             return;
         }
         self.open_from(view, terminal, argv, way);
@@ -284,14 +303,19 @@ impl Viewer {
         for (route, terminal, answered) in self.talks.take_answered() {
             match answered {
                 Answered::Fork { at, result } => {
-                    let asked = |c: &Checking| c.route.same(&route) && c.terminal == terminal && c.at == at;
-                    let Some(checking) = self.takeback.checking.take_if(|c| asked(c)) else { continue };
-                    match result {
-                        Ok(()) if !route.same(&self.connection) => {}
-                        Ok(()) if checking.since.elapsed() > CHECKED => self.talks.takeback_refused(&route, terminal, "The chat took too long to say whether it can go on from there: ask again."),
-                        Ok(()) => self.open_from(view, terminal, checking.argv, checking.way),
-                        Err(why) => self.talks.takeback_refused(&route, terminal, &why),
-                    }
+                    let Some(place) = self.takeback.checking.iter().position(|c| c.route.same(&route) && c.terminal == terminal && c.at == at) else { continue };
+                    let checking = self.takeback.checking.remove(place);
+                    let why = match result {
+                        Ok(()) if !route.same(&self.connection) => "Another computer came in front before it could begin: ask again.".to_owned(),
+                        Ok(()) if checking.since.elapsed() > CHECKED => "The chat took too long to say whether it can go on from there: ask again.".to_owned(),
+                        Ok(()) => {
+                            self.open_from(view, terminal, checking.argv, checking.way);
+                            view.request_frame();
+                            continue;
+                        }
+                        Err(why) => why,
+                    };
+                    self.not_begun(&route, terminal, checking.asked.as_deref(), &why);
                     view.request_frame();
                 }
                 Answered::Files => {
@@ -322,11 +346,21 @@ impl Viewer {
     }
 }
 
-/// Words a new chat begins with: its first message, sent at once, or words
-/// in its field, unsent.
+/// Words a new chat begins with: its first message, sent at once, with the
+/// command it was written after, or words in its field, unsent.
 enum Begin {
-    First(String),
+    First(String, String),
     Draft(String),
+}
+
+impl Begin {
+    /// The command a question was asked with, as it was written.
+    fn asked(&self) -> Option<&str> {
+        match self {
+            Begin::First(_, asked) => Some(asked),
+            Begin::Draft(_) => None,
+        }
+    }
 }
 
 /// Words cut to `most` characters, with an ellipsis where they were.

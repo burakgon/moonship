@@ -517,26 +517,12 @@ impl Talk {
                         && let Some(a) = self.asking.as_mut()
                     {
                         let key = if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" };
-                        a.said = Some(format!("Your message was not sent: {}. A number, a press or {key} answers this question.", error.trim_end_matches('.')));
+                        let what = if given.is_some() { "Your message was not sent: " } else { "" };
+                        a.said = Some(format!("{what}{}. A number, a press or {key} answers this question.", error.trim_end_matches('.')));
                     }
                     self.composer.warning = Some(error);
-                    // What did not go is where it was written, with what
-                    // stands there since after it.
                     if let Some(given) = given {
-                        // A message refused comes back as the message it
-                        // was: never a card's answer.
-                        if let Some(a) = self.asking.as_mut() {
-                            a.before = true;
-                        }
-                        let since = self.composer.draft();
-                        let text = self.composer.text().trim().to_owned();
-                        self.composer.take(&given);
-                        let mut fill = Fill { text, quotes: since.arr("quotes").iter().filter_map(chips::Quote::of).collect(), kept: since.arr("files").iter().filter(|f| f.get("path").is_some()).cloned().collect(), ..Fill::default() };
-                        fill.local = since.arr("files").iter().filter_map(|f| f.str("local").map(str::to_owned)).collect();
-                        let local = self.composer.fill(&fill);
-                        self.attach(&local);
-                        self.restore_files();
-                        self.composer.keep();
+                        self.back_in_the_field(&given);
                     }
                 }
                 true
@@ -739,11 +725,7 @@ impl Talk {
             Some(Editing { id: None, place, .. }) => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place)),
             None => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
         };
-        // A send no answer ever came for is forgotten in time.
-        if self.composer.in_flight.len() >= 20 {
-            self.composer.in_flight.remove(0);
-        }
-        self.composer.in_flight.push((key, draft));
+        self.keep_sent(key, draft);
         if let Some((computer, project)) = self.composer.project.clone() {
             remember_said(&computer, &project, self.composer.text());
         }
@@ -759,6 +741,36 @@ impl Talk {
         true
     }
 
+    /// Keeps what went with `key` until it is answered: it is in the field
+    /// again should it be refused. One no answer ever came for is forgotten
+    /// in time.
+    pub(super) fn keep_sent(&mut self, key: String, draft: J) {
+        if self.composer.in_flight.len() >= 20 {
+            self.composer.in_flight.remove(0);
+        }
+        self.composer.in_flight.push((key, draft));
+    }
+
+    /// Puts what did not go where it was written, with what stands there
+    /// since after it; while a waiting message is changed in the field, with
+    /// what that gives the field back to.
+    pub(super) fn back_in_the_field(&mut self, given: &J) {
+        if let Some(editing) = &mut self.composer.editing {
+            editing.before = chips::together(given, &editing.before);
+            self.composer.keep();
+            return;
+        }
+        // It comes back as the message it was: never a card's answer.
+        if let Some(asking) = &mut self.asking {
+            asking.before = true;
+        }
+        let both = chips::together(given, &self.composer.draft());
+        self.composer.take(&both);
+        (self.composer.recall, self.composer.menu) = (None, None);
+        self.restore_files();
+        self.composer.keep();
+    }
+
     /// Whether the field holds a command and no words: one of Moonship's or
     /// a line for the shell, which run at once, or one of the agent's own,
     /// which waits for a turn of its own.
@@ -770,6 +782,7 @@ impl Talk {
     /// Runs a command of Moonship's with the words after it, those that are
     /// a message sent as `after` says. Whether a message went.
     fn run(&mut self, slash: &slash::Slash, rest: &str, after: bool) -> bool {
+        let draft = self.composer.draft();
         self.composer.clear();
         self.composer.keep();
         self.say_draft(true);
@@ -780,7 +793,10 @@ impl Talk {
                 if !rest.is_empty() {
                     request.set("words", rest);
                 }
-                self.ask(request);
+                let key = self.ask(request);
+                if !rest.is_empty() {
+                    self.keep_sent(key, draft);
+                }
             }
             Run::Plan => {
                 let Some(access) = super::access::Access::of(&self.conv.state) else { return false };
