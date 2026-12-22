@@ -107,12 +107,12 @@ struct KeyStrip: View {
                 HStack(spacing: 0) {
                     HStack(spacing: Measure.gap) {
                         add
-                        if arrowsOpen { arrows([7, 10]) } else { keys(left: true, right: false) }
+                        if arrowsOpen { arrows(ways.prefix(2)) } else { keys(left: true, right: false) }
                     }
                     .frame(width: hinge.firstEnd)
                     Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
                     HStack(spacing: Measure.gap) {
-                        if arrowsOpen { arrows([9, 8] + answer) } else { keys(left: false, right: true) }
+                        if arrowsOpen { arrows(ways.suffix(2) + answer) } else { keys(left: false, right: true) }
                         fixed
                     }
                     .frame(width: hinge.length(first: false))
@@ -123,10 +123,10 @@ struct KeyStrip: View {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: Measure.gap) {
                                 add
-                                arrows([7, 10, 9, 8] + answer, least: Measure.target)
+                                arrows(ways + answer, least: Measure.target)
                             }
                             // Beside the switch of an iPhone they need Add's room too.
-                            arrows([7, 10, 9, 8] + answer)
+                            arrows(ways + answer)
                         }
                     } else {
                         add
@@ -230,10 +230,12 @@ struct KeyStrip: View {
     /// Return stands beside the arrows then. With the keyboard up it has its own.
     private var answer: [UInt16] { terminal.keyboard ? [] : [2] }
 
+    private var ways: [UInt16] { DirectionKey.Way.allCases.map(\.rawValue) }
+
     /// The arrows in the keys' place: left, down, up, right.
-    private func arrows(_ codes: [UInt16], least: CGFloat = 36) -> some View {
+    private func arrows(_ codes: some Collection<UInt16>, least: CGFloat = 36) -> some View {
         HStack(spacing: 0) {
-            ForEach(codes, id: \.self) { code in
+            ForEach(Array(codes), id: \.self) { code in
                 let key = StripKey.code(code)
                 StripButton(key: key) { press(key, again: $0) } face: {
                     Image(systemName: key.icon(symbols: true) ?? "").font(.body.weight(.medium))

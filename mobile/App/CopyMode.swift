@@ -270,7 +270,8 @@ struct CopyModeView: View {
                     .numericInput().focused($counting)
                     .multilineTextAlignment(.center).frame(width: width, height: height).accessibilityLabel(
                         "Repeat count")
-                ForEach([1, 3, 4, 2, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 8, 9, 10], id: \.self) { key in
+                // The arrows in the order they have over the keyboard.
+                ForEach([1, 4, 3, 2, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 8, 9, 10], id: \.self) { key in
                     moveButton(key, width, height)
                 }
                 TextField("a", text: $model.character, prompt: Text(verbatim: "a").foregroundStyle(theme.muted))

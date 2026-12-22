@@ -138,6 +138,15 @@ struct KeyBarTests {
         }
     }
 
+    /// The four arrows stand in one order over the keyboard, whether a chat
+    /// or a Terminal is written in, and each is still its own key.
+    @Test func theArrowsStandInOneOrder() {
+        #expect(DirectionKey.Way.allCases == [.left, .down, .up, .right])
+        #expect(DirectionKey.Way.allCases.map(\.rawValue) == [7, 10, 9, 8])
+        #expect(Array(StripKey.navigation.prefix(4)) == DirectionKey.Way.allCases.map { StripKey.code($0.rawValue) })
+        #expect(Set(StripKey.navigation).count == 12)
+    }
+
     @Test func addingMovingAndResettingRevealOnlyTheIntendedKey() {
         var bar = KeyBarLayout.standard
         let original = bar

@@ -11,6 +11,10 @@ struct DirectionKey: View {
         case left = 7
         case right, up, down
 
+        /// In the order of a row of them, wherever one stands: up and down
+        /// between the two ends, as a hand has them on a keyboard.
+        static let allCases: [Self] = [.left, .down, .up, .right]
+
         /// Which way a pull goes. It keeps the way it has until another is
         /// clearly meant, so that a slanted finger does not waver.
         init?(_ pull: CGSize, from now: Way? = nil) {

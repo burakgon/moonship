@@ -11,7 +11,7 @@ enum StripKey: Hashable, Identifiable {
     case backTab
 
     static let common: [Self] = [.code(1), .code(3), .backTab, .modifier(4), .modifier(2), .modifier(1)]
-    static let navigation = [7, 8, 9, 10, 13, 14, 11, 12, 5, 6, 4, 2].map { Self.code(UInt16($0)) }
+    static let navigation = (DirectionKey.Way.allCases.map(\.rawValue) + [13, 14, 11, 12, 5, 6, 4, 2]).map(Self.code)
     static let functions = (21...55).map { Self.code(UInt16($0)) }
     static let controls = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { Self.control(String($0)) }
     static let characters = "/-|~:_$\u{60}\\&*!={}()[]<>'\"?@+#%.^,; ".map { Self.character(String($0)) }
