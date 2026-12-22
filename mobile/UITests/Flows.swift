@@ -5514,7 +5514,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(typeInChat("Draw"), app.debugDescription)
         // Its computer is told a moment after one stops.
         sleep(3)
-        openAgain(at: "Before the trip", steps: "chat,wait:1500,offline")
+        openAgain(at: "Before the trip", steps: "chat:Before the trip,wait:1500,offline")
         XCTAssertTrue(said("Studio is offline").waitForExistence(timeout: 30), app.debugDescription)
         let field = element("chat-field")
         XCTAssertTrue(holds(field, "Draw"), app.debugDescription)
