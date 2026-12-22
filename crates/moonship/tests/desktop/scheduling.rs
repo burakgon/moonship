@@ -596,6 +596,25 @@ fn a_draft_whose_issue_is_being_made_is_not_discarded() {
     until(|| made_and_drafted(&host) == ("1".into(), 0));
 }
 
+/// The page left before GitHub answered: the draft is gone all the same once
+/// its issue is made, and no second one can be made of it.
+#[test]
+fn a_draft_goes_with_the_issue_made_of_it_also_with_the_page_left() {
+    let host = Client::new();
+    orbit(&host);
+    held(&host);
+    let mut app = with_a_drafted_issue(&host);
+    app.click("issues button Make Issue");
+    until(|| made_and_drafted(&host).0 == "1");
+    app.ask("command 121");
+    until(|| !app.scene().contains("\nissues "));
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    until(|| made_and_drafted(&host) == ("1".into(), 0));
+    app.ask("command 402");
+    see(&mut app, "\nissues row #101 ");
+    assert!(!app.scene().contains("\nissues draft "), "{}", app.scene());
+}
+
 #[test]
 fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
     let host = Client::new();

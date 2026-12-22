@@ -887,8 +887,8 @@ impl IssuesPage {
         for (_, answer) in came {
             match answer {
                 Answer::Did(root, n, sent, result) => self.did(waker, root, n, &sent, result),
-                Answer::Made(id, _, _, result) => {
-                    if self.made(id, &result).is_some()
+                Answer::Made(id, draft, _, result) => {
+                    if self.made(id, draft.as_deref(), &result).is_some()
                         && let Some(waker) = waker
                     {
                         self.ask(waker);
@@ -952,12 +952,13 @@ impl IssuesPage {
     /// What came of a new issue, of this page or one before it: its form
     /// goes once it is made, and has its words still where it was refused.
     /// The number it got, and whether its form was the one open.
-    fn made(&mut self, id: u64, result: &Result<String, String>) -> Option<(u64, bool)> {
+    fn made(&mut self, id: u64, draft: Option<&str>, result: &Result<String, String>) -> Option<(u64, bool)> {
         let open = self.new.as_ref().is_some_and(|form| form.id == id);
         let why = match number_made(result) {
             Ok(number) => {
                 self.new.take_if(|form| form.id == id);
                 self.kept.retain(|form| form.id != id);
+                self.drafts.retain(|of| draft.is_none_or(|draft| of.str("id") != Some(draft)));
                 self.say(format!("Issue #{number} was made."), Tone::Good);
                 return Some((number, open));
             }
@@ -1324,7 +1325,7 @@ impl IssuesPage {
         self.focus = Some(Spot::Title);
     }
 
-    /// Lets a draft go, sent or discarded.
+    /// Lets a draft go that is discarded.
     fn drop_draft(&mut self, waker: &Waker, id: String) {
         self.drafts.retain(|d| d.str("id") != Some(id.as_str()));
         self.send(waker, vec!["issues".into(), "drop-draft".into(), id], |_| Answer::Drafts(Err(String::new())));
@@ -1462,10 +1463,7 @@ impl IssuesPage {
                 Answer::Made(id, draft, root, result) => {
                     // Taken in also where the form was left while it went;
                     // a form opened since is another's, and stays as it is.
-                    if let Some((number, _)) = self.made(id, &result) {
-                        if let Some(draft) = draft {
-                            self.drop_draft(&waker, draft);
-                        }
+                    if let Some((number, _)) = self.made(id, draft.as_deref(), &result) {
                         // The issue made is read, in its own project; an
                         // edit of another issue stays that one's.
                         self.project = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
@@ -1936,7 +1934,15 @@ impl IssuesPage {
         if let Some(milestone) = &form.milestone {
             args.extend(["--milestone".into(), milestone.clone()]);
         }
-        self.send(waker, args, move |result| Answer::Made(id, draft, root, result));
+        let connection = self.connection.clone();
+        self.send(waker, args, move |result| {
+            // The draft goes with the issue made of it, also where this page
+            // is gone by then: it would be made of it once more.
+            if let Some(draft) = draft.as_deref().filter(|_| number_made(&result).is_ok()) {
+                let _ = super::projects::request(&connection, &["issues", "drop-draft", draft]);
+            }
+            Answer::Made(id, draft, root, result)
+        });
     }
 
     /// The words a workspace started from the issue read begins with: its
