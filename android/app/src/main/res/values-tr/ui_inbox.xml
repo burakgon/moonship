@@ -11,9 +11,9 @@
     <string name="inbox_switched_off">Kendini kapattı</string>
     <string name="inbox_not_started">Başlamadı</string>
     <string name="inbox_by_agent">Bir ajan ekledi</string>
-    <string name="inbox_by_agent_waits">Bir ajan ekledi; açmanızı bekliyor</string>
+    <string name="inbox_by_agent_waits">Bir ajan ekledi; çalışması için açın</string>
     <string name="inbox_by_program">Bir program ekledi</string>
-    <string name="inbox_by_program_waits">Bir program ekledi; açmanızı bekliyor</string>
+    <string name="inbox_by_program_waits">Bir program ekledi; çalışması için açın</string>
     <!-- Where there is no row, and what a press on one that leads nowhere says -->
     <string name="inbox_none">Henüz bildirim yok</string>
     <string name="inbox_about">Bir ajanın bitirdiği, sorduğu ya da yapamadığı şeyler burada, en yenisi üstte listelenir.</string>

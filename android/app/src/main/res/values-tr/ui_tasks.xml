@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The list of scheduled tasks. -->
+    <string name="tasks_running">Şimdi çalışıyor</string>
+    <string name="tasks_empty">Görev yok</string>
+    <string name="tasks_empty_about">Bir ajanı belirli zamanlarda çalıştırın.</string>
+    <string name="tasks_from">Bunlar Moonship çalışan bilgisayarlardan gelir.</string>
+    <string name="tasks_unread">Görevler okunamadı</string>
+    <!-- A task's page: its groups, their rows and what those say. -->
+    <string name="task_on">Açık</string>
+    <string name="task_request">İstek</string>
+    <string name="task_permission">İzin</string>
+    <string name="task_new_workspace">Yeni Çalışma Alanı</string>
+    <string name="task_folder_itself">Klasörün Kendisi</string>
+    <string name="task_one_conversation">Tek Konuşma</string>
+    <string name="task_while">Çalışırken</string>
+    <string name="task_if_still">Önceki Sürüyorsa</string>
+    <string name="task_if_skip">Bu Seferi Atla</string>
+    <string name="task_if_after">Ardından Çalıştır</string>
+    <string name="task_after_sleep">Uykudan Sonra Yetiş</string>
+    <plurals name="task_file_count">
+        <item quantity="one">1 dosya</item>
+        <item quantity="other">%d dosya</item>
+    </plurals>
+    <!-- Its times: a day and a time, and whose clock they are of. -->
+    <string name="task_day_at">%1$s %2$s</string>
+    <string name="task_once">%1$s, bir kez</string>
+    <string name="task_once_on">%1$s, bir kez</string>
+    <string name="task_clock_ahead">Zamanlar %1$s bilgisayarının saatine göre; bu telefondan %2$s ileride.</string>
+    <string name="task_clock_behind">Zamanlar %1$s bilgisayarının saatine göre; bu telefondan %2$s geride.</string>
+    <!-- Its runs. -->
+    <string name="task_quiet">Bitti, söylenecek bir şey yok</string>
+    <string name="task_paused">Duraklatıldı</string>
+    <string name="task_met">%1$s ile çalıştı</string>
+    <string name="task_took_minutes">%1$d dk</string>
+    <plurals name="task_files_changed">
+        <item quantity="one">1 dosya değişti</item>
+        <item quantity="other">%d dosya değişti</item>
+    </plurals>
+    <string name="task_runs_unread">Çalıştırmaları okunamadı</string>
+    <!-- What can be done. -->
+    <string name="task_open_talk">Konuşmasını Aç</string>
+    <string name="task_delete_running">Önce çalıştırmasını durdurun</string>
+    <string name="task_delete_ask">“%1$s” silinsin mi?</string>
+    <string name="task_delete_about">Geçmişi silinir; çalıştırmalarının açtığı çalışma alanları kalır.</string>
+    <string name="task_missing">Bu görev artık yok</string>
+</resources>

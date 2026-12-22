@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -56,7 +55,6 @@ import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.toEnd
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Inbox: what waits for the person on every computer, then what happened there. A press goes to where it can be answered. */
@@ -98,7 +96,9 @@ internal fun InboxPage(fleet: Fleet) {
                 val several = hosts.size > 1 && chosen == null
                 part(page, ways, R.string.inbox_waiting, waiting, away, several)
                 part(page, ways, R.string.inbox_happened, happened, away, several)
-                items(lines, key = { "line/" + it.id }, contentType = { "line" }) { ComputerNet(it, it.id in away, back) }
+                items(lines, key = { "line/" + it.id }, contentType = { "line" }) { host ->
+                    ComputerNet(host, host.id in away, "inbox", back) { host.board.noticeBook.tryAgain() }
+                }
                 if (rows.isEmpty()) item("place") { Box(Modifier.fillParentMaxHeight(.75f)) { place() } }
             }
         }
@@ -185,15 +185,16 @@ private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, aw
         empty = if (place == PlaceState.Offline && lone != null) awayWords(lone, back) else PlaceWords(none, t(R.string.inbox_about), icon = G.Inbox))
 }
 
-/** What stands between the person and one of the computers: it is [away], or it did not answer; and what to do about it. */
+/** What stands between the person and one of the computers of a list: it is [away], or it did not answer; and what to do about it. [place] is what its tags begin with,
+ * and [again] asks once more. */
 @Composable
-private fun ComputerNet(host: Computer, away: Boolean, back: (Computer) -> Unit) {
+internal fun ComputerNet(host: Computer, away: Boolean, place: String, back: (Computer) -> Unit, again: () -> Unit) {
     val name = visibleText(host.profile.name)
     val at = Modifier.padding(horizontal = Measure.margin, vertical = 4.dp)
     val way = wayBack(host.failure, host.needsLogin)
-    if (!away) NetLine(Net.Failed, t(R.string.inbox_no_answer, name), at, "inbox-failed-" + host.id, t(R.string.kit_try_again)) { host.board.noticeBook.tryAgain() }
-    else if (host.connecting) NetLine(Net.Dialing, t(R.string.kit_dialing, name), at, "inbox-away-" + host.id)
-    else NetLine(if (way == WayBack.Connect) Net.Offline else Net.NeedsYou, t(R.string.kit_offline, name), at, "inbox-away-" + host.id, t(way.words)) { back(host) }
+    if (!away) NetLine(Net.Failed, t(R.string.inbox_no_answer, name), at, "$place-failed-" + host.id, t(R.string.kit_try_again), onAction = again)
+    else if (host.connecting) NetLine(Net.Dialing, t(R.string.kit_dialing, name), at, "$place-away-" + host.id)
+    else NetLine(if (way == WayBack.Connect) Net.Offline else Net.NeedsYou, t(R.string.kit_offline, name), at, "$place-away-" + host.id, t(way.words)) { back(host) }
 }
 
 /** One part of the list under its name, where it has a row. [several]: the rows are of more than one computer, so each says of which. */
@@ -304,16 +305,14 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
         val book = host.schedule
         val spot = fleet.spot
         scope.launch {
-            book.read()
-            snapshotFlow { book.asking }.first { !it }
+            val told = book.fetch()
             // Left meanwhile: nothing is taken from under the person.
             if (fleet.spot != spot) return@launch
             val id = book.tasks?.firstOrNull { it.text("name") == name }?.text("id")
-            val refused = book.refused
             when {
                 id != null -> fleet.openRow(TaskPage(host, id))
-                refused != null -> ListFoot.say(words.sentences(refused), null, failed = true)
-                else -> say(R.string.task_gone)
+                told -> say(R.string.task_missing)
+                else -> ListFoot.say(book.refused?.let(words.sentences) ?: words.own(R.string.inbox_no_answer, arrayOf(visibleText(host.profile.name))), null, failed = true)
             }
         }
     }

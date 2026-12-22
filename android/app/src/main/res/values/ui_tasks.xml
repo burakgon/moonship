@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The list of scheduled tasks. -->
+    <string name="tasks_running">Running now</string>
+    <string name="tasks_empty">No tasks</string>
+    <string name="tasks_empty_about">Run an agent on a schedule.</string>
+    <string name="tasks_from">These come from computers that run Moonship.</string>
+    <string name="tasks_unread">The tasks could not be read</string>
+    <!-- A task's page: its groups, their rows and what those say. -->
+    <string name="task_on">On</string>
+    <string name="task_request">Says</string>
+    <string name="task_permission">Permission</string>
+    <string name="task_new_workspace">New Workspace</string>
+    <string name="task_folder_itself">The Folder Itself</string>
+    <string name="task_one_conversation">One Conversation</string>
+    <string name="task_while">While it runs</string>
+    <string name="task_if_still">If the Last Run Still Goes</string>
+    <string name="task_if_skip">Skip This Run</string>
+    <string name="task_if_after">Run It After</string>
+    <string name="task_after_sleep">Catch Up After Sleep</string>
+    <plurals name="task_file_count">
+        <item quantity="one">1 file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <!-- Its times: a day and a time, and whose clock they are of. -->
+    <string name="task_day_at">%1$s at %2$s</string>
+    <string name="task_once">Once, %1$s</string>
+    <string name="task_once_on">Once, on %1$s</string>
+    <string name="task_clock_ahead">On %1$s’s clock, %2$s ahead of this phone’s.</string>
+    <string name="task_clock_behind">On %1$s’s clock, %2$s behind this phone’s.</string>
+    <!-- Its runs. -->
+    <string name="task_quiet">Done, nothing to say</string>
+    <string name="task_paused">Paused</string>
+    <string name="task_met">Ran with %1$s</string>
+    <string name="task_took_minutes">%1$d m</string>
+    <plurals name="task_files_changed">
+        <item quantity="one">1 file changed</item>
+        <item quantity="other">%d files changed</item>
+    </plurals>
+    <string name="task_runs_unread">Its runs could not be read</string>
+    <!-- What can be done. -->
+    <string name="task_open_talk">Open Its Conversation</string>
+    <string name="task_delete_running">Stop its run first</string>
+    <string name="task_delete_ask">Delete “%1$s”?</string>
+    <string name="task_delete_about">Its history goes; the workspaces its runs made stay.</string>
+    <string name="task_missing">This task is no longer there</string>
+</resources>
