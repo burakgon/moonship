@@ -785,6 +785,18 @@ struct EngineTests {
         #expect(terminal.canInsertDraft)
     }
 
+    /// A tap on the screen of a program that takes the mouse is the
+    /// program's: full screen has the keyboard's key then.
+    @Test func whetherTheProgramTakesTheTapsIsFollowed() {
+        let (host, terminal, _) = shell()
+        defer { withExtendedLifetime(host) {} }
+        #expect(!terminal.takesTaps)
+        terminal.ingest(.output(Data("\u{1b}[?1002h\u{1b}[?1006h".utf8)))
+        #expect(terminal.takesTaps)
+        terminal.ingest(.output(Data("\u{1b}[?1002l".utf8)))
+        #expect(!terminal.takesTaps)
+    }
+
     @Test func composedWordsStayWithTheirTerminalAndWaitForItsConnection() throws {
         let (host, terminal, first) = shell()
         host.terminals[2] = Terminal(id: 2, host: host)

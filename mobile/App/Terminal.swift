@@ -171,6 +171,9 @@ final class Terminal: Identifiable {
     /// a Return. Followed while the field is open.
     private(set) var takesLines = false
     @ObservationIgnored private var modeReading: Task<Void, Never>?
+    /// The program takes the mouse: a tap on its screen is its own and opens
+    /// no keyboard.
+    private(set) var takesTaps = false
     /// Who gave the draft's words, told once they are with the program.
     @ObservationIgnored private var handed = [() -> Void]()
     /// Files open in tabs of its own.
@@ -660,6 +663,7 @@ final class Terminal: Identifiable {
                     if !replies.isEmpty { try? rawPipe?.writeInput(replies) }
                 }
                 if composing && modeReading == nil { readPasteMode(soon: true) }
+                if takesTaps != live.tracksMouse { takesTaps = live.tracksMouse }
                 if previewOnly || history == nil { drawWhenReady(live) }
             }
         case .exited, .done:
@@ -696,6 +700,8 @@ final class Terminal: Identifiable {
             } else { nil }
         live = next
         readPasteMode(soon: false)
+        let mouse = live?.tracksMouse == true
+        if takesTaps != mouse { takesTaps = mouse }
         claimed = false
         next = nil
         ready = true
