@@ -1145,8 +1145,13 @@ impl Viewer {
     /// is on the next page for it. All of it is of the computer in front, and
     /// a page would have the keys of what comes over it.
     fn leave_front(&mut self, view: View) {
-        self.close_middle(view);
+        self.leave_pages(view);
         self.set_aside();
+    }
+
+    /// The pages make room for what has the keys beside them.
+    pub(super) fn leave_pages(&mut self, view: View) {
+        self.close_middle(view);
         self.leave_new_work(view, &Action::Computers);
     }
 

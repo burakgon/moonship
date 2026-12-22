@@ -3680,6 +3680,7 @@ impl Viewer {
         // Its row may have gone meanwhile.
         let what = if bar.name_place(&what).is_some() { what } else { Named::Tab(id) };
         self.renaming = Some(Prompt::new(what, bar.name(id).into_owned()));
+        self.leave_pages(view);
         // One behind the dots, or of another workspace, comes to the front.
         if self.name_field().is_none() {
             self.look_at(view, id);
@@ -3691,6 +3692,7 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.find(&id) else { return };
         self.renaming = Some(Prompt::new(Named::Workspace(ws.id.clone()), ws.name.clone()));
+        self.leave_pages(view);
         view.request_frame();
     }
 

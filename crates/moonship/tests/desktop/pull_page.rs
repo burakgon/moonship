@@ -463,6 +463,50 @@ fn a_review_taken_went_once_and_its_card_is_put_away() {
     assert!(sent.matches("addPullRequestReview").count() == 1 && sent.contains("Reads well."), "{sent}");
 }
 
+/// A workspace renamed from its row with a page beside the Sidebar: what is
+/// typed is its name, no task and no search, and Return starts nothing.
+#[test]
+fn a_name_written_in_the_sidebar_is_the_rows_whatever_page_stands_beside_it() {
+    let host = Client::new();
+    install_in(&host, "gh", GH);
+    at_github(&host);
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    host.ok(&["projects", "create", first_workspace(&host.ok(&["projects", "list"])), "Search"]);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| app.row("local.Search").is_some());
+    let rename = |app: &mut App, from: &str, to: &str| {
+        app.menu_of(&format!("workspace local.{from}"));
+        app.choose("Rename…");
+        see(app, "\nrename card ");
+        app.ask(&format!("commit {to}"));
+        send_key(app, 0x24, 0);
+        until(|| app.row(&format!("local.{to}")).is_some() && app.row(&format!("local.{from}")).is_none());
+        let scene = app.scene();
+        assert_eq!(scene.lines().filter(|line| line.starts_with("workspace local.")).count(), 2, "{scene}");
+    };
+    app.ask("command 81");
+    see(&mut app, "\nnew-workspace page ");
+    app.ask("commit Fix the build");
+    rename(&mut app, "Search", "Harbor");
+    app.ask("command 81");
+    until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Fix the build")));
+    for (command, page, from, to) in [(402, "\nissues ", "Harbor", "Atlas"), (400, "\ntasks ", "Atlas", "Tide"), (121, "\npulls ", "Tide", "Delta")] {
+        app.ask(&format!("command {command}"));
+        see(&mut app, page);
+        rename(&mut app, from, to);
+    }
+    // A pull request in its tab stays in front, with the reply begun on it.
+    see(&mut app, " View #128\n");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    rename(&mut app, "Delta", "Quay");
+    assert!(app.scene().contains("\npr check-0 "), "{}", app.scene());
+}
+
 /// The Pull Requests page with Orbit's two open pull requests read.
 fn pulls_of_orbit(host: &Client) -> App {
     let folder = host.0.join("Orbit");

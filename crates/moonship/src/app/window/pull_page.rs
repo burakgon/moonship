@@ -138,6 +138,11 @@ impl Viewer {
         if self.pull_page.is_none() {
             return false;
         }
+        // A name being written has the keys, and a press beside it keeps it.
+        let all = matches!(event, Event::Command(number) if Command::numbered(*number) == Some(Command::SelectAll));
+        if self.renaming.is_some() && (all || matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Copy)) {
+            return false;
+        }
         let room = self.pull_room();
         match event {
             Event::Mouse(mouse) if !room.contains(mouse.x, mouse.y) => {
@@ -393,7 +398,7 @@ impl Viewer {
     pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, files: Vec<Mark<'static>>) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
         marks.extend(files);
-        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks) {
+        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks).filter(|_| self.renaming.is_none()) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
