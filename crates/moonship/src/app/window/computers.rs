@@ -544,9 +544,10 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
-    /// Add a Computer… alone, over what is in front, where no Settings is
-    /// under it: one step back leaves it, and what was there stays.
+    /// Add a Computer… alone, where no Settings is under it: one step back
+    /// leaves it, and a file that was in front is there again.
     pub(super) fn add_computer_alone(&mut self, view: View) {
+        self.leave_front(view);
         let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
         let mut card = Computers::open(None, draft);
         card.add();
@@ -1139,8 +1140,22 @@ impl Viewer {
         self.go_to_computer(view, name, Then::Show);
     }
 
+    /// What is in front makes room, as for a row of the list: a page of the
+    /// middle ends, a file waits in its tab, and what is written for new work
+    /// is on the next page for it. All of it is of the computer in front, and
+    /// a page would have the keys of what comes over it.
+    fn leave_front(&mut self, view: View) {
+        self.close_middle(view);
+        self.set_aside();
+        self.leave_new_work(view, &Action::Computers);
+    }
+
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
+        if name != self.connection.name() {
+            self.leave_front(view);
+        }
+        self.fleet.after = None;
         if self.activate(view, &name, None) {
             return self.once_there(view, then);
         }

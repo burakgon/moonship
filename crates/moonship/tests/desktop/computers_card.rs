@@ -133,6 +133,77 @@ fn a_computer_added_by_keyboard_alone_connects_and_is_shown() {
     assert!(here.ok(&["read", id.trim()]).trim().is_empty(), "keys reached the Terminal behind");
 }
 
+/// A computer just added is shown without the page new work was written on
+/// for the one before, whose words are on the next page opened there.
+#[test]
+fn a_computer_just_added_is_shown_without_the_new_work_written_for_the_one_before() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    terminal_in(&here, "Orbit", "Shell");
+    terminal_in(&there, "Harbor", "Shell");
+    let mut app = App::start(&here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Fix the paste");
+    app.menu_from("button computers");
+    app.choose("Add a Computer…");
+    says(&mut app, "computers card", " add");
+    app.ask("commit dev@studio");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "active-computer studio ");
+    assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
+    until(|| app.row("studio.Harbor").is_some_and(|row| row.front));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    says(&mut app, "new-words field", " text Fix the paste");
+    assert!(!here.ok(&["projects", "list"]).contains("Fix the paste"));
+}
+
+/// Its form, opened alone from the computer button's menu, has what is typed
+/// whatever was in front: a page makes room for it, and a file is there again
+/// as it was once the form is left.
+#[test]
+fn the_form_from_the_menu_takes_the_address_over_a_page_and_over_a_file() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Original").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    for (at, page) in ["new-workspace page ", "\nissues ", "\ntasks ", "\npulls ", "\nfiles-lines "].into_iter().enumerate() {
+        match page {
+            "\nissues " => drop(app.ask("command 402")),
+            "\ntasks " => drop(app.ask("command 400")),
+            "\npulls " => drop(app.ask("command 121")),
+            "\nfiles-lines " => {
+                app.show_files("file notes.txt");
+                app.click("explorer-file notes.txt");
+            }
+            _ => drop(app.ask("command 81")),
+        }
+        see(&mut app, page);
+        app.menu_from("button computers");
+        app.choose("Add a Computer…");
+        says(&mut app, "computers card", " add");
+        app.ask("select-all");
+        app.ask(&format!("commit dev@there{at}"));
+        says(&mut app, "computers-field address", &format!(" text dev@there{at}"));
+        assert!(!app.scene().contains(page), "{page:?} is under the form: {}", app.scene());
+        send_key(&mut app, 0x35, 0);
+        until(|| !app.scene().contains("\ncomputers card "));
+    }
+    // The file alone is of the Terminal: nothing of the address is in it.
+    see(&mut app, "\nfiles-lines ");
+    app.ask("select-all");
+    let words = app.ask("copy");
+    assert!(words.contains("Original") && !words.contains("there"), "{words}");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert!(app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text ")), "{}", app.scene());
+}
+
 #[test]
 fn one_that_fails_keeps_what_was_typed_says_why_and_is_left_out_until_it_connects() {
     let (here, there) = (Client::new(), Client::new());

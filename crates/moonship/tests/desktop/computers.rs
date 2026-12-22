@@ -407,3 +407,137 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     see(&mut app, "active-computer local ");
     called(&mut app, "Server");
 }
+
+/// The computers in the computer button's menu, and one of them chosen.
+#[track_caller]
+fn choose_computer(app: &mut App, name: &str) {
+    // The button is as wide as the name of the computer in front.
+    app.still();
+    let menu = app.menu_from("button computers");
+    assert!(menu.iter().any(|item| item == name), "no {name} in {menu:?}");
+    app.choose(name);
+}
+
+const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+
+/// What is written on the page new work is written on.
+fn task_written(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find(|line| line.starts_with("new-words field ")).unwrap_or_else(|| panic!("no page for new work: {scene}"));
+    line.split_once(" text ").unwrap().1.to_owned()
+}
+
+/// The page new work is written on is of one computer: once another is
+/// chosen it is gone, so that Return starts nothing on the one left, and its
+/// words are on the next page opened there.
+#[test]
+fn new_work_half_written_leaves_with_its_computer_and_starts_on_the_one_it_is_opened_on() {
+    let pair = Pair::new();
+    // One path that is a project on both computers.
+    let folder = pair.here.0.join("Both");
+    std::fs::create_dir_all(&folder).unwrap();
+    for host in [&pair.here, &pair.there] {
+        let out = host.command(&["open", "--", "cat"]).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Both").is_some_and(|row| row.front) && app.row("studio.Both").is_some());
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Fix the paste");
+    choose_computer(&mut app, "studio");
+    see(&mut app, "active-computer studio ");
+    assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(task_written(&mut app), "Fix the paste");
+    until(|| !app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off")));
+    send_key(&mut app, 0x24, 0);
+    until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
+    assert!(!pair.here.ok(&["projects", "list"]).contains("Fix the paste"));
+}
+
+/// The pages of the middle close with their computer, and a file waits in
+/// its tab, with what was written in it and is not saved.
+#[test]
+fn a_computer_chosen_in_the_menu_comes_without_the_page_or_the_file_of_the_one_before() {
+    let pair = Pair::new();
+    terminal_in(&pair.here, "Orbit", "Orbit shell");
+    terminal_in(&pair.there, "Atlas", "Atlas shell");
+    let notes = pair.here.0.join("Orbit/notes.txt");
+    std::fs::write(&notes, "Original").unwrap();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
+    for (command, page) in [(402, "\nissues "), (400, "\ntasks "), (121, "\npulls ")] {
+        app.ask(&format!("command {command}"));
+        see(&mut app, page);
+        choose_computer(&mut app, "studio");
+        see(&mut app, "active-computer studio ");
+        assert!(!app.scene().contains(page), "{page:?} stays: {}", app.scene());
+        choose_computer(&mut app, THIS);
+        see(&mut app, "active-computer local ");
+    }
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfiles-lines ");
+    app.ask("select-all");
+    app.ask("commit Written here");
+    choose_computer(&mut app, "studio");
+    see(&mut app, "active-computer studio ");
+    until(|| !app.scene().contains("\nfiles-lines "));
+    app.ask("commit for-the-shell");
+    until(|| pair.there.ok(&["read", "1"]).contains("for-the-shell"));
+    choose_computer(&mut app, THIS);
+    see(&mut app, "active-computer local ");
+    app.click("file-tab notes.txt");
+    see(&mut app, "\nfiles-lines ");
+    app.ask("select-all");
+    assert!(app.ask("copy").contains("Written here"), "{}", app.scene());
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "Original");
+}
+
+/// One that connects only once it is chosen, in the menu or by its heading,
+/// comes without them too: what was in front is put away as it is chosen and
+/// does not come back over it.
+#[test]
+fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() {
+    let pair = Pair::new();
+    terminal_in(&pair.here, "Orbit", "Orbit shell");
+    terminal_in(&pair.there, "Atlas", "Atlas shell");
+    std::fs::write(pair.here.0.join("Orbit/notes.txt"), "Original").unwrap();
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.row("studio.Atlas").is_some());
+    let ways = [("\nissues ", true), ("new-workspace page ", true), ("new-workspace page ", false), ("\nfiles-lines ", true), ("\nfiles-lines ", false)];
+    for (at, (what, from_menu)) in ways.into_iter().enumerate() {
+        pair.run(&["bridge", "disconnect", "studio"]);
+        until(|| offline(&mut app));
+        match what {
+            "\nissues " => {
+                app.ask("command 402");
+            }
+            "\nfiles-lines " => {
+                app.show_files("file notes.txt");
+                app.click("explorer-file notes.txt");
+            }
+            _ => {
+                app.ask("command 81");
+            }
+        }
+        see(&mut app, what);
+        if from_menu {
+            choose_computer(&mut app, "studio");
+        } else {
+            app.click("computer studio");
+        }
+        until(|| !app.scene().contains(what));
+        see(&mut app, "active-computer studio ");
+        app.ask(&format!("commit words-{at} "));
+        until(|| pair.there.ok(&["read", "1"]).contains(&format!("words-{at}")));
+        assert!(!app.scene().contains(what), "{what:?} is over studio: {}", app.scene());
+        choose_computer(&mut app, THIS);
+        see(&mut app, "active-computer local ");
+    }
+}

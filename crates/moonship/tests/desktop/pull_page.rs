@@ -228,6 +228,45 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
     back(&mut app, "a new Terminal");
 }
 
+/// Its tab is of its computer: another one chosen in the computer button's
+/// menu comes without it, and back here it is as it was left.
+#[test]
+fn a_pull_requests_tab_stays_with_its_computer_and_comes_back_with_the_reply_begun() {
+    let pair = Pair::new();
+    install_in(&pair.here, "gh", GH);
+    at_github(&pair.here);
+    let folder = pair.here.0.join("Orbit");
+    let out = pair.here.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(&folder).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    pair.here.ok(&["focus", "1"]);
+    terminal_in(&pair.there, "Harbor", "Shell");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| app.row("studio.Harbor").is_some());
+    see(&mut app, " View #128\n");
+    app.click("ship pull");
+    see(&mut app, "\npr check-0 ");
+    app.click("pr tab-conversation");
+    see(&mut app, "\npr reply-0 ");
+    app.click("pr reply-0");
+    app.ask("paste Half a thought");
+    see(&mut app, " focus text Half a thought\n");
+    let pull = front(&app.scene());
+    app.menu_from("button computers");
+    app.choose("studio");
+    see(&mut app, "active-computer studio ");
+    assert!(!app.scene().contains("\npr "), "{}", app.scene());
+    app.ask("commit for-the-shell");
+    until(|| pair.there.ok(&["read", "1"]).contains("for-the-shell"));
+    app.still();
+    app.menu_from("button computers");
+    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This computer" });
+    see(&mut app, "active-computer local ");
+    app.click(&pull);
+    see(&mut app, " text Half a thought\n");
+}
+
 /// A stand-in for gh with the open pull requests of team/Orbit, for the
 /// page of them all; none is closed or merged, and it knows nothing else.
 const LIST_GH: &str = r#"#!/bin/sh
