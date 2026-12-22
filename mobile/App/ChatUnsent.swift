@@ -121,9 +121,12 @@ struct UnsentQuestion: ViewModifier {
         }
     }
 
-    /// Not over another question, nor while the app is locked.
+    /// Not over another question or a picker, nor while the app is locked:
+    /// the system shows one at a time.
     private var asked: Asked? {
-        guard !fleet.locked, fleet.notice == nil, fleet.panel == nil else { return nil }
+        guard !fleet.locked, fleet.notice == nil, fleet.current?.notice == nil, fleet.panel == nil,
+            fleet.picker.source == nil
+        else { return nil }
         return fleet.computers.lazy.map { host in
             let chats = host.unsent.chats
             return Asked(host: host, chats: chats, messages: UnsentMessages.messages(for: chats))
