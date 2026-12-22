@@ -4343,6 +4343,55 @@ fn words_gone_on_with_under_a_question_answer_nothing() {
     until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["blue"]"#)));
 }
 
+/// A press is for what was seen where it falls: the second one of a double
+/// click answers no further question of the card, and one just as a card
+/// comes, meant for what stood there before, answers nothing.
+#[test]
+fn a_press_meant_for_what_was_there_before_answers_nothing() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]},{"id":"q2","title":"Which size?","choices":[{"id":"small","name":"Small"},{"id":"large","name":"Large"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Took it."}]}
+{"after":3000,"hold":true,"set":[{"id":"i5","kind":"ask","turn":"i2","of":"allow","title":"Run this command?","code":"cargo bench","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"i6","kind":"text","turn":"i2","text":"Ran it."}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card option-1 ");
+    let (x, y) = app.center_of("talk-card option-1");
+    app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    app.at_once(&[format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(answer_of(&host, &id, "i3"), None);
+    see(&mut app, " question 2 at 0 chosen  ");
+    // Where the Allow of the next card will stand.
+    let (x, y) = {
+        let other = Client::new();
+        play(&other, &approval(0));
+        let mut app = open(&other);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-card choice-allow ");
+        app.center_of("talk-card choice-allow")
+    };
+    app.click("talk-card option-2");
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["red"]"#) && a.contains(r#""q2":["large"]"#)));
+    // It comes three seconds after that answer, and is pressed there again
+    // and again until a moment after it came.
+    let answered = std::time::Instant::now();
+    while answered.elapsed() < std::time::Duration::from_millis(3250) {
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(answer_of(&host, &id, "i5"), None);
+    app.click("talk-card choice-allow");
+    until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains(r#""choice":"allow""#)));
+}
+
 /// What was written after a command that could not be done is in the field
 /// again, as it was written, with why over it: the question of a side
 /// question asked before the first answer, or that the agent has no record

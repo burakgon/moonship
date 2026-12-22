@@ -37,9 +37,10 @@ pub const GUARD: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(700);
 /// What the field says of words written before a card, sent while it asks.
 const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
-/// How soon after an answer given here the next card is the one awaited,
-/// and how long that one takes no press: a double click is for the one it
-/// began on.
+/// How soon after an answer given here the next card is the one awaited;
+/// and how long what a card shows takes no press once it came: a double
+/// click is for the question it began on, and a press just as a card comes is
+/// for what was there before it.
 const NEXT: Duration = Duration::from_secs(3);
 const CLICK: Duration = Duration::from_millis(400);
 
@@ -95,6 +96,9 @@ pub struct Asking {
     /// Whether it was drawn: until then a press or a key meant for what
     /// was on the screen before is not its (0.31).
     pub drawn: bool,
+    /// When what it shows came to its place: the card as it was first drawn,
+    /// or the next of its questions.
+    pub came: Option<Instant>,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -466,7 +470,12 @@ impl Talk {
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
         let elsewhere = matches!(pick, Pick::SignIn) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
-        elsewhere || !self.on_its_way() && !self.under_the_press()
+        elsewhere || !self.on_its_way() && !self.under_the_press() && !self.just_came()
+    }
+
+    /// Whether what the card shows has only just come to its place.
+    fn just_came(&self) -> bool {
+        self.asking.as_ref().and_then(|a| a.came).is_some_and(|came| came.elapsed() < CLICK)
     }
 
     /// A press on a card.

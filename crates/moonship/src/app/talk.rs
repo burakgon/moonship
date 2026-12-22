@@ -436,6 +436,14 @@ impl Talks {
         })
     }
 
+    /// What the cards on the screen show has been seen there, as the window's
+    /// tests see it when it is told to them: a press from now on is for it.
+    pub fn seen(&mut self) {
+        for asking in self.talks.get_mut().iter_mut().filter_map(|talk| talk.asking.as_mut()) {
+            asking.came = None;
+        }
+    }
+
     /// Whether the pointer was pressed in a chat and is held still.
     pub fn held(&self) -> bool {
         self.held.is_some()

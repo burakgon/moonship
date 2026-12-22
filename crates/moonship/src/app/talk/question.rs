@@ -308,6 +308,7 @@ impl Talk {
         let questions = ask.j.arr("questions");
         if a.question + 1 < questions.len() {
             (a.question, a.at, a.reveal, a.writing) = (a.question + 1, 0, true, false);
+            a.came = Some(Instant::now());
             return;
         }
         // The agent does not ask it this moment: no answer goes to it, and

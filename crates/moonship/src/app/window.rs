@@ -4411,6 +4411,7 @@ impl Viewer {
                 self.settle_as_drawn();
                 let (what, scene) = (what.join(" "), self.describe());
                 super::page::seen();
+                self.talks.seen();
                 let place = scene.lines().find_map(|line| line.strip_prefix(&what)?.strip_prefix(' ')).map(|line| line.split(' ').map_while(|n| n.parse().ok()).collect::<Vec<i32>>());
                 reply(match place.as_deref() {
                     Some(&[x, y, width, height, ..]) => {
@@ -4588,6 +4589,7 @@ impl Viewer {
                 self.settle_as_drawn();
                 reply_text(&self.describe());
                 super::page::seen();
+                self.talks.seen();
             }
             ["menus"] => match view.menus() {
                 Ok(menus) => reply_text(&menus),

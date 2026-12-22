@@ -340,8 +340,9 @@ impl Talk {
         // The card on the screen now is the one followed.
         if self.open_ask().is_some()
             && let Some(a) = self.asking.as_mut()
+            && !std::mem::replace(&mut a.drawn, true)
         {
-            a.drawn = true;
+            a.came = Some(Instant::now());
         }
         caret.filter(|_| caret_here)
     }
