@@ -115,7 +115,9 @@ struct FolderPage: View {
         .modifier(Transfers(host: host, terminal: terminal, listing: listing, front: front, insert: insert))
         .nameAlert(
             Text(files.making == .file ? "New Text File" : "New Folder"),
-            item: Binding(get: { front ? files.making : nil }, set: { files.making = $0 }), text: $files.name,
+            // The app lock takes the question away, not what is asked.
+            item: Binding(get: { front ? files.making : nil }, set: { if !fleet.locked { files.making = $0 } }),
+            text: $files.name,
             prompt: Text(files.making == .file ? "File name" : "Folder name"), confirm: Text("Create"),
             message: Text(verbatim: title(listing.path)), confirmID: "file-create"
         ) { making, name in

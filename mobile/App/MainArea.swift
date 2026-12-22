@@ -413,7 +413,7 @@ struct SessionMenu: View, Equatable {
             }
         }
         Section {
-            Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, terminal.id) }
+            Button("Rename Tab…", systemImage: "pencil") { fleet.rename(terminal.id, on: host) }
             Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
         }
     }

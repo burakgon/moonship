@@ -90,7 +90,7 @@ struct PullsPage: View {
     /// Its page stands on a Terminal of its workspace. Where none is open
     /// there it is read on GitHub.
     @ViewBuilder private func row(_ note: PullNote, on host: Computer) -> some View {
-        let row = host.projects.rows.first { $0.workspace?.id.word == note.workspace }
+        let row = host.projects.row(of: note.workspace)
         let project = row.map { ReviewSource.visible(host.projects.projectName($0)) } ?? ""
         let name = row?.workspace.map { host.projects.workspaceName($0) } ?? "#\(note.number)"
         Group {

@@ -133,6 +133,10 @@ final class ProjectDraft: Identifiable {
     private(set) var message: String?
     /// It cannot be written in its place; a copy beside it can.
     private(set) var copyHelps = false
+    /// A copy's name is being asked for, and what is written for it: a page
+    /// forgets its questions as the app lock falls, the draft does not.
+    var copying = false
+    var copy = ""
     /// The name that a copy of it could not be written under.
     @ObservationIgnored var refusedCopy: String?
     /// What was just done, until it was read.

@@ -832,10 +832,10 @@ struct InboxPage: View {
             fleet.select(host, id)
             if !host.online { fleet.reconnect(host) }
         case .workspace(let word):
-            guard let workspace = workspace(word, on: host) else { return say(Self.gone) }
+            guard let workspace = host.projects.row(of: word) else { return say(Self.gone) }
             fleet.open(workspace, on: host)
         case .pull(let word, let page):
-            if let workspace = workspace(word, on: host), let tab = host.projects.preferred(in: workspace) {
+            if let workspace = host.projects.row(of: word), let tab = host.projects.preferred(in: workspace) {
                 fleet.open(.pull, of: tab, on: host)
             } else if let page {
                 openURL(page)
@@ -859,10 +859,6 @@ struct InboxPage: View {
         case .gone: say(Self.gone)
         case .nowhere: break
         }
-    }
-
-    private func workspace(_ word: String, on host: Computer) -> Projects.Row? {
-        host.projects.rows.first { $0.workspace?.id.word == word }
     }
 
     private static var gone: String { String(localized: "Its tab and its workspace are no longer there.") }

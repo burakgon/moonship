@@ -5,15 +5,6 @@ import SwiftUI
 /// in its project; its name and its place in the list change by its swipe.
 struct ProjectsPage: View {
     @Environment(Fleet.self) private var fleet
-    @State private var renaming: Named?
-    @State private var name = ""
-
-    /// A project whose name is being written.
-    private struct Named {
-        let host: Computer
-        let root: String
-        let name: String
-    }
 
     /// What a computer has to show here.
     private enum Stand: Equatable {
@@ -59,14 +50,6 @@ struct ProjectsPage: View {
         .navigationSubtitle(PlaceFoot.subtitle(lone) ?? Text(verbatim: ""))
         .toolbar { ToolbarItem(placement: .topBarTrailing) { adds } }
         .refreshable { for host in able { host.projects.refresh(on: host) } }
-        .nameAlert(
-            Text("Rename Project"), item: $renaming, text: $name,
-            prompt: Text(verbatim: renaming.map { ($0.root as NSString).lastPathComponent } ?? ""),
-            confirm: Text("Rename"), confirmID: "project-rename"
-        ) { asked, name in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if name != asked.name { change(["settings", asked.root, "name", name], on: asked.host) }
-        }
     }
 
     /// A folder of a computer becomes a project: where several can take one,
@@ -99,12 +82,7 @@ struct ProjectsPage: View {
             if !host.online, lone == nil { AwayLine(host: host).planeRow() }
             ForEach(host.projects.told) { group in
                 if let primary = group.primary {
-                    ProjectLine(host: host, group: group, primary: primary) {
-                        name = $0
-                        renaming = Named(host: host, root: primary.root, name: $0)
-                    } change: {
-                        change($0, on: host)
-                    }
+                    ProjectLine(host: host, group: group, primary: primary) { change($0, on: host) }
                 }
             }
         case .away: if lone == nil { AwayLine(host: host).planeRow() }
@@ -165,7 +143,6 @@ private struct ProjectLine: View {
     let host: Computer
     let group: Projects.Group
     let primary: ProjectWorkspace
-    let rename: (String) -> Void
     let change: ([String]) -> Void
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
@@ -211,8 +188,10 @@ private struct ProjectLine: View {
                 // Its row stays until the question under it is answered.
                 Button("Remove…", systemImage: "minus.circle", action: remove).tint(Ink.failed)
                     .accessibilityIdentifier("project-remove")
-                Button("Rename…", systemImage: "pencil") { rename(group.name) }.tint(Color(white: 0.42))
-                    .accessibilityIdentifier("project-name")
+                Button("Rename…", systemImage: "pencil") {
+                    fleet.panel = .name(.project(host.id, primary.root))
+                }
+                .tint(Color(white: 0.42)).accessibilityIdentifier("project-name")
             }
         }
         .askBeside(

@@ -362,7 +362,7 @@
                     guard let terminal = host.terminals[id], !terminal.showsChatView else { return "no Terminal in front" }
                     terminal.openCompose()
                 case "send": panel = .send(host.id, id)
-                case "rename": panel = .rename(host.id, id)
+                case "rename": rename(id, on: host)
                 case "close": panel = .close(host.id, id)
                 case "copy": panel = .copyMode(host.id, id)
                 case "about":

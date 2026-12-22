@@ -366,6 +366,11 @@ final class Projects {
         if let row = row(for: terminal) { last[row.id] = terminal }
     }
 
+    /// A workspace by its id in the computer's list, and a project by its
+    /// folder, as the computer told them last.
+    func row(of workspace: String) -> Row? { rows.first { $0.workspace?.id.word == workspace } }
+    func group(of root: String) -> Group? { told.first { $0.primary?.root.utf8.elementsEqual(root.utf8) == true } }
+
     func row(for terminal: TerminalID?) -> Row? {
         guard let terminal else { return nil }
         return groups.lazy.flatMap(\.workspaces).first { $0.terminals.contains(terminal) }

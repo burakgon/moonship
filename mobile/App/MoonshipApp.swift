@@ -253,7 +253,8 @@ struct WindowRoot: View {
             if presented == .question && next == nil { fleet.panelDismissed?() }
             if presented == nil || presented == .question { presented = next }
         }
-        .modifier(TabQuestions(ready: presented == .question))
+        .modifier(NameQuestion(ready: presented == .question))
+        .modifier(CloseQuestion(ready: presented == .question))
         .sheet(isPresented: displaying(.sheet), onDismiss: panelDidDismiss) {
             WorkspaceSheet(style: .sheet)
         }
@@ -441,8 +442,8 @@ struct PanelContent: View {
         case .sessions(let h):
             if let c = host(h) { SessionsView(host: c) } else { unavailable }
         case .settings: MoreSheet(first: .row(.settings))
-        // Asked by the system's questions (`TabQuestions`), never in a sheet.
-        case .rename, .close: EmptyView()
+        // Asked by the system's questions, never in a sheet.
+        case .name, .close: EmptyView()
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         case .options(let h): if let c = host(h) { OptionsSheet(host: c) } else { unavailable }

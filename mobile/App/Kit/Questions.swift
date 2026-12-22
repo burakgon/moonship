@@ -16,6 +16,10 @@ struct NameAlert<Item>: ViewModifier {
     let confirm: Text
     var message: Text?
     var confirmID: String?
+    /// It is a name for a program: the keyboard changes nothing in it.
+    var literal = false
+    /// Whether what is written can be the name.
+    var takes: (String) -> Bool = { _ in true }
     let onConfirm: (Item, String) -> Void
 
     func body(content: Content) -> some View {
@@ -25,10 +29,12 @@ struct NameAlert<Item>: ViewModifier {
         return content.inSystemInk {
             $0.alert(title, isPresented: shown, presenting: item) { item in
                 TextField(text: $text, prompt: prompt) { prompt }
+                    .textInputAutocapitalization(literal ? .never : nil).autocorrectionDisabled(literal)
                 Button(role: .cancel) {} label: { Text("Cancel") }
                 Button { onConfirm(item, text) } label: { confirm }
-                    .keyboardShortcut(.defaultAction)
-                    .identified(confirmID)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!takes(text))
+                .identified(confirmID)
             } message: { _ in
                 if let message { message }
             }
@@ -87,12 +93,13 @@ extension View {
     /// Asks for a name while `item` holds what is named; gives it back with the name typed.
     func nameAlert<Item>(
         _ title: Text, item: Binding<Item?>, text: Binding<String>, prompt: Text, confirm: Text,
-        message: Text? = nil, confirmID: String? = nil, onConfirm: @escaping (Item, String) -> Void
+        message: Text? = nil, confirmID: String? = nil, literal: Bool = false,
+        takes: @escaping (String) -> Bool = { _ in true }, onConfirm: @escaping (Item, String) -> Void
     ) -> some View {
         modifier(
             NameAlert(
                 title: title, item: item, text: text, prompt: prompt, confirm: confirm, message: message,
-                confirmID: confirmID, onConfirm: onConfirm))
+                confirmID: confirmID, literal: literal, takes: takes, onConfirm: onConfirm))
     }
 
     /// Asks for a name while `isPresented` is on.

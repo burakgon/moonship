@@ -1,29 +1,17 @@
 import MoonshipBridge
 import SwiftUI
 
-/// Renaming and closing a tab, asked by the system's own questions over
-/// whatever is in front: from a tab's menu, the session's "…", a row of the
-/// list or ⌘W. `Panel.rename` and `Panel.close` hold what is asked.
-struct TabQuestions: ViewModifier {
+/// Closing a tab, asked by the system's own question over whatever is in
+/// front: from a tab's menu, the session's "…", a row of the list or ⌘W.
+/// `Panel.close` holds what is asked.
+struct CloseQuestion: ViewModifier {
     /// Nothing else is shown over the window: a sheet that was in front is away.
     let ready: Bool
     @Environment(Fleet.self) private var fleet
-    @State private var name = ""
     /// What closing the tab would end, read before it is asked.
     @State private var closing: Closing?
 
     private func host(_ id: UUID) -> Computer? { fleet.computers.first { $0.id == id } }
-
-    private var renaming: Binding<TabAsked?> {
-        Binding(
-            get: {
-                guard ready, case .rename(let h, let id) = fleet.panel, host(h)?.terminals[id] != nil else {
-                    return nil
-                }
-                return TabAsked(host: h, id: id)
-            },
-            set: { if $0 == nil, case .rename = fleet.panel { fleet.panel = nil } })
-    }
 
     /// The close asked now, once what it ends is read.
     private var asked: Closing? {
@@ -35,25 +23,6 @@ struct TabQuestions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .nameAlert(
-                Text("Rename Tab"), item: renaming, text: $name, prompt: Text(verbatim: programTitle),
-                confirm: Text("Rename"), confirmID: "confirm-rename"
-            ) { asked, name in
-                guard let host = host(asked.host), host.online else { return }
-                host.perform(.rename(asked.id, name))
-            }
-            .onChange(of: renaming.wrappedValue) { before, asked in
-                // The field starts with the name given, empty where the tab follows its program;
-                // after the app lock, which only took the question away, with what was written.
-                if let asked {
-                    name = fleet.forms[.name(asked)] ?? host(asked.host)?.facts[asked.id]?.name ?? ""
-                } else if let before, !fleet.locked {
-                    fleet.forms[.name(before)] = nil
-                    // The tab itself went: nothing is asked of it any more.
-                    if case .rename(before.host, before.id) = fleet.panel { fleet.panel = nil }
-                }
-            }
-            .onChange(of: name) { if let asked = renaming.wrappedValue { fleet.forms[.name(asked)] = name } }
             // An alert: a dialog's arrow would point at whatever stands in the
             // middle, another tab's row in the list.
             .alert(
@@ -87,13 +56,6 @@ struct TabQuestions: ViewModifier {
     private var closeAsked: TabAsked? {
         guard case .close(let h, let id) = fleet.panel else { return nil }
         return TabAsked(host: h, id: id)
-    }
-
-    /// What the tab is called while its name is empty: its program's title.
-    private var programTitle: String {
-        guard case .rename(let h, let id) = fleet.panel, var facts = host(h)?.facts[id] else { return "" }
-        facts.name = ""
-        return facts.displayName
     }
 
     private func close(_ closing: Closing, helpers: [TerminalID]) {

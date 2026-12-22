@@ -25,7 +25,7 @@ final class FormWordsTests: XCTestCase {
         private let before: UIWindow?
         private let lock = Preferences.shared.lock
         var host: Computer { computer.host }
-        var tab: TabAsked { TabAsked(host: host.id, id: 1) }
+        var tab: NameAsked { .tab(TabAsked(host: host.id, id: 1)) }
 
         init() async throws {
             for _ in 0..<200 where UIApplication.shared.connectedScenes.isEmpty {
@@ -115,6 +115,16 @@ final class FormWordsTests: XCTestCase {
                 page as? UINavigationController ?? page.children.lazy.compactMap(find).first
             }
             return over.flatMap(find)?.topViewController?.navigationItem.title
+        }
+
+        /// The field of the system's question that asks for a name.
+        func question(line: UInt = #line) async throws -> UITextField {
+            func field() -> UITextField? {
+                guard let alert = over as? UIAlertController, !alert.isBeingDismissed else { return nil }
+                return alert.textFields?.first
+            }
+            try await until("The name is not asked for", line: line) { field() != nil }
+            return try XCTUnwrap(field())
         }
 
         /// Writes in a field, in place of what stands in it, once the page
@@ -249,21 +259,15 @@ final class FormWordsTests: XCTestCase {
         let stage = try await Stage()
         defer { stage.close() }
         let fleet = stage.fleet
-        func name() async throws -> UITextField {
-            try await stage.until("The name is not asked for") {
-                (stage.over as? UIAlertController)?.textFields?.isEmpty == false
-            }
-            return try XCTUnwrap((stage.over as? UIAlertController)?.textFields?.first)
-        }
-        fleet.panel = .rename(stage.host.id, 1)
-        let first = try await name()
+        fleet.rename(1, on: stage.host)
+        let first = try await stage.question()
         XCTAssertEqual(first.text, "Build")
         try await stage.write("Deploy", in: first)
         try await stage.until("It is not the window's") { fleet.forms[.name(stage.tab)] == "Deploy" }
 
         try await stage.leave()
         stage.enter()
-        let second = try await name()
+        let second = try await stage.question()
         XCTAssertEqual(second.text, "Deploy")
 
         // Left without an answer, it is asked anew the next time.
@@ -271,13 +275,129 @@ final class FormWordsTests: XCTestCase {
         try await stage.until("The question is still there") {
             stage.over == nil && fleet.forms[.name(stage.tab)] == nil
         }
-        fleet.panel = .rename(stage.host.id, 1)
-        let third = try await name()
+        fleet.rename(1, on: stage.host)
+        let third = try await stage.question()
         XCTAssertEqual(third.text, "Build")
 
-        // The tab goes while its name is asked for: the window has its keys again.
-        stage.host.terminals[1] = nil
-        try await stage.until("The question of a tab that went is still asked") { fleet.panel == nil }
+        // The tab goes while its name is asked for, and while that waits
+        // behind the lock: the window has its keys again.
+        let tab = try XCTUnwrap(stage.host.terminals[1])
+        for locked in [false, true] {
+            stage.host.terminals[1] = tab
+            fleet.rename(1, on: stage.host)
+            _ = try await stage.question()
+            if locked { try await stage.leave() }
+            stage.host.terminals[1] = nil
+            if locked { stage.enter() }
+            try await stage.until("The question of a tab that went is still asked") {
+                fleet.acceptsNavigation && fleet.panel == nil && stage.over == nil
+            }
+            XCTAssertNil(fleet.forms[stage.tab.field])
+        }
+    }
+
+    /// A workspace, a project and a session are asked for in that question
+    /// too, each with words of its own.
+    func testTheNameOfAWorkspaceAProjectAndASessionOutlivesTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        let item = try XCTUnwrap(host.projects.row(for: 1)?.workspace)
+        let named: [(NameAsked, String)] = [
+            (.workspace(host.id, item.id.word), item.name), (.project(host.id, item.root), item.project),
+            (.session(host.id, .tmux), ""),
+        ]
+        for (asked, now) in named {
+            fleet.panel = .name(asked)
+            let first = try await stage.question()
+            XCTAssertEqual(first.text, now)
+            try await stage.write("Lunar", in: first)
+            try await stage.until("It is not the window's") { fleet.forms[asked.field] == "Lunar" }
+            XCTAssertNil(fleet.forms[stage.tab.field])
+
+            try await stage.leave()
+            stage.enter()
+            let second = try await stage.question()
+            XCTAssertEqual(second.text, "Lunar")
+            fleet.panel = nil
+            try await stage.until("The question is still there") {
+                stage.over == nil && fleet.forms[asked.field] == nil
+            }
+        }
+    }
+
+    /// Why a name was refused is said, and the name stands in the question
+    /// the next time. Taken, it is gone from it.
+    func testANameThatIsRefusedStandsInItsQuestionAgain() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        let item = try XCTUnwrap(host.projects.row(for: 1)?.workspace)
+        let workspace = NameAsked.workspace(host.id, item.id.word)
+        stage.computer.answers["rename"] = { _ in "Not that one." }
+        fleet.answer(workspace, "Lunar")
+        try await stage.until("It is not said") { fleet.notice == "Not that one." }
+        XCTAssertEqual(fleet.forms[workspace.field], "Lunar")
+        fleet.notice = nil
+        try await stage.until("The notice is still there") { stage.over == nil }
+        fleet.panel = .name(workspace)
+        let field = try await stage.question()
+        XCTAssertEqual(field.text, "Lunar")
+
+        stage.computer.answers["rename"] = { words in
+            """
+            {"version":1,"workspaces":[{"id":"\(words[1])","root":"\(item.root)","project":"shop","name":"\(words[2])",\
+            "folder":"\(item.folder)","branch":"topic","terminals":[1],"git":true,"deletable":true}],"agents":[]}
+            """
+        }
+        fleet.answer(workspace, "Lunar")
+        try await stage.until("It is still kept") { fleet.forms[workspace.field] == nil }
+        XCTAssertNil(fleet.notice)
+        XCTAssertEqual(host.projects.row(of: item.id.word)?.workspace?.name, "Lunar")
+        fleet.panel = nil
+
+        // A project's page says it at its foot, and a computer that is away is not asked.
+        let project = NameAsked.project(host.id, item.root)
+        host.disconnect()
+        fleet.answer(project, "Moon")
+        try await stage.until("It is not said") {
+            fleet.morePlace.said?.words == String(localized: "Connect to the computer first.")
+        }
+        XCTAssertEqual(fleet.forms[project.field], "Moon")
+        XCTAssertNil(fleet.notice)
+    }
+
+    /// The session's own pages ask for names as well: the model of each keeps
+    /// what is written, and the page asks again.
+    func testTheNameOfANewFolderAndOfACopyOutlivesTheAppLock() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        let files = stage.computer.terminal.files
+        fleet.open(.folder("/home/test"), of: 1, on: host)
+        files.make(.folder)
+        try await stage.write("Notes", in: stage.question())
+        try await stage.until("It is not the files'") { files.name == "Notes" }
+        try await stage.leave()
+        stage.enter()
+        let folder = try await stage.question()
+        XCTAssertEqual(folder.text, "Notes")
+        files.making = nil
+        try await stage.until("The question is still there") { stage.over == nil }
+
+        let draft = FileShelf.of(host).one(ProjectDraft(.new("/home/test/new.txt"), root: ""))
+        files.show(draft, line: nil) { fleet.open($0, of: 1, on: host) }
+        draft.copying = true
+        try await stage.write("Moon.txt", in: stage.question())
+        try await stage.until("It is not the draft's") { draft.copy == "Moon.txt" }
+        try await stage.leave()
+        stage.enter()
+        let copy = try await stage.question()
+        XCTAssertEqual(copy.text, "Moon.txt")
+        draft.copying = false
+        try await stage.until("The question is still there") { stage.over == nil }
+        fleet.closePages()
+        draft.discard()
     }
 
     func testAComputersPageInASheetComesBackWhereItWas() async throws {

@@ -321,8 +321,6 @@ struct WorkspaceList: View {
     @State private var searching = false
     /// Its field has the keyboard.
     @FocusState private var typing: Bool
-    @State private var renaming: (Computer, ProjectWorkspace)?
-    @State private var title = ""
     /// The projects folded on this phone: a line for each, its computer and
     /// its folder there.
     @AppStorage("folded-projects") private var foldedLines = ""
@@ -347,9 +345,6 @@ struct WorkspaceList: View {
     @State private var sessions: [UUID: ShellSessions] = [:]
     /// Asks the multiplexers anew.
     @State private var sessionsAsked = UUID()
-    /// The SSH computer a session is opened on by its name.
-    @State private var naming: UUID?
-    @State private var sessionName = ""
 
     private var size: ListMetrics { ListMetrics(beside: beside, scale: scale) }
     /// The computers whose plans can be asked now.
@@ -464,36 +459,6 @@ struct WorkspaceList: View {
         // computer that comes while it is used is read as it comes.
         .onChange(of: searching ? fleet.computers.filter(\.resumes).map(\.id) : []) { _, ids in
             for host in fleet.computers where ids.contains(host.id) { host.conversations.freshen(on: host) }
-        }
-        .alert(
-            "Rename Workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
-        ) {
-            TextField("Name", text: $title)
-            Button("Rename") {
-                guard let (host, item) = renaming else { return }
-                let value = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                update(host) { try await $0.renameProject(item.id, name: value) }
-            }
-            .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.utf8.count > 512)
-            Button("Cancel", role: .cancel) {}
-        }
-        // A session by its name: attached to where it is on the computer,
-        // made where it is not.
-        .inSystemInk {
-            $0.alert(
-                Text("New Session"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
-                presenting: naming
-            ) { id in
-                TextField("Session name", text: $sessionName).literalInput()
-                Button("Cancel", role: .cancel) {}
-                Button("Open") {
-                    guard let host = fleet.computers.first(where: { $0.id == id }) else { return }
-                    host.newShell(.init(program: tool(of: host), session: sessionName), create: true)
-                }
-                // The question's own answer, once the name can be a session's.
-                .keyboardShortcut(.defaultAction)
-                .disabled(!Multiplexer.valid(sessionName))
-            }
         }
     }
 
@@ -700,12 +665,6 @@ struct WorkspaceList: View {
         .accessibilityIdentifier("listed-conversation-" + talk.title)
     }
 
-    private func update(_ host: Computer, action: @escaping (Bridge) async throws -> ProjectCatalog) {
-        Task {
-            do { try await host.projects.update(on: host, action) } catch { fleet.notice = error.localizedDescription }
-        }
-    }
-
     /// New: a workspace, as the field of a new one asks it; on the one
     /// computer reached by SSH, a shell or a session.
     @ViewBuilder private var newButton: some View {
@@ -734,9 +693,9 @@ struct WorkspaceList: View {
         Button("New Shell", systemImage: "apple.terminal") {
             host.newShell(.init(program: nil, session: ""), create: true)
         }
+        // Gone to where it is on the computer, made where it is not.
         Button("New Session…", systemImage: "rectangle.stack") {
-            sessionName = ""
-            naming = host.id
+            fleet.panel = .name(.session(host.id, tool(of: host)))
         }
         if let front = ShellSessions.front(host) {
             Section(front.session) {
@@ -1219,7 +1178,7 @@ struct WorkspaceList: View {
             }
             if host.terminals[id] != nil {
                 Section {
-                    Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
+                    Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
                     if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
                 }
                 Section {
@@ -1322,8 +1281,7 @@ struct WorkspaceList: View {
                 }
                 if host.projects.catalog?.workspaceTasks == true {
                     Button("Rename Workspace…", systemImage: "pencil") {
-                        title = item.name
-                        renaming = (host, item)
+                        fleet.panel = .name(.workspace(host.id, item.id.word))
                     }
                 }
                 if let mute, host.keepsList { MuteItem(host: host, row: mute, marking: marking) }

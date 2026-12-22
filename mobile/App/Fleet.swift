@@ -24,7 +24,8 @@ enum Panel: Identifiable {
     case browser(UUID)
     case live(UUID)
     case send(UUID, TerminalID)
-    case rename(UUID, TerminalID)
+    /// A name for a tab, a workspace or a project, or for a session.
+    case name(NameAsked)
     case close(UUID, TerminalID)
     /// The computers, over a window that has no places yet.
     case connections
@@ -33,14 +34,14 @@ enum Panel: Identifiable {
     case sessions(UUID)
     case copyMode(UUID, TerminalID)
 
-    /// A sheet, a cover, or one of the system's questions (renaming and
-    /// closing a tab), which `TabQuestions` asks.
+    /// A sheet, a cover, or one of the system's questions, which
+    /// `NameQuestion` and `CloseQuestion` ask.
     enum Presentation { case sheet, fullScreen, question }
 
     var presentation: Presentation {
         switch self {
         case .browser, .live: .fullScreen
-        case .rename, .close: .question
+        case .name, .close: .question
         default: .sheet
         }
     }

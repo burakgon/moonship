@@ -91,7 +91,7 @@ struct TerminalMenu: View {
                 fleet.changeForm(host, id)
             }
         }
-        Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
+        Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
         Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
     }
 }

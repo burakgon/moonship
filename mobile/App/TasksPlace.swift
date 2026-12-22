@@ -734,7 +734,7 @@ struct TaskPage: View {
             return .talk(talk)
         }
         return run.workspace.isEmpty
-            ? nil : host.projects.rows.first { $0.workspace?.id.word == run.workspace }.map(Way.workspace)
+            ? nil : host.projects.row(of: run.workspace).map(Way.workspace)
     }
 
     private func go(_ way: Way) {

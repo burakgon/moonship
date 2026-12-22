@@ -13,8 +13,8 @@ final class FormWords {
         case folder(UUID)
         /// The session of a computer that is made, or gone to by its name.
         case session(UUID)
-        /// What a tab is called from now on.
-        case name(TabAsked)
+        /// What a tab, a workspace or a project is called from now on.
+        case name(NameAsked)
         /// The address a computer is reached at directly.
         case direct(UUID)
         /// A text for a window, a page or a screen of a computer, by its id there.

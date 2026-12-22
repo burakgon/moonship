@@ -21,9 +21,9 @@ struct ProjectEditor: View {
     /// The computer's version is in sight, the draft behind it.
     @State private var theirs = false
     @State private var discarding = false
-    @State private var copying = false
-    @State private var copyName = ""
     @State private var copied: String?
+    /// The draft may stand in a tab and in a page over that: one of them asks.
+    @State private var inSight = false
 
     private var desk: TerminalDesk { TerminalDesk(host: host, terminal: terminal) }
     private var shownTheirs: SourceFile? { theirs ? draft.comparing : nil }
@@ -51,8 +51,11 @@ struct ProjectEditor: View {
                 .accessibilityIdentifier("project-discard-confirm")
         }
         .nameAlert(
-            Text("Save a Copy"), isPresented: $copying, text: $copyName, prompt: Text(verbatim: draft.name),
-            confirm: Text("Save"), confirmID: "project-copy-save"
+            Text("Save a Copy"),
+            isPresented: Binding(
+                get: { inSight && draft.copying }, set: { if !fleet.locked { draft.copying = $0 } }),
+            text: Bindable(draft).copy, prompt: Text(verbatim: draft.name), confirm: Text("Save"),
+            confirmID: "project-copy-save"
         ) { saveCopy(as: $0) }
         .onChange(of: draft.comparing == nil) { theirs = false }
         .onChange(of: draft.notice) { _, notice in if notice != nil { copied = nil } }
@@ -74,7 +77,11 @@ struct ProjectEditor: View {
         }
         // Saved, or read anew: its folder shows it as it is now.
         .onChange(of: draft.file.revision) { terminal.files.wrote(draft.whole) }
-        .onDisappear { FileShelf.of(host).flush() }
+        .onAppear { inSight = true }
+        .onDisappear {
+            inSight = false
+            FileShelf.of(host).flush()
+        }
     }
 
     /// The text under the bars and the foot; the computer's version stands
@@ -345,8 +352,8 @@ struct ProjectEditor: View {
     }
 
     private func startCopy() {
-        copyName = draft.copyName()
-        copying = true
+        draft.copy = draft.copyName()
+        draft.copying = true
     }
 
     /// Writes the draft beside the file under another name; the draft goes on.
