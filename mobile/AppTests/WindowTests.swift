@@ -163,6 +163,60 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(terminal.draft, "git logに")
     }
 
+    /// A sheet or a cover over the session has the keyboard for itself. That
+    /// does not put it away: the program has it again once nothing is over it.
+    func testWhatStandsOverASessionOnlyBorrowsItsKeyboard() async throws {
+        let scene = try await windowScene()
+        let window = UIWindow(windowScene: scene)
+        let previous = scene.keyWindow
+        let fleet = Fleet(windows: ProfileWindows())
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
+        host.state = .online
+        let terminal = Terminal(id: 1, host: host)
+        terminal.keyboard = true
+        terminal.ready = true
+        let canvas = TerminalCanvas(
+            terminal: terminal, active: true, type: TypeSettings(), openURL: { _ in }, activate: {}, paste: { _ in })
+        let root = UIHostingController(rootView: canvas.environment(fleet).environment(\.theme, .dark))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            previous?.makeKeyAndVisible()
+            fleet.shutdown()
+        }
+        func wait(for met: () -> Bool) async throws {
+            for _ in 0..<80 where !met() { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        try await wait { terminal.inputOwner?.isFirstResponder == true }
+        let input = try XCTUnwrap(terminal.inputOwner)
+        XCTAssertTrue(input.isFirstResponder)
+
+        // A page comes over it, with a field of its own.
+        fleet.panel = .browser(host.id)
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        root.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(terminal.keyboard)
+        // What goes on in the session meanwhile takes nothing from that field.
+        terminal.ready = false
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(field.isFirstResponder)
+        terminal.ready = true
+
+        field.removeFromSuperview()
+        fleet.panel = nil
+        try await wait { input.isFirstResponder }
+        XCTAssertTrue(input.isFirstResponder && terminal.keyboard)
+
+        // Put away by the person, it stays away.
+        XCTAssertTrue(input.resignFirstResponder())
+        try await wait { !terminal.keyboard }
+        XCTAssertFalse(terminal.keyboard || input.isFirstResponder)
+    }
+
     func testKeyboardHandoffWhenTwoCanvasesOverlap() async throws {
         let scene = try await windowScene()
         let window = UIWindow(windowScene: scene)

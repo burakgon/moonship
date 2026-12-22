@@ -132,6 +132,13 @@ final class Fleet {
     /// the work: they open there rather than over it.
     var pagesInColumn = false
 
+    /// A sheet or a cover stands over the session, not beside it. The keyboard
+    /// is only lent to it: the session has it again once that is gone.
+    var covered: Bool {
+        guard let panel, panel.presentation != .question else { return false }
+        return !(formInColumn && panel.inColumn)
+    }
+
     func cancelCloseConfirmation() {
         guard case .close = panel else { return }
         panel = nil

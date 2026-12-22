@@ -20,6 +20,8 @@ struct ChatView: View {
     /// The feed's list: where it is, and the way to its end.
     @State private var list = ChatListControl()
     @FocusState private var composing: Bool
+    /// The field had the keyboard when a sheet or a cover came over the session.
+    @State private var lent = false
     /// What became of a link sent to the computer, over the field a moment.
     @State private var notice: LinkNotice?
     /// Someone is writing: a card that comes now waits before it takes a press.
@@ -119,6 +121,11 @@ struct ChatView: View {
         // What was not sent stays to be read, until Show Terminal.
         .onChange(of: terminal.chatID == nil && feed.over && feed.unsent.isEmpty, initial: true) {
             if $1 { host.endTalk(terminal.id) }
+        }
+        .onChange(of: composing) { terminal.chatKeyboard = $1 }
+        .onDisappear { terminal.chatKeyboard = false }
+        .onChange(of: fleet.covered) { _, covered in
+            if covered { lent = composing } else if lent && fleet.currentTerminal === terminal { composing = true }
         }
         // A card that comes while nothing is written opens whole: the
         // keyboard goes down. Words being written keep it up, the card folded.

@@ -48,6 +48,7 @@ struct ComposeRow: View {
 /// space as it was typed.
 struct ComposeField: UIViewRepresentable {
     let terminal: Terminal
+    @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
 
     static let inset = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
@@ -66,7 +67,8 @@ struct ComposeField: UIViewRepresentable {
         view.terminal = terminal
         view.keyboardAppearance = theme.isDark ? .dark : .light
         view.take(terminal.draft)
-        view.followKeyboard()
+        view.fleet = fleet
+        if !fleet.covered { view.followKeyboard() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposeView, context: Context) -> CGSize? {
@@ -90,12 +92,13 @@ struct ComposeField: UIViewRepresentable {
         }
 
         /// The keyboard was put away. A field that leaves its window with a
-        /// fold, or gives the keyboard to the program, says nothing of that.
+        /// fold, gives the keyboard to the program or lends it to what stands
+        /// over the session, says nothing of that.
         func textViewDidEndEditing(_ view: UITextView) {
             guard let view = view as? ComposeView, let terminal = view.terminal else { return }
             DispatchQueue.main.async { [weak view, weak terminal] in
                 guard let view, let terminal, view.window != nil, !view.isFirstResponder,
-                    view.terminal === terminal, terminal.composing, terminal.keyboard
+                    view.terminal === terminal, terminal.composing, terminal.keyboard, view.fleet?.covered != true
                 else { return }
                 terminal.keyboard = false
             }
@@ -105,6 +108,7 @@ struct ComposeField: UIViewRepresentable {
 
 final class ComposeView: UITextView {
     weak var terminal: Terminal?
+    weak var fleet: Fleet?
 
     init() {
         super.init(frame: .zero, textContainer: nil)
@@ -160,7 +164,7 @@ final class ComposeView: UITextView {
 
     /// As it is wanted now: it may have been put away, or the field closed, since this was asked.
     private func applyKeyboard() {
-        guard window != nil, let terminal, terminal.composing else { return }
+        guard window != nil, let terminal, terminal.composing, fleet?.covered != true else { return }
         if terminal.keyboard && !isFirstResponder {
             becomeFirstResponder()
         } else if !terminal.keyboard && isFirstResponder {

@@ -1765,7 +1765,9 @@ final class Flows: XCTestCase {
     /// closing the browser leaves the session as it was.
     func testBrowserOverSSH() throws {
         try start()
-        let keyboard = app.keyboards.firstMatch.exists
+        // Someone types in the Terminal: the browser only borrows the keyboard.
+        button("keyboard").tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         openBrowser()
         // Not wanted: nothing opens, and nothing written is lost.
         let server = app.buttons["running-server"].firstMatch
@@ -1809,7 +1811,7 @@ final class Flows: XCTestCase {
         button("browser-close").tap()
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 5))
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5))
-        XCTAssertEqual(app.keyboards.firstMatch.exists, keyboard)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         // Opened again, it stands where it was.
         openBrowser()
         XCTAssertTrue(second.waitForExistence(timeout: 5))

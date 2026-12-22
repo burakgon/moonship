@@ -25,7 +25,7 @@ struct TerminalCanvas: UIViewRepresentable {
         view.input.pasteText = paste
         view.input.holdsFocus = active && terminal.keepsControls
         view.input.enabledForInput = active && terminal.canType
-        view.setKeyboard(active && terminal.takesKeys)
+        if !fleet.covered { view.setKeyboard(active && terminal.takesKeys) }
     }
 
     static func dismantleUIView(_ view: GridView, coordinator: ()) { view.releaseInput() }
@@ -35,6 +35,7 @@ struct TerminalCanvas: UIViewRepresentable {
 /// autocorrection boundaries. Only committed graphemes reach the Terminal.
 final class TerminalInput: UITextView, UITextViewDelegate {
     weak var terminal: Terminal?
+    weak var fleet: Fleet?
     var pasteText: ((String) -> Void)?
     var holdsFocus = false
     var enabledForInput = false {
@@ -171,8 +172,9 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         DispatchQueue.main.async { [weak self, weak terminal] in
             guard let self, let terminal, terminal.inputOwner === self, !self.isFirstResponder else { return }
             terminal.inputOwner = nil
-            // The field over the keys took it: the keyboard is still up.
-            if terminal.keyboard && !terminal.composing { terminal.keyboard = false }
+            // The field over the keys took it, and the keyboard is still up;
+            // or what stands over the session, which gives it back.
+            if terminal.keyboard && !terminal.composing && fleet?.covered != true { terminal.keyboard = false }
         }
     }
 
@@ -336,7 +338,7 @@ final class GridView: UIView {
     let input = TerminalInput()
     var openURL: ((URL) -> Void)?
     var activate: (() -> Void)?
-    weak var fleet: Fleet?
+    weak var fleet: Fleet? { didSet { input.fleet = fleet } }
     private var acceptsWheel: Bool {
         guard let fleet, let terminal else { return false }
         return fleet.currentTerminal === terminal && fleet.showsDetail && !fleet.locked && !fleet.suspended
@@ -451,7 +453,7 @@ final class GridView: UIView {
     }
 
     private func applyKeyboard() {
-        guard window != nil else { return }
+        guard window != nil, fleet?.covered != true else { return }
         isAccessibilityElement = !wantsKeyboard
         input.isAccessibilityElement = wantsKeyboard
         if wantsKeyboard && !input.isFirstResponder {

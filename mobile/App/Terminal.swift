@@ -240,6 +240,8 @@ final class Terminal: Identifiable {
     }
     let browser = Browser()
     var keyboard = false
+    /// The keyboard writes in the field of its chat.
+    @ObservationIgnored var chatKeyboard = false
     // The old viewer stays mounted while the new terminal is opening.
     // Cancel held keys synchronously, before UIKit updates the responder.
     var pendingOpen: UUID? {
