@@ -435,20 +435,9 @@ private fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, 
     }
 }
 
-/** What a Terminal is as the list tells it, in this phone's words. It says what its computer tells of it: its agent's own last message, or what that asks. */
-private fun Session.tab(say: (String) -> String): Tab {
-    val facts = shownFacts
-    val name = visibleText(tabTitle)
-    val line = facts.message.summaryLine()
-    val said = when {
-        // At work on the first thing another agent asked, it is called by that already.
-        facts.conversation && facts.status == "working" && repeats(name, line) -> ""
-        // A chat asks in the engine's own words.
-        id in host.sidebar.chats -> visibleText(say(line))
-        else -> visibleText(line)
-    }
-    return Tab(facts, signal, name, said, facts.exitStatus != null || ended, id in host.sidebar.unseen, plan)
-}
+/** What a Terminal is as the list tells it, in this phone's words. */
+private fun Session.tab(say: (String) -> String): Tab =
+    Tab.told(shownFacts, signal, visibleText(tabTitle), say.takeIf { id in host.sidebar.chats }, ended, id in host.sidebar.unseen, plan)
 
 /** The engine's fixed words as this phone says them. */
 @Composable

@@ -4,6 +4,7 @@ import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -120,6 +121,20 @@ class ListRowsTest {
         // A search finds it by its profile's title.
         assertEquals(listOf("Review"), listRows(listOf(orbit), sidebar, all, query = "home", titles = titles)
             .filterIsInstance<AgentRow>().map { it.agent.name })
+    }
+
+    /** In Turkish the command stands first, and `Set -e` is no command. */
+    @Test fun aCommandThatBeginsATranslatedQuestionIsWrittenAsItIs() {
+        val turkish = EngineWords(File("src/main/res/raw/engine_words.tsv").readText())
+        fun says(message: String, say: ((String) -> String)? = turkish::say) =
+            Tab.told(Facts(7, program = "claude", app = "claude-code", status = "blocked", kind = "permission", message = message), Signal.Waiting,
+                "Approve a long command", say, ended = false, unseen = false, plan = null).says
+        assertEquals(Said("set -e çalıştırılsın mı?"), says("Run set -e?"))
+        // What no table knows is the agent's own, and what an agent asks is a sentence, however it writes it.
+        assertEquals(Said("Which of the two?"), says("which of the two?"))
+        assertEquals(Said("Which of the two?"), says("which of the two?", say = { it }))
+        // A Terminal's words are never looked up.
+        assertEquals(Said("Run set -e?"), says("run set -e?", say = null))
     }
 
     /** An agent its shell holds stopped with Ctrl-Z (0.29): at rest, ringing nothing, its line the computer's, said apart. */

@@ -59,6 +59,8 @@ internal class Tab(
     val unseen: Boolean = false,
     /** Its conversation waits for its plan, as its computer told (0.29): only while its program runs with the Status `error`. */
     val plan: PlanStop? = null,
+    /** [said] is one of the engine's sentences, put into this phone's language by its table. */
+    private val translated: Boolean = false,
 ) {
     val id get() = facts.id
     val maker get() = AgentProgram.told(facts.app, facts.program)
@@ -92,8 +94,9 @@ internal class Tab(
         // Its plan's stop says the way it waits, whatever its agent said.
         if (plan != null && f.status == "error") return Said(plan = plan)
         if (f.message == TRUST) return Said(word = R.string.home_trust)
-        // What an agent asks is a sentence, however it writes it.
-        if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting) said.replaceFirstChar { it.uppercase() } else said)
+        // What an agent asks is a sentence, however it writes it. One of the table's stays as it is: where it begins with a command, that is no
+        // word to write with a capital.
+        if (said.isNotEmpty()) return Said(if (signal == Signal.Waiting && !translated) said.replaceFirstChar { it.uppercase() } else said)
         return when {
             // A bell says no more than that.
             blocked && f.inferred -> Said(word = R.string.list_attention)
@@ -112,6 +115,15 @@ internal class Tab(
         /** As the computer's messages alone tell it, without a conversation read on the phone; [plan] at [now]. */
         fun of(facts: Facts, unseen: Boolean = false, plan: PlanStop? = null, now: Long = 0) =
             Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan)
+
+        /** As its row on this phone tells it: what its computer says of it, its agent's own last message or what that asks. [say] puts the engine's words into
+         * the phone's language; it is given for a chat, which asks in them, and not for a Terminal, whose words are all its agent's. */
+        fun told(facts: Facts, signal: Signal, name: String, say: ((String) -> String)?, ended: Boolean, unseen: Boolean, plan: PlanStop?): Tab {
+            val line = facts.message.summaryLine()
+            // At work on the first thing another agent asked, it is called by that already.
+            val here = if (facts.conversation && facts.status == "working" && repeats(name, line)) "" else say?.invoke(line) ?: line
+            return Tab(facts, signal, name, visibleText(here), facts.exitStatus != null || ended, unseen, plan, translated = here != line)
+        }
     }
 }
 
