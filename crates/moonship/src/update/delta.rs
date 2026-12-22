@@ -10,8 +10,10 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const BLOCK: usize = 64 * 1024;
-pub(super) const MAX_DOWNLOAD: usize = 16 * 1024 * 1024;
-const MAX_UNPACKED: usize = 32 * 1024 * 1024;
+// tools/update-delta.py reads both here, in the version an update starts
+// from. All of Moonship's own programs changed at once are some 45 MiB.
+pub(super) const MAX_DOWNLOAD: usize = 48 * 1024 * 1024;
+const MAX_UNPACKED: usize = 96 * 1024 * 1024;
 
 type Files = HashMap<[u8; 32], PathBuf>;
 

@@ -216,7 +216,7 @@ fn download(source: &Source, url: &str, to: Option<(&Path, usize)>) -> Result<Ve
         // A feed is a few lines.
         None => curl.args(["--max-time", "30", "--max-filesize", "65536"]),
         Some((path, max)) => {
-            let timeout = if max <= delta::MAX_DOWNLOAD { "120" } else { "900" };
+            let timeout = if max <= delta::MAX_DOWNLOAD { "300" } else { "900" };
             curl.args(["--max-time", timeout, "--max-filesize"]).arg(max.to_string()).arg("--output").arg(path)
         }
     };

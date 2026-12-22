@@ -414,9 +414,10 @@ viewed ("2 of 9 viewed"; one pushed since says "Changed since you viewed
 it"), and leave a comment on a line with **Add to Review** or **Comment
 Now**. **+ Reviewer** and **+ Label** stand over the conversation, and your
 own comments have Edit and Delete. A review thread has **Ask Claude Code**,
-**Open on GitHub** and **Resolve**. Where Moonship could not tell the agent,
-a line says why, with **Hand to Claude Code**, and another has **Read Them**
-for comments from outside the repository, each tagged "Outside the
+**Open on GitHub** and **Resolve**; a press on the line it is about, such as
+"draw.rs:55", shows that line in **Files**. Where Moonship could not tell the
+agent, a line says why, with **Hand to Claude Code**, and another has **Read
+Them** for comments from outside the repository, each tagged "Outside the
 repository". What the agent is told is chosen in **… ▸ Tell the Agent**:
 **Failures Only**, **Everything** (passed checks, approvals and the merge
 queue too), **Off**, or **As in Settings**.

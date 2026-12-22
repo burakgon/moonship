@@ -17,7 +17,14 @@ import tempfile
 import zlib
 
 BLOCK = 64 * 1024
-LIMIT = 32 * 1024 * 1024
+READER = "crates/moonship/src/update/delta.rs"
+
+
+def limits(code):
+    """The most an updater takes, unpacked and as downloaded, by its code."""
+    def most(name):
+        return int(re.search(rf"const {name}: usize = ([0-9]+) \* 1024 \* 1024;", code)[1]) * 1024 * 1024
+    return most("MAX_UNPACKED"), most("MAX_DOWNLOAD")
 
 
 def layout(root):
@@ -32,7 +39,7 @@ def layout(root):
     return entries
 
 
-def delta(before, after):
+def delta(before, after, unpacked, download):
     files = layout(after)
     if layout(before) != files:
         return None
@@ -48,7 +55,7 @@ def delta(before, after):
                     changes.extend(struct.pack("<I", index))
                     changes.extend(chunk)
                     count += 1
-                    if len(data) + len(changes) > LIMIT:
+                    if len(data) + len(changes) > unpacked:
                         return None
             if count or old.read(1):
                 if not mode & stat.S_IWUSR:
@@ -56,10 +63,10 @@ def delta(before, after):
                 data.extend(hashlib.sha256(os.fsencode(path)).digest())
                 data.extend(struct.pack("<II", new.tell(), count))
                 data.extend(changes)
-    if len(data) <= 4 or len(data) > LIMIT:
+    if len(data) <= 4 or len(data) > unpacked:
         return None
     packed = zlib.compress(data, 9)
-    return packed if len(packed) <= LIMIT // 2 else None
+    return packed if len(packed) <= download else None
 
 
 def version_number(text):
@@ -106,7 +113,8 @@ def make_patch(base, app, trust, path, limit):
         except (OSError, subprocess.SubprocessError, ValueError) as error:
             print(f"Skipping unavailable base {base}: {error}", file=sys.stderr)
             return None
-        packed = delta(old, app)
+        # The installed version unpacks it, so its own limits count.
+        packed = delta(old, app, *limits(subprocess.check_output(["git", "show", f"v{base}:{READER}"], text=True)))
         if not packed or len(packed) >= limit:
             return None
         # No fallback here. A delta offered in the feed must reproduce
@@ -150,7 +158,7 @@ if __name__ == "__main__":
         feed(*sys.argv[2:])
         sys.exit(0)
     old, new, output = map(Path, sys.argv[1:])
-    payload = delta(old, new)
+    payload = delta(old, new, *limits((Path(__file__).resolve().parents[1] / READER).read_text()))
     if payload is None:
         print("Bundle layout or change size requires a full update")
     else:
