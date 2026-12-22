@@ -176,8 +176,8 @@ internal class SessionTopTest : Tour() {
         assertFalse("as-chat" in terminal)
         tap("terminal-find")
         gone("workspace-browser")
-        // It is found in this very Terminal, whose keys are there again after it.
-        ui.waitUntil(5_000) { ui.onAllNodes(hasText(context.getString(R.string.terminal_find), substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        // What is looked for is written in the row of this Terminal's keys.
+        wait("terminal-find-field")
     }
 
     @Test fun aNameThatIsBeingTypedIsThereAfterAFold() {

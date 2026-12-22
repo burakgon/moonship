@@ -150,7 +150,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
         SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws) }
         SessionAct.Issues -> if (ws != null) open { IssuesPage(fleet, host, ws.root) }
-        SessionAct.Find -> finding = target
+        SessionAct.Find -> target.session.openFind()
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
         SessionAct.Browser -> open { BrowserPage(host) }
         SessionAct.Screens -> open { LivePage(host) }
