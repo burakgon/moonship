@@ -86,7 +86,7 @@ struct AddProject: View {
                 if host.projects.saving {
                     ProgressView().accessibilityLabel("Saving…")
                 } else {
-                    Button("Add Project", systemImage: "checkmark", action: save).prominentAction()
+                    Button("Add Project", systemImage: "checkmark", action: save).tint(Brand.blue)
                         .disabled(!valid).accessibilityIdentifier("project-save")
                 }
             }

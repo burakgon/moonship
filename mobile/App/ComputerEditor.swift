@@ -80,7 +80,7 @@ struct ComputerEditor: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Save", systemImage: "checkmark", action: save).prominentAction()
+                Button("Save", systemImage: "checkmark", action: save).tint(Brand.blue)
                     .disabled(!changed || !edited.canSave).accessibilityIdentifier("save-computer")
             }
         }
