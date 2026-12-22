@@ -123,6 +123,9 @@ class ShippingTest {
         val kept = shipping.discard(discard, listOf("a.rs"))
         assertArrayEquals(Request.projects(arrayOf("discard", "w1", key, "--", "a.rs")).frame, seen.last().frame)
         assertEquals("c".repeat(40), kept.stash)
+        // Without names it is all that the preview showed.
+        shipping.discard(discard)
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", key)).frame, seen.last().frame)
         reply = """{"version":1,"message":"Brought back 1 file."}"""
         shipping.restore("w1", kept.stash)
         assertArrayEquals(Request.projects(arrayOf("restore", "w1", "c".repeat(40))).frame, seen.last().frame)

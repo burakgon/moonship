@@ -75,10 +75,10 @@ data class ShipStatus(
         return if (open && calm && (still || step == "update")) state.copy(next = "view", step = step?.let { "view" }, why = "") else state
     }
 
-    /** Where a branch's commits go and how far they got. */
-    internal data class Place(val branch: String, val head: String, val remote: String, val target: String, val repo: String, val ahead: Int, val published: Boolean)
+    /** Where a branch's commits go and how far they got: what GitHub said of the branch holds while this is the same. */
+    data class Place(val branch: String, val head: String, val remote: String, val target: String, val repo: String, val ahead: Int, val published: Boolean)
 
-    internal val place get() = Place(branch, head, remote, target, repo, ahead, published)
+    val place get() = Place(branch, head, remote, target, repo, ahead, published)
 }
 
 /** What GitHub said last of a workspace, and how far its commits had got as its computer knew it just before. */
@@ -237,10 +237,11 @@ class Shipping(private val send: suspend (Request) -> Reply) {
     /** As the window's panel does where nothing is asked first: the preview read, then yes to it at once. */
     suspend fun take(verb: String, workspace: String, vararg more: String): String = confirm(preview(verb, workspace), *more)
 
-    /** Keeps [paths] in Git's stash, then puts them back as the last commit has them. */
-    suspend fun discard(preview: GitPreview, paths: List<String>): Discarded {
-        verify(preview.verb == "discard" && paths.isNotEmpty() && paths.size <= 10_000 && paths.all { it.safeLabel(4096) })
-        return directory.call("discard", preview.workspace, preview.key, "--", *paths.toTypedArray()) {
+    /** Keeps [paths] in Git's stash, then puts them back as the last commit has them; without any, all that [preview] showed. */
+    suspend fun discard(preview: GitPreview, paths: List<String> = emptyList()): Discarded {
+        verify(preview.verb == "discard" && paths.size <= 10_000 && paths.all { it.safeLabel(4096) })
+        val named = if (paths.isEmpty()) emptyList() else listOf("--") + paths
+        return directory.call("discard", preview.workspace, preview.key, *named.toTypedArray()) {
             val stash = text("kept").also { verify((it.length == 40 || it.length == 64) && it.hexId()) }
             Discarded(stash, text("stash").take(512), optString("message", "").take(1024))
         }
