@@ -263,18 +263,25 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
             offered.forget()
             named.forget()
             tells.forget()
+            back.forget()
         }
         hello = line.hello
         ready = line.ready
         if (change.reset) {
             opened.clear()
             more = true
+            back.forget()
         }
+        // The message was gone back to elsewhere: there is nothing to ask of it any more.
+        if (rewinding?.id in change.gone) rewinding = null
         val now = android.os.SystemClock.elapsedRealtime()
         for (id in change.items) if (line.item(id)?.state == "doing") seen.putIfAbsent(id, now)
         asks.told(change)
         if (over) asks.end()
-        if (change.ready) stops.ready()
+        if (change.ready) {
+            stops.ready()
+            back.ready()
+        }
         revision++
     }
 
@@ -325,7 +332,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
         connected = false
         asks.rest()
         stops.lost()
-        if (rewinding == null) goingBack?.cancel()
+        back.lost()
     }
 
     /** Its tab is gone. The words that nobody has, those for what it asked too, to be taken along. */
@@ -386,24 +393,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
 
     /** The message asked about for Edit from Here, while the question is open. */
     var rewinding by mutableStateOf<ChatItem?>(null)
-
-    private var goingBack: Job? = null
+    private val back = ChatBack(line, host.scope, { writing.rewound(it.optString("text"), it.optJSONArray("files").objects()) }) { problem = it }
 
     /** Back to before [item]: what came since goes, its words come into the field; the files too where [files]. */
     fun rewind(item: ChatItem, files: Boolean) {
-        if (connected && goingBack?.isActive == true) return
-        goingBack?.cancel()
-        goingBack = request {
-            val back = line.rewind(item.id, files)
-            rewinding = null
-            writing.rewound(back.optString("text"), back.optJSONArray("files")?.let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }.orEmpty())
-        }
-    }
-
-    /** The question of going back is left. What the chat was not there to hear it does not hear later: all that came since would go too. */
-    fun stay() {
-        rewinding = null
-        if (!connected) goingBack?.cancel()
+        problem = null
+        back.go(item.id, files)
     }
 
     /** What the agent tells of itself and of the conversation once it is asked. */

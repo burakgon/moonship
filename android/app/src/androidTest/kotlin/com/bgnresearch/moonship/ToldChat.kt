@@ -59,7 +59,9 @@ import org.junit.Assert.assertTrue
 
 /** A chat that needs no computer: the test tells what its program tells, and what is asked of it is answered at once, with a refusal where the test
  * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
-internal class ToldChat(activity: ComponentActivity, vararg can: String) {
+internal class ToldChat(activity: ComponentActivity, vararg can: String,
+    /** The chat this one began as a copy of, and as what: a fork, a side question. */
+    from: JSONObject? = null) {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
     val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID())
@@ -96,7 +98,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
                 override fun close() { tell = null }
             }
         }
-        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit"))
+        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit").putOpt("from", from))
         tells()
         say(numbered().put("ready", true))
     }
@@ -152,6 +154,14 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
                 val given = JSONObject().put("by", "Ada’s phone")
                 for (name in listOf("choice", "answers", "words")) given.putOpt(name, request.opt(name))
                 tells(JSONObject(items.getValue(request.getString("ask")).toString()).put("state", "answered").put("answer", given))
+            }
+            // Back to before the message: it goes with all that came after it, and its words are the answer.
+            "rewind" -> {
+                val message = items[request.getString("id")] ?: return say(answer.put("error", "There is no such message."))
+                val gone = items.keys.dropWhile { it != message.getString("id") }
+                items -= gone.toSet()
+                say(numbered().put("gone", JSONArray(gone)))
+                answer.put("text", message.getString("text"))
             }
             "commands" -> answer.put("commands", JSONArray())
             "look" -> looks[request.getString("at")]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }

@@ -26,4 +26,6 @@
     <string name="about_signin">Sign in to %1$s in the window: the browser it opens is on the computer.</string>
     <string name="about_slash_cost">What this conversation used, with its status</string>
     <string name="about_slash_usage">How much of the plan is left, with its status</string>
+    <!-- Edit from Here, which goes back to a message: why the files cannot be taken back with it. -->
+    <string name="rewind_another_works">Another chat works in this folder now: the files can be taken back once it stops.</string>
 </resources>

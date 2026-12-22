@@ -1,0 +1,150 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.ChatLine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Going back to before a message: once, over a lost line too, and its words are never lost with that. */
+class ChatBackTest {
+    private class Case(scope: CoroutineScope) {
+        val program = ChatProgram(scope, "rewind").apply {
+            phase = "quiet"
+            for (id in listOf("a", "b", "c")) items[id] = JSONObject().put("id", id).put("kind", "user").put("at", items.size).put("text", "Words of $id").put("state", "sent")
+        }
+        val line = ChatLine(1, "test", "Ada's phone")
+        /** What came into the field, and what the chat said where it did not go back. */
+        val came = ArrayList<String>()
+        val refused = ArrayList<String>()
+        val back = ChatBack(line, scope, { came += it.getString("text") }) { refused += it }
+        val left get() = line.items.map { it.id }
+
+        init {
+            line.onChange = { if (it.ready) back.ready() }
+            line.onEnd = { back.lost() }
+        }
+        suspend fun connect() {
+            program.connect(line)
+            delay(SOON)
+        }
+        suspend fun go(message: String, files: Boolean = false) {
+            back.go(message, files)
+            delay(SOON)
+        }
+        suspend fun lose() {
+            program.lose()
+            delay(SOON)
+        }
+    }
+
+    private fun played(block: suspend Case.() -> Unit) = runBlocking<Unit> {
+        val job = Job(coroutineContext[Job])
+        Case(CoroutineScope(coroutineContext + job)).block()
+        job.cancelChildren()
+        job.complete()
+    }
+
+    @Test fun theConversationGoesBackOnceAndTheWordsOfTheMessageComeBack() = played {
+        connect()
+        program.slow = true
+        go("b", files = true)
+        // A second press while it is under way asks nothing.
+        go("a")
+        program.slow = false
+        delay(SOON)
+        assertEquals(listOf("a"), left)
+        assertEquals(listOf("Words of b"), came)
+        assertEquals(listOf("b"), program.did("rewind").map { it.getString("id") })
+        assertTrue(program.did("rewind").single().getBoolean("files"))
+        // It can go back further.
+        go("a")
+        assertEquals(listOf("Words of b", "Words of a"), came)
+        assertFalse(program.did("rewind").last().has("files"))
+    }
+
+    @Test fun aRefusalIsSaidAndTakesNothing() = played {
+        connect()
+        program.refuses["rewind"] = "Another agent works in this folder now: Codex in “Bench”."
+        go("b", files = true)
+        assertEquals(listOf("Another agent works in this folder now: Codex in “Bench”."), refused)
+        assertEquals(emptyList<String>(), came)
+        assertEquals(listOf("a", "b", "c"), left)
+        // It can be asked again.
+        program.refuses.clear()
+        go("b")
+        assertEquals(listOf("Words of b"), came)
+    }
+
+    @Test fun wordsWhoseAnswerWasLostWithTheLineAreAskedForAgain() = played {
+        connect()
+        program.unheard()
+        go("b")
+        lose()
+        assertEquals(emptyList<String>(), came)
+        connect()
+        assertEquals(listOf("a"), left)
+        assertEquals(listOf("Words of b"), came)
+        assertEquals("the chat went back once", 1, program.did("rewind").size)
+        // Once they came they are not asked for again.
+        lose()
+        connect()
+        assertEquals(listOf("Words of b"), came)
+    }
+
+    @Test fun whatTheChatDidNotHearItDoesNotHearLater() = played {
+        connect()
+        program.slow = true
+        go("b")
+        lose()
+        program.slow = false
+        program.items["d"] = JSONObject().put("id", "d").put("kind", "user").put("at", 9).put("text", "Said meanwhile").put("state", "sent")
+        connect()
+        assertEquals(listOf("a", "b", "c", "d"), left)
+        assertEquals(emptyList<String>(), came)
+        assertEquals(0, program.did("rewind").size)
+        // Nothing is owed: the next one goes.
+        go("c")
+        assertEquals(listOf("Words of c"), came)
+        // Nor is anything asked where the chat is not there.
+        lose()
+        go("a")
+        connect()
+        assertEquals(1, program.did("rewind").size)
+    }
+
+    /** Somebody else went back meanwhile, and the chat has nothing to say to what it never heard. */
+    @Test fun aMessageThatIsGoneByAnotherHandIsNoFault() = played {
+        connect()
+        program.slow = true
+        go("b")
+        lose()
+        program.slow = false
+        program.leaves(listOf("b", "c"))
+        connect()
+        assertEquals(listOf("a"), left)
+        assertEquals(emptyList<String>(), came)
+        assertEquals("nobody is told of it", emptyList<String>(), refused)
+    }
+
+    @Test fun whatIsDoneInAFolderIsDoneInTheFoldersRoundItToo() {
+        assertTrue(overlap("/w/orbit", "/w/orbit/"))
+        assertTrue(overlap("/w/orbit", "/w/orbit/docs"))
+        assertTrue(overlap("/w/orbit/docs", "/w/orbit"))
+        assertFalse(overlap("/w/orbit", "/w/orbit-two"))
+        assertFalse(overlap("/w/orbit", "/w/other"))
+        // One that is not told is no folder.
+        assertFalse(overlap("", ""))
+        assertFalse(overlap("/w/orbit", ""))
+    }
+
+    private companion object {
+        const val SOON = 30L
+    }
+}

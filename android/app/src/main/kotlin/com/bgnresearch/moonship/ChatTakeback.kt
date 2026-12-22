@@ -1,14 +1,11 @@
 package com.bgnresearch.moonship
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,22 +13,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatOption
+import com.bgnresearch.moonship.bridge.ChatRefusal
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.PlanReading
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
+import com.bgnresearch.moonship.kit.MenuPopup
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 // Taking a turn back (0.29, part `takeback`), as the window offers it (talk/takeback.rs, window/takeback.rs).
 
@@ -43,11 +48,32 @@ internal fun ChatRoom.copied(item: ChatItem): Boolean {
     return items.any { it.kind == "note" && it.id.startsWith("from-") && it.at > item.at }
 }
 
-/** Whether a person's message can be gone back to: it began a turn that went to the agent, nothing runs, nothing is asked. */
+/** Whether a person's message can be gone back to: it began a turn that went to the agent, nothing runs, nothing is asked. One that its agent's own
+ * record brought has no key, and is no place the chat goes back to. */
 internal fun ChatRoom.editable(item: ChatItem): Boolean {
     val chat = state ?: return false
-    return item.kind == "user" && item.turn == null && item.state in setOf("sent", "unsure") && "rewind" in chat.can &&
-        !chat.working && chat.asks.isEmpty() && !follows && !copied(item)
+    return item.kind == "user" && item.turn == null && item.state in setOf("sent", "unsure") && item.json.optString("key").isNotEmpty() &&
+        "rewind" in chat.can && !chat.working && chat.asks.isEmpty() && !follows && !copied(item)
+}
+
+/** Why the files cannot be taken back with the conversation to before [item]; none where they can. The chat's program looks again itself, and at more
+ * than at the chats that were opened here. */
+@StringRes
+internal fun ChatRoom.filesStay(item: ChatItem, others: Collection<ChatRoom> = host.openChats): Int? {
+    val folder = hello?.folder.orEmpty()
+    val turn = items.firstOrNull { it.kind == "turn" && it.at > item.at }
+    return when {
+        others.any { it !== this && it.ready && it.state?.working == true && overlap(it.hello?.folder.orEmpty(), folder) } -> R.string.rewind_another_works
+        turn?.json?.optJSONObject("checkpoint")?.optString("before").isNullOrEmpty() -> R.string.rewind_no_checkpoint
+        else -> null
+    }
+}
+
+/** Whether what is done in one of two folders is done in the other too: they are one, or one lies in the other. */
+internal fun overlap(one: String, other: String): Boolean {
+    val here = one.trimEnd('/')
+    val there = other.trimEnd('/')
+    return here.isNotEmpty() && there.isNotEmpty() && (here == there || here.startsWith("$there/") || there.startsWith("$here/"))
 }
 
 /** Whether an answer ended a turn a new chat can go on from: its turn has ended. */
@@ -57,77 +83,111 @@ internal fun ChatRoom.endsTurn(item: ChatItem): Boolean =
 /** A new chat can be a copy of this one (Fork from Here): Claude Code and Codex; Antigravity forks nothing. */
 internal val ChatRoom.forks get() = state?.can?.contains("fork") == true && hello?.side != true && hello?.chat?.isNotEmpty() == true
 
-/** The question before going back: the files go back too only where a checkpoint of them was kept when it was sent. */
+/** Goes back to before a message, one at a time. What the chat was not there to hear it does not hear later: all that came since would go too. Where it
+ * did hear it and only its answer was lost with the line, that message is out of the conversation and its words are nowhere: they are asked for once more
+ * as soon as the chat is there. */
+internal class ChatBack(private val line: ChatLine, private val scope: CoroutineScope,
+    /** It went back: the chat's answer has the words and the files of that message. */
+    private val back: (JSONObject) -> Unit,
+    /** It did not, and why. */
+    private val refused: (String) -> Unit) {
+    /** The chat gives the same answer to the same [key]. */
+    private class Asked(val message: String, val files: Boolean, val key: String)
+
+    /** What was asked, until it is answered. */
+    private var asked: Asked? = null
+    private var asking: Job? = null
+
+    fun go(message: String, files: Boolean) {
+        if (asked == null && line.ready) ask(Asked(message, files, UUID.randomUUID().toString()))
+    }
+
+    private fun ask(one: Asked, again: Boolean = false) {
+        asked = one
+        asking = scope.launch {
+            val answer = try { line.rewind(one.message, one.files, one.key) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (refusal: ChatRefusal) {
+                    if (!again) refused(refusal.words)
+                    null
+                } catch (_: Exception) { null }
+            asked = null
+            if (answer != null) back(answer)
+        }
+    }
+
+    fun lost() { asking?.cancel() }
+
+    fun ready() {
+        val one = asked ?: return
+        if (line.item(one.message) == null) ask(one, again = true) else asked = null
+    }
+
+    /** The chat knows nothing any more of what was asked before: another conversation goes on in it, or its program was started anew. */
+    fun forget() {
+        asking?.cancel()
+        asked = null
+    }
+}
+
+/** A message as a question names it: its first words, in one line. */
+@Composable
+private fun messageName(item: ChatItem): String {
+    val words = item.text.take(400).split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+    if (words.isEmpty()) return t(R.string.rewind_the_message)
+    return "“" + visibleText(if (words.length > 60) words.take(60).trimEnd { it.isWhitespace() || it.isHighSurrogate() } + "…" else words) + "”"
+}
+
+/** The question before going back: which message returns to the field, and whether the files are taken back too, or why they cannot be. Where the chat
+ * does not go back, it says why at its field. */
 @Composable
 internal fun RewindQuestion(room: ChatRoom) {
     val item = room.rewinding ?: return
-    val words = item.text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
-    val message = if (words.isEmpty()) t(R.string.rewind_the_message) else "“" + (if (words.length > 60) words.take(60).trimEnd() + "…" else words) + "”"
-    val turn = room.items.firstOrNull { it.kind == "turn" && it.at > item.at }
-    val files = turn?.json?.optJSONObject("checkpoint")?.optString("before")?.isNotEmpty() == true
-    val cancel = room::stay
-    AlertDialog(
-        onDismissRequest = cancel,
-        title = { Text(t(R.string.rewind_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(t(R.string.rewind_line, message), color = ink.text, fontSize = 15.sp, lineHeight = 21.sp)
-                Text(t(if (files) R.string.rewind_files_line else R.string.rewind_no_checkpoint), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
-                room.problem?.let { Text(said(it), Modifier.testTag("rewind-problem"), color = ink.warning, fontSize = 14.sp) }
-            }
-        },
-        confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = { room.rewind(item, files = false) }, modifier = Modifier.testTag("rewind-keep")) {
-                    Text(t(R.string.rewind_keep), color = ink.tint, fontWeight = FontWeight.SemiBold)
-                }
-                if (files) TextButton(onClick = { room.rewind(item, files = true) }, modifier = Modifier.testTag("rewind-files")) {
-                    Text(t(R.string.rewind_files), color = ink.danger)
-                }
-                TextButton(onClick = cancel, modifier = Modifier.testTag("rewind-cancel")) { Text(t(R.string.cancel)) }
-            }
-        },
-        containerColor = ink.layer,
-    )
+    // Settled as the question comes: an answer that came or went later would move the others under the finger.
+    val stay = remember(item.id) { room.filesStay(item) }
+    val there = room.ready
+    val answers = buildList {
+        add(Answer(t(R.string.rewind_keep), "rewind-keep", danger = false, enabled = there) { room.rewind(item, files = false) })
+        if (stay == null) add(Answer(t(R.string.rewind_files), "rewind-files", enabled = there) { room.rewind(item, files = true) })
+    }
+    AskBeside(t(R.string.rewind_title), answers, { room.rewinding = null }, tag = "rewind",
+        lines = listOf(t(R.string.rewind_line, messageName(item)), t(stay ?: R.string.rewind_files_line)))
 }
 
 /** What a press on a message of the person's own offers: Copy, Edit from Here where it can be gone back to, and Repeat
  * This… where a scheduled task can say its words again (0.30), as the window's menu of a message has them. */
 @Composable
-internal fun SaidMenu(room: ChatRoom, item: ChatItem, open: Boolean, dismiss: () -> Unit, repeat: (() -> Unit)? = null) {
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    Menu(open, dismiss) {
-        Choice(G.Copy, R.string.copy, "said-copy") {
-            dismiss()
-            clipboard.setText(androidx.compose.ui.text.AnnotatedString(item.text))
+internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss: () -> Unit, repeat: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    MenuPopup(open, dismiss) {
+        group {
+            item(t(R.string.copy), G.Copy, "said-copy") { context.copy(message.text) }
+            if (room.editable(message)) item(t(R.string.rewind_edit), G.Pencil, "said-edit", enabled = room.ready) {
+                room.problem = null
+                room.rewinding = message
+            }
         }
-        if (room.editable(item)) Choice(G.Pencil, R.string.rewind_edit, "said-edit") {
-            dismiss()
-            room.problem = null
-            room.rewinding = item
-        }
-        if (repeat != null && room.repeats(item)) Choice(G.RotateCcwClock, R.string.task_repeat, "said-repeat") {
-            dismiss()
-            repeat()
-        }
+        if (repeat != null && room.repeats(message)) group { item(t(R.string.task_repeat), G.RotateCcwClock, "said-repeat") { repeat() } }
     }
 }
 
-/** Under an answer that ended a turn: Fork from Here, and Continue with Another Agent, in a menu of their own. */
+/** Under an answer that ended a turn: Fork from Here and Continue with Another Agent, in a menu of their own. An agent that forks nothing leaves one way
+ * on, and the button is that. Nothing goes on from a side question. */
 @Composable
 internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatItem) {
-    if (!room.endsTurn(answer) || room.hello?.chat.isNullOrEmpty()) return
+    if (!room.endsTurn(answer) || room.hello?.chat.isNullOrEmpty() || room.hello?.side == true) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
+    val tag = Modifier.testTag("answer-more-${answer.id}")
     Box {
         // "Fork" in words (0.31): the branch's sign stands for this alone now.
-        AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), Modifier.testTag("answer-more-${answer.id}")) { open = true }
-        Menu(open, { open = false }) {
-            if (room.forks) Choice(G.GitBranch, R.string.fork_here, "fork-here") {
-                open = false
-                state.host.goOnFrom(room, answer.turn, GoOn.Fork)
+        if (room.forks) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag) { open = true }
+        else AnswerButton(G.Bot, t(R.string.card_continue_with), t(R.string.continue_with), tag) { picking = true }
+        MenuPopup(open, { open = false }) {
+            group {
+                item(t(R.string.fork_here), G.GitBranch, "fork-here") { state.host.goOnFrom(room, answer.turn, GoOn.Fork) }
+                item(t(R.string.continue_with), G.Bot, "continue-with") { picking = true }
             }
-            Choice(G.Bot, R.string.continue_with, "continue-with") { open = false; picking = true }
         }
         if (picking) ContinuePicker(room, answer.turn) { picking = false }
     }

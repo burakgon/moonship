@@ -26,4 +26,6 @@
     <string name="about_signin">%1$s girişini pencereden yapın: açtığı tarayıcı bilgisayardadır.</string>
     <string name="about_slash_cost">Bu konuşmanın harcadığı ve durumu</string>
     <string name="about_slash_usage">Planın ne kadarının kaldığı ve durumu</string>
+    <!-- Edit from Here, which goes back to a message: why the files cannot be taken back with it. -->
+    <string name="rewind_another_works">Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.</string>
 </resources>

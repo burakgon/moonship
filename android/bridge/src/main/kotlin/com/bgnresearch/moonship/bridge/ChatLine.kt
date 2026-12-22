@@ -297,8 +297,11 @@ class ChatLine(
             if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
             if (files.isNotEmpty()) put("files", JSONArray(files))
         })
-    /** Back to before a message that began a turn (0.29): its words and files come back, for the field. */
-    suspend fun rewind(id: String, files: Boolean) = ask(JSONObject().put("do", "rewind").put("id", id).apply { if (files) put("files", true) })
+    /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more. */
+    suspend fun rewind(id: String, files: Boolean, key: String? = null) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
+        if (files) put("files", true)
+        if (key != null) put("key", key)
+    })
     suspend fun undo() = ask(JSONObject().put("do", "undo"))
     /** One of the agent's panels as it is now (0.29): status, context, mcp. */
     suspend fun look(at: String) = ask(JSONObject().put("do", "look").put("at", at))

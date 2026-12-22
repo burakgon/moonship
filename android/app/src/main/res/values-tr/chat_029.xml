@@ -75,7 +75,7 @@
     <string name="slash_diff">Bu çalışma alanındaki değişiklikler</string>
 
     <string name="rewind_edit">Buradan Düzenle</string>
-    <string name="rewind_title">Buradan Düzenlensin mi?</string>
+    <string name="rewind_title">Buradan düzenlensin mi?</string>
     <string name="rewind_the_message">Mesaj</string>
     <string name="rewind_line">%1$s değiştirilip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner. Geri Al hepsini geri getirir.</string>
     <string name="rewind_files_line">Dosyaları da Geri Al, o zamandan beri dosyalarda değişenleri sizinkiler dahil geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>

@@ -183,6 +183,8 @@ internal class Computer(
 
     /** The chats of this computer's Terminals, kept across Bridges so that each comes back with what it holds. */
     private val rooms = HashMap<Int, ChatRoom>()
+    /** Those that were opened here. */
+    val openChats: Collection<ChatRoom> get() = rooms.values
 
     /** The chat Terminal [id] holds, if the Sidebar names one. */
     fun chat(id: Int): ChatRoom? = sidebar.chats[id]?.let { room(id, it, follows = false) }

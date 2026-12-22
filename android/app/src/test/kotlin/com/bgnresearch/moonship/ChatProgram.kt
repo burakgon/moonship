@@ -43,6 +43,18 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     private var n = 0
     private var last = 0
 
+    /** What left the conversation while nobody heard of it. */
+    private val missed = ArrayList<String>()
+    /** It hears still, but nothing of what it says from here on is heard: the line is about to be lost. */
+    fun unheard() { tell = { json -> missed += json.optJSONArray("gone").names() } }
+
+    /** These leave the conversation. Whoever is not there hears of it with the next hello. */
+    fun leaves(ids: List<String>) {
+        items -= ids.toSet()
+        if (tell == null) missed += ids else say(numbered().put("gone", JSONArray(ids)))
+        tellState()
+    }
+
     /** While it is, what is asked waits. */
     var slow = false
         set(value) {
@@ -64,6 +76,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             }
         }
         say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit"))
+        if (missed.isNotEmpty()) say(numbered().put("gone", JSONArray(missed)))
+        missed.clear()
         val told = items.filterKeys { it !in longAgo }.values.toList()
         if (told.isNotEmpty()) say(numbered().put("set", JSONArray(told)))
         draft?.let { say(numbered().put("draft", it)) }
@@ -200,6 +214,12 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 for (name in listOf("choice", "answers", "words")) given.putOpt(name, request.opt(name))
                 over(ask.getString("id"), "answered", given)
             }
+            "rewind" -> {
+                val id = request.getString("id")
+                val message = items[id] ?: throw Refused("There is no such message.")
+                leaves(items.keys.dropWhile { it != id })
+                answer.put("text", message.getString("text")).put("files", message.optJSONArray("files") ?: JSONArray())
+            }
             "commands" -> answer.put("commands", JSONArray(listOf(JSONObject().put("name", "/review").put("about", "Reviews"))))
             "item" -> answer.put("item", request.getString("id").let { wholes[it] ?: items[it] } ?: throw Refused("There is no such item."))
             "stop" -> {
@@ -210,4 +230,5 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     }
 
     private fun JSONArray?.list(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+    private fun JSONArray?.names(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 }
