@@ -1262,7 +1262,9 @@ impl Viewer {
                 for request in requests {
                     let _ = self.requests.send((request, None));
                 }
+                // From its agent's row a page can be in front.
                 if let Some(id) = shown {
+                    self.leave_pages(view);
                     self.look_at(view, id);
                 }
                 view.request_frame();

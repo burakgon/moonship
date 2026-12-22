@@ -161,6 +161,25 @@ fn two_agents_in_tabs_of_one_folder_each_have_a_row_that_tells_what_they_do() {
     assert!(agent_row(&mut app, &one).is_some(), "{}", app.scene());
 }
 
+/// A tab moved into a split from its agent's row shows there, and not behind
+/// the page that was open.
+#[test]
+fn a_tab_moved_from_its_agents_row_shows_in_front_of_the_page_that_was_open() {
+    let host = Client::new();
+    let shell = terminal_in(&host, "Orbit", "Server");
+    let agent = agent_in(&host, "Orbit", &[("idle", "Ready", "Second look")]);
+    host.ok(&["focus", &shell]);
+    let mut app = window(&host, "1280 800");
+    let row = format!("local.{agent}");
+    agent_reads(&mut app, &row, "quiet back now Second look | Ready");
+    app.ask("command 400");
+    see(&mut app, "\ntasks ");
+    app.menu_of(&format!("agent {row}"));
+    app.choose("Move to Right Split");
+    until(|| !app.scene().contains("\ntasks "));
+    until(|| app.scene().contains(&format!("\npane {agent} ")) && app.scene().contains(&format!("\npane {shell} ")));
+}
+
 /// One that was opened by its name has its row before it says a word, and
 /// keeps it when it came to its end, until its tab is closed.
 #[test]
