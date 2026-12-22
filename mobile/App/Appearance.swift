@@ -274,7 +274,6 @@ final class Preferences {
         var haptics = true
         var lock = false
         var alerts = false
-        var draftGeneration: UUID?
 
         init() {}
 
@@ -292,7 +291,6 @@ final class Preferences {
             haptics = read(.haptics, haptics)
             lock = read(.lock, lock)
             alerts = read(.alerts, alerts)
-            draftGeneration = read(.draftGeneration, draftGeneration)
         }
     }
     private var values: Values {
@@ -334,10 +332,6 @@ final class Preferences {
     var alerts: Bool {
         get { values.alerts }
         set { values.alerts = newValue }
-    }
-    var draftGeneration: UUID? {
-        get { values.draftGeneration }
-        set { values.draftGeneration = newValue }
     }
     var themes: [Theme] { [.dark, .light, .oled] + [custom].compactMap { $0 } }
     func theme(for scheme: ColorScheme) -> Theme {

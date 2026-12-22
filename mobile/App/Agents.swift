@@ -150,7 +150,7 @@ final class AgentDraft {
                 terminal: prior, program: prior == nil ? message.program : "", question: message.reply,
                 following: message.following)
         } else {
-            destination = recipient(nil)
+            destination = nil
         }
         separate = last?.message.separate == true
         files = []
@@ -219,7 +219,13 @@ struct ConversationTab: View {
     private var canSend: Bool {
         ready && !draft.sending && host.terminals[terminal.id] === terminal
             && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && draft.body.utf8.count <= 16384 && !draft.hasMoved(from: waiting?.id, following: following)
+            && draft.body.utf8.count <= 16384 && !moved
+    }
+    /// The words were begun before what the agent asked or said last. They
+    /// go to it only once the person says so.
+    private var moved: Bool { ready && draft.hasMoved(from: waiting?.id, following: following) }
+    private func bind() {
+        if ready || draft.body.isEmpty { draft.bindQuestion(waiting?.id, following: following) }
     }
 
     private struct Change: Equatable {
@@ -259,7 +265,9 @@ struct ConversationTab: View {
         .webDestinations($webLink)
         .task(id: revision) { await load() }
         .onChange(of: change) { if !draft.sending, phase == .active { revision = UUID() } }
-        .onChange(of: draft.body) { draft.bindQuestion(waiting?.id, following: following) }
+        .onChange(of: draft.body) { bind() }
+        .onChange(of: ready) { bind() }
+        .recoversDraft(.agent, of: terminal)
         .alert("Moonship", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -303,6 +311,21 @@ struct ConversationTab: View {
     }
 
     private var reply: some View {
+        VStack(spacing: Measure.gap) {
+            if moved {
+                NetLine(
+                    .needsYou, text: waiting == nil ? Text("Answered while you wrote") : Text("Asked while you wrote"),
+                    textID: "conversation-moved", actionTitle: Text("Use My Words"), actionID: "conversation-use"
+                ) {
+                    draft.moveHere(waiting?.id, following: following)
+                }
+            }
+            field
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField(
                 waiting != nil ? "Answer" : "Reply", text: Binding(get: { draft.text }, set: { draft.text = $0 }),
@@ -325,7 +348,6 @@ struct ConversationTab: View {
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel("Send").accessibilityIdentifier("conversation-send")
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private func load() async {

@@ -486,12 +486,19 @@ struct KeyBarAdd: View {
     /// The clipboard has words. It changes in other apps too, so it is read
     /// again when this one comes back.
     @State private var words = UIPasteboard.general.hasStrings
+    /// The first line of what waits in the closed field.
+    private var unsent: String? { terminal.draft.split(whereSeparator: \.isNewline).first.map(String.init) }
 
     var body: some View {
         GlassCircleMenu("Add", systemImage: "plus", busy: upload.busy) {
             Section {
-                Button("Compose…", systemImage: "square.and.pencil") { terminal.openCompose() }
-                    .accessibilityIdentifier("compose-from-key-bar")
+                Button {
+                    terminal.openCompose()
+                } label: {
+                    Label("Compose…", systemImage: "square.and.pencil")
+                    if let unsent { Text(verbatim: unsent) }
+                }
+                .accessibilityIdentifier("compose-from-key-bar")
             }
             Section {
                 Button("Photo…", systemImage: "photo") { upload.photos = true }.disabled(!host.canInteract)

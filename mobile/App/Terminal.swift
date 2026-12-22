@@ -166,7 +166,12 @@ final class Terminal: Identifiable {
     /// it is put in the line or sent. The Terminal holds this and not a view,
     /// so a fold, another tab or a lost connection takes neither the field
     /// nor its words.
-    private(set) var composing = false { didSet { readPasteMode(soon: false) } }
+    private(set) var composing = false {
+        didSet {
+            readPasteMode(soon: false)
+            if composing != oldValue, !draft.isEmpty { scheduleDraft(.command) }
+        }
+    }
     /// The program takes a paste of several lines as one, so none of them is
     /// a Return. Followed while the field is open.
     private(set) var takesLines = false

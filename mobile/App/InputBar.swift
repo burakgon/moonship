@@ -34,6 +34,7 @@ struct InputBar: View {
             }
         }
         .modifier(LineUploadQuestions(upload: upload, host: host, terminal: terminal))
+        .recoversDraft(.command, of: terminal)
         .task(id: terminal.canType) {
             late = false
             guard !terminal.canType else { return }

@@ -513,12 +513,9 @@ final class Fleet {
         do {
             try Vault.delete(host.profile.key)
             try Vault.delete(host.profile.deviceKey)
-            if let generation = Preferences.shared.draftGeneration {
-                let id = host.id
-                Task {
-                    do { try await DraftArchive.shared.forget(id, generation: generation) } catch {
-                        notice = String(localized: "Saved drafts couldn’t be deleted. Try again in Settings.")
-                    }
+            Task { [id = host.id] in
+                do { try await DraftArchive.shared.forget(id) } catch {
+                    notice = String(localized: "Drafts of its Terminals couldn’t be deleted from this device.")
                 }
             }
             Task { [id = host.id] in

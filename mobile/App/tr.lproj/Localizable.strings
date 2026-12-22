@@ -164,7 +164,6 @@
 "Down" = "Aşağı";
 "Draft" = "Taslak";
 "Draft couldn’t be saved on this device." = "Taslak bu aygıta kaydedilemedi.";
-"Draft exceeds 64 KB and can’t be saved." = "Taslak 64 KB sınırını aştığı için kaydedilemiyor.";
 "Drag the arrow pad to repeat a direction. Shorter intervals move the cursor faster." = "Bir yönde sürekli ilerlemek için yön düğmesini sürükleyin. Aralık kısaldıkça imleç daha hızlı ilerler.";
 "Drop one item at a time." = "Her seferinde bir öğe bırakın.";
 "Earliest output" = "İlk çıktıya git";
@@ -431,7 +430,7 @@
 "SSH sign-in failed. Check the account and its login method." = "SSH girişi başarısız oldu. Hesabınızı ve giriş yöntemini kontrol edin.";
 "Save" = "Kaydet";
 "Save in Keychain" = "Anahtar Zinciri’ne kaydet";
-"Saved drafts couldn’t be deleted. Try again in Settings." = "Kayıtlı taslaklar silinemedi. Ayarlar’dan tekrar deneyin.";
+"Drafts of its Terminals couldn’t be deleted from this device." = "Terminallerinin taslakları bu aygıttan silinemedi.";
 "Saved logins stay on this device and are available only while it’s unlocked." = "Kayıtlı giriş bilgileriniz yalnızca bu aygıtta saklanır ve kilit açıkken kullanılabilir.";
 "Scan pairing code" = "Eşleme kodunu tara";
 "Screen paused" = "Görüntü duraklatıldı";
@@ -2031,3 +2030,6 @@
 "The file wasn’t saved. Save it again." = "Dosya kaydedilemedi. Yeniden kaydedin.";
 "A file can be saved up to 512 KB. Shorten it first." = "En fazla 512 KB boyutundaki dosyalar kaydedilebilir. Önce dosyayı kısaltın.";
 "Drafts of its files couldn’t be deleted from this device." = "Dosyalarının taslakları bu aygıttan silinemedi.";
+"Answered while you wrote" = "Siz yazarken yanıt geldi";
+"Asked while you wrote" = "Siz yazarken soru geldi";
+"Use My Words" = "Yazdığımı Kullan";

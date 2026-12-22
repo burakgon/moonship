@@ -8,13 +8,14 @@ final class Flows: XCTestCase {
 
     /// Opens the app on the fixture computer, in the test shell's
     /// workspace (`list`: on the list of workspaces instead).
-    private func start(turkish: Bool = false, large: Bool = false, list: Bool = false) throws {
+    private func start(turkish: Bool = false, large: Bool = false, list: Bool = false, drafts: Bool = false) throws {
         continueAfterFailure = false
         app.launchArguments = [
             "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
             turkish ? "tr_TR" : "en_US",
         ]
         if list { app.launchArguments.append("-MoonshipTestList") }
+        if drafts { app.launchArguments.append("-MoonshipTestDrafts") }
         // Midnight, Daylight or OLED, as the app keeps it.
         if let theme = ProcessInfo.processInfo.environment["MS_TEST_THEME"] {
             let kept = Data("{\"theme\":\"\(theme)\"}".utf8).map { String(format: "%02x", $0) }.joined()
@@ -36,6 +37,8 @@ final class Flows: XCTestCase {
         // The real Keeper preserves focus across app restarts. Make every
         // flow independent by selecting the test shell before typing.
         openShellWorkspace()
+        // Words of an earlier launch may stand where the keys are.
+        if drafts { return }
         // The keys come once the terminal takes them.
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -333,17 +336,6 @@ final class Flows: XCTestCase {
         app.typeKey(.command, modifierFlags: [])
     }
 
-    private func recoverySwitch() throws -> XCUIElement {
-        connectSimulatedKeyboard()
-        app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), app.debugDescription)
-        let toggle = app.switches["draft-recovery"].firstMatch
-        button("settings-sections").tap()
-        visibleButton("settings-drafts").tap()
-        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
-        return toggle
-    }
-
     func testDismissingKeyboardWhileReadingRestoresTerminalHeight() throws {
         try start()
         let grid = try newTestTerminal()
@@ -582,46 +574,51 @@ final class Flows: XCTestCase {
         capture("Read release TR", fold: false, fullDisplay: true)
     }
 
+    /// The system ends an app that is not in front. What was being written for
+    /// the Terminal is in its field again, and gone for good once it is sent.
     func testDraftAfterColdStart() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives draft-recovery, restore-draft, review-drafts.")
-        try start()
-        let toggle = try recoverySwitch()
-        if toggle.value as? String != "1" { toggle.coordinate(withNormalizedOffset: .init(dx: 0.89, dy: 0.5)).tap() }
-        waitForValue("1", of: toggle)
-        button("Close").tap()
-        openCompose()
-        let message = app.textViews["compose-message"].firstMatch
-        XCTAssertTrue(message.waitForExistence(timeout: 5))
-        message.tap()
         let text = "echo cold-start-review"
+        let message = app.textViews["compose-message"].firstMatch
+        func again() throws {
+            // Written a moment after the last key.
+            Thread.sleep(forTimeInterval: 1)
+            app.terminate()
+            try start(drafts: true)
+        }
+        try start(drafts: true)
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
+        openCompose()
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
         message.typeText(text)
-        button("compose-close").tap()
-        XCTAssertTrue(button("terminal-overview").exists)
-        app.terminate()
-        try start()
-        openCompose()
-        XCTAssertTrue(message.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(message.value as? String, text)
-        button("review-drafts").tap()
-        let restore = button("restore-draft")
-        capture("Review draft")
-        restore.tap()
+        try again()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
         waitForValue(text, of: message)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("Words of an earlier launch")
+        // Left in the closed field, they are told of where it opens.
         button("compose-close").tap()
+        try again()
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(message.waitForExistence(timeout: 1))
+        button("key-bar-add").tap()
+        // A row of a menu with a second line has no name of its own.
+        let compose = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Compose…'")).firstMatch
+        XCTAssertTrue(compose.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(compose.label.contains(text), compose.label)
+        capture("Words in the closed field", fold: false)
+        compose.tap()
+        waitForValue(text, of: message)
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        XCTAssertTrue(grid.waitForExistence(timeout: 4))
         XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("cold-start-review"))
-        let enabled = try recoverySwitch()
-        enabled.coordinate(withNormalizedOffset: .init(dx: 0.89, dy: 0.5)).tap()
-        button("Turn off and delete").tap()
-        waitForValue("0", of: enabled)
-        button("Close").tap()
-        app.terminate()
-        try start()
-        openCompose()
-        XCTAssertTrue(message.waitForExistence(timeout: 5))
-        XCTAssertNotEqual(message.value as? String, text)
-        XCTAssertFalse(app.buttons["review-drafts"].exists)
+        button("send-command").tap()
+        let sent = expectation(for: NSPredicate(format: "value CONTAINS 'cold-start-review'"), evaluatedWith: grid)
+        wait(for: [sent], timeout: 6)
+        try again()
+        XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 8), app.debugDescription)
+        button("key-bar-add").tap()
+        XCTAssertTrue(compose.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(compose.label.contains("cold-start-review"), compose.label)
+        XCTAssertFalse(message.exists)
     }
 
     func testKeyBarRetainsSelection() throws {
