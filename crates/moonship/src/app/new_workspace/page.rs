@@ -553,7 +553,8 @@ impl NewWorkspace {
             // What Return and ⌘Return do with an issue or a pull request.
             if self.hashing && !menu.items.is_empty() {
                 let foot = Rect { x: r.x + p.px(14.), y: r.y + r.height + p.px(4.), width: r.width - p.px(28.), height: p.px(18.) };
-                p.text(foot, "Return links it · ⌘Return opens it", Style::Note, Align::Start, c.tertiary);
+                let says = if cfg!(target_os = "linux") { "Return links it · Ctrl+Return opens it" } else { "Return links it · ⌘Return opens it" };
+                p.text(foot, says, Style::Note, Align::Start, c.tertiary);
             }
         }
         if let Some(laid) = places {

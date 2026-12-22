@@ -1249,8 +1249,10 @@ impl NewWorkspace {
         if self.options && !card {
             self.keep_card_in_view(bar, room);
         }
-        // What is written, or where the cursor went, may name a file.
-        if self.focus != Part::Words || !matches!(outcome, Outcome::Stay) {
+        // What is written, or where the cursor went, may name a file. An
+        // issue opened from the menu of "#" leaves it there: whoever read it
+        // links it then.
+        if self.focus != Part::Words || !matches!(outcome, Outcome::Stay | Outcome::Open(_)) {
             self.composer.menu = None;
         } else if before != (self.composer.editor.field.value.len(), self.composer.editor.field.cursor, self.composer.editor.field.value.clone()) {
             self.follow();
@@ -1508,7 +1510,7 @@ impl NewWorkspace {
 
     fn key(&mut self, view: View, key: &Key, form: &page::Form, scale: f64) -> Outcome {
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
-        let command = key.modifiers & modifiers::COMMAND != 0;
+        let command = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
         // A field of the card has its keys but Esc, which puts the card
         // away, Return and Tab.
         if !key.composing && self.field_in_focus().is_some() {

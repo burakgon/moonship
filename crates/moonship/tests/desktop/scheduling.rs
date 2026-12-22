@@ -101,6 +101,24 @@ fn a_new_task_is_saved_from_its_fields_with_the_keys_its_button_says() {
     assert_eq!(host.ok(&["tasks", "list"]).matches(r#""words":"Review the commits since yesterday.""#).count(), 2);
 }
 
+/// The menu of "#" says what two keys do with an issue in it: Return links
+/// it to the work, and with ⌘, on Linux with Ctrl, it is opened on GitHub.
+#[test]
+fn an_issue_offered_for_its_number_is_opened_with_the_keys_the_menu_says() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 81");
+    see(&mut app, "\nnew-words ");
+    app.ask("commit Look at #41");
+    see(&mut app, " #41 Checkout button does nothing on Safari");
+    app.ask(COMMAND_RETURN);
+    until(|| app.ask("links").contains("https://github.com/shop-co/shop/issues/41"));
+    assert!(!app.scene().contains("\nnew-linked "), "{}", app.scene());
+    app.ask("key down 24 0 0d 0d 0d");
+    see(&mut app, "\nnew-linked issue ");
+}
+
 #[test]
 fn a_task_is_switched_from_its_head_and_deleted_by_the_question_asked_there() {
     let host = Client::new();
