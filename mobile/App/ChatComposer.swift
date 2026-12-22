@@ -99,7 +99,7 @@ struct ChatComposer<Over: View>: View {
     /// The model and effort, from "/model": the third form of the picker.
     @State private var startsWith = false
     @State private var commands: [(name: String, about: String, hint: String)] = []
-    @State private var paths: [String]?
+    @State private var paths: ChatFiles?
     /// Full Access, asked once before it is given.
     @State private var askingFull: ChatAccess.Choice?
     /// The field is in a narrow pane.
@@ -143,7 +143,7 @@ struct ChatComposer<Over: View>: View {
         let word = text.split(separator: " ", omittingEmptySubsequences: false).last.map(String.init) ?? ""
         guard let first = word.first, first == "/" || first == "@" else { return nil }
         if first == "/" && text != word { return nil }
-        return (first, String(word.dropFirst()).lowercased())
+        return (first, String(word.dropFirst()))
     }
 
     /// One row of the suggestions: a command, or a file of the workspace.
@@ -161,8 +161,7 @@ struct ChatComposer<Over: View>: View {
                 Suggestion(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
         }
-        return (paths ?? []).filter { asking.query.isEmpty || $0.lowercased().contains(asking.query) }.prefix(40)
-            .map { Suggestion(name: $0, about: "", away: false) }
+        return (paths?.named(asking.query) ?? []).map { Suggestion(name: $0, about: "", away: false) }
     }
 
     /// What the plane shows now, the highest claim first.
@@ -582,6 +581,7 @@ struct ChatComposer<Over: View>: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(row.away)
+                    .accessibilityIdentifier("suggest-" + row.name)
                 }
             }
         }
@@ -601,7 +601,8 @@ struct ChatComposer<Over: View>: View {
                 }
             }
         } else if mark == "@", paths == nil, let bridge = host.bridge {
-            paths = (try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? ""))?.paths ?? []
+            let found = try? await bridge.projectFiles(terminal: terminal.id, in: feed.hello?.folder ?? "")
+            paths = await ChatFiles.of(found?.paths ?? [])
         }
     }
 

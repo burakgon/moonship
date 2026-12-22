@@ -26,6 +26,9 @@ import Testing
     private(set) var written = [TerminalID: String]()
     /// What a chat says to a line the app wrote to it, by its Terminal.
     var talk: ((TerminalID, [String: Any]) -> [String])?
+    /// The files of the workspace, as "@" in a chat asks for them; nil: they
+    /// can't be listed.
+    var files: [String]?
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -77,6 +80,7 @@ import Testing
         }
         pipe.wrote = { [weak self] id, terminal, words in self?.wrote(words, to: terminal, on: id) }
         pipe.tell = { [weak self] receipt in self?.told(receipt) ?? [] }
+        pipe.list = { [weak self] in self?.files }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
         try await until { bridge.greeting != nil }
     }
@@ -190,6 +194,7 @@ import Testing
         private var chats = [UInt32: TerminalID]()
         var typed: (@MainActor (UInt32, String) -> Void)?
         var tell: (@MainActor (String?) -> [Said])?
+        var list: (@MainActor () -> [String]?)?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -240,6 +245,13 @@ import Testing
             if all.count > 13, all[4] == 4 {
                 let text = String(decoding: all.dropFirst(13), as: UTF8.self)
                 return MainActor.assumeIsolated { typed?(id, text) }
+            }
+            // 47 asks for the files of a folder, told in the order of their bytes.
+            if all.count >= 9, all[4] == 47, let files = MainActor.assumeIsolated({ list?() }) {
+                var payload = Data([1]) + words("/shop") + little(32) + Data(count: 32)
+                payload += little(1) + little(files.count)
+                for path in files.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) { payload += words(path) }
+                return send(id, payload)
             }
             // 40 is of what agents say: 14 asks for its overview, 2 for the
             // whole of the conversation a message is of.

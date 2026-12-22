@@ -291,14 +291,19 @@ struct ChatSlash: Identifiable, Equatable {
         return own + theirs + away
     }
 
-    /// Those whose name or line holds what is typed after `/`.
+    /// Those whose name or line holds what is typed after `/`, however it is
+    /// written.
     static func filter(_ list: [ChatSlash], _ query: String) -> [ChatSlash] {
         guard !query.isEmpty else { return list }
-        let query = query.lowercased()
-        let starts = list.filter { $0.name.dropFirst().lowercased().hasPrefix(query) }
-        let rest = list.filter {
-            !$0.name.dropFirst().lowercased().hasPrefix(query)
-                && ($0.name.lowercased().contains(query) || $0.about.lowercased().contains(query))
+        let query = CommandSearch.normalize(query)
+        var starts = [ChatSlash](), rest = [ChatSlash]()
+        for slash in list {
+            let name = CommandSearch.normalize(slash.name)
+            if name.dropFirst().hasPrefix(query) {
+                starts.append(slash)
+            } else if name.contains(query) || CommandSearch.normalize(slash.about).contains(query) {
+                rest.append(slash)
+            }
         }
         return starts + rest
     }
