@@ -795,3 +795,66 @@ fn a_filter_that_leaves_out_every_project_says_so_under_the_computer_and_show_al
     until(|| rows(&mut app).contains(&"Orbit".to_owned()) && !app.scene().contains("\nlist-nothing "));
     assert!(app.scene().lines().any(|line| line.starts_with("button list-filter ") && line.contains(" all ")), "{}", app.scene());
 }
+
+/// Drags the edge of the Sidebar or of the panel, told as `edge`, `by`
+/// pixels, and lets it go there.
+#[track_caller]
+fn drag_an_edge(app: &mut App, edge: &str, by: i32) {
+    let at = |app: &mut App| rect_of(&app.scene(), edge)[0];
+    let (was, half) = (at(app), if edge == "edge sidebar " { 8 } else { 0 });
+    let (from, to) = (was + half, was + half + by);
+    app.at_once(&[format!("mouse down 0 {from} 900"), format!("mouse drag 0 {} 900", from + by / 2), format!("mouse drag 0 {to} 900"), format!("mouse up 0 {to} 900")]);
+    assert_eq!(at(app), was + by, "{edge} {by}: {}", app.scene());
+    // Let go, it stays.
+    app.ask(&format!("mouse move 0 {} 900", from + 200));
+    assert_eq!(at(app), was + by, "{edge} {by}");
+}
+
+/// The Sidebar's edge is dragged over what is beside it, wider and less
+/// wide: over the pages in the middle as over a Terminal.
+#[test]
+fn the_sidebars_edge_is_dragged_over_issues_pull_requests_and_scheduled_tasks() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1300 700");
+    until(|| app.row("local.Orbit").is_some());
+    for (page, command) in [("pane 1 ", 0), ("issues page ", 402), ("pulls page ", 121), ("tasks page ", 400)] {
+        if command != 0 {
+            app.ask(&format!("command {command}"));
+        }
+        see(&mut app, &format!("\n{page}"));
+        for by in [90, -90] {
+            drag_an_edge(&mut app, "edge sidebar ", by);
+        }
+        assert!(app.scene().contains(&format!("\n{page}")), "{}", app.scene());
+    }
+}
+
+/// Beside the page of a new workspace the edges of the Sidebar and of the
+/// panel are dragged, and the window is moved by its top, as beside a
+/// Terminal.
+#[test]
+fn the_edges_are_dragged_and_the_window_moved_beside_a_new_workspace() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let mut app = window(&host, "1400 860");
+    until(|| app.row("local.Orbit").is_some());
+    for page in ["pane 1 ", "new-workspace page "] {
+        if page == "new-workspace page " {
+            app.ask("command 81");
+        }
+        see(&mut app, &format!("\n{page}"));
+        app.still();
+        for by in [90, -90] {
+            drag_an_edge(&mut app, "edge sidebar ", by);
+            drag_an_edge(&mut app, "panel right ", -by);
+        }
+        // Over the Sidebar's rows, over the middle and over the panel.
+        for x in [200, 1500, 2500] {
+            let moves = app.ask("moves");
+            app.at_once(&[format!("mouse down 0 {x} 16"), format!("mouse up 0 {x} 16")]);
+            assert_ne!(app.ask("moves"), moves, "{page} {x}");
+        }
+        assert!(app.scene().contains(&format!("\n{page}")), "{}", app.scene());
+    }
+}

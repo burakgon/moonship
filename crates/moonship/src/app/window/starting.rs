@@ -493,9 +493,20 @@ impl Viewer {
             return true;
         }
         // What is pressed beside the page is the window's; the page has
-        // the rest, and nothing goes on to the workspace behind it.
+        // the rest, and nothing goes on to the workspace behind it. A
+        // pointer that is held stays with what it was pressed on.
         let page = match event {
-            Event::Mouse(mouse) => self.held.is_none() && self.on_page(mouse.x, mouse.y),
+            Event::Mouse(mouse) => {
+                let held = matches!(mouse.kind, MouseKind::Dragged | MouseKind::Up);
+                if held && self.pressed.is_some() {
+                    return false;
+                }
+                let within = self.held.is_none() && self.on_page(mouse.x, mouse.y);
+                if mouse.kind == MouseKind::Down {
+                    self.middle_pressed = within;
+                }
+                within || held && self.middle_pressed
+            }
             Event::Scroll(scroll) => self.on_page(scroll.x, scroll.y),
             _ => true,
         };
@@ -513,7 +524,9 @@ impl Viewer {
                 {
                     card.input(view, &Event::Left, bar, room);
                 }
-                self.chrome_input(view, event);
+                // The window's edges beside the page are dragged, and it is
+                // moved by its top, as with a workspace in front.
+                return self.chrome_input(view, event) || !matches!(self.target(mouse.x, mouse.y), Some(Pressed::Edge { .. } | Pressed::Chrome));
             }
             return true;
         }

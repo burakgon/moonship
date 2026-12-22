@@ -611,6 +611,7 @@ fn open(
         capture: None,
         marked: (String::new(), 0),
         half_made: false,
+        middle_pressed: false,
         copy_wanted: false,
         sent_notes: None,
         stats: Stats::default(),
@@ -1334,6 +1335,8 @@ struct Viewer {
     marked: (String, usize),
     /// Whether an input method is composing, in a field or a Terminal.
     half_made: bool,
+    /// The last press was in the room of a page in the middle.
+    middle_pressed: bool,
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
     /// The notes on files an agent was just given, with Undo for a while.

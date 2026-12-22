@@ -625,6 +625,12 @@ fn a_double_click_keeps_its_word_as_the_hand_moves_and_goes_on_by_words_in_every
     write_a_task(&mut app);
     app.ask(&format!("commit {}", LINE_OF_TEXT[0]));
     check_a_held_double_click(&mut app, "new-words field ", Some(40));
+    // Held on over the Sidebar and the panel, too.
+    let [x, y, width, _] = rect_of(&app.scene(), "new-words field ");
+    for (from, to) in [(x + width - 4, 40), (x + 2, x + width + 900)] {
+        app.at_once(&[format!("mouse down 0 {from} {}", y + 40), format!("mouse drag 0 {to} {}", y + 40), format!("mouse up 0 {to} {}", y + 40)]);
+        assert_eq!(copied(&mut app), LINE_OF_TEXT[0], "{from} to {to}");
+    }
     press(&mut app, 0, ESCAPE);
     app.ask("command 7");
     until(|| !app.scene().contains("files-lines "));

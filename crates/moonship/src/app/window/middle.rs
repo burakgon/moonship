@@ -36,11 +36,21 @@ impl Viewer {
 
     /// Whether an event is the page's: a press, a move or a turn of the
     /// wheel in its room, and every other event while it stands. One
-    /// outside it goes to the sidebar and the bar as always.
-    pub(super) fn for_middle(&self, event: &Event) -> bool {
+    /// outside it goes to the sidebar and the bar as always. A pointer that
+    /// is held stays with what it was pressed on, wherever it goes: the
+    /// sidebar's edge over the page, and a field of the page beside it.
+    pub(super) fn for_middle(&mut self, event: &Event) -> bool {
         let room = self.middle_room();
         match event {
-            Event::Mouse(mouse) => room.contains(mouse.x, mouse.y),
+            Event::Mouse(mouse) => {
+                let within = room.contains(mouse.x, mouse.y);
+                match mouse.kind {
+                    MouseKind::Down => self.middle_pressed = within,
+                    MouseKind::Dragged | MouseKind::Up => return self.middle_pressed,
+                    MouseKind::Moved => {}
+                }
+                within
+            }
             Event::Scroll(scroll) => room.contains(scroll.x, scroll.y),
             _ => true,
         }
