@@ -2615,7 +2615,8 @@ fn stop_at_a_question_leaves_what_was_written_for_it_in_the_composer() {
     let host = Client::new();
     let (mut app, id) = one_question(&host);
     host.ok(&["write", &id, "ask one\r"]);
-    see(&mut app, "\ntalk-ask ");
+    // Its keys are its own once it is drawn.
+    see(&mut app, "\ntalk-card option-2 ");
     press(&mut app, 0x14, 0, ["3", "3", "^"]);
     app.ask("commit Neither, we walk");
     see(&mut app, " written Neither, we walk");
