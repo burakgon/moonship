@@ -260,24 +260,34 @@ struct NearbyStep: View {
             }
             Button("Status File…", systemImage: "doc") { importing = true }
         } label: {
-            WayRow(name: "Read From", sign: "chevron.up.chevron.down") {
-                if let origin {
-                    Text(verbatim: origin.profile.name)
-                } else if tailnet.list != nil, tailnet.origin == nil {
-                    Text("Status File")
-                } else if let first = sources.first {
-                    Text(verbatim: first.profile.name)
-                } else {
-                    Text("Choose")
+            // As the form's own menus have it.
+            HStack(spacing: 0) {
+                LabeledContent("Read From") {
+                    HStack(spacing: 5) {
+                        if let origin {
+                            Text(verbatim: origin.profile.name)
+                        } else if tailnet.list != nil, tailnet.origin == nil {
+                            Text("Status File")
+                        } else if let first = sources.first {
+                            Text(verbatim: first.profile.name)
+                        } else {
+                            Text("Choose")
+                        }
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.medium))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Color.primary)
                 }
             }
-            .frame(minHeight: Measure.target)
+            .frame(minHeight: Measure.target).contentShape(.rect)
         }
         .buttonStyle(.plain).nearbyRow().accessibilityIdentifier("tailnet-source")
         if let list = tailnet.list {
             if tailnet.origin != nil {
-                Toggle("Verified Only", isOn: $verifiedOnly).toggleStyle(GreenSwitch()).nearbyRow()
-                    .accessibilityIdentifier("verified-servers")
+                Toggle("Verified Only", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
+                    // A word a line at the largest text, and no word on two.
+                    .lineLimit(2).minimumScaleFactor(0.6)
+                    .frame(minHeight: Measure.target).nearbyRow().accessibilityIdentifier("verified-servers")
             }
             found(list)
         }
@@ -305,7 +315,7 @@ struct NearbyStep: View {
             let verified = tailnet.verified(item, in: fleet)
             let under = [item.address, said(item, verified: verified)].filter { !$0.isEmpty }
             row(
-                item.name, Text(verbatim: under.joined(separator: " · ")),
+                item.name, Text(verbatim: under.joined(separator: type.isAccessibilitySize ? "\n" : " · ")),
                 symbol: verified ? "checkmark.shield" : item.publishedSSH ? "key" : "circle"
             ) {
                 adding.choose(
