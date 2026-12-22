@@ -1636,24 +1636,31 @@ mod tests {
 
     #[test]
     fn what_a_note_or_a_refusal_says_stands_whole_on_two_lines() {
-        let (size, scale) = ((3472, 2200), 2.);
+        let scale = 2.;
         let mut page = page();
-        let on = |page: &Page, start: &str| {
-            let l = page.lay_out(size, scale);
-            let at = l.words.iter().position(|(words, ..)| words.starts_with(start)).unwrap();
-            let cut = l.words.iter().any(|(words, r, style, _)| *style == Style::Note && r.x > l.list.x + l.list.width && style.wide(words) * scale > f64::from(r.width));
-            assert!(!cut, "{:?}", l.words);
-            (l.words[at].1, l.words[at + 1].clone())
-        };
         page.press(Spot::Proposal("lint".into()));
-        let (first, (words, second, ..)) = on(&page, "Found in package.json.");
-        assert_eq!(words, "Nothing runs until you keep it, and then only when you press it.");
+        let (found, rest) = ("Found in package.json.", "Nothing runs until you keep it, and then only when you press it.");
+        // In the widest window with no room for the note on one line: the
+        // letters of each system have a width of their own.
+        let needs = Style::Note.wide(&format!("{found} {rest}")) * scale;
+        let note = |wide: usize| {
+            let l = page.lay_out((wide, 2200), scale);
+            let at = l.words.iter().position(|(words, ..)| words.starts_with(found)).unwrap();
+            (l, at)
+        };
+        let wide = (1200..=3472).rev().find(|&wide| { let (l, at) = note(wide); f64::from(l.words[at].1.width) < needs }).unwrap();
+        let (l, at) = note(wide);
+        let cut = l.words.iter().any(|(words, r, style, _)| *style == Style::Note && r.x > l.list.x + l.list.width && style.wide(words) * scale > f64::from(r.width));
+        assert!(!cut, "{:?}", l.words);
+        let ((_, first, ..), (words, second, ..)) = (&l.words[at], &l.words[at + 1]);
+        assert_eq!(words, rest);
         assert_eq!((second.x, second.y), (first.x, first.y + 32));
         // A refusal's last line is at the foot, where one of a line is.
         page.refused(".moonship/actions.json cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it.".into(), None);
-        let l = page.lay_out(size, scale);
+        let l = page.lay_out((wide, 2200), scale);
         let said: Vec<_> = l.words.iter().filter(|(.., ink)| *ink == Ink::Blocked).collect();
         assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said.iter().all(|(words, r, style, _)| style.wide(words) * scale <= f64::from(r.width)), "{said:?}");
         assert!(said.iter().map(|(_, r, ..)| r.y + r.height).max().unwrap() <= l.list.y + l.list.height, "{said:?}");
     }
 
