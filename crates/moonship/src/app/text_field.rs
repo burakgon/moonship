@@ -639,6 +639,10 @@ impl TextField {
             0x7c => self.move_right(shift, word, cmd),
             0x73 => self.set_cursor(0, shift),
             0x77 => self.set_cursor(self.value.len(), shift),
+            // To the ends of the text, as in every field of a Mac: here they
+            // are those of its one line.
+            0x7e if cmd => self.set_cursor(0, shift),
+            0x7d if cmd => self.set_cursor(self.value.len(), shift),
             _ if !primary && !ctrl => return self.insert(&k.text, false),
             _ => {}
         }

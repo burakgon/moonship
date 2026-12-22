@@ -115,9 +115,16 @@ impl Viewer {
             || self.browser_card_typing()
     }
 
-    /// Whether the keyboard moves through text that nothing can be typed
-    /// in: a preview, or a Terminal in copy mode.
+    /// Whether the keyboard moves through what nothing is typed in: What's
+    /// New, the files of the right panel, a preview, or a Terminal in copy
+    /// mode.
     fn reading(&self) -> bool {
+        if self.notes.is_some() {
+            return self.confirmation.is_none();
+        }
+        if self.explorer.focused && self.panel_has_keys() && !self.tool_in_front() {
+            return true;
+        }
         match self.file_with_keys() {
             Some(file) => file.reading(),
             None => !self.tool_in_front()

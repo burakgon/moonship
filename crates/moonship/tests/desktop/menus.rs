@@ -302,6 +302,33 @@ fn the_trees_menus_have_the_one_order_and_end_with_the_trash() {
     assert!(!folder.contains(&"Open".to_owned()) && folder.last().is_some_and(|row| row == "Move to Trash"), "{folder:?}");
 }
 
+/// Command with Up goes to the folder a file is in, and with Down opens what
+/// is chosen, as Settings lists the keys: a Mac keeps the two for text where
+/// nothing else is said to read them.
+#[test]
+fn command_with_up_and_down_go_through_the_files_of_a_project() {
+    let host = Client::new();
+    github_fixture(&host);
+    std::fs::create_dir(host.0.join("Orbit/src")).unwrap();
+    std::fs::write(host.0.join("Orbit/src/draw.rs"), "one\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntab 1 ");
+    app.show_files("folder src");
+    app.click("explorer-folder src");
+    see(&mut app, "\nexplorer-file src/draw.rs ");
+    // As the system says an arrow: that it is one, over what is held.
+    let held = 1 << 21 | 1 << 23 | if cfg!(target_os = "linux") { 1 << 18 } else { 1 << 20 };
+    send_key(&mut app, 0x7d, 1 << 21 | 1 << 23);
+    see(&mut app, "\nfiles tree-chosen src/draw.rs\n");
+    send_key(&mut app, 0x7e, held);
+    see(&mut app, "\nfiles tree-chosen src\n");
+    send_key(&mut app, 0x7d, 1 << 21 | 1 << 23);
+    see(&mut app, "\nfiles tree-chosen src/draw.rs\n");
+    send_key(&mut app, 0x7d, held);
+    see(&mut app, "\nfile-line 1 ");
+}
+
 /// A right press on the text of a file that only just opened shows what
 /// can be done with it at once: nothing has to have moved over it first.
 #[test]
