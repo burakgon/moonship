@@ -36,7 +36,6 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -1543,52 +1542,6 @@ internal class ShotsTest : ProjectClient() {
         assertEquals(null, ui.runOnUiThread { host.notice })
     }
 
-    /** A computer without workspaces (`talks=yes`, no `sample`): "Resume a conversation…" under "Open folder…". Its sheet
-     * says when the computer is gone, and reads again by itself once it is back. */
-    @Test fun resumeEmpty() {
-        assumeTrue(options.getString("talks") == "yes")
-        fixture()
-        ui.runOnUiThread { fleet.settings.selectTheme(theme) }
-        loginDirect()
-        val host = ui.runOnUiThread { fleet.saved.first() }
-        waitFor("the computer tells of conversations", 30_000) { host.conversations.able }
-        ui.waitUntil(15_000) {
-            listOf("open-folder", "resume-empty").all { ui.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() }
-        }
-        Thread.sleep(800)
-        capture("resume-empty-$theme")
-        click("resume-empty")
-        waitFor("the sheet") { fleet.panel is ResumeSheet }
-        waitFor("what the computer told", 40_000) { host.conversations.rows != null && !host.conversations.reading }
-        ui.waitUntil(10_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() }
-        val before = ui.runOnUiThread { host.connectionId }
-        ui.runOnUiThread { host.disconnect() }
-        ui.waitUntil(10_000) { ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(800)
-        capture("resume-offline-$theme")
-        ui.runOnUiThread { host.start() }
-        waitFor("connected again", 30_000) { host.interactive && host.connectionId != before }
-        waitFor("read again on the new connection", 40_000) { host.conversations.rows != null }
-        ui.waitUntil(10_000) {
-            ui.onAllNodes(shownRows).fetchSemanticsNodes().isNotEmpty() && ui.onAllNodes(hasTestTag("resume-offline")).fetchSemanticsNodes().isEmpty()
-        }
-        assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
-        Thread.sleep(800)
-        capture("resume-back-$theme")
-        // The list's search, typed while the computer is away, finds them once it is back.
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        waitFor("the sheet away") { fleet.panel == null }
-        val again = ui.runOnUiThread { host.connectionId }
-        ui.runOnUiThread { host.disconnect() }
-        waitFor("offline") { !host.interactive }
-        ui.onNodeWithTag("workspace-search").performTextInput("flaky")
-        ui.runOnUiThread { host.start() }
-        waitFor("connected once more", 30_000) { host.interactive && host.connectionId != again }
-        ui.waitUntil(40_000) { ui.onAllNodes(shownRows).fetchSemanticsNodes().size == 1 }
-        keyboardAway()
-        capture("resume-search-back-$theme")
-    }
-
     /** How it looks: the list's search, a computer's menu and its sheet with no project in front, "+" and the sheet. */
     @Test fun resumeLooks() {
         val host = resumable()
@@ -1654,144 +1607,6 @@ internal class ShotsTest : ProjectClient() {
     }
 
     private fun Computer.terminal(title: String) = ui.runOnUiThread { sessions.values.first { it.facts.title == title }.id }
-
-    @Test fun list() {
-        val host = scene()
-        // Each agent has its row, the Helpers under the one that opened them.
-        for (title in listOf("Fix the list of projects", "Release 0.24 notes and the screenshots for them", "Review of render.rs",
-            "Why do frames drop on resize", "Limits for four routes")) {
-            ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-" + host.terminal(title)))
-        }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("helper-" + host.terminal("Tests of the new flag")))
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("workspace-" + ui.runOnUiThread {
-            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
-        }))
-        Thread.sleep(800)
-        capture("list-$theme")
-        // Further down: ledger, notes, and the computer that is away.
-        val away = ui.runOnUiThread { fleet.saved.last().id }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("computer-$away"))
-        Thread.sleep(800)
-        capture("list-down-$theme")
-        val heading = "workspace-" + ui.runOnUiThread {
-            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
-        }
-        ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag(heading))
-        // TalkBack: a row is one thing that says its name, state, line and age, and what its long press offers are its actions.
-        val review = host.terminal("Review of render.rs")
-        val row = ui.onNodeWithTag("agent-row-$review").fetchSemanticsNode().config
-        val description = row[SemanticsProperties.ContentDescription].joinToString()
-        for (part in listOf("Review of render.rs", context.getString(Signal.Done.label), "Two findings, both in the resize path",
-            context.getString(R.string.ago_now))) assertTrue("$part in $description", part in description)
-        assertEquals(listOf(context.getString(R.string.tab_rename_now), context.getString(R.string.tab_close_now)),
-            row[SemanticsActions.CustomActions].map { it.label })
-        // A heading's first action folds it, and then shows it.
-        fun actions() = ui.onNodeWithTag(heading).fetchSemanticsNode().config[SemanticsActions.CustomActions]
-        assertEquals(context.getString(R.string.list_fold), actions().first().label)
-        assertTrue(context.getString(R.string.list_fold_project) in actions().map { it.label })
-        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
-        ui.runOnUiThread { actions().first().action() }
-        waitFor("folded by TalkBack") { orbit in host.folded }
-        assertEquals(context.getString(R.string.list_show), actions().first().label)
-        ui.runOnUiThread { actions().first().action() }
-        waitFor("shown by TalkBack") { orbit !in host.folded }
-        // Beside the work, the row of what is open there has its soft face.
-        if (ui.onAllNodesWithTag("wide").fetchSemanticsNodes().isEmpty()) return
-        val fix = host.terminal("Fix the list of projects")
-        ui.onNodeWithTag("agent-row-$fix").performClick()
-        waitFor("its Terminal beside") { fleet.selected === host && host.selected == fix }
-        ui.onNodeWithTag("agent-row-$fix").assertIsSelected()
-        Thread.sleep(1_200)
-        capture("list-open-$theme")
-    }
-
-    /** Folded, a project stays so when the app is ended and started again; an agent's row opens its Terminal. */
-    @Test fun listFolds() {
-        val host = scene()
-        val orbit = ui.runOnUiThread { host.projects.listing.workspaces.first { it.project == "orbit" }.root }
-        click("fold-orbit")
-        waitFor("folded") { orbit in host.folded }
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-" + host.terminal("Fix the list of projects")).fetchSemanticsNodes().isEmpty() }
-        Thread.sleep(800)
-        capture("list-folded-$theme")
-        click("fold-orbit")
-        waitFor("shown") { orbit !in host.folded }
-        ui.onNodeWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertExists()
-        click("fold-orbit")
-        waitFor("folded again") { orbit in host.folded }
-        // Its long press shows it and folds it, in those words.
-        val heading = "workspace-" + ui.runOnUiThread {
-            host.projects.listing.workspaces.first { it.project == "orbit" && it.folder == it.root }.id
-        }
-        for ((word, folded) in listOf(R.string.list_show_project to false, R.string.list_fold_project to true)) {
-            ui.onNodeWithTag(heading).performTouchInput { longClick() }
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isNotEmpty() }
-            ui.onNodeWithText(context.getString(word)).assertExists()
-            ui.onNodeWithTag("row-fold").performClick()
-            waitFor(context.getString(word)) { (orbit in host.folded) == folded }
-            ui.waitUntil(5_000) { ui.onAllNodesWithTag("row-fold").fetchSemanticsNodes().isEmpty() }
-        }
-        // A search finds an agent of a folded project; without it, the project is folded as it was.
-        val review = host.terminal("Review of render.rs")
-        ui.onNodeWithTag("workspace-search").performTextInput("Review")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isNotEmpty() }
-        ui.onAllNodesWithTag("agent-row-" + host.terminal("Fix the list of projects")).assertCountEquals(0)
-        ui.onNodeWithTag("workspace-search").performTextReplacement("")
-        keyboardAway()
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("agent-row-$review").fetchSemanticsNodes().isEmpty() }
-        assertTrue(orbit in host.folded)
-        // Ended and started again: a window with a Fleet of its own, whose computers are made anew from what this phone kept.
-        // The rule's own window is gone from here on, so nothing below asks it.
-        fun until(label: String, timeout: Long = 30_000, predicate: () -> Boolean) {
-            val end = System.currentTimeMillis() + timeout
-            while (true) {
-                var met = false
-                instrumentation.runOnMainSync { met = predicate() }
-                if (met) return
-                if (System.currentTimeMillis() > end) throw AssertionError("Failed to reach $label")
-                Thread.sleep(100)
-            }
-        }
-        val ended = ui.activity
-        val before = fleet
-        instrumentation.runOnMainSync { ended.finish() }
-        until("ended") { ended.isDestroyed }
-        val again = androidx.test.core.app.ActivityScenario.launch<MainActivity>(
-            android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        try {
-            var started: Fleet? = null
-            again.onActivity { started = androidx.lifecycle.ViewModelProvider(it)[Fleet::class.java] }
-            val now = checkNotNull(started)
-            assertTrue(now !== before)
-            until("the computer again", 40_000) { now.saved.firstOrNull()?.interactive == true }
-            lateinit var back: Computer
-            instrumentation.runOnMainSync { back = now.saved.first() }
-            assertTrue(back !== host)
-            until("still folded") { orbit in back.folded }
-            until("its heading", 20_000) { ui.onAllNodesWithTag("fold-orbit").fetchSemanticsNodes().isNotEmpty() }
-            val fix = back.id("Fix the list of projects")
-            ui.onAllNodesWithTag("agent-row-$fix").assertCountEquals(0)
-            Thread.sleep(1_200)
-            capture("list-again-$theme")
-            // An agent's row: its Terminal is there.
-            val limits = back.id("Limits for four routes")
-            ui.onNodeWithTag("workspace-list").performScrollToNode(hasTestTag("agent-row-$limits"))
-            ui.onNodeWithTag("agent-row-$limits").performClick()
-            until("its Terminal", 20_000) {
-                now.selected === back && back.selected == limits && back.selectedSession?.screen?.text?.contains("All 14 tests pass") == true
-            }
-            Thread.sleep(1_000)
-            capture("list-agent-$theme")
-        } finally {
-            again.close()
-        }
-    }
-
-    private fun Computer.id(title: String): Int {
-        var id = 0
-        instrumentation.runOnMainSync { id = sessions.values.first { it.facts.title == title }.id }
-        return id
-    }
 
     /** "Close" on an agent's row: its Terminal asks as it does for its tab, and it can be undone. */
     @Test fun listCloses() {
@@ -2390,46 +2205,6 @@ internal class ShotsTest : ProjectClient() {
         waitFor("the sheet put away") { ui.onAllNodesWithTag("chat-start-sheet").fetchSemanticsNodes().isEmpty() }
         Thread.sleep(500)
         capture("chat-chip-changed-$theme")
-        assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
-    }
-
-
-    /** The heading of a computer: rings of the plans read, in one capsule that opens Usage with each profile's windows, how
-     * old they are and why the others are left out; its refresh asks anew, past what the computer read a moment ago. */
-    @Test fun usageRings() {
-        val host = profiles()
-        plans27(host)
-        // The week of `claude@work` used more from now; the computer keeps what it read a moment ago until asked anew.
-        val set = computer(host, "sed -i '' 's/\"percent\":19/\"percent\":50/' ~/work-home/usage; echo set=$(grep -c '\"percent\":50' ~/work-home/usage)")
-        assertTrue(set, "set=1" in set)
-        ui.runOnUiThread { fleet.home() }
-        ui.waitUntil(20_000) { ui.onAllNodesWithTag("usage-rings").fetchSemanticsNodes().isNotEmpty() }
-        // In English the words; in another language their figures.
-        val en = context.resources.configuration.locales[0].language == "en"
-        ui.waitUntil(10_000) { told("usage-rings").contains(if (en) "Claude Code · Work, Week 81% left" else "81") }
-        assertTrue(told("usage-rings"), told("usage-rings").startsWith(if (en) "Claude Code, Week 24% left" else "Claude Code,"))
-        assertTrue(told("usage-rings"), "Pi" !in told("usage-rings"))
-        // As high as the heading was: the capsule does not make it taller.
-        assertTrue(part("usage-rings").height <= part("computer-" + host.id).height + 1f)
-        Thread.sleep(500)
-        capture("usage-heading-$theme")
-        tap("usage-rings")
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("usage-sheet").fetchSemanticsNodes().isNotEmpty() }
-        for (id in listOf("claude", "claude@work", "codex")) ui.onNodeWithTag("usage-$id").assertExists()
-        ui.onNodeWithTag("usage-pi").assertDoesNotExist()
-        if (en) ui.onNodeWithTag("usage-left-out").assertTextEquals("Pi runs on its own key.")
-        else ui.onNodeWithTag("usage-left-out").assertExists()
-        if (en) ui.onNodeWithText("81% left").assertExists()
-        Thread.sleep(600)
-        capture("usage-sheet-$theme")
-        tap("usage-refresh")
-        ui.waitUntil(20_000) { ui.onAllNodesWithText(if (en) "50% left" else "50", substring = !en).fetchSemanticsNodes().isNotEmpty() }
-        ui.waitUntil(10_000) { ui.onAllNodesWithTag("usage-refresh").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(600)
-        capture("usage-refreshed-$theme")
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("usage-sheet").fetchSemanticsNodes().isEmpty() }
-        ui.waitUntil(10_000) { told("usage-rings").contains(if (en) "Claude Code · Work, Week 50% left" else "50") }
         assertEquals("no failure said", null, ui.runOnUiThread { host.notice })
     }
 }

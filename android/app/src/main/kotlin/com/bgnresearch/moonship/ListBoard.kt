@@ -12,7 +12,9 @@ import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRefusal
 import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -31,32 +33,23 @@ internal class ListBoard(private val host: Computer) {
     val open = mutableStateMapOf<String, Boolean>()
 
     fun mark(row: ListRow) = marks?.marks?.get(row)
+    fun muted(row: ListRow) = row.word in marks?.muted.orEmpty()
 
-    /** A row put away or brought back, said at the list's foot with Undo where there is one; the Core's words where it refused. */
-    fun act(words: String, undo: (suspend ListBook.() -> Unit)?, work: suspend ListBook.() -> Unit) {
-        host.scope.launch {
-            try {
-                book.work()
-                ListFoot.say(words, undo?.let { back -> { host.scope.launch { try { book.back() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} } } })
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (refused: ListRefusal) {
-                ListFoot.say(refused.words, null, failed = true)
-            } catch (error: Exception) {
-                ListFoot.say((error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail
-                    ?: host.app.getString(error.failure().message()), null, failed = true)
-            }
-        }
+    private val acts = ListActs(book, { host.scope }) { error ->
+        (error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail ?: host.app.getString(error.failure().message())
     }
 
-    fun done(row: ListRow) = act(host.app.getString(R.string.list_marked_done), { restore(row) }) { done(row) }
+    fun act(words: String, undo: (suspend ListBook.() -> Unit)?, ended: (Boolean) -> Unit = {}, work: suspend ListBook.() -> Unit) =
+        acts.act(words, undo, ended, work)
+
+    fun done(row: ListRow, ended: (Boolean) -> Unit = {}) = act(host.app.getString(R.string.list_marked_done), { restore(row) }, ended) { done(row) }
     fun notDone(row: ListRow) = act(host.app.getString(R.string.list_not_done), { done(row) }) { restore(row) }
     fun snooze(row: ListRow, seconds: Long, until: String) =
         act(host.app.getString(R.string.list_snoozed_until, until), { restore(row) }) { snooze(row, seconds) }
-    fun wake(row: ListRow) = act(host.app.getString(R.string.list_woken), null) { restore(row) }
-    fun archive(workspace: String) = act(host.app.getString(R.string.list_archived), { restore(ListRow(workspace = workspace)) }) { archive(workspace) }
-    fun restore(row: ListRow) = act(host.app.getString(R.string.list_restored), null) { restore(row) }
-    fun mute(row: ListRow, on: Boolean) = act(host.app.getString(if (on) R.string.list_muted else R.string.list_unmuted), null) { mute(row, on) }
+    fun wake(row: ListRow) = act(host.app.getString(R.string.list_not_done), null) { restore(row) }
+    fun archive(workspace: String) = act(host.app.getString(R.string.home_said_archived), { restore(ListRow(workspace = workspace)) }) { archive(workspace) }
+    fun restore(row: ListRow) = act(host.app.getString(R.string.home_said_restored), null) { restore(row) }
+    fun mute(row: ListRow, on: Boolean) = act(host.app.getString(if (on) R.string.list_muted else R.string.list_unmuted), { mute(row, !on) }) { mute(row, on) }
 
     /** What the watcher last saw of each workspace's pull request (`projects pulls`); asked with the list's revision. */
     fun readPulls(force: Boolean = false) {
@@ -84,19 +77,49 @@ internal class ListBoard(private val host: Computer) {
     }
 }
 
-/** What there is to say of the last thing done to the list, with Undo where it can be undone. The app's one line over the foot takes
- * it from here and shows it. */
+/** Does to a computer's list what a person asked and says it at the list's foot, with Undo where there is a way back; where the computer
+ * did not do it, [reason] or its own words. Undo is asked of it like anything else, so it says so too where that did not work. */
+internal class ListActs(private val book: ListBook, private val scope: () -> CoroutineScope, private val reason: (Exception) -> String) {
+    /** [ended] hears whether it was done. */
+    fun act(words: String, undo: (suspend ListBook.() -> Unit)?, ended: (Boolean) -> Unit = {}, work: suspend ListBook.() -> Unit) {
+        scope().launch {
+            val refused = refusal(work)
+            ended(refused == null)
+            if (refused != null) ListFoot.say(refused, null, failed = true)
+            else ListFoot.say(words, undo?.let { back -> { scope().launch { refusal(back)?.let { ListFoot.say(it, null, failed = true) } } } })
+        }
+    }
+
+    private suspend fun refusal(work: suspend ListBook.() -> Unit): String? = try {
+        book.work()
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (refused: ListRefusal) {
+        refused.words
+    } catch (error: Exception) {
+        reason(error)
+    }
+}
+
+/** What there is to say of the last thing done to the list, with Undo where it can be undone, and what the list asks. The app's one line
+ * over the foot takes the words from here and shows them. */
 internal object ListFoot {
     class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false)
 
     var note by mutableStateOf<Note?>(null)
-    /** A row whose time to sleep is being chosen. */
+    /** A row whose time to sleep is being chosen on a clock. */
     var snoozing by mutableStateOf<Pair<Computer, ListRow>?>(null)
+    /** What is given another name. The row it is about can leave the list while the name is typed, so the question is held here. */
+    var renaming by mutableStateOf<Renaming?>(null)
 
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false) {
         if (words.isNotEmpty()) note = Note(words, undo, failed)
     }
 }
+
+/** A workspace or a tab that is given another name, and where the person was as it was asked. */
+internal class Renaming(val spot: Fleet.Spot, val host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null)
 
 /** The mark of a row of the list: a workspace made for a task by its id; an agent in a project's own folder by its Terminal;
  * an agent or a Helper of a task by its workspace; none for a heading or one on its way. */
@@ -115,74 +138,80 @@ private val Row.signal: Signal?
         else -> null
     }
 
-/** A folded line at a project's foot: its rows marked Done, or snoozed, with how many; a press opens it. */
-internal class AwayRow(key: String, val root: String, val kind: String, val count: Int, val open: Boolean, val hue: Int) : Row(key, 0)
+private val Row.entry: Entry?
+    get() = when (this) {
+        is TaskRow -> entry
+        is AgentRow -> entry
+        is HelperRow -> entry
+        else -> null
+    }
 
-/** The rows of one computer as the list shows them with 0.29's marks and the person's filter: what is archived is out; what is
- * Done or snoozed waits folded at its project's foot ([open] opens it); the filter keeps what needs the person (asks or
- * failed), what works, or what was looked at since [startOfDay]; [hideDone] leaves the Done line out, [hideEmpty] workspaces
- * without agents. Nothing changes where there are no marks and the filter is All. */
+/** A folded line at a project's foot: its rows marked Done, or snoozed, with how many; a press opens it. */
+internal class AwayRow(key: String, val root: String, val kind: String, val count: Int, val open: Boolean) : Row(key, 0)
+
+/** Where [row] is put away at [now]; a sleep whose time is over holds no more. */
+internal fun ListMarks.put(row: ListRow, now: Long): ListMark.Put? = marks[row]?.takeIf { it.put != ListMark.Put.Snoozed || it.until > now }?.put
+
+/** The rows with where each is put away, all in their places: what a search found is seen wherever it was put. */
+internal fun List<Row>.marked(marks: ListMarks?, now: Long): List<Row> = onEach { row ->
+    row.put = row.listRow()?.let { marks?.put(it, now) }
+}
+
+/** The rows of one computer as the list shows them, with the marks the computer keeps and the person's filter.
+ *
+ * What is archived is out; what is snoozed or Done waits folded at its project's foot, where [open] opens it. A filter shows what it
+ * names and nothing that was put away: what needs the person (it asks, it failed; a question that sleeps too), what works, what was
+ * looked at since [startOfDay], or the archived ones. A project has no heading then without a row that is shown. [hideDone] leaves the
+ * Done line out, [hideEmpty] workspaces without agents. Nothing changes where there are no marks and all is shown. */
 internal fun putAway(
     rows: List<Row>, marks: ListMarks?, now: Long, filter: String = "all", hideDone: Boolean = false, hideEmpty: Boolean = false,
     open: (String) -> Boolean = { false }, startOfDay: Long = 0,
 ): List<Row> {
     if (marks == null && filter == "all" && !hideEmpty) return rows
+    fun shows(row: Row): Boolean = when {
+        hideEmpty && row.entry?.let { !it.own && it.agents.isEmpty() } == true -> false
+        filter == "archived" -> row.put == ListMark.Put.Archived
+        row.put == ListMark.Put.Archived -> false
+        // One on its way is what the person asked for a moment ago.
+        filter == "all" || row is StartRow -> true
+        row.put != null && !(filter == "needs" && row.put == ListMark.Put.Snoozed && row.signal == Signal.Waiting) -> false
+        // A conversation its plan stopped needs the person only where nothing goes on without them.
+        filter == "needs" -> row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
+        filter == "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
+        filter == "today" -> row.listRow()?.let { (marks?.touched?.get(it) ?: 0) >= startOfDay } == true
+        else -> true
+    }
     val out = ArrayList<Row>(rows.size)
     var at = 0
     while (at < rows.size) {
         val heading = rows[at] as? ProjectRow
-        if (heading == null) { out += rows[at]; at++; continue }
+        if (heading == null) { out += rows[at++]; continue }
         var end = at + 1
         while (end < rows.size && rows[end] !is ProjectRow) end++
-        val under = rows.subList(at + 1, end)
+        val under = (if (heading.sum != null) heading.under else rows.subList(at + 1, end)).marked(marks, now)
         at = end
-        val kept = ArrayList<Row>()
-        val done = ArrayList<Row>()
-        val snoozed = ArrayList<Row>()
-        for (row in under) {
-            val key = row.listRow()
-            val mark = key?.let { marks?.marks?.get(it) }
-            if (hideEmpty && row is TaskRow && row.entry.agents.isEmpty()) continue
-            if (hideEmpty && row is HelperRow && !row.entry.own && row.entry.agents.isEmpty()) continue
-            when {
-                mark?.put == ListMark.Put.Archived -> Unit
-                mark?.put == ListMark.Put.Done -> done += row
-                mark?.put == ListMark.Put.Snoozed && mark.until > now -> snoozed += row
-                else -> kept += row
+        val shown = under.filterTo(HashSet(), ::shows)
+        if (filter != "all") {
+            // What a row stands under comes with it: the agent a Helper hangs from, the name of a task. That name alone says nothing.
+            for (row in under) if (row is HelperRow && row in shown) under.firstOrNull { it is AgentRow && it.agent.terminal == row.helper.under }?.let(shown::add)
+            for (row in under) if (row is TaskRow) {
+                if (under.any { it !== row && it.entry === row.entry && it in shown }) shown += row else if (row.entry.spreads) shown -= row
             }
+            if (shown.isEmpty()) continue
         }
-        // The filter: a task's name stays with an agent of it that is kept.
-        val shown = if (filter == "all") kept else {
-            fun holds(row: Row): Boolean = when (filter) {
-                // A conversation its plan stopped needs the person only where nothing goes on without them.
-                "needs" -> row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
-                "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
-                "today" -> row.listRow()?.let { (marks?.touched?.get(it) ?: 0) >= startOfDay } == true
-                else -> true
-            }
-            val held = kept.filter { it is StartRow || holds(it) }.toMutableSet()
-            for (row in kept) if (row is TaskRow && kept.any { it is AgentRow && it.entry === row.entry && it in held }) held += row
-            for (row in kept) if (row is AgentRow && held.any { it is TaskRow && it.entry === row.entry && !row.entry.spreads }) held += row
-            kept.filter { it in held }
-        }
-        val root = heading.entry.workspace.root
-        val away = buildList {
-            if (!hideDone && done.isNotEmpty()) {
-                val opened = open("done/$root")
-                add(AwayRow("d/$root", root, "done", done.size, opened, heading.entry.hue))
-                if (opened) addAll(done)
-            }
-            if (snoozed.isNotEmpty()) {
-                val opened = open("snoozed/$root")
-                add(AwayRow("z/$root", root, "snoozed", snoozed.size, opened, heading.entry.hue))
-                if (opened) addAll(snoozed)
-            }
-        }
-        // A project stays in the list as it was; under a filter, only where something of it is kept.
-        if (filter != "all" && shown.isEmpty() && away.isEmpty() && heading.sum == null) continue
         out += heading
-        out += shown
-        out += away
+        if (heading.sum != null) continue
+        out += under.filter { it in shown && (it.put == null || filter != "all") }
+        if (filter != "all") continue
+        val root = heading.entry.workspace.root
+        for ((put, kind) in listOf(ListMark.Put.Snoozed to "snoozed", ListMark.Put.Done to "done")) {
+            val away = under.filter { it in shown && it.put == put }
+            if (away.isEmpty() || put == ListMark.Put.Done && hideDone) continue
+            val opened = open("$kind/$root")
+            // As many as were put away: a task once, however many agents it has.
+            out += AwayRow("$kind/$root", root, kind, away.mapNotNull { it.listRow() }.distinct().size, opened)
+            if (opened) out += away
+        }
     }
     return out
 }

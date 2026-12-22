@@ -1,0 +1,178 @@
+package com.bgnresearch.moonship
+
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.kit.OneRow
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
+import com.bgnresearch.moonship.kit.tagged
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+
+/** Which row of the list stands aside for what it can be put away with: one at a time. A press anywhere in the list, a scroll and Back
+ * put it back. */
+@Stable
+internal class OpenRow {
+    var key by mutableStateOf<String?>(null)
+    fun close() { key = null }
+}
+
+/** What a swipe does. The whole way toward the row's end it is [done], and is told whether that worked. Toward its start the [acts] come out
+ * behind the row and wait for a press. A swipe destroys nothing. */
+internal class RowSwipe(val done: (((Boolean) -> Unit) -> Unit)?, val acts: List<SwipeAct>)
+
+internal class SwipeAct(@param:StringRes val words: Int, val icon: G, val ground: Color, val tag: String, val run: () -> Unit)
+
+/** The grounds of what a swipe brings, each dark enough for white words. */
+internal object SwipeGround {
+    val done = Color(0xFF1C7C38)
+    val snooze = Color(0xFF5856D6)
+    val quiet = Color(0xFF636366)
+}
+
+private enum class Aside { Rest, Done, Acts }
+
+/** A [row] that can be swiped, where [swipe] says to what. It follows the finger, and does nothing before that is up. */
+@Composable
+internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Composable () -> Unit) {
+    if (swipe == null) return row()
+    val now by rememberUpdatedState(swipe)
+    val state = remember { AnchoredDraggableState(Aside.Rest) }
+    var width by remember { mutableIntStateOf(0) }
+    val act = ACT.grown()
+    val acts = with(LocalDensity.current) { (act * swipe.acts.size).toPx() }
+    val finishes = swipe.done != null
+    fun stops() {
+        if (width > 0) state.updateAnchors(DraggableAnchors {
+            Aside.Rest at 0f
+            if (finishes) Aside.Done at width.toFloat()
+            if (acts > 0) Aside.Acts at -acts
+        })
+    }
+    SideEffect(::stops)
+    val moved by remember { derivedStateOf { state.offset.let { !it.isNaN() && it != 0f } } }
+    // Far enough to be done with once the finger is up.
+    val past by remember { derivedStateOf { now.done != null && width > 0 && state.offset > width * PART } }
+    val feels = prefs.haptics
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(state, feels) {
+        snapshotFlow { past }.drop(1).collect { if (it && feels) haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.settledValue }.collect { at ->
+            when (at) {
+                Aside.Rest -> if (open.key == key) open.close()
+                Aside.Acts -> open.key = key
+                Aside.Done -> {
+                    val said = CompletableDeferred<Boolean>()
+                    now.done?.invoke { said.complete(it) } ?: said.complete(false)
+                    // The computer tells that the row is put away, and it leaves the list with that. Where it was refused, or is there after a
+                    // while still, it comes back.
+                    if (said.await()) delay(STILL)
+                    state.animateTo(Aside.Rest)
+                }
+            }
+        }
+    }
+    val mine = open.key == key
+    LaunchedEffect(mine) { if (!mine && state.settledValue == Aside.Acts) state.animateTo(Aside.Rest) }
+    val settle = AnchoredDraggableDefaults.flingBehavior(state, positionalThreshold = { it * PART }, animationSpec = spring(stiffness = 700f))
+    val quick = with(LocalDensity.current) { QUICK.toPx() }
+    // A short flick decides nothing by itself: how far the row was moved does.
+    val fling = remember(settle, quick) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float =
+                with(settle) { performFling(if (abs(initialVelocity) < quick) 0f else initialVelocity) }
+        }
+    }
+    Box(Modifier.onSizeChanged {
+        width = it.width
+        stops()
+    }) {
+        if (moved) Behind(swipe, act, past) { open.close() }
+        Box(Modifier.offset { IntOffset(state.offset.let { if (it.isNaN()) 0 else it.roundToInt() }, 0) }
+            .anchoredDraggable(state, Orientation.Horizontal, overscrollEffect = null, flingBehavior = fling)
+            .background(Plane.ground)) { row() }
+    }
+}
+
+/** What comes to sight behind a row that is moved: at its start that it is done, at its end what waits for a press. TalkBack has all of it
+ * among the row's own actions. */
+@Composable
+private fun BoxScope.Behind(swipe: RowSwipe, act: Dp, past: Boolean, close: () -> Unit) {
+    Row(Modifier.matchParentSize().clearAndSetSemantics {}) {
+        if (swipe.done != null) Row(Modifier.weight(1f).fillMaxHeight().background(SwipeGround.done).padding(horizontal = 24.dp)
+            .alpha(if (past) 1f else .6f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Glyph(G.Check, tint = Color.White, size = 20.dp.grown())
+            Text(t(R.string.list_done), color = Color.White, style = Type.heading, maxLines = 1)
+        }
+    }
+    if (swipe.acts.isNotEmpty()) Row(Modifier.matchParentSize().padding(start = 1.dp), horizontalArrangement = Arrangement.End) {
+        for (one in swipe.acts) Column(Modifier.width(act).fillMaxHeight().background(one.ground).clickable(role = Role.Button) { close(); one.run() }
+            .tagged(one.tag), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+            OneRow {
+                Glyph(one.icon, tint = Color.White, size = 20.dp)
+                Text(t(one.words), color = Color.White, style = Type.small.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+/** How wide each of the acts is. */
+private val ACT = 76.dp
+/** The part of the way that is enough, of the row's width or of the acts'. */
+private const val PART = .4f
+/** A flick faster than this, in dp for each second, is meant as one. */
+private val QUICK = 900.dp
+/** How long a row waits out of sight for the computer to tell that it was put away. */
+private const val STILL = 2_000L

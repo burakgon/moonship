@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import androidx.annotation.StringRes
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Turn
@@ -137,6 +138,8 @@ internal class Entry(
     val since: Long? = null,
 ) {
     val name get() = if (own) workspace.project else workspace.name
+    /** Nothing is open in the project's own folder: its heading steps back, and a press opens a tab there. */
+    val closed get() = own && workspace.terminals.isEmpty() && agents.isEmpty()
 
     /** Whether its agents have rows of their own: a workspace made for a task is called by what its one agent is at. */
     val spreads get() = agents.size > if (own) 0 else 1
@@ -155,10 +158,14 @@ internal class Sum(val agents: Int, val signal: Signal, val workspace: Workspace
     val wants get() = terminal?.takeIf { signal != Signal.None && signal != Signal.Working }
 }
 
-internal sealed class Row(val key: String, val depth: Int)
+internal sealed class Row(val key: String, val depth: Int) {
+    /** Where it was put away, as the list shows it now ([putAway] says it). */
+    var put: ListMark.Put? = null
+}
 
-/** A project's heading, by its first workspace: [folds] where something is under it, [sum] while that is folded. */
-internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?) : Row(key, 0) {
+/** A project's heading, by its first workspace: [folds] where something is under it, [sum] while that is folded, and [under] what
+ * stands there then. */
+internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?, val under: List<Row> = emptyList()) : Row(key, 0) {
     val name get() = entry.workspace.project
     val branch get() = if (entry.own) entry.workspace.branch else ""
 }
@@ -170,6 +177,13 @@ internal class HelperRow(key: String, depth: Int, val entry: Entry, val helper: 
 
 /** One on its way, or that could not be made: last of its project. */
 internal class StartRow(key: String, val start: Starting, val hue: Int) : Row(key, 0)
+
+/** A shell of a computer that is reached over SSH alone, by the name of its tab. */
+internal class ShellRow(val terminal: Int, val name: String, val signal: Signal) : Row("t/$terminal", 0)
+
+/** The shells of a computer without Moonship: it has no projects and no agents that tell, so each is a row by its name. */
+internal fun shellRows(sidebar: Sidebar, tabs: Map<Int, Tab>, query: String = ""): List<Row> = sidebar.ordered.mapNotNull(tabs::get)
+    .filter { query.isEmpty() || it.name.contains(query, true) }.map { ShellRow(it.id, it.name, it.signal) }
 
 /** One computer's list from the top down. [folded] holds the roots of the projects folded here, [last] the Terminal used
  * last in each workspace, [query] what is typed in the search (a folded project shows all then), and [holds] what else
@@ -293,7 +307,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
     under += starts.map { StartRow("s/" + it.id, it, first.hue) }
     if (query.isEmpty()) {
         val away = folded && folds
-        rows += ProjectRow("p/$root", first, folds, if (away) sum(block) else null)
+        rows += if (away) ProjectRow("p/$root", first, folds, sum(block), under) else ProjectRow("p/$root", first, folds, null)
         if (!away) rows += under
         return
     }
@@ -310,7 +324,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
                 row.helper.line.text.contains(query, true) || row.helper.made?.contains(query, true) == true
             is StartRow -> row.start.name.contains(query, true)
-            is ProjectRow, is AwayRow -> false
+            is ProjectRow, is AwayRow, is ShellRow -> false
         }
     }.toMutableSet()
     // What a found row stands under comes with it: the agent a Helper hangs under, the name of a task with several.

@@ -1,275 +1,167 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.TimePickerDialogDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.bgnresearch.moonship.bridge.ListMark
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.ListRow
+import com.bgnresearch.moonship.kit.DialogAnswer
+import com.bgnresearch.moonship.kit.NameAlert
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
 import java.util.Calendar
+import kotlinx.coroutines.delay
 
-/** What a row's menu adds for the list's marks (0.29): Done or Mark as Not Done, Snooze… or Wake Now, Archive (Deletes
- * Nothing) for a workspace of its own, and Mute Notifications. Only on a computer that keeps them. */
-internal fun listOffers(host: Computer, row: ListRow?, archivable: Boolean): List<Offer> {
-    val board = host.board
-    if (row == null || !board.able) return emptyList()
-    val mark = board.mark(row)
-    val muted = row.word in board.marks?.muted.orEmpty()
-    return buildList {
-        when (mark?.put) {
-            ListMark.Put.Done -> add(Offer(R.string.list_mark_not_done, "row-not-done", G.RotateCcw) { board.notDone(row) })
-            ListMark.Put.Snoozed -> add(Offer(R.string.list_wake, "row-wake", G.Bell) { board.wake(row) })
-            else -> {
-                add(Offer(R.string.list_done, "row-done", G.Check) { board.done(row) })
-                add(Offer(R.string.list_snooze, "row-snooze", G.Clock3) { ListFoot.snoozing = host to row })
+/** How a workspace's pull request stands, as its watcher last saw it. */
+internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean)
+
+internal fun ListBoard.pull(workspace: String): PullNote? {
+    val pull = pulls[workspace] ?: return null
+    val number = (pull.opt("number") as? Number)?.toLong() ?: return null
+    return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"))
+}
+
+/** A pull request before the sign of its row: its number, in the colour of how it stands. Red where its checks fail or it conflicts with its base, amber
+ * while they run, green once they pass. It is told by the row, and opened from its menu. */
+@Composable
+internal fun PullMark(pull: PullNote) {
+    val tint = when {
+        pull.state == "merged" -> if (ink.dark) Color(0xFFBE8FFF) else Color(0xFF7A3FD1)
+        pull.state == "closed" -> ink.quiet
+        pull.conflict || pull.checks == "failing" -> ink.danger
+        pull.checks == "running" -> ink.warning
+        pull.checks == "passing" -> ink.good
+        else -> ink.muted
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Glyph(if (pull.state == "merged") G.GitMerge else G.GitPullRequest, tint = tint, size = 13.dp.grown())
+        Text(pull.number.toString(), color = tint, style = Type.small.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+    }
+}
+
+/** The same as TalkBack says it in its row. */
+@Composable
+internal fun PullNote.said(): String = t(R.string.pull_mark, number) + when {
+    state == "merged" -> ", " + t(R.string.pull_merged)
+    state == "closed" -> ", " + t(R.string.pull_closed)
+    conflict -> ", " + t(R.string.pull_conflict)
+    checks == "failing" -> ", " + t(R.string.pull_failing)
+    checks == "running" -> ", " + t(R.string.pull_running)
+    checks == "passing" -> ", " + t(R.string.pull_passing)
+    else -> ""
+}
+
+/** This phone's clock in ms, going on once a minute while it is seen, and not at all while it is not. */
+@Composable
+internal fun minutes(): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000 - now % 60_000)
             }
         }
-        if (archivable && row.workspace != null) add(Offer(R.string.list_archive, "row-archive", G.Archive) { board.archive(row.workspace!!) })
-        add(Offer(if (muted) R.string.list_unmute else R.string.list_mute, "row-mute", if (muted) G.Bell else G.BellOff) { board.mute(row, !muted) })
     }
+    return now
 }
 
-/** "Done · 3" or "Snoozed · 2" at a project's foot: a press opens it. */
-@Composable
-internal fun AwayLine(host: Computer, row: AwayRow, size: ListSize) {
-    val key = row.kind + "/" + row.root
-    Row(Modifier.padding(horizontal = 8.dp).fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(size.radius))
-        .clickable(role = Role.Button) { host.board.open[key] = !row.open }.padding(start = 12.dp + size.step, end = 12.dp)
-        .testTag("away-${row.kind}"), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(if (row.kind == "done") G.Check else G.Clock3, tint = ink.quiet, size = 15.dp)
-        Spacer(Modifier.width(10.dp))
-        Text(t(if (row.kind == "done") R.string.list_done_line else R.string.list_snoozed_line, row.count), Modifier.weight(1f),
-            color = ink.muted, fontSize = 14.sp, maxLines = 1)
-        Glyph(if (row.open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 13.dp)
-    }
-}
-
-/** The mark of a workspace's pull request at its row's end: × #128 when checks fail, a dot while they run, a tick when they
- * pass, a warning when it conflicts with its base; merged and closed in their own words. */
-@Composable
-internal fun PullMark(host: Computer, workspace: String, open: () -> Unit = {}) {
-    val pull = host.board.pulls[workspace] ?: return
-    val number = (pull.opt("number") as? Number)?.toLong() ?: return
-    val state = pull.optString("state").lowercase()
-    val checks = pull.optString("checks")
-    val conflict = pull.optBoolean("conflict")
-    val (glyph, tint) = when {
-        state == "merged" -> G.GitBranch to ink.quiet
-        state == "closed" -> G.X to ink.quiet
-        conflict -> G.TriangleExclamationPoint to ink.warning
-        checks == "failing" -> G.X to ink.danger
-        checks == "running" -> G.Circle to ink.warning
-        checks == "passing" -> G.Check to ink.good
-        else -> null to ink.quiet
-    }
-    val words = t(R.string.pull_mark, number) + when {
-        state == "merged" -> ", " + t(R.string.pull_merged)
-        state == "closed" -> ", " + t(R.string.pull_closed)
-        conflict -> ", " + t(R.string.pull_conflict)
-        checks == "failing" -> ", " + t(R.string.pull_failing)
-        checks == "running" -> ", " + t(R.string.pull_running)
-        checks == "passing" -> ", " + t(R.string.pull_passing)
-        else -> ""
-    }
-    Row(Modifier.padding(start = 2.dp).heightIn(min = 40.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = open)
-        .padding(horizontal = 4.dp).semantics(mergeDescendants = true) { contentDescription = words }.testTag("pull-mark-$workspace"),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (glyph != null) Glyph(glyph, tint = tint, size = 12.dp)
-        Text("#$number", Modifier.padding(start = 2.dp), color = if (checks == "failing" && !conflict) ink.danger else ink.quiet, fontSize = 12.5.sp,
-            maxLines = 1)
-    }
-}
-
-/** The funnel at the list's head: All, Needs You, Working, Mine Today; Hide Done; the archived workspaces. Its name stands
- * beside it while one holds. */
-@Composable
-internal fun ListFilter(fleet: Fleet, words: Boolean = false) {
-    val prefs = prefs
-    var open by remember { mutableStateOf(false) }
-    var archived by remember { mutableStateOf(false) }
-    val able = fleet.saved.any { it.board.able }
-    if (!able) return
-    val name = when (prefs.listFilter) {
-        "needs" -> t(R.string.list_filter_needs)
-        "working" -> t(R.string.list_filter_working)
-        "today" -> t(R.string.list_filter_today)
-        else -> null
-    }
-    val label = t(R.string.list_filter)
-    Box {
-        Row(Modifier.heightIn(min = 44.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
-            .semantics { contentDescription = label + (name?.let { ", $it" } ?: "") }.padding(horizontal = 10.dp).testTag("list-filter"),
-            verticalAlignment = Alignment.CenterVertically) {
-            val on = name != null || prefs.hideDone || prefs.hideEmpty
-            Glyph(G.ListFilter, tint = if (on) ink.tint else ink.muted, size = 19.dp)
-            // In the list's head (0.31) the button says what it is: "Filter", or the filter that holds.
-            if (name != null || words) Text(name ?: label, Modifier.padding(start = 6.dp), color = if (on) ink.tint else ink.text, fontSize = 15.sp, maxLines = 1)
-        }
-        Menu(open, { open = false }) {
-            for ((value, words) in listOf("all" to R.string.list_filter_all, "needs" to R.string.list_filter_needs,
-                "working" to R.string.list_filter_working, "today" to R.string.list_filter_today)) {
-                Choice(if (prefs.listFilter == value) G.Check else G.Circle, words, "filter-$value") { open = false; prefs.listFilter(value) }
-            }
-            HorizontalDivider(color = ink.hairline)
-            Choice(if (prefs.hideDone) G.Check else G.Circle, R.string.list_hide_done, "filter-hide-done") { open = false; prefs.hideDone(!prefs.hideDone) }
-            Choice(if (prefs.hideEmpty) G.Check else G.Circle, R.string.list_hide_empty, "filter-hide-empty") { open = false; prefs.hideEmpty(!prefs.hideEmpty) }
-            Choice(G.Archive, R.string.list_archived_title, "filter-archived") { open = false; archived = true }
-        }
-    }
-    if (archived) ArchivedSheet(fleet) { archived = false }
-}
-
-/** The workspaces archived on each computer, each with Restore. */
-@Composable
-private fun ArchivedSheet(fleet: Fleet, dismiss: () -> Unit) {
-    Sheet(t(R.string.list_archived_title), dismiss) {
-        var any = false
-        for (host in fleet.saved.filter { it.board.able }) {
-            val archived = host.board.marks?.marks.orEmpty().filter { (_, mark) -> mark.put == ListMark.Put.Archived }.keys.mapNotNull { it.workspace }
-            if (archived.isEmpty()) continue
-            any = true
-            Text(host.profile.name, color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            for (id in archived) {
-                val ws = host.projects.listing.workspaces.firstOrNull { it.id == id }
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(visibleText(ws?.name ?: id.take(8)), color = ink.text, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (ws != null) Text(visibleText(ws.project), color = ink.muted, fontSize = 13.sp, maxLines = 1)
-                    }
-                    Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-                        host.board.restore(ListRow(workspace = id))
-                    }.padding(horizontal = 12.dp).testTag("restore-$id"), contentAlignment = Alignment.Center) {
-                        Text(t(R.string.list_restore), color = ink.tint, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-        if (!any) Text(t(R.string.list_archived_none), color = ink.muted, fontSize = 15.sp)
-    }
-}
-
-/** When a row comes back: In 1 Hour, In 3 Hours, This Evening (before six in the evening), Tomorrow, Next Week. */
+/** When a row comes back, asked at [now] (in seconds): In 1 Hour, In 3 Hours, This Evening while six o'clock is more than half an hour away, Tomorrow and
+ * Next Week at nine. */
 internal fun snoozeChoices(now: Long): List<Pair<Int, Long>> {
-    val at = Calendar.getInstance().apply { timeInMillis = now * 1000 }
-    fun day(plus: Int, hour: Int) = Calendar.getInstance().apply {
+    fun day(hour: Int, next: Calendar.() -> Unit) = Calendar.getInstance().apply {
         timeInMillis = now * 1000
-        add(Calendar.DAY_OF_YEAR, plus)
+        next()
         set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis / 1000
-    val monday = Calendar.getInstance().apply {
-        timeInMillis = now * 1000
-        do add(Calendar.DAY_OF_YEAR, 1) while (get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY)
-        set(Calendar.HOUR_OF_DAY, 9); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }.timeInMillis / 1000
+    val evening = day(18) {}
     return buildList {
         add(R.string.snooze_hour to now + 3600)
         add(R.string.snooze_hours to now + 3 * 3600)
-        if (at.get(Calendar.HOUR_OF_DAY) < 17) add(R.string.snooze_evening to day(0, 18))
-        add(R.string.snooze_tomorrow to day(1, 9))
-        add(R.string.snooze_week to monday)
+        if (evening - now > 30 * 60) add(R.string.snooze_evening to evening)
+        add(R.string.snooze_tomorrow to day(9) { add(Calendar.DAY_OF_YEAR, 1) })
+        add(R.string.snooze_week to day(9) { do add(Calendar.DAY_OF_YEAR, 1) while (get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) })
     }
 }
 
-/** The times a row can sleep until, each with when that is. */
+/** The next time after [now] (in seconds) at which a clock says [hour] and [minute]: today if that is still to come, else tomorrow. */
+internal fun nextAt(now: Long, hour: Int, minute: Int): Long = Calendar.getInstance().apply {
+    timeInMillis = now * 1000
+    set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    if (timeInMillis / 1000 <= now + 59) add(Calendar.DAY_OF_YEAR, 1)
+}.timeInMillis / 1000
+
+/** The computer is told for how long a row sleeps, and the person said until when: what is left of that at the press, however long the question was open. */
+internal fun ListBoard.snoozeUntil(row: ListRow, until: Long, words: String) =
+    snooze(row, (until - System.currentTimeMillis() / 1000).coerceAtLeast(1), words)
+
+/** What the list asks that has no place at a row: a time on a clock, and a new name. Both are asked over the window, for the row they are about can leave the
+ * list meanwhile, and what is typed stays while the device is folded. A page that comes to the front takes the question away. */
 @Composable
-internal fun SnoozeSheet() {
-    val (host, row) = ListFoot.snoozing ?: return
-    val now = System.currentTimeMillis() / 1000
-    val clock = planClock(now)
-    Sheet(t(R.string.snooze_title), { ListFoot.snoozing = null }) {
-        for ((words, until) in snoozeChoices(now)) {
-            val time = ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false)
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-                ListFoot.snoozing = null
-                host.board.snooze(row, until - now, time)
-            }.padding(horizontal = 4.dp).testTag("snooze-$words"), verticalAlignment = Alignment.CenterVertically) {
-                Glyph(G.Clock3, tint = ink.muted, size = 17.dp)
-                Spacer(Modifier.width(12.dp))
-                Text(t(words), Modifier.weight(1f), color = ink.text, fontSize = 16.sp)
-                Text(time, color = ink.muted, fontSize = 14.sp)
-            }
-        }
-        var picking by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { picking = true }
-            .padding(horizontal = 4.dp).testTag("snooze-until"), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(G.Clock3, tint = ink.muted, size = 17.dp)
-            Spacer(Modifier.width(12.dp))
-            Text(t(R.string.snooze_until), Modifier.weight(1f), color = ink.text, fontSize = 16.sp)
-        }
-        Text(t(R.string.snooze_line), color = ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp)
-        if (picking) UntilATime(now, { picking = false }) { until ->
-            picking = false
+internal fun ListQuestions(fleet: Fleet) {
+    ListFoot.snoozing?.let { (host, row) ->
+        UntilATime({ ListFoot.snoozing = null }) { until, words ->
             ListFoot.snoozing = null
-            host.board.snooze(row, until - now, ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false))
+            host.board.snoozeUntil(row, until, words)
         }
     }
+    val ask = ListFoot.renaming ?: return
+    val here = fleet.spot == ask.spot && ask.host in fleet.saved
+    LaunchedEffect(ask, here) { if (!here && ListFoot.renaming === ask) ListFoot.renaming = null }
+    if (!here) return
+    val done = { if (ListFoot.renaming === ask) ListFoot.renaming = null }
+    if (ask.tab != null) RenameTab(ask.tab, done)
+    val workspace = ask.workspace ?: return
+    val name = visibleText(workspace.name)
+    // Left empty it keeps the name it has.
+    NameAlert(t(R.string.rename_title), name, name, { given -> if (given.isNotEmpty()) ask.host.projects.rename(fleet, workspace, given) }, done, tag = "rename",
+        problem = { given -> if (given.toByteArray().size > 512) t(R.string.home_name_long) else null })
 }
 
-/** A time of day on this phone's clock: today if it is still to come, else tomorrow; when that is stands under it before the
- * press. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** A time of day on this phone's clock, with the day it falls on under it before the press. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UntilATime(now: Long, dismiss: () -> Unit, snooze: (Long) -> Unit) {
+private fun UntilATime(dismiss: () -> Unit, snooze: (Long, String) -> Unit) {
+    val now = minutes() / 1000
     val clock = planClock(now)
-    val later = Calendar.getInstance().apply { timeInMillis = (now + 3600) * 1000 }
     // Its hours as Moonship writes them, 0 to 23, as the time under it says.
-    val state = androidx.compose.material3.rememberTimePickerState(later.get(Calendar.HOUR_OF_DAY), 0, is24Hour = true)
-    val until = Calendar.getInstance().apply {
-        timeInMillis = now * 1000
-        set(Calendar.HOUR_OF_DAY, state.hour); set(Calendar.MINUTE, state.minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        if (timeInMillis / 1000 <= now + 59) add(Calendar.DAY_OF_YEAR, 1)
-    }.timeInMillis / 1000
-    androidx.compose.material3.AlertDialog(onDismissRequest = dismiss, title = { Text(t(R.string.snooze_title)) },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                androidx.compose.material3.TimePicker(state)
-                Text(ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false), color = ink.muted, fontSize = 15.sp)
-            }
-        },
-        confirmButton = { TextButton({ snooze(until) }, Modifier.testTag("snooze-at")) { Text(t(R.string.snooze_at)) } },
-        dismissButton = { TextButton(dismiss) { Text(t(R.string.cancel)) } })
-}
-
-/** A struck bell after a row's name where its notifications are muted. */
-@Composable
-internal fun MutedMark(host: Computer, row: ListRow?) {
-    if (row == null || !host.board.able) return
-    val muted = host.board.marks?.muted.orEmpty()
-    if (row.word !in muted) return
-    val words = t(R.string.list_muted_mark)
-    Box(Modifier.padding(start = 6.dp).semantics { contentDescription = words }) { Glyph(G.BellOff, tint = ink.quiet, size = 13.dp) }
-}
-
-/** Swipes on a row of the list: toward the end, Done; toward the start, Snooze. A swipe never deletes. */
-internal class ListSwipe(val done: () -> Unit, val snooze: () -> Unit)
-
-internal fun Computer.swipe(row: ListRow?): ListSwipe? {
-    if (row == null || !board.able || board.mark(row) != null) return null
-    return ListSwipe({ board.done(row) }, { ListFoot.snoozing = this to row })
+    val begin = remember { Calendar.getInstance().apply { timeInMillis = System.currentTimeMillis() + 3_600_000 }.get(Calendar.HOUR_OF_DAY) }
+    val state = rememberTimePickerState(begin, 0, is24Hour = true)
+    val until = nextAt(now, state.hour, state.minute)
+    val words = ResetWords.at(until, now * 1000, clock.zone, clock.locale, ending = false)
+    val high = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    TimePickerDialog(dismiss, confirmButton = { DialogAnswer(t(R.string.snooze_at), "snooze-at") { snooze(until, words) } },
+        title = { NameText(t(R.string.home_snooze_until), style = Type.title) }, dismissButton = { DialogAnswer(t(R.string.cancel), "snooze-cancel", onClick = dismiss) },
+        containerColor = ink.layer) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (high > TimePickerDialogDefaults.MinHeightForTimePicker) TimePicker(state) else TimeInput(state)
+            NameText(words, Modifier.fillMaxWidth(), color = ink.muted, align = TextAlign.Center)
+        }
+    }
 }

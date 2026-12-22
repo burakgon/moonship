@@ -92,6 +92,7 @@ class ListCasesTest {
             is HelperRow -> with(row.helper) { listOf("helper", name, signal.word, "", text(line)) }
             is StartRow -> listOf("start", row.start.name, "", "", "")
             is AwayRow -> listOf("away", row.kind, "", row.count.toString(), "")
+            is ShellRow -> listOf("shell", row.name, row.signal.word, "", "")
         }
         (listOf(row.depth.toString()) + words).joinToString("\t") { it.ifEmpty { "-" } }
     }

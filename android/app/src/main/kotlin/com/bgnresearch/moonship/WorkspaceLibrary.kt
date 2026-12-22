@@ -29,6 +29,9 @@ internal class WorkspaceLibrary(private val host: Computer) {
     var changing by mutableStateOf(false)
         private set
     private var refreshPending = false
+    /** Whether the computer has told its workspaces, or that it keeps none. Until then the folders of its Terminals stand for them, under
+     * other names and in another order. */
+    val read get() = snapshot != null || legacy
     val available get() = host.interactive && snapshot != null && !changing
     private val inspectors = mutableMapOf<String, WorkspaceInspector>()
     fun inspector(folder: String) = inspectors.getOrPut(folder) { WorkspaceInspector(folder) }
@@ -195,8 +198,17 @@ internal class WorkspaceLibrary(private val host: Computer) {
         submit(fleet, { add(path).also { fleet.close(page) } }) {}
     }
 
+    /** The workspace may have changed while its name was typed: another tab was opened there, its agent went to another branch. It is
+     * still the one that is meant; where it is gone, or its computer is, the person hears that nothing was renamed. */
     fun rename(fleet: Fleet, workspace: WorkspaceInfo, name: String) {
-        if (workspace !in listing.workspaces || !listing.workspaceTasks) return
+        if (listing.same(workspace) == null || !listing.workspaceTasks) {
+            ListFoot.say(host.app.getString(R.string.home_not_renamed, visibleText(workspace.name)), null, failed = true)
+            return
+        }
+        if (!available) {
+            host.notice = if (host.interactive) R.string.project_busy else R.string.project_offline
+            return
+        }
         submit(fleet, { rename(workspace.id, name) }) {}
     }
 
@@ -286,3 +298,6 @@ internal class WorkspaceLibrary(private val host: Computer) {
         fleet.show(host, session.id)
     }
 }
+
+/** [workspace] as the list has it now, whatever else of it changed; null once it is gone. */
+internal fun ProjectListing.same(workspace: WorkspaceInfo): WorkspaceInfo? = workspaces.firstOrNull { it.id.isNotEmpty() && it.id == workspace.id }

@@ -1,238 +1,439 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.FirstBaseline
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.bgnresearch.moonship.bridge.*
-import com.bgnresearch.moonship.kit.Plane
-import com.bgnresearch.moonship.kit.foot
-import com.bgnresearch.moonship.kit.yields
+import com.bgnresearch.moonship.bridge.Conversation
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.waiting
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.FOOT_FADE
+import com.bgnresearch.moonship.kit.LocalEnd
+import com.bgnresearch.moonship.kit.MainAction
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.NameText
+import com.bgnresearch.moonship.kit.PageFoot
+import com.bgnresearch.moonship.kit.PlaceState
+import com.bgnresearch.moonship.kit.PlaceWords
+import com.bgnresearch.moonship.kit.SectionTitle
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.toEnd
+import java.util.Calendar
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Sizes of the list: the phone's own page, or the column beside the work. Every row has a column of signs 30 wide, then 12,
- * then its words. */
-internal class ListSize(
-    val heading: Dp, val tile: Dp, val title: Int, val branch: Int,
-    /** An agent's or a task's row with two lines, and with one. */
-    val two: Dp, val one: Dp, val mark: Dp, val name: Int, val line: Int, val age: Int, val sign: Dp,
-    val helper: Dp, val helperMark: Dp, val helperText: Int, val helperSign: Dp,
-    /** One step further in, and the room between two projects. */
-    val step: Dp, val gap: Dp, val radius: Dp,
-)
-// Two lines as dense as a mail app's; gaps on the 4-point scale.
-private val phoneList = ListSize(40.dp, 26.dp, 17, 14, 52.dp, 44.dp, 20.dp, 16, 14, 13, 20.dp, 36.dp, 14.dp, 14, 16.dp, 28.dp, 8.dp, 18.dp)
-private val columnList = ListSize(36.dp, 22.dp, 15, 13, 48.dp, 36.dp, 17.dp, 15, 13, 12, 18.dp, 32.dp, 13.dp, 13, 15.dp, 24.dp, 4.dp, 12.dp)
-
+/** The list of what goes on: every project of the computers shown, the agents in it, how each of them goes and since when. It is the app's first page, and
+ * stands [beside] the work where the window has room for both. */
 @Composable
-internal fun Home(fleet: Fleet, compact: Boolean = false) {
+internal fun Home(fleet: Fleet, beside: Boolean = false) {
     if (fleet.saved.isEmpty()) {
         Welcome(fleet)
         return
     }
-    val size = if (compact) columnList else phoneList
-    // Its head is the computer's name and Filter alone; under the list stand Search and New.
+    val hosts = fleet.listed()
+    val away = buildSet { for (host in hosts) key(host.id) { if (isAway(host)) add(host.id) } }
+    val reading = buildSet { for (host in hosts) key(host.id) { if (isReading(host)) add(host.id) } }
+    val lone = hosts.singleOrNull()
+    val back = waysBack(fleet)
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.yields()) { ListHead(fleet) }
-        WorkspaceList(fleet, size, compact, Modifier.weight(1f))
-        Row(Modifier.foot().fillMaxWidth().padding(start = if (compact) 10.dp else 16.dp, end = if (compact) 10.dp else 16.dp, top = 6.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SearchField(fleet, compact, Modifier.weight(1f))
-            NewButton(fleet, compact)
+        ListHead(fleet, lone, lone != null && lone.id in away, back)
+        SearchRow(fleet, beside)
+        WorkspaceList(fleet, hosts, away, reading, beside, back, Modifier.weight(1f))
+    }
+}
+
+/** One computer in the list: whether it is away or has not told yet what it keeps, its rows, and the conversations a search found there. */
+private class Listed(val host: Computer, val away: Boolean, val waits: Boolean, val rows: List<Row>, val talks: List<Conversation>) {
+    val none get() = rows.isEmpty() && talks.isEmpty()
+}
+
+@Composable
+private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>, reading: Set<String>, beside: Boolean, back: (Computer) -> Unit, modifier: Modifier) {
+    val query = fleet.search.trim()
+    val prefs = prefs
+    Reads(fleet, query)
+    // Why a conversation found here did not go on, for as long as the same words are there.
+    val refusals = remember { mutableStateMapOf<String, ResumeNote>() }
+    LaunchedEffect(query) { refusals.clear() }
+    val clock = minutes()
+    val zone = planClock(clock / 1000)
+    val open = remember { OpenRow() }
+    BackHandler(open.key != null) { open.close() }
+    val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back)
+    val filters = fleet.filters()
+    val filter = if (filters) prefs.listFilter else "all"
+    val say = engineSays()
+    val now = System.currentTimeMillis() / 1000
+    val lists = hosts.map { host ->
+        val named = query.isNotEmpty() && host.profile.name.contains(query, true)
+        val marks = host.board.marks
+        val rows = when {
+            host.id in reading -> emptyList()
+            query.isNotEmpty() -> host.rows(fleet, say, if (named) "" else query, emptySet()).marked(marks, now)
+            host.profile.isBridge -> putAway(host.rows(fleet, say, "", host.folded), marks, now, filter, filters && prefs.hideDone, filters && prefs.hideEmpty,
+                { host.board.open[it] == true }, dayBegan(clock))
+            filter == "all" -> host.rows(fleet, say, "", emptySet())
+            else -> emptyList()
+        }
+        val talks = if (host.conversations.able) inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query) else emptyList()
+        Listed(host, host.id in away, host.id in reading, rows, talks)
+    }
+    // Under a filter or a search a computer has a part of the list only where something of it is shown; one that is away says so all the same.
+    val shown = lists.filter { !it.none || query.isEmpty() && (filter == "all" || it.away) }
+    val lone = lists.singleOrNull()
+    val state = rememberLazyListState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(state) {
+        state.interactionSource.interactions.collect {
+            if (it !is DragInteraction.Start) return@collect
+            // Who scrolls looks at the rows: what stands in their way goes.
+            open.close()
+            keyboard?.hide()
+        }
+    }
+    val first = shown.firstOrNull()?.let { it.host.id + "/" + it.rows.firstOrNull()?.key }
+    Stays(state, query, of = filter + "/" + fleet.listOnly.orEmpty(), first)
+    val foot = lone?.takeIf { it.away && !it.none && query.isEmpty() }
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val end = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current
+            LazyColumn(Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list"), state, contentPadding = PaddingValues(bottom = end)) {
+                for (list in shown) part(page, list, alone = lone != null, still = query.isNotEmpty() || prefs.reduceMotion, refusals)
+            }
+            if (lone != null && lone.none) NoRow(page, lone, query, filter)
+            else if (shown.isEmpty()) PlaceState(PlaceState.Empty, "", tag = "list-place", failed = "", empty = nothing(query, filter))
+        }
+        if (foot != null) {
+            val host = foot.host
+            PageFoot(line = why(host)) {
+                MainAction(if (host.connecting) t(R.string.home_connecting) else t(wayBack(host.failure, host.needsLogin).words), tag = "connect-" + host.id, busy = host.connecting) { back(host) }
+            }
         }
     }
 }
 
-/** "New" in words beside the search: a new workspace. */
+/** What the list reads for itself, only while it is seen: each workspace's pull request, what the plans have left, and the conversations a search looks through. */
 @Composable
-private fun NewButton(fleet: Fleet, compact: Boolean) {
-    Row(Modifier.heightIn(min = if (compact) 40.dp else 46.dp).clip(CircleShape).background(ink.text.copy(alpha = if (ink.dark) .12f else .07f))
-        .clickable(role = Role.Button) { fleet.newWorkspace() }.testTag("new-workspace").padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Sign(S.Plus, tint = ink.text, size = 18.dp)
-        Text(t(R.string.list_new), color = ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifier: Modifier) {
-    val query = fleet.search.trim()
-    // The conversations a search finds are read once, and again when it is used anew after a minute or a computer is back.
+private fun Reads(fleet: Fleet, query: String) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // The conversations are read once, and again when the search is used anew after a minute or a computer is back.
     val askable = fleet.saved.filter { it.conversations.able }.map { it.connectionId }
     LaunchedEffect(query.isNotEmpty(), askable) {
         if (query.isNotEmpty()) for (host in fleet.saved) if (host.conversations.able) host.conversations.freshen()
     }
-    // What each connected computer's plans have left: when the list comes on screen, when the app comes to the front, when a
-    // computer connects, and every five minutes while it is seen; never behind, never for a computer that is not connected.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // As the list comes to sight, as a computer connects, and every five minutes.
     val plannable = fleet.saved.filter { it.interactive && it.agentProfiles != null }.map { it.connectionId }
     LaunchedEffect(plannable) {
         if (plannable.isEmpty()) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                kotlinx.coroutines.coroutineScope {
-                    for (host in fleet.saved) if (host.interactive && host.agentProfiles != null) launch { host.readPlans() }
-                }
-                kotlinx.coroutines.delay(300_000)
+                coroutineScope { for (host in fleet.saved) if (host.interactive && host.agentProfiles != null) launch { host.readPlans() } }
+                delay(300_000)
             }
         }
     }
-    // Why a conversation found here did not go on, for as long as the same words are there.
-    val refusals = remember { mutableStateMapOf<String, ResumeNote>() }
-    LaunchedEffect(query) { refusals.clear() }
-    val now = System.currentTimeMillis()
-    val clock = minutes()
-    val startOfDay = java.util.Calendar.getInstance().apply {
-        timeInMillis = now
-        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
-    }.timeInMillis / 1000
-    // Each workspace's pull request as its watcher saw it: when the list comes on screen and every two minutes while it is seen.
+    // As its watcher saw it last.
     val boards = fleet.saved.filter { it.board.able }.map { it.connectionId }
     LaunchedEffect(boards) {
         if (boards.isEmpty()) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 for (host in fleet.saved) host.board.readPulls(force = true)
-                kotlinx.coroutines.delay(120_000)
+                delay(120_000)
             }
         }
-    }
-    val say = engineSays()
-    val lists = fleet.listed().map { host ->
-        val all = query.isEmpty() || host.profile.name.contains(query, true)
-        val tabs = host.sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
-        val starts = fleet.starts.filter { it.host === host && !it.listed(host.projects.listing) }
-        // While something is typed, nothing is folded.
-        val listed = host.listed(tabs, if (query.isEmpty()) host.folded else emptySet(), if (all) "" else query, starts)
-        // 0.29's marks: what is archived is out, Done and snoozed rows wait at their project's foot; a search opens them.
-        val rows = if (query.isEmpty()) putAway(listed, host.board.marks, now / 1000, prefs.listFilter, prefs.hideDone, prefs.hideEmpty,
-            { host.board.open[it] == true }, startOfDay)
-            else putAway(listed, host.board.marks, now / 1000, open = { true })
-        val talks = if (host.conversations.able) inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query) else emptyList()
-        Listed(host, all, rows, talks)
-    }
-    val prefs = prefs
-    LazyColumn(modifier.fillMaxWidth().testTag("workspace-list"), contentPadding = PaddingValues(bottom = 12.dp)) {
-        // Said once, the first time the rows can be put away: what a swipe does.
-        if (!prefs.swipeTold && query.isEmpty() && lists.any { it.host.board.able && it.rows.isNotEmpty() }) item("swipe-told") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp)).background(ink.group)
-                .padding(start = 14.dp, end = 4.dp).heightIn(min = 44.dp).testTag("swipe-told"), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(R.string.list_swipe_told), Modifier.weight(1f), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
-                Tool(G.X, t(R.string.close), color = ink.muted) { prefs.swipeTold() }
-            }
-        }
-        var any = false
-        for ((host, all, rows, talks) in lists) {
-            if (rows.isEmpty() && !all && talks.isEmpty()) continue
-            any = true
-            // The head names the computer shown alone: its own heading only where several are, or where it is not connected.
-            if (lists.size > 1 || !host.interactive) item("header/" + host.id) { ComputerHeading(fleet, host, size) }
-            if (host.profile.isBridge && host.interactive && host.projects.failure != null) item("problem/" + host.id) {
-                val scope = rememberCoroutineScope()
-                ErrorNote(host.projects.detail ?: host.projects.failure?.let { t(it) }) {
-                    scope.launch { host.projects.refresh(explicit = true) }
-                }
-            }
-            if (host.profile.isBridge && rows.isEmpty() && talks.isEmpty() && host.projects.available) item("empty/" + host.id) {
-                Column {
-                    TextButton({ fleet.open(AddProject(host)) }, Modifier.padding(horizontal = 10.dp).testTag("open-folder")) {
-                        Text(t(R.string.space_empty))
-                    }
-                    // Whoever closed everything yesterday starts here.
-                    if (host.conversations.able) TextButton({ fleet.resume(host) }, Modifier.padding(horizontal = 10.dp).testTag("resume-empty")) {
-                        Text(t(R.string.resume_menu))
-                    }
-                }
-            }
-            rows.forEachIndexed { at, row ->
-                item(host.id + "/" + row.key) {
-                    val lit = compact && lit(fleet, host, row)
-                    when (row) {
-                        is ProjectRow -> Heading(fleet, host, row, size, at == 0, lit, query.isNotEmpty())
-                        is TaskRow -> TaskLine(fleet, host, row, size, lit, clock)
-                        is AgentRow -> AgentLine(fleet, host, row, size, lit, clock)
-                        is HelperRow -> HelperLine(fleet, host, row, size, lit)
-                        is StartRow -> StartLine(fleet, row.start, size)
-                        is AwayRow -> AwayLine(host, row, size)
-                    }
-                }
-            }
-            if (talks.isNotEmpty()) {
-                item("talks/" + host.id) { Section(t(R.string.resume_found), Modifier.padding(start = 14.dp, top = 6.dp)) }
-                refusals[host.id]?.let { note ->
-                    item("talks-note/" + host.id) { Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { ErrorNote(note.words()) } }
-                }
-                val belongs = Belongs.of(host.projects.listing, null)
-                for (talk in talks) item("talk/" + host.id + "/" + talk.agent + "/" + talk.id) {
-                    Box(Modifier.padding(horizontal = 8.dp)) {
-                        ConversationRow(fleet, host, talk, talk.program.label + " · " + visibleText(belongs.project(talk.folder)), now) {
-                            refusals[host.id] = it
-                        }
-                    }
-                }
-            }
-        }
-        if (!any) item("none") { CopyText(t(R.string.no_results), Modifier.padding(20.dp)) }
     }
 }
 
-/** One computer in the list: whether all of it is shown, its rows, and the conversations a search found there. */
-private data class Listed(val host: Computer, val all: Boolean, val rows: List<Row>, val talks: List<Conversation>)
+/** Where the list stands while its rows change. At its top it stays there, whatever comes in before the row that was the first; a search begins at its first
+ * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top. */
+@Composable
+private fun Stays(state: LazyListState, query: String, of: String, first: String?) {
+    val top = remember { arrayOf(first) }
+    var chosen by rememberSaveable { mutableStateOf(of) }
+    var looked by rememberSaveable { mutableStateOf("") }
+    var before by rememberSaveable { mutableStateOf<List<Int>?>(null) }
+    SideEffect {
+        if (chosen != of) {
+            chosen = of
+            looked = query
+            before = null
+            top[0] = first
+            state.requestScrollToItem(0)
+        } else if (looked != query) {
+            val from = looked
+            looked = query
+            top[0] = first
+            if (from.isEmpty()) before = listOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+            val was = before
+            if (query.isEmpty() && was != null) {
+                state.requestScrollToItem(was[0], was[1])
+                before = null
+            } else state.requestScrollToItem(0)
+        } else if (top[0] != first) {
+            top[0] = first
+            if (!state.canScrollBackward) state.requestScrollToItem(0)
+        }
+    }
+}
 
-/** A computer without projects is one of its own, with all its Terminals. */
-private val Computer.alone get() = WorkspaceInfo("", profile.name, "", profile.name, "", "", sidebar.ordered)
+/** One computer's part of the list. [alone] where it is the only one: its name is in the head then. [still] where the rows go to their places at once. */
+private fun LazyListScope.part(page: ListPage, list: Listed, alone: Boolean, still: Boolean, refusals: MutableMap<String, ResumeNote>) {
+    val host = list.host
+    fun LazyItemScope.moves(): Modifier = if (still) Modifier else Modifier.animateItem()
+    if (!alone) item("computer/" + host.id, "computer") { Box(moves()) { ComputerLine(page, list) } }
+    if (host.interactive && host.projects.failure != null && !(alone && list.none)) item("problem/" + host.id, "words") { Problem(host) }
+    if (alone && !host.profile.isBridge && list.rows.isNotEmpty()) item("shells/" + host.id, "title") { SectionTitle(t(R.string.home_shells)) }
+    if (!alone && list.none && !list.away && !list.waits) item("empty/" + host.id, "words") { WaysIn(page, host) }
+    list.rows.forEachIndexed { at, row ->
+        item(host.id + "/" + row.key, row::class) { Box(moves()) { ListLine(page, host, row, first = at == 0, gone = list.away) } }
+    }
+    if (list.talks.isEmpty()) return
+    item("talks/" + host.id, "title") { SectionTitle(t(R.string.resume_found)) }
+    refusals[host.id]?.let { note -> item("talks-note/" + host.id, "words") { WhyNot(note.words()) } }
+    val belongs = Belongs.of(host.projects.listing, null)
+    for (talk in list.talks) item("talk/" + host.id + "/" + talk.agent + "/" + talk.id, "talk") { TalkLine(page, host, talk, belongs.project(talk.folder)) { refusals[host.id] = it } }
+}
 
-private fun Computer.listed(tabs: Map<Int, Tab>, folded: Set<String>, query: String, starts: List<Starting>): List<Row> {
-    val workspaces = if (profile.isBridge) projects.listing.workspaces else listOf(alone)
-    val last = buildMap { for (ws in workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
-    val rows = listRows(workspaces, sidebar, tabs, folded, query, selected, last, starts,
-        titles = profileTitles(sidebar.profiles, projects.listing.profiles)) { ws ->
+/** Why something was not done, among the rows. */
+@Composable
+private fun WhyNot(words: String) = NameText(words, Modifier.fillMaxWidth().padding(start = ListSize.words, end = Measure.margin, top = 4.dp, bottom = 4.dp), color = ink.danger, style = Type.second)
+
+/** A computer's name over its rows where the list holds several, and whether it is there. One that is away says so, with the way to it at the end of its line; the
+ * line opens what the computer offers. */
+@Composable
+private fun ComputerLine(page: ListPage, list: Listed) {
+    val host = list.host
+    var open by remember { mutableStateOf(false) }
+    val name = visibleText(host.profile.name)
+    val state = t(if (!list.away) R.string.online else if (host.connecting) R.string.home_connecting else R.string.offline)
+    Column(Modifier.padding(top = 8.dp)) {
+        Box {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = Measure.target).combinedClickable(role = Role.Button, onLongClick = { open = true }) { open = true }
+                    .semantics(mergeDescendants = true) { heading() }.testTag("computer-" + host.id).padding(start = Measure.margin, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NameText(name, Modifier.weight(1f, fill = false), color = ink.muted, style = Type.row.copy(fontWeight = FontWeight.SemiBold), maxLines = if (largeText) 2 else 1)
+                    if (!list.away) Box(Modifier.size(7.dp).background(ink.good, CircleShape).semantics { contentDescription = state })
+                    else Text(state, color = ink.quiet, style = Type.row, maxLines = 1, softWrap = false)
+                }
+                if (list.away && !host.connecting) Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button) { page.connect(host) }
+                    .testTag("connect-" + host.id).padding(horizontal = Measure.margin), contentAlignment = Alignment.Center) {
+                    Text(t(wayBack(host.failure, host.needsLogin).words), color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false)
+                }
+            }
+            MenuPopup(open, { open = false }) { computerRows(page.fleet, host, page.connect) }
+        }
+        // That it cannot be reached is said by the line; what it asks of the person is not.
+        if (list.away && wayBack(host.failure, host.needsLogin) != WayBack.Connect) why(host)?.let {
+            NameText(it, Modifier.padding(horizontal = Measure.margin).padding(bottom = 6.dp), color = ink.muted, style = Type.second)
+        }
+    }
+}
+
+/** What the computer said when its workspaces could not be read or changed, and once more. */
+@Composable
+private fun Problem(host: Computer) {
+    val scope = rememberCoroutineScope()
+    Row(Modifier.fillMaxWidth().padding(start = Measure.margin), verticalAlignment = Alignment.CenterVertically) {
+        NameText(host.projects.detail ?: t(host.projects.failure ?: R.string.projects_check), Modifier.weight(1f).padding(vertical = 8.dp), color = ink.danger, style = Type.second)
+        Word(t(R.string.kit_try_again), "list-again") { scope.launch { host.projects.refresh(explicit = true) } }
+    }
+}
+
+/** What to begin with at a computer that keeps no work yet, in rows as wide as any other. */
+@Composable
+private fun WaysIn(page: ListPage, host: Computer) = Column {
+    @Composable fun way(words: Int, icon: G, tag: String, run: () -> Unit) =
+        Row(Modifier.padding(horizontal = ListSize.outside).fillMaxWidth().heightIn(min = ListSize.low).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run)
+            .testTag(tag).padding(horizontal = ListSize.inside), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(ListSize.marks), contentAlignment = Alignment.Center) { Glyph(icon, tint = Brand.word, size = ListSize.mark) }
+            NameText(t(words), Modifier.padding(start = ListSize.gap), color = Brand.word, style = Type.row.copy(fontWeight = FontWeight.Medium))
+        }
+    if (!host.profile.isBridge) way(R.string.home_new_shell, G.Plus, "shell-new-" + host.id) { page.fleet.show(host); host.openShell() }
+    else {
+        way(R.string.home_open_folder, G.FolderPlus, "open-folder") { page.fleet.open(AddProject(host)) }
+        if (host.conversations.able) way(R.string.home_resume, G.RotateCcw, "resume-empty") { page.fleet.resume(host) }
+    }
+}
+
+/** A word that is pressed at the end of a line. */
+@Composable
+private fun Word(words: String, tag: String, run: () -> Unit) =
+    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run).testTag(tag).padding(horizontal = Measure.margin),
+        contentAlignment = Alignment.Center) { Text(words, color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false) }
+
+/** The whole of the list of one computer that has no row to show: why, and what can be done about it. */
+@Composable
+private fun NoRow(page: ListPage, list: Listed, query: String, filter: String) {
+    val host = list.host
+    val fleet = page.fleet
+    val name = visibleText(host.profile.name)
+    val scope = rememberCoroutineScope()
+    val place = when {
+        list.away && query.isEmpty() -> if (host.connecting) PlaceState.Dialing else PlaceState.Empty
+        list.waits -> PlaceState.Reading
+        query.isEmpty() && filter == "all" && host.interactive && host.projects.failure != null -> PlaceState.Failed
+        else -> PlaceState.Empty
+    }
+    val words = when {
+        query.isNotEmpty() -> nothing(query, filter)
+        list.away -> PlaceWords(t(R.string.kit_offline, name), why(host), t(wayBack(host.failure, host.needsLogin).words), G.WifiOff) { page.connect(host) }
+        !host.profile.isBridge -> PlaceWords(t(R.string.home_no_shell), action = t(R.string.home_new_shell), icon = G.SquareTerminal) {
+            fleet.show(host)
+            host.openShell()
+        }
+        filter != "all" -> nothing(query, filter)
+        else -> PlaceWords(t(R.string.home_no_work), action = t(R.string.home_open_folder), icon = G.FolderOpen,
+            second = if (host.conversations.able) t(R.string.home_resume) else null, onSecond = { fleet.resume(host) }) { fleet.open(AddProject(host)) }
+    }
+    PlaceState(place, name, tag = "list-place", retry = { scope.launch { host.projects.refresh(explicit = true) } }, failed = t(R.string.home_unread, name), empty = words)
+}
+
+/** What a search or a filter that leaves nothing says. */
+@Composable
+private fun nothing(query: String, filter: String): PlaceWords {
+    val prefs = prefs
+    return if (query.isNotEmpty()) PlaceWords(t(R.string.home_no_results, query), icon = G.Search)
+        else PlaceWords(t(R.string.home_nothing), filterName(filter), t(R.string.home_show_all), G.ListFilter) { prefs.listFilter("all") }
+}
+
+/** What a computer that is away needs before it is there again. Reaching for it once more helps only where nothing has to be settled first. */
+internal enum class WayBack(@param:StringRes val words: Int) {
+    Connect(R.string.connect), SignIn(R.string.home_sign_in), Scan(R.string.home_scan), Review(R.string.home_review)
+}
+
+internal fun wayBack(failure: Failure?, needsLogin: Boolean): WayBack = when (failure) {
+    Failure.Keeper -> WayBack.Review
+    Failure.Authentication, Failure.BadKey -> WayBack.SignIn
+    Failure.Expired, Failure.Installation, Failure.Identity -> WayBack.Scan
+    else -> if (needsLogin) WayBack.SignIn else WayBack.Connect
+}
+
+/** The way back of a computer, the same from its button, its menu and any of its rows. */
+@Composable
+private fun waysBack(fleet: Fleet): (Computer) -> Unit {
+    val connect = connecting(fleet)
+    var review by rememberSaveable { mutableStateOf<String?>(null) }
+    fleet.lookup(review.orEmpty())?.let { host ->
+        Confirm(t(R.string.review_keeper), t(R.string.keeper_warning), t(R.string.home_continue), { review = null }) {
+            review = null
+            host.acceptKeeper()
+        }
+    }
+    return { host ->
+        when (wayBack(host.failure, host.needsLogin).takeUnless { host.connecting } ?: WayBack.Connect) {
+            WayBack.Review -> review = host.id
+            WayBack.SignIn -> fleet.signIn(host)
+            WayBack.Scan -> fleet.open(Pairing(true))
+            WayBack.Connect -> connect(host)
+        }
+    }
+}
+
+/** Why a computer is away, where that is known. */
+@Composable
+private fun why(host: Computer): String? = if (host.connecting) null else host.failure?.let { t(if (it == Failure.Keeper) R.string.home_anew else it.message()) }
+
+/** Whether [host] is away for the person: at once where nothing reaches for it, and only after a moment where the link is made anew, so that a short break changes
+ * nothing in the list. */
+@Composable
+private fun isAway(host: Computer): Boolean {
+    val here = host.interactive
+    val dials = host.connecting
+    var long by remember { mutableStateOf(!here) }
+    LaunchedEffect(here, dials) {
+        if (!here && dials) delay(2_000)
+        long = !here
+    }
+    return !here && (long || !dials)
+}
+
+/** Whether [host] is there and has not told yet what it keeps. Its list is drawn once all of it is known, the workspaces and how each Terminal goes, so that no
+ * row comes in between others under the finger; a Terminal that does not answer holds it up for a moment and no longer. */
+@Composable
+private fun isReading(host: Computer): Boolean {
+    if (!host.profile.isBridge) return false
+    val listed = host.projects.read
+    val told by remember(host) { derivedStateOf { host.sidebar.ordered.all(host.facts::containsKey) } }
+    var whole by remember(host) { mutableStateOf(false) }
+    SideEffect { if (listed && told) whole = true }
+    LaunchedEffect(host, listed) {
+        if (!listed) return@LaunchedEffect
+        delay(1_500)
+        whole = true
+    }
+    return host.interactive && host.projects.failure == null && (!listed || !told && !whole)
+}
+
+/** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. */
+private fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>): List<Row> {
+    val tabs = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
+    if (!profile.isBridge) return shellRows(sidebar, tabs, query)
+    val listing = projects.listing
+    val last = buildMap { for (ws in listing.workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
+    return listRows(listing.workspaces, sidebar, tabs, folded, query, selected, last, fleet.starts.filter { it.host === this && !it.listed(listing) },
+        titles = profileTitles(sidebar.profiles, listing.profiles)) { ws ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(query, true) } == true }
     }
-    // Its heading stays while nothing is open there.
-    return if (profile.isBridge || rows.isNotEmpty() || query.isNotEmpty()) rows else listOf(ProjectRow("p/", Entry(alone, 0, true), false, null))
 }
 
-/** What a Terminal is as the list tells it: what its computer told and what this phone read of its conversation, in this
- * phone's words. */
+/** What a Terminal is as the list tells it: what its computer told and what this phone read of its conversation, in this phone's words. */
 private fun Session.tab(say: (String) -> String): Tab {
     val turn = latestTurn
     val facts = shownFacts
-    val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }
-        .orEmpty().ifBlank { facts.message }
+    val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }.orEmpty().ifBlank { facts.message }
     val line = text.summaryLine()
     // A chat asks in the engine's own words.
     val said = visibleText(if (id in host.sidebar.chats) say(line) else line)
@@ -244,595 +445,11 @@ private fun Session.tab(say: (String) -> String): Tab {
 private fun engineSays(): (String) -> String {
     val language = LocalConfiguration.current.locales[0].language
     val context = LocalContext.current
-    return remember(language, context) {
-        { text -> if (language != "tr" || text.isEmpty()) text else EngineWords.of(context, language)?.say(text) ?: text }
-    }
+    return remember(language, context) { { text -> if (language != "tr" || text.isEmpty()) text else EngineWords.of(context, language)?.say(text) ?: text } }
 }
 
-/** This phone's clock, going on once a minute while the list is seen, and not at all while it is not. */
-@Composable
-private fun minutes(): Long {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(60_000 - now % 60_000)
-            }
-        }
-    }
-    return now
-}
-
-/** Since when, short: "now", "4m", "2h". */
-@Composable
-private fun short(since: Long?, clock: Long): String {
-    since ?: return ""
-    val (unit, count) = ago(clock, since * 1000)
-    return if (unit == Ago.Now) t(unit.words) else t(unit.words, count)
-}
-
-/** Since when, as TalkBack reads it: "4 minutes". */
-@Composable
-private fun spoken(since: Long?, clock: Long): String? {
-    since ?: return null
-    val (unit, count) = ago(clock, since * 1000)
-    val n = count.toInt()
-    return when (unit) {
-        Ago.Now -> t(R.string.ago_now)
-        Ago.Minutes -> pluralStringResource(R.plurals.list_minutes, n, n)
-        Ago.Hours -> pluralStringResource(R.plurals.list_hours, n, n)
-        Ago.Days -> pluralStringResource(R.plurals.list_days, n, n)
-        Ago.Weeks -> pluralStringResource(R.plurals.list_weeks, n, n)
-        Ago.Years -> pluralStringResource(R.plurals.list_years, n, n)
-    }
-}
-
-@Composable
-private fun Said.words(clock: Long) = when {
-    plan != null -> planWords(plan, clock)
-    word != 0 -> t(word)
-    stopped -> said(text)
-    else -> text
-}
-
-/** A row read as one: its name, its agent, how it goes, what it says, since when. */
-@Composable
-private fun told(name: String, maker: String?, signal: Signal, line: String, since: Long?, clock: Long) = listOfNotNull(
-    name, maker?.takeIf { it != name }, signal.takeIf { it != Signal.None }?.let { t(it.label) },
-    line.takeIf { it.isNotEmpty() && it != maker }, spoken(since, clock),
-).joinToString(", ")
-
-/** Whether a row is of what is open beside the list: an agent's or a Helper's row stands for itself, its workspace's for any
- * other Terminal there, a folded project's for all in it (the window's `in_front`). */
-private fun lit(fleet: Fleet, host: Computer, row: Row): Boolean {
-    if (fleet.selected !== host) return false
-    val focus = host.selected ?: return false
-    val shown = if (host.profile.isBridge) host.projects.active else host.alone
-    fun of(ws: WorkspaceInfo) = shown != null && shown.id == ws.id && shown.folder == ws.folder
-    return when (row) {
-        is HelperRow -> row.helper.terminal == focus
-        is AgentRow -> row.agent.terminal == focus
-        is ProjectRow -> if (row.sum != null) shown?.root == row.entry.workspace.root
-            else row.entry.own && !row.entry.hasRow(focus) && of(row.entry.workspace)
-        is TaskRow -> !row.entry.hasRow(focus) && of(row.entry.workspace)
-        is StartRow, is AwayRow -> false
-    }
-}
-
-/** A row under a project's heading: its sign in the column of signs, then its words; what its long press offers is in its
- * menu and among its actions. */
-@Composable
-private fun Line(
-    size: ListSize, depth: Int, height: Dp, lit: Boolean, live: Boolean, tag: String, description: String, offers: List<Offer>,
-    press: () -> Unit, rule: Boolean = false, swipe: ListSwipe? = null, sign: @Composable () -> Unit, words: @Composable RowScope.() -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    val labels = offers.map { t(it.text) }
-    val hairline = ink.hairline
-    Swiped(swipe, size.radius) {
-    Box(Modifier.padding(horizontal = 8.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = height).testTag(tag).face(lit, size.radius)
-            // A Helper hangs from the column of the agent that opened it.
-            .then(if (!rule) Modifier else Modifier.drawBehind {
-                val x = (12.dp + size.step * (depth - 1) + 15.dp).toPx()
-                drawLine(hairline, Offset(x, 0f), Offset(x, this.size.height), 1.5.dp.toPx())
-            })
-            .combinedClickable(onLongClick = if (offers.isEmpty()) null else ({ menu = true }), onClick = press)
-            .clearAndSetSemantics {
-                contentDescription = description
-                role = Role.Button
-                selected = lit
-                customActions = offers.mapIndexed { at, offer -> CustomAccessibilityAction(labels[at]) { offer.run(); true } }
-            }
-            .alpha(if (live) 1f else .55f).padding(start = 12.dp + size.step * depth, end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { sign() }
-            Spacer(Modifier.width(12.dp))
-            words()
-        }
-        Menu(menu, { menu = false }) { Offers(offers) { menu = false } }
-    }
-    }
-}
-
-/** A row that a swipe puts away: toward the end Done, toward the start Snooze; the row comes back to rest either way,
- * and a swipe never deletes. Without [swipe] the row is as it was. */
-@Composable
-private fun Swiped(swipe: ListSwipe?, radius: Dp, row: @Composable () -> Unit) {
-    if (swipe == null) return row()
-    val threshold = SwipeToDismissBoxDefaults.positionalThreshold
-    val state = remember { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, threshold) }
-    val prefs = prefs
-    val now by rememberUpdatedState(swipe)
-    LaunchedEffect(state) {
-        // Not before the finger is up and the row has gone: until then it may still be brought back.
-        snapshotFlow { state.settledValue }.collect { gone ->
-            when (gone) {
-                SwipeToDismissBoxValue.StartToEnd -> now.done()
-                SwipeToDismissBoxValue.EndToStart -> now.snooze()
-                SwipeToDismissBoxValue.Settled -> return@collect
-            }
-            // On its own, so that neither another swipe nor what it changes ends it halfway. What told of the swipe goes after it: the
-            // rows move up then.
-            launch { try { state.reset() } finally { if (!prefs.swipeTold) prefs.swipeTold() } }
-        }
-    }
-    SwipeToDismissBox(state, backgroundContent = {
-        val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-        val toStart = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
-        if (toEnd || toStart) Row(Modifier.fillMaxSize().padding(horizontal = 8.dp).clip(RoundedCornerShape(radius))
-            .background(if (toEnd) ink.good.copy(alpha = .22f) else ink.tint.copy(alpha = .20f)).padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (toEnd) Arrangement.Start else Arrangement.End) {
-            Glyph(if (toEnd) G.Check else G.Clock3, tint = if (toEnd) ink.good else ink.tint, size = 18.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(t(if (toEnd) R.string.list_done else R.string.list_snooze), color = if (toEnd) ink.good else ink.tint, fontSize = 15.sp,
-                fontWeight = FontWeight.Medium)
-        }
-    }) { Box(Modifier.background(Plane.ground)) { row() } }
-}
-
-/** A name, and at the row's end how it goes; under it what it says, and at its end since when. One at rest steps back behind
- * those with news. */
-@Composable
-private fun RowScope.Words(name: String, shared: Int, apart: Boolean, signal: Signal, line: String, age: String, two: Boolean, size: ListSize,
-    stopped: Boolean = false) {
-    val rests = signal == Signal.None
-    Column(Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // A copy of its own, beside those in the project's folder: its sign right after what is seen of its name.
-            val seen = remember { IntArray(1) }
-            Layout({
-                Name(name, shared, Modifier, size.name, FontWeight.Medium, if (rests) ink.muted else ink.text) {
-                    seen[0] = kotlin.math.ceil(it.getLineRight(0) - it.getLineLeft(0)).toInt()
-                }
-                if (apart) Sign(S.Branch, tint = ink.quiet, size = 12.dp)
-            }, Modifier.weight(1f)) { parts, space ->
-                val gap = 6.dp.roundToPx()
-                val sign = parts.getOrNull(1)?.measure(Constraints())
-                val called = parts[0].measure(space.copy(minWidth = 0,
-                    maxWidth = (space.maxWidth - (sign?.width?.plus(gap) ?: 0)).coerceAtLeast(0)))
-                val height = maxOf(called.height, sign?.height ?: 0, space.minHeight)
-                layout(space.maxWidth, height) {
-                    called.placeRelative(0, (height - called.height) / 2)
-                    sign?.placeRelative(minOf(called.width, seen[0]) + gap, (height - sign.height) / 2)
-                }
-            }
-            if (!rests) Box(Modifier.padding(start = 8.dp)) { SignalMark(signal, size.sign) }
-        }
-        if (two) Row(verticalAlignment = Alignment.CenterVertically) {
-            // Stopped with Ctrl-Z is more than at rest, and no failure, as the window's list has it.
-            Text(line, Modifier.weight(1f), color = if (stopped && rests) ink.muted else lineInk(signal), fontSize = size.line.sp, lineHeight = (size.line + 5).sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (age.isNotEmpty()) Text(age, Modifier.padding(start = 8.dp), color = ink.quiet, fontSize = size.age.sp, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun lineInk(signal: Signal) = when (signal) {
-    Signal.Waiting, Signal.PlanNeedsYou -> ink.warning
-    Signal.Failed -> ink.danger
-    Signal.None -> ink.quiet
-    else -> ink.muted
-}
-
-/** A name in one line. Where it shares its beginning with another one's under the same project for so long that both would
- * be cut to the same words, it is cut in its middle instead. */
-@Composable
-private fun Name(text: String, shared: Int, modifier: Modifier, size: Int, weight: FontWeight, color: Color,
-    laid: (TextLayoutResult) -> Unit = {}) {
-    // The width it was measured at, and how many of its letters fit there.
-    var room by remember(text, shared) { mutableStateOf<Pair<Int, Int>?>(null) }
-    val shown = room?.let { middleCut(text, shared, it.second) } ?: text
-    Text(shown, modifier, color = color, fontSize = size.sp, lineHeight = (size + 5).sp, fontWeight = weight, maxLines = 1,
-        overflow = TextOverflow.Ellipsis, onTextLayout = { layout ->
-            laid(layout)
-            val width = layout.layoutInput.constraints.maxWidth
-            val known = room
-            when {
-                shared == 0 -> {}
-                known != null && known.first != width -> room = null
-                // As many of its letters as fit, by what one of them takes, as the window counts them.
-                known == null && layout.hasVisualOverflow ->
-                    room = width to (0.96f * width * text.length / layout.multiParagraph.intrinsics.maxIntrinsicWidth).toInt()
-                // Its letters are not all as wide as the one it was counted by: one fewer, until the cut one fits.
-                known != null && shown != text && layout.hasVisualOverflow && known.second > 1 -> room = width to known.second - 1
-            }
-        })
-}
-
-/** A project's heading: its tile, its name and its branch; folded, how many agents are under it and what asks most there.
- * The arrow at its end folds it, where something is under it. */
-@Composable
-private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSize, first: Boolean, lit: Boolean, searching: Boolean) {
-    val entry = row.entry
-    val ws = entry.workspace
-    val live = host.interactive
-    val sum = row.sum
-    val folds = row.folds && !searching
-    val connect = connecting(fleet)
-    var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    val fold = { host.fold(ws.root, sum == null) }
-    // The project's own folder offers what its row did; a project without it, what may start from it.
-    val offers = if (!live) emptyList() else buildList {
-        if (entry.own || !host.profile.isBridge) addAll(rowOffers(fleet, host, ws) { renaming = true })
-        else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, ws) })
-        if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
-        if (host.board.able && ws.git) add(Offer(R.string.issues_title, "row-issues", G.CircleDot) { fleet.open(IssuesPage(fleet, host, ws.root)) })
-    }
-    val labels = offers.map { t(it.text) }
-    // The arrow is an action of the heading.
-    val arrow = if (folds) t(if (sum != null) R.string.list_show else R.string.list_fold) else null
-    val description = listOfNotNull(visibleText(row.name), visibleText(row.branch).takeIf { it.isNotEmpty() },
-        sum?.agents?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.list_agents, it, it) },
-        sum?.signal?.takeIf { it != Signal.None }?.let { t(it.label) }).joinToString(", ")
-    val press = {
-        when {
-            !live -> connect(host)
-            // Folded, it goes to the one that wants the person.
-            sum?.wants != null -> fleet.show(host, sum.wants)
-            !host.profile.isBridge -> fleet.show(host)
-            entry.own -> host.projects.activate(fleet, ws)
-            searching -> fleet.search = ""
-            else -> fold()
-        }
-        if (live && (sum?.wants != null || entry.own || !host.profile.isBridge)) fleet.search = ""
-    }
-    Box(Modifier.padding(start = 8.dp, end = 8.dp, top = if (first) 0.dp else size.gap)) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).face(lit, size.radius).alpha(if (live) 1f else .55f),
-            verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = size.heading)
-                .combinedClickable(onLongClick = if (offers.isEmpty()) null else ({ menu = true }), onClick = press)
-                .testTag(if (entry.own || !host.profile.isBridge) "workspace-" + ws.id.ifBlank { ws.folder } else "project-" + ws.project)
-                .clearAndSetSemantics {
-                    contentDescription = description
-                    heading()
-                    role = Role.Button
-                    selected = lit
-                    customActions = listOfNotNull(arrow?.let { CustomAccessibilityAction(it) { fold(); true } }) +
-                        offers.mapIndexed { at, offer -> CustomAccessibilityAction(labels[at]) { offer.run(); true } }
-                }
-                .padding(start = 12.dp, end = if (folds) 0.dp else 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Tile(ws.project, entry.hue, size.tile, ws.mark) }
-                Spacer(Modifier.width(12.dp))
-                Beside(Modifier.weight(1f)) {
-                    Text(visibleText(row.name), fontSize = size.title.sp, lineHeight = (size.title + 5).sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (row.branch.isNotEmpty()) Text(visibleText(row.branch), color = ink.quiet, fontSize = size.branch.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                if (sum != null && sum.agents > 0) Text(sum.agents.toString(), Modifier.padding(start = 8.dp)
-                    .background(ink.text.copy(alpha = if (ink.dark) .12f else .07f), CircleShape).padding(horizontal = 7.dp),
-                    color = ink.muted, fontSize = size.age.sp, maxLines = 1)
-                if (sum != null && sum.signal != Signal.None) Box(Modifier.padding(start = 8.dp)) { SignalMark(sum.signal, size.sign) }
-            }
-            if (folds) Box(Modifier.width(44.dp).fillMaxHeight().clickable(role = Role.Button, onClick = fold)
-                .testTag("fold-" + ws.project).semantics { hideFromAccessibility() }, contentAlignment = Alignment.Center) {
-                Glyph(if (sum != null) G.ChevronRight else G.ChevronDown, tint = ink.quiet, size = 13.dp)
-            }
-        }
-        Menu(menu, { menu = false }) { Offers(offers) { menu = false } }
-    }
-    if (renaming) RenameWorkspace(fleet, host, ws) { renaming = false }
-}
-
-/** A name, and after it in the room it leaves what stands beside it, on the same line; nothing where little room is left. */
-@Composable
-private fun Beside(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { parts, space ->
-    val gap = 8.dp.roundToPx()
-    val name = parts[0].measure(space.copy(minWidth = 0))
-    val left = space.maxWidth - name.width - gap
-    val aside = parts.getOrNull(1)?.takeIf { left >= 26.dp.roundToPx() }?.measure(space.copy(minWidth = 0, maxWidth = left))
-    val line = name[FirstBaseline]
-    val top = if (aside == null) 0 else maxOf(0, aside[FirstBaseline] - line)
-    val height = maxOf(name.height + top, (aside?.height ?: 0) + line - (aside?.get(FirstBaseline) ?: line) + top, space.minHeight)
-    layout(if (space.hasBoundedWidth) space.maxWidth else name.width + (aside?.let { it.width + gap } ?: 0), height) {
-        name.placeRelative(0, top)
-        aside?.placeRelative(name.width + gap, top + line - aside[FirstBaseline])
-    }
-}
-
-/** What the row of a workspace offers, as it did before each agent had its own. */
-private fun rowOffers(fleet: Fleet, host: Computer, row: WorkspaceInfo, rename: () -> Unit): List<Offer> = buildList {
-    val usable = host.interactive && host.projects.available && row.id.isNotEmpty()
-    if (usable || !host.profile.isBridge) add(Offer(R.string.new_tab_here, "row-new-tab", G.Plus) {
-        if (usable) host.projects.open(fleet, row) else { fleet.show(host); host.openShell() }
-    })
-    if (usable) {
-        add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, row) })
-        if (host.projects.listing.workspaceTasks) add(Offer(R.string.rename_space, "row-rename", G.Pencil, run = rename))
-    }
-    val pinned = row.terminals.firstOrNull { it in host.sidebar.pins }
-    val pinTarget = pinned ?: host.projects.destination(row)?.id
-    if (host.profile.isBridge && pinTarget != null) add(Offer(if (pinned != null) R.string.unpin else R.string.pin, "row-pin", if (pinned != null) G.PinOff else G.Pin) {
-        if (pinTarget in host.sessions) host.perform(Request.pin(pinTarget, pinned == null))
-    })
-    // The same command: a folder Moonship made goes, any other stays.
-    if (usable) add(Offer(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", G.Trash, danger = true) {
-        fleet.open(DeleteWorkspace(host, row))
-    })
-}
-
-/** A tab's own menu on its row: a new name here; to be closed, its Terminal asks as it does when its tab is. */
-private fun listTabOffers(fleet: Fleet, host: Computer, terminal: Int, rename: (Target) -> Unit): List<Offer> {
-    val session = host.sessions[terminal]?.takeIf { host.interactive } ?: return emptyList()
-    val target = Target(session)
-    return tabOffers({ rename(target) }) {
-        fleet.show(host, terminal)
-        fleet.closeAsked = target
-    }
-}
-
-@Composable
-private fun RenameWorkspace(fleet: Fleet, host: Computer, row: WorkspaceInfo, done: () -> Unit) {
-    val usable = host.interactive && host.projects.available && row.id.isNotEmpty()
-    var name by remember { mutableStateOf(row.name) }
-    AlertDialog(onDismissRequest = done, title = { Text(t(R.string.rename_title)) },
-        text = { Field(name, t(R.string.space_name), Modifier.testTag("rename-field"), focus = true) { name = it } },
-        confirmButton = { TextButton({
-            host.projects.rename(fleet, row, name.trim())
-            done()
-        }, Modifier.testTag("rename-save"), enabled = usable && name.isNotBlank() && name.trim().toByteArray().size <= 512) {
-            Text(t(R.string.save))
-        } },
-        dismissButton = { TextButton(done) { Text(t(R.string.cancel)) } })
-}
-
-/** A workspace made for a task: by its name, with what its one agent says. */
-@Composable
-private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize, lit: Boolean, clock: Long) {
-    val entry = row.entry
-    val ws = entry.workspace
-    val live = host.interactive
-    val one = entry.one
-    val says = entry.says
-    val signal = if (entry.spreads) Signal.None else entry.signal
-    val line = if (says) entry.line.words(clock) else ""
-    val since = entry.since.takeIf { says }
-    val connect = connecting(fleet)
-    var renaming by remember { mutableStateOf(false) }
-    val mark = row.listRow()
-    val offers = if (live) rowOffers(fleet, host, ws) { renaming = true } + listOffers(host, mark, true) else emptyList()
-    val press = {
-        if (!live) connect(host) else {
-            val term = fleet.search.trim()
-            val hit = host.projects.matchingTabs(ws, term).mapNotNull(host.sessions::get).firstOrNull()
-            val doc = if (term.isEmpty()) null else hit?.documents?.firstOrNull { it.path.contains(term, true) }
-            when {
-                term.isNotEmpty() && hit != null -> { fleet.show(host, hit.id); doc?.select() }
-                // An agent that waits: straight to its question.
-                entry.speaker != null && (entry.signal == Signal.Waiting || entry.signal == Signal.PlanNeedsYou) -> fleet.show(host, entry.speaker)
-                else -> host.projects.activate(fleet, ws)
-            }
-            fleet.search = ""
-        }
-    }
-    Line(size, 0, if (says) size.two else size.one, lit, live, "workspace-" + ws.id.ifBlank { ws.folder },
-        told(visibleText(entry.name), one?.made, signal, line, since, clock), offers, press, swipe = host.swipe(mark),
-        sign = { if (one != null) MakerMark(one.maker, size.mark, ink.muted) else Sign(S.Branch, tint = ink.muted, size = size.mark) }) {
-        Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size, stopped = says && entry.line.stopped)
-        MutedMark(host, mark)
-        if (ws.id.isNotEmpty()) PullMark(host, ws.id) { fleet.open(PullPage(host, ws)) }
-    }
-    if (renaming) RenameWorkspace(fleet, host, ws) { renaming = false }
-}
-
-/** An agent in a tab: its mark, its name, how it goes, what it says and since when. */
-@Composable
-private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSize, lit: Boolean, clock: Long) {
-    val agent = row.agent
-    val live = host.interactive
-    val connect = connecting(fleet)
-    var renaming by remember { mutableStateOf<Target?>(null) }
-    // While it works the row says for how long, then what it does (0.31): "Working · 4 m · cargo test".
-    val working = agent.signal == Signal.Working && agent.since != null
-    val now = t(R.string.ago_now)
-    val line = if (working) listOf(t(R.string.space_working), short(agent.since, clock).takeIf { it != now }.orEmpty(), agent.line.words(clock))
-        .filter { it.isNotEmpty() }.joinToString(" · ")
-        else agent.line.words(clock)
-    val two = agent.says
-    Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
-        told(agent.name, agent.made, agent.signal, line, agent.since, clock),
-        listTabOffers(fleet, host, agent.terminal) { renaming = it } + (if (row.entry.own) listOffers(host, row.listRow(), false) else emptyList()),
-        swipe = if (row.entry.own) host.swipe(row.listRow()) else null,
-        press = {
-            if (!live) connect(host)
-            else { fleet.show(host, agent.terminal); fleet.search = "" }
-        },
-        sign = { MakerMark(agent.maker, size.mark, ink.muted) }) {
-        Words(agent.name, agent.shared, false, agent.signal, line, if (working) "" else short(agent.since, clock), two, size, stopped = agent.line.stopped)
-        if (row.entry.own) MutedMark(host, row.listRow())
-    }
-    renaming?.let { RenameTab(it) { renaming = null } }
-}
-
-/** A Helper an agent opened, in a slim row under it. */
-@Composable
-private fun HelperLine(fleet: Fleet, host: Computer, row: HelperRow, size: ListSize, lit: Boolean) {
-    val helper = row.helper
-    val live = host.interactive
-    val connect = connecting(fleet)
-    var renaming by remember { mutableStateOf<Target?>(null) }
-    val rests = helper.signal == Signal.None
-    val line = helper.line.words(System.currentTimeMillis())
-    Line(size, row.depth, size.helper, lit, live, "helper-${helper.terminal}",
-        told(helper.name, helper.made, helper.signal, line, null, 0), listTabOffers(fleet, host, helper.terminal) { renaming = it },
-        press = {
-            if (!live) connect(host)
-            else { fleet.show(host, helper.terminal); fleet.search = "" }
-        },
-        rule = true, sign = { MakerMark(helper.maker, size.helperMark, ink.muted) }) {
-        NameAndLine(Modifier.weight(1f)) {
-            Text(helper.name, fontSize = size.helperText.sp, maxLines = 1, fontWeight = FontWeight.Medium,
-                color = if (rests) ink.muted else ink.text, overflow = TextOverflow.Ellipsis)
-            Text(line, color = lineInk(helper.signal), fontSize = size.helperText.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        // Its sign stands in the same column as the agents' signs above it.
-        if (!rests) Box(Modifier.padding(start = 8.dp).width(size.sign), contentAlignment = Alignment.Center) {
-            SignalMark(helper.signal, size.helperSign)
-        }
-    }
-    renaming?.let { RenameTab(it) { renaming = null } }
-}
-
-/** A Helper's name and what it says, on one line. A conversation's name can fill it: what its agent says keeps the room it
- * takes, as far as a bit less than half. */
-@Composable
-private fun NameAndLine(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { (name, line), space ->
-    val gap = 9.dp.roundToPx()
-    val says = line.maxIntrinsicWidth(space.maxHeight).let { if (it == 0) 0 else it + gap }
-    val called = name.measure(space.copy(minWidth = 0, maxWidth = maxOf(space.maxWidth - says, space.maxWidth * 11 / 20)))
-    val said = line.measure(space.copy(minWidth = 0, maxWidth = (space.maxWidth - called.width - gap).coerceAtLeast(0)))
-    val height = maxOf(called.height, said.height, space.minHeight)
-    layout(space.maxWidth, height) {
-        called.placeRelative(0, (height - called.height) / 2)
-        said.placeRelative(called.width + gap, (height - said.height) / 2)
-    }
-}
-
-/** A workspace on its way: "Starting…" with a turning ring, or why it was not made, last in its project. A tap on a failed
- * one opens the sheet again as it was. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun StartLine(fleet: Fleet, start: Starting, size: ListSize) {
-    val failed = (start.state as? Starting.State.Failed)?.reason
-    var menu by remember { mutableStateOf(false) }
-    val swipe = rememberSwipeToDismissBoxState()
-    LaunchedEffect(swipe.currentValue) {
-        if (swipe.currentValue != SwipeToDismissBoxValue.Settled && failed != null) fleet.starts.remove(start)
-    }
-    SwipeToDismissBox(swipe, backgroundContent = {}, enableDismissFromStartToEnd = failed != null,
-        enableDismissFromEndToStart = failed != null, modifier = Modifier.padding(horizontal = 8.dp)) {
-        Box {
-            Row(Modifier.fillMaxWidth().heightIn(min = size.two)
-                .combinedClickable(onLongClick = { if (failed != null) menu = true }, onClick = { if (failed != null) fleet.again(start) })
-                .testTag("start-row").padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { Sign(S.Branch, tint = ink.muted, size = size.mark) }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(visibleText(start.name), fontWeight = FontWeight.Medium, fontSize = size.name.sp, lineHeight = (size.name + 5).sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(failed ?: t(R.string.start_starting), color = if (failed != null) ink.danger else ink.muted,
-                        fontSize = size.line.sp, lineHeight = (size.line + 5).sp, maxLines = if (failed != null) 2 else 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                Box(Modifier.padding(start = 8.dp)) {
-                    if (failed != null) Sign(S.Failed, tint = ink.danger, size = size.sign) else WorkSign(size = size.sign)
-                }
-            }
-            Menu(menu, { menu = false }) {
-                MenuChoice(R.string.start_again) { menu = false; fleet.again(start) }
-                MenuChoice(R.string.start_dismiss, "start-dismiss") { menu = false; fleet.starts.remove(start) }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun Round(sign: S, label: String, modifier: Modifier = Modifier, tint: Color = ink.text, onClick: () -> Unit) {
-    Box(modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Sign(sign, tint = tint, size = 22.dp)
-    }
-}
-
-@Composable
-private fun SearchField(fleet: Fleet, compact: Boolean, modifier: Modifier = Modifier) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(fleet.searchFocus) {
-        if (fleet.searchFocus) { focus.requestFocus(); fleet.searchFocus = false }
-    }
-    val height = if (compact) 40.dp else 48.dp
-    val label = t(R.string.search)
-    val textSize = if (compact) 15.sp else 17.sp
-    BasicTextField(fleet.search, { fleet.search = it }, modifier
-        .heightIn(min = height).testTag("workspace-search").focusRequester(focus)
-        .background(ink.text.copy(alpha = if (ink.dark) .12f else .07f), CircleShape)
-        .semantics { contentDescription = label }, singleLine = true,
-        textStyle = TextStyle(color = ink.text, fontSize = textSize), cursorBrush = SolidColor(ink.tint)) { input ->
-        Row(Modifier.padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Sign(S.Search, tint = ink.muted, size = if (compact) 17.dp else 20.dp)
-            Box(Modifier.weight(1f).padding(start = 9.dp)) {
-                if (fleet.search.isEmpty()) Text(label, color = ink.muted, fontSize = textSize, maxLines = 1)
-                input()
-            }
-            if (fleet.search.isNotEmpty()) Tool(G.X, t(R.string.clear), color = ink.muted) { fleet.search = "" }
-        }
-    }
-}
-
-@Composable
-private fun ComputerHeading(fleet: Fleet, host: Computer, size: ListSize) {
-    var menu by remember { mutableStateOf(false) }
-    var usage by remember { mutableStateOf(false) }
-    // The rings of its plans stand at its end, a press of their own, the heading no taller.
-    val ringed = host.interactive && UsageList.rings(host.agentProfiles.orEmpty(), host.plans).isNotEmpty()
-    val connecting = connecting(fleet)
-    fun connect() = connecting(host)
-    val compact = size === columnList
-    Box(Modifier.padding(top = 10.dp)) {
-        Row(Modifier.fillMaxWidth().combinedClickable(onClick = { menu = true }, onLongClick = { menu = true })
-            .heightIn(min = 34.dp).padding(start = 20.dp, end = if (ringed) 12.dp else if (host.interactive || host.connecting) 20.dp else 8.dp)
-            .testTag("computer-" + host.id),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(host.profile.name, Modifier.widthIn(max = 220.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold,
-                fontSize = if (compact) 13.sp else 14.sp, color = ink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            when {
-                host.interactive -> {
-                    val online = t(R.string.online)
-                    Box(Modifier.size(7.dp).background(ink.good, CircleShape).semantics { contentDescription = online })
-                    Spacer(Modifier.weight(1f))
-                    HeadingRings(host, usage) { usage = true }
-                }
-                host.connecting -> {
-                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.5.dp, color = ink.muted)
-                    Spacer(Modifier.weight(1f))
-                }
-                else -> {
-                    // All the room up to Connect, which stays whole at any size of text: this gives way.
-                    Text(t(R.string.space_offline), Modifier.weight(1f), color = ink.quiet, fontSize = 14.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    TextButton(::connect, Modifier.testTag("connect-" + host.id)) { Text(t(R.string.connect), maxLines = 1, softWrap = false) }
-                }
-            }
-        }
-        Menu(menu, { menu = false }) {
-            if (host.profile.isBridge && host.projects.available) {
-                MenuChoice(R.string.new_space_menu) { menu = false; fleet.newWorkspace(host) }
-                MenuChoice(R.string.open_folder_here) { menu = false; fleet.open(AddProject(host)) }
-                if (host.conversations.able) MenuChoice(R.string.resume_menu, "computer-resume") { menu = false; fleet.resume(host) }
-            }
-            MenuChoice(if (host.online || host.connecting) R.string.disconnect else R.string.connect) {
-                menu = false
-                if (host.online || host.connecting) host.disconnect() else connect()
-            }
-            MenuChoice(R.string.computer_details) { menu = false; fleet.open(Panel.Manage(host)) }
-        }
-    }
-    if (usage) UsageSheet(host) { usage = false }
-}
+/** When the day of [now] (in ms) began on this phone's clock, in seconds. */
+private fun dayBegan(now: Long): Long = Calendar.getInstance().apply {
+    timeInMillis = now
+    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+}.timeInMillis / 1000

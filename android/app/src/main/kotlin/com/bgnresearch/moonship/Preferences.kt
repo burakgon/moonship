@@ -50,9 +50,6 @@ class Preferences(context: Context) {
         private set
     var hideDone by mutableStateOf(file.getBoolean("hideDone", false))
         private set
-    /** The list said once that a row can be swiped away (0.31). */
-    var swipeTold by mutableStateOf(file.getBoolean("swipeTold", false))
-        private set
     /** The list leaves out workspaces where no agent is. */
     var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
         private set
@@ -74,11 +71,6 @@ class Preferences(context: Context) {
         file.edit { putBoolean("hideEmpty", value) }
     }
 
-    internal fun swipeTold() {
-        swipeTold = true
-        file.edit { putBoolean("swipeTold", true) }
-    }
-
     internal fun hideDone(value: Boolean) {
         hideDone = value
         file.edit { putBoolean("hideDone", value) }
@@ -86,7 +78,7 @@ class Preferences(context: Context) {
 
     internal companion object {
         val CHAT_STEPS = listOf("everything", "hide", "messages")
-        val LIST_FILTERS = listOf("all", "needs", "working", "today")
+        val LIST_FILTERS = listOf("all", "needs", "working", "today", "archived")
     }
 
     internal fun markReleaseRead() {

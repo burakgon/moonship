@@ -65,5 +65,14 @@ internal class StatusHold {
          * that needs attention rings. */
         fun rings(facts: Facts, plan: PlanStop?, now: Long): Boolean =
             plan == null || facts.status != "error" || facts.exitStatus != null || plan.needsYou(now)
+
+        /** Whether the person muted Terminal [id] on its computer: its workspace, or the agent it hangs from, which is itself where nobody
+         * opened it. A Helper is as quiet as the agent that opened it. */
+        fun muted(id: Int, sidebar: Sidebar): Boolean {
+            val list = sidebar.list ?: return false
+            if (list.muted.isEmpty()) return false
+            val root = generateSequence(id) { sidebar.parents[it] }.last()
+            return list.workspaces[id]?.let { it in list.muted } == true || root.toString() in list.muted
+        }
     }
 }

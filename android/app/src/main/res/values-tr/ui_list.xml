@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The head of the list -->
+    <string name="home_new_shell">Yeni Kabuk</string>
+    <string name="home_new_workspace">Yeni Çalışma Alanı…</string>
+    <string name="home_open_folder">Klasör Aç…</string>
+    <string name="home_resume">Konuşmayı Sürdür…</string>
+    <string name="home_computer_settings">Bilgisayar Ayarları…</string>
+    <string name="home_disconnect">Bağlantıyı Kes</string>
+    <string name="home_archived">Arşivlenenler</string>
+    <string name="home_filtered">%1$s, %2$s</string>
+    <!-- Where there is no row -->
+    <string name="home_no_work">Henüz çalışma yok</string>
+    <string name="home_no_shell">Açık kabuk yok</string>
+    <string name="home_nothing">Gösterilecek bir şey yok</string>
+    <string name="home_show_all">Tümünü Göster</string>
+    <string name="home_no_results">“%1$s” için sonuç yok</string>
+    <string name="home_unread">%1$s bilgisayarındaki çalışma alanları okunamadı</string>
+    <!-- A computer that is away -->
+    <string name="home_connecting">Bağlanıyor</string>
+    <string name="home_sign_in">Giriş Yap…</string>
+    <string name="home_scan">Kodu Tara…</string>
+    <string name="home_review">Yeni Terminalleri İncele…</string>
+    <string name="home_anew">Moonship orada yeniden başlatıldı. Bu telefonun bildiği Terminaller artık yok.</string>
+    <string name="home_continue">Devam Et</string>
+    <!-- Rows -->
+    <string name="home_shells">Kabuklar</string>
+    <string name="home_done">Bitenler</string>
+    <string name="home_snoozed">Ertelenenler</string>
+    <string name="home_until">%1$s olana kadar ertelendi</string>
+    <string name="home_folded">Kapalı</string>
+    <string name="home_unfolded">Açık</string>
+    <!-- A row’s menu -->
+    <string name="home_snooze">Ertele</string>
+    <string name="home_archive">Arşivle</string>
+    <string name="home_snooze_until">Şuna Kadar Ertele</string>
+    <string name="home_rename">Yeniden Adlandır…</string>
+    <string name="home_rename_tab">Yeniden Adlandır…</string>
+    <string name="home_new_tab">Yeni Sekme</string>
+    <string name="home_from_here">Buradan Yeni Çalışma Alanı…</string>
+    <string name="home_pull">Pull Request %1$d</string>
+    <string name="home_close_tab">Sekmeyi Kapat</string>
+    <string name="home_unpin">Sabitlemeyi Kaldır</string>
+    <string name="home_fold">Projeyi Katla</string>
+    <string name="home_unfold">Projeyi Aç</string>
+    <string name="home_remove">Listeden Kaldır…</string>
+    <string name="home_again">Tekrar Dene…</string>
+    <string name="home_resume_chat">Sohbet Olarak Sürdür</string>
+    <string name="home_resume_terminal">Terminalde Sürdür</string>
+    <string name="home_merged">Pull request birleştirilince bitti</string>
+    <string name="home_untouched">Dokunulmadan kalınca bitti</string>
+    <!-- What was done -->
+    <string name="home_said_archived">Arşivlendi. Klasörü ve Terminalleri olduğu gibi kalır.</string>
+    <string name="home_said_restored">Listeye geri getirildi.</string>
+    <string name="home_said_dismissed">“%1$s” kaldırıldı.</string>
+    <string name="home_not_renamed">“%1$s” artık orada değil; adı değişmedi.</string>
+    <string name="home_name_long">Daha kısa bir ad seçin.</string>
+    <!-- Deleting -->
+    <string name="home_delete">Çalışma Alanını Sil</string>
+    <string name="home_lost">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s.</string>
+    <plurals name="home_lost_more">
+        <item quantity="one">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s ve %2$d tane daha.</item>
+        <item quantity="other">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s ve %2$d tane daha.</item>
+    </plurals>
+    <plurals name="home_unsaved">
+        <item quantity="one">Kaydetmediğiniz değişiklikleri olan %1$d açık dosya.</item>
+        <item quantity="other">Kaydetmediğiniz değişiklikleri olan %1$d açık dosya.</item>
+    </plurals>
+    <plurals name="home_still_working">
+        <item quantity="one">Orada %1$d ajan hâlâ çalışıyor.</item>
+        <item quantity="other">Orada %1$d ajan hâlâ çalışıyor.</item>
+    </plurals>
+    <string name="home_folder_goes">Klasörü silinir.</string>
+    <string name="home_both_go">Klasörü ve dalı silinir.</string>
+    <plurals name="home_branch_stays">
+        <item quantity="one">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
+        <item quantity="other">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
+    </plurals>
+    <string name="home_kept">Bilgisayarda kaldı: %1$s</string>
+</resources>

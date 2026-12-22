@@ -102,4 +102,13 @@ class StatusHoldTest {
         assertEquals(true, StatusHold.rings(working.copy(status = "done"), stop, now = 1_000))
         assertEquals(true, StatusHold.rings(failed.copy(exitStatus = 1), stop, now = 1_000))
     }
+
+    @Test fun whatIsMutedOnItsComputerRingsOnNoPhone() {
+        // 3 was opened by 2, and 4 by 3; 5 stands in a task's workspace.
+        val list = ListMarks(workspaces = mapOf(5 to "w5"), muted = setOf("2", "w5"))
+        val told = Sidebar((2..6).map { Pane.Terminal(it) }, parents = mapOf(3 to 2, 4 to 3), list = list)
+        assertEquals(listOf(true, true, true, true, false), (2..6).map { StatusHold.muted(it, told) })
+        assertEquals(false, StatusHold.muted(2, told.copy(list = ListMarks())))
+        assertEquals(false, StatusHold.muted(2, told.copy(list = null)))
+    }
 }

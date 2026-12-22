@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
@@ -462,30 +461,6 @@ internal class FrameTest : Tour() {
         row.performTouchInput { repeat(4) { moveBy(Offset(dp(30), 0f)) }; up() }
         assertTrue("something of the row is seen on the places", before.sameAs(during))
         folded()
-    }
-
-    @Test fun aSwipedRowIsBackAtRestOnceItsSheetIsPutAway() {
-        begin()
-        val row = "workspace-" + ui.runOnUiThread { host.projects.listing.workspaces.first { it.name == "Flaky test" }.id }
-        wait("workspace-list")
-        node("workspace-list").performScrollToNode(hasTestTag(row))
-        ui.waitForIdle()
-        val before = bounds(row).left
-        // Brought back before the finger is up it was no swipe.
-        node(row).performTouchInput {
-            down(centerRight)
-            repeat(10) { moveBy(Offset(-dp(30), 0f)) }
-            repeat(10) { moveBy(Offset(dp(30), 0f)) }
-            up()
-        }
-        ui.waitForIdle()
-        assertFalse(exists("snooze-until"))
-        node(row).performTouchInput { swipeLeft() }
-        wait("snooze-until")
-        back()
-        ui.waitUntil(5_000) { !exists("snooze-until") }
-        ui.waitForIdle()
-        assertEquals(before, bounds(row).left)
     }
 
     @Test fun aSearchInTheListDoesNotMakeTheTerminalBesideItLower() {

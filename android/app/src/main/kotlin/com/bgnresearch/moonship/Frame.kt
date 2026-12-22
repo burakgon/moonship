@@ -242,7 +242,7 @@ private fun Places(fleet: Fleet, plan: FramePlan, kept: SaveableStateHolder, lis
     }
     val over = sheet?.takeIf { it !== form }
     if (over != null) key(over.key) { SheetScreen(fleet, over.page) }
-    SnoozeSheet()
+    ListQuestions(fleet)
 }
 
 /** The places are seen with a list alone: what is open has the whole height. Before the first computer there are none. */

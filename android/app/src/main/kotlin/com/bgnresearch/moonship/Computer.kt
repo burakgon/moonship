@@ -129,9 +129,11 @@ internal class Computer(
         private set
     var onAttention: (Facts) -> Unit = {}
 
-    /** The attention tone for Terminal [id] as it is now, unless its plan stopped it and it goes on by itself at the reset. */
+    /** The attention tone for Terminal [id] as it is now, unless it was muted on the computer, or its plan stopped it and it goes on by
+     * itself at the reset. */
     private fun attend(id: Int) {
         val value = facts[id] ?: return
+        if (StatusHold.muted(id, sidebar)) return
         if (StatusHold.rings(value, sidebar.list?.plans?.get(id), System.currentTimeMillis() / 1000)) onAttention(value)
     }
     /** A Status of `error` that waits for the Sidebar answer that may name its plan's stop (0.29). */

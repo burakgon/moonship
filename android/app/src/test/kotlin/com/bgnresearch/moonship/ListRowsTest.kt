@@ -32,6 +32,7 @@ class ListRowsTest {
                 is HelperRow -> "${row.depth} helper ${row.helper.name}"
                 is StartRow -> "start"
                 is AwayRow -> "away ${row.kind}"
+                is ShellRow -> "shell ${row.name}"
             }
         }
 

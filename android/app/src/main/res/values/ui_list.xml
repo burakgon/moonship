@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The head of the list -->
+    <string name="home_new_shell">New Shell</string>
+    <string name="home_new_workspace">New Workspace…</string>
+    <string name="home_open_folder">Open Folder…</string>
+    <string name="home_resume">Resume a Conversation…</string>
+    <string name="home_computer_settings">Computer Settings…</string>
+    <string name="home_disconnect">Disconnect</string>
+    <string name="home_archived">Archived</string>
+    <string name="home_filtered">%1$s, %2$s</string>
+    <!-- Where there is no row -->
+    <string name="home_no_work">No work yet</string>
+    <string name="home_no_shell">No shell is open</string>
+    <string name="home_nothing">Nothing to show</string>
+    <string name="home_show_all">Show All</string>
+    <string name="home_no_results">No results for “%1$s”</string>
+    <string name="home_unread">The workspaces on %1$s could not be read</string>
+    <!-- A computer that is away -->
+    <string name="home_connecting">Connecting</string>
+    <string name="home_sign_in">Sign In…</string>
+    <string name="home_scan">Scan the Code…</string>
+    <string name="home_review">Review New Terminals…</string>
+    <string name="home_anew">Moonship was started anew there. The Terminals this phone knew are gone.</string>
+    <string name="home_continue">Continue</string>
+    <!-- Rows -->
+    <string name="home_shells">Shells</string>
+    <string name="home_done">Done</string>
+    <string name="home_snoozed">Snoozed</string>
+    <string name="home_until">Snoozed until %1$s</string>
+    <string name="home_folded">Folded</string>
+    <string name="home_unfolded">Open</string>
+    <!-- A row’s menu -->
+    <string name="home_snooze">Snooze</string>
+    <string name="home_archive">Archive</string>
+    <string name="home_snooze_until">Snooze Until</string>
+    <string name="home_rename">Rename Workspace…</string>
+    <string name="home_rename_tab">Rename Tab…</string>
+    <string name="home_new_tab">New Tab</string>
+    <string name="home_from_here">New Workspace from Here…</string>
+    <string name="home_pull">Pull Request %1$d</string>
+    <string name="home_close_tab">Close Tab</string>
+    <string name="home_unpin">Unpin</string>
+    <string name="home_fold">Fold Project</string>
+    <string name="home_unfold">Show Project</string>
+    <string name="home_remove">Remove from List…</string>
+    <string name="home_again">Try Again…</string>
+    <string name="home_resume_chat">Resume as a Chat</string>
+    <string name="home_resume_terminal">Resume in a Terminal</string>
+    <string name="home_merged">Done when its pull request was merged</string>
+    <string name="home_untouched">Done when it was left untouched</string>
+    <!-- What was done -->
+    <string name="home_said_archived">Archived. Its folder and Terminals stay as they are.</string>
+    <string name="home_said_restored">Restored to the list.</string>
+    <string name="home_said_dismissed">“%1$s” was dismissed.</string>
+    <string name="home_not_renamed">“%1$s” is no longer there, so it was not renamed.</string>
+    <string name="home_name_long">Choose a shorter name.</string>
+    <!-- Deleting -->
+    <string name="home_delete">Delete Workspace</string>
+    <string name="home_lost">Lost for good, as Git ignores them: %1$s.</string>
+    <plurals name="home_lost_more">
+        <item quantity="one">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+        <item quantity="other">Lost for good, as Git ignores them: %1$s and %2$d more.</item>
+    </plurals>
+    <plurals name="home_unsaved">
+        <item quantity="one">%1$d open file with changes you did not save.</item>
+        <item quantity="other">%1$d open files with changes you did not save.</item>
+    </plurals>
+    <plurals name="home_still_working">
+        <item quantity="one">%1$d agent is still working there.</item>
+        <item quantity="other">%1$d agents are still working there.</item>
+    </plurals>
+    <string name="home_folder_goes">Its folder goes.</string>
+    <string name="home_both_go">Its folder and its branch go.</string>
+    <plurals name="home_branch_stays">
+        <item quantity="one">Its folder goes. The branch %1$s stays: %2$d commit is nowhere else.</item>
+        <item quantity="other">Its folder goes. The branch %1$s stays: %2$d commits are nowhere else.</item>
+    </plurals>
+    <string name="home_kept">Kept on the computer: %1$s</string>
+</resources>
