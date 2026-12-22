@@ -52,7 +52,7 @@ import Testing
         #expect(fleet.openPages.isEmpty)
         fleet.select(host, ids[0])
         #expect(fleet.openPages.map(\.page) == [.about(.context)])
-        // Its "Review Changes" goes there in its place.
+        // Its row of what the conversation changed goes there in its place.
         fleet.open(.changes, of: ids[0], on: host)
         #expect(fleet.openPages.map(\.page) == [.changes])
     }

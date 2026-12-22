@@ -268,8 +268,9 @@ struct ChatAboutPage: View {
                             HStack {
                                 Text(files == 1 ? "1 file changed" : "\(files) files changed")
                                 Spacer()
-                                Text("Review Changes").foregroundStyle(Ink.secondary)
+                                WaySign()
                             }
+                            .contentShape(.rect)
                         }
                         .accessibilityIdentifier("chat-about-changes")
                     }
