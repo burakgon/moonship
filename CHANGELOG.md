@@ -1,5 +1,15 @@
 # Moonship release notes
 
+## 0.36.1 · 2026-12-22
+
+- What you sent as the connection to a chat was lost is not gone with the window. A message, a line to run or what you wrote with a Don’t Allow stands in the field again when the chat opens, as not sent. It never goes a second time by itself.
+- What you chose and wrote for an agent’s question stays until the agent has your answer. An answer that came just after the agent had taken its question back was gone, and the same question came again on an empty card.
+- What you wrote for a question that went while you were changing a waiting message is in the field once that change is done. It went with the message, or was gone.
+- The pictures and files of a draft stay with it from the moment its chat opens. What you typed or sent before the chat was reached went on without them. A file that is no longer there is named.
+- A long paste is read, or put in the field as words, only where you pasted it on this computer. A draft written on another device could name any file here as one, and a press of yours on Read It or Paste as Words then opened that file.
+- An editor opens only a whole path. A folder or file another computer names could begin as an option of the editor’s, or as a part of the address it is reached by.
+- A folder opened with Moonship from the Finder, the Dock or a file manager opens also while another computer is in front. Nothing came of it, and nothing said so.
+
 ## 0.36.0 · 2026-12-22
 
 - Find in Files is gone: its tab beside Changes and Files, its row in the Edit menu and ⇧⌘F. Files finds a file by its name, and ⌘F finds in the open one, as before.
