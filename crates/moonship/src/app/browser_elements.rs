@@ -422,16 +422,26 @@ impl ElementsCard {
         came
     }
 
-    /// The browser's list anew: notes stay with their elements.
+    /// The browser's list anew: notes stay with their elements, and so do
+    /// the keys and a press.
     pub fn update(&mut self, elements: Vec<Element>) {
         let old: Vec<(u64, TextField)> = self.elements.iter().map(|e| e.number).zip(std::mem::take(&mut self.notes)).collect();
         self.notes = elements.iter().map(|e| old.iter().find(|(n, _)| *n == e.number).map_or_else(TextField::default, |(_, f)| f.clone())).collect();
+        let now = |at: usize| old.get(at).and_then(|(number, _)| elements.iter().position(|e| e.number == *number));
+        // Of one that is gone the keys are on the one in its place, or the
+        // last.
+        let near = |at: usize| now(at).or(elements.len().checked_sub(1).map(|last| at.min(last)));
+        self.focus = match self.focus.take() {
+            Some(Spot::Note(at)) => near(at).map(Spot::Note),
+            Some(Spot::Forget(at)) => near(at).map(Spot::Forget),
+            other => other,
+        };
+        self.held = match self.held.take() {
+            Some(Spot::Note(at)) => now(at).map(Spot::Note),
+            Some(Spot::Forget(at)) => now(at).map(Spot::Forget),
+            other => other,
+        };
         self.elements = elements;
-        if let Some(Spot::Note(at)) = self.focus
-            && at >= self.elements.len()
-        {
-            self.focus = self.elements.len().checked_sub(1).map(Spot::Note);
-        }
     }
 
     pub fn notes(&self) -> Vec<String> {
@@ -834,6 +844,29 @@ mod tests {
     }
 
     /// Whom the elements go to is said whole where there is room for it.
+    /// The × of an element over the one whose note is being written: what
+    /// is typed goes on into that note, wherever its row is now.
+    #[test]
+    fn a_note_being_written_keeps_the_keys_as_an_element_over_it_goes() {
+        let of = |numbers: &[u64]| read(&format!("[{}]", numbers.iter().map(|n| format!(r#"{{"number":{n},"tag":"p"}}"#)).collect::<Vec<_>>().join(",")));
+        let mut card = ElementsCard::new(1, of(&[4, 5, 6]), None);
+        (card.focus, card.held) = (Some(Spot::Note(1)), Some(Spot::Forget(2)));
+        card.notes[1].value = "Too large".into();
+        card.update(of(&[5, 6, 7]));
+        assert_eq!((card.focus.clone(), card.held.clone()), (Some(Spot::Note(0)), Some(Spot::Forget(1))));
+        assert_eq!(card.notes(), ["Too large", "", ""]);
+        // Its own element gone, the keys are on the one in its place; a
+        // press on what is gone is none.
+        card.held = Some(Spot::Forget(0));
+        card.update(of(&[6, 7]));
+        assert_eq!((card.focus.clone(), card.held.clone(), card.notes()), (Some(Spot::Note(0)), None, vec![String::new(); 2]));
+        card.focus = Some(Spot::Forget(1));
+        card.update(of(&[6]));
+        assert_eq!(card.focus, Some(Spot::Forget(0)));
+        card.update(vec![]);
+        assert_eq!(card.focus, None);
+    }
+
     #[test]
     fn a_name_that_fits_is_not_cut_short_beside_send() {
         let element = read(r#"[{"number":1,"tag":"p"}]"#);
