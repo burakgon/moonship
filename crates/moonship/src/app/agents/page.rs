@@ -1934,7 +1934,7 @@ impl Agents {
                 self.press_update(spot, ids, waker);
             }
             Spot::Row(pick) => {
-                self.adding = None;
+                self.leave_form();
                 self.choose(pick);
             }
             Spot::RowSignIn(id) | Spot::SignIn(id) => {

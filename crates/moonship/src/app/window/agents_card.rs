@@ -145,12 +145,17 @@ impl Viewer {
                 card.take_typed(view);
                 card.look(&view.waker());
                 view.request_frame();
+                // Of a form that was left while it was on its way.
+                let refused = card.unsaid();
                 if let Some((section, ids)) = card.pressed() {
                     self.update_agents(view, section, ids);
                 }
                 // A profile made with a sign-in of its own is signed in to.
                 if let Some((section, profile)) = self.agents_card.as_mut().and_then(|card| card.signing()) {
                     self.sign_in(view, section, profile);
+                }
+                for why in refused {
+                    self.toast_failed(view, why);
                 }
                 return false;
             }

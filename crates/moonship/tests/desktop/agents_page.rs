@@ -411,6 +411,51 @@ fn settled(app: &mut App) {
     }
 }
 
+/// A form of a new profile left with something in it, by a press on a row,
+/// on another section or on Settings' ×, is there again with New Profile…,
+/// till Esc or Cancel lets go of it: only these say what goes.
+#[test]
+fn a_new_profiles_form_that_is_left_is_there_again_with_new_profile() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    let filled = |app: &mut App, name: &str| {
+        app.click("button agents-add local");
+        see(app, "\nagents-form add local ");
+        holds(app, "agents-field add ", &format!(" | {name}"));
+        assert!(line(app, "agents-field new-arguments ").ends_with(" | --verbose"), "{}", app.scene());
+    };
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add local ");
+    app.ask("commit Nightly");
+    app.click("agents-field new-arguments");
+    app.ask("commit --verbose");
+    app.click("agents-account local.codex");
+    see(&mut app, "\nagents-detail local.codex ");
+    filled(&mut app, "Nightly");
+    app.click("setting section-general");
+    until(|| !app.scene().contains("\nagents page "));
+    app.settings_to_agents();
+    see(&mut app, "\nagents page ");
+    assert!(!app.scene().contains("\nagents-form add "), "{}", app.scene());
+    filled(&mut app, "Nightly");
+    // Another one, made like a profile there is, does not take its place.
+    app.click("agents-account local.claude@work");
+    app.click("button agents-duplicate local.claude@work");
+    holds(&mut app, "agents-field add ", " | Work 2");
+    app.click("agents-account local.codex");
+    app.click("setting close");
+    until(|| !app.scene().contains("\nsetting card "));
+    open_page(&mut app);
+    filled(&mut app, "Nightly");
+    leave_form(&mut app);
+    app.click("button agents-add local");
+    see(&mut app, "\nagents-form add local ");
+    assert!(line(&mut app, "agents-field new-arguments ").ends_with(" | "), "{}", app.scene());
+}
+
 /// Writes `value` in place of what Arguments has, and keeps it with
 /// Return.
 fn keep_arguments(app: &mut App, value: &str) {

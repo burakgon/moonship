@@ -709,6 +709,14 @@ pub fn sign_ins(profiles: &[Profile], agent: Agent) -> Vec<(String, String)> {
     seen
 }
 
+thread_local! {
+    /// The forms of new profiles that were left with something in them, by
+    /// their computers' names, the one left last at the end: New Profile…
+    /// there brings that one back, also after the page closed. In no file:
+    /// a variable of one can be a key.
+    static UNMADE: std::cell::RefCell<Vec<(String, Adding)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub struct Agents {
     /// Where Settings shows it, in its place for rows (0.30): no sheet,
     /// title or Esc of its own there.
@@ -724,6 +732,8 @@ pub struct Agents {
     /// The row chosen in its list.
     pub chosen: Option<Pick>,
     pub adding: Option<Adding>,
+    /// The form that was left while it was on its way to its computer.
+    sent_form: Option<(String, Adding)>,
     /// The page went, and stays only for what is on its way; and what was
     /// refused with nothing of it in sight, for the window to say.
     gone: bool,
@@ -813,6 +823,7 @@ impl Agents {
             tab: 0,
             chosen: None,
             adding: None,
+            sent_form: None,
             gone: false,
             unsaid: Vec::new(),
             removing: None,
@@ -851,8 +862,8 @@ impl Agents {
 
     /// Goes to what `show` says, on the computer in front.
     pub fn show(&mut self, show: Show) {
+        self.leave_form();
         self.tab = 0;
-        self.adding = None;
         self.removing = None;
         match show {
             Show::Account(id) => match self.sections.iter().position(|section| section.profile(&id).is_some()) {
@@ -875,7 +886,9 @@ impl Agents {
             },
             Show::Add(beside) => {
                 self.choose_first();
-                self.begin_add();
+                if self.begin_add() {
+                    return;
+                }
                 let agent = beside.and_then(|id| self.section().and_then(|section| section.profile(&id)).map(|profile| profile.agent));
                 if let Some(agent) = agent.filter(|agent| self.installed().contains(agent)) {
                     self.choose_agent(agent);
@@ -1014,6 +1027,7 @@ impl Agents {
         if let Some((section, id, _, why)) = self.refused.take() {
             self.unsaid.push(self.not_changed(section, &id, &why));
         }
+        self.leave_form();
     }
 
     /// Whether a change is on its way, or waits to be sent.
@@ -1098,7 +1112,10 @@ impl Agents {
         // Not while the form is open: its rows are the form's then, not
         // those of the profile behind it.
         let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && self.adding.is_none();
-        if let Some(why) = answer.refused.as_deref().filter(|_| self.gone) {
+        // The form it is of, where that was left meanwhile: the page stays
+        // at what is in front of it now.
+        let left = self.sent_form.take_if(|_| job.control == Control::Add);
+        if let Some(why) = answer.refused.as_deref().filter(|_| self.gone || left.is_some()) {
             self.unsaid.push(self.not_done(&job, answer.added.is_some(), why));
         }
         let env = matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable) && shown_here && job.control != Control::Add;
@@ -1116,13 +1133,15 @@ impl Agents {
                 if job.control == Control::Add
                     && let Some(added) = added
                 {
-                    self.adding = None;
-                    self.env.clear();
-                    self.form_shown.clear();
-                    self.tab = job.section;
-                    self.choose(Pick::Profile(added.clone()));
-                    if job.home {
-                        self.finishing = Some(added.clone());
+                    if left.is_none() {
+                        self.adding = None;
+                        self.env.clear();
+                        self.form_shown.clear();
+                        self.tab = job.section;
+                        self.choose(Pick::Profile(added.clone()));
+                        if job.home {
+                            self.finishing = Some(added.clone());
+                        }
                     }
                     if std::mem::take(&mut self.signing_after) {
                         self.signing = Some((job.section, added));
@@ -1151,10 +1170,16 @@ impl Agents {
             // Added, but not given its own sign-in: chosen, with what was
             // refused under its sign-in.
             (Some(why), Some(added)) if job.control == Control::Add => {
-                self.adding = None;
-                self.tab = job.section;
-                self.choose(Pick::Profile(added.clone()));
+                if left.is_none() {
+                    self.adding = None;
+                    self.tab = job.section;
+                    self.choose(Pick::Profile(added.clone()));
+                }
                 self.refused = Some((job.section, added, Control::Home, why));
+            }
+            (Some(_), _) if left.is_some() => {
+                self.signing_after = false;
+                UNMADE.with_borrow_mut(|unmade| unmade.extend(left));
             }
             // What it refuses stands under its control, in its words; the
             // control shows what holds.
@@ -1288,8 +1313,8 @@ impl Agents {
         if tab >= self.sections.len() || tab == self.tab {
             return;
         }
+        self.leave_form();
         self.tab = tab;
-        self.adding = None;
         self.removing = None;
         self.focus = None;
         self.list_top = 0.;
@@ -1591,8 +1616,43 @@ impl Agents {
         self.focus = None;
     }
 
-    /// The form that adds an account on the chosen computer.
-    pub fn begin_add(&mut self) {
+    /// New Profile…: the form that is open, or the one left last on the
+    /// chosen computer, as it was; with neither an empty one. Whether there
+    /// was one.
+    pub fn begin_add(&mut self) -> bool {
+        if self.adding.is_some() {
+            self.focus = Some(Spot::Field(Control::Add));
+            return true;
+        }
+        self.new_form();
+        let Some(computer) = self.section().filter(|_| self.adding.is_some()).map(|section| section.computer.clone()) else { return false };
+        let left = UNMADE.with_borrow_mut(|left| Some(left.remove(left.iter().rposition(|(of, _)| *of == computer)?).1));
+        let Some(mut left) = left else { return false };
+        left.asked = false;
+        self.adding = Some(left);
+        self.refill_env();
+        true
+    }
+
+    /// The form leaves the page another way than by Cancel or Esc: what is
+    /// in it is kept for New Profile…, or, on its way to its computer, till
+    /// that answered.
+    pub(super) fn leave_form(&mut self) {
+        let sent = self.adding_sent();
+        let Some(adding) = self.adding.take() else { return };
+        self.env.clear();
+        self.env_removing = None;
+        self.form_shown.clear();
+        let Some(computer) = self.section().map(|section| section.computer.clone()) else { return };
+        if sent {
+            self.sent_form = Some((computer, adding));
+        } else if adding.typed() {
+            UNMADE.with_borrow_mut(|left| left.push((computer, adding)));
+        }
+    }
+
+    /// The form that adds an account on the chosen computer, empty.
+    fn new_form(&mut self) {
         let Some(section) = self.section() else { return };
         let installed = section.installed();
         // The agent of the row chosen, where it is installed there.
@@ -1626,7 +1686,8 @@ impl Agents {
     /// with " 2", selected whole.
     pub fn duplicate(&mut self, id: &str) {
         let Some(profile) = self.section().and_then(|section| section.profile(id)).cloned() else { return };
-        self.begin_add();
+        self.leave_form();
+        self.new_form();
         if let Some(adding) = &mut self.adding {
             adding.agent = profile.agent;
             let name = if profile.name.is_empty() { profile.agent.title() } else { profile.name.as_str() };
