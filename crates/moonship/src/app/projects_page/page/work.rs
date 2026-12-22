@@ -188,7 +188,7 @@ impl ProjectsPage {
     }
 
     fn send_setup(&mut self, root: String, change: Vec<String>, waker: &Waker) {
-        self.on_way.insert("setup".into());
+        self.on_way.insert(self.of("setup"));
         if self.refused.as_ref().is_some_and(|(key, _)| key == "setup") {
             self.refused = None;
         }
@@ -257,7 +257,7 @@ impl ProjectsPage {
             let room = form.w - bw - form.px(12.);
             form.push(Part::Words(fit_words(&format!("Found in {from}: {}", names.join(", ")), Style::Message, room, form.scale), Ink::Secondary, Style::Message), Rect { x: form.x, y, width: room, height: form.px(CONTROL) });
             let r = form.button(Spot::Act(Act::AddFound), &words, Look::Plain, form.x + form.w - bw, y);
-            if self.on_way.contains("actions:add") {
+            if self.under_way("actions:add") {
                 form.push(Part::Spinner, Rect { x: r.x - form.px(24.), width: form.px(16.), ..r });
             }
             form.y += form.px(CONTROL + 6.);
@@ -293,7 +293,7 @@ impl ProjectsPage {
             return;
         }
         let Some(connection) = self.section().map(|section| section.connection.clone()) else { return };
-        self.on_way.insert("actions:add".into());
+        self.on_way.insert(self.of("actions:add"));
         self.refused = None;
         let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
         let _ = std::thread::Builder::new().name("projects-actions".into()).spawn(move || {
@@ -342,7 +342,7 @@ impl ProjectsPage {
                     (form.x, form.y)
                 };
                 let what = form.button(Spot::Act(Act::WhatRuns), words, Look::Quiet, x, y);
-                if self.on_way.contains("stop-allowing") {
+                if self.under_way("stop-allowing") {
                     form.push(Part::Spinner, Rect { x: what.x + what.width + form.px(8.), width: form.px(16.), ..what });
                 }
                 form.y += form.px(CONTROL + 8.);

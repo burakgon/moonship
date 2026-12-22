@@ -506,7 +506,7 @@ impl ProjectsPage {
 
     /// Saved, or a spinner, at the end of what `key` names.
     fn state_of(&self, key: &str) -> Option<Part> {
-        if self.on_way.contains(key) {
+        if self.under_way(key) {
             return Some(Part::Spinner);
         }
         self.saved.as_ref().filter(|(saved, _)| saved == key).map(|_| Part::Saved)
@@ -845,7 +845,7 @@ impl ProjectsPage {
             let y = form.y;
             let cancel = form.button(Spot::Act(Act::Cancel), "Cancel", Look::Plain, x, y);
             let publish = form.button(Spot::Act(Act::PublishNow), "Publish", Look::Primary, cancel.x + cancel.width + form.px(8.), y);
-            if self.on_way.contains("publish") {
+            if self.under_way("publish") {
                 form.push(Part::Spinner, Rect { x: publish.x + publish.width + form.px(8.), width: form.px(16.), ..publish });
             }
             form.y += form.px(CONTROL + 8.);
@@ -892,7 +892,7 @@ impl ProjectsPage {
         parts.push((Part::Button(Spot::Act(Act::More), "⋯".into(), Look::Quiet), dots));
         let mut end = dots.x - px(12.);
         // Remove from Moonship…, answered: on its way.
-        if self.on_way.contains("remove") {
+        if self.under_way("remove") {
             let at = Rect { x: dots.x - px(24.), width: px(16.), ..dots };
             parts.push((Part::Spinner, at));
             end = at.x - px(8.);
@@ -941,7 +941,7 @@ impl ProjectsPage {
                 form.words(&said, Ink::Secondary, Style::Message, 3);
                 let y = form.y;
                 let r = form.button(Spot::Act(Act::UseFound), "Use That Folder", Look::Primary, form.x, y);
-                if self.on_way.contains("relocate") {
+                if self.under_way("relocate") {
                     form.push(Part::Spinner, Rect { x: r.x + r.width + form.px(8.), width: form.px(16.), ..r });
                 }
                 form.y += form.px(CONTROL + 10.);
@@ -1103,7 +1103,7 @@ impl ProjectsPage {
         {
             form.words(why, Ink::Blocked, Style::Note, 2);
         }
-        if self.on_way.contains("var:paste") {
+        if self.under_way("var:paste") {
             form.words("Keeping what was pasted…", Ink::Tertiary, Style::Note, 1);
         }
         form.y += form.px(4.);
@@ -1188,7 +1188,7 @@ impl ProjectsPage {
             let (cx, _) = form.column();
             let y = form.y;
             let b = form.button(Spot::Act(Act::Clone), "Clone", Look::Primary, cx, y);
-            if self.on_way.contains("clone") {
+            if self.under_way("clone") {
                 form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
             }
             form.y += form.px(CONTROL + 8.);
@@ -1216,7 +1216,7 @@ impl ProjectsPage {
             let (cx, _) = form.column();
             let y = form.y;
             let b = form.button(Spot::Act(Act::Make), "Make Project", Look::Primary, cx, y);
-            if self.on_way.contains("make") {
+            if self.under_way("make") {
                 form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
             }
             form.y += form.px(CONTROL + 12.);
@@ -1608,7 +1608,7 @@ impl ProjectsPage {
             Act::Publish => self.publishing = Some(true),
             Act::PublishNow => {
                 if let (Some(root), Some(private)) = (root, self.publishing) {
-                    self.on_way.insert("publish".into());
+                    self.on_way.insert(self.of("publish"));
                     self.refused = None;
                     let visibility = if private { "private" } else { "public" };
                     self.ask(self.tab, super::Asked::Publish(root.clone()), super::words(&["publish", &root, visibility]), waker);
@@ -1739,7 +1739,7 @@ impl ProjectsPage {
     /// at `at` leaves Moonship's lists and settings; its folder and its
     /// workspaces stay.
     pub fn remove_now(&mut self, at: usize, root: &str, waker: &Waker) {
-        self.on_way.insert("remove".into());
+        self.on_way.insert((at, Some(root.to_owned()), "remove".into()));
         self.refused = None;
         self.ask(at, super::Asked::Remove(root.to_owned()), super::words(&["remove", root]), waker);
     }
@@ -1752,7 +1752,7 @@ impl ProjectsPage {
     }
 
     fn relocate(&mut self, root: String, to: String, anyway: bool, waker: &Waker) {
-        self.on_way.insert("relocate".into());
+        self.on_way.insert(self.of("relocate"));
         self.refused = None;
         self.differs = None;
         let mut words = vec!["relocate", root.as_str(), to.as_str()];

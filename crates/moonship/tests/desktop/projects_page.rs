@@ -244,3 +244,37 @@ fn what_can_go_of_one_project_is_not_changed_by_the_answer_for_all_that_comes_la
     see(&mut app, "\nprojects-tick Wick ");
     assert!(app.scene().contains("\nprojects-tick Search "), "{}", app.scene());
 }
+
+#[test]
+fn what_a_project_was_refused_is_said_of_that_project_and_stays_in_its_field() {
+    let host = Client::new();
+    for name in ["Orbit", "Lantern"] {
+        project(&host, name);
+    }
+    let mut app = page(&host, &["local.Orbit", "local.Lantern"]);
+    let refused = "A mark is up to two letters, or an emoji.";
+    let under = |app: &mut App| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(&format!("| {refused}")));
+    let write = |app: &mut App, words: &str| {
+        app.click("projects-field mark");
+        app.ask("select-all");
+        type_keys(app, words);
+    };
+    // Left by a press on Lantern: it is Orbit's, and Lantern has none.
+    choose(&mut app, "Orbit", "name-and-mark");
+    write(&mut app, "ORB");
+    choose(&mut app, "Lantern", "name-and-mark");
+    said(&mut app, &format!("Orbit was not changed. {refused}"));
+    assert!(!under(&mut app), "{}", app.scene());
+    let held = field(&mut app, "mark");
+    // Left for the field beside it, it is said there, with what was typed.
+    write(&mut app, "LAN");
+    app.click("projects-field name");
+    until(|| under(&mut app));
+    app.still();
+    assert_eq!(field(&mut app, "mark").as_deref(), Some("LAN"), "{}", app.scene());
+    // Esc gives back the one it has.
+    app.click("projects-field mark");
+    send_key(&mut app, 0x35, 0);
+    until(|| field(&mut app, "mark") == held);
+    assert!(!under(&mut app), "{}", app.scene());
+}

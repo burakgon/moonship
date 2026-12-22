@@ -421,11 +421,28 @@ enum Asked {
     CanGo,
 }
 
+impl Asked {
+    /// The folder of the project it is about; none where it is about none.
+    fn root(&self) -> Option<&str> {
+        match self {
+            Asked::Change(root, _) => root.as_deref(),
+            Asked::Told(root) | Asked::About(root) | Asked::Programs(root) | Asked::Setup(root) | Asked::Actions(root) => Some(root),
+            Asked::Value(root, _) | Asked::Relocate(root, _) | Asked::Publish(root) | Asked::Remove(root) => Some(root),
+            Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => Some(root),
+            _ => None,
+        }
+    }
+}
+
 struct Answer {
     section: usize,
     asked: Asked,
     said: Result<String, String>,
 }
+
+/// What something on its way is of: the section of its computer, the folder
+/// of its project where it is of one, and the name of its row.
+type Of = (usize, Option<String>, String);
 
 /// The form of Add Project.
 #[derive(Clone, Debug)]
@@ -483,9 +500,9 @@ pub struct ProjectsPage {
     env: Vec<Var>,
     /// The row whose × asks first, as its value may be a key.
     env_removing: Option<usize>,
-    /// What is on its way to its computer, and what was kept a moment ago
-    /// or refused, by the same names.
-    on_way: HashSet<String>,
+    /// What is on its way to its computer; and, of what is shown, what was
+    /// kept a moment ago or refused, by the names of their rows.
+    on_way: HashSet<Of>,
     saved: Option<(String, Instant)>,
     refused: Option<(String, String)>,
     /// The clone that did not end, tried again: it goes once the new one
@@ -779,10 +796,35 @@ impl ProjectsPage {
         self.sections.get(at).and_then(|section| section.listed(root)).map_or_else(|| root.rsplit('/').next().unwrap_or_default().to_owned(), |listed| listed.name.clone())
     }
 
-    /// What was refused of `asked`, which the page would say under its row,
-    /// is the window's to say once the page went.
+    /// What the row `key` of what is shown is, for what is on its way.
+    fn of(&self, key: &str) -> Of {
+        (self.tab, self.root().map(str::to_owned), key.to_owned())
+    }
+
+    /// Whether what the row `key` of what is shown asked for is on its way.
+    fn under_way(&self, key: &str) -> bool {
+        self.on_way.contains(&self.of(key))
+    }
+
+    /// Whether the page shows the rows that say what came of `asked`, of the
+    /// computer of section `at`.
+    fn shows(&self, at: usize, asked: &Asked) -> bool {
+        let pick = match asked {
+            Asked::Change(None, _) => Pick::All,
+            Asked::Clone | Asked::New => Pick::Add,
+            Asked::Deleted(..) | Asked::DeletedAll => return self.cleans(at),
+            asked => match asked.root() {
+                Some(root) => Pick::Project(root.to_owned()),
+                None => return true,
+            },
+        };
+        !self.gone && at == self.tab && self.chosen == pick
+    }
+
+    /// What was refused of `asked`, whose rows the page does not show, is
+    /// the window's to say.
     fn say_refused(&mut self, at: usize, asked: &Asked) {
-        let Some((_, why)) = self.refused.take_if(|_| self.gone) else { return };
+        let Some((_, why)) = self.refused.take() else { return };
         let named = |root: &str| self.called(at, root);
         self.unsaid.push(match asked {
             Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
@@ -798,8 +840,16 @@ impl ProjectsPage {
 
     fn take(&mut self, answer: Answer, waker: &Waker) {
         let (at, asked) = (answer.section, answer.asked.clone());
+        if self.shows(at, &asked) {
+            self.take_in(answer, waker);
+            return;
+        }
+        // Asked for on what is shown no more: what is said of what is stays
+        // as it is, and a refusal is the window's to say.
+        let said = (self.refused.take(), self.saved.take(), self.note.take());
         self.take_in(answer, waker);
         self.say_refused(at, &asked);
+        (self.refused, self.saved, self.note) = said;
     }
 
     fn take_in(&mut self, answer: Answer, waker: &Waker) {
@@ -808,12 +858,11 @@ impl ProjectsPage {
             if let Some(section) = self.sections.get_mut(at) {
                 section.earlier = true;
             }
-            if self.gone {
-                self.on_way.clear();
-            }
+            self.on_way.retain(|(of, ..)| *of != at);
             return;
         }
         let in_front = at == self.tab;
+        let shown = self.shows(at, &asked);
         // A change asked, not a read: its Saved or its refusal is said.
         let asked_kind = matches!(asked, Asked::SetupChange(_) | Asked::ActionsAdd(_));
         match asked {
@@ -840,7 +889,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Change(root, key) => {
-                self.on_way.remove(&key);
+                self.on_way.remove(&(at, root.clone(), key.clone()));
                 match said {
                     Ok(body) => {
                         if let Some(section) = self.sections.get_mut(at) {
@@ -873,7 +922,12 @@ impl ProjectsPage {
                             self.fill(false);
                         }
                     }
-                    Err(why) => self.refused = Some((key, why)),
+                    Err(why) => {
+                        if shown {
+                            self.not_kept(&key);
+                        }
+                        self.refused = Some((key, why));
+                    }
                 }
             }
             Asked::Value(root, name) => {
@@ -980,7 +1034,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Clone => {
-                self.on_way.remove("clone");
+                self.on_way.remove(&(at, None, "clone".into()));
                 let again = self.again.take();
                 match said.map(|body| json::parse(&body).and_then(|v| v.get("clone").and_then(|clone| read_clone(&body, clone)))) {
                     Ok(Some(clone)) => {
@@ -1001,7 +1055,9 @@ impl ProjectsPage {
                         self.fields.insert(Control::Address, TextField::default());
                         self.refused = None;
                         // The new clone stands at the top of the form.
-                        self.detail_top = 0.;
+                        if shown {
+                            self.detail_top = 0.;
+                        }
                     }
                     Ok(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
                     // The folder a clone that did not end left: the person's
@@ -1021,7 +1077,7 @@ impl ProjectsPage {
                 }
             }
             Asked::New => {
-                self.on_way.remove("make");
+                self.on_way.remove(&(at, None, "make".into()));
                 if let Ok(body) = &said
                     && let Some(value) = json::parse(body)
                 {
@@ -1036,7 +1092,8 @@ impl ProjectsPage {
                     if !note.is_empty() {
                         said = format!("{said} {note}");
                     }
-                    self.adding.made = Some((folder, said));
+                    // Shown, it is looked for on the computer in front.
+                    self.adding.made = in_front.then_some((folder, said));
                     self.fields.insert(Control::NewName, TextField::default());
                     self.refused = None;
                 }
@@ -1045,11 +1102,13 @@ impl ProjectsPage {
                 }
             }
             Asked::Publish(root) => {
-                self.on_way.remove("publish");
+                self.on_way.remove(&(at, Some(root.clone()), "publish".into()));
                 match said {
                     Ok(body) => {
                         let url = json::parse(&body).as_ref().and_then(|v| super::projects::text(v, "github")).unwrap_or_default();
-                        self.publishing = None;
+                        if shown {
+                            self.publishing = None;
+                        }
                         self.note = Some((format!("Published to {}.", url.trim_start_matches("https://")), Ink::Done));
                         self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
                     }
@@ -1057,19 +1116,17 @@ impl ProjectsPage {
                 }
             }
             Asked::Relocate(root, to) => {
-                self.on_way.remove("relocate");
-                // With another project chosen since, nothing of this one is
-                // asked or said under that: the window says it.
-                let shown = in_front && !self.gone && self.root() == Some(root.as_str());
+                self.on_way.remove(&(at, Some(root.clone()), "relocate".into()));
                 match said {
                     Ok(body) => {
                         let value = json::parse(&body);
                         if let Some(differs) = value.as_ref().and_then(|v| super::projects::text(v, "differs")) {
+                            // Use It Anyway is for the project shown alone.
                             if shown {
                                 self.differs = Some((to, differs));
                             } else {
                                 let to = self.sections.get(at).map_or_else(|| to.clone(), |section| section.shown(&to));
-                                self.unsaid.push(format!("{} was not found again. {to} may hold another repository. {differs}", self.called(at, &root)));
+                                self.refused = Some(("relocate".into(), format!("{to} may hold another repository. {differs}")));
                             }
                             return;
                         }
@@ -1092,14 +1149,13 @@ impl ProjectsPage {
                             self.look(waker, false);
                         }
                     }
-                    Err(why) if shown => self.refused = Some(("relocate".into(), why)),
-                    Err(why) => self.unsaid.push(format!("{} was not found again. {why}", self.called(at, &root))),
+                    Err(why) => self.refused = Some(("relocate".into(), why)),
                 }
             }
             Asked::Setup(root) | Asked::SetupChange(root) => {
                 let changed = asked_kind;
                 if changed {
-                    self.on_way.remove("setup");
+                    self.on_way.remove(&(at, Some(root.clone()), "setup".into()));
                 }
                 match said.map(|body| read_setup(&body)) {
                     Ok(setup) => {
@@ -1114,13 +1170,19 @@ impl ProjectsPage {
                                 waker.wake();
                             });
                         }
-                        if in_front && self.root() == Some(root.as_str()) && self.focus != Some(Spot::Field(Control::Setup)) {
+                        let refused = self.refused.as_ref().is_some_and(|(key, _)| key == "setup");
+                        if in_front && self.root() == Some(root.as_str()) && self.focus != Some(Spot::Field(Control::Setup)) && !refused {
                             let command = setup.map(|(command, ..)| command).unwrap_or_default();
                             self.fields.insert(Control::Setup, TextField::new(command.clone(), false));
                             self.filled.insert(Control::Setup, command);
                         }
                     }
-                    Err(why) if changed => self.refused = Some(("setup".into(), why)),
+                    Err(why) if changed => {
+                        if shown {
+                            self.not_kept(&key_of(Control::Setup));
+                        }
+                        self.refused = Some(("setup".into(), why));
+                    }
                     Err(why) => {
                         if let Some(section) = self.sections.get_mut(at) {
                             section.setups.insert(root, Err(why));
@@ -1130,7 +1192,7 @@ impl ProjectsPage {
             }
             Asked::Actions(root) | Asked::ActionsAdd(root) => {
                 if asked_kind {
-                    self.on_way.remove("actions:add");
+                    self.on_way.remove(&(at, Some(root.clone()), "actions:add".into()));
                 }
                 let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
                 let told = said.map_err(|why| if why == crate::projects::UNKNOWN { older.clone() } else { why }).and_then(|body| crate::app::actions::Told::of(&body).ok_or(older));
@@ -1150,7 +1212,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Import(root) => {
-                self.on_way.remove("var:paste");
+                self.on_way.remove(&(at, Some(root.clone()), "var:paste".into()));
                 match said {
                     Ok(text) => self.import_env(at, root, &text, waker),
                     Err(why) => self.refused = Some(("var:paste".into(), why)),
@@ -1163,7 +1225,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Disallow(root) => {
-                self.on_way.remove("stop-allowing");
+                self.on_way.remove(&(at, Some(root.clone()), "stop-allowing".into()));
                 match said {
                     Ok(_) => {
                         if let Some(section) = self.sections.get_mut(at) {
@@ -1181,7 +1243,7 @@ impl ProjectsPage {
                 }
             }
             Asked::Remove(root) => {
-                self.on_way.remove("remove");
+                self.on_way.remove(&(at, Some(root.clone()), "remove".into()));
                 match said {
                     Ok(_) => {
                         let name = self.sections.get(at).and_then(|section| section.listed(&root)).map(|p| p.name.clone()).unwrap_or_default();
@@ -1219,28 +1281,8 @@ impl ProjectsPage {
     /// The fields of the detail, as its computer told them: every one, or
     /// only those nobody changed since they were filled.
     fn fill(&mut self, all: bool) {
-        let section = self.sections.get(self.tab);
-        let told = self.root().and_then(|root| section.and_then(|section| section.told.get(root))).cloned();
-        let every = section.and_then(|section| section.all.clone());
-        let mut values: Vec<(Control, String)> = Vec::new();
-        if let Some(told) = &told {
-            values.push((Control::Name, told.name.clone()));
-            values.push((Control::Mark, told.mark.clone()));
-            values.push((Control::Workspaces, told.workspaces.clone()));
-            values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
-            values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
-        }
-        // Its setup, as far as it is read: never what another project's was.
-        if let Some(root) = self.root() {
-            let setup = section.and_then(|section| section.setups.get(root)?.as_ref().ok()?.as_ref());
-            values.push((Control::Setup, setup.map(|(command, ..)| command.clone()).unwrap_or_default()));
-        }
-        if let Some(every) = &every {
-            values.push((Control::Projects, every.projects.clone()));
-            values.push((Control::AllWorkspaces, every.workspaces.clone()));
-            values.push((Control::AllBranch, every.branch.clone().unwrap_or_default()));
-            values.push((Control::AllDays, every.days.map(|days| days.to_string()).unwrap_or_default()));
-        }
+        let values = self.held();
+        let told = self.root().and_then(|root| self.section()?.told.get(root)).cloned();
         let focused = match &self.focus {
             Some(Spot::Field(control)) => Some(*control),
             _ => None,
@@ -1250,7 +1292,7 @@ impl ProjectsPage {
             if Some(control) == focused || (!all && changed && self.refused.as_ref().is_some_and(|(key, _)| *key == key_of(control))) {
                 continue;
             }
-            if all || !changed || self.on_way.contains(&key_of(control)) || self.saved.as_ref().is_some_and(|(key, _)| *key == key_of(control)) {
+            if all || !changed || self.under_way(&key_of(control)) || self.saved.as_ref().is_some_and(|(key, _)| *key == key_of(control)) {
                 self.fields.insert(control, TextField::new(value.clone(), false));
                 self.filled.insert(control, value);
             }
@@ -1292,6 +1334,43 @@ impl ProjectsPage {
         self.env = rows;
     }
 
+    /// What the fields of what is shown say on its computer, as it told.
+    fn held(&self) -> Vec<(Control, String)> {
+        let section = self.section();
+        let told = self.root().and_then(|root| section?.told.get(root));
+        let every = section.and_then(|section| section.all.as_ref());
+        let mut values: Vec<(Control, String)> = Vec::new();
+        if let Some(told) = told {
+            values.push((Control::Name, told.name.clone()));
+            values.push((Control::Mark, told.mark.clone()));
+            values.push((Control::Workspaces, told.workspaces.clone()));
+            values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
+            values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
+        }
+        // Its setup, as far as it is read: never what another project's was.
+        if let Some(root) = self.root() {
+            let setup = section.and_then(|section| section.setups.get(root)?.as_ref().ok()?.as_ref());
+            values.push((Control::Setup, setup.map(|(command, ..)| command.clone()).unwrap_or_default()));
+        }
+        if let Some(every) = every {
+            values.push((Control::Projects, every.projects.clone()));
+            values.push((Control::AllWorkspaces, every.workspaces.clone()));
+            values.push((Control::AllBranch, every.branch.clone().unwrap_or_default()));
+            values.push((Control::AllDays, every.days.map(|days| days.to_string()).unwrap_or_default()));
+        }
+        values
+    }
+
+    /// What was typed in the field `key` names was not kept: it stays there,
+    /// and is not what its computer holds.
+    fn not_kept(&mut self, key: &str) {
+        for (control, held) in self.held() {
+            if key_of(control) == key {
+                self.filled.insert(control, held);
+            }
+        }
+    }
+
     /// Keeps what a field says, where leaving it saves. Whether it went.
     fn keep(&mut self, control: Control, waker: &Waker) -> bool {
         if let Control::EnvName(at) | Control::EnvValue(at) = control {
@@ -1324,7 +1403,7 @@ impl ProjectsPage {
     fn change(&mut self, root: Option<String>, key: &str, value: Vec<String>, saved: String, waker: &Waker) {
         let mut args = vec!["settings".to_owned(), root.clone().unwrap_or_else(|| "all".into()), key.to_owned()];
         args.extend(value);
-        self.on_way.insert(saved.clone());
+        self.on_way.insert((self.tab, root.clone(), saved.clone()));
         if self.refused.as_ref().is_some_and(|(key, _)| *key == saved) {
             self.refused = None;
         }
@@ -1375,7 +1454,7 @@ impl ProjectsPage {
         let Some(root) = self.root().map(str::to_owned) else { return false };
         let pairs: Vec<(String, String)> = pairs.into_iter().take(crate::projects::settings::MOST_VARIABLES).collect();
         let saved = "var:paste".to_owned();
-        self.on_way.insert(saved.clone());
+        self.on_way.insert(self.of(&saved));
         let Some(connection) = self.section().map(|section| section.connection.clone()) else { return true };
         let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
         let _ = std::thread::Builder::new().name("projects-paste".into()).spawn(move || {
@@ -1400,7 +1479,7 @@ impl ProjectsPage {
     /// a paste of them is. A file of more than 256 KB is refused.
     pub fn import_env_file(&mut self, path: String, waker: &Waker) {
         let Some(root) = self.root().map(str::to_owned) else { return };
-        self.on_way.insert("var:paste".into());
+        self.on_way.insert(self.of("var:paste"));
         self.refused = None;
         let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
         let _ = std::thread::Builder::new().name("projects-import".into()).spawn(move || {
@@ -1532,7 +1611,7 @@ impl ProjectsPage {
         if self.adding.by_owner.unwrap_or(all.by_owner) {
             args.push("--by-owner".into());
         }
-        self.on_way.insert("clone".into());
+        self.on_way.insert(self.of("clone"));
         self.refused = None;
         self.ask(self.tab, Asked::Clone, args, waker);
     }
@@ -1558,7 +1637,7 @@ impl ProjectsPage {
         // It stays until the new one began, as the folder it left may be
         // there still.
         self.clone_now(waker);
-        if self.on_way.contains("clone") {
+        if self.under_way("clone") {
             self.again = Some(clone);
         }
     }
@@ -1577,7 +1656,7 @@ impl ProjectsPage {
             args.push("--github".into());
             args.push(if self.adding.private { "private" } else { "public" }.into());
         }
-        self.on_way.insert("make".into());
+        self.on_way.insert(self.of("make"));
         self.refused = None;
         self.adding.made = None;
         self.ask(self.tab, Asked::New, args, waker);
@@ -1707,7 +1786,7 @@ impl ProjectsPage {
     fn stop_allowing(&mut self, waker: &Waker) {
         let Some(root) = self.root().map(str::to_owned) else { return };
         let Some(own) = self.section().and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).filter(|own| !own.is_empty()) else { return };
-        self.on_way.insert("stop-allowing".into());
+        self.on_way.insert(self.of("stop-allowing"));
         self.refused = None;
         self.ask(self.tab, Asked::Disallow(root), words(&["forget-programs", &own]), waker);
     }
