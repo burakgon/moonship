@@ -772,6 +772,12 @@ final class Terminal: Identifiable {
         pages.active || showingHistory || evictedTop != nil || wantedTop != nil || inFlightTop != nil
     }
 
+    /// How many rows of the history the computer has for a taller screen.
+    var olderRows: UInt64 {
+        guard let live, !live.alternate else { return 0 }
+        return live.first - min(live.first, raw ? live.start : firstKnown)
+    }
+
     // Reflow at a new width would invalidate absolute history and prompt
     // rows. After the keyboard closes, a taller grid at the same width
     // can keep the first visible row and fill the newly available space.

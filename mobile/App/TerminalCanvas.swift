@@ -363,17 +363,26 @@ final class GridView: UIView {
     private var panTicket: UInt64?
     private var lastFrame: CFTimeInterval = 0
     private var stoppedByTouch = false
+    private let planes = GridPlanes()
+    /// How far a page of the history that is higher than the view is pulled
+    /// down from its last rows, and the match it was last pulled to.
+    private var pulled: CGFloat = 0
+    private var pulledTo: Match?
+    /// Where in the window the view's top was as its rows were last placed.
+    private var stood: CGFloat?
     private var scale: CGFloat { max(1, traitCollection.displayScale) }
     private var area: CGRect { bounds.insetBy(dx: 8, dy: 4) }
 
     init() {
         super.init(frame: .zero)
         clipsToBounds = true
-        contentMode = .topLeft
-        layer.needsDisplayOnBoundsChange = true
         isOpaque = true
         isAccessibilityElement = true
         accessibilityTraits = [.allowsDirectInteraction]
+        for plane in [planes.back, planes.front] {
+            plane.paint = { [weak self] in self?.paint($0) }
+            addSubview(plane)
+        }
         addSubview(input)
         input.accessibilityIdentifier = "terminal-input"
         input.accessibilityLabel = String(localized: "Terminal input")
@@ -441,6 +450,7 @@ final class GridView: UIView {
             input.font = type.font()
             input.keyboardAppearance = theme.isDark ? .dark : .light
             backgroundColor = UIColor(rgb: theme.background)
+            for plane in [planes.back, planes.front] { plane.backgroundColor = backgroundColor }
             setNeedsLayout()
             setNeedsDisplay()
         }
@@ -516,8 +526,94 @@ final class GridView: UIView {
         applyKeyboard()
     }
 
+    override func setNeedsDisplay() {
+        arrange()
+        planes.front.setNeedsDisplay()
+    }
+
+    /// The motion in which the view's lower edge goes where it belongs. One
+    /// that turned round on its way has several: the last has not begun yet,
+    /// or is the latest to have begun.
+    private var edge: CABasicAnimation? {
+        let all = (layer.animationKeys() ?? []).filter { $0.hasPrefix("bounds") }
+            .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
+        return all.first { $0.beginTime == 0 } ?? all.max { $0.beginTime < $1.beginTime }
+    }
+
+    /// Puts the rows where they will be once the computer has made its screen
+    /// as high as the view. Whether they are to be drawn anew for it. A screen
+    /// that another viewer gave its width is seen whole.
+    @discardableResult
+    private func arrange(as edge: CABasicAnimation? = nil) -> Bool {
+        guard let painter, let terminal, area.width >= 20, area.height >= 12,
+            let screen = terminal.landing ?? terminal.visible
+        else { return false }
+        let room = painter.fit(area, scale: scale)
+        let row = painter.cell.height
+        let own = !terminal.previewOnly && screen.columns == room.columns
+        let waits = own && screen.rows != room.rows
+        let live = terminal.landing != nil || !terminal.showingHistory
+        var top = area.minY
+        if !waits {
+            pulled = 0
+        } else if live {
+            top -= CGFloat(screen.standing(older: terminal.olderRows).leaving(Int(room.rows))) * row
+        } else {
+            top -= rise(of: screen, over: Int(screen.rows) - Int(room.rows), row: row)
+        }
+        let place = CGRect(
+            x: 0, y: top, width: bounds.width, height: waits ? CGFloat(screen.rows) * row + 1 : area.height)
+        // What is over the view can leave, or come, as the keyboard does: its
+        // top is elsewhere at once, or in a motion of its own, and the rows go
+        // on from where they stood.
+        let stands = convert(CGPoint.zero, to: nil).y
+        let lift = edge == nil ? 0 : (stood ?? stands) - stands - layer.setOff
+        stood = stands
+        return planes.put(screen, at: place, lift: lift, own: own, waits: waits, as: edge, row: row) {
+            live ? terminal.pages.above(screen).map { ($0, Int(screen.first - $0.first)) } : nil
+        }
+    }
+
+    /// How far a page of the history stands above a view that is lower by
+    /// `over` rows: the computer's screen stays as high while it is read. Its
+    /// last rows are seen; a match that is found in it, wherever it is; and
+    /// its first rows, once they are pulled down.
+    private func rise(of page: Screen, over: Int, row: CGFloat) -> CGFloat {
+        let most = CGFloat(max(0, over)) * row
+        if let match = terminal?.match, match != pulledTo, match.first.row >= page.first,
+            match.first.row - page.first < UInt64(page.rows)
+        {
+            pulledTo = match
+            pulled = most - CGFloat(max(1, match.first.row - page.first) - 1) * row
+        }
+        pulled = max(0, min(most, pulled))
+        return ((most - pulled) * scale).rounded() / scale
+    }
+
+    /// Moves the history by `points`, down to older rows. Where a page is
+    /// higher than the view, its first rows come down once there are no older
+    /// ones, and leave again before newer ones come.
+    func move(_ points: CGFloat, on terminal: Terminal, elapsed: TimeInterval = 0) {
+        let pages = terminal.pages
+        let (offset, before) = (pages.offset, pulled)
+        var left = points
+        if left < 0, pulled > 0 {
+            let step = min(pulled, -left)
+            pulled -= step
+            left += step
+        }
+        let target = pages.target
+        pages.move(-left / rowHeight, on: terminal, elapsed: elapsed)
+        if left > 0, planes.waits, pages.atStart {
+            pulled += max(0, left - (target - pages.target) * rowHeight)
+        }
+        if pulled != before { arrange() }
+        if pages.offset != offset || pulled != before { showHistory(terminal) }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        if arrange(as: edge) { planes.front.setNeedsDisplay() }
         guard let painter, let terminal, area.width >= 20, area.height >= 12 else { return }
         let dimensions = painter.fit(area, scale: scale)
         guard fitting != dimensions else { return }
@@ -528,10 +624,17 @@ final class GridView: UIView {
         }
     }
 
-    override func draw(_ rect: CGRect) {
+    private func paint(_ plane: GridPlane) {
         guard let ctx = UIGraphicsGetCurrentContext(), let painter, let terminal else { return }
         ctx.setFillColor(UIColor(rgb: painter.theme.background).cgColor)
-        ctx.fill(bounds)
+        ctx.fill(plane.bounds)
+        guard plane === planes.front else {
+            if let screen = plane.screen {
+                _ = painter.draw(
+                    screen, in: plane.area, using: ctx, selection: nil, match: nil, cursor: false, scale: scale)
+            }
+            return
+        }
         guard let screen = terminal.landing ?? terminal.visible, !area.isEmpty else {
             scrollSurface.clear()
             return
@@ -545,10 +648,10 @@ final class GridView: UIView {
         if program?.presenting == true { return }
         scrollSurface.clear()
         let caret = painter.draw(
-            screen, in: area, using: ctx, selection: terminal.selection,
+            screen, in: plane.area, using: ctx, selection: terminal.selection,
             match: terminal.match, cursor: active && !terminal.showingHistory, scale: scale)
         input.frame = CGRect(
-            x: max(area.minX, min(area.maxX - 120, caret.minX)), y: max(0, caret.minY),
+            x: max(area.minX, min(area.maxX - 120, caret.minX)), y: max(0, plane.frame.minY + caret.minY),
             width: min(area.width, 120), height: painter.cell.height * 1.5)
         #if DEBUG && targetEnvironment(simulator)
             if terminal.ready && screen === terminal.live { terminal.host?.testFrame?(terminal) }
@@ -559,7 +662,8 @@ final class GridView: UIView {
     private func showHistory(_ terminal: Terminal) {
         guard let painter else { return }
         historyImages.present(
-            terminal.pages, on: self, surface: scrollSurface, painter: painter, area: area, scale: scale)
+            terminal.pages, on: self, surface: scrollSurface, painter: painter,
+            area: planes.front.frame.insetBy(dx: 8, dy: 0), scale: scale)
     }
 
     private func updateReadingValue(_ screen: Screen) {
@@ -591,8 +695,10 @@ final class GridView: UIView {
 
     private func hit(at point: CGPoint) -> GridProjection.Hit? {
         guard let painter, terminal?.landing == nil, let screen = terminal?.visible else { return nil }
-        let adjusted = CGPoint(x: point.x, y: point.y + (terminal?.pages.rowAdjustment ?? 0) * rowHeight)
-        return GridProjection(area, cell: painter.cell, columns: screen.columns, rows: screen.rows).hit(
+        let front = planes.front
+        let adjusted = CGPoint(
+            x: point.x, y: point.y - front.top + (terminal?.pages.rowAdjustment ?? 0) * rowHeight)
+        return GridProjection(front.area, cell: painter.cell, columns: screen.columns, rows: screen.rows).hit(
             adjusted, scale: scale)
     }
 
@@ -616,7 +722,7 @@ final class GridView: UIView {
         let point = tap.location(in: self)
         if let screen = terminal.visible, let hit = hit(at: point) {
             let link = terminal.pages.link(
-                hit.cell, in: screen, live: terminal.live, visualRow: (point.y - area.minY) / rowHeight)
+                hit.cell, in: screen, live: terminal.live, visualRow: (point.y - planes.front.top) / rowHeight)
             if !link.isEmpty, let target = WebAddress(link) {
                 openURL?(target.url)
                 return
@@ -678,7 +784,9 @@ final class GridView: UIView {
 
     private var rowHeight: CGFloat {
         guard let painter, let screen = terminal?.visible else { return 1 }
-        let ratio = GridProjection(area, cell: painter.cell, columns: screen.columns, rows: screen.rows).ratio
+        let ratio = GridProjection(
+            planes.front.area, cell: painter.cell, columns: screen.columns, rows: screen.rows
+        ).ratio
         return max(1, painter.cell.height * ratio)
     }
 
@@ -732,11 +840,8 @@ final class GridView: UIView {
             return
         }
         let pages = terminal.pages
-        let prior = pages.offset
         let coast = !dragging && abs(velocity.speed) > 35
-        let step = coast ? velocity.travel(seconds: dt) / rowHeight : 0
-        let position = pages.move(step, on: terminal, elapsed: dt)
-        if position != prior { showHistory(terminal) }
+        move(coast ? -velocity.travel(seconds: dt) : 0, on: terminal, elapsed: dt)
         if !dragging && !pages.waiting && (pages.atEdge || !coast || pages.blocked) {
             cancelGlide(settle: true)
         }
@@ -749,6 +854,7 @@ final class GridView: UIView {
         switch pan.state {
         case .began:
             if !active { activate?() }
+            planes.settle()
             terminal.reclaimSize()
             let point = hit(at: pan.contact ?? pan.location(in: self))
             pan.sendsWheel =
@@ -767,7 +873,7 @@ final class GridView: UIView {
             if terminal.selection != nil { terminal.selection = nil }
             if continuing {
                 dragging = true
-            } else if pan.sendsWheel, let painter, let point,
+            } else if pan.sendsWheel, !planes.waits, let painter, let point,
                 let scroll = ProgramScroll(
                     terminal, grid: screen, hit: point, painter: painter, area: area, scale: scale, rowHeight: rowHeight
                 )
@@ -797,8 +903,7 @@ final class GridView: UIView {
             } else if let panTicket {
                 guard terminal.scrollGeneration == panTicket && terminal.pages.active else { return }
                 lastRow = translation
-                let previous = terminal.pages.offset
-                if terminal.pages.move(-dy / rowHeight, on: terminal) != previous { showHistory(terminal) }
+                move(dy, on: terminal)
             } else {
                 let n = Int(dy / rowHeight)
                 guard n != 0 else { return }
@@ -828,10 +933,7 @@ final class GridView: UIView {
                 return
             }
             guard dragging, panTicket == terminal.scrollGeneration else { return }
-            if final != 0 {
-                terminal.pages.move(-final / rowHeight, on: terminal)
-                showHistory(terminal)
-            }
+            if final != 0 { move(final, on: terminal) }
             dragging = false
             let speed =
                 pan.rested ? 0 : ScrollRelease.speed(-pan.velocity(in: self).y, displacement: -delta.y, row: rowHeight)

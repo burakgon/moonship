@@ -307,7 +307,7 @@ final class ScrollSurface {
             layer.frame = CGRect(x: 0, y: pixel(y), width: frame.width, height: height)
         }
         batch {
-            if base.superlayer !== view.layer { view.layer.insertSublayer(base, at: 0) }
+            if base.superlayer !== view.layer { view.layer.addSublayer(base) }
             base.frame = area
             base.contents = band == nil ? nil : current
             clip.frame = frame

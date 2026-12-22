@@ -80,7 +80,8 @@ final class HistoryPages {
 
     private var available: CGFloat { min(difference(next), max(difference(previous), target)) }
     var waiting: Bool { blocked && (!requests.isEmpty || available != offset) }
-    var atEdge: Bool { offset == difference(oldest) || offset == difference(newest) }
+    var atEdge: Bool { atStart || offset == difference(newest) }
+    var atStart: Bool { offset == difference(oldest) }
     var top: UInt64 {
         let closest = ScrollbackPosition.shifted(origin, by: Int(offset.rounded()))
         // A visible sliver of scrollback is still history. Jump to Live
@@ -146,6 +147,23 @@ final class HistoryPages {
             newest = origin
             load(ScrollbackPosition.shifted(origin, by: -rows), terminal)
         }
+    }
+
+    /// The page that ends where the live screen begins, as far as it is here
+    /// by now. It is looked at while the view is taller than the screen.
+    func above(_ live: Screen) -> Screen? {
+        guard !presenting, !live.alternate, fits(live) else { return nil }
+        let reach = UInt64(live.rows)
+        if source === live, rows == Int(live.rows),
+            let top = pages.keys.filter({ $0 < live.first && live.first - $0 <= reach }).min()
+        {
+            return pages[top]
+        }
+        let top = max(live.start, live.first - min(live.first, reach))
+        guard top < live.first else { return nil }
+        prepare(live)
+        store(top: top, bytes: live.viewport(top))
+        return pages[top]
     }
 
     /// Use the same coordinate space for taps and scrolling. Include
