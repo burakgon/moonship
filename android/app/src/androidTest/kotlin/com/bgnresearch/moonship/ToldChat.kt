@@ -10,29 +10,43 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.bridge.Endpoint
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -133,6 +147,12 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String) {
         Box(Modifier.fillMaxWidth().height(under).testTag("under"))
     }
 
+    /** The conversation: each of its rows under the one before it, as its page draws them. */
+    @Composable
+    fun Rows() = Column(Modifier.fillMaxSize().background(chatGround()).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+        for (row in chatRows(room.items, room.opened, room.state?.working == true)) key(row.key) { ChatRowView(room, session, state, row) {} }
+    }
+
     private companion object {
         const val TERMINAL = 7
     }
@@ -147,10 +167,23 @@ internal fun SemanticsNodeInteractionsProvider.whole(tag: String): Rect {
     return all
 }
 
+/** The words in what carries [tag] that are not whole there: shortened, or higher or wider than the place they have. */
+internal fun SemanticsNodeInteractionsProvider.cutIn(tag: String): List<String> =
+    onAllNodes((hasTestTag(tag) or hasAnyAncestor(hasTestTag(tag))) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+        .fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.flatMap { node ->
+            val laid = mutableListOf<TextLayoutResult>()
+            val _ = node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+            laid.filter { result ->
+                val lines = 0 until result.lineCount
+                result.multiParagraph.didExceedMaxLines || lines.any { result.isLineEllipsized(it) } || result.multiParagraph.height > node.size.height + 1 ||
+                    lines.any { result.getLineRight(it) - result.getLineLeft(it) > node.size.width + 1 }
+            }.map { it.layoutInput.text.text }
+        }
+
 /** [content] in a window of [width] by [height] with words [text] times as large as they are, however large the device's own window is: where that
- * is too small, all of it is drawn smaller. */
+ * is too small, all of it is drawn smaller. In [language], where that is not the device's. */
 @Composable
-internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, content: @Composable () -> Unit) {
+internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, language: String? = null, content: @Composable () -> Unit) {
     val now = LocalWindowInfo.current
     val pixel = minOf(LocalDensity.current.density, now.containerSize.width / width.value, now.containerSize.height / height.value)
     val window = object : WindowInfo by now {
@@ -160,8 +193,12 @@ internal fun InWindow(width: Dp, height: Dp, text: Float = 1f, content: @Composa
         screenWidthDp = width.value.toInt()
         screenHeightDp = height.value.toInt()
         fontScale = text
+        if (language != null) setLocale(Locale.forLanguageTag(language))
     }
-    CompositionLocalProvider(LocalDensity provides Density(pixel, text), LocalWindowInfo provides window, LocalConfiguration provides settings) {
+    val own = LocalContext.current
+    val context = remember(own, language) { if (language == null) own else own.createConfigurationContext(settings) }
+    CompositionLocalProvider(LocalContext provides context, LocalResources provides context.resources, LocalDensity provides Density(pixel, text),
+        LocalWindowInfo provides window, LocalConfiguration provides settings) {
         Box(Modifier.size(width, height)) { content() }
     }
 }
@@ -174,6 +211,11 @@ private fun answers(yes: String, no: String, between: Array<out JSONObject>) = J
 
 /** A turn that is over: the conversation can go on from it with another agent. */
 internal fun turn(id: String): JSONObject = JSONObject().put("id", id).put("kind", "turn").put("at", 3).put("end", "done").put("ms", 72_000)
+
+/** What the agent said in [turn], and what it did there. */
+internal fun words(id: String, turn: String, text: String): JSONObject = JSONObject().put("id", id).put("kind", "text").put("turn", turn).put("text", text)
+internal fun step(id: String, turn: String, verb: String): JSONObject = JSONObject().put("id", id).put("kind", "step").put("turn", turn).put("verb", verb).put("title", verb)
+    .put("what", "crates/moonship/src/pane.rs").put("state", "done")
 
 /** What an agent asks to run: [lines] of a command, with [choices] beside its yes and its no. */
 internal fun approval(id: String, lines: Int, vararg choices: JSONObject): JSONObject = ask(id, "allow", "Run this command?")

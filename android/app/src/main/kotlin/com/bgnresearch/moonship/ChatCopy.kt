@@ -8,13 +8,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -39,12 +44,7 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
     val said = if (done) t(R.string.copied) else label
     // Under an answer (0.31) the button says its word beside its sign.
     if (named) {
-        androidx.compose.foundation.layout.Row(modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { context.copy(words); done = true; times++ }
-            .padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-            Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else ink.muted, size = 16.dp)
-            androidx.compose.material3.Text(said, color = ink.muted, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1)
-        }
+        AnswerButton(if (done) G.Check else G.Copy, said, said, modifier, if (done) ink.text else ink.muted) { context.copy(words); done = true; times++ }
         return
     }
     Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
@@ -52,6 +52,21 @@ internal fun ChatCopyButton(words: String, modifier: Modifier = Modifier, label:
             .semantics { contentDescription = said }, contentAlignment = Alignment.Center) {
             Glyph(if (done) G.Check else G.Copy, tint = if (done) ink.text else ink.muted, size = 17.dp)
         }
+    }
+}
+
+/** A quiet button under an answer: its [sign] and the [word] beside it, which is there whole or, where the row has no room for it, not at all. [name]
+ * is what it is called either way. */
+@Composable
+internal fun AnswerButton(sign: G, word: String, name: String, modifier: Modifier = Modifier, tint: Color = ink.muted, press: () -> Unit) {
+    Row(modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = press).semantics { contentDescription = name }.padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Glyph(sign, tint = tint, size = 16.dp.grown())
+        Text(word, Modifier.layout { measurable, constraints ->
+            val placed = measurable.measure(Constraints())
+            val wide = 6.dp.roundToPx() + placed.width
+            if (wide > constraints.maxWidth) layout(0, 0) {} else layout(wide, placed.height) { placed.placeRelative(wide - placed.width, 0) }
+        }, color = ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
 

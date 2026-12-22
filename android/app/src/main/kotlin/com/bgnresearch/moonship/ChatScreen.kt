@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
@@ -40,12 +41,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.foot
+import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.launch
 
 /** The reading column: lines of about seventy characters, centred on a wide screen; it grows with the text. */
@@ -166,7 +170,7 @@ internal fun ToEnd(modifier: Modifier = Modifier, press: () -> Unit) {
 internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.toInt())
 
 @Composable
-private fun ChatRowView(
+internal fun ChatRowView(
     room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow,
     link: (String) -> Unit,
 ) {
@@ -177,20 +181,7 @@ private fun ChatRowView(
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
         is ChatRow.Run -> RunRow(room, row)
-        is ChatRow.Foot -> {
-            val files = row.turn.json.optInt("files") > 0
-            Row(Modifier.padding(top = if (files) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (files) {
-                    val words = pluralStringResource(R.plurals.chat_files, row.turn.json.optInt("files"), row.turn.json.optInt("files"))
-                    // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
-                    FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
-                }
-                // As far in as the words it copies.
-                row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}"), named = true) }
-                // Fork from Here and Continue with Another Agent (0.29), beside Copy.
-                row.words?.let { AnswerTakeback(state, room, it) }
-            }
-        }
+        is ChatRow.Foot -> AnswerFoot(room, session, state, row)
         is ChatRow.Answered -> AnsweredRow(room, row.item)
         is ChatRow.Note -> NoteRow(room, row.item)
         is ChatRow.Lost -> LostRow(room, row.turn)
@@ -292,18 +283,23 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     }
     // What it folds: how many steps.
     val label = if (row.steps > 0) worked + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else worked
-    val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
     Column {
-        Row(Modifier.padding(top = 14.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
-            .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // A plan's stop says so with the clock, in the waiting ink: never a failure's mark.
-            if (plan) Glyph(G.Clock3, tint = ink.warning, size = 14.dp)
-            Text(label, color = if (plan) ink.warning else ink.muted, fontSize = 14.sp)
-            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = if (plan) ink.warning else ink.quiet, size = 14.dp)
-        }
+        // A plan's stop says so with the clock, in the waiting ink: never a failure's mark.
+        FoldLine(label, row.open, Modifier.padding(top = 14.dp).testTag("fold-${row.turn.id}"), if (plan) G.Clock3 else null, if (plan) ink.warning else ink.muted,
+            if (plan) ink.warning else ink.quiet) { room.opened[row.turn.id] = !row.open }
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 4.dp)) { room.opened[row.turn.id] = true }
+    }
+}
+
+/** What stands for work that is folded away: in as many lines as its [words] need at their size, and with its arrow after them. */
+@Composable
+private fun FoldLine(words: String, open: Boolean, modifier: Modifier, sign: G? = null, tint: Color = ink.muted, arrow: Color = ink.quiet, press: () -> Unit) {
+    val opened = if (open) t(R.string.chat_opened) else t(R.string.chat_folded)
+    Row(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = press).semantics { stateDescription = opened }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (sign != null) Glyph(sign, tint = tint, size = 14.dp.grown())
+        Text(words, Modifier.weight(1f, fill = false), color = tint, fontSize = 14.sp, lineHeight = 20.sp)
+        Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = arrow, size = 14.dp.grown())
     }
 }
 
@@ -532,13 +528,45 @@ private fun RunRow(room: ChatRoom, row: ChatRow.Run) {
     val text = parts.joinToString(", ").replaceFirstChar { it.titlecase(locale) }
     val pictures = remember(row) { row.items.flatMap(ChatPicture::of) }
     Column {
-        Row(Modifier.padding(top = 4.dp).height(32.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button) { room.opened["run" + row.id] = !row.open }.testTag("run-${row.id}"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(text, color = ink.muted, fontSize = 14.sp)
-            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
-        }
+        FoldLine(text, row.open, Modifier.padding(top = 4.dp).testTag("run-${row.id}")) { room.opened["run" + row.id] = !row.open }
         if (pictures.isNotEmpty() && !row.open) ChatStrip(room, pictures, Modifier.padding(top = 4.dp, bottom = 8.dp)) { room.opened["run" + row.id] = true }
+    }
+}
+
+/** Under an answer: what its turn changed, and the buttons that copy it and go on from it. These have their words where the whole row has room for
+ * them, and are their signs alone where it has not: nothing in it is cut, and it has one row however large the words are. */
+@Composable
+private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
+    val files = row.turn.json.optInt("files")
+    Layout(listOf({
+        if (files > 0) {
+            val words = pluralStringResource(R.plurals.chat_files, files, files)
+            // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
+            FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
+        }
+    }, {
+        row.words?.let {
+            ChatCopyButton(it.copied, Modifier.testTag("copy-${it.id}"), named = true)
+            // Fork from Here and Continue with Another Agent (0.29), beside Copy.
+            AnswerTakeback(state, room, it)
+        }
+    }), Modifier.padding(top = if (files > 0) 12.dp else 0.dp)) { (changes, buttons), constraints ->
+        val changed = changes.firstOrNull()
+        // Alone, they stand as far in as the words they copy.
+        val from = (if (changed == null) (-11).dp else 3.dp).roundToPx()
+        val wide = constraints.maxWidth
+        val worded = (changed?.maxIntrinsicWidth(Constraints.Infinity) ?: 0) + from + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide
+        val others = buttons.map { it.measure(if (worded) Constraints() else Constraints(maxWidth = Measure.target.roundToPx())) }
+        val first = changed?.measure(Constraints(maxWidth = (wide - from - others.sumOf { it.width }).coerceAtLeast(0)))
+        val high = maxOf(first?.height ?: 0, others.maxOfOrNull { it.height } ?: 0)
+        layout(wide, high) {
+            if (first != null) first.placeRelative(0, (high - first.height) / 2)
+            var x = (first?.width ?: 0) + from
+            for (one in others) {
+                one.placeRelative(x, (high - one.height) / 2)
+                x += one.width
+            }
+        }
     }
 }
 
@@ -547,11 +575,11 @@ private fun FilesButton(turn: ChatItem, open: () -> Unit) {
     val files = turn.json.optInt("files")
     val add = turn.json.optInt("add")
     val del = turn.json.optInt("del")
-    Row(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
-        .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp).testTag("files-${turn.id}"),
+    Row(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f))
+        .clickable(role = Role.Button, onClick = open).padding(horizontal = 13.dp, vertical = 6.dp).testTag("files-${turn.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glyph(G.FileText, tint = ink.text, size = 15.dp)
-        Text(pluralStringResource(R.plurals.chat_files, files, files), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Glyph(G.FileText, tint = ink.text, size = 15.dp.grown())
+        Text(pluralStringResource(R.plurals.chat_files, files, files), Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (add > 0) Text("+$add", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         if (del > 0) Text("−$del", color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
@@ -664,9 +692,9 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
             if (actions.isNotEmpty()) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 actions.forEachIndexed { index, action ->
-                    Box(Modifier.height(36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .08f))
+                    Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .08f))
                         .clickable(role = Role.Button) { room.act(item, action.optString("id")) }
-                        .padding(horizontal = 13.dp).testTag(if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}"),
+                        .padding(horizontal = 13.dp, vertical = 6.dp).testTag(if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}"),
                         contentAlignment = Alignment.Center) {
                         Text(said(action.optString("name")), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
                     }

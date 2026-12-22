@@ -1,13 +1,9 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,9 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,15 +119,9 @@ internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatI
     if (!room.endsTurn(answer) || room.hello?.chat.isNullOrEmpty()) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
-    val label = t(R.string.takeback_more)
     Box {
         // "Fork" in words (0.31): the branch's sign stands for this alone now.
-        Row(Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
-            .semantics(mergeDescendants = true) { contentDescription = label }.testTag("answer-more-${answer.id}").padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Glyph(G.GitBranch, tint = ink.muted, size = 16.dp)
-            Text(t(R.string.chat_fork_word), color = ink.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        }
+        AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), Modifier.testTag("answer-more-${answer.id}")) { open = true }
         Menu(open, { open = false }) {
             if (room.forks) Choice(G.GitBranch, R.string.fork_here, "fork-here") {
                 open = false
@@ -142,8 +129,8 @@ internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatI
             }
             Choice(G.Bot, R.string.continue_with, "continue-with") { open = false; picking = true }
         }
+        if (picking) ContinuePicker(room, answer.turn) { picking = false }
     }
-    if (picking) ContinuePicker(room, answer.turn) { picking = false }
 }
 
 internal enum class GoOn { Fork, Continue, Side }
