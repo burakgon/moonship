@@ -35,10 +35,18 @@ extension Facts {
     /// gave it, else what it is about, which an agent's conversation says,
     /// else its agent, else its program.
     public var displayName: String {
-        if let given = [name, title].first(where: { !$0.isEmpty }) { return given }
+        if !name.isEmpty { return name }
+        if !title.isEmpty { return conversation ? Self.talk(title) : title }
         // A chat that has told nothing of itself yet runs Moonship's program.
         if app.isEmpty && program == "moonship" { return String(localized: "Chat") }
         let called = AgentName.title(self)
         return called.isEmpty ? "Terminal \(id)" : called
+    }
+
+    /// Where one agent asks another the title ends with what its composer
+    /// does next (`consult::Mode`), which is no part of the name.
+    private static func talk(_ title: String) -> String {
+        let end = [" · Ask", " · Task", " · Reply", " · Reply to Task"].first { title.hasSuffix($0) }
+        return String(title.dropLast(end?.count ?? 0))
     }
 }

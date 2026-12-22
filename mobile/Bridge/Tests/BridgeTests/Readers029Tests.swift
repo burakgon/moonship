@@ -711,6 +711,24 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(!facts.stopped)
     }
 
+    /// A tab where one agent asks another is called by the agent asked, as in
+    /// the window, never with what its composer does next.
+    @Test func aTabWhereAgentsTalkIsCalledByTheAgentAsked() {
+        var facts = Facts(id: 4)
+        facts.conversation = true
+        for end in ["Ask", "Task", "Reply", "Reply to Task"] {
+            facts.title = "codex @4 · " + end
+            #expect(facts.displayName == "codex @4")
+        }
+        facts.title = "Fix the resize race"
+        #expect(facts.displayName == "Fix the resize race")
+        // A name somebody gave it, and a title of a program, stay whole.
+        facts.name = "Second look · Ask"
+        #expect(facts.displayName == "Second look · Ask")
+        (facts.name, facts.title, facts.conversation) = ("", "vim · Task", false)
+        #expect(facts.displayName == "vim · Task")
+    }
+
     /// The titles of a step Codex or its reviewer did not let go, and the
     /// lines of Codex's access as reworded, in Turkish.
     @Test func whatCodexDidNotRunIsSaidAsTold() throws {
