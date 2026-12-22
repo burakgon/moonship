@@ -303,7 +303,7 @@ struct PullMark: View {
     }
 
     static func spoken(_ note: PullNote) -> String {
-        var words = [String(localized: "pull request \(note.number)"), PullWords.state(note.state)]
+        var words = [String(localized: "pull request \(String(note.number))"), PullWords.state(note.state)]
         if note.conflict { words.append(String(localized: "conflicts")) }
         if note.state == "open" || note.state == "draft" { words.append(PullWords.checks(note.checks)) }
         return words.joined(separator: ", ")

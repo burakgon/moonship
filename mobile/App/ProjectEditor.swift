@@ -313,10 +313,10 @@ struct ProjectEditor: View {
             }
             .padding(.horizontal, 4)
             .glassEffect(.regular.interactive(), in: .capsule)
-            Text("Ln \(position.line), Col \(position.column)").font(.footnote.monospacedDigit())
+            Text("Ln \(String(position.line)), Col \(String(position.column))").font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
-                .accessibilityLabel(Text("Line \(position.line), column \(position.column)"))
+                .accessibilityLabel(Text("Line \(String(position.line)), column \(String(position.column))"))
                 .accessibilityIdentifier("project-position")
             GlassCircle("Hide Keyboard", systemImage: "keyboard.chevron.compact.down", action: rest)
                 .accessibilityIdentifier("project-hide")

@@ -152,7 +152,7 @@ struct ReviewPatch: Sendable {
         let lower = wholeChange ? ranges.last(where: { $0 <= index }) ?? index : span.lowerBound
         let upper = wholeChange ? ranges.first(where: { $0 > index }) ?? lines.endIndex : span.upperBound + 1
         func label(_ row: Line) -> String {
-            let value = row.number ?? number
+            let value = String(row.number ?? number)
             return row.kind == .deletion
                 ? String(localized: "Original line \(value)") : String(localized: "Line \(value)")
         }

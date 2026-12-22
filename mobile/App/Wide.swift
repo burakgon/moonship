@@ -64,7 +64,7 @@ struct WidePanel: View {
                 HStack(spacing: 2) {
                     let files = ship?.files ?? 0
                     segment(files > 0 ? "Changes \(files)" : "Changes", .changes)
-                    if let pull = ship?.pr, host.readsPulls { segment("Pull Request #\(pull.number)", .pull) }
+                    if let pull = ship?.pr, host.readsPulls { segment("Pull Request #\(String(pull.number))", .pull) }
                     if terminal.showsChatView { segment("About", .about) }
                     segment("Files", .files)
                 }

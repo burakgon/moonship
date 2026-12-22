@@ -346,9 +346,9 @@ struct PullRequestPage: View {
         .disabled(!ready || !book.ready || book.acting != nil)
         .accessibilityIdentifier(step == .merge ? "pull-merge" : "pull-main")
         .askBeside(
-            Text("Merge #\(asked.number)?"), item: $merging,
+            Text("Merge #\(String(asked.number))?"), item: $merging,
             message: Text(
-                "#\(asked.number) goes into \(asked.base) on \(asked.host) as it stands now: \(asked.files) files, +\(asked.added) −\(asked.removed). This cannot be undone from here."
+                "#\(String(asked.number)) goes into \(asked.base) on \(asked.host) as it stands now: \(asked.files) files, +\(asked.added) −\(asked.removed). This cannot be undone from here."
             )
         ) { page in
             ForEach(page.methods, id: \.self) { method in

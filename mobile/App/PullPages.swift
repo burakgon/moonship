@@ -235,7 +235,9 @@ struct PullFileView: View {
         let lost = diff != nil && row(of: draft) == nil
         if lost { FootLine(text: Text("That line is no longer in the diff. Press the line you mean now.")) }
         FootField(
-            draft.old ? Text("Comment on original line \(draft.line)") : Text("Comment on line \(draft.line)"),
+            draft.old
+                ? Text("Comment on original line \(String(draft.line))")
+                : Text("Comment on line \(String(draft.line))"),
             text: Binding(get: { book.lines[path]?.text ?? "" }, set: { book.lines[path]?.text = $0 }),
             focused: $typing, symbol: "arrow.up", name: Text("Comment Now"), ready: book.free && !lost,
             busy: book.acting == .line(now: true), fieldID: "pull-line-field", confirmID: "pull-line-send"

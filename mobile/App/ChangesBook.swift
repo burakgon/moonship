@@ -679,7 +679,7 @@ final class ChangesBook {
             guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
             let preview = try await bridge.previewPullRequest(item.id)
             if let pr = preview.pr {
-                result = String(localized: "#\(pr.number) is open already.")
+                result = String(localized: "#\(String(pr.number)) is open already.")
                 refresh(github: true)
             } else {
                 propose(preview)
@@ -704,7 +704,7 @@ final class ChangesBook {
             let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let made = try await bridge.openPullRequest(
                 item.id, draft.preview, title: title, body: draft.text, draft: draft.draft)
-            result = String(localized: "Opened #\(made.pr.number).")
+            result = String(localized: "Opened #\(String(made.pr.number)).")
             proposal = nil
             let branch = draft.preview.branch
             if words.requests[branch] == draft.words { words.requests[branch] = nil }

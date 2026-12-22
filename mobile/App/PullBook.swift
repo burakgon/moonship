@@ -605,7 +605,7 @@ final class PullBook {
                 return
             }
             guard page.number == about else {
-                issue = String(localized: "The workspace's pull request is #\(page.number) now. What you wrote stays with the one before.")
+                issue = String(localized: "The workspace's pull request is #\(String(page.number)) now. What you wrote stays with the one before.")
                 return
             }
             var line = draft

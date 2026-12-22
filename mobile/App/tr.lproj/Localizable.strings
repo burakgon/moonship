@@ -201,12 +201,12 @@
 "Keychain unavailable." = "Anahtar Zinciri kullanılamıyor.";
 "Leave it empty to follow the program title." = "Programın başlığını kullanmak için boş bırakın.";
 "Left" = "Sol";
-"Line %lld" = "Satır %lld";
+"Line %@" = "Satır %@";
 "Lines" = "Satırlar";
 "Listening for computers…" = "Bilgisayarlar aranıyor…";
 "Live" = "Canlı";
 "Live Output" = "Canlı çıktıya dön";
-"Ln %lld, Col %lld" = "Sat %lld, Süt %lld";
+"Ln %@, Col %@" = "Sat %@, Süt %@";
 "Local discovery is unavailable. Check Local Network access in Settings, or enter an address." = "Yerel ağda arama yapılamıyor. Ayarlar’da Yerel Ağ iznini denetleyin veya bir adres girin.";
 "Local network" = "Yerel ağ";
 "Local network or Tailscale" = "Yerel ağ veya Tailscale";
@@ -278,7 +278,7 @@
 "Opened on computer" = "Bilgisayarda açıldı";
 "Opening was not confirmed. Check the computer before trying again." = "Bağlantının açıldığı doğrulanamadı. Tekrar denemeden önce bilgisayarı kontrol edin.";
 "Option" = "Option";
-"Original line %lld" = "Eski satır %lld";
+"Original line %@" = "Eski satır %@";
 "Page Down" = "Sayfa Aşağı";
 "Page Up" = "Sayfa Yukarı";
 "Pair This iPhone or iPad" = "Bu iPhone veya iPad’i Eşle";
@@ -582,7 +582,7 @@
 "Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft." = "Bazı terminaller yapıştırılan satırları hemen çalıştırır. Bu durumda **Ekle** ve **Gönder** önce onay ister. Vazgeçtiğinizde taslağınız korunur.";
 "Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni Terminal’i seçin. Sekme açılırken bastığınız tuşlar önceki Terminal’e gitmez. Ajana yazdığınız yanıt taslak olarak kalır.";
 "Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminal’de yukarı kaydırıp birkaç sekme değiştirin. Geri döndüğünüzde okuduğunuz satır yerinde kalır.";
-"#%lld is open already." = "#%lld zaten açık.";
+"#%@ is open already." = "#%@ zaten açık.";
 "%@ is still working there." = "%@ orada hâlâ çalışıyor.";
 "%lld agents are still working there." = "Orada %lld ajan hâlâ çalışıyor.";
 "%lld files" = "%lld dosya";
@@ -633,7 +633,7 @@
 "OLED" = "OLED";
 "On this network or Tailscale" = "Bu ağda veya Tailscale’de";
 "Open tunnel?" = "Tünel açılsın mı?";
-"Opened #%lld." = "#%lld açıldı.";
+"Opened #%@." = "#%@ açıldı.";
 "Paste the code the computer shows" = "Bilgisayarın gösterdiği kodu yapıştırın";
 "Push" = "Gönder";
 "Push %@ to %@?" = "%@, %@ hedefine gönderilsin mi?";
@@ -664,7 +664,7 @@
 "Title" = "Başlık";
 "Try Again…" = "Tekrar Dene…";
 "Update Moonship on %@ to start its agents with a task." = "Ajanları bir görevle başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
-"View #%lld" = "Görüntüle: #%lld";
+"View #%@" = "Görüntüle: #%@";
 "Wants your attention" = "Sizi bekliyor";
 "Workspaces, %lld waiting" = "Çalışma alanları, %lld bekleyen";
 "from %@" = "%@ dalından";
@@ -1055,7 +1055,7 @@
 "Mark as Unread" = "Okunmadı Olarak İşaretle";
 "Mark as Read" = "Okundu Olarak İşaretle";
 "Mark All Read" = "Tümünü Okundu İşaretle";
-"pull request %lld" = "pull request %lld";
+"pull request %@" = "pull request %@";
 "conflicts" = "çakışıyor";
 
 /* 0.29: list: the filter */
@@ -1075,7 +1075,7 @@
 "Actions" = "Eylemler";
 "Show Its Terminal" = "Terminal’ini Göster";
 "Asks to run by itself" = "Kendiliğinden çalışmak istiyor";
-"Pull Request #%lld" = "Pull Request #%lld";
+"Pull Request #%@" = "Pull Request #%@";
 "Let “%@” run by itself?" = "“%@” kendiliğinden çalışsın mı?";
 "Allow" = "İzin Ver";
 "in each new workspace" = "Her yeni çalışma alanında";
@@ -1089,7 +1089,7 @@
 "Create a Merge Commit" = "Birleştirme Commit’i Oluştur";
 "This workspace has no open pull request." = "Bu çalışma alanının açık pull request’i yok.";
 "Pull Request" = "Pull Request";
-"#%lld goes into %@ on %@ as it stands now: %lld files, +%lld −%lld. This cannot be undone from here." = "#%1$lld şimdiki hâliyle %3$@ deposundaki %2$@ dalına girer: %4$lld dosya, +%5$lld −%6$lld. Bu, buradan geri alınamaz.";
+"#%@ goes into %@ on %@ as it stands now: %lld files, +%lld −%lld. This cannot be undone from here." = "#%1$@ şimdiki hâliyle %3$@ deposundaki %2$@ dalına girer: %4$lld dosya, +%5$lld −%6$lld. Bu, buradan geri alınamaz.";
 "This tab is in no workspace of a project." = "Bu sekme bir projenin çalışma alanında değil.";
 "Handed to the agent." = "Ajana verildi.";
 "1 comment is from outside the repository: read it before your agent does." = "1 yorum depo dışından: ajanınızdan önce siz okuyun.";
@@ -1309,7 +1309,7 @@
 "Close Pull Request" = "Pull Request’i Kapat";
 "Close #%@?" = "#%@ kapatılsın mı?";
 "Close Pull Request…" = "Pull Request’i Kapat…";
-"Comment on line %lld" = "%lld. satıra yorum";
+"Comment on line %@" = "%@. satıra yorum";
 "Commits" = "Commit’ler";
 "Confirm on your computer" = "Bilgisayarınızda onaylayın";
 "Connect Another Way (SSH)…" = "Başka Yolla Bağlan (SSH)…";
@@ -1522,7 +1522,7 @@
 "Cherry-picking “%@”" = "“%@” cherry-pick ediliyor";
 "Choose at least one file." = "En az bir dosya seçin.";
 "Comment Now" = "Şimdi Yorum Yap";
-"Comment on original line %lld" = "Eski %lld. satıra yorum";
+"Comment on original line %@" = "Eski %@. satıra yorum";
 "Comment on the pull request" = "Pull request’e yorum";
 "Commit %lld Files" = "%lld Dosyayı Commit Et";
 "Commit %lld Files…" = "%lld Dosyayı Commit Et…";
@@ -1569,7 +1569,7 @@
 "Mark as Resolved" = "Çözüldü İşaretle";
 "Mark as Viewed" = "Görüldü İşaretle";
 "Match %lld of %lld" = "%lld. eşleşme, toplam %lld";
-"Merge #%lld?" = "#%lld birleştirilsin mi?";
+"Merge #%@?" = "#%@ birleştirilsin mi?";
 "Merges itself once its checks pass" = "Denetimleri geçince kendiliğinden birleşir";
 "Merge…" = "Birleştir…";
 "Merging" = "Birleştiriliyor";
@@ -1584,9 +1584,9 @@
 "No notes" = "Not yok";
 "Not staged" = "Hazırda değil";
 "Note" = "Not";
-"Note on line %lld" = "%lld. satıra not";
-"Note on lines %lld–%lld" = "%lld–%lld. satırlara not";
-"Note on original line %lld" = "Eski %lld. satıra not";
+"Note on line %@" = "%@. satıra not";
+"Note on lines %@–%@" = "%@–%@. satırlara not";
+"Note on original line %@" = "Eski %@. satıra not";
 "Nothing is in conflict" = "Çakışma yok";
 "On an earlier version of the file." = "Dosyanın önceki bir sürümünde.";
 "On its remotes" = "Uzak depolarında";
@@ -1690,7 +1690,7 @@
 "was dismissed" = "geçersiz sayıldı";
 "fold.open" = "Açık";
 "The last commit or the staged files changed. Look at them, then amend." = "Son commit ya da hazırlanan dosyalar değişti. Onlara bakın, sonra düzeltin.";
-"The workspace's pull request is #%lld now. What you wrote stays with the one before." = "Çalışma alanının pull request’i artık #%lld. Yazdıklarınız önceki pull request’te duruyor.";
+"The workspace's pull request is #%@ now. What you wrote stays with the one before." = "Çalışma alanının pull request’i artık #%@. Yazdıklarınız önceki pull request’te duruyor.";
 "%@ takes merges from the merge queue only. Add it there on GitHub." = "%@ yalnızca birleştirme sırasından birleştirme alır. Onu GitHub’da sıraya ekleyin.";
 "The last %lld commits" = "Son %lld commit";
 "Comments that wait in your review go with it." = "İncelemenizde bekleyen yorumlar da onunla gider.";
@@ -1813,7 +1813,7 @@
 "Saved as %@" = "%@ adıyla kaydedildi";
 "Read Only" = "Salt Okunur";
 "On the Computer" = "Bilgisayardaki";
-"Line %lld, column %lld" = "Satır %lld, sütun %lld";
+"Line %@, column %@" = "Satır %@, sütun %@";
 "Discard the draft of “%@”?" = "“%@” taslağı silinsin mi?";
 "Draft discarded" = "Taslak silindi";
 "Restore Draft" = "Taslağı Geri Getir";

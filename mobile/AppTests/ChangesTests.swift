@@ -64,7 +64,9 @@ private func commit(_ name: String, pushed: Bool?) -> [String: Any] {
             (["ahead": 1, "step": "push"], 0, String(localized: "Push 1 Commit")),
             (["step": "push"], 0, String(localized: "Push Branch")),
             (["published": true, "step": "open"], 0, String(localized: "Open Pull Request…")),
-            (["step": "view", "pr": pull], 0, String(localized: "View #\(128)")),
+            (["step": "view", "pr": pull], 0, String(localized: "View #\("128")")),
+            // A number names it: it is not parted at the thousand.
+            (["step": "view", "pr": pull.merging(["number": 12804]) { $1 }], 0, String(localized: "View #\("12804")")),
             (["behind": 1, "step": "pull"], 0, String(localized: "Pull 1 Commit")),
             (["behind": 3, "step": "pull"], 0, String(localized: "Pull \(3) Commits")),
             (["baseNew": 3, "baseFrom": "origin/main", "step": "update"], 0, String(localized: "Update from \("main")")),

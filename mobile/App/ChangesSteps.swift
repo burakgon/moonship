@@ -93,7 +93,7 @@ enum ChangesSteps {
     }
 
     private static func view(_ ship: ShipStatus) -> String {
-        ship.pr.map { String(localized: "View #\($0.number)") } ?? String(localized: "View Pull Request")
+        ship.pr.map { String(localized: "View #\(String($0.number))") } ?? String(localized: "View Pull Request")
     }
 
     // MARK: The menu

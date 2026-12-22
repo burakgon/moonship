@@ -276,7 +276,9 @@ struct DiffLines<Items: View, Under: View>: View {
             .accessibilityIdentifier("diff-row-\(id)")
             .accessibilityAddTraits(hint == nil ? [] : .isButton)
             .accessibilityValue(
-                line.kind == .deletion ? Text("Original line \(line.number ?? 0)") : Text("Line \(line.number ?? 0)"))
+                line.kind == .deletion
+                    ? Text("Original line \(String(line.number ?? 0))") : Text("Line \(String(line.number ?? 0))")
+            )
             .accessibilityHint(hint.map { Text($0) } ?? Text(verbatim: ""))
         }
     }
@@ -758,8 +760,8 @@ enum PatchWords {
         guard let first = rows.first, let last = rows.last else { return Text("Note") }
         if rows.count == 1 {
             return first.kind == .deletion
-                ? Text("Note on original line \(first.number)") : Text("Note on line \(first.number)")
+                ? Text("Note on original line \(String(first.number))") : Text("Note on line \(String(first.number))")
         }
-        return Text("Note on lines \(first.number)–\(last.number)")
+        return Text("Note on lines \(String(first.number))–\(String(last.number))")
     }
 }
