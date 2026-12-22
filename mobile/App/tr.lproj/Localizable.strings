@@ -15,16 +15,12 @@
 "Add a Computer" = "Bilgisayar Ekle";
 "Add Computer" = "Bilgisayar Ekle";
 "Add the public key to ~/.ssh/authorized_keys on this computer. Import supports unencrypted Ed25519 OpenSSH and P-256 PEM keys." = "Açık anahtarı bilgisayarınızdaki ~/.ssh/authorized_keys dosyasına ekleyin. Şifrelenmemiş Ed25519 OpenSSH ve P-256 PEM anahtarlarını içe aktarabilirsiniz.";
-"Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship." = "Bildirimler canlı durum bilgisine bağlıdır. iOS bağlantıyı askıya alırsa güncellemeleri Moonship’i tekrar açtığınızda alırsınız.";
-"Allow terminal access on your Mac only if both codes match." = "Yalnızca iki kod da aynıysa Mac’inizde terminal erişimine izin verin.";
 "Allow Terminal Access" = "Terminal Erişimine İzin Ver";
-"Also close helpers" = "Yardımcıları da kapat";
 "Alternate address" = "Alternatif adres";
 "An agent finished a task." = "Ajan bir görevi tamamladı.";
 "An agent is waiting for you." = "Ajan yanıtınızı bekliyor.";
 "An agent reported an error." = "Ajan bir hata bildirdi.";
 "Answered" = "Yanıtlandı";
-"Appearance" = "Görünüm";
 "Arrow Keys" = "Yön Tuşları";
 "Arrow" = "Ok";
 "Attach" = "Bağlan";
@@ -40,10 +36,8 @@
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
 "Check your network and scan a new code in Moonship on your Mac." = "Ağınızı kontrol edin ve Mac’inizdeki Moonship’ten yeni bir kod tarayın.";
 "Confirm a matching code on this Mac to connect without an SSH password." = "SSH parolası girmeden bağlanmak için aynı kodu Mac’inizde onaylayın.";
-"Confirm on your Mac" = "Mac’inizde onaylayın";
 "Connecting…" = "Bağlanıyor…";
 "No Git repository in this terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
-"On your Mac, choose Computers → Connect phone in Moonship. Or authorize this device using a verified SSH connection." = "Mac’inizde Moonship’ten Computers → Connect phone’u seçin. Bu aygıta doğrulanmış bir SSH bağlantısıyla da izin verebilirsiniz.";
 "Pair with Moonship on this Mac for up to 90 days. SSH stays available as a backup." = "Bu Mac’te Moonship ile 90 güne kadar eşleştirin. Gerekirse SSH ile de bağlanabilirsiniz.";
 "Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Scan again" = "Yeniden tara";
@@ -78,12 +72,9 @@
 "Click" = "Tıkla";
 "Close" = "Kapat";
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapatın.";
-"Close find" = "Aramayı kapat";
 "Close Now" = "Şimdi Kapat";
 "Close Search" = "Aramayı Kapat";
-"Closing terminal" = "Terminal kapatılıyor";
 "Closing this terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
-"Code" = "Kod";
 "Collapsed" = "Daraltıldı";
 "Command" = "Komut";
 "Command exited with code %lld." = "Komut %lld koduyla sonlandı.";
@@ -104,10 +95,8 @@
 "Copy" = "Kopyala";
 "Copy Code" = "Kodu Kopyala";
 "Copy Command" = "Komutu Kopyala";
-"Copy link" = "Bağlantıyı kopyala";
 "Copy public key" = "Açık anahtarı kopyala";
 "Copy Report" = "Raporu Kopyala";
-"Copy table" = "Tabloyu kopyala";
 "Copy text from computer?" = "Bilgisayardaki metin kopyalansın mı?";
 "Copy Version" = "Sürümü Kopyala";
 "Couldn’t load" = "Yüklenemedi";
@@ -155,7 +144,6 @@
 "Files" = "Dosyalar";
 "Filter computers" = "Bilgisayarları filtrele";
 "Find" = "Bul";
-"Find a command or terminal" = "Komut veya Terminal ara";
 "Find computers" = "Bilgisayar bul";
 "Find in history" = "Geçmişte ara";
 "Find nearby Macs and SSH servers that announce themselves over Bonjour. No VPN is required." = "Bonjour üzerinden kendini duyuran yakındaki Mac’leri ve SSH sunucularını bulun. VPN gerekmez.";
@@ -172,8 +160,6 @@
 "Forward" = "İleri";
 "Full Screen" = "Tam Ekran";
 "Generate device key" = "Aygıt anahtarı oluştur";
-"Go" = "Git";
-"Hidden" = "Gizli";
 "Home" = "Baş";
 "Hostname or IP address" = "Bilgisayar adı veya IP adresi";
 "Idle" = "Boşta";
@@ -197,7 +183,6 @@
 "Key Bar" = "Tuş Çubuğu";
 "Key order" = "Tuş sırası";
 "Keychain unavailable." = "Anahtar Zinciri kullanılamıyor.";
-"Leave it empty to follow the program title." = "Programın başlığını kullanmak için boş bırakın.";
 "Left" = "Sol";
 "Line %@" = "Satır %@";
 "Lines" = "Satırlar";
@@ -236,7 +221,6 @@
 "Nearby" = "Yakında";
 "Network" = "Ağ";
 "New Terminal" = "Yeni Terminal";
-"Newer" = "Daha yeni";
 "Next" = "Sonraki";
 "Next Page" = "Sonraki Sayfa";
 "Next Prompt" = "Sonraki Komut İstemi";
@@ -256,7 +240,6 @@
 "OK" = "Tamam";
 "Off" = "Kapalı";
 "Offline" = "Çevrimdışı";
-"Older" = "Daha eski";
 "On" = "Açık";
 "Online computers" = "Çevrimiçi bilgisayarlar";
 "Online means connected to Tailscale. A verified server has an authenticated session or answered a signed-in Direct check. An SSH key alone doesn’t confirm availability." = "Çevrimiçi durumu Tailscale bağlantısını gösterir. Doğrulanan sunucularda oturum açıktır veya Direct denetimi başarılı olmuştur. SSH anahtarının duyurulması tek başına erişimi doğrulamaz.";
@@ -264,12 +247,6 @@
 "Online · service unverified" = "Çevrimiçi · hizmet doğrulanmadı";
 "Open" = "Aç";
 "Open %@" = "%@ bağlantısını aç";
-"Open in split" = "Yeni bölmede aç";
-"Open link" = "Bağlantıyı aç";
-"Open on computer" = "Bilgisayarda aç";
-"Open on this device" = "Bu cihazda aç";
-"Open table" = "Tabloyu Aç";
-"Opened on computer" = "Bilgisayarda açıldı";
 "Opening was not confirmed. Check the computer before trying again." = "Bağlantının açıldığı doğrulanamadı. Tekrar denemeden önce bilgisayarı kontrol edin.";
 "Option" = "Option";
 "Original line %@" = "Eski satır %@";
@@ -279,11 +256,9 @@
 "Pane Options" = "Bölme Seçenekleri";
 "Password" = "Parola";
 "Paste" = "Yapıştır";
-"Paste image" = "Görüntü yapıştır";
 "Paste on Mac" = "Mac’te Yapıştır";
 "Paused" = "Duraklatıldı";
 "Pen" = "Kalem";
-"Photo" = "Fotoğraf";
 "Pin" = "Sabitle";
 "Pinned host key" = "Sabitlenmiş sunucu anahtarı";
 "Port" = "Port";
@@ -295,7 +270,6 @@
 "Previous Prompt" = "Önceki Komut İstemi";
 "Previous Tab" = "Önceki Sekme";
 "Previous Terminal" = "Önceki Terminal";
-"Program" = "Program";
 "Proxy" = "Proxy";
 "Proxy address" = "Proxy adresi";
 "Proxy password" = "Proxy parolası";
@@ -322,7 +296,6 @@
 "Revoke on Mac" = "Mac’te Erişimi İptal Et";
 "Right" = "Sağ";
 "Right Click" = "Sağ Tık";
-"SSH" = "SSH";
 "SSH identity changed. Verify this fingerprint on the computer before pairing again.\n%@" = "SSH kimliği değişti. Yeniden eşlemeden önce bu parmak izini bilgisayarda doğrulayın.\n%@";
 "SSH jump host" = "SSH ara sunucusu";
 "SSH key" = "SSH anahtarı";
@@ -352,9 +325,6 @@
 "Share" = "Paylaş";
 "Shared screen" = "Paylaşılan ekran";
 "Shift" = "Shift";
-"Show all rows" = "Tüm Satırları Göster";
-"Show full code" = "Kodun Tamamını Göster";
-"Show keyboard" = "Klavyeyi göster";
 "Sign in" = "Giriş yap";
 "Sign in to your jump host first." = "Önce ara sunucuya giriş yapın.";
 "Sign in with" = "Giriş yöntemi";
@@ -372,9 +342,9 @@
 "System" = "Sistem";
 "This code has expired. Choose New code on your Mac." = "Kodun süresi doldu. Mac’inizde Yeni kod’u seçin.";
 "This patch is too large to preview" = "Bu değişiklik önizleme için çok büyük";
+"This patch is too large to preview." = "Bu değişiklik önizleme için çok büyük.";
 "TLS protects the connection to the proxy. SSH verifies the computer." = "TLS, proxy bağlantısını korur. SSH, bilgisayarın kimliğini doğrular.";
 "Tab" = "Sekme";
-"Table" = "Tablo";
 "Tabs" = "Sekmeler";
 "Terminal" = "Terminal";
 "Terminal %lld" = "Terminal %lld";
@@ -386,7 +356,6 @@
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
 "The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is offline. Your command was not sent." = "Bilgisayar çevrimdışı. Komutun gönderilmedi.";
-"The computer is unavailable. Connect again to open links there." = "Bilgisayar şu anda kullanılamıyor. Bağlantıyı orada açmak için yeniden bağlanın.";
 "The file changed while downloading." = "Dosya indirme sırasında değişti.";
 "The file changed. Review the latest version first." = "Dosya değişti. Önce son sürümü inceleyin.";
 "The jump host cannot depend on another jump host." = "Ara sunucu başka bir ara sunucuya bağlı olamaz.";
@@ -395,7 +364,6 @@
 "The remote file has changed. Your draft is intact. Save a copy or reload the original." = "Bilgisayardaki dosya değişti. Taslağınız duruyor. Bir kopya kaydedin veya özgün dosyayı yeniden yükleyin.";
 "The routes must identify the same account and computer." = "Rotaların aynı hesaba ve bilgisayara ait olması gerekir.";
 "The selected file changed during upload. Choose it again." = "Yükleme sırasında seçilen dosya değişti. Dosyayı yeniden seçin.";
-"Theme" = "Tema";
 "There isn’t enough room in this draft. Shorten it or choose a single line." = "Bu taslakta yeterli yer yok. Taslağı kısaltın veya tek satır seçin.";
 "This SFTP server can’t replace a file atomically. Save a copy instead." = "Bu SFTP sunucusu dosyayı tek işlemde değiştiremiyor. Bir kopya kaydedin.";
 "This SSH shell ended." = "SSH kabuğu sonlandı.";
@@ -438,19 +406,14 @@
 "Windows" = "Pencereler";
 "Working" = "Çalışıyor";
 "Working tree" = "Çalışma ağacı";
-"Workspace" = "Çalışma alanı";
-"Wrap lines" = "Satırları Kaydır";
 "a" = "a";
 "moonship" = "moonship";
-"ms" = "ms";
-"n" = "n";
 "Allow camera access to scan, or paste the code below." = "Kodu taramak için kameraya izin verin veya aşağıya yapıştırın.";
 "Camera unavailable. Try again or paste the code." = "Kamera kullanılamıyor. Tekrar deneyin veya kodu yapıştırın.";
 "Check the host key on the computer before making changes." = "Değişiklik yapmadan önce bilgisayarın SSH anahtarını doğrulayın.";
 "Couldn’t read the connection file. Choose a Moonship JSON file." = "Bağlantı dosyası okunamadı. Bir Moonship JSON dosyası seçin.";
 "Enter address manually" = "Adresi elle gir";
 "On your computer" = "Bilgisayarınızda";
-"Open Moonship, choose Computers → Connect phone, then scan the code." = "Moonship’te Computers → Connect phone’u seçin ve ekrandaki kodu tarayın.";
 "Open Settings" = "Ayarlar’ı Aç";
 "Open computer" = "Bilgisayarı aç";
 "Pairing code" = "Eşleme kodu";
@@ -485,7 +448,6 @@
 "Only the first folders are shown." = "Yalnızca ilk klasörler gösteriliyor.";
 "Opening workspace" = "Çalışma alanı açılıyor";
 "Project" = "Proje";
-"Workspaces" = "Çalışma alanları";
 "Check that Moonship can create folders in your home folder." = "Moonship’in ana klasörünüzde yeni klasör oluşturabildiğini kontrol edin.";
 "Choose a terminal in a Git project to see its workspaces." = "Çalışma alanlarını görmek için Git projesinde açık bir Terminal seçin.";
 "Couldn’t read this folder. Choose another or check its permissions." = "Klasör okunamadı. Başka bir klasör seçin veya izinleri kontrol edin.";
@@ -548,7 +510,6 @@
 "Search" = "Ara";
 "Update Moonship on this computer and reconnect to use Projects." = "Projeleri kullanmak için bu bilgisayarda Moonship’i güncelleyin ve yeniden bağlanın.";
 "Check Terminals. The new shell may have opened in a separate tab." = "Terminallere bakın. Yeni kabuk ayrı bir sekmede açılmış olabilir.";
-"~/Projects" = "~/Projeler";
 "Closed" = "Kapalı";
 "The folder was created but couldn’t be saved. Check Workspaces before retrying." = "Klasör oluşturuldu ancak kaydedilemedi. Tekrar denemeden önce çalışma alanlarını kontrol edin.";
 "Projects is full. Forget a closed workspace first." = "Projeler listesi dolu. Önce kapalı bir çalışma alanını listeden kaldırın.";
@@ -558,19 +519,6 @@
 "Remove %@?" = "“%@” kaldırılsın mı?";
 "What’s New" = "Yenilikler";
 "Unread · %@" = "Okunmamış · %@";
-"Every workspace has its own row and keeps the name you give it." = "Her çalışma alanının kendi satırı var ve verdiğiniz adla kalır.";
-"For names and shared folders, update Moonship on the computer to 0.16." = "Adlar ve ortak klasörler için bilgisayardaki Moonship’i 0.16’ya güncelleyin.";
-"Tap **New workspace** under your projects. An unused name and the project you are in are already filled in, so you can start right away." = "Projelerinizin altındaki **Yeni çalışma alanı**’na dokunun. Kullanılmayan bir ad ve içinde olduğunuz proje hazır gelir, hemen başlayabilirsiniz.";
-"To work on the same files in separate terminals, choose **This folder** under **Start from**." = "Aynı dosyalarda ayrı Terminallerle çalışmak için **Başlangıç** altında **Bu klasör**’ü seçin.";
-"Tap a workspace in **Projects** to return to its last terminal." = "**Projeler**’de çalışma alanına dokunup son Terminal’ine dönün.";
-"Link an issue to a workspace in **GitHub tasks**." = "**GitHub görevleri**’nde bir talebi çalışma alanına bağlayın.";
-"Save instructions for recurring work in **Bots**." = "**Botlar**’da sık yaptığınız işler için talimatlarınızı kaydedin.";
-"For the new project tools, update Moonship on the computer you connect to." = "Yeni proje araçları için bağlandığınız bilgisayarda da Moonship’i güncelleyin.";
-"Earlier versions" = "Önceki sürümler";
-"Read the latest GitHub release notes here before updating. Installed notes still work offline." = "Güncellemeden önce GitHub’daki son sürümün notlarını artık buradan okuyabilirsiniz. Yüklü sürümün notları çevrimdışı da açılır.";
-"Some terminals run pasted lines immediately. In those terminals, **Insert** and **Send** ask first. Cancel to keep your draft." = "Bazı terminaller yapıştırılan satırları hemen çalıştırır. Bu durumda **Ekle** ve **Gönder** önce onay ister. Vazgeçtiğinizde taslağınız korunur.";
-"Tap + and choose New terminal. As the tab opens, your keys no longer go to the old terminal. Your agent reply stays a draft." = "+ menüsünden Yeni Terminal’i seçin. Sekme açılırken bastığınız tuşlar önceki Terminal’e gitmez. Ajana yazdığınız yanıt taslak olarak kalır.";
-"Scroll up in a terminal and switch between several tabs. Return to the same line in your history." = "Terminal’de yukarı kaydırıp birkaç sekme değiştirin. Geri döndüğünüzde okuduğunuz satır yerinde kalır.";
 "#%@ is open already." = "#%@ zaten açık.";
 "%@ is still working there." = "%@ orada hâlâ çalışıyor.";
 "%lld agents are still working there." = "Orada %lld ajan hâlâ çalışıyor.";
@@ -585,20 +533,17 @@
 "Add" = "Ekle";
 "Add the computer your agents run on." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin.";
 "Address or port" = "Adres ya da port";
-"An address, an account and a key" = "Bir adres, bir hesap ve bir anahtar";
 "Answer" = "Yanıtla";
 "Answer the agent first, then send this again." = "Önce ajanı yanıtlayın, sonra bunu yeniden gönderin.";
 "Asks whether you trust this folder" = "Bu klasöre güvenip güvenmediğinizi soruyor";
 "Checks failing" = "Denetimler başarısız";
 "Checks running" = "Denetimler sürüyor";
-"Close tab?" = "Sekme kapatılsın mı?";
 "Commit" = "Commit";
 "Dark" = "Koyu";
 "Ended" = "Sona erdi";
 "Find a screen or window" = "Ekran ya da pencere ara";
 "Edit Computer…" = "Bilgisayarı Düzenle…";
 "Enter a Code" = "Kod Gir";
-"Hide panel" = "Paneli gizle";
 "Hooks run on the computer before the commit." = "Kancalar commit’ten önce bilgisayarda çalışır.";
 "Its %lld tabs close." = "%lld sekmesi kapanır.";
 "Its folder and its branch go." = "Klasörü ve dalı silinir.";
@@ -610,20 +555,13 @@
 "Lost for good, as Git ignores them: %@ and %lld more." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@ ve %lld tane daha.";
 "Lost for good, as Git ignores them: %@." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@.";
 "Moonship couldn’t read the servers on this computer." = "Moonship bu bilgisayardaki sunucuları okuyamadı.";
-"Moonship on a Mac shows one in Computers" = "Mac’teki Moonship, Bilgisayarlar’da bir kod gösterir";
-"More than %lld commits since %@" = "%lld commit’ten fazla, %@ dalından beri";
-"Name this workspace" = "Bu çalışma alanına ad ver";
 "Needs your answer" = "Yanıtınızı bekliyor";
 "Needs your approval" = "Onayınızı bekliyor";
-"New workspace from here…" = "Buradan yeni çalışma alanı…";
 "New Workspace…" = "Yeni Çalışma Alanı…";
 "No agent works in this workspace. Open one with + beside the tabs." = "Bu çalışma alanında ajan çalışmıyor. Sekmelerin yanındaki + ile birini açın.";
 "None running." = "Çalışan yok.";
-"OLED" = "OLED";
-"On this network or Tailscale" = "Bu ağda veya Tailscale’de";
 "Open tunnel?" = "Tünel açılsın mı?";
 "Opened #%@." = "#%@ açıldı.";
-"Paste the code the computer shows" = "Bilgisayarın gösterdiği kodu yapıştırın";
 "Push" = "Gönder";
 "Push %@ to %@?" = "%@, %@ hedefine gönderilsin mi?";
 "Remove Computer…" = "Bilgisayarı Kaldır…";
@@ -636,12 +574,10 @@
 "Screens" = "Ekranlar";
 "Send to" = "Şuna gönder";
 "Send to Agent" = "Ajana Gönder";
-"Show panel" = "Paneli göster";
 "Sign in to continue" = "Devam etmek için giriş yapın";
 "Start" = "Başlat";
 "Status" = "Durum";
 "Stopped with an error" = "Bir hatayla durdu";
-"Tab name" = "Sekme adı";
 "That branch is gone. Choose another one to start from." = "O dal artık yok. Başlamak için başka bir dal seçin.";
 "The agent didn’t take the text. It is still in Send to Agent." = "Ajan metni almadı. Metin hâlâ Ajana Gönder’de.";
 "The commit is signed on the computer." = "Commit bilgisayarda imzalanır.";
@@ -655,7 +591,6 @@
 "Update Moonship on %@ to start its agents with a task." = "Ajanları bir görevle başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
 "View #%@" = "Görüntüle: #%@";
 "Wants your attention" = "Sizi bekliyor";
-"Workspaces, %lld waiting" = "Çalışma alanları, %lld bekleyen";
 "from %@" = "%@ dalından";
 
 /* The chat */
@@ -665,28 +600,18 @@
 "%lld of %lld" = "%lld / %lld";
 "(withdrawn)" = "(geri çekildi)";
 "Allowed" = "İzin verildi";
-"Ask for the next step" = "Sonraki adımı isteyin";
 "Camera" = "Kamera";
-"Chosen" = "Seçildi";
-"Drop" = "Kaldır";
 "Failed after %@" = "%@ sonra başarısız oldu";
 "Folded" = "Kapalı";
 "Go to the End" = "Sona Git";
-"Model and Mode" = "Model ve Mod";
-"Model and mode" = "Model ve mod";
 "Not done" = "Yapılmadı";
 "Not sent." = "Gönderilmedi.";
 "Opens Changes" = "Değişiklikleri açar";
 "Or what should it do?" = "Ya da ne yapsın?";
-"Photo Library" = "Fotoğraf Arşivi";
-"Plan, step %lld of %lld" = "Plan, adım %lld / %lld";
 "Queue" = "Sıraya Al";
-"Say something to add" = "Eklemek istediğinizi yazın";
 "Sending…" = "Gönderiliyor…";
 "Sign In in Terminal" = "Terminal’de Oturum Aç";
-"Skip" = "Atla";
 "Skipped" = "Atlandı";
-"Something else…" = "Başka bir şey…";
 "Stopped after %@" = "%@ sonra durduruldu";
 "The agent" = "Ajan";
 "The chat sent something this app can’t read." = "Sohbet, bu uygulamanın okuyamadığı bir şey gönderdi.";
@@ -716,13 +641,10 @@
 "you, on the iPad" = "siz, iPad’de";
 "The rest didn’t come. Press again to fetch it." = "Kalanı gelmedi. Yeniden istemek için tekrar basın.";
 "Only the first 4 MB are shown." = "Yalnızca ilk 4 MB gösteriliyor.";
-"%@ is not done yet." = "%@ henüz bitirmedi.";
 "Stop and Continue as Chat" = "Durdur ve Sohbet Olarak Sürdür";
-"Stop and Continue as Terminal" = "Durdur ve Terminal’de Sürdür";
 "This stops what it does now. The conversation goes on from there." = "Şu an yaptığı iş durur. Konuşma kaldığı yerden sürer.";
 "Chat" = "Sohbet";
 "Continue as Chat" = "Sohbet Olarak Sürdür";
-"Continue as Terminal" = "Terminal’de Sürdür";
 "Show as Chat" = "Sohbet Olarak Göster";
 "Show Terminal" = "Terminal’i Göster";
 "Stop and Show as Chat" = "Durdur ve Sohbet Olarak Göster";
@@ -737,7 +659,6 @@
 "1 more line" = "1 satır daha";
 "This file is not in the project." = "Bu dosya projede değil.";
 "This picture can’t be shown." = "Bu resim gösterilemiyor.";
-"An earlier conversation" = "Önceki bir konuşma";
 "Search conversations" = "Konuşma ara";
 "Conversations" = "Konuşmalar";
 "conversation.open" = "Açık";
@@ -780,9 +701,6 @@
 "used up" = "bitti";
 "used up · resets %@" = "bitti · %@ sıfırlanır";
 "Signed out on this computer. Start it in a Terminal to sign in." = "Bu bilgisayarda oturum kapalı. Giriş yapmak için onu bir Terminal’de başlatın.";
-"A chat with %@ takes no arguments." = "%@ ile sohbet argüman almaz.";
-"After the profile’s own: %@" = "Profilin kendi argümanlarından sonra: %@";
-"Its own key" = "Kendi anahtarı";
 "5 h" = "5 sa";
 "%@ 5 h" = "%@ 5 sa";
 "Limit" = "Sınır";
@@ -878,18 +796,13 @@
 "Don’t Go On" = "Devam Etme";
 "Go On Now" = "Şimdi Devam Et";
 "Go On at %@" = "%@ Sürdür";
-"Continue with %@" = "%@ ile Sürdür";
 "Continue With…" = "Şununla Sürdür…";
 
 /* 0.29: chat: the field */
-"What It May Do: %@…" = "İzinler: %@…";
-"What it may do" = "İzinler";
 "Available after the first answer." = "İlk yanıttan sonra kullanılabilir.";
 
 /* 0.29: chat: waiting messages */
-"%lld" = "%lld";
 "Send or put back the one being changed first." = "Önce değiştirilmekte olanı gönderin ya da geri koyun.";
-"1 waiting" = "1 bekliyor";
 "%lld waiting" = "%lld bekliyor";
 "Send All Now" = "Hepsini Şimdi Gönder";
 "Show Fewer" = "Daha Azını Göster";
@@ -898,13 +811,9 @@
 "Resume" = "Sürdür";
 "Being changed in the field. Send puts it back here." = "Alanda değiştiriliyor. Gönder, onu buraya geri koyar.";
 "A file" = "Bir dosya";
-"Changes it in the field" = "Alanda değiştirir";
 "Send Now" = "Şimdi Gönder";
-"Change" = "Değiştir";
 "Move Up" = "Yukarı Taşı";
 "Move Down" = "Aşağı Taşı";
-"Take Out" = "Çıkar";
-"Waiting message" = "Bekleyen mesaj";
 
 /* 0.29: chat: Chats Show */
 "Everything" = "Her Şey";
@@ -968,20 +877,10 @@
 "1 agent" = "1 ajan";
 "1 shell" = "1 kabuk";
 "%lld shells" = "%lld kabuk";
-"Asks you" = "Size soruyor";
-"All done" = "Hepsi bitti";
-"Nothing runs by itself now." = "Şu an kendi başına çalışan bir şey yok.";
 "Stop All" = "Tümünü Durdur";
-"No to-dos in this conversation yet: they show here once the agent makes a list of what it does." = "Bu konuşmada henüz yapılacak yok: ajan yapacaklarının listesini çıkarınca burada görünür.";
-"Under way" = "Sürüyor";
-"To-dos · %lld of %lld done" = "Yapılacaklar · %1$lld / %2$lld bitti";
-"Tokens used" = "Kullanılan token";
-"Cost, as the agent counts it" = "Maliyet, ajanın hesabıyla";
 "1 file changed" = "1 dosya değişti";
 "%lld files changed" = "%lld dosya değişti";
 "Review Changes" = "Değişiklikleri İncele";
-"All %lld done" = "Tümü bitti (%lld)";
-"%lld of %lld done" = "%1$lld / %2$lld bitti";
 
 /* 0.29: chat: Edit from Here, Continue with Another Agent */
 "Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
@@ -1033,7 +932,6 @@
 "Wake Now" = "Şimdi Uyandır";
 "Restored to the list." = "Listeye geri getirildi.";
 "Snooze" = "Ertele";
-"Archive (Deletes Nothing)" = "Arşivle (Hiçbir Şey Silinmez)";
 "Unmute Notifications" = "Bildirimlerin Sesini Aç";
 "Mute Notifications" = "Bildirimleri Sustur";
 "Archive" = "Arşivle";
@@ -1053,11 +951,7 @@
 "Archived" = "Arşivlenenler";
 
 /* 0.29: New Workspace */
-"Go on with" = "Bir konuşmayı sürdür";
 "Goes on with this conversation" = "Bu konuşmayla sürer";
-
-/* 0.29: tabs */
-"Show list" = "Listeyi göster";
 
 /* 0.29: actions; the pull request page */
 "Connect to the computer first." = "Önce bilgisayara bağlanın.";
@@ -1085,7 +979,6 @@
 "1 comment is from outside the repository: read it before your agent does." = "1 yorum depo dışından: ajanınızdan önce siz okuyun.";
 "%lld comments are from outside the repository: read them before your agent does." = "%lld yorum depo dışından: ajanınızdan önce siz okuyun.";
 "%@ (you)" = "%@ (siz)";
-"Approved" = "Onayladı";
 
 /* 0.29: list */
 "Waiting for its plan" = "Planını bekliyor";
@@ -1093,7 +986,6 @@
 "Show All" = "Tümünü Göster";
 "Hide Done" = "Bitenleri Gizle";
 "Filter" = "Filtrele";
-"Hide list" = "Listeyi gizle";
 "Snoozed" = "Ertelenenler";
 
 /* 0.29 (2b): scheduled tasks, issues, a repository with no remote */
@@ -1130,7 +1022,6 @@
 "Its own reviewer allows what is routine; asks you about the rest." = "Kendi denetçisi olağan olana izin verir; gerisini size sorar.";
 "Edits any file and runs any command without asking." = "Sormadan her dosyayı düzenler ve her komutu çalıştırır.";
 "%@ Its runs fail until then." = "%@ O zamana kadar çalıştırmaları başarısız olur.";
-"Runs only where this ends with 0: %@" = "Yalnızca şu komut 0 ile biterse çalışır: %@";
 "%@: its agent asks first at most" = "%@: ajanı en çok Önce Sor ile çalışır";
 "Runs with what that conversation has when the time comes" = "Zamanı gelince o konuşmada ne varsa onunla çalışır";
 "%@; what it has now could not be read." = "%@; şu an ne olduğu okunamadı.";
@@ -1213,7 +1104,6 @@
 "a program" = "Bir program";
 "1 commit" = "1 commit";
 "%lld commits" = "%lld commit";
-"More than %lld commits" = "%lld commit’ten fazla";
 
 /* 0.30: a scheduled task made and edited on the phone, and Repeat This… of a chat message */
 "New Task" = "Yeni Görev";
@@ -1279,8 +1169,6 @@
 /* 0.31 wave 2: the tabs, the chat as drawn, the key bar, the third column, Changes, the pull request and the words pass */
 "%@ tells nothing of itself here." = "%@ burada kendisi hakkında bir şey söylemiyor.";
 "%lld of %lld viewed" = "%lld / %lld görüldü";
-"%lld tabs" = "%lld sekme";
-"1 tab" = "1 sekme";
 "About" = "Hakkında";
 "Add a Computer…" = "Bilgisayar Ekle…";
 "Added to your review." = "İncelemenize eklendi.";
@@ -1292,8 +1180,6 @@
 "Changed since you viewed it" = "Gördüğünüzden beri değişti";
 "Changes %lld" = "Değişiklikler %lld";
 "Checks" = "Denetimler";
-"Checks fail" = "Denetimler başarısız";
-"Checks pass" = "Denetimler geçti";
 "Checks run. Merge is possible once they pass." = "Denetimler çalışıyor. Geçince birleştirilebilir.";
 "Close Pull Request" = "Pull Request’i Kapat";
 "Close #%@?" = "#%@ kapatılsın mı?";
@@ -1306,38 +1192,27 @@
 "Convert to Draft" = "Taslağa Çevir";
 "Copy Code there, then paste it here" = "Orada Kodu Kopyala’ya basın, sonra buraya yapıştırın";
 "Deleted" = "Silindi";
-"Don’t go on" = "Sürdürme";
 "Enter an Address (SSH)" = "Adres Gir (SSH)";
 "Find One Nearby" = "Yakındakini Bul";
 "Fork" = "Çatalla";
-"Git" = "Git";
 "GitHub asks them to review it." = "GitHub onlardan incelemelerini ister.";
-"Go on by itself at %@" = "%@ olunca kendiliğinden sürsün";
-"Go on now" = "Şimdi sürdür";
 "Hide Keyboard" = "Klavyeyi Gizle";
-"Hides this line" = "Bu satırı gizler";
 "In Moonship on your Mac: Settings › Computers and Phones › Connect a Phone… › Copy code." = "Mac’indeki Moonship’te: Settings › Computers and Phones › Connect a Phone… › Copy code.";
 "In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…, then scan the code." = "Bilgisayarınızdaki Moonship’te: Settings › Computers and Phones › Connect a Phone…, sonra kodu tarayın.";
 "In Moonship there: Settings › Computers and Phones › Connect a Phone…" = "Oradaki Moonship’te: Settings › Computers and Phones › Connect a Phone…";
 "Inbox" = "Gelen";
 "It stays on GitHub, closed; it can be opened again there." = "GitHub’da kapalı olarak kalır; orada yeniden açılabilir.";
-"Move" = "Taşı";
 "Nearby, or an address, an account and a key" = "Yakında ya da bir adres, bir hesap ve bir anahtarla";
-"Needs you" = "Sizi bekliyor";
 "New" = "Yeni";
 "New Tab" = "Yeni Sekme";
 "New Workspace" = "Yeni Çalışma Alanı";
 "No commits" = "Commit yok";
-"Nothing failed; the turn waits." = "Hiçbir şey başarısız olmadı; tur bekliyor.";
 "Nothing to show" = "Gösterilecek bir şey yok";
 "On the whole" = "Bütünü üzerine";
 "On this computer" = "Bu bilgisayarda";
 "Only its message changes: nothing is staged." = "Yalnızca mesajı değişir: hazırda bir şey yok.";
 "Only someone who can write to the repository merges it." = "Bunu yalnızca depoya yazabilen biri birleştirebilir.";
-"Options" = "Seçenekler";
 "Panel" = "Panel";
-"Places" = "Yerler";
-"Pull requests" = "Pull request’ler";
 "Rebase" = "Rebase Et";
 "Rebase onto %@?" = "%@ üzerine rebase edilsin mi?";
 "Rebase onto %@…" = "%@ Üzerine Rebase Et…";
@@ -1346,37 +1221,30 @@
 "Request" = "İste";
 "Request Changes" = "Değişiklik İste";
 "Scan the Code on Your Computer" = "Bilgisayarınızdaki Kodu Tarayın";
-"Send now" = "Şimdi gönder";
 "Shift Tab" = "Shift Sekme";
 "Show Keyboard" = "Klavyeyi Göster";
-"Step %lld of %lld" = "Adım %lld / %lld";
 "Stopped at its plan’s limit" = "Planının sınırında durdu";
 "Stopped at its plan’s limit after %@" = "%@ sonra planının sınırında durdu";
-"Swipe a row to put it away" = "Kaldırmak için satırı kaydırın";
 "Switch Branch" = "Dal Değiştir";
 "Switch Branch…" = "Dal Değiştir…";
 "Tasks" = "Görevler";
 "The %lld staged files go into it too." = "Hazırdaki %lld dosya da ona girer.";
-"The workspace’s tabs and its places" = "Çalışma alanının sekmeleri ve yerleri";
 "Their GitHub login" = "GitHub kullanıcı adı";
 "This branch’s commits are made again on top of %@. Where they conflict, it pauses and says so." = "Bu dalın commit’leri %@ üzerinde yeniden yapılır. Çakıştıkları yerde durur ve söyler.";
 "This branch’s commits are not here yet. Pull it in Changes first." = "Bu dalın commit’leri henüz burada değil. Önce Değişiklikler’de çekin.";
 "This task has %lld files. Files can be changed on the computer only." = "Bu görevin %lld dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.";
 "This task has 1 file. Files can be changed on the computer only." = "Bu görevin 1 dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.";
-"This workspace" = "Bu çalışma alanı";
 "Type the Code" = "Kodu Yazın";
 "Unresolve" = "Çözülmedi İşaretle";
 "Update Moonship on that computer to do this here." = "Bunu burada yapmak için o bilgisayardaki Moonship’i güncelleyin.";
 "Update Moonship on that computer to see the commits here." = "Commit’leri burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
 "Update Moonship on that computer to see the files here." = "Dosyaları burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
 "Viewed" = "Görüldü";
-"Waits for the turn’s end" = "Turun sonunu bekliyor";
 "%@ asks whether it may work in %@." = "%1$@, %2$@ içinde çalışıp çalışamayacağını soruyor.";
 "%lld%% of 5 hours left" = "5 saatin %%%lld kadarı kaldı";
 "%lld%% of the month left" = "Ayın %%%lld kadarı kaldı";
 "%lld%% of the week left" = "Haftanın %%%lld kadarı kaldı";
 "Address" = "Adres";
-"Backup address" = "Yedek adres";
 "Pays per use (API key)" = "Kullandıkça öder (API anahtarı)";
 "Way" = "Yol";
 "Still reading from GitHub…" = "Hâlâ GitHub’dan okunuyor…";
@@ -2031,7 +1899,6 @@
 "Use Mosh for Shells" = "Kabuklarda Mosh Kullan";
 "Use" = "Kullan";
 "User" = "Kullanıcı";
-"Verify" = "Doğrula";
 "Verify…" = "Doğrula…";
 "What answered" = "Yanıt";
 "What was tried" = "Denenen";
