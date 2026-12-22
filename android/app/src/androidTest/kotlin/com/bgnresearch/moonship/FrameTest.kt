@@ -22,6 +22,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -377,7 +378,13 @@ internal class FrameTest : Tour() {
         main { ListFoot.say("Archived", undo = {}) }
         wait("list-foot")
         repeat(10) { Thread.sleep(60); ui.waitForIdle() }
-        assertTrue(bounds("list-foot").right <= bounds("terminal-${ui.runOnUiThread { session.id }}").left)
+        val work = bounds("terminal-${ui.runOnUiThread { session.id }}")
+        assertTrue(bounds("list-foot").right <= work.left)
+        // What a page says of its own thing stands over that page.
+        main { fleet.notices.turn(); ListFoot.say("Stopped", undo = null, ofList = false) }
+        ui.waitUntil(8_000) { ui.onAllNodesWithText("Stopped").fetchSemanticsNodes().isNotEmpty() }
+        repeat(10) { Thread.sleep(60); ui.waitForIdle() }
+        assertTrue("${bounds("list-foot")} over $work", bounds("list-foot").left >= work.left)
         folded()
     }
 

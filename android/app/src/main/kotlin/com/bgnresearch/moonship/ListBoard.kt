@@ -107,7 +107,8 @@ internal class ListActs(private val book: ListBook, private val scope: () -> Cor
 /** What there is to say of the last thing done to the list, with Undo where it can be undone, and what the list asks. The app's one line
  * over the foot takes the words from here and shows them. */
 internal object ListFoot {
-    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false)
+    /** [ofList]: it is about the list's rows, and stands over that where the list is beside something else. */
+    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true)
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen on a clock. */
@@ -115,8 +116,8 @@ internal object ListFoot {
     /** What is given another name. */
     var renaming by mutableStateOf<Renaming?>(null)
 
-    fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false) {
-        if (words.isNotEmpty()) note = Note(words, undo, failed)
+    fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true) {
+        if (words.isNotEmpty()) note = Note(words, undo, failed, ofList)
     }
 }
 

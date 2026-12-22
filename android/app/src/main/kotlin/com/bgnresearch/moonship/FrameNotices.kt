@@ -41,7 +41,7 @@ internal fun FrameNews(fleet: Fleet) {
         if (note == null || told == null) return@LaunchedEffect
         if (ListFoot.note === note) ListFoot.note = null
         val back = note.undo
-        notices.say(Notice(told, if (back == null) null else undo, failed = note.failed, tag = "list-foot", actionTag = "list-undo", ofList = true) { back?.invoke() })
+        notices.say(Notice(told, if (back == null) null else undo, failed = note.failed, tag = "list-foot", actionTag = "list-undo", ofList = note.ofList) { back?.invoke() })
     }
 }
 
