@@ -711,7 +711,7 @@ impl Row {
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
-            Row::Writer => "When the message is left empty, or you press Write message. By default the workspace's own agent.".into(),
+            Row::Writer => "When the message is left empty, or you press the star beside it. By default the workspace's own agent.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
@@ -3533,7 +3533,7 @@ const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures Onl
 /// a Terminal is never typed to.
 fn pull_tell_about(level: &str) -> String {
     let covers = pull_tell_covers(level);
-    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
+    format!("{covers} Each pull request may choose otherwise, in its page's “…”. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
 }
 
 /// What a choice of "Tell the agent" covers, in a sentence.

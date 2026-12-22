@@ -674,6 +674,7 @@
 "%@ approved it." = "%@ onayladı.";
 "%@ asked for changes." = "%@ değişiklik istedi.";
 "A review came." = "Bir inceleme geldi.";
+"Stopped telling the agent after %@ comments in a row. Turn Tell the Agent on again to go on." = "Art arda %@ yorumdan sonra ajana söylemeyi bıraktı. Devam etmek için ajana haber vermeyi yeniden açın.";
 "Stopped telling the agent after %@ comments in a row. Open the eye again to go on." = "Art arda %@ yorumdan sonra ajana söylemeyi bıraktı. Devam etmek için gözü yeniden açın.";
 "The agent was not told: no agent runs in a Terminal of this workspace." = "Ajana söylenmedi: bu çalışma alanının hiçbir Terminal’inde ajan çalışmıyor.";
 "The agent may not have heard: its chat did not answer in time, and Moonship does not send anything twice." = "Ajan duymamış olabilir: sohbeti zamanında yanıt vermedi ve Moonship hiçbir şeyi iki kez göndermez.";

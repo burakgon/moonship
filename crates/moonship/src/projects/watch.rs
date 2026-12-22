@@ -170,7 +170,7 @@ fn look() {
                 note.tell = "off".into();
                 note.event += 1;
                 note.what = "quiet".into();
-                note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Open the eye again to go on.");
+                note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Turn Tell the Agent on again to go on.");
                 true
             });
             continue;

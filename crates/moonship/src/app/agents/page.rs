@@ -759,7 +759,7 @@ impl Agents {
         layout
     }
 
-    /// The variables as rows, from `y` down, under the label Environment at
+    /// The variables as rows, from `y` down, under the label Variables at
     /// `x`: over the first a caption for each column, then each its name
     /// and its value in two fields and an × in a column of its own, the
     /// value dotted with an eye where its name looks like a key's; what is
@@ -1187,7 +1187,7 @@ impl Agents {
                 // One that signs in by itself, on a key, has no choice: the
                 // row says so in the detail's words.
                 parts.push((Part::Words(format!("As {} signs in by itself", adding.agent.title()), Ink::Label, Style::Quiet), row));
-                note(&mut parts, &mut y, &format!("{} signs in with a key of its own: give it under Environment.", adding.agent.title()), said(Control::Home));
+                note(&mut parts, &mut y, &format!("{} signs in with a key of its own: give it under Variables.", adding.agent.title()), said(Control::Home));
             }
             // What only a computer of 0.27 or later takes.
             if !setup {
@@ -3135,7 +3135,7 @@ mod tests {
         page.choose_agent(Agent::Pi);
         let described = page.describe((2720, 1700), 2.);
         assert!(!described.contains("agents-new-sign-in"), "{described}");
-        assert!(described.contains(" | As Pi signs in by itself\n") && described.contains(" | Pi signs in with a key of its own: give it under Environment.\n"), "{described}");
+        assert!(described.contains(" | As Pi signs in by itself\n") && described.contains(" | Pi signs in with a key of its own: give it under Variables.\n"), "{described}");
     }
 
     #[test]
