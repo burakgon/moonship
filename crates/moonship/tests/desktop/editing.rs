@@ -900,6 +900,34 @@ fn cut_takes_what_is_selected_out_of_a_file_a_search_and_a_task() {
     cuts(&mut app, "a task");
 }
 
+/// A text beside the others that is not all UTF-8: it is only read, in a view
+/// of its own, as one too large to be edited is.
+fn only_read(host: &Client) {
+    let orbit = host.0.join("Orbit");
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("old.txt"), [&b"a line of an old file\n".repeat(20)[..], b"\xff\n"].concat()).unwrap();
+}
+
+/// In a file that is only read, Select All is of the field that has the keys,
+/// of Find or of Go to Line, and else of the file.
+#[test]
+fn select_all_in_a_file_only_read_is_of_the_field_that_has_the_keys() {
+    let host = Client::new();
+    only_read(&host);
+    let mut app = start(&host);
+    app.click("explorer-file old.txt");
+    see(&mut app, "\nfiles seen big ");
+    for (command, words) in [(8, "an old"), (322, "12")] {
+        app.ask(&format!("command {command}"));
+        app.ask(&format!("commit {words}"));
+        app.ask("select-all");
+        assert_eq!(copied(&mut app), words);
+        press(&mut app, 0, ESCAPE);
+    }
+    app.ask("select-all");
+    assert!(copied(&mut app).starts_with("a line of an old file\na line"), "{}", app.scene());
+}
+
 #[test]
 fn cut_takes_what_is_selected_out_of_every_card() {
     let host = Client::new();

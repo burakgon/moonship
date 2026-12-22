@@ -1584,7 +1584,12 @@ impl Big {
         }
     }
 
+    /// All that its field says, where one has the keys, else all its text.
     fn select_all(&mut self) {
+        if let Some(f) = self.field() {
+            f.select_all();
+            return;
+        }
         self.chosen = Some((0, self.info.size));
         self.marked = None;
     }
