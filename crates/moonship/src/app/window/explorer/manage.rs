@@ -533,16 +533,21 @@ impl Viewer {
         if !self.explorer.focused || self.explorer.filter.is_some() {
             return false;
         }
+        // Typing finds in the tree, and so does what is pasted: from the
+        // first of the keys that make a letter on.
+        let types = match event {
+            Event::Text(text) | Event::Paste(text) | Event::Marked { text, .. } => !text.trim().is_empty(),
+            Event::Key(k) => k.kind == Some(KeyKind::Down) && crate::app::text_keys::types(k),
+            _ => false,
+        };
+        if types {
+            self.find_in_tree(view, None);
+            self.tree_search_input(view, event);
+            return true;
+        }
         let l = Layout::new(panel, self.glyphs.scale, &self.explorer);
         match event {
-            Event::Text(text) => {
-                // Typing finds in the tree.
-                if !text.trim().is_empty() {
-                    self.find_in_tree(view, None);
-                    self.tree_search_input(view, &Event::Text(text.clone()));
-                }
-                true
-            }
+            Event::Text(_) | Event::Paste(_) => true,
             Event::Copy => {
                 self.copy_chosen(view, true);
                 if std::mem::take(&mut self.copy_wanted) {

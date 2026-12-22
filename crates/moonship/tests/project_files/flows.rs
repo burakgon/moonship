@@ -1225,6 +1225,35 @@ fn the_search_over_the_files_takes_what_is_typed_while_the_folder_is_read() {
     assert!(pair.there.ok(&["read", &id]).trim().is_empty());
 }
 
+/// While the list of files has the keys, what is typed or pasted finds a
+/// file among them, also a name that begins with a letter of two keys. None
+/// of it goes to the Terminal beside the list.
+#[test]
+fn what_is_typed_or_pasted_over_the_files_finds_among_them() {
+    let host = Client::new();
+    let (id, doc) = fixture(&host);
+    fs::write(doc.with_file_name("Édition.md"), "# Notes\n").unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    app.show_files("folder Tests");
+    let mut finds = |typed: &dyn Fn(&mut App), words: &str, path: &str| {
+        // A press on a folder gives the list the keys.
+        app.click("explorer-folder Tests");
+        typed(&mut app);
+        until(|| {
+            let scene = app.scene();
+            scene.lines().any(|line| line.starts_with("explorer find ") && line.ends_with(&format!(" text {words}"))) && scene.contains(&format!("\nexplorer-result {path} "))
+        });
+        send_key(&mut app, 0x35, 0);
+        until(|| !app.scene().contains("\nexplorer-result "));
+    };
+    finds(&|app| type_keys(app, "colo"), "colo", "Sources/Colors.swift");
+    finds(&|app| type_made(app, &host), "é", "Sources/Édition.md");
+    finds(&|app| assert!(app.ask("paste colors").starts_with("ok")), "colors", "Sources/Colors.swift");
+    assert_eq!(host.ok(&["read", &id]).trim(), "");
+}
+
 #[test]
 fn a_delayed_read_cancels_back_to_the_review_and_never_replays_a_save() {
     let pair = Pair::new();
