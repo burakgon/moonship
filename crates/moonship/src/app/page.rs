@@ -120,6 +120,12 @@ pub type Say<'s> = dyn FnMut(Part, Rect, &str) + 's;
 /// The page's `say` when nothing listens.
 pub fn quiet(_: Part, _: Rect, _: &str) {}
 
+/// What was written on in a field after `sent` went from it, where what is
+/// in it begins with that.
+pub fn after_sent(written: &str, sent: &str) -> Option<String> {
+    Some(written.trim_start().strip_prefix(sent.trim())?.trim_start().to_owned())
+}
+
 /// Names in a sentence: "orbit", "orbit and atlas", "orbit, atlas and
 /// lumen"; of more than three, two and how many more.
 pub fn names(all: &[String]) -> String {

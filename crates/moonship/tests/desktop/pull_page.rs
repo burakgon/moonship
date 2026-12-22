@@ -463,6 +463,35 @@ fn a_review_refused_keeps_its_words_to_send_again() {
     assert!(app.scene().contains(" text Reads well.\n") && !writes(&host).contains("addPullRequestReview"), "{}", app.scene());
 }
 
+/// Words typed on while what was written before them is on its way stay in
+/// their field alone once that is taken: GitHub has it, and it is not there
+/// to be sent once more.
+#[test]
+fn words_written_on_after_a_comment_or_a_review_went_stay_without_it() {
+    let host = Client::new();
+    let mut app = reviewing(&host);
+    // What it is asked to do is answered with the page, a second late.
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    app.at_once(&[COMMAND_RETURN.to_owned(), "commit  One thing more.".to_owned()]);
+    until(|| app.scene().lines().any(|line| line.starts_with("pr review-field ") && line.ends_with(" text Reads well. One thing more.")));
+    until(|| app.scene().lines().any(|line| line.starts_with("pr review-field ") && line.ends_with(" text One thing more.")));
+    until(|| submits(&app.scene()));
+    app.click("pr tab-conversation");
+    for field in ["pr comment-field", "pr reply-0"] {
+        see(&mut app, &format!("\n{field} "));
+        app.click(field);
+        app.ask("paste Two rows.");
+        until(|| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(" focus text Two rows.")));
+        app.at_once(&[COMMAND_RETURN.to_owned(), "commit  Or three?".to_owned()]);
+        until(|| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(" text Two rows. Or three?")));
+        until(|| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(" text Or three?")));
+        app.ask(COMMAND_RETURN);
+        until(|| app.scene().lines().any(|line| line.starts_with(field) && line.ends_with(" text ")));
+    }
+    let sent = writes(&host);
+    assert_eq!((sent.matches("Reads well.").count(), sent.matches("Two rows.").count(), sent.matches("Or three?").count()), (1, 2, 2), "{sent}");
+}
+
 /// The review's card put away, by Esc, by its button or by a press beside it,
 /// comes back with the words written in it.
 #[test]

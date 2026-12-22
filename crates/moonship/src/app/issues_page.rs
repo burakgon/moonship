@@ -442,7 +442,7 @@ impl Unsent {
     /// was written on after a comment went.
     fn taken(&mut self, place: Place, sent: &Sent) {
         self.change(place, |words| match sent.first().map(String::as_str) {
-            Some("comment") if let Some(rest) = after_sent(&words.comment, sent) => words.comment = rest,
+            Some("comment") if let Some(rest) = sent.get(1).and_then(|sent| page::after_sent(&words.comment, sent)) => words.comment = rest,
             Some("edit") if words.edit.as_ref().is_some_and(|edit| same_edit(&edit.now.0, &edit.now.1, sent)) => words.edit = None,
             // Changed on since it was saved: what was saved is the issue's.
             Some("edit") => {
@@ -459,12 +459,6 @@ impl Unsent {
 fn number_made(result: &Result<String, String>) -> Result<u64, String> {
     let text = result.as_ref().map_err(String::clone)?;
     J::parse(text).and_then(|told| told.num("number")).filter(|n| *n >= 1.).map(|n| n as u64).ok_or_else(|| "Its answer could not be read.".into())
-}
-
-/// What was written on after a comment went, where what is in its field
-/// begins with it.
-fn after_sent(written: &str, sent: &Sent) -> Option<String> {
-    Some(written.trim_start().strip_prefix(sent.get(1)?.as_str())?.trim_start().to_owned())
 }
 
 /// Whether two texts of an issue say the same: GitHub may end its lines in
@@ -937,7 +931,7 @@ impl IssuesPage {
     fn sent(&mut self, sent: &Sent) {
         match sent.first().map(String::as_str) {
             Some("comment") => {
-                if let Some(rest) = after_sent(&self.comment.field.value, sent) {
+                if let Some(rest) = sent.get(1).and_then(|sent| page::after_sent(&self.comment.field.value, sent)) {
                     self.comment = Editor::chat(rest);
                 }
             }

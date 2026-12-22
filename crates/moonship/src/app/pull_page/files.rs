@@ -514,7 +514,8 @@ impl PullPage {
         shared.sending = false;
         match (text, failed) {
             (_, Some(why)) => shared.says = Some(why),
-            (Some(text), None) if shared.field.as_ref().is_some_and(|field| field.editor.field.value.trim() == text) => shared.field = None,
+            // Words written on since stay for another.
+            (Some(text), None) if shared.field.as_mut().is_some_and(|field| super::sent_from(&mut field.editor, text)) => shared.field = None,
             _ => {}
         }
     }

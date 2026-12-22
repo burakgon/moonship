@@ -197,6 +197,17 @@ struct Armed {
     anyway: bool,
 }
 
+/// Takes what was sent out of its field, where what was written on since
+/// stays. Whether nothing was.
+fn sent_from(editor: &mut Editor, sent: &str) -> bool {
+    let Some(rest) = super::page::after_sent(&editor.field.value, sent) else { return false };
+    if !rest.is_empty() {
+        *editor = Editor::commit(rest);
+        return false;
+    }
+    true
+}
+
 /// The presses that change where the pull request stands: one at a time.
 fn changes_state(spot: Spot) -> bool {
     matches!(spot, Spot::Merge | Spot::Shut | Spot::Auto | Spot::AutoOff | Spot::Enqueue | Spot::Dequeue | Spot::Update | Spot::Ready | Spot::Reopen)
@@ -762,10 +773,11 @@ impl PullPage {
                         Ok(page) => {
                             self.read_more(view);
                             // What was sent goes from its field; words typed
-                            // since, and a field the person went on to, stay.
+                            // on since, and a field the person went on to,
+                            // stay.
                             match sent {
                                 Sent::Reply { thread, text } => {
-                                    if self.replies.get(&thread).is_some_and(|editor| editor.field.value == text) {
+                                    if self.replies.get_mut(&thread).is_some_and(|editor| sent_from(editor, &text)) {
                                         self.replies.remove(&thread);
                                         let typing = self.focus.and_then(|focus| match focus {
                                             Spot::Field(at) => self.page.as_ref().and_then(|page| page.threads.get(at)),
@@ -777,7 +789,7 @@ impl PullPage {
                                     }
                                 }
                                 Sent::Comment(text) => {
-                                    if self.comment.field.value == text {
+                                    if sent_from(&mut self.comment, &text) {
                                         self.comment = Editor::commit(String::new());
                                         if self.focus == Some(Spot::CommentField) {
                                             self.focus = None;
@@ -796,13 +808,14 @@ impl PullPage {
                                 // Taken: its card goes, unless it was
                                 // written on since.
                                 Sent::Review(text) => {
-                                    if self.review.as_ref().is_some_and(|review| review.editor.field.value == text) {
-                                        self.review = None;
-                                        if self.focus == Some(Spot::ReviewField) {
-                                            self.focus = None;
-                                        }
-                                    } else if let Some(review) = &mut self.review {
+                                    if let Some(review) = &mut self.review {
                                         review.sending = false;
+                                        if sent_from(&mut review.editor, &text) {
+                                            self.review = None;
+                                            if self.focus == Some(Spot::ReviewField) {
+                                                self.focus = None;
+                                            }
+                                        }
                                     }
                                 }
                                 Sent::Change(text) => {
