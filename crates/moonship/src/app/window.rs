@@ -4006,8 +4006,9 @@ impl Viewer {
             card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
         // Settings and the pages of the middle take the place of what is
-        // there: a diff page or a file waits under them, as it is, and is
-        // drawn again once they have gone (0.31, one surface at a time).
+        // there: a diff page, a file or New Workspace waits under them, as it
+        // is, and is drawn again once they have gone (0.31, one surface at a
+        // time).
         let middle = self.screen.is_some() || self.middle_open();
         if let Some(changes) = self.changes.as_mut().filter(|_| !middle) {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
@@ -4023,8 +4024,10 @@ impl Viewer {
         if !middle {
             self.draw_pull_page(view, &mut over, pull_files);
         }
-        self.draw_new_work(view, &mut over);
-        if veiled && let Some(bar) = &self.bar {
+        if self.screen.is_none() {
+            self.draw_new_work(view, &mut over);
+        }
+        if veiled && self.screen.is_none() && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
             framed = over.len();
             self.draw_panel(view, behind, &mut over);

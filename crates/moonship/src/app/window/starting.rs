@@ -959,7 +959,7 @@ impl Viewer {
 
     pub(super) fn describe_starting(&self) -> String {
         let (size, scale) = (self.size, self.glyphs.scale);
-        let page = match (&self.bar, &self.starting.card, self.page_room()) {
+        let page = match (&self.bar, self.starting.card.as_ref().filter(|_| self.screen.is_none()), self.page_room()) {
             (Some(bar), Some(card), Some(room)) => card.describe(bar, room),
             _ => String::new(),
         };
