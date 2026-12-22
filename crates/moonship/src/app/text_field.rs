@@ -63,10 +63,11 @@ impl PartialEq for History {
 
 impl Eq for History {}
 
-/// Where a field began to show its text when it was last looked at. It says
-/// nothing of the text: two fields that differ in it alone are equal.
+/// Where a field began to show its text when it was last looked at, and
+/// whether it had not the keys then. It says nothing of the text: two fields
+/// that differ in it alone are equal.
 #[derive(Clone, Debug, Default)]
-struct Scrolled(std::cell::Cell<usize>);
+struct Scrolled(std::cell::Cell<usize>, std::cell::Cell<bool>);
 
 impl PartialEq for Scrolled {
     fn eq(&self, _: &Self) -> bool {
@@ -519,7 +520,9 @@ impl TextField {
                 chrome.secondary,
             );
         }
-        let start = f.start_in(style, field, &v, cursor, scale);
+        // Without the keys it is read from its beginning.
+        let start = if focused { f.start_in(style, field, &v, cursor, scale) } else { 0 };
+        f.scrolled.1.set(!focused);
         // A caret is as high as the text, not as a tall field.
         let height = (field.height - px(14.)).clamp(0, px(style.font().0 + 5.5));
         let caret = |i: usize| Rect {
@@ -544,8 +547,9 @@ impl TextField {
             }
         }
         p.marks.push(Mark::Clip(Some(field)));
+        let width = measure(&v[start..], scale);
         let line = Rect {
-            width: measure(&v[start..], scale) + px(5.),
+            width: if focused || width <= field.width { width + px(5.) } else { field.width },
             ..field
         };
         p.text(line, &v[start..], style, Align::Start, chrome.label);
@@ -662,6 +666,11 @@ impl TextField {
 
     pub(super) fn locate_in(&mut self, style: Style, x: f64, r: Rect, scale: f64, extend: bool, clicks: usize) {
         let offset = x - r.x as f64;
+        // Pressed while it had not the keys, it showed its beginning.
+        if self.scrolled.1.take() && !extend {
+            self.scrolled.0.set(0);
+            self.cursor = 0;
+        }
         let start = self.start_in(style, r, &self.value, self.cursor, scale);
         let measure = |text: &str, scale: f64| (style.wide(text) * scale).round() as i32;
         let points: Vec<usize> = edges(&self.value[start..]).iter().map(|at| start + at).collect();
@@ -839,6 +848,30 @@ mod tests {
 
     fn place(room: i32) -> Place {
         Place { x: 40, room, style: Style::Heading }
+    }
+
+    #[test]
+    fn a_field_without_the_keys_shows_its_beginning_and_a_press_finds_its_place_there() {
+        let r = Rect { x: 100, y: 0, width: 300, height: 56 };
+        let shows = |field: &TextField, focused: bool| {
+            let mut marks = Vec::new();
+            let mut p = Paint { marks: &mut marks, scale: 2. };
+            field.paint_in(Style::Mono, &mut p, &crate::app::theme::DARK, r, focused, "");
+            marks.iter().find_map(|m| if let Mark::Label { text, .. } = m { Some(text.to_string()) } else { None }).unwrap()
+        };
+        let mut field = TextField::new(LONG.into(), false);
+        // Its cursor is at its end, which it shows only while it is typed in.
+        assert!(LONG.ends_with(&shows(&field, true)) && shows(&field, true) != LONG);
+        assert!(shows(&field, false).starts_with("/opt/homebrew"));
+        // Pressed at its left edge, the cursor is before what stands there.
+        field.locate_in(Style::Mono, f64::from(r.x + 2), r, 2., false, 1);
+        assert_eq!(field.cursor, 0);
+        assert!(shows(&field, true).starts_with("/opt/homebrew"));
+        // Pressed again while it has the keys: at what it shows then.
+        field.set_cursor(LONG.len(), false);
+        shows(&field, true);
+        field.locate_in(Style::Mono, f64::from(r.x + 2), r, 2., false, 1);
+        assert!(field.cursor > 20, "{}", field.cursor);
     }
 
     #[test]
