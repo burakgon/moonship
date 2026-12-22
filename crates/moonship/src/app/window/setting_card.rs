@@ -2,6 +2,7 @@
 //! settings file, its own line and no other, and shows at once behind it.
 use super::*;
 use crate::app::settings_screen::{Answer, Now, Outcome, Part, Section, SettingsScreen};
+use crate::app::text_keys;
 
 /// A card opened from Settings that stands over it: drawn over Settings
 /// and its page, with the scrim of its own between, and given every event
@@ -190,6 +191,20 @@ impl Viewer {
                 view.request_frame();
             }
             return false;
+        }
+        // The sign its search field shows goes there from everywhere in
+        // Settings but a field, or a command whose keys are being set.
+        if let Event::Key(key) = event
+            && key.kind == Some(KeyKind::Down)
+            && key.text == "/"
+            && text_keys::types(key)
+            && self.hooking.is_none()
+            && !self.typing()
+            && let Some(card) = self.screen.as_mut().filter(|card| card.keys.is_none())
+        {
+            card.find();
+            view.request_frame();
+            return true;
         }
         // A page of Settings takes what is pressed in its place and the
         // keys; the list at the left and the crumb are Settings'.

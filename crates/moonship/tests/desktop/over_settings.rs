@@ -101,6 +101,38 @@ fn the_sheets_list_is_scrolled_to_every_action_and_to_all_that_was_found() {
     inside(&mut app);
 }
 
+/// The sign that Settings' search field shows has the keys go there from
+/// all of Settings, but not from a field of its own.
+#[test]
+fn a_slash_goes_to_the_search_of_settings_from_everywhere_but_a_field() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let has_keys = |app: &mut App| app.scene().lines().any(|line| line.starts_with("setting search ") && line.contains(" focus"));
+    for section in ["settings general", "settings projects", "settings agents", "computers"] {
+        app.ask(section);
+        see(&mut app, "\nsetting card ");
+        app.still();
+        assert!(!has_keys(&mut app), "{section}: {}", app.scene());
+        type_keys(&mut app, "/");
+        until(|| has_keys(&mut app));
+        assert_eq!(searched(&mut app), "", "{section}");
+        type_keys(&mut app, "a/b");
+        until(|| searched(&mut app) == "a/b");
+        // Esc lets go of what is searched for.
+        send_key(&mut app, ESCAPE, 0);
+        until(|| searched(&mut app).is_empty());
+        app.click("setting close");
+        until(|| !app.scene().contains("\nsetting card "));
+    }
+    // In a field it is a letter like any other.
+    at_orbits_actions(&mut app);
+    app.click("projects-part new-work");
+    app.click("projects-field branch");
+    type_keys(&mut app, "x/y");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-field branch ") && line.contains(" focused") && line.contains("x/y")));
+    assert!(!has_keys(&mut app), "{}", app.scene());
+}
+
 /// The setup of a project is changed from the New Workspace page in Settings,
 /// which stands over the page and has the commands that are its own: Select
 /// All is of its field, Find of its search, Close closes Settings, and what

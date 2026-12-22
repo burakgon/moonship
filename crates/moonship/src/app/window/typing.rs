@@ -59,7 +59,7 @@ impl Viewer {
 
     /// Whether text has the keyboard. It asks what is in front in the order
     /// [`Viewer::handle`] gives it a key.
-    fn typing(&self) -> bool {
+    pub(super) fn typing(&self) -> bool {
         if self.confirmation.is_some() || self.notes.is_some() || self.opening() || self.hooking.is_some() {
             return false;
         }
