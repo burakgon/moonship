@@ -222,10 +222,9 @@ struct NearbyStep: View {
             quiet("Searching")
         } else if nearby.error != nil {
             again("Search Again", id: "lan-discover") { nearby.start() }
-            Button("Open Settings") {
+            again("Open Settings", id: "lan-settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
-            .buttonStyle(.plain).nearbyRow().listRowSeparator(.hidden)
         }
         if nearby.silent {
             words(
@@ -359,7 +358,7 @@ struct NearbyStep: View {
     }
 
     private func again(_ title: LocalizedStringKey, id: String, act: @escaping () -> Void) -> some View {
-        Button(title, action: act).buttonStyle(.bordered).buttonBorderShape(.capsule)
+        Button(title, action: act).quietWay()
             .nearbyRow().listRowSeparator(.hidden).accessibilityIdentifier(id)
     }
 
