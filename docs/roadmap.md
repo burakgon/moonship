@@ -19,8 +19,8 @@ order can change. Tell us in an
   model and access chips.
 - A card of the computer’s processor, memory and disk, what uses them and
   how to clean up, with Servers in it.
-- On the phones: notifications while the app is closed, notes on lines,
-  Find in Files, talking, and the pictures an agent made.
+- On the phones: notifications while the app is closed, Find in Files,
+  talking, and the pictures an agent made.
 - Hearing with a model on a graphics card on Linux, and the speech engines
   beside Whisper, such as Parakeet.
 - Folding in the editor.
@@ -45,20 +45,19 @@ order can change. Tell us in an
 - Point at Elements does not reach inside a frame of another site, such as a
   video or a payment form.
 - The keys of a place, as against a menu command’s, can’t be changed yet.
-- The phone apps don’t show the card that allows a repository’s own Git
-  hooks: allow them in the window on a computer.
-- The phones run, stop, duplicate and delete scheduled tasks, but don’t make
-  or edit them, and a workspace started from a phone doesn’t get an issue’s
-  pictures.
-- On Android a pull request’s page doesn’t yet reply, resolve, request a
-  review, edit, close, delete the branch, merge when checks pass or join the
-  merge queue, and Changes has no amend, switch branch, rebase or fetch.
+- A repository’s own Git hooks can’t be allowed from a phone: allow them in
+  the window on a computer.
+- A scheduled task’s files can’t be changed on a phone, and a workspace
+  started from an issue on Android doesn’t get its pictures.
+- On the phones a pull request can’t be reopened, merged when its checks pass
+  or added to the merge queue, nor its branch deleted; on the iPhone its
+  title and description can’t be edited.
 - On Android the app can end as its screen closes, in Compose’s own code,
   after you have left it: nothing typed or shown is lost.
-- Moonship manages no MCP servers of its own: each agent’s are in the MCP
-  panel of its chat.
-- An OpenCode typed into a shell stays a Terminal: start it as a chat from
-  the picker. Its chat takes no profile arguments.
+- Moonship manages no MCP servers of its own: each agent’s are in the
+  **MCP Servers** panel of its chat.
+- An OpenCode typed into a shell stays a Terminal: start it as a chat with
+  **+**. Its chat takes no profile arguments.
 - A Pi typed into a shell shows its model’s id on the chip, not its name.
 - Where Codex begins an answer again with no message sent into its turn,
   the chat says nothing of it.
@@ -83,8 +82,8 @@ order can change. Tell us in an
 - Only Whisper models can be downloaded to hear with.
 - Your own agent profiles cannot tidy what you said yet; a service’s model
   can. Speech is not translated, and no word can be given another spelling.
-- The page of pull requests has no saved views or labels, a pull request is
-  one tab per workspace, and a comment goes on one line, not several.
+- A workspace has one tab for pull requests, and a comment goes on one line,
+  not several.
 - Close your temp projects before going back to 0.30: it saves their folders
   as projects. Going back to 0.30.2 and changing a project’s settings there
   loses what is pinned, archived and hidden.
@@ -96,4 +95,5 @@ order can change. Tell us in an
   and a variable’s value is plain text in the profiles file.
 - What an agent may do unasked, and a plan’s fallback, cannot yet be set for
   one project.
-- On Linux the menus show no headings, such as the one over View’s panels.
+- On Linux the main menu shows no headings, such as the one over View’s
+  panels.
