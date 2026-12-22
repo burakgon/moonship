@@ -69,6 +69,39 @@ impl Viewer {
             || self.bar.as_ref().is_some_and(Bar::dragging)
     }
 
+    /// Esc while the pointer holds a tab, an edge or a button, or while the
+    /// list or the panel lies over a narrow window: a tab and an edge go back
+    /// to where they were, a button is not pressed, and the list or the panel
+    /// goes away. Whether there was any of these: what is behind them has no
+    /// Esc then, which stops an agent or refuses what it asks.
+    pub(super) fn let_go(&mut self, view: View) -> bool {
+        let Some(bar) = &mut self.bar else { return false };
+        let mut had = bar.cancel_drag() | self.held.take().is_some();
+        match self.pressed {
+            Some(Pressed::Edge { width, right, .. }) => {
+                had = true;
+                if right {
+                    bar.resize_panel(width);
+                } else if bar.width() != width {
+                    bar.set_width(width);
+                }
+            }
+            Some(Pressed::Tab { .. } | Pressed::Divider(_) | Pressed::BrowserDivider(_)) => had = true,
+            _ => {}
+        }
+        if had {
+            self.pressed = None;
+        } else if self.renaming.is_none() {
+            // A name being written in the list has Esc first.
+            had = bar.peek(false) || bar.peek_panel(false);
+        }
+        if had {
+            self.place();
+            view.request_frame();
+        }
+        had
+    }
+
     /// Whether something is in front that goes away again: a card,
     /// a question, the page new work is written on. A file or a review is a
     /// place of its own.

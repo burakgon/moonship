@@ -20,6 +20,14 @@ use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
 use std::time::{Duration, Instant};
 
+/// The codes of the keys a card reads.
+const RETURN: u16 = 0x24;
+const ENTER: u16 = 0x4c;
+const ESCAPE: u16 = 0x35;
+const TAB: u16 = 0x30;
+const UP: u16 = 0x7e;
+const DOWN: u16 = 0x7d;
+
 /// The keys that allow, as the computer names them.
 const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘⏎" };
 
@@ -484,14 +492,34 @@ impl Talk {
         }
     }
 
+    /// Whether a key is for what is open in the message's field, as without a
+    /// card over it: the menu of files or of commands, since what is written
+    /// is not whole yet; and Esc that ends the drag or the change of a
+    /// waiting message, or gives back what stood in the field before a
+    /// message brought up again. The card has none of these.
+    fn for_the_field(&self, key: &Key) -> bool {
+        let of = &self.composer;
+        if key.composing || self.writing_own() {
+            return false;
+        }
+        match (key.code, key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT)) {
+            (ESCAPE, 0) => of.menu.is_some() || of.drag.is_some() || of.editing.is_some() || of.recall.is_some(),
+            (RETURN | ENTER, 0 | modifiers::OPTION) | (TAB | UP | DOWN, 0) => of.menu.as_ref().is_some_and(|menu| !menu.items.is_empty()),
+            _ => false,
+        }
+    }
+
     /// A key for a card; whether it took it.
     pub fn card_key(&mut self, key: &Key, scale: f64) -> bool {
         // The card the key meets is the one in the conversation now.
         self.follow_ask();
         let Some(ask) = self.open_ask().cloned() else { return false };
+        if self.for_the_field(key) {
+            return false;
+        }
         // What is pressed while an answer is on its way is for no other, nor
         // is what meant the card before.
-        if (self.on_its_way() || self.under_the_press()) && (self.question_shown() || matches!(key.code, 0x24 | 0x4c | 0x35)) {
+        if (self.on_its_way() || self.under_the_press()) && (self.question_shown() || matches!(key.code, RETURN | ENTER | ESCAPE)) {
             return true;
         }
         if !self.held_back() && let Some(a) = &mut self.asking {
@@ -499,7 +527,7 @@ impl Talk {
         }
         let held = key.modifiers;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
-        let enter = matches!(key.code, 0x24 | 0x4c) && !key.composing;
+        let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
         if ask.str("of") == "allow" {
             // ⌘Return allows; Return alone sends words instead, never
             // allows.
@@ -519,16 +547,11 @@ impl Talk {
                 return true;
             }
             // Escape with nothing written is Don't Allow, at once.
-            if key.code == 0x35 && !key.composing && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && self.composer.text().trim().is_empty() {
+            if key.code == ESCAPE && !key.composing && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && self.composer.text().trim().is_empty() {
                 if !self.held_back() && !key.repeat && let Some((no, ..)) = self.choices().into_iter().find(|c| c.3) {
                     self.allow(&no);
                 }
                 return true;
-            }
-            // The menu of files or of commands has Return first, as without
-            // a card: what is written is not whole yet.
-            if enter && held & modifiers::SHIFT == 0 && self.composer.menu.as_ref().is_some_and(|menu| !menu.items.is_empty()) {
-                return false;
             }
             if enter && held & modifiers::SHIFT == 0 && self.a_message() && !self.composer.empty() {
                 if !key.repeat {

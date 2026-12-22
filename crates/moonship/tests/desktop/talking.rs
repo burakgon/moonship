@@ -4180,6 +4180,150 @@ fn a_question_that_comes_over_an_open_panel_is_answered_where_the_panel_was() {
     see(&mut app, "\nparity-panel-memory ready");
 }
 
+/// Esc is for what the pointer holds and for what lies over the window or in
+/// it before a card: an edge being dragged goes back, the list and the panel
+/// over a narrow window go away, a waiting message being dragged stays where
+/// it was, and words chosen in the conversation are let go of. Each such Esc
+/// refused what the agent asked. The next is the card's.
+#[test]
+fn esc_for_what_is_held_or_lies_over_the_window_refuses_nothing() {
+    let host = Client::new();
+    let id = play(&host, &approval(0).replace(r#"["stop","queue","steer"]"#, r#"["stop","queue","steer","move"]"#));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    let escape = |app: &mut App, over: &str| {
+        press(app, 0x35, 0, ["\u{1b}"; 3]);
+        // An answer is with the agent within this.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(answer_of(&host, &id, "i3"), None, "{over}");
+        see(app, "\ntalk-ask i3 0 0 0 0 allow");
+    };
+    let edge = |app: &mut App| rect_of(&app.scene(), "edge sidebar ");
+    let [was, y, wide, high] = edge(&mut app);
+    let (x, y) = (was + wide / 2, y + high / 2);
+    app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {} {y}", x + 40), format!("mouse drag 0 {} {y}", x + 80)]);
+    assert_eq!(edge(&mut app)[0], was + 80, "{}", app.scene());
+    escape(&mut app, "the Sidebar's edge held");
+    assert_eq!(edge(&mut app)[0], was, "{}", app.scene());
+    // Held on, it is dragged no more.
+    app.at_once(&[format!("mouse drag 0 {} {y}", x + 60), format!("mouse up 0 {} {y}", x + 60)]);
+    assert_eq!(edge(&mut app)[0], was, "{}", app.scene());
+
+    host.ok(&["chat", "give", &id, "Then the changelog"]);
+    host.ok(&["chat", "give", &id, "And the old numbers"]);
+    until(|| waiting(&mut app).len() == 2);
+    let rows = waiting(&mut app);
+    let ((first, [_, over, ..]), (second, [x, y, w, h])) = (rows[0].clone(), rows[1].clone());
+    let (x, y) = (x + 60.min(w / 2), y + h / 2);
+    app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse drag 0 {x} {}", (y + over) / 2), format!("mouse drag 0 {x} {}", over - 4)]);
+    escape(&mut app, "a waiting message held");
+    app.ask(&format!("mouse up 0 {x} {}", over - 4));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(waiting(&mut app).iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), [first, second], "{}", app.scene());
+
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-said i1 ");
+    let (x, y) = (x + w / 2, y + h / 2);
+    app.at_once(&[format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
+    assert!(["ok Measure", "ok it"].contains(&app.ask("copy").trim_end()));
+    escape(&mut app, "words chosen in the conversation");
+
+    app.ask("resize 480 700");
+    let listed = |app: &mut App| app.row("local.Orbit").is_some();
+    until(|| !listed(&mut app));
+    app.ask("command 26");
+    until(|| listed(&mut app));
+    escape(&mut app, "the list over a narrow window");
+    assert!(!listed(&mut app), "{}", app.scene());
+    app.ask("command 79");
+    see(&mut app, "\npanel over ");
+    escape(&mut app, "the panel over a narrow window");
+    assert!(!app.scene().contains("\npanel "), "{}", app.scene());
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#)));
+}
+
+/// A question over the field while something is written there, `written` as it
+/// came; it asks once that stands in the field.
+fn asked_over(host: &Client, written: impl FnOnce(&mut App, &str)) -> (App, String) {
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    for name in ["render.rs", "render_test.rs"] {
+        std::fs::write(host.0.join("Orbit").join(name), "fn a() {}\n").unwrap();
+    }
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer","move"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":5000,"hold":true,"set":[{"id":"i3","kind":"ask","turn":"i2","of":"choose","title":"Which shade?","questions":[{"id":"q1","title":"Which shade?","own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"},{"id":"green","name":"Green"}]}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Took it."}]}
+"#;
+    let id = play(host, script);
+    let mut app = open(host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    written(&mut app, &id);
+    assert!(!app.scene().contains("\ntalk-ask "), "the question came before the words: {}", app.scene());
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 choose");
+    // What is typed on as it comes is for the field in any case.
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    see(&mut app, "at 0 chosen  guarded false");
+    (app, id)
+}
+
+/// What is open in the field has its keys though a question stands over it:
+/// the arrows and Return choose in the menu of files, and Esc closes it, gives
+/// up the change of a waiting message, or gives back what stood there before
+/// one was brought up again. Esc passed the question over each time, the
+/// arrows moved among its answers, and Return sent the unfinished words.
+#[test]
+fn what_is_open_in_the_field_has_its_keys_before_a_question() {
+    let asks = |host: &Client, id: &str, app: &mut App, after: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(answer_of(host, id, "i3"), None, "{after}");
+        see(app, " question 1 at 0 chosen  ");
+    };
+    let host = Client::new();
+    let (mut app, id) = asked_over(&host, |app, _| {
+        type_keys(app, "Look at @rend", std::time::Duration::from_millis(10));
+        see(app, "\ntalk-dock menu-1 ");
+    });
+    press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| composer(&mut app).starts_with("Look at @render_test.rs"));
+    asks(&host, &id, &mut app, "Return chose the second file");
+    type_keys(&mut app, "and @rend", std::time::Duration::from_millis(10));
+    see(&mut app, "\ntalk-dock menu-1 ");
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\ntalk-dock menu-"));
+    asks(&host, &id, &mut app, "Esc closed the menu");
+    // Then it is the question's again.
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    drop(app);
+
+    let host = Client::new();
+    let (mut app, id) = asked_over(&host, |app, id| {
+        host.ok(&["chat", "give", id, "Then the changelog"]);
+        until(|| waiting(app).len() == 1);
+        let first = waiting(app)[0].0.clone();
+        app.click(&format!("talk-dock edit-{first}"));
+        until(|| composer(app).starts_with("Then the changelog"));
+    });
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| waiting(&mut app).len() == 1 && composer(&mut app).is_empty());
+    asks(&host, &id, &mut app, "Esc gave the change up");
+    // One brought up again over what is written.
+    drop(app);
+
+    let host = Client::new();
+    let (mut app, id) = asked_over(&host, |app, _| {
+        press(app, 0x7e, 0, ["\u{f700}"; 3]);
+        until(|| composer(app).starts_with("Measure it"));
+    });
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| composer(&mut app).is_empty());
+    asks(&host, &id, &mut app, "Esc gave the empty field back");
+}
+
 /// What was written after a command that could not be done is in the field
 /// again, as it was written, with why over it: the question of a side
 /// question asked before the first answer, or that the agent has no record

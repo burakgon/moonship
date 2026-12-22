@@ -1849,10 +1849,9 @@ impl Viewer {
     }
 
     fn chat_input(&mut self, view: View, event: &Event) -> bool {
-        if (self.pressed.is_some() && matches!(event, Event::Mouse(_)))
+        // The pointer that something holds is not the chat's; the keys are.
+        if (self.pressing() && matches!(event, Event::Mouse(_)))
             || self.has_dialog() && !self.for_terminal(event) {return false;}
-        let Some(bar) = &self.bar else {return false};
-        if bar.dragging() || self.held.is_some() {return false;}
         // The window's own parts know where the pointer is over a chat too:
         // what it left is not lit any more, and the cross of the Pane it is
         // in shows.
@@ -2333,9 +2332,7 @@ impl Viewer {
             Event::Frame => self.draw(view),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
-                if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && self.bar.as_mut().is_some_and(Bar::cancel_drag) {
-                    self.pressed = None;
-                    view.request_frame();
+                if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing && self.let_go(view) {
                     return;
                 }
                 // A key held shows a link under the pointer, and no card's

@@ -726,6 +726,12 @@ impl Talks {
             {
                 talk.step_message(k.code == 0x7d);
             }
+            // Words chosen in the conversation have Esc before a card that
+            // asks: it would answer that.
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && !k.composing && talk.selection.is_some() && talk.open_ask().is_some() => {
+                talk.selection = None;
+                talk.end_selecting();
+            }
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
                 talk.selection = None;
                 talk.key(view, k, scale);

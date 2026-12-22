@@ -1051,6 +1051,9 @@ impl Talk {
                 RETURN | ENTER if shift && primary => return false,
                 ESCAPE => {
                     if self.composer.menu.take().is_some() {
+                    } else if self.composer.drag.take().is_some() {
+                        // The waiting message stays where it was.
+                        self.dock_pressed = None;
                     } else if self.composer.editing.is_some() {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
