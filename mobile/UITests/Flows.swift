@@ -3809,8 +3809,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
         XCTAssertEqual(password.value as? String, written)
         capture("A password that was refused")
-        // The keyboard is back for another one, and Connect stands over it.
+        // The keyboard is back for another one, Connect stands over it, and
+        // why it was refused over that.
         XCTAssertTrue(typing(in: password), app.debugDescription)
+        let read = NSPredicate { _, _ in problem.frame.maxY <= connect.frame.minY + 1 }
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: read, object: nil)], timeout: 5), .completed,
+            "\(problem.frame) under \(connect.frame)")
         // A password's field begins anew.
         app.typeText("moon")
         XCTAssertTrue(problem.waitForNonExistence(timeout: 4), app.debugDescription)
