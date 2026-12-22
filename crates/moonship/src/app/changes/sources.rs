@@ -35,7 +35,7 @@ pub enum Group {
     Top,
     Commits,
     Turns,
-    /// "Show all N commits ›", and "Compare with…".
+    /// "Show All N Commits ›", and "Compare with…".
     More,
     Compare,
 }
@@ -92,7 +92,7 @@ impl Open {
                     continue;
                 }
             }
-            if item.group == Group::More && item.title.starts_with("Show all") && (self.all || !term.is_empty()) {
+            if item.group == Group::More && item.title.starts_with("Show All") && (self.all || !term.is_empty()) {
                 continue;
             }
             let head = match (&self.bases, item.group) {

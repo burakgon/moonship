@@ -680,8 +680,8 @@ impl PullRequest {
     /// The agent's button's words.
     fn write_words(&self) -> String {
         match (&self.writing, &self.writer) {
-            (Some(_), _) => "Stop writing".to_owned(),
-            (None, Some(writer)) => format!("Write both with {}", writer.title),
+            (Some(_), _) => "Stop Writing".to_owned(),
+            (None, Some(writer)) => format!("Write Both with {}", writer.title),
             (None, None) => String::new(),
         }
     }

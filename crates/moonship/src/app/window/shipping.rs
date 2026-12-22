@@ -431,7 +431,7 @@ impl Viewer {
         }
         if commits > 5 {
             let at = items.iter().rposition(|item| item.group == SourceGroup::Commits).map_or(items.len(), |at| at + 1);
-            items.insert(at, SourceItem { title: format!("Show all {commits} commits ›"), end: String::new(), shown: None, name: String::new(), group: SourceGroup::More, held: false });
+            items.insert(at, SourceItem { title: format!("Show All {commits} Commits ›"), end: String::new(), shown: None, name: String::new(), group: SourceGroup::More, held: false });
         }
         for (shown_turn, name, files) in self.chat_turns() {
             let held = shown.as_ref() == Some(&shown_turn);

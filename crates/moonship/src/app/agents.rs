@@ -174,7 +174,7 @@ impl Section {
         end_of(self.connection.version(&profile.id).as_ref(), self.being_updated(profile))
     }
 
-    /// The profiles whose agents "Update N agents" brings up to date there:
+    /// The profiles whose agents "Update N Agents" brings up to date there:
     /// each program that Moonship can update and that is not being updated,
     /// once, by its first profile.
     fn updatable(&self) -> Vec<String> {
@@ -194,7 +194,7 @@ impl Section {
         ids
     }
 
-    /// What "Update N agents" would bring there, each program by its first
+    /// What "Update N Agents" would bring there, each program by its first
     /// profile's title and its versions as its row says them: `Codex
     /// 0.178.0 → 0.179.0`.
     pub fn updates(&self) -> Vec<String> {
@@ -300,11 +300,11 @@ pub(crate) fn rings_and_tiles(drawn: &[super::renderer::Mark<'_>], theme: &super
     (rings, tiles)
 }
 
-/// What "Update N agents" says.
+/// What "Update N Agents" says.
 pub fn update_all_words(n: usize) -> String {
     match n {
-        1 => "Update 1 agent".to_owned(),
-        n => format!("Update {n} agents"),
+        1 => "Update 1 Agent".to_owned(),
+        n => format!("Update {n} Agents"),
     }
 }
 
@@ -777,7 +777,7 @@ pub struct Agents {
     pub asked_program: bool,
 }
 
-/// An Update or "Update N agents" that waits: its button, the section, the
+/// An Update or "Update N Agents" that waits: its button, the section, the
 /// profiles, and when it was pressed.
 struct Pressing {
     spot: Spot,
@@ -942,7 +942,7 @@ impl Agents {
         }
     }
 
-    /// The Update or "Update N agents" pressed, once the versions of its
+    /// The Update or "Update N Agents" pressed, once the versions of its
     /// profiles were read anew, or after `PRESS_WAITS` with those read
     /// last: its section and profiles.
     pub fn pressed(&mut self) -> Option<(usize, Vec<String>)> {
@@ -1980,7 +1980,7 @@ mod tests {
         assert_eq!(section.checked(), Some(now - 300));
         section.profiles = None;
         assert_eq!(section.checked(), None);
-        assert_eq!((update_all_words(1), update_all_words(2)), ("Update 1 agent".into(), "Update 2 agents".into()));
+        assert_eq!((update_all_words(1), update_all_words(2)), ("Update 1 Agent".into(), "Update 2 Agents".into()));
     }
 
     #[test]

@@ -681,7 +681,7 @@ impl Row {
         Some(match self {
             Row::Git(row) => row.line().into(),
             Row::Theme => "Auto follows the system's light and dark.".into(),
-            Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is the blue-grey dark of before.".into(),
+            Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is a blue-grey dark.".into(),
             Row::Light | Row::Font | Row::Size | Row::Version => return None,
             Row::Bar => "What each plan has left, running servers and agent updates.".into(),
             Row::Command => "A program with its arguments, such as /bin/zsh -l. Empty runs your login shell.".into(),
@@ -1060,7 +1060,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
         Part::Dark => match value.rsplit('/').next()? {
             "oled" => "OLED is true black, for screens that switch pixels off.",
-            "slate" => "Slate is the blue-grey dark of before.",
+            "slate" => "Slate is a blue-grey dark.",
             _ => return None,
         }
         .into(),

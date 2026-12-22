@@ -722,8 +722,8 @@ fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_sta
     let place = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!("\nagents-says local.opencode | OpenCode is not installed on {place}."));
     assert_eq!(state(&mut app, "local.opencode", "agents-missing"), " | not installed");
-    // Update 1 agent: Codex alone, for Pi's command is the person's.
-    reads(&mut app, "button agents-update-all local ", " | Update 1 agent");
+    // Update 1 Agent: Codex alone, for Pi's command is the person's.
+    reads(&mut app, "button agents-update-all local ", " | Update 1 Agent");
     // A Codex at work: asked first.
     let script = "printf '\\033]7501;state=working:app=codex\\007'; exec cat";
     let out = guarded(&mut host.command(&["open", "--", "/bin/sh", "-c", script])).output().unwrap();
@@ -1363,7 +1363,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     let _ = kept;
     assert!(said.join(" ").contains("API keys, base URLs and other settings for every start of this profile."), "{}", app.scene());
     // One filled button in sight: the form's.
-    reads(&mut app, "button agents-update-all local ", " plain | Update 1 agent");
+    reads(&mut app, "button agents-update-all local ", " plain | Update 1 Agent");
     app.ask("commit /nowhere/claude");
     send_key(&mut app, RETURN, 0);
     holds(&mut app, "agents-field new-arguments ", " focused");

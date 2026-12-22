@@ -746,7 +746,7 @@ fn an_update_that_ends_at_once_is_followed_by_its_terminal_to_its_end_and_the_ba
     see(&mut app, "\nagents page ");
     row_ends(&mut app, "local.codex", "0.179.0");
     see(&mut app, "\nbutton agents-update-all local ");
-    assert!(line(&mut app, "button agents-update-all local ").ends_with(" | Update 1 agent"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-update-all local ").ends_with(" | Update 1 Agent"), "{}", app.scene());
     send_key(&mut app, ESCAPE, 0);
     host.ok(&["write", &id, "\r"]);
     host.run(&["wait", &id]);

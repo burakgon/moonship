@@ -573,7 +573,7 @@ fn method_words(method: &str) -> &'static str {
 }
 
 impl Agents {
-    /// Update N agents is the one filled button in sight, but while the
+    /// Update N Agents is the one filled button in sight, but while the
     /// form or the pasted variables, whose own main button is, stand open.
     fn update_look(&self) -> Look {
         if self.adding.is_some() || self.env_paste.is_some() { Look::Plain } else { Look::Primary }
@@ -1805,7 +1805,7 @@ impl Agents {
         self.copied.as_ref().is_some_and(|(copied, at)| copied == spot && at.elapsed() < COPIED_FOR)
     }
 
-    /// Whether `spot` is the Update or "Update N agents" that was pressed
+    /// Whether `spot` is the Update or "Update N Agents" that was pressed
     /// and waits.
     fn waits(&self, spot: &Spot) -> bool {
         self.pressing.as_ref().is_some_and(|pressing| pressing.spot == *spot)
@@ -3287,7 +3287,7 @@ mod tests {
         assert!(described.contains(" | Claude Code | Max · 2.1.352 | low 12% left\n"), "{described}");
         assert!(described.contains("agents-account local.codex ") && described.contains(" update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59% left\n"), "{described}");
         assert!(described.contains("\nbutton agents-row-sign-in local.agy "), "{described}");
-        assert!(described.contains("\nbutton agents-update-all local ") && described.contains(" | Update 1 agent\n"), "{described}");
+        assert!(described.contains("\nbutton agents-update-all local ") && described.contains(" | Update 1 Agent\n"), "{described}");
         assert!(described.contains("\nagents-tab studio ") && described.contains("\nagents-missing local.opencode "), "{described}");
         // In fewer words where the row has no room, the last the shortest.
         let lines = |pick: Pick| page.second_lines(section, &pick);
