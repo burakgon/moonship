@@ -509,7 +509,9 @@ fn place(scene: &str, start: &str) -> Option<[i32; 4]> {
 }
 
 /// Whether the row of `profile` and the parts of its detail that have a
-/// place lie apart from each other and within the page.
+/// place lie apart from each other and within the page. Its name and its
+/// model may stand under the page's foot, where the wheel brings them up;
+/// all else is in sight before anything is scrolled.
 #[track_caller]
 fn apart(scene: &str, profile: &str) {
     let page = place(scene, "agents page ").unwrap();
@@ -520,7 +522,9 @@ fn apart(scene: &str, profile: &str) {
         .collect();
     assert!(parts.len() >= 4 && parts.iter().any(|(kind, _)| *kind == "agents-version"), "{scene}");
     for (at, (kind, r)) in parts.iter().enumerate() {
-        assert!(r[0] >= page[0] && r[1] >= page[1] && r[0] + r[2] <= page[0] + page[2] && r[1] + r[3] <= page[1] + page[3], "{kind} out of the page: {scene}");
+        assert!(r[0] >= page[0] && r[1] >= page[1] && r[0] + r[2] <= page[0] + page[2], "{kind} out of the page: {scene}");
+        let further = matches!(*kind, "agents-field name" | "agents-select model");
+        assert!(further || r[1] + r[3] <= page[1] + page[3], "{kind} not in sight: {scene}");
         for (other, o) in &parts[at + 1..] {
             let clear = r[0] + r[2] <= o[0] || o[0] + o[2] <= r[0] || r[1] + r[3] <= o[1] || o[1] + o[3] <= r[1];
             assert!(clear, "{kind} {r:?} and {other} {o:?} overlap: {scene}");
@@ -549,6 +553,13 @@ fn the_version_and_its_button_stay_whole_and_nothing_overlaps_on_the_narrowest_p
         assert!(said == "2.1.352 | 2.1.360 is out" || said == "2.1.352 → 2.1.360 | ", "{said:?} {scene}");
         see(&mut app, "\nbutton agents-update local.claude ");
     }
+    // The model stands under the foot of the narrowest page, and the wheel
+    // brings it up whole.
+    let page = place(&app.scene(), "agents page ").unwrap();
+    let whole = |app: &mut App| place(&app.scene(), "agents-select model ").is_some_and(|r| r[1] >= page[1] && r[1] + r[3] <= page[1] + page[3]);
+    assert!(!whole(&mut app), "{}", app.scene());
+    app.ask(&format!("wheel {} {} -8", page[0] + page[2] - 60, page[1] + page[3] - 100));
+    until(|| whole(&mut app));
     answered(&host);
 }
 
