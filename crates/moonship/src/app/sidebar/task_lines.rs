@@ -1,8 +1,9 @@
 //! A scheduled task's row in the list (0.31): one row a task, not one a
 //! run. It stands in its project, in place of the workspaces its runs
-//! made, with its name, how many runs it had and how its last one went. A
-//! press opens the last run's conversation. What it reads is the tasks
-//! part's (`TaskRows`); the window tells it here as lines.
+//! made, or beside the one its conversation is in, with its name, how many
+//! runs it had and how its last one went. A press opens the last run's
+//! conversation. What it reads is the tasks part's (`TaskRows`); the
+//! window tells it here as lines.
 use super::*;
 
 /// A task as its row draws it.
@@ -17,8 +18,10 @@ pub struct TaskLine {
     pub last: String,
     /// Its last run failed: the second line is in red.
     pub failed: bool,
-    /// The workspaces its runs made, which have no rows of their own.
+    /// The workspaces its runs were in, and whether they made them: those
+    /// have no rows of their own.
     pub workspaces: Vec<String>,
+    pub makes: bool,
     /// Where a press goes: the last run's Terminal, where it is open.
     pub terminal: Option<u32>,
     /// Else its conversation, as Resume a Conversation opens it.
@@ -65,10 +68,12 @@ impl Bar {
         true
     }
 
-    /// Whether workspace `id` of group `at` is a task's run, whose row the
-    /// task's stands in place of.
-    pub(super) fn task_hides(&self, at: usize, id: &str) -> bool {
-        self.list.groups.get(at).is_some_and(|group| group.name == self.list.active) && self.tasks.iter().any(|task| task.workspaces.iter().any(|ws| ws == id))
+    /// Whether a workspace of group `at` was made by a run of a task, whose
+    /// row stands in place of it: a project's own folder never was.
+    pub(super) fn task_hides(&self, at: usize, entry: &list::Entry) -> bool {
+        !entry.own
+            && self.list.groups.get(at).is_some_and(|group| group.name == self.list.active)
+            && self.tasks.iter().any(|task| task.makes && task.workspaces.contains(&entry.workspace))
     }
 
     /// The tasks whose rows stand in the project block of group `at`

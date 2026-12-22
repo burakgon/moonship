@@ -1314,7 +1314,7 @@ impl Bar {
                 let seen: Vec<_> = block
                     .iter()
                     .enumerate()
-                    .filter(|(_, entry)| !self.task_hides(at, &entry.workspace))
+                    .filter(|(_, entry)| !self.task_hides(at, entry))
                     .flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight))
                     .collect();
                 let tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };

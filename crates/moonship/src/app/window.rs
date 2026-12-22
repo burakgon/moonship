@@ -1651,6 +1651,7 @@ impl Viewer {
                     last: if row.last.is_some() { row.last_words() } else if row.on { "Not run yet".to_owned() } else { "Off".to_owned() },
                     failed: row.last.as_ref().is_some_and(super::task_rows::LastRun::failed),
                     workspaces: row.workspaces.clone(),
+                    makes: row.makes,
                     terminal: row.last.as_ref().filter(|last| bar.holds_run(last.terminal, &last.chat, &last.session, &last.workspace)).map(|last| last.terminal),
                     agent: row.last.as_ref().map(|last| last.agent.clone()).unwrap_or_default(),
                     session: row.last.as_ref().map(|last| last.session.clone()).unwrap_or_default(),

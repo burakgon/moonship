@@ -388,16 +388,25 @@ fn the_rows_of_a_computers_tasks_stay_as_it_comes_in_front_again() {
 /// A run of task `id` that ended an hour ago, as its computer keeps it: it
 /// went on in the conversation `KEPT`, in Terminal `terminal`.
 fn ran(host: &Client, id: &str, terminal: u32) {
-    let began = crate::made_up::now() / 1000 - 3600;
-    let ended = began + 60;
-    let run = format!(
-        r#"{{"run":"r1","slot":{began},"how":"clock","began":{began},"ended":{ended},"end":"done","workspace":"w-gone","terminal":{terminal},"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","session":"{KEPT}"}}"#
-    );
+    ran_in(host, id, &["w-gone"], terminal);
+}
+
+/// Runs of task `id` in the conversation `KEPT`, an hour apart, each in the
+/// workspace its Terminal was in then.
+fn ran_in(host: &Client, id: &str, workspaces: &[&str], terminal: u32) {
+    let first = crate::made_up::now() / 1000 - 3600 * workspaces.len() as u64;
+    let runs = workspaces.iter().zip(1u64..).map(|(workspace, n)| {
+        let began = first + (n - 1) * 3600;
+        let ended = began + 60;
+        format!(
+            r#"{{"run":"r{n}","slot":{began},"how":"clock","began":{began},"ended":{ended},"end":"done","workspace":"{workspace}","terminal":{terminal},"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","session":"{KEPT}"}}"#
+        ) + "\n"
+    });
     let tasks = host.0.join("state/tasks");
     assert!(tasks.is_dir(), "{}", tasks.display());
     let folder = tasks.join(id);
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("history"), format!("{run}\n")).unwrap();
+    std::fs::write(folder.join("history"), runs.collect::<String>()).unwrap();
 }
 
 /// The last run of a task is its conversation. Its Terminal ended with it,
@@ -432,6 +441,34 @@ fn a_tasks_last_run_opens_its_conversation_and_no_terminal_that_has_its_number_s
     assert!(!app.scene().contains("\ntasks page "), "{}", app.scene());
     let layout = host.ok(&["layout"]);
     assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).count(), 3, "{layout}");
+}
+
+/// A task that goes on in one conversation has its row beside those of the
+/// workspaces the conversation was in: they are the person's, with all that
+/// is at work there, and stay in the list as it runs.
+#[test]
+fn a_task_in_a_conversation_leaves_the_persons_own_rows_in_the_list() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    agent_in(&host, "Orbit", &[("working", "Reading", "Reviewing the commits")]);
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    crate::made_up::claude_conversation(&host.0, folder.to_str().unwrap(), KEPT, "Review the commits since yesterday.", "Nightly review", crate::made_up::now());
+    let id = |name: &str| {
+        let list = host.ok(&["projects", "list"]);
+        let at = list.split(r#"{"id":""#).find(|one| one.contains(&format!(r#""name":"{name}""#))).unwrap_or_else(|| panic!("{list}"));
+        at.split('"').next().unwrap().to_owned()
+    };
+    host.ok(&["projects", "share", &id("main"), "Second look"]);
+    let told = host.ok(&["tasks", "add", "Nightly review", "--when", "daily 22:00", "--words", "Review them again.", "--conversation", "claude", KEPT]);
+    let review = told.split_once(r#""id":""#).and_then(|(_, rest)| rest.split_once('"')).unwrap_or_else(|| panic!("{told}")).0.to_owned();
+    let mut app = window(&host);
+    until(|| agent_row(&mut app, "local.2").is_some() && app.row("local.Second_look").is_some());
+    ran_in(&host, &review, &[&id("main"), &id("Second look")], 3);
+    app.ask("focus out");
+    app.ask("focus in");
+    row_says(&mut app, &review, " Nightly review | 2 runs | ");
+    assert!(agent_row(&mut app, "local.2").is_some() && app.row("local.Second_look").is_some(), "{}", app.scene());
 }
 
 /// A right press on a task's row in the Sidebar offers its last run, the

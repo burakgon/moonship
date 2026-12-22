@@ -50,9 +50,13 @@ pub struct TaskRow {
     /// How many runs its history holds.
     pub runs: u64,
     pub last: Option<LastRun>,
-    /// The workspaces its runs made that the Core still names, newest
-    /// first: the row stands for them, and they have no rows of their own.
+    /// The workspaces its runs were in that the Core still names, newest
+    /// first.
     pub workspaces: Vec<String>,
+    /// Whether its runs made those: the row stands for them, and they have
+    /// no rows of their own. What one conversation goes on in is the
+    /// person's, and stays in the list beside the row.
+    pub makes: bool,
 }
 
 // The list's row of a task is the frame's to draw (0.31): these are what
@@ -121,6 +125,7 @@ fn row(task: &J) -> Option<TaskRow> {
         runs: task.num("runs").filter(|n| *n >= 0. && *n < 1e9).map_or(0, |n| n as u64),
         last,
         workspaces: task.arr("workspaces").iter().filter_map(J::as_str).take(50).map(|w| w.chars().take(64).collect()).collect(),
+        makes: place.and_then(|place| place.str("kind")) != Some("conversation"),
     })
 }
 
@@ -222,6 +227,7 @@ mod tests {
         assert_eq!((rows[0].count_words(), rows[0].last_words()), ("3 runs".to_owned(), "Today 09:00 · Failed".to_owned()));
         assert_eq!((rows[0].folder.as_str(), rows[0].workspaces.len(), rows[0].last.as_ref().map(|l| l.terminal)), ("/p/orbit", 2, Some(7)));
         assert_eq!((rows[1].runs, rows[1].last.is_none(), rows[1].workspaces.is_empty()), (0, true, true));
+        assert_eq!((rows[0].makes, rows[1].makes), (true, false));
         assert_eq!(words(&rows, "next 18:00".into()), ("1 failed".to_owned(), true));
         assert_eq!(words(&rows[1..], "next 18:00".into()), ("next 18:00".to_owned(), false));
         assert!(read("not json").is_empty() && read(r#"{"tasks":[{"id":5}]}"#).is_empty());
