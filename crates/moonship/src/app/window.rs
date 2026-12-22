@@ -2340,10 +2340,13 @@ impl Viewer {
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
                     && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
                 {
-                    if mouse.modifiers & modifiers::SHIFT == 0 && self.preview_link(view, &uri) {
+                    // With Shift it opens in the default browser: a server
+                    // of another computer's there too, never this one's.
+                    let outside = mouse.modifiers & modifiers::SHIFT != 0;
+                    if self.preview_link(view, &uri, outside) {
                         return;
                     }
-                    if mouse.modifiers & modifiers::SHIFT == 0
+                    if !outside
                         && self.has_browser()
                         && uri
                             .split_once(':')

@@ -31,7 +31,12 @@ pub(super) mod told {
 impl Viewer {
     /// Whether pages can be opened here: on this computer, with Chromium.
     pub(super) fn has_browser(&self) -> bool {
-        !self.connection.remote() && (desktop::browser::available() || self.stand_in.on)
+        !self.connection.remote() && self.browser_there()
+    }
+
+    /// Whether this window has Chromium, whichever computer is in front.
+    pub(super) fn browser_there(&self) -> bool {
+        desktop::browser::available() || self.stand_in.on
     }
 
     /// Tells the browser what to do.

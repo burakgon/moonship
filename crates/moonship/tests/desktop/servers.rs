@@ -211,6 +211,45 @@ fn a_link_to_a_server_in_a_terminal_of_another_computer_opens_it_here_with_its_p
     assert!(answer(connect(here), "GET /x HTTP/1.0\r\nHost: localhost\r\n\r\n").starts_with("HTTP/1.0 200"));
 }
 
+/// A page is of this computer: a server of another one opens in Moonship
+/// beside a Terminal here, and in the default browser with Shift, each
+/// through a port of this computer, never as this computer's own localhost.
+#[test]
+fn a_server_of_another_computer_opens_in_moonships_browser_and_with_shift_in_the_default_one() {
+    if !can_look() {
+        return;
+    }
+    let pair = Pair::new();
+    let server = Server::on(0, &pair);
+    let link = format!("http://localhost:{}/today", server.port);
+    let mut app = at_studio(&pair, &link);
+    app.ask("page on");
+    until(|| pair.there.ok(&["read", "1"]).contains("http://localhost"));
+    let [x, y, ..] = rect_of(&app.scene(), "pane 1 ");
+    until(|| {
+        app.ask(&format!("mouse move 0 {} {} 1 command", x + 28, y + 8));
+        app.ask("link").trim() == format!("ok {link}")
+    });
+    app.ask(&format!("click {} {} 0 command+shift", x + 28, y + 8));
+    until(|| app.ask("links").trim() != "ok");
+    let opened = app.ask("links").trim().to_owned();
+    let port: u16 = opened.strip_prefix("ok http://127.0.0.1:").and_then(|rest| rest.strip_suffix("/today")).unwrap_or_else(|| panic!("{opened}")).parse().unwrap();
+    assert_ne!(port, server.port, "it is this computer's own port");
+    assert!(app.scene().contains("active-computer studio "), "{}", app.scene());
+    assert_eq!(app.ask("page done").trim(), "ok");
+    // Its menu in Search offers both.
+    find(&mut app, server.port);
+    assert_eq!(menu(&mut app)[..2], ["Open in Moonship", "Open in Default Browser"]);
+    for _ in 0..3 {
+        send_key(&mut app, 0x35, 0);
+    }
+    until(|| !app.scene().contains("\nsearch "));
+    app.ask(&format!("click {} {} 0 command", x + 28, y + 8));
+    see(&mut app, "active-computer local ");
+    until(|| app.ask("page done").contains(&format!("open 1 http://127.0.0.1:{port}/today")));
+    assert_eq!(app.ask("links").trim(), opened, "it opened in the default browser too");
+}
+
 #[test]
 fn a_port_kept_for_a_server_reaches_no_other_program_and_closes_with_its_computer() {
     if !can_look() {

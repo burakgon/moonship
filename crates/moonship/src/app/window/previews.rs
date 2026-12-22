@@ -31,11 +31,12 @@ pub(super) enum Open {
     Stop,
 }
 
-/// A link in a Terminal of another computer, until its server is found.
+/// A link to a server of another computer, until that is found.
 pub(super) struct Link {
     servers: Servers,
     port: u16,
     path: String,
+    outside: bool,
 }
 
 // Rewrite only an explicit development URL. Never use terminal-provided
@@ -68,14 +69,15 @@ impl Viewer {
         Servers::new(self.connection.clone(), unavailable, move || waker.wake())
     }
 
-    /// A press on a link to a server of another computer opens it here.
-    pub(super) fn preview_link(&mut self, view: View, uri: &str) -> bool {
+    /// A press on a link to a server of another computer opens it here: in
+    /// Moonship, or `outside` in the default browser.
+    pub(super) fn preview_link(&mut self, view: View, uri: &str, outside: bool) -> bool {
         if !self.connection.remote() {
             return false;
         }
         let Some((secure, port, path)) = development_link(uri) else { return false };
         self.secure_previews = secure;
-        self.linked = Some(Link { servers: self.read_servers(view), port, path });
+        self.linked = Some(Link { servers: self.read_servers(view), port, path, outside });
         self.follow_link(view);
         true
     }
@@ -88,7 +90,7 @@ impl Viewer {
         if link.servers.waits() {
             return;
         }
-        let Some(Link { servers, port, path }) = self.linked.take() else { return };
+        let Some(Link { servers, port, path, outside }) = self.linked.take() else { return };
         if !servers.route.same(&self.connection) {
             return;
         }
@@ -96,7 +98,11 @@ impl Viewer {
             Some(server) => {
                 let mut preview = self.preview(&servers.route, server);
                 preview.path = Some(path);
-                self.open_server(view, preview);
+                if outside {
+                    self.open_preview(view, &preview, Open::Browser);
+                } else {
+                    self.open_server(view, preview);
+                }
             }
             None => self.opening_failed(view, &format!("Nothing listens on port {port} on {}.", servers.route.name())),
         }
@@ -127,8 +133,10 @@ impl Viewer {
         (Rc::new(preview), items)
     }
 
+    /// Where Moonship's browser opens a server, also one of another computer
+    /// that is in front: beside a Terminal of this one.
     fn local_preview(&self) -> Option<Local> {
-        if !self.has_browser() {
+        if !self.browser_there() {
             return None;
         }
         let (route, bar) = self.local_bar()?;

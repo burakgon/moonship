@@ -589,7 +589,7 @@ impl Viewer {
     /// browser, forwarded first from another computer, or where the person
     /// reads pages.
     fn open_address(&mut self, view: View, terminal: u32, url: &str) {
-        if self.preview_link(view, url) {
+        if self.preview_link(view, url, false) {
             return;
         }
         if self.has_browser() {
