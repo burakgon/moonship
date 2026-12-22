@@ -204,35 +204,6 @@ private struct WelcomeRow: View {
     }
 }
 
-struct StatusDot: View {
-    var color: Color
-    var body: some View {
-        Circle().fill(color).frame(width: 7, height: 7)
-            .padding(3).background(color.opacity(0.13), in: .circle)
-    }
-}
-
-struct ToolIcon: View {
-    let name: String
-    let label: LocalizedStringKey
-    /// For symbols without a plus of their own.
-    var adds = false
-    var body: some View {
-        Image(systemName: name).font(.body.weight(.medium))
-            .overlay(alignment: .bottomTrailing) {
-                if adds {
-                    Image(systemName: "plus.circle.fill").font(.caption2.weight(.bold))
-                        .symbolRenderingMode(.palette).foregroundStyle(.background, .tint)
-                        .offset(x: 5, y: 4).accessibilityHidden(true)
-                }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .frame(width: 44, height: 44).contentShape(.rect)
-            .accessibilityLabel(label)
-            .accessibilityShowsLargeContentViewer { Label(label, systemImage: name) }
-    }
-}
-
 /// Put the hit rectangle inside the button label so touches near the
 /// edge of the visible control are delivered to its action.
 struct IconAction: ButtonStyle {

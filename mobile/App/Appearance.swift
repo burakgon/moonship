@@ -1,24 +1,6 @@
 import SwiftUI
 import UIKit
 
-// Small status labels have to remain readable on both light and dark
-// sheets. Keep the system's destructive controls and the terminal palette
-// independent from these semantic colors.
-enum StatusInk: CaseIterable {
-    case working, waiting, finished, error
-    func rgb(dark: Bool) -> UInt32 {
-        switch self {
-        case .working: dark ? 0xa4b9ff : 0x33469f
-        case .waiting: dark ? 0xffb96a : 0x833b00
-        case .finished: dark ? 0x6fdec6 : 0x07624c
-        case .error: dark ? 0xff8d9a : 0x9e243f
-        }
-    }
-    var color: Color {
-        Color.adaptive(light: rgb(dark: false), dark: rgb(dark: true))
-    }
-}
-
 /// The colours of the screens around the Terminal. The two dark looks share
 /// the dark ones.
 enum Ink {

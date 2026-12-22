@@ -61,7 +61,7 @@ struct ConnectionAccessory: View {
             Spacer(minLength: 0)
             if invalidPort {
                 Text(verbatim: "1–65535").monospacedDigit().font(.footnote.weight(.semibold))
-                    .foregroundStyle(StatusInk.waiting.color).lineLimit(1).minimumScaleFactor(0.75)
+                    .foregroundStyle(Ink.waitingText).lineLimit(1).minimumScaleFactor(0.75)
                     .accessibilityLabel("Enter a port from 1 to 65535.")
                     .accessibilityIdentifier(prefix + "-port-range")
                 Spacer(minLength: 0)

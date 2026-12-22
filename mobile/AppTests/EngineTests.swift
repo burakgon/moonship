@@ -296,12 +296,6 @@ struct EngineTests {
     }
 
     @Test func controlsRemainReadableWithLowContrastImportedCursors() {
-        for theme in [Theme.dark, .oled, .light] {
-            for ink in StatusInk.allCases {
-                #expect(Theme.contrast(ink.rgb(dark: theme.isDark), theme.background) >= 4.5)
-                #expect(Theme.contrast(ink.rgb(dark: theme.isDark), theme.backdropRGB) >= 4.5)
-            }
-        }
         var custom = Theme.dark
         for n in stride(from: UInt32(0), through: UInt32(255), by: 5) {
             custom.background = n * 0x010101
