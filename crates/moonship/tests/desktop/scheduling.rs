@@ -477,6 +477,42 @@ fn an_issue_made_while_a_row_of_another_project_was_chosen_is_read_in_its_own() 
     see(&mut app, &format!("#101 · {made_in} · opened"));
 }
 
+/// An edit left half done, and the issue's words written anew by others
+/// meanwhile: it comes back with its own title and their words, and Save
+/// leaves those as they are.
+#[test]
+fn an_edit_left_half_done_undoes_nothing_that_others_wrote_meanwhile() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("resize 1360 1300");
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    let edit = |app: &mut App| {
+        let [x, y, w, h] = last_rect(&app.scene(), "issues button More ");
+        app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
+        app.choose("Edit");
+        see(app, "\nissues title Edit Issue ");
+    };
+    let says = |app: &mut App, field: &str, words: &str| app.scene().lines().any(|line| line.starts_with(&format!("issues field {field} ")) && line.ends_with(words));
+    edit(&mut app);
+    app.ask("commit  18");
+    until(|| says(&mut app, "EditTitle", " nothing on Safari 18"));
+    app.click("issues row #38");
+    see(&mut app, "#38 · Orbit · opened");
+    std::fs::write(host.0.join("gh-state/body-of-41"), "Safari alone does it.").unwrap();
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    edit(&mut app);
+    assert!(says(&mut app, "EditTitle", " nothing on Safari 18") && says(&mut app, "EditBody", " Safari alone does it."), "{}", app.scene());
+    app.click("issues button Save");
+    see(&mut app, " Saved.");
+    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/body-of-41")).unwrap(), "Safari alone does it.");
+    assert!(std::fs::read_to_string(host.0.join("gh-state/title-41")).unwrap().ends_with(" nothing on Safari 18"));
+}
+
 #[test]
 fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it() {
     let host = Client::new();

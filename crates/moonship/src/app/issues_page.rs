@@ -60,6 +60,8 @@ const NOTICE_FOR: Duration = Duration::from_secs(8);
 /// and as it is back.
 const KEPT: &str = "What you wrote for the new issue is kept: New Issue brings it back.";
 const BACK: &str = "What you wrote before is back, as you left it. Cancel lets it go.";
+/// What it says of an edit whose issue others changed since it began.
+const CHANGED: &str = "Others changed this issue since you began: Save puts your words in place of theirs.";
 /// How often an open list is asked again: others change issues too.
 const AGAIN: Duration = Duration::from_secs(60);
 
@@ -342,8 +344,25 @@ type Place = (String, String, u64);
 #[derive(Default)]
 struct Words {
     comment: String,
-    /// Its title and its words, as they were being changed.
-    edit: Option<(String, String)>,
+    edit: Option<Edit>,
+}
+
+/// An edit of an issue: its title and its words as they were being changed,
+/// and as the issue had them when that began.
+struct Edit {
+    now: (String, String),
+    began: (String, String),
+}
+
+impl Edit {
+    /// The edit on the issue as it is by now: what it had left alone is as
+    /// others wrote it since.
+    fn on(self, own: &(String, String)) -> Edit {
+        let part = |now: String, began: String, own: &str| if same_words(&now, &began) { (own.to_owned(), own.to_owned()) } else { (now, began) };
+        let (title, title_began) = part(self.now.0, self.began.0, &own.0);
+        let (body, body_began) = part(self.now.1, self.began.1, &own.1);
+        Edit { now: (title, body), began: (title_began, body_began) }
+    }
 }
 
 /// What was written on the page and not sent, once its issue is no longer
@@ -388,7 +407,13 @@ impl Unsent {
     fn taken(&mut self, place: Place, sent: &Sent) {
         self.change(place, |words| match sent.first().map(String::as_str) {
             Some("comment") if let Some(rest) = after_sent(&words.comment, sent) => words.comment = rest,
-            Some("edit") if words.edit.as_ref().is_some_and(|(title, body)| same_edit(title, body, sent)) => words.edit = None,
+            Some("edit") if words.edit.as_ref().is_some_and(|edit| same_edit(&edit.now.0, &edit.now.1, sent)) => words.edit = None,
+            // Changed on since it was saved: what was saved is the issue's.
+            Some("edit") => {
+                if let (Some(edit), [_, title, body, ..]) = (&mut words.edit, sent.as_slice()) {
+                    edit.began = (title.clone(), body.clone());
+                }
+            }
             _ => {}
         });
     }
@@ -398,6 +423,12 @@ impl Unsent {
 /// begins with it.
 fn after_sent(written: &str, sent: &Sent) -> Option<String> {
     Some(written.trim_start().strip_prefix(sent.get(1)?.as_str())?.trim_start().to_owned())
+}
+
+/// Whether two texts of an issue say the same: GitHub may end its lines in
+/// another way.
+fn same_words(a: &str, b: &str) -> bool {
+    a.trim_end().lines().eq(b.trim_end().lines())
 }
 
 /// Whether an edit still says what was sent of it.
@@ -483,6 +514,8 @@ pub struct IssuesPage {
     who: String,
     /// The title and words of the issue read, being changed (0.31).
     editing: Option<(TextField, Editor)>,
+    /// The issue's title and words as that edit began.
+    began: (String, String),
     /// What the agent of the workspace in front is called, as the window
     /// tells it: its button names it.
     pub agent: Option<String>,
@@ -743,6 +776,7 @@ impl IssuesPage {
             state: "open",
             who: "all".into(),
             editing: None,
+            began: Default::default(),
             agent: None,
             label: None,
             milestone: None,
@@ -867,6 +901,11 @@ impl IssuesPage {
                 }
             }
             Some("edit") if self.editing.as_ref().is_some_and(|(title, body)| same_edit(&title.value, &body.field.value, sent)) => self.editing = None,
+            Some("edit") => {
+                if let [_, title, body, ..] = sent.as_slice() {
+                    self.began = (title.clone(), body.clone());
+                }
+            }
             _ => {}
         }
     }
@@ -899,7 +938,7 @@ impl IssuesPage {
     /// bring back.
     fn leave_edit(&mut self) {
         let Some((title, body)) = self.editing.take() else { return };
-        let edit = (title.value, body.field.value);
+        let (edit, began) = ((title.value, body.field.value), std::mem::take(&mut self.began));
         let own = match &self.shown {
             Some((of, Ok(told))) if Some(*of) == self.written_for => told.get("issue").map(|issue| (issue.str("title").unwrap_or_default().to_owned(), issue.str("body").unwrap_or_default().to_owned())),
             _ => None,
@@ -908,7 +947,7 @@ impl IssuesPage {
         if self.doing().is_none() {
             self.say(format!("What you changed in #{} is kept: Edit brings it back.", place.2), Tone::Plain);
         }
-        UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| words.edit = Some(edit)));
+        UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| words.edit = Some(Edit { now: edit, began })));
     }
 
     /// The issue the comment and the edit are written for, as they are kept.
@@ -1107,7 +1146,16 @@ impl IssuesPage {
         if let Some(doing) = self.doing().filter(|_| self.editing.is_none()) {
             return Some((Tone::Plain, doing, Some(Icon::Spinner(0))));
         }
-        self.notice.as_ref().filter(|(.., at)| at.elapsed() < NOTICE_FOR).map(|(words, tone, _)| (*tone, words.clone(), None))
+        let notice = self.notice.as_ref().filter(|(.., at)| at.elapsed() < NOTICE_FOR).map(|(words, tone, _)| (*tone, words.clone(), None));
+        notice.or_else(|| self.outrun().then(|| (Tone::Warn, CHANGED.into(), None)))
+    }
+
+    /// Whether others changed, since this edit began, what it would save
+    /// over.
+    fn outrun(&self) -> bool {
+        let (Some((title, body)), Some(own)) = (&self.editing, self.own()) else { return false };
+        let theirs = |now: &str, began: &str, own: &str| !same_words(began, own) && !same_words(now, own);
+        theirs(&title.value, &self.began.0, &own.0) || theirs(&body.field.value, &self.began.1, &own.1)
     }
 
     fn send(&self, waker: &Waker, args: Vec<String>, make: impl FnOnce(Result<String, String>) -> Answer + Send + 'static) {
@@ -1710,16 +1758,21 @@ impl IssuesPage {
     }
 
     /// Edit, from the "…" of the issue read: its title and words in the
-    /// fields of a form, or as they were being changed when it was left.
+    /// fields of a form, or as they were being changed when it was left:
+    /// then what others wrote since stays where it was left alone, and where
+    /// it was not the page says so.
     fn edit(&mut self) {
-        let Some(issue) = self.issue() else { return };
-        let own = (issue.str("title").unwrap_or_default().to_owned(), issue.str("body").unwrap_or_default().to_owned());
+        let Some(own) = self.own() else { return };
         let before = self.place().and_then(|place| UNSENT.with_borrow_mut(|unsent| unsent.change(place, |words| words.edit.take())));
-        if before.is_some() {
+        let back = before.is_some();
+        let edit = before.map_or_else(|| Edit { now: own.clone(), began: own.clone() }, |edit| edit.on(&own));
+        self.began = edit.began;
+        self.editing = Some((TextField::new(edit.now.0, false), Editor::chat(edit.now.1)));
+        if self.outrun() {
+            self.notice = None;
+        } else if back {
             self.say(BACK, Tone::Plain);
         }
-        let (title, body) = before.unwrap_or(own);
-        self.editing = Some((TextField::new(title, false), Editor::chat(body)));
         self.focus = Some(Spot::EditTitle);
         self.detail_scroll = 0;
     }
@@ -1765,6 +1818,12 @@ impl IssuesPage {
             Some(((at, n), Ok(told))) if Some(*n) == self.chosen && *at == self.project => told.get("issue"),
             _ => None,
         }
+    }
+
+    /// The title and the words of the issue read, as they are.
+    fn own(&self) -> Option<(String, String)> {
+        let of = |name: &str| self.issue()?.str(name).map(str::to_owned);
+        self.issue().map(|_| (of("title").unwrap_or_default(), of("body").unwrap_or_default()))
     }
 
     /// Brings a form back as it was left.
@@ -3529,6 +3588,45 @@ mod tests {
         assert!(!page.editing.as_ref().unwrap().0.value.contains(" on a Mac"));
         page.leave_edit();
         assert!(UNSENT.with_borrow(|unsent| unsent.words.iter().all(|(_, words)| words.edit.is_none())));
+    }
+
+    #[test]
+    fn an_edit_that_comes_back_leaves_what_others_wrote_since_or_says_that_it_does_not() {
+        let changed = |title: &str, body: &str| {
+            let issue = format!(r#"{{"issue":{{"number":41,"title":"{title}","state":"open","author":"lin","created":0,"body":"{body}","url":"","labels":[],"assignees":[],"pictures":[],"comments":[]}}}}"#);
+            Some(((0, 41), Ok(J::parse(&issue).unwrap())))
+        };
+        let fields = |page: &IssuesPage| page.editing.as_ref().map(|(title, body)| (title.value.clone(), body.field.value.clone())).unwrap();
+        let note = |page: &IssuesPage| page.note().map(|(tone, words, _)| (tone, words));
+        let mut page = page();
+        page.turn_to(0, 41);
+        page.shown = changed("Idle panes redraw", "Every frame.");
+        page.edit();
+        page.editing.as_mut().unwrap().0.insert(" on a Mac", false);
+        // Others wrote its words anew meanwhile: they are in the edit, and
+        // the title is as it was being changed.
+        page.turn_to(0, 40);
+        page.turn_to(0, 41);
+        page.shown = changed("Idle panes redraw", "Every frame.\\r\\nSteps: none.");
+        page.edit();
+        assert_eq!(fields(&page), ("Idle panes redraw on a Mac".into(), "Every frame.\r\nSteps: none.".into()));
+        assert_eq!(note(&page), Some((Tone::Plain, BACK.into())));
+        // The title too: it stays as it is written here, and that is said
+        // for as long as the edit is open, each time it comes back.
+        for _ in 0..2 {
+            page.turn_to(0, 40);
+            page.turn_to(0, 41);
+            page.shown = changed("Panes redraw", "Every frame.\\nSteps: none.");
+            page.edit();
+            assert_eq!(fields(&page).0, "Idle panes redraw on a Mac");
+            assert_eq!(note(&page), Some((Tone::Warn, CHANGED.into())));
+        }
+        // Saved and changed on, it is over its own words, not over others'.
+        let (title, body) = fields(&page);
+        page.editing.as_mut().unwrap().0.insert(" and Linux", false);
+        page.sent(&vec!["edit".into(), title.clone(), body]);
+        page.shown = changed(&title, "Every frame.\\nSteps: none.");
+        assert_eq!(note(&page), None);
     }
 
     #[test]
