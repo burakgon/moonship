@@ -584,6 +584,9 @@ pub struct TasksPage {
     notice: Option<(String, Tone, Instant)>,
     /// The task Delete… asks about, by its computer and id, while it asks.
     deleting: Option<(usize, String)>,
+    /// The task whose "…" was pressed last: its menu is that one's, though
+    /// another is chosen while it stands open.
+    offered: Option<(usize, String)>,
     list_scroll: i32,
     detail_scroll: i32,
     pressed: Option<Spot>,
@@ -869,6 +872,7 @@ impl TasksPage {
             asked: None,
             notice: None,
             deleting: None,
+            offered: None,
             list_scroll: 0,
             detail_scroll: 0,
             pressed: None,
@@ -1378,6 +1382,18 @@ impl TasksPage {
     /// What a menu of the form chose, as `kind:value`.
     pub fn pick(&mut self, waker: &Waker, which: S, value: &str) {
         if matches!(which, S::Actions | S::Page) {
+            if which == S::Actions
+                && let Some((at, id)) = self.offered.take()
+                && self.chosen != Some((at, id.clone()))
+            {
+                if self.sections.get(at).and_then(|section| section.task(&id)).is_none() {
+                    self.say("That task is gone: nothing was done.", Tone::Warn);
+                    return;
+                }
+                self.chosen = Some((at, id));
+                self.detail_scroll = 0;
+                self.ask_history(waker);
+            }
             match value {
                 "duplicate" => self.act(waker, "duplicate"),
                 "delete" => self.deleting.clone_from(&self.chosen),
@@ -2787,6 +2803,7 @@ impl TasksPage {
                 {
                     self.folded.insert(0, Spot::Switch(*at, id.clone()));
                 }
+                self.offered.clone_from(&self.chosen);
                 return Outcome::Menu(S::Actions, laid.spots.rect(page::Part::More).unwrap_or_default());
             }
             Spot::PageMore => {

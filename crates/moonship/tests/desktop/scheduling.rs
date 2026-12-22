@@ -295,6 +295,31 @@ fn the_delete_question_goes_with_its_task_and_never_moves_to_another() {
     assert!(host.ok(&["tasks", "list"]).contains(r#""name":"Nightly review""#));
 }
 
+/// The "…" of a task is that task's as long as its menu stands open: once
+/// the task is deleted elsewhere, what was chosen in it is done to no other.
+#[test]
+fn what_a_tasks_menu_offers_is_never_done_to_the_task_that_took_its_place() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let backup = task(&host, "Backup", "daily 09:00");
+    task(&host, "Nightly review", "daily 22:00");
+    let mut app = window(&host);
+    tasks_on(&mut app, "Backup");
+    app.click("tasks button More");
+    host.ok(&["tasks", "remove", &backup]);
+    until(|| !app.scene().contains("\ntasks row Backup "));
+    see(&mut app, "\ntasks title Nightly review ");
+    app.choose("Duplicate");
+    see(&mut app, "That task is gone: nothing was done.");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(host.ok(&["tasks", "list"]).matches(r#""name":"Nightly review"#).count(), 1);
+    // Its own menu does what it says to it.
+    app.click("tasks button More");
+    app.choose("Duplicate");
+    until(|| host.ok(&["tasks", "list"]).matches(r#""name":"Nightly review"#).count() == 2);
+}
+
 #[test]
 fn a_change_made_while_a_save_is_on_its_way_is_saved_after_it() {
     let host = Client::new();
