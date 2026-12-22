@@ -466,7 +466,7 @@ struct WorkspaceList: View {
             for host in fleet.computers where ids.contains(host.id) { host.conversations.freshen(on: host) }
         }
         .alert(
-            "Rename workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
+            "Rename Workspace", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
         ) {
             TextField("Name", text: $title)
             Button("Rename") {
@@ -721,7 +721,7 @@ struct WorkspaceList: View {
             Button {
                 fleet.startWorkspace()
             } label: {
-                Label("New workspace", systemImage: "plus")
+                Label("New Workspace", systemImage: "plus")
             }
             .accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
@@ -1033,7 +1033,7 @@ struct WorkspaceList: View {
                 if folds {
                     Section {
                         Button(
-                            folded ? String(localized: "Show project") : String(localized: "Fold project"),
+                            folded ? String(localized: "Show Project") : String(localized: "Fold Project"),
                             systemImage: folded ? "chevron.right" : "chevron.down", action: fold)
                     }
                 }
@@ -1348,7 +1348,7 @@ struct WorkspaceList: View {
                         deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
                     }
                 } else {
-                    Button("Remove from list…", systemImage: "minus.circle", role: .destructive) {
+                    Button("Remove from List…", systemImage: "minus.circle", role: .destructive) {
                         deleting = RowAsk(host: host.id, row: .workspace(item.id.word))
                     }
                 }

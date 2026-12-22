@@ -68,31 +68,31 @@ extension Fleet {
             self.compactColumn = .sidebar
             self.searchRequested += 1
         }
-        bind("New workspace", "n") { self.startWorkspace() }
-        bind("Next waiting agent", "j") { self.nextWaitingAgent() }
+        bind("New Workspace", "n") { self.startWorkspace() }
+        bind("Next Waiting Agent", "j") { self.nextWaitingAgent() }
         // A page over the session has the keys: none of them is the Terminal's.
         guard let host = current, let terminal = host.selectedTerminal, showsDetail, openPages.isEmpty else {
             return keys
         }
-        bind("New tab", "t") { self.newTerminal(on: host) }
-        bind("Close tab", "w") { self.closeTab(host, id: terminal.id) }
+        bind("New Tab", "t") { self.newTerminal(on: host) }
+        bind("Close Tab", "w") { self.closeTab(host, id: terminal.id) }
         bind("Find", "f") { if terminal.isFinding { terminal.endFind() } else { terminal.isFinding = true } }
         bind("Changes", "g", [.command, .alternate]) {
             self.open(.changes, of: terminal.id, on: host)
         }
-        bind("Copy mode", "c", [.command, .shift]) { self.panel = .copyMode(host.id, terminal.id) }
+        bind("Copy Mode", "c", [.command, .shift]) { self.panel = .copyMode(host.id, terminal.id) }
         // The history, as the keys of a terminal on the computer read it.
         if !terminal.showingChat && (!terminal.raw || terminal.visible != nil) {
-            bind("Earliest output", UIKeyCommand.inputUpArrow) { terminal.earliestOutput() }
-            bind("Live output", UIKeyCommand.inputDownArrow) { terminal.bottom() }
-            bind("Previous page", UIKeyCommand.inputUpArrow, [.command, .shift]) {
+            bind("Earliest Output", UIKeyCommand.inputUpArrow) { terminal.earliestOutput() }
+            bind("Live Output", UIKeyCommand.inputDownArrow) { terminal.bottom() }
+            bind("Previous Page", UIKeyCommand.inputUpArrow, [.command, .shift]) {
                 terminal.historyPage(forward: false)
             }
-            bind("Next page", UIKeyCommand.inputDownArrow, [.command, .shift]) { terminal.historyPage(forward: true) }
-            bind("Previous prompt", UIKeyCommand.inputUpArrow, [.command, .alternate, .shift]) {
+            bind("Next Page", UIKeyCommand.inputDownArrow, [.command, .shift]) { terminal.historyPage(forward: true) }
+            bind("Previous Prompt", UIKeyCommand.inputUpArrow, [.command, .alternate, .shift]) {
                 terminal.jumpPrompt(forward: false)
             }
-            bind("Next prompt", UIKeyCommand.inputDownArrow, [.command, .alternate, .shift]) {
+            bind("Next Prompt", UIKeyCommand.inputDownArrow, [.command, .alternate, .shift]) {
                 terminal.jumpPrompt(forward: true)
             }
         }
@@ -101,10 +101,10 @@ extension Fleet {
             bind("Terminal \(i + 1)", String(i + 1)) { host.selectFromKeyboard(id) }
         }
         if let index = order.firstIndex(of: terminal.id), order.count > 1 {
-            bind("Previous tab", "[", [.command, .shift]) {
+            bind("Previous Tab", "[", [.command, .shift]) {
                 host.selectFromKeyboard(order[(index + order.count - 1) % order.count])
             }
-            bind("Next tab", "]", [.command, .shift]) { host.selectFromKeyboard(order[(index + 1) % order.count]) }
+            bind("Next Tab", "]", [.command, .shift]) { host.selectFromKeyboard(order[(index + 1) % order.count]) }
         }
         return keys
     }

@@ -31,11 +31,11 @@ struct LiveTrackpad: UIViewRepresentable {
             accessibilityIdentifier = "live-trackpad"
             accessibilityTraits = [.adjustable]
             accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: String(localized: "Move up")) { [weak self] _ in
+                UIAccessibilityCustomAction(name: String(localized: "Move Up")) { [weak self] _ in
                     self?.step(0, -1)
                     return self != nil
                 },
-                UIAccessibilityCustomAction(name: String(localized: "Move down")) { [weak self] _ in
+                UIAccessibilityCustomAction(name: String(localized: "Move Down")) { [weak self] _ in
                     self?.step(0, 1)
                     return self != nil
                 },

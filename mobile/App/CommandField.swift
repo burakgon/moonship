@@ -130,7 +130,7 @@ struct EmptySearch: View {
                 Button {
                     text = ""
                 } label: {
-                    Text("Clear search").fixedSize(horizontal: false, vertical: true)
+                    Text("Clear Search").fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: 44).padding(.horizontal, 14)
                         .background(theme.tint.opacity(0.12), in: .rect(cornerRadius: 16)).contentShape(.rect)
                 }
@@ -313,7 +313,7 @@ private struct ListFilter: ViewModifier {
                         }
                         FilterInput(prompt: prompt, id: id, text: $text, focused: $focused, close: close)
                         if !text.isEmpty {
-                            Button("Clear search", systemImage: "xmark.circle.fill") {
+                            Button("Clear Search", systemImage: "xmark.circle.fill") {
                                 text = ""
                                 focused = true
                             }
@@ -335,7 +335,7 @@ private struct ListFilter: ViewModifier {
                 if enabled {
                     ToolbarItem(placement: .primaryAction) {
                         Button(
-                            visible ? LocalizedStringResource("Close search") : prompt,
+                            visible ? LocalizedStringResource("Close Search") : prompt,
                             systemImage: visible ? "magnifyingglass.circle.fill" : "magnifyingglass"
                         ) {
                             if visible { close() } else { find() }

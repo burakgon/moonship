@@ -304,7 +304,7 @@ private struct NextWaiting: View {
 
     var body: some View {
         let count = fleet.waitingAgents.count
-        Button("Next waiting agent", systemImage: "forward") { fleet.nextWaitingAgent() }
+        Button("Next Waiting Agent", systemImage: "forward") { fleet.nextWaitingAgent() }
             .badge(large ? 0 : count)
             .accessibilityValue(large ? Text(count, format: .number) : Text(verbatim: ""))
             .accessibilityIdentifier("next-waiting")
@@ -399,7 +399,7 @@ struct SessionMenu: View, Equatable {
             } else {
                 Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
                 Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
-                Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                     host.toggleFullScreen(terminal.id)
                 }
                 if work.offers(host) {
@@ -413,8 +413,8 @@ struct SessionMenu: View, Equatable {
             }
         }
         Section {
-            Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, terminal.id) }
-            Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
+            Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, terminal.id) }
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
         }
     }
 }
@@ -447,12 +447,12 @@ struct ComputerState: View {
                     case .online:
                         if let catalog = host.projects.catalog, !fleet.expanded || fleet.visibility == .detailOnly {
                             // The list and its button are out of sight here.
-                            Button("New workspace", systemImage: "plus") {
+                            Button("New Workspace", systemImage: "plus") {
                                 fleet.startWork(on: host)
                             }
                             .prominentAction()
                             .accessibilityIdentifier("first-workspace")
-                            Button("New terminal", systemImage: "terminal") { host.openDefault() }
+                            Button("New Terminal", systemImage: "terminal") { host.openDefault() }
                                 .buttonStyle(.glass)
                                 .accessibilityIdentifier("first-terminal")
                             if !catalog.workspaces.isEmpty {
@@ -467,27 +467,27 @@ struct ComputerState: View {
                                 .accessibilityValue(Text(verbatim: host.profile.name))
                             }
                         } else {
-                            Button("New terminal", systemImage: "terminal") { host.openDefault() }
+                            Button("New Terminal", systemImage: "terminal") { host.openDefault() }
                                 .prominentAction()
                                 .accessibilityIdentifier("first-terminal")
                         }
                         if host.profile.mode == .moonship {
-                            Button("Restore saved layout") { host.perform(.restore) }
+                            Button("Restore Saved Layout") { host.perform(.restore) }
                         } else {
-                            Button("Sessions and tabs") { fleet.panel = .sessions(host.id) }
+                            Button("Sessions and Tabs") { fleet.panel = .sessions(host.id) }
                         }
                     case .login:
-                        Button("Sign in with SSH") { fleet.panel = .login(host.id) }.prominentAction()
+                        Button("Sign In with SSH") { fleet.panel = .login(host.id) }.prominentAction()
                     case .replaced:
                         Text("The computer restarted. Select its new terminals before typing.").foregroundStyle(
                             theme.muted)
-                        Button("Review new terminals") { host.resumeNewKeeper() }.prominentAction()
+                        Button("Review New Terminals") { host.resumeNewKeeper() }.prominentAction()
                     case .idle, .suspended, .stopped:
                         if case .stopped(let error) = host.state {
                             Text(verbatim: error).font(.footnote).foregroundStyle(theme.muted).textSelection(.enabled)
                         }
                         Button("Connect") { fleet.connect(host) }.prominentAction()
-                        Button("Edit computer") { fleet.panel = .computer(host.id) }
+                        Button("Edit Computer") { fleet.panel = .computer(host.id) }
                     }
                 }
                 .controlSize(.large).multilineTextAlignment(.center).padding(28)
@@ -657,7 +657,7 @@ struct PaneView: View {
                     Text(verbatim: message).font(.caption).foregroundStyle(theme.muted)
                     Spacer()
                     if host.shells.targets[terminal.id]?.program == nil {
-                        Button("New shell") { host.startShell(terminal.id, create: true) }
+                        Button("New Shell") { host.startShell(terminal.id, create: true) }
                     } else {
                         Button("Attach") { host.startShell(terminal.id, create: false) }
                     }

@@ -154,7 +154,7 @@ struct WorkControls: View {
                     row { HistoryControls(terminal: terminal, position: position, over: true) }
                 } else if !terminal.hasFoot || terminal.composing || !terminal.canType {
                     row {
-                        GlassCircle("Live output", systemImage: "arrow.down") { terminal.bottom() }
+                        GlassCircle("Live Output", systemImage: "arrow.down") { terminal.bottom() }
                             .accessibilityIdentifier("live-output")
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }

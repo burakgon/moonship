@@ -389,11 +389,11 @@ final class GridView: UIView {
         hold.minimumPressDuration = 0.33
         addGestureRecognizer(hold)
         accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: String(localized: "Next terminal")) { [weak self] _ in
+            UIAccessibilityCustomAction(name: String(localized: "Next Terminal")) { [weak self] _ in
                 self?.terminal?.host?.cycle(1)
                 return self?.terminal != nil
             },
-            UIAccessibilityCustomAction(name: String(localized: "Previous terminal")) { [weak self] _ in
+            UIAccessibilityCustomAction(name: String(localized: "Previous Terminal")) { [weak self] _ in
                 self?.terminal?.host?.cycle(-1)
                 return self?.terminal != nil
             },

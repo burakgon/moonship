@@ -36,7 +36,7 @@ struct TabQuestions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .nameAlert(
-                Text("Rename tab"), item: renaming, text: $name, prompt: Text(verbatim: programTitle),
+                Text("Rename Tab"), item: renaming, text: $name, prompt: Text(verbatim: programTitle),
                 confirm: Text("Rename"), confirmID: "confirm-rename"
             ) { asked, name in
                 guard let host = host(asked.host), host.online else { return }
@@ -63,7 +63,7 @@ struct TabQuestions: ViewModifier {
                     set: { if !$0 { fleet.cancelCloseConfirmation() } }),
                 presenting: asked
             ) { closing in
-                Button("Close tab", role: .destructive) { close(closing, helpers: []) }
+                Button("Close Tab", role: .destructive) { close(closing, helpers: []) }
                     .accessibilityIdentifier("confirm-close")
                 if !closing.helpers.isEmpty {
                     Button("Close with Its Helpers", role: .destructive) { close(closing, helpers: closing.helpers) }

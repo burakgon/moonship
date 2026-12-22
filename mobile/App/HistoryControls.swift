@@ -88,7 +88,7 @@ struct HistoryControls: View {
     private func step(forward: Bool) -> some View {
         let symbol = forward ? "chevron.down.2" : "chevron.up.2"
         let name: LocalizedStringKey =
-            prompts ? (forward ? "Next prompt" : "Previous prompt") : (forward ? "Next page" : "Previous page")
+            prompts ? (forward ? "Next Prompt" : "Previous Prompt") : (forward ? "Next Page" : "Previous Page")
         let ended = prompts ? terminal.previousPrompt(before: position.top) == nil : position.top <= position.start
         return Button {
             if prompts { terminal.jumpPrompt(forward: forward) } else { terminal.historyPage(forward: forward) }

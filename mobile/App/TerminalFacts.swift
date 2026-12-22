@@ -76,7 +76,7 @@ struct PaneOptions: View, Equatable {
             TerminalMenu(host: host, id: terminal.id)
         } label: {
             Image(systemName: "ellipsis").frame(width: 40, height: 36).contentShape(.rect)
-                .accessibilityLabel("Pane options")
+                .accessibilityLabel("Pane Options")
         }
         .accessibilityIdentifier("pane-options-\(terminal.id)")
     }
@@ -102,7 +102,7 @@ struct TerminalMenu: View {
             Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         }
         Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
-        Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
+        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
         if let form = host.terminals[id]?.talkSwitch {
             Button(form.shown, systemImage: form.symbol) { host.showTalk(id, as: form) }
@@ -114,8 +114,8 @@ struct TerminalMenu: View {
                 fleet.changeForm(host, id)
             }
         }
-        Button("Rename tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
-        Button("Close tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
+        Button("Rename Tab…", systemImage: "pencil") { fleet.panel = .rename(host.id, id) }
+        Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: id) }
     }
 }
 

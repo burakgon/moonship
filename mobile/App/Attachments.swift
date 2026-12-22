@@ -151,10 +151,10 @@ struct PreviewUploadButton: View {
                 "Preview uploaded", isPresented: Binding(get: { saved != nil }, set: { if !$0 { saved = nil } }),
                 presenting: saved
             ) { result in
-                Button("Copy path") { UIPasteboard.general.string = result.path }
+                Button("Copy Path") { UIPasteboard.general.string = result.path }
                 if let target = result.upload.terminal, result.upload.canInsert(on: host) {
                     if !target.raw {
-                        Button("Send to agent") {
+                        Button("Send to Agent") {
                             guard result.upload.canInsert(on: host) else { return }
                             if let reference = try? AttachmentReference(
                                 name: result.upload.file.name, path: result.path)
@@ -165,7 +165,7 @@ struct PreviewUploadButton: View {
                             }
                         }
                     }
-                    Button("Insert path") {
+                    Button("Insert Path") {
                         guard result.upload.canInsert(on: host) else { return }
                         if let quoted = try? Shell.pathForPaste(result.path), target.paste(quoted + " ") { dismiss() }
                     }.disabled(!target.canType)

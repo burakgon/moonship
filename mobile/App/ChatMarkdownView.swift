@@ -213,7 +213,7 @@ struct ChatCode: View {
                         .modifier(SaidBy(name: said, words: Self.name(lang)))
                 }
                 Spacer(minLength: 0)
-                ChatCopyButton(name: "Copy code", words: text).padding(.vertical, -14).padding(.trailing, -14)
+                ChatCopyButton(name: "Copy Code", words: text).padding(.vertical, -14).padding(.trailing, -14)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(verbatim: text).chatFont(size: ChatType.code, design: .monospaced)

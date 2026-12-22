@@ -134,11 +134,11 @@ struct CloseNotice: View {
         }
         .frame(maxWidth: 470)
         .contextMenu {
-            Button("Close now", systemImage: "xmark", role: .destructive) { fleet.finishClose(ticket) }
+            Button("Close Now", systemImage: "xmark", role: .destructive) { fleet.finishClose(ticket) }
                 .accessibilityIdentifier("close-now")
         }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: Text("Close now")) { fleet.finishClose(ticket) }
+        .accessibilityAction(named: Text("Close Now")) { fleet.finishClose(ticket) }
         .onChange(of: ticket.valid, initial: true) { _, valid in
             if !valid && fleet.pendingClose === ticket { fleet.cancelClose() }
         }

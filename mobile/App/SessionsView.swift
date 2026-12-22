@@ -78,7 +78,7 @@ struct SessionRows: View {
             if let failure = read.failure {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: failure).font(.system(size: size.line)).foregroundStyle(Ink.secondary)
-                    Button("Try again", action: again).buttonStyle(.borderless).font(.system(size: size.line))
+                    Button("Try Again", action: again).buttonStyle(.borderless).font(.system(size: size.line))
                         .foregroundStyle(Brand.blue)
                 }
                 .padding(.horizontal, size.outside + size.inside).padding(.vertical, 6)
@@ -208,7 +208,7 @@ struct SessionsView: View {
         let read = self.read?.tool == tool ? self.read : nil
         List {
             Section {
-                Button(host.profile.usesMosh ? "New Mosh shell" : "New SSH shell", systemImage: "terminal") {
+                Button(host.profile.usesMosh ? "New Mosh Shell" : "New SSH Shell", systemImage: "terminal") {
                     open(nil, session: "", create: true)
                 }
             }
@@ -232,7 +232,7 @@ struct SessionsView: View {
                             }
                         }
                     }
-                    Button("New tab", systemImage: "plus.rectangle") { switchTab(nil, current) }
+                    Button("New Tab", systemImage: "plus.rectangle") { switchTab(nil, current) }
                 } header: {
                     Text(verbatim: current.session)
                 }
@@ -254,7 +254,7 @@ struct SessionsView: View {
                 }
                 if let failure = read?.failure {
                     Text(verbatim: failure).font(.footnote).foregroundStyle(.secondary)
-                    Button("Try again") { revision = UUID() }
+                    Button("Try Again") { revision = UUID() }
                 } else if let read, read.names.isEmpty, !read.loading {
                     Text("No sessions found").foregroundStyle(.secondary)
                 }
@@ -267,7 +267,7 @@ struct SessionsView: View {
             }
             Section {
                 TextField("Session name", text: fleet.forms.binding(.session(host.id))).literalInput()
-                Button("Create or attach", systemImage: "plus") { open(tool, session: name, create: true) }
+                Button("Create or Attach", systemImage: "plus") { open(tool, session: name, create: true) }
                     .disabled(!Multiplexer.valid(name))
             } footer: {
                 Text(
@@ -276,7 +276,7 @@ struct SessionsView: View {
             }
         }
         .disabled(!host.canInteract)
-        .sheetTitle("Sessions and tabs") { fleet.forms[.session(host.id)] = nil }
+        .sheetTitle("Sessions and Tabs") { fleet.forms[.session(host.id)] = nil }
         .onChange(of: tool) { _, _ in revision = UUID() }
         .onChange(of: host.canInteract) { _, connected in if connected { revision = UUID() } }
         .task(id: revision) { await reload() }

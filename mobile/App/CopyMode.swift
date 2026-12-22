@@ -296,7 +296,7 @@ struct CopyModeView: View {
             }.font(.subheadline.weight(.semibold)).padding(.horizontal, 16).padding(.bottom, 6)
                 .disabled(session.viewport == nil)
         }
-        .sheetTitle("Copy mode")
+        .sheetTitle("Copy Mode")
         .toolbar {
             if counting || character || search {
                 ToolbarItem(placement: .primaryAction) {

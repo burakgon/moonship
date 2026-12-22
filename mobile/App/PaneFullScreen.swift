@@ -17,13 +17,13 @@ struct PaneFullScreenButton: View {
     let terminal: Terminal
     let host: Computer
     var body: some View {
-        Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
             host.toggleFullScreen(terminal.id)
         }
         .labelStyle(.iconOnly)
         .accessibilityIdentifier("pane-fullscreen-\(terminal.id)")
         .accessibilityValue(Text(verbatim: terminal.facts.displayName))
-        .help("Full screen")
+        .help("Full Screen")
     }
 }
 

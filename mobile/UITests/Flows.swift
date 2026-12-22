@@ -139,10 +139,10 @@ final class Flows: XCTestCase {
         menuButton("Files").tap()
     }
 
-    /// Closes the file in front: it is the tab that Close tab closes.
+    /// Closes the file in front: it is the tab that Close Tab closes.
     private func closeFile() {
         sessionMenu().tap()
-        menuButton("Close tab").tap()
+        menuButton("Close Tab").tap()
     }
 
     /// The session's "…" (0.33): the system's own menu at the bar's end, in a
@@ -246,12 +246,12 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// The closing notice's own "Close now", under a long press of it (0.33).
+    /// The closing notice's own "Close Now", under a long press of it (0.33).
     private func closeNow() {
         let notice = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "is closing")).firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 4), app.debugDescription)
         notice.press(forDuration: 1)
-        let now = questionButton("close-now", "Close now")
+        let now = questionButton("close-now", "Close Now")
         // On a slow simulator its time may run out first, which closes it too.
         guard now.waitForExistence(timeout: 4) else { return XCTAssertFalse(notice.exists, app.debugDescription) }
         let place = now.frame
@@ -804,7 +804,7 @@ final class Flows: XCTestCase {
     /// which gets its yes here, or with the row that takes it back. It looks
     /// no longer than it must: that row stays for eight seconds.
     private func closingAnswered() -> Bool {
-        let confirm = questionButton("confirm-close", "Close tab")
+        let confirm = questionButton("confirm-close", "Close Tab")
         let undo = app.buttons["undo-close"].firstMatch
         let deadline = Date().addingTimeInterval(5)
         while Date() < deadline {
@@ -825,7 +825,7 @@ final class Flows: XCTestCase {
         // The key can be lost by the simulator, as New Tab's.
         if !closingAnswered() {
             sessionMenu().tap()
-            menuButton("Close tab").tap()
+            menuButton("Close Tab").tap()
             _ = closingAnswered()
         }
         // Xcode can finish waiting for the last animation after the
@@ -1602,7 +1602,7 @@ final class Flows: XCTestCase {
         let exit = app.buttons["pane-restore"].firstMatch
         func fill() {
             sessionMenu().tap()
-            menuButton("Full screen").tap()
+            menuButton("Full Screen").tap()
             XCTAssertTrue(exit.waitForExistence(timeout: 4), app.debugDescription)
             XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
         }
@@ -2432,8 +2432,8 @@ final class Flows: XCTestCase {
         // By its menu: after words of the software keyboard the simulator
         // gives the app no key of a hardware one for a while.
         sessionMenu().tap()
-        menuButton("Close tab").tap()
-        let confirm = questionButton("confirm-close", "Close tab")
+        menuButton("Close Tab").tap()
+        let confirm = questionButton("confirm-close", "Close Tab")
         if confirm.waitForExistence(timeout: 2) { confirm.tap() }
         closeNow()
         XCTAssertTrue(grid.waitForNonExistence(timeout: 6), app.debugDescription)
@@ -4102,7 +4102,7 @@ final class Flows: XCTestCase {
             XCTAssertTrue(selected.waitForExistence(timeout: 6), app.debugDescription)
             let named = String(selected.label.dropFirst("Close “".count).dropLast("”?".count))
             XCTAssertTrue(app.buttons["workspace-tab-\(id)"].firstMatch.label.contains(named), selected.label)
-            XCTAssertTrue(questionButton("confirm-close", "Close tab").isHittable)
+            XCTAssertTrue(questionButton("confirm-close", "Close Tab").isHittable)
             cancelQuestion("cancel-close")
             XCTAssertTrue(selected.waitForNonExistence(timeout: 4))
             XCTAssertFalse(app.buttons["undo-close"].exists)
@@ -4110,7 +4110,7 @@ final class Flows: XCTestCase {
         }
         cancel {
             sessionMenu().tap()
-            menuButton("Close tab").tap()
+            menuButton("Close Tab").tap()
         }
         capture("Close from the menu, cancelled", fold: false)
         cancel {
@@ -4120,7 +4120,7 @@ final class Flows: XCTestCase {
         // Confirmed, it still waits a moment and can be undone.
         connectSimulatedKeyboard()
         app.typeKey("w", modifierFlags: .command)
-        questionButton("confirm-close", "Close tab").tap()
+        questionButton("confirm-close", "Close Tab").tap()
         button("undo-close").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 4))
         endTestTerminal(grid, immediately: true)
@@ -4131,8 +4131,8 @@ final class Flows: XCTestCase {
         let grid = try newTestTerminal()
         // Closed from the menu, it can be undone.
         sessionMenu().tap()
-        menuButton("Close tab").tap()
-        let confirm = questionButton("confirm-close", "Close tab")
+        menuButton("Close Tab").tap()
+        let confirm = questionButton("confirm-close", "Close Tab")
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         capture("Undo close from the menu", fold: false)
         button("undo-close").tap()
@@ -4323,7 +4323,7 @@ final class Flows: XCTestCase {
         try start()
         let grid = try newTestTerminal()
         sessionMenu().tap()
-        menuButton("Close tab").tap()
+        menuButton("Close Tab").tap()
         XCTAssertTrue(closingAnswered(), "Neither the question nor the way back came")
         XCTAssertTrue(app.buttons["undo-close"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         // Exercising all postures exceeds the intentional eight-second grace period.
@@ -4545,10 +4545,10 @@ final class Flows: XCTestCase {
         capture("Shown again", fold: false)
         // A long press on the heading offers what it did, and folding.
         orbit.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Fold project"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Fold Project"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["New Tab"].exists, app.debugDescription)
         capture("The project's menu", fold: false)
-        app.buttons["Fold project"].tap()
+        app.buttons["Fold Project"].tap()
         counted(agentRows, 1)
         button("fold-orbit").tap()
         counted(agentRows, 5)
@@ -4639,7 +4639,7 @@ final class Flows: XCTestCase {
             NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
         XCTAssertEqual(mores.allElementsBoundByIndex.filter(\.isHittable).count, 1, app.debugDescription)
         sessionMenu().tap()
-        for item in ["Changes", "Files", "Find", "Browser", "Screens", "Full screen", "Rename tab…", "Close tab"] {
+        for item in ["Changes", "Files", "Find", "Browser", "Screens", "Full Screen", "Rename Tab…", "Close Tab"] {
             XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 3), item)
         }
         XCTAssertFalse(app.buttons["About"].exists)
@@ -4680,7 +4680,7 @@ final class Flows: XCTestCase {
             feed.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 10, dy: 0)).tap()
         }
         sessionMenu().tap()
-        for item in ["Changes", "Files", "Find", "Actions", "About", "Rename tab…", "Close tab"] {
+        for item in ["Changes", "Files", "Find", "Actions", "About", "Rename Tab…", "Close Tab"] {
             XCTAssertTrue(menuButton(item).exists, item)
         }
         XCTAssertFalse(app.buttons["Screens"].exists, app.debugDescription)
@@ -4702,15 +4702,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("chat-field").exists, app.debugDescription)
         // Renaming asks for the name; Cancel keeps it.
         sessionMenu().tap()
-        menuButton("Rename tab…").tap()
+        menuButton("Rename Tab…").tap()
         XCTAssertTrue(element("confirm-rename").waitForExistence(timeout: 5), app.debugDescription)
         cancelQuestion("cancel-rename")
         XCTAssertTrue(element("confirm-rename").waitForNonExistence(timeout: 5), app.debugDescription)
         // Closing asks with the tab's name, then says what closes, with Undo.
         sessionMenu().tap()
-        menuButton("Close tab").tap()
+        menuButton("Close Tab").tap()
         XCTAssertTrue(said("Close “Waiting”?").waitForExistence(timeout: 5), app.debugDescription)
-        questionButton("confirm-close", "Close tab").tap()
+        questionButton("confirm-close", "Close Tab").tap()
         let notice = said("“Waiting” is closing")
         XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
         questionButton("undo-close", "Undo").tap()
@@ -5216,9 +5216,9 @@ final class Flows: XCTestCase {
         button("ask-skip").tap()
         XCTAssertTrue(said("Stopped").waitForExistence(timeout: 10), app.debugDescription)
         sessionMenu().tap()
-        menuButton("Close tab").tap()
-        questionButton("confirm-close", "Close tab").tap()
-        XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
+        menuButton("Close Tab").tap()
+        questionButton("confirm-close", "Close Tab").tap()
+        XCTAssertTrue(questionButton("confirm-close", "Close Tab").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// Claude Code leaves a conversation to the background and shows a list
@@ -5269,9 +5269,9 @@ final class Flows: XCTestCase {
         XCTAssertTrue(said("Terminal answer to: and land").waitForExistence(timeout: 10), app.debugDescription)
         capture("The chat of the session that is shown", fold: false)
         sessionMenu().tap()
-        menuButton("Close tab").tap()
-        questionButton("confirm-close", "Close tab").tap()
-        XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
+        menuButton("Close Tab").tap()
+        questionButton("confirm-close", "Close Tab").tap()
+        XCTAssertTrue(questionButton("confirm-close", "Close Tab").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
     /// Codex and Antigravity typed in a shell are chats from their first
@@ -5320,9 +5320,9 @@ final class Flows: XCTestCase {
             XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
             XCTAssertTrue(shows(program == "agy" ? "12. Step 12" : "Finished."), grid.debugDescription)
             sessionMenu().tap()
-            menuButton("Close tab").tap()
-            questionButton("confirm-close", "Close tab").tap()
-            XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
+            menuButton("Close Tab").tap()
+            questionButton("confirm-close", "Close Tab").tap()
+            XCTAssertTrue(questionButton("confirm-close", "Close Tab").waitForNonExistence(timeout: 10), app.debugDescription)
         }
     }
 
@@ -5448,9 +5448,9 @@ final class Flows: XCTestCase {
             button("change-form").tap()
             XCTAssertTrue(grid.waitForExistence(timeout: 10) && shows("told"), app.debugDescription)
             sessionMenu().tap()
-            menuButton("Close tab").tap()
-            questionButton("confirm-close", "Close tab").tap()
-            XCTAssertTrue(questionButton("confirm-close", "Close tab").waitForNonExistence(timeout: 10), app.debugDescription)
+            menuButton("Close Tab").tap()
+            questionButton("confirm-close", "Close Tab").tap()
+            XCTAssertTrue(questionButton("confirm-close", "Close Tab").waitForNonExistence(timeout: 10), app.debugDescription)
             return
         }
         XCTAssertEqual(other.label, "Continue as Chat")
@@ -5474,8 +5474,8 @@ final class Flows: XCTestCase {
         capture("Goes on as a chat", fold: false)
         // The other flows find the strip of tabs as it was.
         sessionMenu().tap()
-        menuButton("Close tab").tap()
-        questionButton("confirm-close", "Close tab").tap()
+        menuButton("Close Tab").tap()
+        questionButton("confirm-close", "Close Tab").tap()
         XCTAssertTrue(element("chat-field").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 

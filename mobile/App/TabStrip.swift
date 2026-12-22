@@ -149,7 +149,7 @@ struct TabStrip: View {
             }
         case .file(let id):
             if let file = files.first(where: { $0.id == id }) {
-                Button("Close file", systemImage: "xmark") { host.closeDocument(file.draft, in: file.terminal) }
+                Button("Close File", systemImage: "xmark") { host.closeDocument(file.draft, in: file.terminal) }
             }
         }
     }

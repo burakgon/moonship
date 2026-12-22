@@ -134,7 +134,7 @@ extension View {
     }
 }
 
-/// "Send to agent": the notes or lines gathered in this tab's draft, and the
+/// "Send to Agent": the notes or lines gathered in this tab's draft, and the
 /// Agents of its workspace to give them to.
 struct SendToAgent: View {
     let host: Computer
@@ -185,7 +185,7 @@ struct SendToAgent: View {
                 }
             }
         }
-        .sheetTitle("Send to agent")
+        .sheetTitle("Send to Agent")
         .presentationDetents([.medium, .large])
     }
 
@@ -202,7 +202,7 @@ struct SendToAgent: View {
                 if notes.body.utf8.elementsEqual(text.utf8) { notes.sent() }
             }
             if !taken {
-                fleet.notice = String(localized: "The agent didn’t take the text. It is still in Send to agent.")
+                fleet.notice = String(localized: "The agent didn’t take the text. It is still in Send to Agent.")
             }
         }
     }

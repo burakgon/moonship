@@ -92,7 +92,7 @@ struct StartPage: View {
     }
 
     private func title(_ now: StartNow) -> String {
-        guard let source = now.source, let computer = now.computer else { return String(localized: "New workspace") }
+        guard let source = now.source, let computer = now.computer else { return String(localized: "New Workspace") }
         return computer.projects.projectName(for: source)
     }
 

@@ -135,7 +135,7 @@ struct FloatingControls<Content: View>: View {
                                 ))
                         }
                 )
-                .accessibilityAction(named: "Move controls") {
+                .accessibilityAction(named: "Move Controls") {
                     switch (anchor.x > 0.5, anchor.y > 0.5) {
                     case (true, false): move(to: .bottomTrailing)
                     case (true, true): move(to: .bottomLeading)

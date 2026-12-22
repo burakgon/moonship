@@ -64,7 +64,7 @@ struct ChatView: View {
                                 .frame(width: 40, height: 40)
                         }
                         .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
-                        .accessibilityLabel("Go to the end")
+                        .accessibilityLabel("Go to the End")
                         .accessibilityIdentifier("chat-to-end")
                     }
                 }
@@ -949,7 +949,7 @@ struct ChatStep: View {
                     HStack(alignment: .top, spacing: 0) {
                         Text(verbatim: ran).chatFont(size: ChatType.small, design: .monospaced).lineLimit(12)
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                        ChatCopyButton(name: "Copy command", words: ran)
+                        ChatCopyButton(name: "Copy Command", words: ran)
                             .padding(.vertical, -14).padding(.trailing, -14)
                             .accessibilityIdentifier("chat-copy-command")
                     }

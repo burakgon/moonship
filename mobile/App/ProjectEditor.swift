@@ -157,7 +157,7 @@ struct ProjectEditor: View {
                 Image(systemName: "ellipsis").font(.body)
                     .frame(width: Measure.target, height: Measure.target).contentShape(.rect)
             }
-            .buttonStyle(.plain).accessibilityLabel(Text("File actions"))
+            .buttonStyle(.plain).accessibilityLabel(Text("File Actions"))
             .accessibilityIdentifier("project-editor-actions")
             if draft.changed || draft.saving {
                 save.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).labelStyle(.titleOnly)

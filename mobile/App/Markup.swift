@@ -385,7 +385,7 @@ struct MarkupView: View {
         .padding(.horizontal, width > 264 ? 14 : 6)
         .overlay {
             if width >= 530 && !type.isAccessibilitySize {
-                Text("Mark up").font(.headline).foregroundStyle(.primary)
+                Text("Mark Up").font(.headline).foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
             }
         }

@@ -546,7 +546,7 @@ struct LineUploadQuestions: ViewModifier {
                 item: Binding(get: { upload.pending }, set: { if $0 == nil { upload.forgetPending() } }),
                 message: upload.pending?.description
             ) { pending in
-                Button("Upload and add path") { upload.send(pending, on: host) }.disabled(!pending.canInsert(on: host))
+                Button("Upload and Add Path") { upload.send(pending, on: host) }.disabled(!pending.canInsert(on: host))
             }
             .alert(
                 "Upload", isPresented: Binding(get: { upload.issue != nil }, set: { if !$0 { upload.forgetIssue() } })

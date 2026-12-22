@@ -80,7 +80,7 @@ struct DirectionKey: View {
 
     var body: some View {
         key
-            .accessibilityElement().accessibilityLabel("Arrow keys").accessibilityAddTraits(.isButton)
+            .accessibilityElement().accessibilityLabel("Arrow Keys").accessibilityAddTraits(.isButton)
             .accessibilityAddTraits(open ? .isSelected : [])
             .accessibilityIdentifier("arrow-pad")
             .accessibilityHint("Tap for separate keys or drag to repeat.")
@@ -89,7 +89,7 @@ struct DirectionKey: View {
             .accessibilityAction(named: "Right") { step(.right) }
             .accessibilityAction(named: "Up") { step(.up) }
             .accessibilityAction(named: "Down") { step(.down) }
-            .accessibilityShowsLargeContentViewer { Label("Arrow keys", systemImage: "dpad") }
+            .accessibilityShowsLargeContentViewer { Label("Arrow Keys", systemImage: "dpad") }
     }
 
     /// The side it goes to is filled, and the key lit, for as long as it is touched.

@@ -188,7 +188,7 @@ private struct ProjectColumn: View {
                 ProgressView().controlSize(.small)
             }
             if !query.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") {
+                Button("Clear Search", systemImage: "xmark.circle.fill") {
                     query = ""
                     focused = true
                 }

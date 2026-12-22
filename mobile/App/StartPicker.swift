@@ -72,11 +72,11 @@ struct StartPicker: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.raisedSheet)
-            .navigationTitle("Start with").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Start With").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
                 ToolbarItem(placement: .topBarLeading) {
-                    Text("Start with").font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
+                    Text("Start With").font(.headline).fixedSize().accessibilityAddTraits(.isHeader)
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .confirmationAction) {
