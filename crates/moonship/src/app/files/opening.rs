@@ -154,7 +154,7 @@ impl Files {
         };
         let offers: &[(Action, &str)] = match self.stopped() {
             _ if o.confirming => &[(Action::Cancel, "Keep"), (Action::Discard, "Discard")],
-            true if o.refused == Some(ASTRAY) => &[(Action::Cancel, "Cancel")],
+            true if o.refused == Some(ASTRAY) => &[(Action::Cancel, "Close")],
             true => &[(Action::Cancel, "Cancel"), (Action::Refresh, "Try Again")],
             false => &[(Action::Cancel, "Cancel")],
         };

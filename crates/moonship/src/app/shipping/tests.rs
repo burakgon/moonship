@@ -871,7 +871,7 @@ fn a_push_that_did_not_go_after_its_commit_is_said_and_the_message_does_not_come
         read(&mut refused, after(left));
         assert_eq!(message(&refused), empty, "files left {left}");
         assert!(!refused.opening && !refused.open_after, "no pull request of a branch that is not there");
-        assert_eq!(said(refused).as_deref(), Some("Committed. The push did not go: The remote has newer commits."), "files left {left}");
+        assert_eq!(said(refused).as_deref(), Some("Committed, but the push did not go. The remote has newer commits."), "files left {left}");
         // Its hooks are asked for first: the message is gone by then, and
         // the pull request's form follows the push.
         let mut asks = begun();

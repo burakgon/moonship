@@ -84,7 +84,6 @@ const ROW: f64 = 30.;
 const HEAD: f64 = 40.;
 const BUTTON: f64 = 36.;
 const FIELD: f64 = 74.;
-const SMALL: f64 = 32.;
 const LINE: f64 = 15.;
 
 const MERGED: Rgb = [0xa3, 0x71, 0xf7];
@@ -262,12 +261,6 @@ impl Draft<'_> {
         }
         words.reverse();
         (end as i32, words.join(" "))
-    }
-
-    /// The face of a button, and the ink on it.
-    fn face(&mut self, rect: Rect, radius: f64, alpha: u8) -> Rgb {
-        self.p.fill(rect, radius, tint(self.theme.chrome.label, alpha));
-        self.theme.background
     }
 
     /// The face of a button that stands back, as the cards' own do: raised
@@ -803,42 +796,20 @@ fn turning(d: &mut Draft<'_>, rect: Rect, words: &str, step: u8, ink: Rgb) {
     d.p.text(Rect { x: x + side + gap, width, ..rect }, words, Style::Heading, Align::Start, ink);
 }
 
-/// Cancel, and what is done instead: where they end.
-fn pair(d: &mut Draft<'_>, row: Rect, label: &str, key: Option<&str>, action: Action, ready: bool) -> i32 {
-    let c = d.theme.chrome;
-    let height = d.px(SMALL);
-    let cancel = Rect { height, width: d.wide(Style::Tab, "Cancel") + d.px(24.), ..row };
-    let lit = if d.over(Action::Cancel) { 0x20 } else { 0x12 };
-    d.p.fill(cancel, 9., tint(c.label, lit));
-    d.p.text(cancel, "Cancel", Style::Tab, Align::Center, c.label);
-    d.say(format_args!("ship cancel"), cancel, "Cancel");
-    d.hit(Action::Cancel, cancel);
-    let x = cancel.x + cancel.width + d.px(8.);
-    let main = Rect { x, width: row.x + row.width - x, height, ..row };
-    let ink = if ready {
-        d.face(main, 9., if d.over(action) { 0xdd } else { 0xff })
-    } else {
-        d.p.fill(main, 9., tint(c.label, 0x12));
-        c.tertiary
-    };
-    let keys = key.filter(|key| d.wide(Style::Heading, label) + d.wide(Style::Title, key) + d.px(24.) <= main.width);
-    let beside = keys.map_or(0, |key| d.wide(Style::Title, key) + d.px(8.));
-    let width = d.wide(Style::Heading, label).min(main.width - d.px(12.));
-    let x = main.x + (main.width - width - beside) / 2;
-    d.p.text(Rect { x, width, ..main }, label, Style::Heading, Align::Start, ink);
-    if let Some(key) = keys {
-        let mixed = if ready { mix(ink, c.label) } else { ink };
-        d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..main }, key, Style::Title, Align::Start, mixed);
+/// Cancel, and the push that asked first: where they end.
+fn push_or_cancel(d: &mut Draft<'_>, row: Rect) -> i32 {
+    use crate::app::look::{self, Kind, State};
+    let height = d.px(crate::app::theme::scale::CONTROL_HIGH);
+    let cancel = Rect { height, width: look::button_wide("Cancel", false, d.p.scale), ..row };
+    let x = cancel.x + cancel.width + d.px(6.);
+    let push = Rect { x, width: row.x + row.width - x, height, ..row };
+    for (rect, label, kind, action, what) in [(cancel, "Cancel", Kind::Plain, Action::Cancel, "cancel"), (push, "Push", Kind::Main, Action::Push, "push")] {
+        let lit = State::hover(d.over(action));
+        look::button(&mut d.p, rect, label, None, kind, lit, d.theme);
+        d.say(format_args!("ship {what}"), rect, label);
+        d.hit(action, rect);
     }
-    d.say(format_args!("ship {}", if action == Action::Push { "push" } else { "commit" }), main, &format!("{label}{}", if ready { "" } else { " off" }));
-    if ready {
-        d.hit(action, main);
-    }
-    main.y + main.height
-}
-
-fn mix(a: Rgb, b: Rgb) -> Rgb {
-    std::array::from_fn(|i| ((u16::from(a[i]) + u16::from(b[i])) / 2) as u8)
+    row.y + height
 }
 
 /// The room a message is written in.
@@ -1364,7 +1335,7 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         y = d.sentence(area, y, &words, c.secondary);
         d.say(format_args!("ship hooks"), Rect { y: top, height: y - top, ..area }, &words);
         let buttons = Rect { y: y + d.px(8.), ..rect };
-        y = pair(d, buttons, "Push", None, Action::Push, true);
+        y = push_or_cancel(d, buttons);
     } else if busy.is_none() {
         if next == Some(Step::Publish) {
             let words = format!("This repository is only on this computer. Publishing makes it on GitHub, private or public, and pushes {}.", visible(&state.branch));

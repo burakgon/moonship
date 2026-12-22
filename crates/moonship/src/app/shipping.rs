@@ -841,7 +841,9 @@ impl Work {
             }
             Done::Failed(reason) => {
                 self.stopped(what);
-                self.fail(reason);
+                // What there is to look at says first what it is about.
+                let bare = what == Some(Doing::Push) && reason.starts_with("Check ");
+                self.fail(if bare { format!("The push did not go. {reason}") } else { reason });
                 self.clock.again(Look::Here);
             }
             Done::Refused(reason, said) => {
@@ -870,7 +872,7 @@ impl Work {
             // Its pull request opens once the push has gone.
             Done::Plan(plan) => (self.plan, self.open_after) = (Some(plan), opens),
             Done::Failed(reason) | Done::Refused(reason, _) => {
-                let words = format!("Committed. The push did not go: {reason}");
+                let words = format!("Committed, but the push did not go. {reason}");
                 // Where the commit left the branch was not told: said until
                 // it moves from where it is found.
                 if told { self.fail(words) } else { self.notice = Some((words, None)) }
