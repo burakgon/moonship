@@ -1,0 +1,165 @@
+package com.bgnresearch.moonship.kit
+
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.G
+import com.bgnresearch.moonship.Glyph
+import com.bgnresearch.moonship.R
+import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.t
+
+/** How a step's line lays its words out. */
+internal enum class StepFit {
+    /** All of it in one line. */
+    Whole,
+    /** The shorter detail, and the step shortened where it still has no room. */
+    Short,
+    /** The step in a line of its own, the count and the time under it. */
+    Under,
+}
+
+/** The step has its room first, then what runs beside it is said in full or shorter; the count and the time are never cut. Only when
+ * the step would keep less than [least] of itself do they go under it. All in pixels; 0 for a piece that is not there. */
+internal fun stepFit(step: Int, count: Int, detail: Int, short: Int, gap: Int, room: Int, least: Int): StepFit {
+    fun left(end: Int) = room - (if (count > 0) count + gap else 0) - (if (end > 0) end + gap else 0)
+    return when {
+        step <= left(detail) -> StepFit.Whole
+        minOf(step, least) <= left(short) -> StepFit.Short
+        else -> StepFit.Under
+    }
+}
+
+/** What the agent has under way, folded to one line over the field: the step it is on and how far along ("2/3"), then what runs
+ * beside it and for how long ([detail] "1 agent · 1 shell · 4 min 49 s", [short] "4 min 49 s"). A press opens the steps. */
+@Composable
+internal fun StepLine(step: String, modifier: Modifier = Modifier, tag: String = "", count: String? = null, detail: String? = null, short: String? = detail,
+    open: (() -> Unit)? = null) {
+    val press = remember { MutableInteractionSource() }
+    Box(modifier.fillMaxWidth().heightIn(min = Measure.target).then(if (open == null) Modifier.semantics(mergeDescendants = true) {}
+        else Modifier.clickable(press, null, onClickLabel = t(R.string.kit_steps), role = Role.Button, onClick = open)).tagged(tag), contentAlignment = Alignment.Center) {
+        Row(Modifier.fillMaxWidth().heightIn(min = Measure.line).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised)
+            .indication(press, LocalIndication.current).padding(horizontal = Measure.inset, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+            AtFirstLine(Type.row) { StatusGlyph(Status.Working, size = 18.dp.grown()) }
+            StepWords(step, count, detail, short, Modifier.weight(1f))
+            if (open != null) Glyph(G.ChevronUp, tint = ink.muted, size = 16.dp.grown())
+        }
+    }
+}
+
+@Composable
+private fun StepWords(step: String, count: String?, detail: String?, short: String?, modifier: Modifier) {
+    val small = Type.small.copy(fontFeatureSettings = "tnum")
+    Layout(listOf(
+        { Text(step, color = ink.text, style = Type.row.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        { if (count != null) Text(count, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
+        { if (detail != null) Text(detail, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
+        { if (short != null) Text(short, color = ink.muted, style = small, maxLines = 1, softWrap = false) },
+    ), modifier) { (steps, counts, details, shorts), constraints ->
+        val gap = Measure.gap.roundToPx()
+        val room = constraints.maxWidth
+        val name = steps.first()
+        val far = counts.firstOrNull()?.measure(Constraints())
+        fun wide(pieces: List<Measurable>) = pieces.firstOrNull()?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+        // Some twelve letters of it, at any size of the words.
+        val fit = stepFit(wide(steps), far?.width ?: 0, wide(details), wide(shorts), gap, room, (Type.row.lineHeight.toPx() * 4.8f).toInt())
+        val end = (if (fit == StepFit.Whole) details else shorts).firstOrNull()
+        if (fit == StepFit.Under) {
+            val first = name.measure(Constraints(maxWidth = room))
+            // Under the step there is a whole line for them.
+            val rest = (if ((far?.width ?: 0) + gap + wide(details) <= room) details.firstOrNull() else end)?.measure(Constraints())
+            layout(room, first.height + maxOf(far?.height ?: 0, rest?.height ?: 0)) {
+                first.placeRelative(0, 0)
+                far?.placeRelative(0, first.height)
+                rest?.placeRelative(if (far == null) 0 else room - rest.width, first.height)
+            }
+        } else {
+            val rest = end?.measure(Constraints())
+            val left = room - (if (far == null) 0 else far.width + gap) - (if (rest == null) 0 else rest.width + gap)
+            val first = name.measure(Constraints(maxWidth = left.coerceAtLeast(0)))
+            val high = maxOf(first.height, far?.height ?: 0, rest?.height ?: 0)
+            layout(room, high) {
+                first.placeRelative(0, (high - first.height) / 2)
+                far?.placeRelative(first.width + gap, (high - far.height) / 2)
+                rest?.placeRelative(room - rest.width, (high - rest.height) / 2)
+            }
+        }
+    }
+}
+
+/** What stands between the person and the computer. */
+internal enum class Net {
+    /** The computer cannot be reached. */
+    Offline,
+    /** It is being reached now. */
+    Dialing,
+    /** It waits for the person: a sign-in. */
+    NeedsYou,
+    /** Something did not get through. */
+    Failed,
+}
+
+/** The connection's state and its one way on, on a plane over the field or the keys: "Studio is offline" with Connect, "Connecting
+ * to Studio", "Sign-in needed" with Sign In, "Input was not sent" with Keep Typing. The way on is words at the line's end; it goes
+ * under what is said where both have no room. TalkBack hears a new state, but of the tries at reaching the computer only the first
+ * and the one that was asked for here. */
+@Composable
+internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, tag: String = "", action: String? = null, onAction: () -> Unit = {}) {
+    val voice = remember { Voice() }
+    Row(modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised).tagged(tag)
+        .padding(start = Measure.inset, end = if (action == null) Measure.inset else Measure.inset - ACTION), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+        AtFirstLine(Type.row, Modifier.padding(top = LINE)) {
+            when (state) {
+                Net.Offline -> Glyph(G.WifiOff, tint = ink.muted, size = 18.dp.grown())
+                Net.Dialing -> TurningRing(size = 18.dp.grown(), tint = ink.muted)
+                Net.NeedsYou -> StatusGlyph(Status.Question, size = 18.dp.grown(), silent = true)
+                Net.Failed -> StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true)
+            }
+        }
+        LineWords(words, action, if (tag.isEmpty()) "" else "$tag-action", {
+            voice.asked()
+            onAction()
+        }, Modifier.weight(1f), Modifier.tells(words, another = state == Net.Dialing, voice = voice))
+    }
+}
+
+/** What a line says, with what can be done about it in words at its end, or under it. [told] is how TalkBack hears the words. */
+@Composable
+internal fun LineWords(words: String, action: String?, tag: String, onAction: () -> Unit, modifier: Modifier, told: Modifier) =
+    WordsAndEnd(Type.row, modifier, around = LINE, below = -LINE, hang = ACTION, end = action?.let { word -> {
+        Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = onAction).tagged(tag)
+            .padding(horizontal = ACTION), contentAlignment = Alignment.CenterStart) {
+            Text(word, color = Brand.word, style = Type.heading)
+        }
+    } }) {
+        NameText(words, Modifier.padding(vertical = LINE).then(told), style = Type.row.copy(fontWeight = FontWeight.Medium))
+    }
+
+/** Over and under the words of a line: one line of them and these two are a touch target. */
+internal val LINE = 14.dp
+/** On both sides of what is pressed in a line. */
+private val ACTION = 10.dp

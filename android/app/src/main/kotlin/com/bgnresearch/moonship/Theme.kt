@@ -22,17 +22,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +59,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.LocalContrast
+import com.bgnresearch.moonship.kit.systemContrast
 import com.bgnresearch.moonship.terminal.TerminalStyle
 import com.bgnresearch.moonship.terminal.TerminalTheme
 
@@ -68,20 +80,20 @@ internal data class Ink(
     val sheet: Color = card,
 )
 
-private val night = Ink(
+internal val night = Ink(
     true, Color(0xFF1F2024), Color(0xFF2A2B31), Color(0xFF464851), Color(0xFF383A41),
     Color(0xFFF5F5F7), Color(0xFFABAEBA), Color(0xFF999DA9),
     Color(0xFF91B8FF), Color(0xFF122853), Color(0xFFACC9FF),
     Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF453A),
     TerminalTheme.Dark.copy(foreground = 0xf2f2f7, background = 0x1c1c1e, cursor = 0x0a84ff), menu = Color(0xFF34353C),
 )
-private val black = night.copy(
+internal val black = night.copy(
     base = Color.Black, layer = Color(0xFF161618), raised = Color(0xFF3A3A3C),
     text = Color(0xFFE8E8ED), muted = Color(0xFF8E8E93), quiet = Color(0xFF797980),
     hairline = Color(0xFF292A31), terminal = TerminalTheme.Oled, card = Color(0xFF161618), menu = Color(0xFF222225),
     sheet = Color(0xFF0B0B0C),
 )
-private val day = Ink(
+internal val day = Ink(
     false, Color(0xFFF3F4F7), Color.White, Color(0xFFDEE5F4), Color(0xFFDDDFE5),
     Color(0xFF1D1D1F), Color(0xFF646876), Color(0xFF838795),
     Color(0xFF2556AE), Color.White, Color(0xFF345FB6),
@@ -107,19 +119,29 @@ internal fun MoonTheme(settings: Preferences, cinema: Boolean = false, content: 
         else -> if (isSystemInDarkTheme()) night else day
     }
     val scheme = remember(palette) {
+        val blue = Brand.blue(palette.dark)
+        val chosen = palette.tint.copy(alpha = 0.18f)
         (if (palette.dark) darkColorScheme() else lightColorScheme()).copy(
-            primary = palette.text, onPrimary = palette.base, surface = palette.base, onSurface = palette.text,
+            // What is chosen and what a page leads to are filled with the one blue, and white on it.
+            primary = blue, onPrimary = Brand.onBlue, surface = palette.base, onSurface = palette.text,
             background = palette.base, onBackground = palette.text, surfaceContainer = palette.card,
-            surfaceContainerHigh = palette.card, surfaceContainerHighest = palette.raised, surfaceContainerLow = palette.card, secondaryContainer = palette.tint.copy(alpha = 0.18f),
-            onSecondaryContainer = palette.tint, secondary = palette.tint, error = palette.danger,
+            surfaceContainerHigh = palette.card, surfaceContainerHighest = palette.raised, surfaceContainerLow = palette.card,
+            surfaceContainerLowest = palette.base, surfaceDim = palette.base, surfaceBright = palette.raised, surfaceTint = palette.text,
+            secondary = palette.tint, onSecondary = palette.onTint, secondaryContainer = chosen, onSecondaryContainer = palette.tint,
+            // The part of a time that is being set, and the like: none keeps the purple Material would bring.
+            primaryContainer = blue.copy(alpha = if (palette.dark) .34f else .18f).compositeOver(palette.card), onPrimaryContainer = palette.text,
+            tertiary = palette.tint, onTertiary = palette.onTint, tertiaryContainer = chosen, onTertiaryContainer = palette.text,
+            error = palette.danger, onError = Color.White, errorContainer = palette.danger.copy(alpha = .14f), onErrorContainer = palette.danger,
             surfaceVariant = palette.raised, onSurfaceVariant = palette.muted, outline = palette.quiet,
             outlineVariant = palette.hairline,
             // What a notice stands on: no bright box over a dark screen.
             inverseSurface = if (palette.dark) palette.raised else palette.text, inverseOnSurface = if (palette.dark) palette.text else palette.base,
+            inversePrimary = night.tint,
         )
     }
     MaterialTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalInk provides palette, LocalPrefs provides settings, LocalContentColor provides palette.text) {
+        CompositionLocalProvider(LocalInk provides palette, LocalPrefs provides settings, LocalContentColor provides palette.text,
+            LocalContrast provides systemContrast()) {
             content()
         }
     }
@@ -295,6 +317,7 @@ internal fun Field(
             imeAction = if (submit != null) ImeAction.Done else if (single) ImeAction.Next else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(onDone = { submit?.invoke() }),
+        colors = fieldColors(),
     )
     LaunchedEffect(focus) { if (focus) requester.requestFocus() }
 }
@@ -313,7 +336,7 @@ internal fun Secret(
                 revealed = !revealed
             }
         },
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(15.dp), colors = fieldColors(),
     )
 }
 
@@ -383,6 +406,19 @@ internal fun Page(
     }
 }
 
+/** Material's button of a word alone, in the colour of every word that is pressed: the blue that fills a switch is too dark for
+ * small words on a dark dialog. */
+@Composable
+internal fun TextButton(
+    onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding, content: @Composable RowScope.() -> Unit,
+) = androidx.compose.material3.TextButton(onClick, modifier, enabled, colors = ButtonDefaults.textButtonColors(contentColor = Brand.word),
+    contentPadding = contentPadding, content = content)
+
+/** What the name over a field that is written in is coloured with; its edge is the blue. */
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(focusedLabelColor = Brand.word)
+
 @Composable
 internal fun Confirm(
     title: String, body: String, confirmLabel: String, cancel: () -> Unit, danger: Boolean = false,
@@ -401,9 +437,22 @@ internal fun Confirm(
     )
 }
 
-/** A sheet's edge of one pixel on OLED, where its ground lies on the black screen. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A sheet's edge of one pixel on OLED, where its ground lies on the black screen.
+ *
+ * The modifier of a sheet stands round the whole window, and the sheet moves about inside it: a border there would cross the
+ * window where no sheet ends. So this is the sheet's own outline drawn under it, one pixel out at its top and its sides. It is
+ * wherever the sheet is, also while that comes up or is pulled down. */
 @Composable
-internal fun Modifier.sheetEdge(): Modifier =
-    if (ink.base == Color.Black) border(Dp.Hairline, Color.White.copy(alpha = .13f), androidx.compose.material3.BottomSheetDefaults.ExpandedShape)
-    else this
+internal fun Modifier.sheetEdge(): Modifier {
+    if (ink.base != Color.Black) return this
+    val window = LocalWindowInfo.current.containerSize
+    val outline = remember { Paint().apply { colorFilter = ColorFilter.tint(Color.White.copy(alpha = .13f), BlendMode.SrcIn) } }
+    return drawWithContent {
+        drawContext.canvas.withSaveLayer(Rect(-1f, -1f, size.width + 1f, maxOf(size.height, window.height.toFloat())), outline) {
+            translate(top = -1f) {
+                scale((size.width + 2f) / size.width, 1f, Offset(size.width / 2f, 0f)) { this@drawWithContent.drawContent() }
+            }
+        }
+        drawContent()
+    }
+}

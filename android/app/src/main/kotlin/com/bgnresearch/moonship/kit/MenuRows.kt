@@ -1,0 +1,71 @@
+package com.bgnresearch.moonship.kit
+
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import com.bgnresearch.moonship.G
+
+/** What stands in a menu, in groups, said by the page each time the menu is drawn:
+ *
+ *     PageMenu("page-more") {
+ *         trio { item(t(R.string.done), G.CircleCheck) { … } }
+ *         group { item(t(R.string.rename), G.Pencil) { … } }
+ *         group { item(t(R.string.delete), G.Trash, danger = true) { … } }
+ *     }
+ */
+internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
+    private val said = mutableListOf<MenuGroup>()
+
+    /** The app's words, as a page says them outside a menu. */
+    fun t(@StringRes key: Int, vararg values: Any): String = say(key, values)
+
+    /** The things done most, side by side at the top, each with its icon over its word: three of them, or as many as there are now. */
+    fun trio(rows: MenuGroup.() -> Unit) { said += MenuGroup(null, beside = true).apply(rows) }
+
+    /** Rows that belong together. [heading] is what the menu asks, where it is a question ("Snooze until"). */
+    fun group(heading: String? = null, rows: MenuGroup.() -> Unit) { said += MenuGroup(heading, beside = false).apply(rows) }
+
+    /** The groups as they are drawn: the trio on top, none that has nothing to offer now, and what destroys last, in its group and
+     * in the menu, wherever the page said it. */
+    val groups: List<MenuGroup>
+        get() = said.filter { it.rows.isNotEmpty() }.sortedBy { group ->
+            if (group.beside) 0 else if (group.rows.any(MenuRow::danger)) 2 else 1
+        }
+
+    /** The menu at the end of [way], the rows gone into one after the other, with the row that opened it. A row that has gone since
+     * leaves one at the menu before it. */
+    fun at(way: List<String>): Pair<MenuRow?, MenuRows> {
+        var opened: MenuRow? = null
+        var here = this
+        for (step in way) {
+            val row = here.said.flatMap { it.rows }.firstOrNull { it.key == step && it.enabled && it.opens != null } ?: break
+            opened = row
+            here = MenuRows(say).apply(row.opens!!)
+        }
+        return opened to here
+    }
+}
+
+internal class MenuGroup(val heading: String?, val beside: Boolean) {
+    private val said = mutableListOf<MenuRow>()
+    val rows: List<MenuRow> get() = said.sortedBy(MenuRow::danger)
+
+    /** A row that does something. [note] stands under its words: the account, the value it has now. [chosen] where the rows are a
+     * choice; one that is chosen has a check. [mark] is a sign of its own in the icon's place, an agent's for example. */
+    fun item(words: String, icon: G? = null, tag: String = "", note: String? = null, chosen: Boolean? = null, enabled: Boolean = true,
+        danger: Boolean = false, mark: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+        said += MenuRow(words, icon, tag, note, chosen, enabled, danger, mark, null, onClick)
+    }
+
+    /** A row that opens more rows, in its own menu and with a way back over them. */
+    fun more(words: String, icon: G? = null, tag: String = "", note: String? = null, enabled: Boolean = true,
+        mark: (@Composable () -> Unit)? = null, rows: MenuRows.() -> Unit) {
+        said += MenuRow(words, icon, tag, note, null, enabled, false, mark, rows) {}
+    }
+}
+
+internal class MenuRow(
+    val words: String, val icon: G?, val tag: String, val note: String?, val chosen: Boolean?, val enabled: Boolean, val danger: Boolean,
+    val mark: (@Composable () -> Unit)?, val opens: (MenuRows.() -> Unit)?, val run: () -> Unit,
+) {
+    val key get() = tag.ifEmpty { words }
+}

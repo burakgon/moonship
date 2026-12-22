@@ -1,0 +1,17 @@
+<resources>
+    <string name="kit_working">Çalışıyor</string>
+    <string name="kit_waiting">Yanıtınızı bekliyor</string>
+    <string name="kit_done">Bitti</string>
+    <string name="kit_limit">Planı durdurdu</string>
+    <string name="kit_failed">Başarısız</string>
+    <string name="kit_reading">Okunuyor</string>
+    <string name="kit_try_again">Tekrar Dene</string>
+    <string name="kit_offline">%1$s çevrimdışı</string>
+    <string name="kit_dialing">%1$s ile bağlantı kuruluyor</string>
+    <string name="kit_tab_menu">Sekmenin menüsünü göster</string>
+    <string name="kit_unfold">Aç</string>
+    <string name="kit_steps">Adımları göster</string>
+    <string name="kit_busy">Sürüyor</string>
+    <string name="kit_discard_title">Düzenlemeleriniz silinsin mi?</string>
+    <string name="kit_discard">Sil</string>
+</resources>
