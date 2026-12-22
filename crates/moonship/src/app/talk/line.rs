@@ -35,7 +35,10 @@ pub struct Since {
 
 struct Shared {
     heard: Mutex<VecDeque<Heard>>,
-    writer: Mutex<Option<UnixStream>>,
+    /// Where lines go out while there is a connection. Never locked while
+    /// one is written: a slow Bridge takes its time for it, and the window
+    /// asks here whether there is a connection.
+    writer: Mutex<Option<Arc<UnixStream>>>,
     since: Mutex<Since>,
     alive: AtomicBool,
 }
@@ -70,15 +73,10 @@ impl Line {
             since: Mutex::default(),
             alive: AtomicBool::new(true),
         });
-        let (out, lines) = std::sync::mpsc::channel::<String>();
-        let writer = shared.clone();
-        let _ = std::thread::Builder::new().name("moonship-chat-out".into()).spawn(move || {
-            for line in lines {
-                write(&writer, &line);
-            }
-        });
+        let out = outward(&shared);
         let (inner, route, waker) = (shared.clone(), route.clone(), view.waker());
         let _ = std::thread::Builder::new().name("moonship-chat".into()).spawn(move || {
+            let wake = || waker.wake();
             let mut delay = Duration::from_millis(100);
             let mut told = false;
             while inner.alive.load(Ordering::Acquire) {
@@ -86,7 +84,7 @@ impl Line {
                     Ok(stream) => {
                         delay = Duration::from_millis(100);
                         told = false;
-                        serve(&inner, stream, &waker)
+                        serve(&inner, stream, &wake)
                     }
                     Err(why) => why,
                 };
@@ -95,7 +93,7 @@ impl Line {
                 }
                 if !told {
                     told = true;
-                    hear(&inner, Heard::Lost(lost), &waker);
+                    hear(&inner, Heard::Lost(lost), &wake);
                 }
                 std::thread::sleep(delay);
                 delay = (delay * 2).min(Duration::from_secs(2));
@@ -135,27 +133,41 @@ impl Drop for Line {
     }
 }
 
-fn write(shared: &Shared, text: &str) -> bool {
-    let Ok(mut writer) = shared.writer.lock() else { return false };
-    let Some(stream) = writer.as_mut() else { return false };
-    if stream.write_all(text.as_bytes()).is_err() {
+/// The thread that writes the lines said, one after another.
+fn outward(shared: &Arc<Shared>) -> std::sync::mpsc::Sender<String> {
+    let (out, lines) = std::sync::mpsc::channel::<String>();
+    let shared = shared.clone();
+    let _ = std::thread::Builder::new().name("moonship-chat-out".into()).spawn(move || {
+        for line in lines {
+            write(&shared, &line);
+        }
+    });
+    out
+}
+
+/// Writes a line on the connection there is. One that ends while it is
+/// written, or that the window closes, is given up.
+fn write(shared: &Shared, text: &str) {
+    let Some(stream) = shared.writer.lock().ok().and_then(|writer| writer.clone()) else { return };
+    if (&*stream).write_all(text.as_bytes()).is_err() {
         let _ = stream.shutdown(std::net::Shutdown::Both);
-        *writer = None;
-        return false;
+        if let Ok(mut writer) = shared.writer.lock() {
+            // Not the one that came in its place meanwhile.
+            writer.take_if(|now| Arc::ptr_eq(now, &stream));
+        }
     }
-    true
 }
 
 /// The longest line the program says, and a byte more.
 const LINE_MAX: u64 = (4 << 20) + 1;
 
-fn hear(shared: &Shared, heard: Heard, waker: &desktop::window::Waker) {
+fn hear(shared: &Shared, heard: Heard, wake: &dyn Fn()) {
     let Ok(mut queue) = shared.heard.lock() else { return };
     let asleep = queue.is_empty();
     queue.push_back(heard);
     drop(queue);
     if asleep {
-        waker.wake();
+        wake();
     }
 }
 
@@ -175,7 +187,7 @@ fn connect(route: &Connection, terminal: u32, follow: bool) -> Result<UnixStream
 }
 
 /// Says hello, then reads lines until the line is lost; why it was.
-fn serve(shared: &Shared, stream: UnixStream, waker: &desktop::window::Waker) -> String {
+fn serve(shared: &Shared, stream: UnixStream, wake: &dyn Fn()) -> String {
     let Ok(writer) = stream.try_clone() else { return "The chat could not be read.".into() };
     let since = shared.since.lock().map(|s| s.clone()).unwrap_or_default();
     let mut hello = J::obj()
@@ -192,9 +204,13 @@ fn serve(shared: &Shared, stream: UnixStream, waker: &desktop::window::Waker) ->
         return "The chat could not be reached.".into();
     }
     if let Ok(mut held) = shared.writer.lock() {
-        *held = Some(writer);
+        *held = Some(Arc::new(writer));
     }
-    hear(shared, Heard::Open, waker);
+    // Closed while it connected: nothing would end it after this.
+    if !shared.alive.load(Ordering::Acquire) {
+        return String::new();
+    }
+    hear(shared, Heard::Open, wake);
     let mut reader = BufReader::with_capacity(64 << 10, stream);
     let mut text = Vec::new();
     loop {
@@ -212,7 +228,7 @@ fn serve(shared: &Shared, stream: UnixStream, waker: &desktop::window::Waker) ->
             }
             return error;
         }
-        hear(shared, Heard::Line(value), waker);
+        hear(shared, Heard::Line(value), wake);
     }
     if let Ok(mut held) = shared.writer.lock() {
         held.take();
@@ -221,3 +237,43 @@ fn serve(shared: &Shared, stream: UnixStream, waker: &desktop::window::Waker) ->
 }
 
 use std::io::Read as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared(writer: Option<UnixStream>, alive: bool) -> Arc<Shared> {
+        Arc::new(Shared { heard: Mutex::default(), writer: Mutex::new(writer.map(Arc::new)), since: Mutex::default(), alive: AtomicBool::new(alive) })
+    }
+
+    /// A part of a file on its way to a program that reads nothing for now,
+    /// as over a slow connection: what is said beside it, and closing the
+    /// chat, waited until it was written, and the window stood still.
+    #[test]
+    fn what_is_said_beside_a_long_part_and_closing_the_line_wait_for_nothing() {
+        let (here, mut there) = UnixStream::pair().unwrap();
+        let shared = shared(Some(here), true);
+        let line = Line { out: outward(&shared), shared };
+        assert!(line.say(&J::obj().with("data", "x".repeat(8 << 20))));
+        there.read_exact(&mut [0]).unwrap();
+        let (told, over) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let said = line.say(&J::obj().with("do", "draft"));
+            drop(line);
+            let _ = told.send(said);
+        });
+        assert_eq!(over.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+
+    /// A chat closed at the moment its line connects: the line went on
+    /// unseen for as long as the chat did, and kept all it was told.
+    #[test]
+    fn a_line_closed_as_it_connects_ends_there() {
+        let (here, there) = UnixStream::pair().unwrap();
+        let shared = shared(None, false);
+        let (told, over) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.send(serve(&shared, here, &|| {})));
+        assert!(over.recv_timeout(Duration::from_secs(5)).is_ok());
+        drop(there);
+    }
+}
