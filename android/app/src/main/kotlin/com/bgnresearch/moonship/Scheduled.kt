@@ -223,12 +223,6 @@ internal class TaskBook(
         return if (same.isNotEmpty() && landed < (toldAt[id] ?: 0)) all else listOf(last) + others
     }
 
-    /** The list tells of a run that its history does not have yet, or not as it ended. */
-    fun runsBehind(task: JSONObject): Boolean {
-        val last = task.optJSONObject("last") ?: return false
-        return told[task.text("id")]?.firstOrNull { it.text("run") == last.text("run") }?.text("end") != last.text("end")
-    }
-
     /** What the conversation of a task has now, as a run there would meet it. */
     fun conversation(agent: String, id: String) {
         scope.launch {

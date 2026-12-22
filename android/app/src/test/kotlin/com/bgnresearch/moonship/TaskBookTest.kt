@@ -499,7 +499,6 @@ class TaskBookTest {
         asking(mac) { book ->
             book.fetch()
             val task = book.task("t1")!!
-            assertTrue(book.runsBehind(task))
             assertFalse(book.runsFailed("t1"))
             book.fetchRuns("t1")
             assertTrue(book.runsFailed("t1"))
@@ -514,7 +513,6 @@ class TaskBookTest {
             mac.letGo()
             while ("t1" !in book.histories) yield()
             assertFalse(book.runsFailed("t1"))
-            assertFalse(book.runsBehind(task))
             assertEquals(listOf("r2", "r1"), book.runs(task).map { it.text("run") })
             // Over the next connection it is asked anew, and not failed from the start.
             mac.holds = { false }
@@ -541,10 +539,8 @@ class TaskBookTest {
             assertEquals("Told by the history", book.runs(book.task("t1")!!).first().text("answer"))
             end = "done"
             book.fetch()
-            assertTrue(book.runsBehind(book.task("t1")!!))
             assertEquals(listOf("done", "done"), book.runs(book.task("t1")!!).map { it.text("end") })
             book.fetchRuns("t1")
-            assertFalse(book.runsBehind(book.task("t1")!!))
             assertEquals("Told by the history", book.runs(book.task("t1")!!).first().text("answer"))
         }
     }
