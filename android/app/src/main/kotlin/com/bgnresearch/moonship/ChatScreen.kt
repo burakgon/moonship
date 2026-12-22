@@ -1,6 +1,10 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.drawscope.scale
@@ -38,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.foot
 import kotlinx.coroutines.launch
 
@@ -126,15 +133,9 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     else WorkSign(size = 22.dp)
                 }
                 // Not over the one line a phone held sideways keeps while one writes.
-                if (!atEnd && rows.isNotEmpty() && !crowdedWhileWriting()) {
-                    val label = t(R.string.chat_to_end)
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(38.dp).clip(CircleShape)
-                        .background(ink.card).clickable(role = Role.Button) {
-                            follow = true
-                            scope.launch { list.animateScrollToItem(0) }
-                        }.semantics { contentDescription = label }.testTag("chat-end"), contentAlignment = Alignment.Center) {
-                        Glyph(G.ChevronDown, tint = ink.text, size = 18.dp)
-                    }
+                if (!atEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
+                    follow = true
+                    scope.launch { list.animateScrollToItem(0) }
                 }
             }
         }
@@ -144,6 +145,19 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     RewindQuestion(room)
     ChatPanel(room)
     if (room.continuing) ContinuePicker(room, null) { room.continuing = false }
+}
+
+/** The way back to a conversation's end. It lies over the words, so it stands off from them on every theme's ground: with a ground and an edge of
+ * its own, as whatever floats does. */
+@Composable
+internal fun ToEnd(modifier: Modifier = Modifier, press: () -> Unit) {
+    val label = t(R.string.chat_to_end)
+    val source = remember { MutableInteractionSource() }
+    Box(modifier.size(Measure.target).clickable(source, null, role = Role.Button, onClick = press).semantics { contentDescription = label }.testTag("chat-end"),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(38.dp).shadow(3.dp, CircleShape).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape)
+            .indication(source, LocalIndication.current), contentAlignment = Alignment.Center) { Glyph(G.ChevronDown, tint = ink.text, size = 18.dp) }
+    }
 }
 
 /** A chat lies on the ground of a Terminal in the same theme (light: white), from the header to the foot. */

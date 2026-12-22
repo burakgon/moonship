@@ -1,12 +1,14 @@
 package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -20,15 +22,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -46,6 +54,7 @@ import com.bgnresearch.moonship.kit.BodyAndFoot
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.Type
+import kotlin.math.abs
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -154,6 +163,35 @@ internal class FootPiecesTest {
         asks = true
         ui.waitForIdle()
         assertTrue(says(), "Asks you" in says() && "Compare both builds" in says() && ui.activity.getString(R.string.kit_working) !in says())
+    }
+
+    /** The round way back to a conversation's end lies over its words: on the ground of every theme it has a ground and an edge of its own, and
+     * all of what a finger needs takes the press. */
+    @Test fun theWayToTheEndIsSeenOnTheGroundOfEveryTheme() {
+        var theme by mutableStateOf(day)
+        var pressed = 0
+        draw {
+            CompositionLocalProvider(LocalInk provides theme) {
+                Box(Modifier.size(80.dp).background(chatGround()).testTag("ground"), contentAlignment = Alignment.Center) { ToEnd { pressed++ } }
+            }
+        }
+        for ((name, one) in listOf("light" to day, "dark" to night, "OLED" to black)) {
+            ui.runOnUiThread { theme = one }
+            ui.waitForIdle()
+            val image = ui.onNodeWithTag("ground").captureToImage().toPixelMap()
+            val middle = image.height / 2
+            fun left(of: Dp) = image[(image.width / 2 - px(of)).toInt(), middle]
+            fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+            // Beside it, on its edge, and between that and its sign.
+            val ground = left(39.dp)
+            val edge = left(18.5.dp)
+            val own = left(15.dp)
+            assertTrue("$name: $own on $ground", apart(own, ground) > .08f)
+            assertTrue("$name: $edge round $own on $ground", apart(edge, own) > .03f && apart(edge, ground) > apart(own, ground))
+        }
+        assertEquals(px(Measure.target), bounds("chat-end").width, 1f)
+        ui.onNodeWithTag("chat-end").performTouchInput { click(Offset(3f, center.y)) }
+        assertEquals(1, pressed)
     }
 
     // A window with little height.

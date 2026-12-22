@@ -4,6 +4,8 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.TextRange
 import java.io.File
 import org.json.JSONObject
@@ -76,6 +78,15 @@ internal class TourFoot : Tour() {
             write(FIELD)
             shot("foot-files-keyboard")
             emptied(room)
+        }
+        part("above") {
+            val room = chat(WORKS)
+            waitFor("a turn at work", 30_000) { room.items.any { it.id == "i18" } }
+            node("chat-list").performTouchInput { swipeDown() }
+            seen("chat-end")
+            shot("foot-read-above", 500)
+            tap("chat-end")
+            ui.waitUntil(10_000) { !exists("chat-end") }
         }
         part("menus") {
             val room = chat(WORKS)
