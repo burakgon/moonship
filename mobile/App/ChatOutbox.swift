@@ -16,6 +16,12 @@ enum ChatOutbox {
         var extras: ChatDraftExtras?
         /// The names of the files chosen here; what is in them is kept beside.
         var chosen: [String]?
+        /// Of a waiting message that was changed: where it goes in the queue.
+        var place: Int?
+        /// The one it was, while the chat has not said that it left the queue.
+        var instead: String?
+        /// Or the one that is changed where it waits.
+        var edits: String?
         var id: String { key }
 
         /// How many files go with the words.
@@ -43,8 +49,8 @@ enum ChatOutbox {
         .applicationSupportDirectory.appending(path: "ChatOutbox", directoryHint: .isDirectory)
     }
     private static func folder(_ key: String) -> URL { root.appending(path: key, directoryHint: .isDirectory) }
-    /// What a run that ended in the middle of it left there of messages that
-    /// have gone, taken away once.
+    /// Files of messages that have gone, where a run ended before it took
+    /// them away: they go once, before others are written.
     @MainActor private static let swept: Void = {
         let kept = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(name("")) }
         let keys = Set(kept.flatMap { entries(String($0.dropFirst(name("").count))) }.map(\.key))
@@ -137,6 +143,12 @@ extension ChatFeed {
         deliver(entry)
     }
 
+    /// A waiting message that was changed goes as any other, to its place.
+    func send(changed entry: ChatOutbox.Entry) {
+        writing.outbox.append(entry)
+        deliver(entry)
+    }
+
     /// One after the other, as they were written: a message whose files go
     /// up first keeps those after it.
     private func deliver(_ entry: ChatOutbox.Entry) {
@@ -144,7 +156,7 @@ extension ChatFeed {
         delivery = Task {
             await before?.value
             await heard(entry, writing) {
-                let line = try await line(of: entry)
+                guard let line = try await line(of: entry) else { return done(entry, writing) }
                 // What the chat says to it is heard while the next one goes.
                 Task {
                     await heard(entry, writing) {
@@ -156,8 +168,21 @@ extension ChatFeed {
         }
     }
 
-    /// The request that sends a message, once its files are there.
-    private func line(of entry: ChatOutbox.Entry) async throws -> [String: Any] {
+    /// The request that sends a message, once its files are there; nil where
+    /// there is nothing to send.
+    private func line(of entry: ChatOutbox.Entry) async throws -> [String: Any]? {
+        if let id = entry.edits { return ["do": "edit", "id": id, "text": entry.text] }
+        if let id = entry.instead {
+            do {
+                try await session.request(["do": "drop", "id": id], key: entry.key + "-d")
+            } catch ChatFailure.refused {
+                // One that is not there at all had left the queue before.
+                if let went = session.item(id) {
+                    if went.text == entry.text { return nil }
+                    throw ChatFailure.refused(Self.wentOn)
+                }
+            }
+        }
         let extras = entry.extras ?? ChatDraftExtras()
         var files: [Any] = extras.sent + entry.files
         for (at, file) in await ChatOutbox.files(of: entry).enumerated() {
@@ -171,7 +196,9 @@ extension ChatFeed {
                 throw ChatFailure.refused(failed)
             }
         }
-        return ["do": "send", "text": extras.quoted(entry.text), "files": files, "when": entry.when]
+        var line: [String: Any] = ["do": "send", "text": extras.quoted(entry.text), "files": files, "when": entry.when]
+        line["place"] = entry.place
+        return line
     }
 
     /// What is done for a message, and what the chat said where it did not
@@ -196,9 +223,15 @@ extension ChatFeed {
     }
 
     /// Words and files that did not go, in the field again: before what was
-    /// written there since.
+    /// written there since. While a waiting message is changed there, the
+    /// words wait with what stood in the field before it.
     func giveBack(_ given: ChatShared, files: [Attachment] = []) {
-        draft = ChatWriting.joined([given.text, draft])
+        if let editing {
+            self.editing?.before = ChatWriting.joined([given.text, editing.before])
+            self.editing?.card = nil
+        } else {
+            draft = ChatWriting.joined([given.text, draft])
+        }
         extras = ChatShared("", given.extras).with(ChatShared("", extras)).extras
         attached = files + attached
         typed()

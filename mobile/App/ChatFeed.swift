@@ -48,7 +48,12 @@ final class ChatFeed {
         set { writing.extras = newValue }
     }
     /// A waiting message being changed in the field.
-    var editing: ChatEditing?
+    var editing: ChatEditing? {
+        get { writing.editing }
+        set { writing.editing = newValue }
+    }
+    /// The one whose leaving the queue is asked for now.
+    @ObservationIgnored var leaving: String?
     @ObservationIgnored var tellDraft: Task<Void, Never>?
     /// Whether the chat is being told a draft, and the last one it told.
     @ObservationIgnored var saying = false
@@ -255,7 +260,10 @@ final class ChatFeed {
         more = session.more
         if ready { denied = false }
         if let told = session.draft { draftArrived(told) }
-        if met { draftsMet() }
+        if met {
+            draftsMet()
+            takeOut()
+        }
     }
 
     private func lost(_ error: Error) {
@@ -616,7 +624,9 @@ final class ChatFeed {
     /// Waiting messages, in the order they will go.
     var queued: [ChatItem] {
         if over { return [] }
-        let order = state?.queue ?? []
+        // One changed here is in the field, or on its way back.
+        let away = outbox.compactMap(\.instead) + [editing].compactMap { $0?.moves == true ? $0?.id : nil }
+        let order = (state?.queue ?? []).filter { !away.contains($0) }
         return order.compactMap { id in items.first { $0.id == id } }
     }
 

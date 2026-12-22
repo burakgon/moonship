@@ -2,17 +2,22 @@ import MoonshipBridge
 import SwiftUI
 
 /// A waiting message taken into the field to be changed: where it waited,
-/// and what it was, to put it back as it was.
-struct ChatEditing: Equatable {
-    /// Its id where it still waits (a chat that moves none changes it in
-    /// place); nil where it was taken out to be sent again at `place`.
-    let id: String?
+/// and what it was, to put it back as it was. Kept on this phone for as long
+/// as it is there.
+struct ChatEditing: Codable, Equatable {
+    let id: String
+    /// It leaves the queue meanwhile, and is sent again at its place. A chat
+    /// that moves no messages changes it where it waits.
+    let moves: Bool
     let place: Int
     let text: String
     /// Its files, which go back with it.
     let files: [ChatValue]
-    /// What stood in the field before.
-    let before: String
+    /// What stood in the field before, and the card that was written for.
+    var before: String
+    var card: String?
+    /// The chat has not said yet that it left the queue.
+    var leaves: Bool
 }
 
 /// What the conversation's draft holds beside its words: quotes and files a
@@ -102,9 +107,8 @@ extension ChatFeed {
         // be sent with: it waits with what stood in the field before.
         if let editing {
             guard theirs != writing.shared, theirs != writing.agreed, theirs != writing.said else { return }
-            let before = ChatShared(editing.before).with(ChatShared(theirs.text)).text
-            self.editing = ChatEditing(
-                id: editing.id, place: editing.place, text: editing.text, files: editing.files, before: before)
+            self.editing?.before = ChatShared(editing.before).with(ChatShared(theirs.text)).text
+            extras = ChatShared("", extras).with(ChatShared("", theirs.extras)).extras
             writing.agreed = theirs
             return
         }
@@ -135,17 +139,51 @@ extension ChatFeed {
             problemWithSend = String(localized: "Send or put back the one being changed first.")
             return
         }
-        let place = state?.queue.firstIndex(of: item.id) ?? 0
-        let before = draft
-        if state?.can.contains("move") == true {
-            editing = ChatEditing(
-                id: nil, place: place, text: item.text, files: item["files"]?.array ?? [], before: before)
-            Task { try? await session.request(["do": "drop", "id": item.id]) }
-        } else {
-            editing = ChatEditing(
-                id: item.id, place: place, text: item.text, files: item["files"]?.array ?? [], before: before)
-        }
+        let moves = state?.can.contains("move") == true
+        editing = ChatEditing(
+            id: item.id, moves: moves, place: state?.queue.firstIndex(of: item.id) ?? 0, text: item.text,
+            files: item["files"]?.array ?? [], before: draft, card: writing.card, leaves: moves)
         draft = item.text
+        typed()
+        takeOut()
+    }
+
+    /// What is said where a message went on while it was changed.
+    static var wentOn: String { String(localized: "It went to the agent before it could be changed.") }
+
+    /// The message being changed leaves the queue, or it would go meanwhile
+    /// as it was. Where the chat has not said that it did, that is asked for
+    /// again over the next connection, also by an app that was started anew.
+    func takeOut() {
+        guard let editing, editing.leaves, leaving != editing.id else { return }
+        leaving = editing.id
+        Task {
+            defer { leaving = nil }
+            do {
+                try await session.request(["do": "drop", "id": editing.id])
+            } catch ChatFailure.refused {
+                // One that is not there at all had left the queue before.
+                if session.item(editing.id) != nil { return wentAsItWas(editing.id) }
+            } catch { return }
+            if self.editing?.id == editing.id { self.editing?.leaves = false }
+        }
+    }
+
+    /// The agent has it: it is not sent again. What was made of it here is a
+    /// message of its own.
+    private func wentAsItWas(_ id: String) {
+        guard let editing, editing.id == id else { return }
+        let changed = ChatWriting.joined([draft == editing.text ? "" : draft])
+        restore(editing)
+        problemWithSend = Self.wentOn
+        if !changed.isEmpty { giveBack(ChatShared(changed, ChatDraftExtras(files: editing.files))) }
+    }
+
+    /// What stood in the field before a waiting message was changed there.
+    private func restore(_ editing: ChatEditing) {
+        self.editing = nil
+        draft = editing.before
+        writing.card = editing.card
         typed()
     }
 
@@ -153,40 +191,24 @@ extension ChatFeed {
     /// field before is there again.
     func putBack() {
         guard let editing else { return }
-        self.editing = nil
-        if editing.id == nil {
-            Task {
-                try? await session.request([
-                    "do": "send", "text": editing.text, "files": ChatDraftExtras(files: editing.files).sent,
-                    "when": "after", "place": editing.place,
-                ])
-            }
-        }
-        draft = editing.before
-        typed()
+        // One that is changed where it waits still is there as it was.
+        if editing.moves { saveChange(editing.text) } else { restore(editing) }
     }
 
-    /// The changed words go where the message waited.
+    /// The changed words go where the message waited, as any message does:
+    /// kept on this phone until the chat has taken them.
     func saveChange(_ words: String) {
         guard let editing else { return }
-        self.editing = nil
-        Task {
-            do {
-                if let id = editing.id {
-                    try await session.request(["do": "edit", "id": id, "text": words])
-                } else {
-                    try await session.request([
-                        "do": "send", "text": words, "files": ChatDraftExtras(files: editing.files).sent,
-                        "when": "after", "place": editing.place,
-                    ])
-                }
-            } catch ChatFailure.refused(let why) {
-                problemWithSend = why
-                draft = words
-            } catch {}
+        var entry = ChatOutbox.Entry(key: UUID().uuidString, text: words, when: "after")
+        if editing.moves {
+            if !editing.files.isEmpty { entry.extras = ChatDraftExtras(files: editing.files) }
+            entry.place = editing.place
+            if editing.leaves { entry.instead = editing.id }
+        } else {
+            entry.edits = editing.id
         }
-        draft = editing.before
-        typed()
+        send(changed: entry)
+        restore(editing)
     }
 
     func ask(_ line: [String: Any]) {
@@ -251,11 +273,10 @@ struct ChatQueue: View {
             }
             let shown = all ? queued : Array(queued.prefix(3))
             ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
-                if let editing = feed.editing, editing.id == nil, editing.place == at { beingChanged }
+                if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
                 message(item, at: at, of: queued.count, held: held != nil)
             }
-            if let editing = feed.editing, editing.id == nil, editing.place >= shown.count { beingChanged }
-            if let editing = feed.editing, editing.id != nil { beingChanged }
+            if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
             if queued.count > 3 {
                 Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
                     withAnimation(.snappy) { all.toggle() }

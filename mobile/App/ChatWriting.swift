@@ -71,6 +71,13 @@ final class ChatWriting {
     var attached: [Attachment] = []
     /// Messages written here that the chat has not taken yet.
     var outbox: [ChatOutbox.Entry] { didSet { if let chat, outbox != oldValue { ChatOutbox.save(outbox, chat) } } }
+    /// A waiting message that is being changed there.
+    var editing: ChatEditing? {
+        didSet {
+            guard let chat, editing != oldValue else { return }
+            UserDefaults.standard.set(editing.flatMap { try? Self.json.encode($0) }, forKey: Self.changed + chat)
+        }
+    }
     /// The card the words were begun under (`ChatAsk.takes`): they are its
     /// answer, and no other's.
     var card: String? {
@@ -108,6 +115,8 @@ final class ChatWriting {
         text = words
         extras = kept?.beside ?? ChatDraftExtras()
         outbox = chat.map(ChatOutbox.entries) ?? []
+        editing = chat.flatMap { UserDefaults.standard.data(forKey: Self.changed + $0) }
+            .flatMap { try? JSONDecoder().decode(ChatEditing.self, from: $0) }
         card = chat.flatMap { UserDefaults.standard.string(forKey: Self.answers + $0) }
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
@@ -130,7 +139,8 @@ final class ChatWriting {
         let beside: ChatDraftExtras
     }
 
-    private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-"
+    private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-",
+        changed = "chat-editing-"
     private static let json: JSONEncoder = {
         let json = JSONEncoder()
         json.outputFormatting = .sortedKeys

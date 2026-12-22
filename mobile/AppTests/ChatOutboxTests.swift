@@ -140,4 +140,129 @@ import Testing
         try await talk.until { talk.feed.outbox.isEmpty }
         #expect(talk.feed.draft.isEmpty && talk.feed.attached.isEmpty)
     }
+
+    // MARK: A waiting message that is changed
+
+    /// Three wait, and something was begun in the field.
+    private func threeWait() async throws -> (talk: ScriptedChat, second: ChatItem) {
+        let talk = try await ScriptedChat()
+        try await talk.reach()
+        _ = try await talk.wait("One")
+        let second = try await talk.wait("Two", files: [drawing])
+        _ = try await talk.wait("Three")
+        talk.feed.write("Half a thought")
+        return (talk, second)
+    }
+
+    /// Its files, as it waits now.
+    private func files(_ talk: ScriptedChat, of words: String) -> [String] {
+        let item = talk.items.first { $0["text"] as? String == words }
+        return (item?["files"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }
+    }
+
+    @Test func aMessageBeingChangedStandsInTheFieldAfterTheAppClosedAndGoesBackWhole() async throws {
+        let (talk, second) = try await threeWait()
+        defer { talk.end() }
+        talk.feed.change(second)
+        try await talk.until { talk.waiting == ["One", "Three"] }
+        talk.feed.write("Two and a half")
+        talk.startAnew()
+        #expect(talk.feed.draft == "Two and a half" && talk.feed.editing?.text == "Two")
+        try await talk.reach()
+        talk.feed.putBack()
+        try await talk.until { talk.waiting == ["One", "Two", "Three"] }
+        #expect(files(talk, of: "Two") == ["/shop/ring.png"] && talk.feed.draft == "Half a thought")
+    }
+
+    @Test func aChangedMessageAndOnePutBackGoToTheirPlaceWhereTheAppClosedBeforeTheyWereTaken() async throws {
+        for save in [true, false] {
+            let (talk, second) = try await threeWait()
+            defer { talk.end() }
+            talk.feed.change(second)
+            try await talk.until { talk.waiting == ["One", "Three"] }
+            talk.feed.write("Two and a half")
+            talk.holds = ["send"]
+            if save { talk.feed.saveChange("Two and a half") } else { talk.feed.putBack() }
+            try await talk.until { !talk.asked("send").isEmpty }
+            talk.startAnew()
+            talk.holds = []
+            try await talk.reach()
+            talk.feed.resume(chat: talk.chat)
+            let words = save ? "Two and a half" : "Two"
+            try await talk.until { talk.waiting == ["One", words, "Three"] }
+            #expect(files(talk, of: words) == ["/shop/ring.png"] && talk.feed.draft == "Half a thought")
+        }
+    }
+
+    @Test func aMessageChangedWithoutAConnectionTakesThePlaceOfTheOneItWas() async throws {
+        let (talk, second) = try await threeWait()
+        defer { talk.end() }
+        talk.lose()
+        talk.feed.change(second)
+        #expect(talk.feed.queued.map(\.text) == ["One", "Three"])
+        talk.feed.write("Two and a half")
+        talk.feed.saveChange("Two and a half")
+        talk.startAnew()
+        try await talk.reach()
+        talk.feed.resume(chat: talk.chat)
+        try await talk.until { talk.waiting.contains("Two and a half") }
+        #expect(talk.waiting == ["One", "Two and a half", "Three"])
+    }
+
+    @Test func aRefusedChangeIsInTheFieldBeforeWhatWasWrittenSince() async throws {
+        let (talk, second) = try await threeWait()
+        defer { talk.end() }
+        talk.feed.change(second)
+        try await talk.until { talk.waiting == ["One", "Three"] }
+        talk.refuses["send"] = "It works on something else."
+        talk.feed.saveChange("Two and a half")
+        talk.feed.write("Half a thought and more")
+        try await talk.until { talk.feed.problemWithSend != nil }
+        #expect(talk.feed.draft == "Two and a half\n\nHalf a thought and more")
+        #expect(talk.feed.extras.files.count == 1)
+    }
+
+    /// The turn ended as Edit was pressed: the agent has the message.
+    @Test func aMessageThatWentToTheAgentBeforeItCouldBeChangedIsNotSentAgain() async throws {
+        for changed in ["", "Two and a half"] {
+            let (talk, second) = try await threeWait()
+            defer { talk.end() }
+            talk.lose()
+            talk.feed.change(second)
+            if !changed.isEmpty { talk.feed.write(changed) }
+            talk.next()
+            talk.next()
+            try await talk.reach()
+            try await talk.until { talk.feed.problemWithSend == ChatFeed.wentOn }
+            #expect(talk.feed.editing == nil && talk.asked("send").isEmpty && talk.waiting == ["Three"])
+            #expect(talk.feed.draft == (changed.isEmpty ? "" : changed + "\n\n") + "Half a thought")
+        }
+    }
+
+    @Test func aMessageNotTakenWhileAnotherIsChangedWaitsBesideIt() async throws {
+        let (talk, second) = try await threeWait()
+        defer { talk.end() }
+        talk.refuses["send"] = "It works on something else."
+        talk.feed.send("Then the box", after: true, chat: talk.chat)
+        talk.feed.change(second)
+        try await talk.until { talk.feed.problemWithSend != nil }
+        #expect(talk.feed.draft == "Two" && talk.feed.editing?.before == "Then the box\n\nHalf a thought")
+    }
+
+    /// A chat that moves no messages changes them where they wait.
+    @Test func aMessageChangedWhereItWaitsIsChangedAfterTheAppClosed() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.can = ["queue", "draft"]
+        try await talk.reach()
+        let item = try await talk.wait("One")
+        talk.feed.change(item)
+        #expect(talk.asked("drop").isEmpty)
+        talk.lose()
+        talk.feed.saveChange("One and a half")
+        talk.startAnew()
+        try await talk.reach()
+        talk.feed.resume(chat: talk.chat)
+        try await talk.until { talk.waiting == ["One and a half"] }
+    }
 }
