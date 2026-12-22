@@ -18,12 +18,14 @@ import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ChatRefusal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import org.json.JSONObject
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
@@ -338,22 +340,26 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     fun agents(words: String) = Slash.agents(words, commands.orEmpty())
 
     fun readCommands() {
-        if (ready) offered.read(line::commands)
+        if (ready) offered.read { line.commands() }
     }
 
-    private val named = ReadOnce<List<String>>(host.scope)
+    private val named = ReadOnce<NamedFiles>(host.scope)
     /** The files of the workspace for "@". */
     val paths get() = named.value
     val readsPaths get() = named.reads
     val pathsFailed get() = named.failed
 
+    /** They are read anew for each "@": the agent makes files meanwhile. */
     fun readPaths(session: Session) {
         val greeting = host.profile.greeting
         // The chat's own folder, as its hello says; the Terminal's otherwise.
         val folder = hello?.folder?.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
             ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
         if (folder.isEmpty() || greeting == null) return
-        named.read { com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths }
+        named.read(anew = true) {
+            val paths = com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths
+            withContext(Dispatchers.Default) { NamedFiles.of(paths) }
+        }
     }
 
     init {

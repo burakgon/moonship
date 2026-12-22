@@ -58,14 +58,39 @@ internal fun sought(text: String, caret: Int): Sought? {
     return Sought(true, at, (here until text.length).firstOrNull { text[it].isWhitespace() } ?: text.length, word)
 }
 
-/** The files of [paths] that [word] may mean: by their name, those that begin so first, or by the way to them once a "/" is in it. */
-internal fun mentioned(paths: List<String>, word: String, most: Int = FILES): List<String> {
-    val whole = '/' in word
-    fun name(path: String) = if (whole) path else path.substringAfterLast('/')
-    if (word.isEmpty()) return paths.take(most)
-    val begin = paths.asSequence().filter { name(it).startsWith(word, ignoreCase = true) }.take(most).toList()
-    if (begin.size == most) return begin
-    return begin + paths.asSequence().filter { name(it).let { name -> !name.startsWith(word, ignoreCase = true) && name.contains(word, ignoreCase = true) } }.take(most - begin.size)
+/** The files of a workspace that a chat's field offers after "@", the shortest way to one first. Each stands beside itself as every search of
+ * the app compares names ([fileFold]), made once as the list comes and not at each letter. */
+internal class NamedFiles private constructor(private val all: List<Named>) : AbstractList<String>() {
+    private class Named(val path: String) {
+        val folded = path.fileFold()
+        /** Where the file's own name begins in that. */
+        val name = folded.lastIndexOf('/') + 1
+    }
+
+    override val size get() = all.size
+    override fun get(index: Int) = all[index].path
+
+    /** The first of those that [word] may mean, however it is written: names that begin so, then names that hold it, then what lies in such
+     * a folder. */
+    fun mentioned(word: String, most: Int = FILES): List<String> {
+        val typed = word.fileFold()
+        val found = List(3) { ArrayList<String>() }
+        for (one in all) {
+            val place = when {
+                one.folded.startsWith(typed, one.name) -> 0
+                one.folded.indexOf(typed, one.name) >= 0 -> 1
+                typed in one.folded -> 2
+                else -> continue
+            }
+            if (found[place].size < most) found[place] += one.path
+            if (found[0].size == most) break
+        }
+        return found.flatten().take(most)
+    }
+
+    companion object {
+        fun of(paths: List<String>) = NamedFiles(paths.sortedWith(compareBy({ it.length }, { it })).map(::Named))
+    }
 }
 
 /** The field once [chosen] stands where [sought] was, and where the caret is then: after it and one space, in its own line. */
@@ -75,7 +100,8 @@ internal fun inPlace(text: String, sought: Sought, chosen: String): Pair<String,
     return before + (if (rest.startsWith(' ')) rest else " $rest") to before.length + 1
 }
 
-/** What is read the first time somebody asks for it, and kept then. A read that failed is no answer: the next time it is read again. */
+/** What is read the first time somebody asks for it, and kept then. A read that failed is no answer: the next time it is read again. What
+ * changes meanwhile is read anew each time, and what is known stands there until then. */
 @Stable
 internal class ReadOnce<T : Any>(private val scope: CoroutineScope) {
     var value by mutableStateOf<T?>(null)
@@ -85,8 +111,8 @@ internal class ReadOnce<T : Any>(private val scope: CoroutineScope) {
     var failed by mutableStateOf(false)
         private set
 
-    fun read(from: suspend () -> T) {
-        if (value != null || reads) return
+    fun read(anew: Boolean = false, from: suspend () -> T) {
+        if (value != null && !anew || reads) return
         reads = true
         failed = false
         scope.launch {
@@ -119,12 +145,14 @@ internal fun suggestions(room: ChatRoom, session: Session): Suggestions? {
     val sought by remember(room) { derivedStateOf { if (field.selection.collapsed) sought(field.text.toString(), field.selection.start) else null } }
     val here = sought
     val file = here?.file == true
+    // Also for one that was put there whole, "/" and what follows it: what goes on from here depends on whose it is.
+    val command by remember(room) { derivedStateOf { field.text.firstOrNull { !it.isWhitespace() } == '/' } }
     LaunchedEffect(file, room.connected) { if (file) room.readPaths(session) }
-    LaunchedEffect(here != null && !file, room.ready) { if (here != null && !file) room.readCommands() }
+    LaunchedEffect(command, room.ready) { if (command) room.readCommands() }
     if (here == null) return null
     if (file) {
-        val rows = remember(room.paths, here.word) { mentioned(room.paths.orEmpty(), here.word).map { Suggestion(it, it.substringBeforeLast('/', "")) } }
-        return Suggestions(here, rows, reads = room.readsPaths, failed = room.pathsFailed)
+        val rows = remember(room.paths, here.word) { room.paths?.mentioned(here.word).orEmpty().map { Suggestion(it, it.substringBeforeLast('/', "")) } }
+        return Suggestions(here, rows, reads = room.readsPaths, failed = room.pathsFailed && room.paths == null)
     }
     val resources = LocalResources.current
     val rows = remember(room.commands, room.hello, room.state, here.word, resources) {

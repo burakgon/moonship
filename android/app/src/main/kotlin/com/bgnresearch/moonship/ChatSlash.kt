@@ -74,7 +74,7 @@ internal class Slash(
          * begin so first, then those that have it inside (their line too, for three letters or more); one name once. Each:
          * its name, its line, and the Moonship command where it is one. */
         fun offered(agentCommands: List<JSONObject>, agent: String, state: ChatState?, typed: String, words: (Int) -> String): List<Triple<String, String, Slash?>> {
-            val lower = typed.trimStart('/').lowercase()
+            val sought = typed.trimStart('/').fileFold()
             val ours = ALL.filter { state != null && it.here(agent, state) }.distinctBy { it.name }.map { Triple(it.name, words(it.about), it) }
             val theirs = agentCommands.mapNotNull { command ->
                 val name = nameOf(command)
@@ -84,10 +84,10 @@ internal class Slash(
             val dimmed = ON_COMPUTER.filter { name -> ours.none { it.first == name } && theirs.none { it.first == name } }
                 .map { Triple(it, COMPUTER_ONLY, null as Slash?) }
             val all = ours + theirs + dimmed
-            fun bare(name: String) = name.trimStart('/').lowercase()
-            val first = all.filter { bare(it.first).startsWith(lower) }
-            val inside = if (lower.isEmpty()) emptyList() else all.filter { (name, about, _) ->
-                !bare(name).startsWith(lower) && (bare(name).contains(lower) || lower.length >= 3 && about.lowercase().contains(lower))
+            fun bare(name: String) = name.trimStart('/').fileFold()
+            val first = all.filter { bare(it.first).startsWith(sought) }
+            val inside = if (sought.isEmpty()) emptyList() else all.filter { (name, about, _) ->
+                !bare(name).startsWith(sought) && (bare(name).contains(sought) || sought.length >= 3 && about.fileFold().contains(sought))
             }
             return first + inside
         }

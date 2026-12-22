@@ -137,14 +137,38 @@ class ChatFootTest {
         assertNull(sought("@a", 0))
     }
 
-    private val paths = listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md", "app/Row.kt")
+    @Test fun filesWhoseNamesBeginSoComeFirstThenThoseThatHoldItThenWhatLiesInSuchAFolder() {
+        val files = NamedFiles.of(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md", "app/Row.kt"))
+        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md", "main/readme.md"), files.mentioned("main"))
+        assertEquals(listOf("app/Row.kt", "app/Main.kt", "app/MainAction.kt"), files.mentioned("app/"))
+        assertEquals("the shortest way first", listOf("app/Row.kt", "app/Main.kt"), files.mentioned("", 2))
+        assertEquals(listOf("app/Main.kt"), files.mentioned("main", 1))
+        assertTrue(files.mentioned("nothing").isEmpty())
+    }
 
-    @Test fun aFileIsFoundByItsNameAndByItsWayOnceThereIsASlash() {
-        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "docs/domain.md"), mentioned(paths, "main"))
-        assertEquals(listOf("app/Main.kt", "app/MainAction.kt", "app/Row.kt"), mentioned(paths, "app/"))
-        assertEquals(paths.take(2), mentioned(paths, "", 2))
-        assertEquals(listOf("app/Main.kt"), mentioned(paths, "main", 1))
-        assertTrue(mentioned(paths, "nothing").isEmpty())
+    @Test fun aFileAndACommandAreFoundHoweverTheyAreWritten() {
+        val files = NamedFiles.of(listOf("docs/ışık.png", "docs/Şema.md", "İçerik.md"))
+        for ((typed, path) in listOf("içerik" to "İçerik.md", "icerik" to "İçerik.md", "isik" to "docs/ışık.png", "IŞIK" to "docs/ışık.png", "sema" to "docs/Şema.md"))
+            assertEquals(typed, listOf(path), files.mentioned(typed))
+        val commands = listOf("/ring" to "Isıt", "/plan" to "Önce işi böl", "/işle" to "").map { (name, about) -> JSONObject().put("name", name).put("about", about) }
+        val state = state(JSONObject())
+        fun offered(typed: String) = Slash.offered(commands, "pi", state, typed) { "" }.map { it.first }
+        assertEquals("/işle", offered("/İŞ").first())
+        assertEquals(listOf("/plan"), offered("/once"))
+    }
+
+    @Test fun whatIsReadAnewStandsAsItIsKnownUntilThen() = runBlocking {
+        val files = ReadOnce<List<String>>(this)
+        files.read(anew = true) { listOf("ring.ml") }
+        delay(20)
+        files.read(anew = true) { delay(20); listOf("plan.md", "ring.ml") }
+        assertTrue(files.reads)
+        assertEquals(listOf("ring.ml"), files.value)
+        delay(80)
+        assertEquals(listOf("plan.md", "ring.ml"), files.value)
+        files.read(anew = true) { throw LinkException(Failure.Offline) }
+        delay(20)
+        assertEquals("it did not come", listOf("plan.md", "ring.ml"), files.value)
     }
 
     @Test fun commandsAreThereAtTheNextSlashWhereTheyCouldNotBeReadAtTheFirst() = runBlocking {
