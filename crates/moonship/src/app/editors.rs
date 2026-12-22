@@ -285,11 +285,21 @@ fn find_here() -> Found {
     Found { editors, opener }
 }
 
+/// Whether a place can be told to an editor. Another computer tells where its
+/// folders and files are: one that is no whole path would be read as an
+/// option of the editor's, or as a part of the address before it.
+fn tellable(place: &str) -> bool {
+    place.starts_with('/') && !place.contains(char::is_control)
+}
+
 /// The words that open `target` in `editor`: a program and its arguments,
 /// never through a shell. None where it cannot open it there. How each is
 /// told a folder, a line and a project follows T3 Code's
 /// `apps/server/src/process/externalLauncher.ts` (MIT).
 pub fn words(editor: &Editor, target: &Target, remote: Option<&Remote>, opener: &str) -> Option<Vec<String>> {
+    if !tellable(&target.path) || !target.root.as_deref().is_none_or(tellable) {
+        return None;
+    }
     let path = target.path.as_str();
     let line = target.line.filter(|_| !target.folder);
     let program = editor.program.as_str();
@@ -437,6 +447,36 @@ mod tests {
         assert_eq!(w(&of("vscode", "/A/code", false), &numbered), "/A/code /w/orbit/run:12");
         assert!(versioned("IntelliJ IDEA 2024.3.app", "IntelliJ IDEA.app"));
         assert!(!versioned("Visual Studio Code - Insiders.app", "Visual Studio Code.app"));
+    }
+
+    /// A place is told whole or not at all: never as an option, as a path
+    /// from where the editor stands, or on more lines than one; and in an
+    /// address nothing of it ends its path.
+    #[test]
+    fn a_place_that_is_no_whole_path_opens_in_no_editor() {
+        let studio = Remote { destination: "b@studio".into(), port: None };
+        let all = [("cursor", "/A/cursor", false), ("vscode", "/A/code", false), ("vscode", "/Applications/Visual Studio Code.app", true), ("zed", "/A/cli", false), ("zed", "/Applications/Zed.app", true), ("idea", "/T/idea", false), ("xcode", "/usr/bin/xed", false), ("sublime", "/A/subl", false), ("files", "/usr/bin/open", false), ("system", "/usr/bin/open", false)];
+        let opens = |path: &str, root: Option<&str>| {
+            let mut opens = 0;
+            for (id, program, app) in all {
+                for (line, folder) in [(None, true), (None, false), (Some(7), false)] {
+                    let target = Target { path: path.into(), line, folder, root: root.map(str::to_owned) };
+                    opens += [None, Some(&studio)].into_iter().filter(|remote| words(&of(id, program, app), &target, *remote, "/usr/bin/open").is_some()).count();
+                }
+            }
+            opens
+        };
+        assert!(opens("/w/orbit", Some("/w")) > 30);
+        for place in ["--install-extension=/tmp/x.vsix", "-n", "", "orbit/src", "../../etc/hosts", "~/orbit", ".evil.example/w", "/w/a\n--wait", "/w/a\r", "/w/a\0b"] {
+            assert_eq!((opens(place, None), opens("/w/orbit", Some(place))), (0, 0), "{place:?}");
+        }
+        let odd = Target { path: "/w/50% #1?windowId=x&y".into(), line: Some(7), folder: false, root: None };
+        let w = |id: &str, app: bool| words(&of(id, "/A/it", app), &odd, Some(&studio), "/usr/bin/open").unwrap().pop().unwrap();
+        assert_eq!(w("vscode", true), "vscode://vscode-remote/ssh-remote+b@studio/w/50%25%20%231%3FwindowId%3Dx%26y:7:1");
+        assert_eq!(w("zed", true), "zed://ssh/b@studio/w/50%25%20%231%3FwindowId%3Dx%26y");
+        assert_eq!(w("zed", false), "ssh://b@studio/w/50%25%20%231%3FwindowId%3Dx%26y");
+        // One word of its own needs no escaping.
+        assert_eq!(w("vscode", false), "/w/50% #1?windowId=x&y:7");
     }
 
     #[test]
