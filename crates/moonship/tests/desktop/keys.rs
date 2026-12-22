@@ -213,6 +213,51 @@ fn a_right_press_on_a_commands_row_offers_what_can_be_done_with_its_keys() {
     until(|| keys(&mut app) == had);
 }
 
+/// Keys being set are let go by a press on what is Settings' own, its search
+/// or another section, as by one elsewhere on the page. What is pressed then
+/// is a command's again, or the search's, and no command gets it for its own.
+#[test]
+fn keys_being_set_are_let_go_by_a_press_on_settings_own() {
+    let host = Client::new();
+    let mut app = window(&host);
+    let row = "keys-row new_tab";
+    for elsewhere in ["setting search", "setting section-general"] {
+        app.ask("command 230");
+        see(&mut app, "\nkeys page ");
+        let had = line(&mut app, &format!("{row} "));
+        app.click(row);
+        until(|| line(&mut app, &format!("{row} ")).contains(" recording "));
+        app.click(elsewhere);
+        if elsewhere == "setting search" {
+            until(|| line(&mut app, "setting search ").contains(" focus"));
+            assert_eq!(line(&mut app, &format!("{row} ")).replace(" chosen", ""), had.replace(" chosen", ""), "{}", app.scene());
+        } else {
+            until(|| !app.scene().contains("\nkeys page "));
+        }
+        // The keys of Settings close it, wherever its own keys are.
+        key(&mut app, 0x2b, COMMAND, ",");
+        until(|| !app.scene().contains("\nsetting card "));
+    }
+}
+
+/// A press on a page of Settings counts also where the search of Settings had
+/// the keys: it takes them from it and is not lost.
+#[test]
+fn a_press_on_a_page_of_settings_counts_while_the_search_has_the_keys() {
+    let host = Client::new();
+    let mut app = window(&host);
+    app.ask("command 230");
+    see(&mut app, "\nkeys page ");
+    app.click("setting search");
+    until(|| line(&mut app, "setting search ").contains(" focus"));
+    app.click("keys-filter keyless");
+    until(|| line(&mut app, "keys-filter keyless ").ends_with(" on"));
+    assert!(!line(&mut app, "setting search ").contains(" focus"), "{}", app.scene());
+    // What is typed then is the page's.
+    app.ask("commit pane");
+    until(|| line(&mut app, "keys find ").ends_with(" text pane"));
+}
+
 #[test]
 fn tabs_with_no_room_go_into_the_rows_more_and_one_chosen_there_stands_in_the_row() {
     let host = Client::new();

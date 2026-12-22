@@ -815,6 +815,12 @@ impl ShortcutsPage {
         self.refused = None;
     }
 
+    /// Lets go of the keys being recorded, and of finding by keys pressed:
+    /// what is pressed next is not the page's.
+    pub fn let_go(&mut self) {
+        (self.recording, self.finding_keys) = (None, false);
+    }
+
     /// The list starts again from its top, for what is found now.
     fn found_anew(&mut self) {
         (self.at, self.top, self.fold_at) = (None, 0., None);

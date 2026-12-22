@@ -1602,6 +1602,13 @@ impl SettingsScreen {
         self.query.select_all();
     }
 
+    /// A press elsewhere takes the keys from the search field.
+    pub fn leave_search(&mut self) {
+        if self.searching() {
+            self.focus = None;
+        }
+    }
+
     /// The head: the section's name, or Search's while a search shows, and
     /// ×; in a narrow window the search field stands in for the name.
     fn head(&self, narrow: bool) -> Head<'static> {

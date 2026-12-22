@@ -405,6 +405,19 @@ impl Viewer {
             Event::Scroll(scroll) => !below.contains(scroll.x, scroll.y),
             _ => false,
         };
+        let pressed = matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down);
+        if let Some(card) = self.screen.as_mut().filter(|_| pressed) {
+            if !outside {
+                // The search has the keys until the page is pressed, and the
+                // press is the page's: it is not lost.
+                card.leave_search();
+            } else if let Some(page) = &mut card.keys {
+                // Keys being set are let go by a press on Settings' own, as
+                // by one elsewhere on their page.
+                page.let_go();
+                view.take_every_key(false);
+            }
+        }
         let settings_has_keys = self.screen.as_ref().is_some_and(SettingsScreen::searching);
         // The pointer moving off the page is the page's too: its hover
         // goes, and a list kept still under it moves again.
