@@ -1812,7 +1812,7 @@ impl Viewer {
             // that takes long is back at the diff, not at a shell.
             Outcome::File(path, line) => {
                 let workspace = changes.home.workspace.clone();
-                self.open_file_of(view, &workspace, id, None, path, line);
+                self.open_file_of(view, &workspace, id, path, line);
             }
             Outcome::Ask(text, notes) => {
                 // The notes on lines waiting, the diff's and the files' in

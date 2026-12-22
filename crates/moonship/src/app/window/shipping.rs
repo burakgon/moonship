@@ -568,7 +568,7 @@ impl Viewer {
     pub(super) fn open_changed_file(&mut self, view: View, path: String) {
         let front = self.bar.as_ref().and_then(|bar| Some((bar.focus()?, bar.workspace_in_front()?.id.clone())));
         if let Some((id, workspace)) = front {
-            self.open_file_of(view, &workspace, id, None, path, 1);
+            self.open_file_of(view, &workspace, id, path, 1);
         }
     }
 

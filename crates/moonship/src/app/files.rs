@@ -200,25 +200,16 @@ pub enum Outcome {
     OpenIn(Option<Rect>),
 }
 
-/// Which project a file is asked for in, where that is not simply the one its
-/// Terminal is in: a Terminal goes where its shell goes, and another project
-/// has files of the same names.
+/// The folder whose project a file is asked for in, where that is not simply
+/// the one its Terminal is in: a Terminal goes where its shell goes, and
+/// another project has files of the same names.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Within {
-    /// The one whose files begin at this folder.
-    At(String),
-    /// The one this folder is in.
-    Around(String),
-}
+pub struct Within(pub String);
 
 impl Within {
     /// Whether that is the project whose files begin at `root`.
     fn is(&self, root: &str) -> bool {
-        let root = std::path::Path::new(root);
-        match self {
-            Self::At(folder) => std::path::Path::new(folder) == root,
-            Self::Around(folder) => std::path::Path::new(folder).starts_with(root),
-        }
+        std::path::Path::new(&self.0).starts_with(root)
     }
 }
 

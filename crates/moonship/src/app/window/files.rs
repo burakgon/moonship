@@ -26,16 +26,15 @@ impl Viewer {
         self.open_within(view, id, path, line, None);
     }
 
-    /// A file of a workspace, by its path there; `root` is the folder those
-    /// paths begin at, where it was told. It opens through a Terminal that
-    /// stands in the workspace, the one given if that does: its shell can
-    /// have gone to another project since.
-    pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, root: Option<String>, path: String, line: usize) {
+    /// A file of a workspace, by its path there. It opens through a Terminal
+    /// that stands in the workspace, the one given if that does: its shell
+    /// can have gone to another project since.
+    pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, path: String, line: usize) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.find(workspace) else { return self.open_file(view, id, path, line) };
         let stands = |id: &u32| bar.works_in(*id).is_some_and(|folder| std::path::Path::new(folder).starts_with(&ws.folder));
         let through = if stands(&id) { id } else { ws.terminals.iter().copied().find(stands).unwrap_or(id) };
-        let within = root.map_or_else(|| Within::Around(ws.folder.clone()), Within::At);
+        let within = Within(ws.folder.clone());
         self.open_within(view, through, path, line, Some(within));
     }
 
