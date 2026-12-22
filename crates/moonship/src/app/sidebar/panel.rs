@@ -174,12 +174,13 @@ impl Bar {
     fn section_tabs(&self) -> Vec<(Panel, &'static str, Rect)> {
         let Some(panel) = self.panel() else { return Vec::new() };
         let height = self.px(size::TAB);
-        // Each has room round its words; less in a narrow panel, so that
-        // the last still ends in it, and before the window's own buttons.
-        let (gap, least) = (self.px(4.), self.px(8.));
+        // Each has room round its words. Where they would stand tight, the
+        // last says less; in a narrow panel they do, so that it still ends in
+        // it, and before the window's own buttons.
+        let (gap, least, fair) = (self.px(4.), self.px(8.), self.px(16.));
         let room = panel.width - self.frame_panel_room() - 2 * gap;
         let wide = |short: bool| Panel::ALL.map(|section| self.wide(SECTION, section.label(short)));
-        let short = wide(false).iter().sum::<i32>() + 3 * least > room;
+        let short = wide(false).iter().sum::<i32>() + 3 * fair > room;
         let mut words = wide(short);
         let over = words.iter().sum::<i32>() + 3 * least - room;
         words[2] -= over.clamp(0, words[2]);

@@ -89,7 +89,7 @@ impl Bar {
     /// points: none where the desktop puts none there.
     fn frame_end(&self) -> Option<f64> {
         let shown = self.frame.as_ref().filter(|_| !self.full_screen)?.end.len() as f64;
-        (shown > 0.).then(|| RIGHT + shown * WIDE + (shown - 1.) * BETWEEN)
+        (shown > 0.).then_some(RIGHT + shown * WIDE + (shown - 1.) * BETWEEN)
     }
 
     /// The room the buttons at the window's right take off the strip, in
