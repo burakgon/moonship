@@ -266,8 +266,13 @@ for _ in {1..100}; do
 done
 export MS_TEST_PORT="$port" MS_TEST_DIR="$dir" MS_TEST_HOST_KEY="$(ssh-keygen -lf "$dir/host.pub" | awk '{print $2}')" MS_TEST_BIN="$bin"
 export MS_TEST_USER="$(id -un)"
-if [[ "$#" -gt 0 ]]; then
-    "$@"
-else
-    swift test --package-path mobile/Bridge || { cat "$dir/log"; exit 1; }
-fi
+# Read whole before it runs, and nothing after it: a lab stands for hours, and
+# this file may be another by then.
+{
+    if [[ "$#" -gt 0 ]]; then
+        "$@"
+    else
+        swift test --package-path mobile/Bridge || { cat "$dir/log"; exit 1; }
+    fi
+    exit
+}

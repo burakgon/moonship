@@ -333,10 +333,14 @@ down() {
 
 command=${1:-}
 shift || true
-case $command in
-up) up "$@" ;;
-shoot) shoot "$@" ;;
-tap) tap "$@" ;;
-down) down ;;
-*) sed -n 2,40p "$0"; exit 2 ;;
-esac
+# Read whole before it runs: this file may be another by the time it ends.
+{
+    case $command in
+    up) up "$@" ;;
+    shoot) shoot "$@" ;;
+    tap) tap "$@" ;;
+    down) down ;;
+    *) sed -n 2,40p "$0"; exit 2 ;;
+    esac
+    exit
+}
