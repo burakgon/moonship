@@ -740,9 +740,10 @@ internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in s
     (item.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
 
 /** The rows of [items] in their order. A finished turn folds to its time and
- * its last words, unless [opened]; a running one folds the steps in a row
- * beyond the last three. Open cards, waiting messages and the plan are not
- * rows: they stand over the composer. [shows] is how much of the work shows. */
+ * its last words, unless [opened], and keeps what was said into it with its
+ * answer; a running one folds the steps in a row beyond the last three. Open
+ * cards, waiting messages and the plan are not rows: they stand over the
+ * composer. [shows] is how much of the work shows. */
 internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working: Boolean, shows: String = Shows.EVERYTHING): List<ChatRow> {
     val messages = shows == Shows.MESSAGES
     val wrong = shows == Shows.HIDE
@@ -776,9 +777,10 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     val lastAt = own.indexOf(last)
                     if (open) addAll(rows, own, agents, opened, running = false, shows)
                     else {
-                        // Folded: what the person said and decided, its notes and its last words stay, and a failure of the turn
-                        // itself; where what worked is hidden, what went wrong before its last words too.
-                        for ((at, member) in own.withIndex()) if (member === last || member.kind == "user" || decided(member) ||
+                        // Folded: what the person said and decided, what it was answered, its notes and its last words stay, and a
+                        // failure of the turn itself; where what worked is hidden, what went wrong before its last words too.
+                        val answers = answers(own)
+                        for ((at, member) in own.withIndex()) if (member === last || member.kind == "user" || member in answers || decided(member) ||
                             (wrong && wentWrong(member) && at < lastAt)) row(member, 0, agents, opened)?.let(rows::add)
                         for (member in own) if (member.kind == "note") rows.add(ChatRow.Note(member))
                         // What the turn left running in the background is in sight until it ends (where only messages show, once
@@ -798,6 +800,17 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
         }
     }
     return rows
+}
+
+/** What the agent answered to what was said into its turn: the first words after it, once for several messages in a row. A message that
+ * still waits over the composer has not been said, and the words after it are no answer to it. */
+private fun answers(own: List<ChatItem>): Set<ChatItem> {
+    var said = false
+    return own.filterTo(HashSet()) { item ->
+        val answer = said && item.kind == "text" && item.text.isNotBlank()
+        if (answer) said = false else if (item.kind == "user" && item.state != "waiting") said = true
+        answer
+    }
 }
 
 /** Questions the person answered: what they decided stays in sight, and is no work of the turn. */

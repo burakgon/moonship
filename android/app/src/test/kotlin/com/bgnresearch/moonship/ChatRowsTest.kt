@@ -126,6 +126,29 @@ class ChatRowsTest {
         assertEquals(listOf("Said", "step a", "words Left out.", "Said"), rows(turn("").replace(""""Leave out 2.","state":"sent"""", """"Leave out 2.","state":"waiting""""), working = true))
     }
 
+    @Test fun theAnswerToWhatWasSaidIntoATurnStaysWhenItIsFolded() {
+        fun said(id: String, state: String = "sent") = """{"id":"$id","kind":"user","at":1,"text":"$id","state":"$state"}"""
+        fun words(id: String, rest: String = "") = """{"id":"$id","kind":"text","at":1,"text":"$id","turn":"t"$rest}"""
+        fun done(id: String) = step(id, 1, """"turn":"t","state":"done"""")
+        val turn = """{"id":"t","kind":"turn","at":1,"began":0,"ms":11000,"end":"done"}"""
+        fun shown(vararg set: String) = chatRows(items(set.joinToString(",")), emptyMap(), working = false).map { row ->
+            when (row) {
+                is ChatRow.Said -> row.item.id
+                is ChatRow.Words -> row.item.id
+                is ChatRow.Fold -> row.turn.id
+                is ChatRow.Foot -> "foot of ${row.words?.id}"
+                else -> row.javaClass.simpleName
+            }
+        }
+        assertEquals(listOf("u", "t", "q1", "b", "q2", "q3", "d", "e", "foot of e"), shown(said("u"), turn, words("a"), done("s1"), said("q1"), done("s2"),
+            words("b"), words("c"), done("s3"), said("q2"), said("q3"), words("d"), done("s4"), words("e")))
+        // Neither what a sub-agent says nor empty words are an answer, and what still waits over the composer has none.
+        assertEquals(listOf("t", "q1", "b", "e", "foot of e"), shown(turn, done("s1"), said("q1"), words("x", ""","in":"s1""""),
+            words("y").replace(""""text":"y"""", """"text":" """"), words("b"), said("q2", "waiting"), words("c"), words("e")))
+        // The last words can be the answer: they are there once.
+        assertEquals(listOf("t", "q1", "b", "foot of b"), shown(turn, done("s1"), said("q1"), words("b")))
+    }
+
     @Test fun aQuestionIsShownWithItsAnswer() {
         fun answered(answer: String) = decisions(item(question(""""state":"answered","answer":$answer""")))
         assertEquals(listOf(Decision("Which checks?", "Unit tests, and lint")), answered("""{"answers":{"q1":["1","and lint"]}}"""))
