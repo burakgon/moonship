@@ -250,7 +250,10 @@ data class Facts(
 ) {
     /** What the Terminal is called, as the window calls it: the name a person gave it, else what it is about, which an
      * agent's conversation says, else its agent, else its program. */
-    val label get() = name.ifBlank { title.ifBlank { agentOrProgram } }
+    val label get() = name.ifBlank { (if (conversation) talk else title).ifBlank { agentOrProgram } }
+    /** Where one agent asks another the title ends with what its composer does next (`consult::Mode`), which is no part of
+     * the name. */
+    private val talk get() = COMPOSER.firstOrNull(title::endsWith)?.let(title::removeSuffix) ?: title
     private val agentOrProgram get() = AgentProgram.told(app, program)?.label
         // A chat that has told nothing of itself yet runs Moonship's program.
         ?: if (app.isBlank() && program == "moonship") "Chat" else app.ifBlank { program.ifBlank { "Terminal $id" } }
@@ -263,6 +266,7 @@ data class Facts(
     companion object {
         /** The computer's line of an agent stopped with Ctrl-Z (`core::STOPPED_JOB`). */
         const val STOPPED_JOB = "Stopped with Ctrl-Z · type fg"
+        private val COMPOSER = listOf(" · Ask", " · Task", " · Reply", " · Reply to Task")
     }
 }
 

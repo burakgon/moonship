@@ -52,6 +52,17 @@ class AgentTabTest {
             assertEquals(label, Facts(7, program = program, app = app).label)
     }
 
+    @Test fun aTabWhereAgentsTalkIsCalledByTheAgentAsked() {
+        // Never with what its composer does next, as in the window.
+        val asked = Facts(4, conversation = true)
+        for (end in listOf("Ask", "Task", "Reply", "Reply to Task"))
+            assertEquals("codex @4", asked.copy(title = "codex @4 · $end").label)
+        assertEquals("Fix the resize race", asked.copy(title = "Fix the resize race").label)
+        // A name somebody gave it, and a title of a program, stay whole.
+        assertEquals("Second look · Ask", asked.copy(name = "Second look · Ask", title = "codex @4 · Ask").label)
+        assertEquals("vim · Task", Facts(4, title = "vim · Task").label)
+    }
+
     @Test fun rejectInvalidFolderProviderGrantsAndReceipt() {
         assertTrue(sample.copy(folder = "/" + "€".repeat(5461)).valid)
         for (tab in listOf(
