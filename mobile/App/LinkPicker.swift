@@ -96,7 +96,7 @@ struct LinkNotice: Equatable, Identifiable {
 }
 
 extension View {
-    /// Where a tapped link opens: the system's dialog, titled with the
+    /// Where a tapped link opens: the system's question, titled with the
     /// address, offers this phone, the computer it came from, and a copy.
     /// What became of an open on the computer shows in `notice` where the
     /// caller shows it, else on a line at the view's foot.
@@ -115,10 +115,8 @@ private struct LinkPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog(
-                Text(verbatim: invitation.map { Self.shown($0.address.url) } ?? ""),
-                isPresented: Binding(get: { invitation != nil }, set: { if !$0 { invitation = nil } }),
-                titleVisibility: .visible, presenting: invitation
+            .askInMiddle(
+                Text(verbatim: invitation.map { Self.shown($0.address.url) } ?? ""), item: $invitation
             ) { item in
                 Button("Open on This Phone") { openHere(item) }
                     .accessibilityIdentifier("link-here")
@@ -128,8 +126,6 @@ private struct LinkPresentation: ViewModifier {
                 }
                 Button("Copy Link") { UIPasteboard.general.string = item.address.url.absoluteString }
                     .accessibilityIdentifier("link-copy")
-                Button("Cancel", role: .cancel) {}
-                    .accessibilityIdentifier("link-cancel")
             }
             .overlay(alignment: .bottom) {
                 if told == nil, let own {

@@ -1670,7 +1670,6 @@ final class Flows: XCTestCase {
     }
 
     func testSSHWrappedWebAddress() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-live, terminal-overview.")
         try tapWrappedAddress(direct: false)
     }
     func testDirectWrappedWebAddress() throws {

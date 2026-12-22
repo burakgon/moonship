@@ -534,15 +534,12 @@ struct LineUploadQuestions: ViewModifier {
                 guard case .success(let url) = selection else { return }
                 upload.review(on: host, terminal: terminal) { try await Attachment.read(url) }
             }
-            .confirmationDialog(
-                "Upload to private folder?",
-                isPresented: Binding(get: { upload.pending != nil }, set: { if !$0 { upload.forgetPending() } }),
-                titleVisibility: .visible, presenting: upload.pending
+            .askInMiddle(
+                Text("Upload to private folder?"),
+                item: Binding(get: { upload.pending }, set: { if $0 == nil { upload.forgetPending() } }),
+                message: upload.pending?.description
             ) { pending in
                 Button("Upload and add path") { upload.send(pending, on: host) }.disabled(!pending.canInsert(on: host))
-                Button("Cancel", role: .cancel) {}
-            } message: { pending in
-                pending.description
             }
             .alert(
                 "Upload", isPresented: Binding(get: { upload.issue != nil }, set: { if !$0 { upload.forgetIssue() } })

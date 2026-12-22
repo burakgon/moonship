@@ -449,7 +449,7 @@ extension Notification.Name {
 
 /// A change of form while the agent works stops what it does: the system's
 /// question first. Asked from the switch it stands at the switch; from a
-/// tab's menu, over the session.
+/// tab's menu, in the middle of the session.
 struct FormQuestionDialog: ViewModifier {
     let host: Computer
     /// The switch's own question, not the session's.
@@ -463,17 +463,19 @@ struct FormQuestionDialog: ViewModifier {
             asks && $0.computer == host.id && $0.atSwitch == atSwitch ? $0 : nil
         }
         let facts = question.flatMap { host.terminals[$0.terminal]?.facts }
-        content.confirmationDialog(
-            "\(facts.map(AgentName.title) ?? "") is not done yet",
-            isPresented: Binding(get: { question != nil }, set: { if !$0 { fleet.formQuestion = nil } }),
-            titleVisibility: .visible, presenting: question
-        ) { question in
-            Button(question.form.stop(chat: host.terminals[question.terminal]?.chatID != nil), role: .destructive) {
-                fleet.answer(question)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This stops what it does now. The conversation goes on from there.")
+        let title = Text("\(facts.map(AgentName.title) ?? "") is not done yet")
+        let message = Text("This stops what it does now. The conversation goes on from there.")
+        let item = Binding(get: { question }, set: { if $0 == nil { fleet.formQuestion = nil } })
+        if atSwitch {
+            content.askBeside(title, item: item, message: message) { answer(to: $0) }
+        } else {
+            content.askInMiddle(title, item: item, message: message) { answer(to: $0) }
+        }
+    }
+
+    private func answer(to question: FormQuestion) -> some View {
+        Button(question.form.stop(chat: host.terminals[question.terminal]?.chatID != nil), role: .destructive) {
+            fleet.answer(question)
         }
     }
 }
