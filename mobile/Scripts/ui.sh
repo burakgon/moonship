@@ -86,5 +86,5 @@ if [[ -n "${MS_TEST_POSTURES:-}" || -n "${MS_TEST_FIXED_POSTURE:-}" ]]; then
 fi
 swift build --package-path mobile/Host --disable-automatic-resolution
 mobile/Scripts/integration.sh mobile/Scripts/direct-fixture.sh mobile/Scripts/simulator.sh "$sim" \
-    "${runner[@]}" test-without-building -xctestrun "${tests:?Missing test runner}" \
+    "${runner[@]}" test-without-building -xctestrun "${tests:?Missing test runner}" -derivedDataPath "$PWD/target/ios" \
     -destination "platform=iOS Simulator,id=$sim" -parallel-testing-enabled NO "$@"

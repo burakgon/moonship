@@ -312,7 +312,7 @@ tap() {
     TEST_RUNNER_MS_PICTURE_REQUEST=$request TEST_RUNNER_MS_PICTURE_ARGS=$joined TEST_RUNNER_MS_PICTURE_STEPS=$steps \
         xcodebuild test-without-building -xctestrun "$(cat "$state/xctestrun")" \
         -destination "id=$sim" -only-testing:MoonshipUITests/Pictures/testPicture \
-        -resultBundlePath "$state/results/$request.xcresult" \
+        -derivedDataPath "$state/xcode" -resultBundlePath "$state/results/$request.xcresult" \
         >"$state/tap.log" 2>&1 &
     child=$!
     local shot=
@@ -380,7 +380,7 @@ down() {
     done
     case $dir in "$HOME"/.moonship-check.?*) [[ ! -d $dir ]] || { echo "removing $dir"; rm -rf "$dir"; } ;; esac
     rm -f "$state"/{lab.pid,sleeper.pid,lab.dir,TestHost.json,xctestrun,posture,tree,bin,scene,tap.log}
-    rm -rf "$state/results" "$state/run"
+    rm -rf "$state/results" "$state/run" "$state/xcode"
     echo "lab down${left:+ (ended:$left)}"
 }
 
