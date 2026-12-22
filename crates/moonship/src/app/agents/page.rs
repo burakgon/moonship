@@ -857,7 +857,7 @@ impl Agents {
                 parts.push((Part::Button(Spot::KeyKeep(at), "Keep".to_owned(), Look::Plain), line));
                 *y += px(24. + 6.);
             } else if let Some(why) = &row.refused {
-                let lines = lines_of(why, Style::Note, value_w - px(10.), 2, scale);
+                let lines = lines_of(why, Style::Note, value_w - px(10.), 5, scale);
                 for (n, said) in lines.iter().enumerate() {
                     parts.push((Part::Words(said.clone(), Ink::Blocked, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
                 }
@@ -1093,11 +1093,28 @@ impl Agents {
             *y += px(14. + 4.);
         };
         let line = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, x: i32, words: String, ink: Ink| {
-            parts.push((Part::Words(words, ink, Style::Message), Rect { x, y: *y, width: r.x + r.width - x, height: px(18.) }));
-            *y += px(20.);
+            let width = r.x + r.width - x;
+            for words in lines_of(&words, Style::Message, width, 4, scale) {
+                parts.push((Part::Words(words, ink, Style::Message), Rect { x, y: *y, width, height: px(18.) }));
+                *y += px(20.);
+            }
         };
         let centred = |row: Rect, w: i32, high: f64| Rect { x: row.x, y: row.y + (row.height - px(high)) / 2, width: w, height: px(high) };
         let button_w = |words: &str| wide(Style::Entry, words, scale) + px(22.);
+        // Where a field has no sentence under it, its refusal stands beside
+        // it, in the row; under it where it has no room there.
+        let beside = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, row: Rect, after: i32, why: String| {
+            let x = after + px(12.);
+            let room = (row.x + row.width - x).max(0);
+            if wide(Style::Note, &why, scale) <= room {
+                parts.push((Part::Words(why, Ink::Blocked, Style::Note), Rect { x, width: room, ..row }));
+                return;
+            }
+            for line in lines_of(&why, Style::Note, row.width, 4, scale) {
+                parts.push((Part::Words(line, Ink::Blocked, Style::Note), Rect { x: row.x, y: *y - px(3.), width: row.width, height: px(16.) }));
+                *y += px(16.);
+            }
+        };
         let top = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, agent: Option<Agent>, dim: bool, name: String, account: String, right: i32| {
             parts.push((Part::Tile(agent, dim), Rect { x: r.x, y: *y, width: px(TILE), height: px(TILE) }));
             let x = r.x + px(TILE + 12.);
@@ -1112,24 +1129,19 @@ impl Agents {
             let said = |control: Control| refusal.as_ref().filter(|(at, _)| *at == control).map(|(_, why)| section.said(why));
             // The quiet sentence under a field, on as many lines as it
             // needs up to two; a refusal of that field takes its lines while
-            // it stands, so that no row moves.
+            // it stands, so that no row moves but for a longer one.
             let note = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: &str, refused: Option<String>| {
                 let lines = lines_of(words, Style::Note, value_w, 2, scale);
                 let shown = match &refused {
-                    Some(why) => lines_of(why, Style::Note, value_w, lines.len(), scale).into_iter().map(|line| (line, Ink::Blocked)).collect::<Vec<_>>(),
+                    Some(why) => lines_of(why, Style::Note, value_w, 4, scale).into_iter().map(|line| (line, Ink::Blocked)).collect::<Vec<_>>(),
                     None => lines.iter().map(|line| (line.clone(), Ink::Tertiary)).collect(),
                 };
+                let high = lines.len().max(shown.len()) as i32;
                 for (at, (line, ink)) in shown.into_iter().enumerate() {
                     // Clear of a focused field's ring above it.
                     parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(3.) + px(16.) * at as i32, width: value_w, height: px(16.) }));
                 }
-                *y += px(15.) + px(16.) * (lines.len() as i32 - 1).max(0);
-            };
-            // Where a field has no sentence under it, its refusal stands
-            // beside it, in the row.
-            let beside = |parts: &mut Vec<(Part, Rect)>, row: Rect, after: i32, why: String| {
-                let x = after + px(12.);
-                parts.push((Part::Words(why, Ink::Blocked, Style::Note), Rect { x, width: (row.x + row.width - x).max(0), ..row }));
+                *y += px(15.) + px(16.) * (high - 1).max(0);
             };
             // The agents installed there, each with its tile.
             caption(&mut parts, &mut y, "Agent".to_owned());
@@ -1151,7 +1163,7 @@ impl Agents {
             let field = centred(row, row.width.min(px(FIELD)), CONTROL);
             parts.push((Part::Field(Control::Add, "Work".into()), field));
             if let Some(why) = said(Control::Add) {
-                beside(&mut parts, row, field.x + field.width, why);
+                beside(&mut parts, &mut y, row, field.x + field.width, why);
             }
             let profiles = section.profiles.as_deref().unwrap_or_default();
             let own = has_login(adding.agent);
@@ -1247,7 +1259,7 @@ impl Agents {
                 after += px(8.) + effort_w;
             }
             if let Some(why) = said(Control::NewModel).or_else(|| said(Control::NewEffort)) {
-                beside(&mut parts, row, after, why);
+                beside(&mut parts, &mut y, row, after, why);
             }
             let row = set(&mut parts, &mut y, "Arguments");
             let example = match adding.agent {
@@ -1426,13 +1438,10 @@ impl Agents {
             let row = set(&mut parts, &mut y, "Name");
             let field = centred(row, row.width.min(px(FIELD)), CONTROL);
             parts.push((Part::Field(Control::Name, "Work".into()), field));
-            // Beside it, as no sentence stands under it: what was refused, or
-            // Saved.
-            let x = field.x + field.width + px(12.);
             if let Some(why) = self.refusal(Control::Name) {
-                parts.push((Part::Words(section.said(why), Ink::Blocked, Style::Note), Rect { x, width: (row.x + row.width - x).max(0), ..row }));
+                beside(&mut parts, &mut y, row, field.x + field.width, section.said(why));
             } else if self.is_saved(&Kept::Field(Control::Name)) {
-                parts.push((Part::Saved(Kept::Field(Control::Name)), Rect { x, width: saved_wide(scale), ..row }));
+                parts.push((Part::Saved(Kept::Field(Control::Name)), Rect { x: field.x + field.width + px(12.), width: saved_wide(scale), ..row }));
             }
         }
         let title = profile.agent.title();
@@ -1580,8 +1589,11 @@ impl Agents {
                 Some(why) => (section.said(why), Ink::Blocked),
                 None => (INSTALLED.to_owned(), Ink::Tertiary),
             };
-            parts.push((Part::Words(words, ink, Style::Note), Rect { x: value_x, y: y - px(3.), width: value_w, height: px(16.) }));
-            y += px(15.);
+            for line in lines_of(&words, Style::Note, value_w, 4, scale) {
+                parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: y - px(3.), width: value_w, height: px(16.) }));
+                y += px(16.);
+            }
+            y -= px(1.);
         } else {
             let mut end = row.x + row.width;
             if section.setup {
@@ -1697,7 +1709,7 @@ impl Agents {
                 Some(why) => (section.said(why), Ink::Blocked),
                 None => (words, Ink::Tertiary),
             };
-            for line in lines_of(&words, Style::Note, value_w, 2, scale) {
+            for line in lines_of(&words, Style::Note, value_w, 5, scale) {
                 parts.push((Part::Words(line, ink, Style::Note), Rect { x: value_x, y: *y - px(3.), width: value_w, height: px(16.) }));
                 *y += px(16.);
             }
@@ -3286,6 +3298,39 @@ mod tests {
                     }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn why_something_of_a_profile_was_refused_is_said_whole_in_every_window() {
+        let long = "arguments are options, as --chrome: \"resume the work of yesterday\" would be said to the agent on every start";
+        for (width, height) in [(1360., 850.), (1000., 700.), (640., 800.), (480., 800.)] {
+            let (scale, size) = (2., ((width * 2.) as usize, (height * 2.) as usize));
+            let mut page = lab();
+            (page.sections[0].setup, page.sections[0].carries) = (true, true);
+            page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale));
+            // In what the detail has room for, one under the other.
+            let whole = |page: &Agents, why: &str| {
+                let layout = page.lay_out(size, scale);
+                let said: Vec<(&str, bool)> = layout.parts.iter().filter_map(|(part, r)| match part {
+                    Part::Words(words, Ink::Blocked, style) => Some((words.as_str(), wide(*style, words, scale) <= r.width && r.x + r.width <= layout.detail.x + layout.detail.width)),
+                    _ => None,
+                }).collect();
+                let words = said.iter().map(|(words, _)| *words).collect::<Vec<_>>().join(" ");
+                assert!(words == page.sections[0].said(why) && said.iter().all(|(_, fits)| *fits), "{width} {:?}: {said:?}", page.refused);
+            };
+            page.choose(Pick::Profile("claude@work".into()));
+            for control in [Control::Name, Control::Program, Control::Model, Control::Arguments, Control::Variable, Control::Home, Control::Colour, Control::Shown, Control::Fallback] {
+                page.changing = control == Control::Program;
+                page.refused = Some((0, "claude@work".into(), control, long.into()));
+                whole(&page, long);
+            }
+            page.changing = false;
+            page.begin_add();
+            for key in ["name", "program", "arguments", "model", "sign-in", "variable"] {
+                page.refused = Some((0, String::new(), Control::Add, format!("{key}: {long}")));
+                whole(&page, long);
             }
         }
     }
