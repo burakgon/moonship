@@ -23,7 +23,7 @@ struct ChatView: View {
     /// This view of the chat, among those a fold makes of it.
     @State private var own = UUID()
     /// What became of a link sent to the computer, over the field a moment.
-    @State private var notice: LinkNotice?
+    private var notice: LinkNotice? { fleet.linkNotice(in: terminal) }
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
@@ -86,7 +86,7 @@ struct ChatView: View {
             height = $0.height
         }
         .background(Color(rgb: theme.background))
-        .modifier(ChatLinks(host: host, terminal: terminal, feed: feed, notice: $notice))
+        .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {

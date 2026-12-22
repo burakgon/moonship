@@ -137,6 +137,8 @@ final class Fleet {
         didSet {
             if panel != nil, oldValue == nil { currentTerminal?.endKeyPresses() }
             if panel != nil && pendingClose != nil { cancelClose() }
+            // It stands in the place of the question about a link.
+            if panel != nil { link = nil }
             if locked {
                 behindLock = nil
             } else if panel?.id != oldValue?.id {
@@ -189,6 +191,10 @@ final class Fleet {
     }
     var notice: String?
     var formQuestion: FormQuestion?
+    /// The link that was tapped, while it is asked where it opens.
+    var link: WebInvitation?
+    /// What became of one that was sent to its computer, for a moment.
+    var linkNotice: LinkNotice?
     /// What a compact window shows of a place that holds the work: its list
     /// or the work. The split views' preferred compact column (0.32).
     var compactColumn: NavigationSplitViewColumn = .sidebar {
@@ -670,6 +676,7 @@ final class Fleet {
         switch phase {
         case .background:
             suspended = true
+            link = nil
             authentication?.invalidate()
             authentication = nil
             if started { try? save() }

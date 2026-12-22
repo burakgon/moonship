@@ -241,6 +241,7 @@ struct WindowRoot: View {
         }
         .modifier(NameQuestion(ready: presented == .question))
         .modifier(CloseQuestion(ready: presented == .question))
+        .modifier(LinkQuestion(ready: presented == nil))
         .sheet(isPresented: displaying(.sheet), onDismiss: panelDidDismiss) {
             WorkspaceSheet(style: .sheet)
         }

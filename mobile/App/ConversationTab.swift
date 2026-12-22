@@ -77,14 +77,13 @@ struct ConversationTab: View {
     @Environment(\.theme) private var theme
     /// Why what was written did not go; until something else is written.
     @State private var refused: String?
-    @State private var webLink: WebInvitation?
-    @State private var notice: LinkNotice?
     @State private var below: CGFloat = 0
     @State private var retry = 0
     @FocusState private var composing: Bool
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     private var talk: AskedTalk { terminal.talk }
+    private var notice: LinkNotice? { fleet.linkNotice(in: terminal) }
     private var draft: AgentDraft { terminal.agent }
     private var turns: [Turn] { talk.exchanges.map(\.turn) }
     private var waiting: Turn? { turns.last { $0.state == .needsInput } }
@@ -140,11 +139,10 @@ struct ConversationTab: View {
         .environment(
             \.openURL,
             OpenURLAction { url in
-                webLink = WebInvitation(url, host: host, terminal: terminal)
-                return webLink == nil ? .discarded : .handled
+                fleet.link = WebInvitation(url, host: host, terminal: terminal)
+                return fleet.link == nil ? .discarded : .handled
             }
         )
-        .webDestinations($webLink, notice: $notice)
         .task(id: reading) {
             draft.target = terminal.id
             guard phase == .active else { return }

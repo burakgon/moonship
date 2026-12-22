@@ -24,14 +24,11 @@ struct WebInvitation: Identifiable {
         session = host.ssh
     }
 
-    var valid: Bool {
-        guard host.connectionID == connection else { return false }
-        if let terminal { return host.terminals[terminal.id] === terminal }
-        return true
-    }
+    /// The Terminal it was in is still the one that is there.
+    var there: Bool { terminal.map { host.terminals[$0.id] === $0 } ?? true }
 
     var available: Bool {
-        guard valid, host.canInteract else { return false }
+        guard host.connectionID == connection, there, host.canInteract else { return false }
         if let direct { return direct == host.directDestination && host.pairedDestinations.contains(direct) }
         return session?.active == true && session === host.ssh
     }
@@ -89,34 +86,34 @@ struct WebInvitation: Identifiable {
 }
 
 /// What became of a link sent to the computer: "Opened on Studio", or why
-/// it may not have opened. It stands for a moment and goes.
+/// it may not have opened. It stands for a moment where the link was, and
+/// goes.
 struct LinkNotice: Equatable, Identifiable {
     let id = UUID()
     let text: String
+    /// The Terminal the link was in.
+    let terminal: ObjectIdentifier?
 }
 
-extension View {
-    /// Where a tapped link opens: the system's question, titled with the
-    /// address, offers this phone, the computer it came from, and a copy.
-    /// What became of an open on the computer shows in `notice` where the
-    /// caller shows it, else on a line at the view's foot.
-    func webDestinations(_ invitation: Binding<WebInvitation?>, notice: Binding<LinkNotice?>? = nil) -> some View {
-        modifier(LinkPresentation(invitation: invitation, told: notice))
-    }
-}
-
-private struct LinkPresentation: ViewModifier {
-    @Binding var invitation: WebInvitation?
-    var told: Binding<LinkNotice?>?
-    @State private var own: LinkNotice?
+/// Where a tapped link opens: the system's question, titled with the
+/// address, offers this phone, the computer it came from, and a copy.
+/// `Fleet.link` holds what is asked and `Fleet.linkNotice` what became of it,
+/// and the window asks: a Duo that is folded or opened makes the page with
+/// the link anew, and a question of that page would go with it.
+struct LinkQuestion: ViewModifier {
+    /// Nothing else is shown over the window.
+    let ready: Bool
     @State private var opening: Task<Void, Never>?
     @Environment(Fleet.self) private var fleet
-    @Environment(\.scenePhase) private var phase
+
+    /// What it was asked about went: there is nothing left to open.
+    private var gone: Bool { fleet.link.map { !fleet.has($0) } ?? false }
 
     func body(content: Content) -> some View {
         content
             .askInMiddle(
-                Text(verbatim: invitation.map { Self.shown($0.address.url) } ?? ""), item: $invitation
+                Text(verbatim: fleet.link.map { Self.shown($0.address.url) } ?? ""),
+                item: Binding(get: { ready ? fleet.link : nil }, set: { fleet.link = $0 })
             ) { item in
                 Button("Open on This Phone") { openHere(item) }
                     .accessibilityIdentifier("link-here")
@@ -127,18 +124,7 @@ private struct LinkPresentation: ViewModifier {
                 Button("Copy Link") { UIPasteboard.general.string = item.address.url.absoluteString }
                     .accessibilityIdentifier("link-copy")
             }
-            .overlay(alignment: .bottom) {
-                if told == nil, let own {
-                    NoticeLine(Text(verbatim: own.text), undo: nil)
-                        .padding(Measure.margin)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy, value: own)
-            .onChange(of: phase) { _, next in
-                if next == .background { invitation = nil }
-            }
-            .onDisappear { opening?.cancel() }
+            .onChange(of: gone) { _, gone in if gone { fleet.link = nil } }
     }
 
     /// The address as people read it: without "https://".
@@ -152,9 +138,7 @@ private struct LinkPresentation: ViewModifier {
 
     private func openHere(_ item: WebInvitation) {
         let host = item.host
-        guard !fleet.locked, phase == .active, fleet.computers.contains(where: { $0 === host }), item.valid else {
-            return
-        }
+        guard fleet.acceptsNavigation, fleet.has(item) else { return }
         if let terminal = item.terminal, host.selected != terminal.id { fleet.select(host, terminal.id) }
         host.browser.open(item.address.url)
         fleet.panel = .browser(host.id)
@@ -176,14 +160,22 @@ private struct LinkPresentation: ViewModifier {
                     : String(localized: "Opening was not confirmed. Check the computer before trying again.")
             }
             guard !Task.isCancelled else { return }
-            let notice = LinkNotice(text: words)
-            tell(notice)
+            let notice = LinkNotice(text: words, terminal: item.terminal.map(ObjectIdentifier.init))
+            fleet.linkNotice = notice
             try? await Task.sleep(for: NoticeLine.shown)
-            if !Task.isCancelled, (told?.wrappedValue ?? own) == notice { tell(nil) }
+            if fleet.linkNotice == notice { fleet.linkNotice = nil }
         }
     }
+}
 
-    private func tell(_ notice: LinkNotice?) {
-        if let told { told.wrappedValue = notice } else { own = notice }
+extension Fleet {
+    /// The computer a link came from and the Terminal it was in are there.
+    fileprivate func has(_ link: WebInvitation) -> Bool {
+        computers.contains { $0 === link.host } && link.there
+    }
+
+    /// What is told of a link of this Terminal.
+    func linkNotice(in terminal: Terminal) -> LinkNotice? {
+        linkNotice?.terminal == ObjectIdentifier(terminal) ? linkNotice : nil
     }
 }

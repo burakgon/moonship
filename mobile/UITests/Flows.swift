@@ -1698,6 +1698,40 @@ final class Flows: XCTestCase {
         try tapWrappedAddress(direct: true)
     }
 
+    /// A link's question stands as the device opens and folds, and nothing
+    /// opens before it is answered (a Duo, MS_TEST_POSTURES='Fold, link').
+    func testTheQuestionOfALinkStandsThroughAFold() throws {
+        guard ProcessInfo.processInfo.environment["MS_POSTURE_STEPS"]?.contains("Fold, link") == true else {
+            throw XCTSkip("Run on a Duo with MS_TEST_POSTURES='Fold, link'.")
+        }
+        try start()
+        let grid = try newTestTerminal()
+        button("keyboard").tap()
+        XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
+        app.typeText(
+            "printf '\\033[2J\\033[H  http://localhost:%s/?week=w12\\n' \"$(cat \"$HOME/preview-port\")\"\n")
+        button("keyboard").tap()
+        let text = expectation(for: NSPredicate(format: "value CONTAINS '?week=w12'"), evaluatedWith: grid)
+        wait(for: [text], timeout: 5)
+        grid.coordinate(withNormalizedOffset: .zero).withOffset(.init(dx: 32, dy: 10)).tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        capture("Fold, link")
+        sleep(1)
+        let here = questionButton("link-here", "Open on This Phone")
+        XCTAssertTrue(here.waitForExistence(timeout: 3) && here.isHittable, app.debugDescription)
+        XCTAssertEqual(app.alerts.count, 1, app.debugDescription)
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        here.tap()
+        answerTunnel()
+        XCTAssertTrue(
+            app.webViews.staticTexts["A day near the shore"].firstMatch.waitForExistence(timeout: 10),
+            app.debugDescription)
+        button("browser-close").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        endTestTerminal(grid)
+    }
+
     /// XCTest can report a portrait app frame for a landscape Duo window.
     /// Use the actual aspect-fitted image, including on split displays.
     private func markPicture(_ source: String, resumable: Bool = false) throws {

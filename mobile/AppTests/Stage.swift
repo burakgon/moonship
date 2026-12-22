@@ -85,6 +85,57 @@ import XCTest
         try await computer.connect()
     }
 
+    /// The device is opened or folded: its window is laid out wide, or narrow.
+    func fold(open: Bool) async throws {
+        window.rootViewController?.traitOverrides.horizontalSizeClass = open ? .regular : .compact
+        try await until("The window is laid out as before") { self.fleet.expanded == open }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// The Terminal that is in sight.
+    var canvas: GridView? {
+        // Each view once: a lazy search asks for each found one again, at every depth.
+        func find(_ view: UIView) -> GridView? {
+            if let grid = view as? GridView { return grid }
+            for inner in view.subviews { if let grid = find(inner) { return grid } }
+            return nil
+        }
+        return find(window)
+    }
+
+    /// Whether the window says these words to VoiceOver.
+    func says(_ words: String) -> Bool { heard { $0.accessibilityLabel == words } != nil }
+
+    /// Whether a control of that name is there and takes a press.
+    func takes(_ id: String) -> Bool {
+        heard { ScriptedChat.name(of: $0) == id }?.accessibilityTraits.contains(.notEnabled) == false
+    }
+
+    /// What a control says of itself.
+    func label(_ id: String) -> String? { heard { ScriptedChat.name(of: $0) == id }?.accessibilityLabel }
+
+    /// Presses it once it does, as VoiceOver would.
+    func press(_ id: String, line: UInt = #line) async throws {
+        try await until("There is no “\(id)” to press", line: line) { self.takes(id) }
+        _ = heard { ScriptedChat.name(of: $0) == id }?.accessibilityActivate()
+    }
+
+    private func heard(_ meant: (NSObject) -> Bool) -> NSObject? {
+        ScriptedChat.heard
+        return ScriptedChat.element(in: window, meant)
+    }
+
+    /// Gives an answer of the system's question, as a press on it does.
+    func answer(_ question: UIAlertController, _ words: String) async throws {
+        let answer = try XCTUnwrap(question.actions.first { $0.title == words }, "\(question.actions.map(\.title))")
+        XCTAssertTrue(answer.responds(to: Selector(("handler"))))
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let handler = try unsafeBitCast(XCTUnwrap(answer.value(forKey: "handler")) as AnyObject, to: Handler.self)
+        // While it stands: once it went, its answers do nothing.
+        handler(answer)
+        await withCheckedContinuation { gone in question.dismiss(animated: false) { gone.resume() } }
+    }
+
     var over: UIViewController? { window.rootViewController?.presentedViewController }
     /// The sheet that is opened, or comes back, is there.
     func sheet(line: UInt = #line) async throws {

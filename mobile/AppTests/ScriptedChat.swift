@@ -371,7 +371,7 @@ import Testing
     /// Whether a control of that name is in sight.
     func shows(_ id: String) -> Bool {
         Self.heard
-        return element(in: window) { Self.name(of: $0) == id } != nil
+        return Self.element(in: window) { Self.name(of: $0) == id } != nil
     }
 
     /// The same for one that has only what VoiceOver says of it.
@@ -383,7 +383,7 @@ import Testing
         Self.heard
         var control: NSObject?
         for _ in 0..<1_000 {
-            control = element(in: window, meant)
+            control = Self.element(in: window, meant)
             if control?.accessibilityTraits.contains(.notEnabled) == false { break }
             control = nil
             try await Task.sleep(for: .milliseconds(4))
@@ -395,14 +395,14 @@ import Testing
         return stood
     }
 
-    private static func name(of element: NSObject) -> String? {
+    static func name(of element: NSObject) -> String? {
         let named = #selector(getter: UIAccessibilityIdentification.accessibilityIdentifier)
         guard element.responds(to: named) else { return nil }
         return element.perform(named)?.takeUnretainedValue() as? String
     }
 
     /// What a view or an element says is in it.
-    private static func inside(_ element: NSObject) -> [NSObject] {
+    static func inside(_ element: NSObject) -> [NSObject] {
         var inside = (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }
         let count = element.accessibilityElementCount()
         if inside.isEmpty, count > 0, count < 10_000 {
@@ -411,16 +411,17 @@ import Testing
         return inside + ((element as? UIView)?.subviews ?? [])
     }
 
-    private func element(in element: NSObject?, _ meant: (NSObject) -> Bool) -> NSObject? {
-        guard let element else { return nil }
+    static func element(in element: NSObject?, _ meant: (NSObject) -> Bool) -> NSObject? {
+        // A row that went is kept, hidden, for the next one.
+        guard let element, (element as? UIView)?.isHidden != true else { return nil }
         if meant(element) { return element }
-        for inner in Self.inside(element) { if let found = self.element(in: inner, meant) { return found } }
+        for inner in inside(element) { if let found = Self.element(in: inner, meant) { return found } }
         return nil
     }
 
     private var names: String {
         var found = [String]()
-        _ = element(in: window) {
+        _ = Self.element(in: window) {
             found.append("\(type(of: $0))" + (Self.name(of: $0).map { " " + $0 } ?? ""))
             return false
         }
@@ -428,7 +429,7 @@ import Testing
     }
 
     /// SwiftUI says what its views are only while something listens for it.
-    private static let heard: Void = {
+    static let heard: Void = {
         let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
         for name in ["_AXSSetAutomationEnabled", "_AXSApplicationAccessibilitySetEnabled"] {
             guard let set = dlsym(library, name) else { continue }

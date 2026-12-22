@@ -645,7 +645,7 @@ struct PaneView: View {
     let terminal: Terminal
     let host: Computer
     let multiple: Bool
-    @State private var webLink: WebInvitation?
+    @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
     @Environment(\.theme) private var theme
     var active: Bool { host.selected == terminal.id }
@@ -679,11 +679,7 @@ struct PaneView: View {
         }
         .background(theme.sheet)
         .modifier(PaneDestination(terminal: terminal, host: host))
-        .webDestinations($webLink)
         .clipShape(PaneEdge(corner: multiple ? 16 : 0, open: !multiple))
-        .onChange(of: ObjectIdentifier(terminal)) {
-            webLink = nil
-        }
         // The pane in front has the ring; the others an edge, for on black
         // their ground and the one between them are the same.
         .overlay {
@@ -726,12 +722,12 @@ struct PaneView: View {
     }
 
     private var grid: some View {
-        ZStack(alignment: .bottom) {
+        let notice = fleet.linkNotice(in: terminal)
+        return ZStack(alignment: .bottom) {
             TerminalCanvas(
                 terminal: terminal, active: active, type: preferences.type,
-                openURL: { url in
-                    webLink = WebInvitation(url, host: host, terminal: terminal)
-                }, activate: { host.select(terminal.id) },
+                openURL: { fleet.link = WebInvitation($0, host: host, terminal: terminal) },
+                activate: { host.select(terminal.id) },
                 paste: { terminal.paste($0, source: .clipboard) }
             )
             .accessibilityIdentifier("terminal-canvas-\(terminal.id)")
@@ -741,7 +737,13 @@ struct PaneView: View {
                 terminal.paneFrame = $0.frame
             }
             WorkControls(terminal: terminal, full: host.fullScreen)
+            if let notice {
+                NoticeLine(Text(verbatim: notice.text), undo: nil)
+                    .padding(Measure.margin)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.snappy, value: notice)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
