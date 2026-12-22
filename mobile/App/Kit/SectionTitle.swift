@@ -26,7 +26,8 @@ struct HeadingWords: View {
 }
 
 /// A list section's name in the list's own words, not a bar of colour:
-/// "Waiting for you", "What happened". Put it in a `Section`'s header.
+/// "Context", "Running · 2". Put it in a `Section`'s header, where the page
+/// has nothing at its foot.
 struct SectionTitle: View {
     let title: Text
 

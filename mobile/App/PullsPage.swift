@@ -38,11 +38,10 @@ struct PullsPage: View {
         List {
             ForEach(stands, id: \.0.id) { host, stand in
                 Section {
-                    section(host, stand, bare: bare)
-                } header: {
                     if lone == nil, stand != .away, !(bare && stand == .none) {
-                        SectionTitle(Text(verbatim: fleet.computerName(host)))
+                        TitleRow(Text(verbatim: fleet.computerName(host)), first: host === stands.first?.0)
                     }
+                    section(host, stand, bare: bare)
                 }
             }
         }

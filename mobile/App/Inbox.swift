@@ -679,16 +679,14 @@ struct InboxPage: View {
         List {
             if !waiting.isEmpty {
                 Section {
+                    TitleRow(Text(String(localized: "inbox.waiting", defaultValue: "Waiting for you")), first: true)
                     rows(waiting)
-                } header: {
-                    SectionTitle(Text(String(localized: "inbox.waiting", defaultValue: "Waiting for you")))
                 }
             }
             if !happened.isEmpty {
                 Section {
+                    TitleRow("What happened", first: waiting.isEmpty)
                     rows(happened)
-                } header: {
-                    SectionTitle("What happened")
                 }
             }
             Section {
