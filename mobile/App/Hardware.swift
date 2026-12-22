@@ -76,7 +76,7 @@ extension Fleet {
         }
         bind("New Tab", "t") { self.newTerminal(on: host) }
         bind("Close Tab", "w") { self.closeTab(host, id: terminal.id) }
-        bind("Find", "f") { if terminal.isFinding { terminal.endFind() } else { terminal.isFinding = true } }
+        bind("Find", "f") { if terminal.isFinding { terminal.endFind(staying: true) } else { terminal.isFinding = true } }
         bind("Changes", "g", [.command, .alternate]) {
             self.open(.changes, of: terminal.id, on: host)
         }

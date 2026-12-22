@@ -801,7 +801,7 @@ struct FindBar: View {
             }
             .buttonStyle(.plain).font(.body.weight(.medium)).padding(.horizontal, 4)
             .glassEffect(.regular.interactive(), in: .capsule)
-            GlassCircle("Done", systemImage: "xmark") { terminal.endFind() }
+            GlassCircle("Done", systemImage: "xmark") { terminal.endFind(staying: true) }
                 .accessibilityIdentifier("find-done")
         }
         // One row of glass of one height, as the keys' own.

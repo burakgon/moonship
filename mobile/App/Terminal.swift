@@ -1350,7 +1350,7 @@ final class Terminal: Identifiable {
         if fresh { match = nil }
         guard !query.isEmpty, let host else {
             match = nil
-            bottom()
+            if isFinding { bottom() }
             return
         }
         let previous = match
@@ -1375,12 +1375,15 @@ final class Terminal: Identifiable {
         }
     }
 
-    func endFind() {
+    /// Puts Find away. A person who does it goes on reading where it was
+    /// found; what is written then goes to the last row, as from anywhere in
+    /// the history.
+    func endFind(staying: Bool = false) {
         lookup?.cancel()
         isFinding = false
         query = ""
         match = nil
-        bottom()
+        if staying && showingHistory { redraw() } else { bottom() }
     }
 
     private func scrollRaw(_ lines: Int) {

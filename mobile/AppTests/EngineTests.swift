@@ -609,6 +609,33 @@ struct EngineTests {
         #expect(!terminal.composing && terminal.draft.isEmpty && written == 2)
     }
 
+    @Test func whatFindFoundIsReadOnAsFindIsPutAway() async throws {
+        let (host, terminal, _) = shell()
+        defer { withExtendedLifetime(host) {} }
+        terminal.live?.keepHistory()
+        terminal.ingest(.output(Data((0..<120).map { "row \($0) of it" }.joined(separator: "\r\n").utf8)))
+        func found(_ words: String) async throws {
+            terminal.isFinding = true
+            terminal.query = words
+            terminal.find(fresh: true)
+            for _ in 0..<200 where terminal.match == nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(terminal.showingHistory && terminal.match != nil)
+        }
+        try await found("row 40 ")
+        let top = terminal.historyTop
+        terminal.endFind(staying: true)
+        // The field goes, and says once more that it is empty.
+        terminal.find(fresh: true)
+        #expect(!terminal.isFinding && terminal.match == nil && terminal.historyTop == top && top == 30)
+        // What is typed goes to the last row.
+        terminal.type("a")
+        #expect(!terminal.showingHistory)
+        // Another page over the Terminal puts Find away and leaves the history.
+        try await found("row 40 ")
+        terminal.endFind()
+        #expect(!terminal.showingHistory)
+    }
+
     @Test func severalPastedLinesWaitToBeReadAndRunNothing() throws {
         let (host, terminal, pipe) = shell()
         defer { withExtendedLifetime(host) {} }
