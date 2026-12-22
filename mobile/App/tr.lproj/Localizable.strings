@@ -1833,9 +1833,9 @@
 "That did not work" = "İşlem yapılamadı";
 "A hook refused the commit" = "Bir kanca commit’i reddetti";
 "Read what it said, or hand it to the agent." = "Ne dediğini okuyun ya da ajana verin.";
-"The file was not uploaded" = "Dosya yüklenmedi";
-"The file was not opened" = "Dosya açılmadı";
-"The conversation was not resumed" = "Konuşma sürdürülmedi";
+"The file was not uploaded" = "Dosya yüklenemedi";
+"The file was not opened" = "Dosya açılamadı";
+"The conversation was not resumed" = "Konuşma sürdürülemedi";
 "It does not run again" = "Bir daha çalışmaz";
 
 /* A computer that is not reached, named in a list of several. */
