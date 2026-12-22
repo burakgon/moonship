@@ -510,6 +510,37 @@ fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it
 }
 
 #[test]
+fn what_was_written_for_an_issue_is_there_again_once_another_page_was_opened_over_it() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Seen on an iPad too.");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Crash on launch");
+    // Pull Requests over it, and Issues again.
+    app.ask("command 121");
+    until(|| !app.scene().contains("\nissues "));
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues button New Issue");
+    see(&mut app, "What you wrote before is back, as you left it.");
+    assert!(app.scene().lines().any(|line| line.starts_with("issues field Title ") && line.ends_with(" Crash on launch")), "{}", app.scene());
+    app.click("issues button Cancel");
+    app.click("issues row #41");
+    until(|| app.scene().lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")));
+    // Cancelled, the form is empty.
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    assert!(!app.scene().contains("Crash on launch"), "{}", app.scene());
+}
+
+#[test]
 fn an_issue_of_another_project_with_the_same_number_is_never_shown_as_the_one_read() {
     let host = Client::new();
     orbit(&host);
