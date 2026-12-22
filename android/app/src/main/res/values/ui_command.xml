@@ -9,4 +9,6 @@
         <item quantity="other">%1$d hidden characters</item>
     </plurals>
     <string name="command_remove">Remove</string>
+    <string name="paste_question">Paste this text?</string>
+    <string name="paste_anyway">Paste Anyway</string>
 </resources>

@@ -1,9 +1,18 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 
 /** As much as a Terminal is given at once. */
 internal const val PASTE_LIMIT = 1_048_576
+
+/** With every break as the one a field draws: of the others it shows nothing, and two lines would look like one. */
+internal fun String.withPlainBreaks(): String = if ('\r' in this) replace("\r\n", "\n").replace('\r', '\n') else this
+
+/** The same in a field, with its caret where it was among the words. */
+internal fun TextFieldBuffer.plainBreaks() {
+    for (at in length - 1 downTo 0) if (charAt(at) == '\r') replace(at, at + 1, if (at + 1 < length && charAt(at + 1) == '\n') "" else "\n")
+}
 
 /** Whether a second line follows. A break at the very end begins none. */
 internal fun CharSequence.hasSeveralLines(): Boolean {

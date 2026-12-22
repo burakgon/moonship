@@ -5,16 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-/** Keep the exact reviewed text pinned to this input session, even after a round trip to another tab. */
-internal class PasteTarget(val target: Target, val text: String, val enter: Boolean = false) {
-    val session get() = target.session
-    private val epoch = session.inputEpoch
-    val current get() = target.selected && session.inputEpoch == epoch && session.acceptsInput &&
-        session.screen?.isClosed == false && session.view?.screen === session.screen && session.view?.awaitingScreen == false
-    val multiline = '\n' in text || '\r' in text
-    val needsReview get() = enter || multiline && session.screen?.bracketedPaste != true
-}
-
 /** Photo or File from the key bar's "+": the uploaded file's path is typed into the terminal. */
 internal class Attaching(val target: Target, val photo: Boolean)
 
@@ -96,17 +86,31 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
         selectTab((current + offset + size) % size)
     }
 
+    /** Takes what a person pasted at [session], from Add or in the Terminal itself, the way that is right for it ([PasteWay]). Nothing of it is
+     * lost where the program takes nothing now: then it waits in the command's field. */
     fun paste(session: Session, value: String?) {
         if (value.isNullOrEmpty()) {
             host.notice = R.string.clipboard_empty
             return
         }
-        if (value.length > 1_048_576) {
+        if (value.length > PASTE_LIMIT) {
             host.notice = R.string.failure_overflow
             return
         }
-        if (value.any(Char::isISOControl) || value.length > 512) paste = PasteTarget(Target(session), value)
-        else if (!session.paste(value)) session.reportMissed()
+        when (PasteWay.of(value, session.composing)) {
+            PasteWay.Line -> {
+                session.readPasteMode()
+                // A copied line often brings its break. Where that would be a Return it stays the person's to press.
+                val line = if (session.takesLines) value else value.withoutLastBreak()
+                if (line.isNotEmpty()) session.put(line)
+            }
+            PasteWay.Question -> if (session.acceptsInput) paste = PasteTarget(Target(session), value) else write(session, value)
+            PasteWay.Field -> write(session, value)
+        }
+    }
+
+    private fun write(session: Session, value: String) {
+        if (session.draft.length + value.length >= PASTE_LIMIT) host.notice = R.string.failure_overflow else session.compose(value)
     }
 }
 

@@ -132,6 +132,9 @@ interface TerminalCallbacks {
     fun keepsTaps(): Boolean = false
     fun onLink(url: String) {}
     fun onCopy(text: String) {}
+    /** A person pasted [text] from the clipboard, and the app takes it in its own way. False leaves it to the view, which writes it as words
+     * of the keyboard's. */
+    fun onPaste(text: String): Boolean = false
     /** The program would receive Return for line breaks. Nothing has been written. */
     fun onPasteReview(text: String): Boolean = false
     fun onSelection(selection: TerminalSelection?) {}

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -251,6 +252,52 @@ internal class TerminalCommandTest : ShellTour() {
         tap("compose")
         wait("draft")
         node("draft").assertTextContains("make test")
+    }
+
+    @Test fun pastedLinesStandAfterWhatIsWrittenAndOneLineGoesStraightIn() {
+        val owner = ears()
+        fun paste(words: String) {
+            main { ui.activity.copy(words) }
+            tap("terminal-attach")
+            wait("terminal-paste")
+            node("terminal-paste").assertIsEnabled()
+            tap("terminal-paste")
+            ui.waitForIdle()
+        }
+        // What was written stands there from before, with the field closed.
+        main { owner.draft = "git add ." }
+        paste("git commit\r\ngit push\r\n")
+        wait("draft")
+        assertEquals("git add .\ngit commit\ngit push", written(owner))
+        assertEquals("", heard(owner))
+        tap("compose-close")
+        gone("draft")
+        // The break at the end of a copied line is a Return, and that stays the person's to press.
+        paste("make\n")
+        hears(owner, "make")
+        Thread.sleep(400)
+        assertEquals("make", heard(owner))
+        assertFalse(exists("draft"))
+    }
+
+    @Test fun aPathThatTheTerminalDoesNotTakeWaitsInTheField() {
+        val owner = ears()
+        fun attached(name: String) = FileReference("/tmp/$name").also { file ->
+            main { assertNull(DraftDestination.terminal(Target(owner)).add(file)) }
+        }.quoted
+        val first = attached("one.png")
+        hears(owner, first)
+        // Until the person has looked at what may have arrived nothing more is typed: the file has been sent already, and waits.
+        main { owner.reportUncertain() }
+        val second = attached("two.png")
+        wait("draft")
+        assertEquals("$second ", written(owner))
+        // While a command is written it goes on in that, whatever the Terminal takes.
+        tap("terminal-line-action")
+        gone("terminal-line")
+        val third = attached("three.png")
+        assertEquals("$second $third ", written(owner))
+        assertEquals(first, heard(owner))
     }
 
     @Test fun whatAnEarlierRunOfTheAppLeftIsInItsFieldAgain() {

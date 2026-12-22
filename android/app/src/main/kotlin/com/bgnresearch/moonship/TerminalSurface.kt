@@ -88,11 +88,13 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         return true
     }
     override fun onInputRejected() { if (workspace.paste == null && session.field == null) session.reportMissed() }
-    override fun onPasteReview(text: String): Boolean {
-        if (!workspace.undisturbed || !session.acceptsInput) return false
+    /** What is pasted in the Terminal itself goes the way of Add's Paste. */
+    override fun onPaste(text: String): Boolean {
+        if (!workspace.undisturbed || !session.acceptsInput && !session.waitingForGrid) return false
         workspace.paste(session, text)
         return true
     }
+    override fun onPasteReview(text: String) = session.acceptsInput && onPaste(text)
     override fun keepsTaps() = session.field != null
     override fun onActivate() {
         if (host.sessions[id] !== session || session.closing) return

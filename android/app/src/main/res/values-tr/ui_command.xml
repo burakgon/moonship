@@ -9,4 +9,6 @@
         <item quantity="other">%1$d gizli karakter</item>
     </plurals>
     <string name="command_remove">Kaldır</string>
+    <string name="paste_question">Bu metin yapıştırılsın mı?</string>
+    <string name="paste_anyway">Yine de Yapıştır</string>
 </resources>

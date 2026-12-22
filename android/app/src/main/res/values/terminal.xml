@@ -5,7 +5,6 @@
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program ended with status %1$d</string>
-    <string name="terminal_name">Terminal name</string>
     <string name="terminal_find">Find in terminal</string>
     <string name="pin">Pin</string>
     <string name="terminal_prompt_prev">Previous prompt</string>
@@ -27,17 +26,10 @@
     <string name="terminal_enter">Return</string>
     <string name="terminal_tab">Tab</string>
     <string name="terminal_escape">Escape</string>
-    <string name="terminal_paste">Review paste</string>
-    <string name="terminal_paste_hint">Review multiline text before inserting it into %1$s.</string>
     <string name="clipboard_empty">The clipboard has no text.</string>
     <string name="compose_message">Write a message or command</string>
-    <string name="paste_send_confirm">Send lines with Return?</string>
-    <string name="paste_text">Paste text</string>
-    <string name="paste_send_warning">This sends the text and presses Return. The program may run each line as a command.</string>
     <string name="paste_confirm">Paste multiple lines?</string>
     <string name="paste_warning">Line breaks can run commands immediately. Check every line.</string>
-    <string name="paste_anyway">Paste anyway</string>
-    <string name="paste_send_anyway">Send anyway</string>
     <string name="paste_hidden">Hidden characters appear as ⟨U+…⟩. The terminal filters out some controls.</string>
     <string name="paste_length" tools:ignore="PluralsCandidate">Scroll to review the full text (%1$,d bytes).</string>
     <string name="paste_end">End of text</string>

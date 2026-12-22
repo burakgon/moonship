@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.bgnresearch.moonship.bridge.Request
@@ -19,26 +18,7 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     state.closing?.let { intent -> TerminalClosePrompt(state.fleet, intent) { state.closing = null } }
     FormQuestions(state)
     state.link?.let { link -> WebReview(link) { state.link = null } }
-    state.paste?.let { paste ->
-        val cancel = { if (state.paste === paste) state.paste = null }
-        fun approve() {
-            if (state.paste !== paste) return
-            cancel()
-            if (!paste.current || !paste.session.paste(paste.text)) host.notice = R.string.target_changed
-        }
-        var review by remember(paste) { mutableStateOf(paste.needsReview) }
-        if (review) PasteConfirmation(paste, cancel, ::approve)
-        else Sheet(t(R.string.terminal_paste), cancel) {
-            SelectionContainer {
-                PasteContents(paste) { CopyText(t(R.string.terminal_paste_hint, visibleText(paste.session.facts.label))) }
-            }
-            if (!paste.current) ErrorNote(t(R.string.target_changed))
-            Action(t(if (paste.multiline) R.string.paste_text else R.string.compose_insert),
-                icon = G.ClipboardPaste, enabled = paste.current) {
-                if (paste.needsReview) review = true else approve()
-            }
-        }
-    }
+    TerminalQuestions(state)
     state.attaching?.let { attach ->
         AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },
             start = if (attach.photo) AttachStart.Photo else AttachStart.File)

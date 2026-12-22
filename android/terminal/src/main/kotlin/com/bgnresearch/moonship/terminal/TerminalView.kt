@@ -774,7 +774,8 @@ class TerminalView @JvmOverloads constructor(
         if (!acceptsInput) return reject()
         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return false
         if (clip.itemCount == 0) return false
-        return userPaste(clip.getItemAt(0).text?.toString() ?: return false)
+        val text = clip.getItemAt(0).text?.toString() ?: return false
+        return callbacks.onPaste(text) || userPaste(text)
     }
 
     private fun reject(): Boolean {

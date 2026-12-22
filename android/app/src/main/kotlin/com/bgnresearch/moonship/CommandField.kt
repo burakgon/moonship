@@ -120,7 +120,7 @@ internal fun CommandRow(state: WorkspaceState, session: Session) {
     }, {
         BasicTextField(field, Modifier.background(Plane.field, RoundedCornerShape(Measure.target / 2)).keepsFocus(field, asks = true, focus) { focused = it }
             .onPreviewKeyEvent(::keyed).semantics { contentDescription = hint }.tagged("draft"),
-            textStyle = words, cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, 5), inputTransformation = LIMITED,
+            textStyle = words, cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, 5), inputTransformation = WRITTEN,
             // Quotes, dashes and the first letter stay as they are typed.
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, showKeyboardOnFocus = session.keyboard),
             decorator = { inner ->
@@ -210,8 +210,11 @@ internal class Settled(private val clock: () -> Long = SystemClock::uptimeMillis
     val now get() = clock() - since >= 350
 }
 
-/** As much as a Terminal is given at once. A text that is longer already can still be made shorter. */
-private val LIMITED = InputTransformation { if (length > PASTE_LIMIT && length > originalText.length) revertAllChanges() }
+/** As much as a Terminal is given at once; a text that is longer already can still be made shorter. What is pasted in the field itself brings
+ * the breaks of the place it was copied from. */
+private val WRITTEN = InputTransformation {
+    if (length > PASTE_LIMIT && length > originalText.length) revertAllChanges() else if ('\r' in asCharSequence()) plainBreaks()
+}
 
 /** What the two answers measure together beside the field. */
 private val PAIR = 240.dp

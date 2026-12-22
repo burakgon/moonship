@@ -650,8 +650,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         drafted()
     }
 
-    /** Puts [words] into that field after what stands there, never over it, and opens it. The keyboard stays as it is. */
-    fun compose(words: String) {
+    /** Puts [text] into that field after what stands there, never over it, and opens it. The keyboard stays as it is. */
+    fun compose(text: String) {
+        val words = text.withPlainBreaks()
         val all = if (composing && !words.hasSeveralLines()) draft.goingOn(words) else draft.followedBy(words.withoutLastBreak())
         opens()
         draft = all

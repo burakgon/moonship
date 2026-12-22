@@ -19,6 +19,28 @@ class CommandTest {
         assertEquals(listOf("ls", "ls", "ls", "ls", "ls\n", ""), listOf("ls", "ls\n", "ls\r", "ls\r\n", "ls\n\n", "\n").map(String::withoutLastBreak))
     }
 
+    @Test fun everyBreakIsOneThatIsSeen() {
+        assertEquals("a\nb\nc\n\nd", "a\rb\r\nc\r\rd".withPlainBreaks())
+        assertEquals("a\nb", "a\nb".withPlainBreaks())
+        val field = TextFieldState("a\rb\r\nc\r", TextRange(5))
+        field.edit { plainBreaks() }
+        assertEquals("a\nb\nc\n", field.text.toString())
+        assertEquals(TextRange(4), field.selection)
+    }
+
+    @Test fun aPasteTakesTheWayThatIsRightForIt() {
+        fun way(text: String, writing: Boolean = false) = PasteWay.of(text, writing)
+        // One line goes in however long it is, and its break at the end makes no second one.
+        for (line in listOf("ls", "ls\n", "ls\r\n", "a\tb", "x".repeat(300_000))) assertEquals(PasteWay.Line, way(line))
+        // What could run by itself, or shows less than it holds, is read first, and so is all that comes to an open field.
+        for (text in listOf("ls\npwd", "ls\rpwd", "ls\n\n", "rm \u202Eabc", "ls\u001b")) assertEquals(text, PasteWay.Field, way(text))
+        assertEquals(PasteWay.Field, way("ls", writing = true))
+        // More than anyone reads through in a field.
+        assertEquals(PasteWay.Field, way("ls\n".repeat(5_461)))
+        assertEquals(PasteWay.Question, way("ls\n".repeat(5_462)))
+        assertEquals(PasteWay.Question, way("x".repeat(16_385), writing = true))
+    }
+
     @Test fun whatComesToTheFieldStandsAfterWhatIsThere() {
         assertEquals("git add .\ngit commit", "git add .".followedBy("git commit"))
         assertEquals("git add .\ngit commit", "git add .\n".followedBy("git commit"))
