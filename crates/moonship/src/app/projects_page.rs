@@ -1213,13 +1213,14 @@ impl ProjectsPage {
                 }
                 let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
                 let told = said.map_err(|why| if why == crate::projects::UNKNOWN { older.clone() } else { why }).and_then(|body| crate::app::actions::Told::of(&body).ok_or(older));
-                if let Err(why) = &told
-                    && asked_kind
-                {
-                    self.refused = Some(("actions:add".into(), why.clone()));
-                }
-                if let Some(section) = self.sections.get_mut(at) {
-                    section.actions.insert(root, told);
+                match told {
+                    // What the project has stays in sight.
+                    Err(why) if asked_kind => self.refused = Some(("actions:add".into(), why)),
+                    told => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.actions.insert(root, told);
+                        }
+                    }
                 }
             }
             Asked::CanGo => {

@@ -284,7 +284,8 @@ impl ProjectsPage {
         Outcome::Actions(root.to_owned(), listed.name.clone(), chosen)
     }
 
-    /// Keeps each proposal the project's files make, one after another.
+    /// Keeps each proposal the project's files make, one after another: a
+    /// refusal of one holds back none of the others.
     pub(super) fn add_found(&mut self, waker: &Waker) {
         let Some(root) = self.root().map(str::to_owned) else { return };
         let Some(Ok(told)) = self.section().and_then(|section| section.actions.get(&root)).cloned() else { return };
@@ -297,22 +298,21 @@ impl ProjectsPage {
         self.refused = None;
         let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
         let _ = std::thread::Builder::new().name("projects-actions".into()).spawn(move || {
-            let mut last = Err("Nothing was added.".to_owned());
+            let mut refused = None;
             for proposal in found {
                 let mut args = vec!["actions".to_owned(), root.clone()];
                 args.extend(crate::app::actions::page::Page::adding(&proposal, None));
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                last = crate::app::projects::request(&connection, &args);
-                if last.is_err() {
-                    break;
+                if let Err(why) = crate::app::projects::request(&connection, &args) {
+                    refused.get_or_insert(why);
                 }
             }
             // What the project says now, also after a refusal.
-            let now = crate::app::projects::request(&connection, &["actions", &root]);
-            let said = match (last, now) {
-                (Err(why), _) => Err(why),
-                (Ok(_), now) => now,
-            };
+            let mut said = crate::app::projects::request(&connection, &["actions", &root]);
+            if let Some(why) = refused {
+                let _ = tx.send(super::super::Answer { section: at, asked: Asked::Actions(root.clone()), said });
+                said = Err(why);
+            }
             if tx.send(super::super::Answer { section: at, asked: Asked::ActionsAdd(root), said }).is_ok() {
                 waker.wake();
             }

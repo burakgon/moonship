@@ -416,3 +416,28 @@ fn what_was_said_of_one_computer_goes_as_another_ones_tab_is_shown() {
     let scene = app.scene();
     assert!(scene.contains("\nprojects-field new-name ") && !scene.contains("projects-show-project") && !scene.contains(" | Made "), "{scene}");
 }
+
+#[test]
+fn a_refused_action_of_a_projects_files_leaves_its_list_in_sight() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    // One more fits: a project keeps up to fifty.
+    for n in 1..50 {
+        host.ok(&["projects", "actions", &orbit, "add", &format!("Step {n}"), &format!("echo {n}")]);
+    }
+    std::fs::write(Path::new(&orbit).join("Makefile"), "lint:\n\techo lint\n\ncheck:\n\techo check\n").unwrap();
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "actions");
+    see(&mut app, "\nbutton projects-add-found ");
+    let listed = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("button projects-edit-action ")).count();
+    assert_eq!(listed(&mut app), 49);
+    let (x, y) = app.center_of("projects-part actions");
+    app.ask(&format!("wheel {x} {} -400", y + 300));
+    app.click("button projects-add-found");
+    // The first of the two is in, and why the other is not is said below.
+    see(&mut app, " | A project keeps up to 50 actions.");
+    until(|| listed(&mut app) == 50);
+    app.still();
+    let scene = app.scene();
+    assert!(scene.contains("\nbutton projects-add-found ") && scene.contains(" | A project keeps up to 50 actions."), "{scene}");
+}
