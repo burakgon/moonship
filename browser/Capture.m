@@ -366,4 +366,10 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
 - (BOOL)testReview:(NSString *)action {
   return browserTesting() && [self.review testClick:action];
 }
+- (NSArray *)testChoices {
+  return self.review.testChoices ?: @[];
+}
+- (NSString *)testLook {
+  return self.reviewing ? (self.review.testDark ? @"dark" : @"light") : @"";
+}
 @end

@@ -19,6 +19,8 @@
 - (void)revoke;
 - (void)publish:(NSData *)data details:(NSDictionary *)details;
 - (BOOL)testReview:(NSString *)action;
+- (NSArray *)testChoices;
+- (NSString *)testLook;
 @end
 
 @interface Review : NSObject <NSWindowDelegate>
@@ -32,4 +34,6 @@
 - (void)update;
 - (BOOL)hasCover;
 - (BOOL)testClick:(NSString *)action;
+- (NSArray *)testChoices;
+- (BOOL)testDark;
 @end

@@ -277,6 +277,11 @@
 // forwards that command to the Terminal behind it.
 @interface ReviewPanel : NSPanel
 @property(nonatomic, weak) Markup *canvas;
+@property(nonatomic, weak) Review *review;
+@end
+@interface Review ()
+- (NSMenu *)choices;
+- (NSButton *)share;
 @end
 @implementation ReviewPanel
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -298,6 +303,15 @@
       [self.canvas undoMark:nil];
     return YES;
   }
+  // Return is a new line in the note: with Command it shares from there too.
+  if (flags == NSEventModifierFlagCommand &&
+      [@[ @"\r", @"\003" ] containsObject:event.charactersIgnoringModifiers ?: @""]) {
+    [self.review.share performClick:nil];
+    return YES;
+  }
+  // The keys of what "…" offers work with its menu closed.
+  if ([self.review.choices performKeyEquivalent:event])
+    return YES;
   return [super performKeyEquivalent:event];
 }
 - (void)cancelOperation:(id)sender {
@@ -314,8 +328,22 @@
 @property(nonatomic, strong) NSData *data;
 @property(nonatomic, strong) NSTextField *status;
 @property(nonatomic, strong) NSTextView *note;
-@property(nonatomic, strong) NSButton *share, *prompt, *unshare, *discard;
+@property(nonatomic, strong) NSButton *share, *discard, *more;
 @end
+
+static BOOL isDark(NSAppearance *look) {
+  return [[look bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+      isEqual:NSAppearanceNameDarkAqua];
+}
+static NSColor *byLook(unsigned light, unsigned dark) {
+  return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *look) {
+    unsigned rgb = isDark(look) ? dark : light;
+    return [NSColor colorWithSRGBRed:(rgb >> 16) / 255.
+                               green:(rgb >> 8 & 255) / 255.
+                                blue:(rgb & 255) / 255.
+                               alpha:1];
+  }];
+}
 
 @implementation Review
 - (NSButton *)button:(NSString *)title x:(CGFloat)x y:(CGFloat)y w:(CGFloat)w action:(SEL)selector {
@@ -343,6 +371,9 @@
     self.panel.ignoresMouseEvents = YES;
   }
   self.panel.delegate = self;
+  self.panel.review = self;
+  // Light or dark as Moonship's window is, which need not be the Mac's look.
+  self.panel.appearanceSource = browserSheetParent();
   self.panel.releasedWhenClosed = NO;
   self.panel.hidesOnDeactivate = NO;
   self.panel.contentMinSize = NSMakeSize(705, 402);
@@ -379,6 +410,8 @@
     for (int i = 0; i < MarkCount; i++)
       [tool setToolTip:@(markHints[i]) forSegment:i];
     tool.selectedSegment = 0;
+    // Grey, as the window's own are: blue is the foot's one main button.
+    tool.selectedSegmentBezelColor = byLook(0xc9c9ce, 0x5b5b60);
     tool.autoresizingMask = NSViewMinYMargin;
     tool.accessibilityLabel = @"Drawing tool";
     [view addSubview:tool];
@@ -421,19 +454,20 @@
   self.note.accessibilityLabel = @"Note for the agent";
   self.note.delegate = self;
   [view addSubview:scroll];
-  self.discard = [self button:@"Discard" x:12 y:10 w:86 action:@selector(discard:)];
-  [self button:@"Save…" x:100 y:10 w:80 action:@selector(save:)].keyEquivalent = @"s";
-  if (!video)
-    [self button:@"Copy Image" x:182 y:10 w:110 action:@selector(copyImage:)];
-  self.unshare = [self button:@"Revoke" x:426 y:10 w:92 action:@selector(revoke:)];
-  self.prompt = [self button:@"Copy Request" x:520 y:10 w:126 action:@selector(copyRequest:)];
-  self.share = [self button:@"Share with Agents" x:648 y:10 w:160 action:@selector(share:)];
-  for (NSButton *button in @[ self.share, self.unshare, self.prompt ])
+  // The foot: the one main button, what lets the draft go beside it, and
+  // behind "…" at its end what else can be done with the capture.
+  self.discard = [self button:@"Discard" x:508 y:10 w:86 action:@selector(discard:)];
+  self.share = [self button:@"Share with Agents" x:602 y:10 w:160 action:@selector(share:)];
+  self.more = [self button:@"" x:770 y:10 w:34 action:@selector(more:)];
+  for (NSButton *button in @[ self.discard, self.share, self.more ])
     button.autoresizingMask = NSViewMinXMargin;
-  self.share.bezelColor = NSColor.controlAccentColor;
-  self.unshare.toolTip =
-      @"Stop agents from retrieving this share. Files already saved are unchanged.";
-  self.prompt.toolTip = @"Copy a request for the agent. Nothing is sent to the Terminal.";
+  self.share.keyEquivalent = @"\r";
+  self.more.image = [NSImage imageWithSystemSymbolName:@"ellipsis" accessibilityDescription:@"More"];
+  self.more.toolTip = @"More";
+  self.more.accessibilityLabel = @"More";
+  self.more.accessibilityRole = NSAccessibilityMenuButtonRole;
+  // As a menu does, it opens on the press: held, a release chooses.
+  [self.more sendActionOn:NSEventMaskLeftMouseDown];
   [self update];
   return self;
 }
@@ -455,11 +489,12 @@
   BOOL pending = self.pendingEdits;
   self.share.title = shared ? @"Update Share" : @"Share with Agents";
   self.share.enabled = !shared || pending;
-  self.prompt.hidden = !shared || pending;
-  self.unshare.hidden = !shared;
+  // Moonship's blue, as light as the look needs it for white words on it;
+  // none while there is nothing to share, or its words would drown in it.
+  self.share.bezelColor = self.share.enabled ? byLook(0x2f62f0, 0x4f7dff) : nil;
   if (pending)
     self.status.stringValue =
-        @"Agents still see the previous version. Choose Update Share or Revoke.";
+        @"Agents still see the previous version. Choose Update Share, or Revoke in the “…” menu.";
   else if (self.hasCover)
     self.status.stringValue =
         shared ? @"Shared with all agents without the URL. The live tab is still accessible."
@@ -477,6 +512,45 @@
   self.discard.toolTip = pending  ? @"Keep this draft for later. The previous version stays shared."
                          : shared ? @"Keep the shared version and close the editor."
                                   : @"Delete this draft";
+}
+// What "…" offers now, as the window's own menus do: a choice that has
+// nothing to act on is left out, one that waits is dim and says for what.
+- (NSMenu *)choices {
+  const SEL actions[] = {@selector(save:), @selector(copyImage:), @selector(copyRequest:), @selector(revoke:)};
+  NSMenu *menu = [NSMenu new];
+  menu.autoenablesItems = NO;
+  for (int i = 0; i < ReviewChoices; i++) {
+    ChoiceState state = choiceState(i, self.video != nil, self.capture.feedback != nil, self.pendingEdits);
+    if (state == ChoiceAbsent)
+      continue;
+    if (i == ReviewRevoke)
+      [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *item = [menu addItemWithTitle:@(choiceLabels[i])
+                                       action:actions[i]
+                                keyEquivalent:i == ReviewSave ? @"s" : @""];
+    item.target = self;
+    item.tag = i;
+    item.enabled = state == ChoiceReady;
+    if (state == ChoiceDim)
+      item.subtitle = @(choiceWaits);
+    if (choiceHints[i][0])
+      item.toolTip = @(choiceHints[i]);
+  }
+  return menu;
+}
+// Over the foot, its end at the button's, which stays lit meanwhile.
+- (void)more:(id)sender {
+  if (browserTesting())
+    return;
+  NSMenu *menu = self.choices;
+  menu.appearance = self.panel.effectiveAppearance;
+  NSRect at = self.more.bounds;
+  CGFloat above = self.more.isFlipped ? NSMinY(at) - menu.size.height - 4 : NSMaxY(at) + menu.size.height + 4;
+  [self.more highlight:YES];
+  [menu popUpMenuPositioningItem:nil
+                      atLocation:NSMakePoint(NSMaxX(at) - menu.size.width, above)
+                          inView:self.more];
+  [self.more highlight:NO];
 }
 - (BOOL)visible {
   return self.panel.isVisible;
@@ -603,6 +677,19 @@
 - (void)revoke:(id)sender {
   [self.capture perform:@"unshare"];
 }
+// For tests: what "…" offers, a dim one in brackets.
+- (NSArray *)testChoices {
+  NSMutableArray *rows = [NSMutableArray array];
+  if (self.panel.isVisible)
+    for (NSMenuItem *item in self.choices.itemArray)
+      [rows addObject:item.separatorItem ? @"-"
+                      : item.enabled     ? item.title
+                                         : [NSString stringWithFormat:@"(%@)", item.title]];
+  return rows;
+}
+- (BOOL)testDark {
+  return isDark(self.panel.effectiveAppearance);
+}
 - (BOOL)testClick:(NSString *)action {
   if (!self.panel.isVisible)
     return NO;
@@ -640,8 +727,7 @@
   }
   if ([action isEqual:@"pending"] || [action isEqual:@"current"]) {
     BOOL pending = [action isEqual:@"pending"];
-    return self.capture.feedback && self.pendingEdits == pending && self.prompt.hidden == pending &&
-           self.share.enabled == pending && !self.unshare.hidden &&
+    return self.capture.feedback && self.pendingEdits == pending && self.share.enabled == pending &&
            [self.discard.title isEqual:pending ? @"Hide" : @"Done"];
   }
   if ([action isEqual:@"dismiss"] || [action isEqual:@"close"]) {
@@ -681,9 +767,15 @@
                                      keyCode:6];
     return [self.panel performKeyEquivalent:key];
   }
-  NSButton *button =
-      @{@"share" : self.share, @"discard" : self.discard, @"revoke" : self.unshare}[action];
-  if (!button || button.hidden)
+  if ([action isEqual:@"revoke"]) {
+    NSMenu *menu = self.choices;
+    NSInteger at = [menu indexOfItemWithTag:ReviewRevoke];
+    if (at >= 0)
+      [menu performActionForItemAtIndex:at];
+    return at >= 0;
+  }
+  NSButton *button = @{@"share" : self.share, @"discard" : self.discard}[action];
+  if (!button)
     return NO;
   if (button == self.share && !self.capture.feedback)
     self.note.string = @"Gönder düğmesini kontrol et 🌙";

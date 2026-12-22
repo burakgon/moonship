@@ -197,8 +197,9 @@ All agents can retrieve that revision until it is revoked or replaced.
 Undo and redo move through one list of marks. Editing an earlier state
 drops its redo history and invalidates any share marker in that history.
 A different mark at the same index therefore counts as an edit. While the
-note or marks differ, the editor hides **Copy Request** and identifies
-the previous share. Closing the editor keeps the draft on the tab.
+note or marks differ, **Copy Request** waits and the editor identifies
+the previous share. Both systems take from `Markup.h` what the editor's
+"…" menu offers when. Closing the editor keeps the draft on the tab.
 The clipboard request is opt-in and contains no page-supplied text.
 
 The adapter keeps the ten most recent closed HTTP(S) addresses in

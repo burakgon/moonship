@@ -262,10 +262,15 @@ struct MenuItem {
   std::string label, action;
   std::function<void()> run;
   bool separator = false, checked = false, disabled = false;
+  // Its key, as GTK writes one ("<Control>s"), and a line under its name.
+  std::string key, line;
 };
 // The closed callback tells whether an item ran.
 void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem> &items,
                std::function<void(bool)> closed = nullptr);
+// The menu of a "…" at the end of a window's foot: over it, its end at the
+// button's, which stays lit while it is open.
+void popupOver(GtkWidget *button, const std::vector<MenuItem> &items);
 // What Chromium's own menu would offer that a page without one needs.
 std::vector<MenuItem> browserMenu(const P &page);
 void drawIcon(cairo_t *cr, const std::string &name, double x, double y, double size);
@@ -275,6 +280,7 @@ bool captureBusy(const P &page);
 bool captureRecording(const P &page);
 bool captureDraft(const P &page);
 bool captureReviewing(const P &page);
+std::vector<MenuItem> captureChoices(const P &page);
 bool captureShared(const P &page);
 long captureSeconds(const P &page);
 unsigned captureRecorder(const P &page);

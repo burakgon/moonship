@@ -951,6 +951,14 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("feedback", tab) is None
         choose(int(tab), "Mark Up Screenshot…")
         wait_for_draft()
+        # Beside its two buttons, behind "…": what has something to act on.
+        assert state()["choices"] == ["Save…", "Copy Image"], state()
+        if not LINUX:
+            # Light or dark as Moonship's window is, not as the Mac is.
+            for look in ("light", "dark"):
+                (home / "settings.new").write_text(f"theme = {look}\nupdates = off\n")
+                (home / "settings.new").replace(home / "settings")
+                retry(lambda: state()["look"] == look)
         # A new pin branches the history. Redo must not bring back that
         # old cover. Keyboard and button actions share one undo history.
         for op in ("box", "arrow", "pen", "cover", "undo", "pin", "redo",
@@ -973,8 +981,11 @@ def exercise(home, cli, httpd, listener, window_input=False):
         check_cover(marked, first_share)
         run("attachment", tab, first_share["id"], str(marked), deny=True)
         state("click-review-current")
+        assert state()["choices"] == ["Save…", "Copy Image", "Copy Request", "-", "Revoke"], state()
         state("click-review-undo")
         state("click-review-pending")
+        # The request would send agents to the version before: it waits.
+        assert state()["choices"] == ["Save…", "Copy Image", "(Copy Request)", "-", "Revoke"], state()
         state("click-review-redo-key")
         state("click-review-current")
         # Undoing an edit returns to the existing revision. An extra click
@@ -1010,7 +1021,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         print("Both shared revisions contain only opaque pixels inside both covers")
         run("attachment", tab, first_share["id"], str(home / "stale.png"), deny=True)
         state("click-review-revoke")
-        assert run("feedback", tab) is None
+        assert run("feedback", tab) is None and state()["choices"] == ["Save…", "Copy Image"], state()
         # With both covers undone, a new, explicit share includes the URL.
         state("click-review-undo")
         state("click-review-undo")
@@ -1041,8 +1052,9 @@ def exercise(home, cli, httpd, listener, window_input=False):
         choose(int(tab), "Stop Recording")
         wait_for_draft()
         retry(lambda: "recording" not in where(tab))
-        assert run("feedback", tab) is None
+        assert run("feedback", tab) is None and state()["choices"] == ["Save…"], state()
         state("click-review-share")
+        assert state()["choices"] == ["Save…", "Copy Request", "-", "Revoke"], state()
         feedback = run("feedback", tab)
         assert feedback["kind"] == "mp4" and feedback["url"] == url
         clip = home / "review.mp4"

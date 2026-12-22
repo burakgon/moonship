@@ -488,8 +488,8 @@ struct Review {
   std::string note;
   cairo_surface_t *image = nullptr;
   GtkWidget *window = nullptr, *canvas = nullptr, *status = nullptr, *text = nullptr,
-            *share = nullptr, *prompt = nullptr, *unshare = nullptr, *discard = nullptr,
-            *undo = nullptr, *redo = nullptr, *hint = nullptr, *preview = nullptr;
+            *share = nullptr, *discard = nullptr, *undo = nullptr, *redo = nullptr,
+            *hint = nullptr, *preview = nullptr;
   double startX = 0, startY = 0;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
@@ -736,7 +736,8 @@ struct Review {
   void update() {
     bool on = shared(), pending = pendingEdits();
     if (pending)
-      say("Agents still see the previous version. Choose Update Share or Revoke.", true);
+      say("Agents still see the previous version. Choose Update Share, or Revoke in the “…” menu.",
+          true);
     else if (hasCover())
       say(on ? "Shared with all agents without the URL. The live tab is still accessible."
              : "Draft  ·  All agents will see the image and note. Cover leaves the live tab "
@@ -748,8 +749,6 @@ struct Review {
       return;
     gtk_button_set_label(GTK_BUTTON(share), on ? "Update Share" : "Share with Agents");
     gtk_widget_set_sensitive(share, !on || pending);
-    gtk_widget_set_visible(prompt, on && !pending);
-    gtk_widget_set_visible(unshare, on);
     gtk_button_set_label(GTK_BUTTON(discard), pending ? "Hide" : on ? "Done" : "Discard");
     gtk_widget_set_tooltip_text(
         discard, pending ? "Keep this draft for later. The previous version stays shared."
@@ -833,6 +832,10 @@ struct Review {
     g_object_unref(texture);
     exportStatus("Image copied");
   }
+  // What "…" offers now: a choice that has nothing to act on is left out,
+  // one that waits is dim and says for what.
+  std::vector<MenuItem> choices();
+  void act(const std::string &action);
   void save();
   void build();
   void show() {
@@ -856,7 +859,7 @@ struct Review {
     if (preview && GTK_IS_VIDEO(preview))
       if (auto *stream = gtk_video_get_media_stream(GTK_VIDEO(preview)))
         g_signal_handlers_disconnect_by_data(stream, this);
-    window = canvas = status = text = share = prompt = unshare = discard = nullptr;
+    window = canvas = status = text = share = discard = nullptr;
     undo = redo = hint = preview = nullptr;
     visible = deferred = false;
     drawing = false;
@@ -901,18 +904,10 @@ struct Review {
       shareNow();
       return true;
     }
-    Capture *owner = capture;
     if (action == "pending" || action == "current")
       return shared() && pendingEdits() == (action == "pending");
-    if (action == "discard") {
-      if (pendingEdits())
-        hide();
-      else
-        owner->perform("discard");
-      return true;
-    }
-    if (action == "revoke" && shared()) {
-      owner->perform("unshare");
+    if (action == "discard" || (action == "revoke" && shared())) {
+      act(action);
       return true;
     }
     return false;
@@ -990,28 +985,60 @@ void later(Review *r, std::function<void(Review *)> work) {
       work(r);
   });
 }
+// Some of it ends the review: nothing of it is used after.
+void Review::act(const std::string &action) {
+  Capture *owner = capture;
+  if (action == "undo" || action == "redo")
+    history(action == "redo");
+  else if (action == "share")
+    shareNow();
+  else if (action == "copy-image")
+    copyImage();
+  else if (action == "copy-request")
+    copyRequest();
+  else if (action == "save")
+    save();
+  else if (action == "discard" && pendingEdits())
+    hide();
+  else if (action == "discard")
+    owner->perform("discard");
+  else if (action == "revoke")
+    owner->perform("unshare");
+}
+std::vector<MenuItem> Review::choices() {
+  std::vector<MenuItem> items;
+  for (int i = 0; i < ReviewChoices; i++) {
+    ChoiceState state = choiceState(i, video ? 1 : 0, shared(), pendingEdits());
+    if (state == ChoiceAbsent)
+      continue;
+    MenuItem item;
+    if (i == ReviewRevoke) {
+      item.separator = true;
+      items.push_back(item);
+      item.separator = false;
+    }
+    item.label = choiceLabels[i];
+    item.action = choiceNames[i];
+    std::shared_ptr<bool> alive = this->alive;
+    item.run = [this, alive, i] {
+      if (*alive)
+        act(choiceNames[i]);
+    };
+    item.disabled = state == ChoiceDim;
+    if (item.disabled)
+      item.line = choiceWaits;
+    if (i == ReviewSave)
+      item.key = "<Control>s";
+    items.push_back(item);
+  }
+  return items;
+}
 void clicked(GtkButton *button, gpointer data) {
-  Review *r = (Review *)data;
   std::string action = (const char *)g_object_get_data(G_OBJECT(button), "moonship-action");
-  later(r, [action](Review *r) {
-    Capture *owner = r->capture;
-    if (action == "undo" || action == "redo")
-      r->history(action == "redo");
-    else if (action == "share")
-      r->shareNow();
-    else if (action == "copy-image")
-      r->copyImage();
-    else if (action == "copy-request")
-      r->copyRequest();
-    else if (action == "save")
-      r->save();
-    else if (action == "discard" && r->pendingEdits())
-      r->hide();
-    else if (action == "discard")
-      owner->perform("discard");
-    else if (action == "revoke")
-      owner->perform("unshare");
-  });
+  later((Review *)data, [action](Review *r) { r->act(action); });
+}
+void moreClicked(GtkButton *button, gpointer data) {
+  popupOver(GTK_WIDGET(button), ((Review *)data)->choices());
 }
 gboolean reviewClosed(GtkWindow *, gpointer data) {
   ((Review *)data)->closed();
@@ -1032,6 +1059,11 @@ gboolean reviewKey(GtkEventControllerKey *, guint keyval, guint, GdkModifierType
   }
   if (held == GDK_CONTROL_MASK && gdk_keyval_to_lower(keyval) == 's') {
     later(r, [](Review *r) { r->save(); });
+    return TRUE;
+  }
+  // Return is a new line in the note: with Control it shares from there too.
+  if (held == GDK_CONTROL_MASK && (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)) {
+    later(r, [](Review *r) { r->act("share"); });
     return TRUE;
   }
   return FALSE;
@@ -1215,29 +1247,25 @@ void Review::build() {
                                  "Note for the agent", -1);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), text);
   gtk_box_append(GTK_BOX(box), scroll);
-  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  // The foot: the one main button, what lets the draft go beside it, and
+  // behind "…" at its end what else can be done with the capture.
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_halign(row, GTK_ALIGN_END);
   discard = button("Discard", "discard");
-  GtkWidget *saveButton = button("Save…", "save");
-  gtk_box_append(GTK_BOX(row), discard);
-  gtk_box_append(GTK_BOX(row), saveButton);
-  if (!video)
-    gtk_box_append(GTK_BOX(row), button("Copy Image", "copy-image"));
-  GtkWidget *gap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_widget_set_hexpand(gap, TRUE);
-  gtk_box_append(GTK_BOX(row), gap);
-  unshare = button("Revoke", "revoke");
-  gtk_widget_set_tooltip_text(
-      unshare, "Stop agents from retrieving this share. Files already saved are unchanged.");
-  prompt = button("Copy Request", "copy-request");
-  gtk_widget_set_tooltip_text(prompt,
-                              "Copy a request for the agent. Nothing is sent to the Terminal.");
   share = button("Share with Agents", "share");
   gtk_widget_add_css_class(share, "suggested-action");
-  gtk_box_append(GTK_BOX(row), unshare);
-  gtk_box_append(GTK_BOX(row), prompt);
+  gtk_widget_add_css_class(share, "moonship-main");
+  GtkWidget *more = gtk_button_new_with_label("…");
+  g_signal_connect(more, "clicked", G_CALLBACK(moreClicked), this);
+  gtk_widget_set_tooltip_text(more, "More");
+  gtk_accessible_update_property(GTK_ACCESSIBLE(more), GTK_ACCESSIBLE_PROPERTY_LABEL, "More",
+                                 GTK_ACCESSIBLE_PROPERTY_HAS_POPUP, TRUE, -1);
+  gtk_box_append(GTK_BOX(row), discard);
   gtk_box_append(GTK_BOX(row), share);
+  gtk_box_append(GTK_BOX(row), more);
   gtk_box_append(GTK_BOX(box), row);
   gtk_window_set_child(GTK_WINDOW(window), box);
+  gtk_window_set_default_widget(GTK_WINDOW(window), share);
   GtkEventController *keys = gtk_event_controller_key_new();
   gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
   g_signal_connect(keys, "key-pressed", G_CALLBACK(reviewKey), this);
@@ -1536,6 +1564,9 @@ bool captureBusy(const P &page) { return page->capture && page->capture->busy; }
 bool captureRecording(const P &page) { return page->capture && page->capture->recording; }
 bool captureDraft(const P &page) { return page->capture && page->capture->review; }
 bool captureReviewing(const P &page) { return captureDraft(page) && page->capture->review->visible; }
+std::vector<MenuItem> captureChoices(const P &page) {
+  return captureReviewing(page) ? page->capture->review->choices() : std::vector<MenuItem>();
+}
 bool captureShared(const P &page) { return page->capture && !page->capture->feedback.isNull(); }
 long captureSeconds(const P &page) { return page->capture ? page->capture->seconds : 0; }
 unsigned captureRecorder(const P &page) { return page->capture ? page->capture->recorder : 0; }

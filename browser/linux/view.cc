@@ -402,12 +402,12 @@ void menuClosed(GtkPopover *popover, gpointer data) {
 }
 } // namespace
 
-void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem> &items,
-               std::function<void(bool)> closed) {
+static GtkPopover *menuOf(GtkWidget *widget, const std::vector<MenuItem> &items,
+                          std::function<void(bool)> closed) {
   if (browserTesting() || !widget || !gtk_widget_get_mapped(widget) || items.empty()) {
     if (closed)
       closed(false);
-    return;
+    return nullptr;
   }
   MenuRun *run = new MenuRun{items, std::move(closed)};
   GMenu *menu = g_menu_new(), *section = g_menu_new();
@@ -430,7 +430,12 @@ void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem
     g_signal_connect(action, "activate", G_CALLBACK(menuChosen), run);
     g_action_map_add_action(G_ACTION_MAP(actions), G_ACTION(action));
     g_object_unref(action);
-    g_menu_append(section, item.label.c_str(), ("m." + name).c_str());
+    std::string label = item.line.empty() ? item.label : item.label + "\n" + item.line;
+    GMenuItem *row = g_menu_item_new(label.c_str(), ("m." + name).c_str());
+    if (!item.key.empty())
+      g_menu_item_set_attribute(row, "accel", "s", item.key.c_str());
+    g_menu_append_item(section, row);
+    g_object_unref(row);
   }
   g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
   g_object_unref(section);
@@ -439,13 +444,36 @@ void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem
   gtk_widget_insert_action_group(popover, "m", G_ACTION_GROUP(actions));
   g_object_unref(actions);
   gtk_widget_set_parent(popover, widget);
-  GdkRectangle at = {(int)x, (int)y, 1, 1};
-  gtk_popover_set_pointing_to(GTK_POPOVER(popover), &at);
   gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-  gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_BOTTOM);
-  gtk_widget_set_halign(popover, GTK_ALIGN_START);
   g_signal_connect(popover, "closed", G_CALLBACK(menuClosed), run);
-  gtk_popover_popup(GTK_POPOVER(popover));
+  return GTK_POPOVER(popover);
+}
+void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem> &items,
+               std::function<void(bool)> closed) {
+  GtkPopover *popover = menuOf(widget, items, std::move(closed));
+  if (!popover)
+    return;
+  GdkRectangle at = {(int)x, (int)y, 1, 1};
+  gtk_popover_set_pointing_to(popover, &at);
+  gtk_popover_set_position(popover, GTK_POS_BOTTOM);
+  gtk_widget_set_halign(GTK_WIDGET(popover), GTK_ALIGN_START);
+  gtk_popover_popup(popover);
+}
+void popupOver(GtkWidget *button, const std::vector<MenuItem> &items) {
+  g_object_ref(button);
+  GtkPopover *popover = menuOf(button, items, [button](bool) {
+    gtk_widget_unset_state_flags(button, GTK_STATE_FLAG_CHECKED);
+    g_object_unref(button);
+  });
+  if (!popover)
+    return;
+  gtk_widget_set_state_flags(button, GTK_STATE_FLAG_CHECKED, FALSE);
+  // Its window may go while it is open, as when an agent closes the page.
+  g_signal_connect_object(button, "unmap", G_CALLBACK(gtk_popover_popdown), popover,
+                          G_CONNECT_SWAPPED);
+  gtk_popover_set_position(popover, GTK_POS_TOP);
+  gtk_widget_set_halign(GTK_WIDGET(popover), GTK_ALIGN_END);
+  gtk_popover_popup(popover);
 }
 
 static void pressButton(Pane *pane, const Button &pressed) {
@@ -1167,7 +1195,9 @@ void restyle() {
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
   }
   const char *fg = dark() ? "255,255,255" : "0,0,0";
-  char css[1400];
+  // Moonship's blue, as light as the look needs it for white words on it.
+  const char *blue = dark() ? "#4f7dff" : "#2f62f0";
+  char css[1800];
   g_snprintf(css, sizeof(css),
              "entry.moonship-address{min-height:28px;padding:0 10px;margin:0;border-radius:8px;"
              "border:1px solid rgba(%s,0.14);background:rgba(%s,0.08);background-image:none;"
@@ -1179,8 +1209,12 @@ void restyle() {
              "entry.moonship-address>text>selection{background:rgba(79,125,255,0.45);"
              "color:rgba(%s,0.95);}"
              ".moonship-left{border-bottom-left-radius:12px;}"
-             ".moonship-right{border-bottom-right-radius:12px;}",
-             fg, fg, fg, fg, fg, fg, fg);
+             ".moonship-right{border-bottom-right-radius:12px;}"
+             "button.moonship-main:not(:disabled):not(:backdrop){background-image:none;"
+             "background-color:%s;border-color:%s;color:#fff;}"
+             "button.moonship-main:hover:not(:disabled){filter:brightness(1.08);}"
+             "button.moonship-main:active:not(:disabled){filter:brightness(0.9);}",
+             fg, fg, fg, fg, fg, fg, fg, blue, blue);
   gtk_css_provider_load_from_string(style, css);
 }
 

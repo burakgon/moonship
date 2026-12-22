@@ -69,10 +69,12 @@ there is something to stop or review.
 **Mark up a screenshot.** Draw a box or an arrow, write with the pen or click
 to place a numbered pin. ⌘Z undoes a mark and ⇧⌘Z redoes it. **Cover** hides
 a part of the picture; a covered picture leaves out the page's address.
-**Share with Agents** makes this version readable by every agent, **Copy
-Request** puts a request for it on the clipboard, and **Update Share** shares
-your changes. Closing the editor keeps the draft on the page for Review
-Capture…
+**Share with Agents** makes this version readable by every agent, and ⌘↩ does
+the same from the note; **Update Share** shares your later changes. The rest
+is behind **…**: **Save…** (⌘S) and **Copy Image**, and of a picture that is
+shared **Copy Request**, which puts a request for it on the clipboard, and
+**Revoke**, which takes it back from the agents. Closing the editor keeps the
+draft on the page for Review Capture…
 
 ## Browser profiles
 

@@ -11,6 +11,30 @@ static const char *const markHints[] = {"Drag a box or click to pin",
                                         "Drag an arrow or click to pin", "Drag to draw freely",
                                         "Click to place a pin", "Drag to hide image pixels"};
 
+// What the window's "…" offers besides its two buttons, in its order: what
+// takes the share away stands last, alone.
+typedef enum { ReviewSave, ReviewCopyImage, ReviewCopyRequest, ReviewRevoke, ReviewChoices } ReviewChoice;
+static const char *const choiceNames[] = {"save", "copy-image", "copy-request", "revoke"};
+static const char *const choiceLabels[] = {"Save…", "Copy Image", "Copy Request", "Revoke"};
+static const char *const choiceHints[] = {
+    "", "", "Copy a request for the agent. Nothing is sent to the Terminal.",
+    "Stop agents from retrieving this share. Files already saved are unchanged."};
+// Why Copy Request waits: agents would be sent to the version before.
+static const char *const choiceWaits = "Update the share first";
+
+// Whether a choice is there now: not at all where it has nothing to act on,
+// and dim, saying why, where it only waits.
+typedef enum { ChoiceAbsent, ChoiceDim, ChoiceReady } ChoiceState;
+static inline ChoiceState choiceState(int choice, int video, int shared, int pending) {
+  if (choice == ReviewCopyImage)
+    return video ? ChoiceAbsent : ChoiceReady;
+  if (choice == ReviewCopyRequest)
+    return !shared ? ChoiceAbsent : pending ? ChoiceDim : ChoiceReady;
+  if (choice == ReviewRevoke)
+    return shared ? ChoiceReady : ChoiceAbsent;
+  return ChoiceReady;
+}
+
 typedef struct {
   double x, y, width, height;
 } CoveredArea;

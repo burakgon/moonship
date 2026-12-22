@@ -2078,6 +2078,12 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("capturing", shown && (shown->markWhenShown || captureBusy(shown)));
   state.set("draft", shown && captureDraft(shown));
   state.set("reviewing", shown && captureReviewing(shown));
+  // What the mark-up window's "…" offers, a dim one in brackets.
+  Json choices = Json::array();
+  if (shown)
+    for (auto &item : captureChoices(shown))
+      choices.push(item.separator ? "-" : item.disabled ? "(" + item.label + ")" : item.label);
+  state.set("choices", choices);
   state.set("feedback", shown && captureShared(shown));
   state.set("failure", shown ? captureFailure(shown) : "");
   state.set("dragging", panesDragging());
