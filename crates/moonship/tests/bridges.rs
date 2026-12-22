@@ -2134,10 +2134,18 @@ fn type_made(app: &mut App, host: &Client) {
     app.ask("mark 1 ´");
     let making = caret(app);
     assert!(making[0] > before[0], "what is being made does not show: {before:?} {making:?}\n{}", app.scene());
-    // A key that makes no letter by itself comes after what it began.
-    send_key(app, 0x7b, 0);
+    key_that_began(app);
     assert_eq!(caret(app), making, "what is being made went out of sight\n{}", app.scene());
     app.ask("key down e 0 c3a9 65 45");
+}
+
+/// The key that began a letter of two comes after what it began, and makes
+/// none by itself. On a Mac no input method is at work in a window that is
+/// not in front, and AppKit ends what is being made with any key there.
+fn key_that_began(app: &mut App) {
+    if cfg!(target_os = "linux") {
+        send_key(app, 0x7b, 0);
+    }
 }
 
 /// Draws a frame, as a check that one is drawn at all.

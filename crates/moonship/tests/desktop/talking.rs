@@ -207,7 +207,7 @@ fn a_letter_half_made_goes_from_a_field_that_the_keys_leave() {
     for by_a_press in [false, true] {
         into_the_chat(&mut app);
         app.ask("mark 1 ´");
-        send_key(&mut app, 0x7b, 0);
+        key_that_began(&mut app);
         if by_a_press {
             app.click("find-in-files words");
         } else {
