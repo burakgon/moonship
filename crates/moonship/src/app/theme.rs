@@ -103,7 +103,7 @@ pub const LIGHT: Theme = Theme {
         window: [0xf3, 0xf4, 0xf7],
         label: [0x1d, 0x1d, 0x1f],
         secondary: [0x64, 0x68, 0x76],
-        tertiary: [0x8a, 0x8d, 0x9b],
+        tertiary: [0x71, 0x75, 0x83],
         focus: [0xff, 0xff, 0xff, 0xff],
         focus_shadow: [15, 26, 55, 0x18],
         hover: [15, 26, 55, 0x0c],
@@ -132,7 +132,7 @@ pub const DARK: Theme = Theme {
         window: [0x16, 0x16, 0x18],
         label: [0xf2, 0xf2, 0xf5],
         secondary: [0x9d, 0x9d, 0xa6],
-        tertiary: [0x70, 0x70, 0x7a],
+        tertiary: [0x7f, 0x7f, 0x89],
         focus: [0xff, 0xff, 0xff, 0x19],
         focus_shadow: [0, 0, 0, 0],
         hover: [0xff, 0xff, 0xff, 0x0c],
@@ -164,7 +164,7 @@ pub const SLATE: Theme = Theme {
         window: [0x1f, 0x20, 0x24],
         label: [0xf2, 0xf2, 0xf5],
         secondary: [0xa4, 0xa7, 0xb3],
-        tertiary: [0x7a, 0x7d, 0x89],
+        tertiary: [0x89, 0x8c, 0x98],
         focus: [0xff, 0xff, 0xff, 0x19],
         focus_shadow: [0, 0, 0, 0],
         hover: [0xff, 0xff, 0xff, 0x0c],
@@ -191,7 +191,7 @@ pub const OLED: Theme = Theme {
         window: [0, 0, 0],
         label: [0xe8, 0xe8, 0xed],
         secondary: [0x8e, 0x8e, 0x93],
-        tertiary: [0x6a, 0x6a, 0x71],
+        tertiary: [0x78, 0x78, 0x7f],
         focus: [0xff, 0xff, 0xff, 0x1c],
         hover: [0xff, 0xff, 0xff, 0x13],
         tab: [0xff, 0xff, 0xff, 0x1c],
@@ -829,7 +829,12 @@ mod tests {
             for paper in [c.window, on(c.window, c.focus), on(c.window, c.hover), theme.background, on(theme.background, c.tab), c.card] {
                 assert!(contrast(c.label, paper) >= 10., "{} label on {paper:?}", theme.name);
                 assert!(contrast(c.secondary, paper) >= 4.5, "{} secondary on {paper:?}: {}", theme.name, contrast(c.secondary, paper));
-                assert!(contrast(c.tertiary, paper) >= 2.7, "{} tertiary on {paper:?}: {}", theme.name, contrast(c.tertiary, paper));
+                assert!(contrast(c.tertiary, paper) >= 3.5, "{} tertiary on {paper:?}: {}", theme.name, contrast(c.tertiary, paper));
+            }
+            // A time or a number is small: where most of them stand it needs
+            // more than a sign does.
+            for paper in [c.window, theme.background, c.card] {
+                assert!(contrast(c.tertiary, paper) >= 4.1, "{} tertiary on {paper:?}: {}", theme.name, contrast(c.tertiary, paper));
             }
             for hue in 0..HUES {
                 let (ink, tint) = theme.hue(hue);
