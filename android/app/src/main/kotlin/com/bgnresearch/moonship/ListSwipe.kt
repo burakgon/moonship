@@ -68,8 +68,14 @@ internal class OpenRow {
 }
 
 /** What a swipe does. The whole way toward the row's end it is [done], and is told whether that worked. Toward its start the [acts] come out
- * behind the row and wait for a press. A swipe destroys nothing. */
-internal class RowSwipe(val done: (((Boolean) -> Unit) -> Unit)?, val acts: List<SwipeAct>)
+ * behind the row and wait for a press. A swipe destroys nothing.
+ *
+ * The row goes out with what is done and leaves the list, or it [stays] in its place and only reads differently from then on. [words] and
+ * [ground] say what it is that is done. */
+internal class RowSwipe(val done: (((Boolean) -> Unit) -> Unit)?, val acts: List<SwipeAct>, @param:StringRes val words: Int = R.string.list_done,
+    val ground: Color = SwipeGround.done, val stays: Boolean = false) {
+    val offers get() = done != null || acts.isNotEmpty()
+}
 
 internal class SwipeAct(@param:StringRes val words: Int, val icon: G, val ground: Color, val tag: String, val run: () -> Unit)
 
@@ -150,6 +156,10 @@ internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Compo
         slide.acts = acts
     }
     val moved by remember { derivedStateOf { slide.offset != 0f } }
+    val ahead by remember { derivedStateOf { slide.offset > 0f } }
+    // What came out stays behind the row until that is back, also where it is no longer offered: what was read is not to be read again.
+    val brought = remember { arrayOf<RowSwipe>(swipe) }
+    SideEffect { if (swipe.offers) brought[0] = swipe }
     // Far enough to be done with once the finger is up.
     val past by remember { derivedStateOf { slide.offset > 0f && slide.offset >= slide.done * PART } }
     val feels = prefs.haptics
@@ -163,7 +173,7 @@ internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Compo
     DisposableEffect(open, key) { onDispose { if (open.key == key) open.close() } }
     val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(Modifier.onSizeChanged { slide.width = it.width.toFloat() }) {
-        if (moved) Behind(swipe, act, past) { open.close() }
+        if (moved) Behind(if (swipe.offers) swipe else brought[0], act, ahead, past) { open.close() }
         Box(Modifier.offset { IntOffset(slide.offset.roundToInt(), 0) }.draggable(slide.drag, Orientation.Horizontal, onDragStarted = {
             // One row at a time stands aside.
             if (open.key != key) open.close()
@@ -178,7 +188,10 @@ internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Compo
                     open.key = key
                     slide.to(-slide.acts, velocity)
                 }
-                Aside.Done -> {
+                Aside.Done -> if (now.stays) {
+                    now.done?.invoke {}
+                    slide.to(0f)
+                } else {
                     slide.to(slide.done, velocity)
                     val said = CompletableDeferred<Boolean>()
                     now.done?.invoke { said.complete(it) } ?: said.complete(false)
@@ -192,18 +205,15 @@ internal fun Swipeable(key: String, swipe: RowSwipe?, open: OpenRow, row: @Compo
     }
 }
 
-/** What comes to sight behind a row that is moved: at its start that it is done, at its end what waits for a press. TalkBack has all of it
- * among the row's own actions. */
+/** What comes to sight behind a row that is moved: at its start, once it goes [ahead], what is done with it; at its end what waits for a press.
+ * TalkBack has all of it among the row's own actions. */
 @Composable
-private fun BoxScope.Behind(swipe: RowSwipe, act: Dp, past: Boolean, close: () -> Unit) {
-    Row(Modifier.matchParentSize().clearAndSetSemantics {}) {
-        if (swipe.done != null) Row(Modifier.weight(1f).fillMaxHeight().background(SwipeGround.done).padding(horizontal = 24.dp)
-            .alpha(if (past) 1f else .6f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Glyph(G.Check, tint = Color.White, size = 20.dp.grown())
-            Text(t(R.string.list_done), color = Color.White, style = Type.heading, maxLines = 1)
-        }
-    }
-    if (swipe.acts.isNotEmpty()) Row(Modifier.matchParentSize().padding(start = 1.dp), horizontalArrangement = Arrangement.End) {
+private fun BoxScope.Behind(swipe: RowSwipe, act: Dp, ahead: Boolean, past: Boolean, close: () -> Unit) {
+    if (ahead) Row(Modifier.matchParentSize().clearAndSetSemantics {}.background(swipe.ground).padding(horizontal = 24.dp).alpha(if (past) 1f else .6f),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Glyph(G.Check, tint = Color.White, size = 20.dp.grown())
+        Text(t(swipe.words), color = Color.White, style = Type.heading, maxLines = 1)
+    } else if (swipe.acts.isNotEmpty()) Row(Modifier.matchParentSize().padding(start = 1.dp), horizontalArrangement = Arrangement.End) {
         for (one in swipe.acts) Column(Modifier.width(act).fillMaxHeight().background(one.ground).clickable(role = Role.Button) { close(); one.run() }
             .tagged(one.tag), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
             OneRow {

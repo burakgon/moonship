@@ -40,12 +40,12 @@ import java.util.Calendar
 import kotlinx.coroutines.delay
 
 /** How a workspace's pull request stands, as its watcher last saw it. */
-internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean)
+internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean, val review: String = "")
 
 internal fun ListBoard.pull(workspace: String): PullNote? {
     val pull = pulls[workspace] ?: return null
     val number = (pull.opt("number") as? Number)?.toLong() ?: return null
-    return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"))
+    return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"), pull.optString("review"))
 }
 
 /** A pull request before the sign of its row: its number, in the colour of how it stands. Red where its checks fail or it conflicts with its base, amber

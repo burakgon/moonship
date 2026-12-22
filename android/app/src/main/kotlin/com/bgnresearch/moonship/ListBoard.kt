@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,8 +27,11 @@ internal class ListBoard(private val host: Computer) {
     val noticeBook = NoticeBook(host, this, book)
     val marks: ListMarks? get() = host.sidebar.list
     val able get() = marks != null && host.interactive
-    /** Each workspace's pull request: number, state, checks (failing, running, passing, none), conflict. */
+    /** Each workspace's pull request: number, state, checks (failing, running, passing, none), conflict; and when that was asked, in seconds by
+     * its computer's clock, 0 before it was told. */
     val pulls = mutableStateMapOf<String, JSONObject>()
+    var pullsAt by mutableLongStateOf(0L)
+        private set
     private var pullsRead = -1L
     /** The project feet opened here: "done/ROOT", "snoozed/ROOT". */
     val open = mutableStateMapOf<String, Boolean>()
@@ -59,6 +63,7 @@ internal class ListBoard(private val host: Computer) {
         val revision = host.sidebar.projectsRevision
         if (!force && revision == pullsRead) return
         pullsRead = revision
+        val asked = host.clockNow
         host.scope.launch {
             try {
                 val answer = ProjectDirectory(host::request).answer("pulls")
@@ -71,6 +76,7 @@ internal class ListBoard(private val host: Computer) {
                 }
                 pulls.keys.retainAll(seen.keys)
                 pulls.putAll(seen)
+                pullsAt = asked
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

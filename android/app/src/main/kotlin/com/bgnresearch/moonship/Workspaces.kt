@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -155,13 +156,7 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
             if (lone != null && lone.none) NoRow(page, lone, query, filter)
             else if (shown.isEmpty()) PlaceState(PlaceState.Empty, "", tag = "list-place", failed = "", empty = nothing(query, filter))
         }
-        if (foot != null) {
-            val host = foot.host
-            PageFoot(line = why(host)) {
-                val words = if (host.connecting) R.string.home_connecting else wayBack(host.failure, host.needsLogin).words
-                MainAction(t(words), tag = "connect-" + host.id, busy = host.connecting) { back(host) }
-            }
-        }
+        if (foot != null) WayBackFoot(foot.host, back)
     }
 }
 
@@ -201,7 +196,7 @@ private fun Reads(fleet: Fleet, query: String) {
 /** Where the list stands while its rows change. At its top it stays there, whatever comes in before the row that was the first; a search begins at its first
  * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top. */
 @Composable
-private fun Stays(state: LazyListState, query: String, of: String, first: String?) {
+internal fun Stays(state: LazyListState, query: String, of: String, first: String?) {
     val top = remember { arrayOf(first) }
     var chosen by rememberSaveable { mutableStateOf(of) }
     var looked by rememberSaveable { mutableStateOf("") }
@@ -335,7 +330,7 @@ private fun NoRow(page: ListPage, list: Listed, query: String, filter: String) {
     }
     val words = when {
         query.isNotEmpty() -> nothing(query, filter)
-        list.away -> PlaceWords(t(R.string.kit_offline, name), why(host), t(wayBack(host.failure, host.needsLogin).words), G.WifiOff) { page.connect(host) }
+        list.away -> awayWords(host, page.connect)
         !host.profile.isBridge -> PlaceWords(t(R.string.home_no_shell), action = t(R.string.home_new_shell), icon = G.SquareTerminal) {
             fleet.show(host)
             host.openShell()
@@ -370,7 +365,7 @@ internal fun wayBack(failure: Failure?, needsLogin: Boolean): WayBack = when (fa
 
 /** The way back of a computer, the same from its button, its menu and any of its rows. */
 @Composable
-private fun waysBack(fleet: Fleet): (Computer) -> Unit {
+internal fun waysBack(fleet: Fleet): (Computer) -> Unit {
     val connect = connecting(fleet)
     var review by rememberSaveable { mutableStateOf<String?>(null) }
     fleet.lookup(review.orEmpty())?.let { host ->
@@ -389,14 +384,27 @@ private fun waysBack(fleet: Fleet): (Computer) -> Unit {
     }
 }
 
+/** The way back of the one computer a page is of, at the foot of what is still known of it. */
+@Composable
+internal fun WayBackFoot(host: Computer, back: (Computer) -> Unit) = PageFoot(line = why(host)) {
+    MainAction(t(if (host.connecting) R.string.home_connecting else wayBack(host.failure, host.needsLogin).words), tag = "connect-" + host.id, busy = host.connecting) {
+        back(host)
+    }
+}
+
+/** The whole of a page whose one computer is away, where nothing is known of it: why, and the way back. */
+@Composable
+internal fun awayWords(host: Computer, back: (Computer) -> Unit) = PlaceWords(t(R.string.kit_offline, visibleText(host.profile.name)), why(host),
+    t(wayBack(host.failure, host.needsLogin).words), G.WifiOff) { back(host) }
+
 /** Why a computer is away, where that is known. */
 @Composable
-private fun why(host: Computer): String? = if (host.connecting) null else host.failure?.let { t(if (it == Failure.Keeper) R.string.home_anew else it.message()) }
+internal fun why(host: Computer): String? = if (host.connecting) null else host.failure?.let { t(if (it == Failure.Keeper) R.string.home_anew else it.message()) }
 
 /** Whether [host] is away for the person: at once where nothing reaches for it, and only after a moment where the link is made anew, so that a short break changes
  * nothing in the list. */
 @Composable
-private fun isAway(host: Computer): Boolean {
+internal fun isAway(host: Computer): Boolean {
     val here = host.interactive
     val dials = host.connecting
     var long by remember { mutableStateOf(!here) }
@@ -410,7 +418,7 @@ private fun isAway(host: Computer): Boolean {
 /** Whether [host] is there and has not told yet what it keeps. Its list is drawn once all of it is known, the workspaces and how each Terminal goes, so that no
  * row comes in between others under the finger; a Terminal that does not answer holds it up for a moment and no longer. */
 @Composable
-private fun isReading(host: Computer): Boolean {
+internal fun isReading(host: Computer): Boolean {
     if (!host.profile.isBridge) return false
     val board = host.board
     val listed = host.projects.read
@@ -424,7 +432,7 @@ private fun isReading(host: Computer): Boolean {
 }
 
 /** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. */
-private fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>): List<Row> {
+internal fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>): List<Row> {
     val tabs = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
     if (!profile.isBridge) return shellRows(sidebar, tabs, query)
     val listing = projects.listing
@@ -441,10 +449,20 @@ private fun Session.tab(say: (String) -> String): Tab =
 
 /** The engine's fixed words as this phone says them. */
 @Composable
-private fun engineSays(): (String) -> String {
+internal fun engineSays(): (String) -> String = inThisLanguage { say(it) }
+
+/** The same, as [how] looks them up in its table. That is long, and a list says the same words again at every change: what was looked up is kept. */
+@Composable
+internal fun inThisLanguage(how: EngineWords.(String) -> String): (String) -> String {
     val language = LocalConfiguration.current.locales[0].language
     val context = LocalContext.current
-    return remember(language, context) { { text -> if (language != "tr" || text.isEmpty()) text else EngineWords.of(context, language)?.say(text) ?: text } }
+    return remember(language, context) {
+        val kept = LruCache<String, String>(512)
+        val said = { text: String ->
+            if (language != "tr" || text.isEmpty()) text else kept[text] ?: (EngineWords.of(context, language)?.how(text) ?: text).also { kept.put(text, it) }
+        }
+        said
+    }
 }
 
 /** When the day of [now] (in ms) began on this phone's clock, in seconds. */
