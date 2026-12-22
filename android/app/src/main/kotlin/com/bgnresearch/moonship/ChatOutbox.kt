@@ -146,6 +146,10 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
             put("agreed", value.takeUnless { it == ChatField("") }?.json())
             store["synced.$id"] = null
         }
+    /** What the computer was told of the field and has not answered for, the oldest first: it may hold any of it all the same. */
+    var told: List<ChatField>
+        get() = many("told", ChatField::of)
+        set(value) = put("told", value.map { it.json() })
     /** What stands beside the words, and the card they were begun under. */
     var beside: ChatWritten
         get() = one("beside", ChatWritten::of) ?: ChatWritten("")

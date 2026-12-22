@@ -234,7 +234,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         set(value) = share(shared.copy(text = value, card = null))
 
     // The same words on every client: said a moment after typing stops, at once when the field is emptied.
-    private val telling = DraftTelling(keep.agreed)
+    private val telling = DraftTelling(keep.agreed, keep.told)
     private var typedAt = Long.MIN_VALUE / 2
     private var pausing: Job? = null
     private var taking: Job? = null
@@ -255,6 +255,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val now = told
         if (!tells || !telling.owes(now)) return
         telling.says(now)
+        remember()
         // Only the pause before it is ever cancelled: once said, the computer has it, and what is heard of it is this phone's own.
         scope.launch {
             try { line.draft(now.text, now.quotes, now.files); telling.took(now) }
@@ -262,8 +263,15 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             catch (_: ChatRefusal) { telling.refused(now) }
             // The connection was lost: whether it was heard shows once the chat is there again.
             catch (_: Exception) {}
-            keep.agreed = telling.agreed
+            remember()
         }
+    }
+
+    /** What both know of each other's field is kept with the words. The app may end before the computer has answered, and the words of a
+     * message that went meanwhile would come back from there as if somebody had written them anew. */
+    private fun remember() {
+        keep.agreed = telling.agreed
+        keep.told = telling.unanswered
     }
 
     /** The computer said what stands in the field. */
@@ -272,7 +280,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val now = ChatField(draft.text, draft.quotes, draft.files)
         val waited = telling.contested
         if (telling.hears(now, draft.by == by, told, writing)) take(now)
-        keep.agreed = telling.agreed
+        remember()
         if (telling.contested) takeLater() else if (waited) tell()
     }
 
@@ -281,7 +289,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         taking?.cancel()
         taking = scope.launch {
             while (writing) delay((typedAt + lull - clock()).coerceAtLeast(1))
-            telling.late(told)?.let { take(it); keep.agreed = telling.agreed }
+            telling.late(told)?.let { take(it); remember() }
         }
     }
 
@@ -290,6 +298,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** The chat is there, or there again: what was written without it is told now, unless another client wrote there meanwhile. */
     fun ready() {
         telling.heardAll()
+        remember()
         if (telling.contested) takeLater() else say()
     }
 
@@ -669,10 +678,12 @@ private fun named(file: JSONObject): JSONObject = file.optString("path").let { p
  * hold something else. So what was [said] is remembered until it is heard, and is never taken for news. What another client wrote is
  * taken in where nothing was written here since both last [agreed]. Else it waits, and as long as it does the computer is not told what
  * stands here: that would take its place there, and it would be nowhere any more. */
-internal class DraftTelling(agreed: ChatField) {
+internal class DraftTelling(agreed: ChatField, said: List<ChatField> = emptyList()) {
     var agreed = agreed
         private set
-    private val said = ArrayDeque<ChatField>()
+    private val said = ArrayDeque(said)
+    /** What it was told and has not answered for: that is remembered after the app ended too. */
+    val unanswered: List<ChatField> get() = said.toList()
     /** What another client wrote and the field did not take: the computer holds it now. */
     private var other: ChatField? = null
     val contested get() = other != null

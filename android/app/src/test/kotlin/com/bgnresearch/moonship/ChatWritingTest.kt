@@ -303,6 +303,39 @@ class ChatWritingTest {
         assertEquals("", program.draft!!.getString("text"))
     }
 
+    @Test fun theWordsOfAMessageDoNotComeBackWhereTheAppEndedAsItWent() = test {
+        val phone = phone()
+        settled()
+        program.slow = true
+        phone.writing.type("Measure the")
+        delay(PAUSE * 2)
+        phone.writing.type("Measure the fold")
+        phone.writing.send(now = false)
+        soon()
+        // The first words have come to the computer. That they have, and all that was said after them, was lost as the app ended.
+        program.lose()
+        program.drafted("Measure the", by = "Ada's phone")
+        program.slow = false
+        val again = phone(phone.store)
+        settled()
+        assertEquals("", again.words)
+        assertEquals("", program.draft!!.getString("text"))
+        assertEquals(listOf("Measure the fold"), program.did("send").map { it.getString("text") })
+        assertTrue("told.ada.9f" !in phone.store.held)
+        // What a window wrote after them is news, also where it went on from them.
+        program.slow = true
+        again.writing.type("Fold it")
+        delay(PAUSE * 2)
+        again.writing.send(now = false)
+        program.lose()
+        program.drafted("Fold it on the train")
+        program.slow = false
+        val third = phone(phone.store)
+        delay(LULL + PAUSE)
+        assertEquals("Fold it on the train", third.words)
+        assertEquals("Fold it on the train", program.draft!!.getString("text"))
+    }
+
     @Test fun aDraftTheComputerWouldNotHoldStaysAsItIs() = test {
         val phone = phone()
         settled()
