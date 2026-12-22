@@ -211,20 +211,12 @@ struct WindowRoot: View {
         ZStack {
             theme.backdrop.ignoresSafeArea()
             if fleet.locked {
-                ZStack {
-                    Horizon()
-                    VStack(spacing: 16) {
-                        MoonMark().frame(width: 140)
-                        Button("Unlock Moonship", systemImage: "lock.open", action: fleet.unlock)
-                            .prominentAction().controlSize(.large)
-                    }
-                }
+                MarkPage(unlock: fleet.unlock)
             } else if !fleet.started || expectingWorkspace {
-                Horizon()
-                if fleet.loadFailure != nil {
-                    RetryNotice(error: fleet.loadFailure ?? "") { fleet.start() }
+                if let failure = fleet.loadFailure {
+                    RetryNotice(error: failure) { fleet.start() }
                 } else {
-                    MoonMark().frame(width: 116)
+                    MarkPage()
                 }
             } else if fleet.computers.isEmpty {
                 Welcome()
@@ -233,13 +225,7 @@ struct WindowRoot: View {
             } else {
                 workspace.background(theme.backdrop)
             }
-            if phase != .active && preferences.lock {
-                ZStack {
-                    theme.backdrop.ignoresSafeArea()
-                    MoonMark().frame(width: 116)
-                }
-                .accessibilityHidden(true)
-            }
+            if phase != .active && preferences.lock { MarkPage() }
         }
         .overlay(alignment: .top) {
             // Where the closing tab's session is not in sight.

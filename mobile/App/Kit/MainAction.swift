@@ -7,26 +7,33 @@ import SwiftUI
 /// and it does not take a second press.
 struct MainAction: View {
     let title: Text
+    /// A sign before the title, where it says how it is done.
+    var symbol: String?
     var busy = false
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     @Environment(\.footMargin) private var margin
     @Environment(\.footDrop) private var drop
 
-    init(_ title: Text, busy: Bool = false, action: @escaping () -> Void) {
+    init(_ title: Text, symbol: String? = nil, busy: Bool = false, action: @escaping () -> Void) {
         self.title = title
+        self.symbol = symbol
         self.busy = busy
         self.action = action
     }
 
-    init(_ title: LocalizedStringKey, busy: Bool = false, action: @escaping () -> Void) {
-        self.init(Text(title), busy: busy, action: action)
+    init(_ title: LocalizedStringKey, symbol: String? = nil, busy: Bool = false, action: @escaping () -> Void) {
+        self.init(Text(title), symbol: symbol, busy: busy, action: action)
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: Measure.gap) {
-                if busy { ProgressView().controlSize(.small).tint(.white) }
+                if busy {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else if let symbol {
+                    Image(systemName: symbol).accessibilityHidden(true)
+                }
                 title.lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 360, minHeight: 34)
