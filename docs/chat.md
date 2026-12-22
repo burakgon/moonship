@@ -677,11 +677,10 @@ and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", 
 "review" where the agent has them); an older program answers that it does not know the request, and a client leaves the
 panel out. These answers may come after others: by their key, once the agent or a look at its files has answered, within
 20 seconds, else "Claude Code did not answer. Try again." (the agent's name) or "The files did not answer in time. Try
-again." A look is read anew each time; a change counts once for its key. A window of 0.30 names the panels on a line
-above the field, in this order and in these words: Status, Context (with how full, "Context 43%"), MCP (with how many
-servers, once they were named), Instructions ("memory"), Allowed commands ("rules"), Review…; Sub-agents
-("agents") and To-dos are on the line's left while some work. Until the chat has said what it can, the line says
-"Reading the conversation…", and a panel asked for meanwhile waits for it.
+again." A look is read anew each time; a change counts once for its key. The window names the panels in a chat's "…",
+under Agent, and in its View menu: Status, Context, MCP Servers, Instructions ("memory"), Allowed Commands ("rules"),
+Sub-agents ("agents"), To-dos, Review…. Until the chat has said what it can, a line over the field says "Reading the
+conversation…", and a panel asked for meanwhile waits for it.
 
     {"key","do":"look","at":"status"}                                → {"re","agent","version"?,"email"?,"plan"?,"folder",
                                                                      "place","branch"?,"session"?,"model"?,"effort"?,
