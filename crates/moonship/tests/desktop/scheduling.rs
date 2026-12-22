@@ -477,6 +477,32 @@ fn an_issue_made_while_a_row_of_another_project_was_chosen_is_read_in_its_own() 
     see(&mut app, &format!("#101 · {made_in} · opened"));
 }
 
+#[test]
+fn a_comment_being_written_stays_in_front_as_a_new_issue_is_made() {
+    let host = Client::new();
+    orbit(&host);
+    held(&host);
+    let mut app = window(&host);
+    app.ask("resize 1360 1300");
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues button New Issue");
+    see(&mut app, "\nissues button Make Issue ");
+    app.ask("commit Crash on launch");
+    app.click("issues button Make Issue");
+    until(|| made_and_drafted(&host).0 == "1");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Orbit · opened");
+    app.click("issues field Comment");
+    app.ask("commit Seen on an iPad");
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    see(&mut app, "Issue #101 was made.");
+    see(&mut app, "\nissues row #101 ");
+    app.ask("commit  too.");
+    let scene = app.scene();
+    assert!(scene.contains("#41 · Orbit · opened") && scene.lines().any(|line| line.starts_with("issues field Comment ") && line.ends_with(" Seen on an iPad too.")), "{scene}");
+}
+
 /// An edit left half done, and the issue's words written anew by others
 /// meanwhile: it comes back with its own title and their words, and Save
 /// leaves those as they are.

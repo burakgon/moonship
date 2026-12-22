@@ -974,6 +974,12 @@ impl IssuesPage {
         None
     }
 
+    /// Whether something is being written: a new issue, a change to the one
+    /// read, or a comment on it.
+    fn writing(&self) -> bool {
+        self.new.is_some() || self.editing.is_some() || !self.comment.field.value.trim().is_empty()
+    }
+
     /// Whether something is written on the page that is not sent: a comment,
     /// a change to the issue read, a new issue.
     pub fn unsent(&self) -> bool {
@@ -1463,13 +1469,17 @@ impl IssuesPage {
                 Answer::Made(id, draft, root, result) => {
                     // Taken in also where the form was left while it went;
                     // a form opened since is another's, and stays as it is.
-                    if let Some((number, _)) = self.made(id, draft.as_deref(), &result) {
+                    if let Some((number, open)) = self.made(id, draft.as_deref(), &result) {
                         // The issue made is read, in its own project; an
-                        // edit of another issue stays that one's.
-                        self.project = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
-                        self.state = "open";
-                        self.chosen = Some(number);
-                        self.read(&waker, number);
+                        // edit of another issue stays that one's. Where
+                        // something else is being written by now, that
+                        // stays in front.
+                        if open || !self.writing() {
+                            self.project = self.projects.iter().position(|p| p.root == root).unwrap_or(self.project);
+                            self.state = "open";
+                            self.chosen = Some(number);
+                            self.read(&waker, number);
+                        }
                         self.ask(&waker);
                     }
                 }
