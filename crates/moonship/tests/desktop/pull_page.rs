@@ -439,6 +439,28 @@ fn talking_on_a_pull_requests_page_never_speaks_to_the_terminal_behind_it() {
     until(|| !app.scene().contains(&format!("\nvoice-note 0 0 0 0 {first}")));
 }
 
+/// The keys that edit text do so in the page's fields and in Find in Files
+/// beside them, where a menu has them for what is in front of no field.
+#[test]
+fn the_keys_of_text_edit_a_reply_and_what_is_looked_for_beside_it() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    // To the start of what is written, choosing it.
+    let to_start = |app: &mut App| if cfg!(target_os = "linux") { send_key(app, 0x73, 0x60000) } else { send_key(app, 0x7e, 0x120000) };
+    to_start(&mut app);
+    app.ask("commit A whole one");
+    until(|| reply(&mut app) == ("A whole one".to_owned(), true));
+    app.click("button find-in-files");
+    see(&mut app, "\nfind-in-files words ");
+    app.click("find-in-files words");
+    app.ask("commit thought");
+    see(&mut app, " focused text thought\n");
+    to_start(&mut app);
+    app.ask("commit one");
+    see(&mut app, " focused text one\n");
+    assert_eq!(reply(&mut app).0, "A whole one", "{}", app.scene());
+}
+
 /// The keys of the window that a keyboard's own letters hide from the menus
 /// are told by their place over a page and in a field too, as in a Terminal:
 /// on a Turkish one ⇧⌘] is typed as Ü, and leads on to the next tab.
@@ -773,6 +795,12 @@ fn a_lines_comment_is_sent_or_put_away_by_a_press_on_its_own_buttons_alone() {
     app.at_once(&[format!("mouse down 0 {x} {y} 2"), format!("mouse up 0 {x} {y} 2")]);
     see(&mut app, "\npr-files field ");
     app.ask("commit Why four?");
+    see(&mut app, " text Why four?\n");
+    // Select All is of these words, as of any that are being written.
+    app.ask("select-all");
+    app.ask("commit Why");
+    see(&mut app, " text Why\n");
+    app.ask("commit  four?");
     see(&mut app, " text Why four?\n");
     for button in ["cancel", "now", "add"] {
         let (x, y) = middle(&mut app, "change-line 1");

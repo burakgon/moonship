@@ -1328,6 +1328,11 @@ impl Agents {
         }
     }
 
+    /// Whether a field of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        matches!(self.focus, Some(Spot::Field(_)))
+    }
+
     pub fn select_all(&mut self) {
         if let Some(Spot::Field(control)) = self.focus
             && let Some(field) = self.field(control)

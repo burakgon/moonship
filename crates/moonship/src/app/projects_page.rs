@@ -1523,6 +1523,11 @@ impl ProjectsPage {
         }
     }
 
+    /// Whether a field of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        matches!(self.focus, Some(Spot::Field(_)))
+    }
+
     /// Selects all of the field with the keys.
     pub fn select_all(&mut self) {
         if let Some(Spot::Field(control)) = self.focus

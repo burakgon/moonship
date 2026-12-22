@@ -1053,10 +1053,14 @@ impl PullPage {
         self.replies.get(id).map_or("", |editor| editor.field.value.as_str())
     }
 
-    pub fn select_all(&mut self) {
+    /// Selects what is written in the field that has the keys: whether one
+    /// of the page's has them, or a comment on a line of the Files tab.
+    pub fn select_all(&mut self) -> bool {
         if let Some(editor) = self.focus.and_then(|spot| self.editor(spot)) {
             editor.select_all();
+            return true;
         }
+        self.select_line_comment()
     }
 
     pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> Outcome {

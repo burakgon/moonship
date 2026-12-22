@@ -140,6 +140,36 @@ fn the_actions_sheet_opened_from_settings_stands_over_it_and_gives_it_back_as_it
     until(|| !app.scene().contains("\nsetting card "));
 }
 
+/// The keys that edit text do so in the fields of Settings' pages and of a
+/// project's actions as in every other: one that a menu has as well, as
+/// Linux's to the start of the text, closed what was being written in.
+#[test]
+fn the_keys_of_text_edit_the_fields_of_settings_pages_and_of_a_projects_actions() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", "#!/bin/sh\necho '2.1.0 (Claude Code)'\n");
+    let mut app = orbit(&host);
+    let write_over = |app: &mut App, field: &str| {
+        app.click(field);
+        app.ask("commit Half of it");
+        // To the start of what is written, choosing it.
+        if cfg!(target_os = "linux") { send_key(app, 0x73, 0x60000) } else { send_key(app, 0x7b, 0x120000) }
+        app.ask("commit Whole");
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("{field} ")) && line.contains("| Whole")));
+        assert!(app.scene().contains("\nsetting card "), "{}", app.scene());
+    };
+    at_orbits_actions(&mut app);
+    app.click("button projects-add-action");
+    see(&mut app, "\nactions-page sheet ");
+    write_over(&mut app, "actions-field command");
+    app.click("actions-button close");
+    until(|| !app.scene().contains("\nactions-page sheet "));
+    app.click("projects-part setup");
+    write_over(&mut app, "projects-field setup");
+    app.ask("settings agents");
+    app.click("button agents-add local");
+    write_over(&mut app, "agents-field add");
+}
+
 #[test]
 fn the_actions_sheet_opened_from_the_window_closes_as_before() {
     let host = Client::new();

@@ -216,7 +216,7 @@ impl Viewer {
             Event::Drop { .. } => return true,
             Event::Command(number) => {
                 match Command::numbered(*number) {
-                    Some(Command::SelectAll) => page.select_all(),
+                    Some(Command::SelectAll) if page.select_all() => {}
                     Some(Command::CloseTerminal) => self.close_pull_page(view),
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,

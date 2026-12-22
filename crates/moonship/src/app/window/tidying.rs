@@ -34,6 +34,11 @@ impl Tidying {
     pub(super) fn sheet(&self) -> bool {
         self.archived.is_some() || self.until.is_some()
     }
+
+    /// Whether the time a row is snoozed until is being written.
+    pub(super) fn asks_until(&self) -> bool {
+        self.until.is_some()
+    }
 }
 
 /// What is asked of each computer to put rows back.

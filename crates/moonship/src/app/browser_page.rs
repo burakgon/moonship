@@ -805,6 +805,22 @@ impl BrowserPage {
         }
     }
 
+    /// Whether a field of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.focus.as_ref().is_some_and(Spot::field)
+    }
+
+    pub fn select_all(&mut self) {
+        if let Some(field) = self.field_mut() {
+            field.select_all();
+        }
+    }
+
+    /// What Copy copies: what is selected in the field with the keys.
+    pub fn selected(&mut self) -> Option<String> {
+        self.field_mut()?.selected_text().map(str::to_owned)
+    }
+
     fn scroll_sites_to_top(&mut self) {
         if let Some(import) = &mut self.import {
             import.top = 0;

@@ -516,6 +516,22 @@ impl ElementsCard {
         }
     }
 
+    /// Whether a note of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        matches!(self.focus, Some(Spot::Note(_)))
+    }
+
+    pub fn select_all(&mut self) {
+        if let Some(field) = self.field() {
+            field.select_all();
+        }
+    }
+
+    /// What Copy copies: what is selected in the note with the keys.
+    pub fn selected(&mut self) -> Option<String> {
+        self.field()?.selected_text().map(str::to_owned)
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         let layout = self.lay_out(size, scale);
         match event {

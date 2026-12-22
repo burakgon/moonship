@@ -513,6 +513,26 @@ impl PullPage {
         true
     }
 
+    /// Whether text of the page has the keyboard: a field of its own, or one
+    /// of the Files tab's diff.
+    pub fn text_has_keys(&self) -> bool {
+        self.typing() || self.diff_has_keys() && self.files.as_ref().is_some_and(|files| files.page.typing())
+    }
+
+    /// Whether keys go to the Files tab's diff.
+    fn diff_has_keys(&self) -> bool {
+        self.tab == Tab::Files && self.focus.is_none() && self.review.is_none()
+    }
+
+    /// Selects all of the comment being written on a line of the diff, which
+    /// has the keys before all else there: whether there is one.
+    pub(super) fn select_line_comment(&mut self) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        let Some(field) = shared.field.as_mut().filter(|_| self.diff_has_keys()) else { return false };
+        field.editor.select_all();
+        true
+    }
+
     /// Where the notes of the Files tab's diff are kept: of the whole pull
     /// request, or of the commit it shows.
     pub fn files_notes_store(&self) -> Option<std::path::PathBuf> {

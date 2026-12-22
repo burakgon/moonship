@@ -336,6 +336,11 @@ impl Viewer {
         self.browser_more.page.is_some() || self.browser_more.elements.is_some()
     }
 
+    /// Whether a field of either of its two cards has the keyboard.
+    pub(super) fn browser_card_typing(&self) -> bool {
+        self.browser_more.page.as_ref().is_some_and(|page| page.typing()) || self.browser_more.elements.as_ref().is_some_and(|card| card.typing())
+    }
+
     fn page_facts<'a>(&'a self, profiles: &'a Profiles, projects: &'a [(String, String)], pages: &'a [(String, usize)], here: &'a str) -> Facts<'a> {
         Facts { profiles, computer: here, projects, pages, imports: self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "import")) }
     }
@@ -420,7 +425,14 @@ impl Viewer {
                     self.close_browser_page(view);
                     return true;
                 }
-                Some(Command::SelectAll | Command::ClearScrollback) => return true,
+                Some(Command::SelectAll) => {
+                    if let Some(page) = &mut self.browser_more.page {
+                        page.select_all();
+                    }
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                 Some(_) if inside => return false,
                 Some(_) => {
@@ -428,6 +440,15 @@ impl Viewer {
                     return false;
                 }
             },
+            Event::Copy if self.browser_more.page.as_ref().is_some_and(|page| page.typing()) => {
+                if let Some(words) = self.browser_more.page.as_mut().and_then(BrowserPage::selected) {
+                    let _ = view.set_pasteboard_text(&words);
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
+                return true;
+            }
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
             _ => return false,
         }
@@ -941,13 +962,29 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Some(Command::SelectAll | Command::ClearScrollback) => return true,
+                Some(Command::SelectAll) => {
+                    if let Some(card) = &mut self.browser_more.elements {
+                        card.select_all();
+                    }
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                 Some(_) => {
                     self.browser_more.elements = None;
                     return false;
                 }
             },
+            Event::Copy if self.browser_more.elements.as_ref().is_some_and(|card| card.typing()) => {
+                if let Some(words) = self.browser_more.elements.as_mut().and_then(ElementsCard::selected) {
+                    let _ = view.set_pasteboard_text(&words);
+                }
+                if std::mem::take(&mut self.copy_wanted) {
+                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                }
+                return true;
+            }
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
             _ => return false,
         }

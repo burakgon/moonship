@@ -831,6 +831,11 @@ impl Page {
         }
     }
 
+    /// Whether a field of it has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.focus.is_some() && self.editable()
+    }
+
     pub fn select_all(&mut self) {
         if let Some(field) = self.focus {
             self.field(field).select_all();

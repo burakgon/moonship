@@ -263,6 +263,26 @@ fn a_line_over_a_page_tells_of_the_pointing_and_ends_it() {
     assert!(!app.scene().contains(&format!("\npointing {key} ")), "{}", app.scene());
 }
 
+/// A note on an element pointed at is text as every other: Select All and
+/// Copy are of it, and a key that chooses to its start puts nothing away.
+#[test]
+fn a_note_on_an_element_is_edited_as_every_text() {
+    let host = Client::new();
+    let mut app = two(&host);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (_, number, _) = pages(&mut app).remove(0);
+    app.ask(&format!("page point {number} 2"));
+    see(&mut app, "\nbrowser-elements ");
+    app.click("browser-elements-button note-1");
+    app.ask("commit Half a thought");
+    if cfg!(target_os = "linux") { send_key(&mut app, 0x73, 0x60000) } else { send_key(&mut app, 0x7b, 0x120000) }
+    app.ask("commit Make it blue");
+    until(|| app.scene().lines().any(|line| line.starts_with("browser-element 1 ") && line.ends_with("note=Make it blue")));
+    app.ask("select-all");
+    assert_eq!(app.ask("copy").trim_end(), "ok Make it blue");
+}
+
 /// A page's errors and its sound are marks on its tab: the tab has the
 /// room for them beside its title, the errors' menu stands under their
 /// mark, which stays lit while it is open, and a right press on the sound

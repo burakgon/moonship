@@ -68,9 +68,11 @@ impl Viewer {
             if self.over_settings() == Some(setting_card::Over::Computer) {
                 return self.computers.as_ref().is_some_and(|card| card.typing());
             }
-            return screen.typing();
+            // So have the pages it shows in its place, and a project's
+            // actions over it.
+            return screen.typing() || self.page_typing();
         }
-        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some() {
+        if self.starting.in_front() || self.pull_request.is_some() || self.finding.is_some() || self.agent_picker.is_some() || self.agents_card.is_some() || self.tasks_page.is_some() || self.issues_page.is_some() || self.pulls_page.is_some() || self.tidying.asks_until() || self.page_typing() {
             return true;
         }
         if !self.blocking_dialog() && self.explorer.searching() {
@@ -78,6 +80,14 @@ impl Viewer {
         }
         if self.writing_message() && !self.tool_in_front() {
             return true;
+        }
+        // Find in Files, as the message, has the keys before what is beside it.
+        let finding = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::FindInFiles && bar.panel_area().is_some());
+        if finding && !self.tool_in_front() && self.project_find.as_ref().is_some_and(|find| find.keys) {
+            return true;
+        }
+        if self.pull_has_keys() {
+            return self.pull_page.as_ref().is_some_and(|page| page.text_has_keys());
         }
         if let Some(file) = self.file_with_keys() {
             return file.typing();
@@ -93,6 +103,16 @@ impl Viewer {
         }
         self.bar.as_ref().is_some_and(|bar| self.chats.typing(&self.connection, bar) || self.talks.typing(&self.connection, bar))
             || self.panes.get(self.focused).and_then(Pane::says).is_some_and(|says| says.text.is_some())
+    }
+
+    /// Whether a field has it of a page that also stands in Settings
+    /// (Projects, Agents, the browser's), of a project's actions, or of the
+    /// elements pointed at.
+    fn page_typing(&self) -> bool {
+        self.projects_page.as_ref().is_some_and(|page| page.typing())
+            || self.agents_card.as_ref().is_some_and(|page| page.typing())
+            || self.desk.page.as_ref().is_some_and(|page| page.typing())
+            || self.browser_card_typing()
     }
 
     /// Whether the keyboard moves through text that nothing can be typed
