@@ -1160,6 +1160,56 @@ fn what_is_typed_for_a_profile_of_one_computer_is_never_in_a_field_of_anothers()
     assert!(!refused(&mut app), "{}", app.scene());
 }
 
+/// The words of a profile's fields are chosen by the pointer held over them,
+/// and a press in a value longer than its field, once that was left, goes to
+/// the letter it falls on.
+#[test]
+fn the_fields_of_a_profile_are_chosen_from_by_the_pointer_and_pressed_where_it_falls() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    settled(&mut app);
+    for field in ["agents-field name", "agents-field arguments"] {
+        app.click(field);
+        app.ask("command 21");
+        app.ask("commit Alpha beta");
+        assert_eq!(app.dragged_over(field), ["Alpha beta", "Alpha beta"], "{field}");
+        send_key(&mut app, ESCAPE, 0);
+    }
+    let long: String = (10..40).map(|n| format!("/part{n}")).collect();
+    to_variables(&mut app);
+    app.click("agents-field env-name +");
+    app.ask("commit SOURCES");
+    send_key(&mut app, TAB, 0);
+    app.ask(&format!("commit {long}"));
+    send_key(&mut app, RETURN, 0);
+    until(|| profiles_file(&host.0).contains(&format!("SOURCES={long}")));
+    let field = "agents-field env-value SOURCES";
+    let end = format!(" | {long}");
+    holds(&mut app, &format!("{field} "), &end);
+    settled(&mut app);
+    // It is shown from its beginning: twice as far in it are twice as many
+    // letters.
+    let mut letters_before = |along: i32| {
+        let [x, y, width, height] = app.place_of(field);
+        let (x, y) = (x + 20 + (width - 40) * along / 8, y + height / 2);
+        app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
+        type_keys(&mut app, "_");
+        holds(&mut app, &format!("{field} "), "_");
+        let at = line(&mut app, &format!("{field} ")).rsplit_once(" | ").unwrap().1.find('_').unwrap();
+        send_key(&mut app, ESCAPE, 0);
+        holds(&mut app, &format!("{field} "), &end);
+        at
+    };
+    let (first, second) = (letters_before(2), letters_before(4));
+    assert!(first > 4 && second.abs_diff(2 * first) <= 1, "{first} {second}");
+}
+
 /// What Paste .env… found while one profile shows is that one's to take: it
 /// stood under the variables of the one chosen next, whose Add put a key
 /// there.

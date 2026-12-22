@@ -307,6 +307,44 @@ fn select_all_takes_the_whole_name_or_value_of_a_projects_variable() {
     until(|| kept().contains(r#""variables":[{"name":"BASE_URL","value":"https://two.test"}]"#));
 }
 
+/// The words of a project's fields are chosen by the pointer held over them,
+/// and a press in a value that is longer than its field goes to the letter it
+/// falls on, also where its eye takes some of the field.
+#[test]
+fn the_fields_of_a_project_are_chosen_from_by_the_pointer_and_pressed_where_it_falls() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    let long: String = (10..40).map(|n| format!("/part{n}")).collect();
+    variables(&host, &orbit, &["API_URL=https://one.test", &format!("TOKEN={long}")]);
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "variables");
+    until(|| field(&mut app, "env-value-0").as_deref() == Some("https://one.test"));
+    app.click("projects-field env-value-0");
+    assert_eq!(app.dragged_over("projects-field env-value-0"), ["https://one.test", "https://one.test"]);
+    app.click("button projects-eye-1");
+    until(|| field(&mut app, "env-value-1").as_deref() == Some(&*long));
+    // From its end, which stands before the eye: twice as far from there
+    // are twice as many letters.
+    let mut letters_after = |along: i32| {
+        let [x, y, width, height] = app.place_of("projects-field env-value-1");
+        app.at_once(&[format!("mouse down 0 {} {}", x + 24, y + height / 2), format!("mouse up 0 {} {}", x + 24, y + height / 2)]);
+        send_key(&mut app, 0x77, 0);
+        app.still();
+        // The room of the words, and the caret's behind the last of them.
+        let end = x + width - 20 - 52 - 14;
+        let press = end - (end - x - 20) * along / 8;
+        app.at_once(&[format!("mouse down 0 {press} {}", y + height / 2), format!("mouse up 0 {press} {}", y + height / 2)]);
+        type_keys(&mut app, "_");
+        until(|| field(&mut app, "env-value-1").is_some_and(|value| value.contains('_')));
+        let after = field(&mut app, "env-value-1").unwrap().split_once('_').unwrap().1.len();
+        send_key(&mut app, 0x35, 0);
+        until(|| field(&mut app, "env-value-1").as_deref() == Some(&*long));
+        after
+    };
+    let (first, second) = (letters_after(2), letters_after(4));
+    assert!(first > 4 && second.abs_diff(2 * first) <= 1, "{first} {second}");
+}
+
 #[test]
 fn escape_gives_a_projects_variable_back_the_value_it_has() {
     let host = Client::new();

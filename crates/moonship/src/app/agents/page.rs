@@ -2457,6 +2457,8 @@ impl Agents {
                     MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => match spot {
                         Some(Spot::Field(control)) => {
+                            // As it is drawn while it is pressed.
+                            let words = layout.rect(self, &Spot::Field(control)).map(|r| self.words_in(control, r, &layout, scale));
                             if field != Some(control) {
                                 self.blur(&waker);
                             }
@@ -2464,12 +2466,8 @@ impl Agents {
                                 return Outcome::Stay;
                             }
                             self.focus = Some(Spot::Field(control));
-                            let r = layout.rect(self, &Spot::Field(control)).unwrap_or_default();
-                            let pad = (10. * scale).round() as i32;
-                            let inner = Rect { x: r.x + pad, width: r.width - 2 * pad, ..r };
-                            let style = face(control);
-                            if let Some(text) = self.field(control) {
-                                text.locate_in(style, mouse.x, inner, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                            if let (Some(text), Some(words)) = (self.field(control), words) {
+                                text.pointer_in(face(control), mouse, words, scale);
                             }
                         }
                         Some(spot) => {
@@ -2483,12 +2481,42 @@ impl Agents {
                             self.focus = None;
                         }
                     },
-                    _ => {}
+                    MouseKind::Dragged | MouseKind::Up => {
+                        if let Some(control) = field
+                            && let Some(r) = layout.rect(self, &Spot::Field(control))
+                        {
+                            let words = self.words_in(control, r, &layout, scale);
+                            if let Some(text) = self.field(control) {
+                                text.pointer_in(face(control), mouse, words, scale);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
         }
         Outcome::Stay
+    }
+
+    /// Where the words of the field at `r` stand in it, as it is drawn:
+    /// before its eye, before Saved, and before what says that Return saves
+    /// a value.
+    fn words_in(&self, control: Control, r: Rect, layout: &Layout, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let mut words = Rect { x: r.x + px(10.), width: r.width - px(20.), ..r };
+        let value = Self::env_field(control).and_then(|(at, half)| (half == Half::Value).then_some(at));
+        if value.is_some_and(|at| self.eye(at).is_some()) {
+            words.width -= px(26.);
+        }
+        // While Saved shows in it, what it holds ends 8 points before it,
+        // cut with an ellipsis.
+        if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved(_)) && at.x > r.x && at.x < r.x + r.width && at.y < r.y + r.height && at.y + at.height > r.y).then_some(at.x)) {
+            words.width = words.width.min(saved - px(8.) - words.x).max(0);
+        }
+        if self.focus == Some(Spot::Field(control)) && value.is_some_and(|at| self.typing_value(at)) {
+            words.width -= wide(Style::Note, RETURN_SAVES, scale) + px(8.);
+        }
+        words
     }
 
     fn forget_refusal(&mut self, control: Control) {
@@ -2723,47 +2751,34 @@ impl Agents {
                     if refused && !has {
                         the::edge_of(&mut p, *r, the_scale::CONTROL, 1.5, tint(ink_of(Ink::Blocked, theme), 0xff));
                     }
-                    let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
-                    if let Some((at, Half::Value)) = row
-                        && self.eye(at).is_some()
-                    {
-                        inner.width -= p.px(26.);
-                    }
-                    // While Saved shows in it, what it holds ends 8 points
-                    // before it, cut with an ellipsis.
-                    if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved(_)) && at.x > r.x && at.x < r.x + r.width && at.y < r.y + r.height && at.y + at.height > r.y).then_some(at.x)) {
-                        inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
-                    }
+                    let inner = self.words_in(*control, *r, &layout, scale);
                     // A value, while it is typed in the detail, says quietly
                     // that Return saves it.
                     if let Some((at, Half::Value)) = row {
                         if has && self.typing_value(at) {
                             let w = wide(Style::Note, RETURN_SAVES, scale);
-                            p.text(Rect { x: inner.x + inner.width - w, width: w, ..inner }, RETURN_SAVES, Style::Note, Align::End, c.tertiary);
-                            inner.width -= w + p.px(8.);
+                            p.text(Rect { x: inner.x + inner.width + p.px(8.), width: w, ..inner }, RETURN_SAVES, Style::Note, Align::End, c.tertiary);
                         }
                         if self.dotted(at) {
                             p.text(inner, DOTS, Style::Mono, Align::Start, c.tertiary);
                             continue;
                         }
                     }
-                    // A row's field not in use shows its beginning, cut at
-                    // its end where it is long, as a name is read.
-                    if row.is_some()
-                        && !has
-                        && let Some(field) = self.field_of(*control).filter(|field| !field.value.is_empty())
-                    {
-                        p.text(inner, &visible(&field.value), Style::Mono, Align::Start, c.label);
-                        continue;
-                    }
                     // A field clips its words to itself: one the detail
-                    // scrolled partly out of its view shows none.
+                    // scrolled partly out of its view is drawn as plain
+                    // words, which end where the detail does.
                     let whole = fixed(r) || r.y >= view.y && r.y + r.height <= view.y + view.height;
-                    let field = self.field_of(*control).filter(|_| whole);
-                    if let Some(field) = field
-                        && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
-                    {
-                        caret = at;
+                    match self.field_of(*control) {
+                        Some(field) if !whole => {
+                            let (words, ink) = if field.value.is_empty() { (hint.clone(), c.secondary) } else { (visible(&field.value), c.label) };
+                            p.text(inner, &words, face(*control), Align::Start, ink);
+                        }
+                        Some(field) => {
+                            if let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint) {
+                                caret = at;
+                            }
+                        }
+                        None => {}
                     }
                     // A field ends its own clip: what follows it in the
                     // detail stays in the detail's view.

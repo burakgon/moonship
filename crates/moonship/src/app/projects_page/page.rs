@@ -2064,15 +2064,14 @@ impl ProjectsPage {
                     MouseKind::Down if mouse.button != 0 => {}
                     MouseKind::Down => match spot {
                         Some(Spot::Field(control)) => {
+                            // As it is drawn while it is pressed.
+                            let words = layout.rect(&Spot::Field(control)).map(|r| self.words_in(control, r, &layout, scale));
                             if field != Some(control) {
                                 self.leave(Some(&Spot::Field(control)), &waker);
                             }
                             self.focus = Some(Spot::Field(control));
-                            let r = layout.rect(&Spot::Field(control)).unwrap_or_default();
-                            let pad = (10. * scale).round() as i32;
-                            let inner = Rect { x: r.x + pad, width: r.width - 2 * pad, ..r };
-                            if let Some(text) = self.field_of(control) {
-                                text.locate_in(face(control), mouse.x, inner, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                            if let (Some(text), Some(words)) = (self.field_of(control), words) {
+                                text.pointer_in(face(control), mouse, words, scale);
                             }
                         }
                         Some(spot) => {
@@ -2085,12 +2084,37 @@ impl ProjectsPage {
                             self.focus = None;
                         }
                     },
-                    _ => {}
+                    MouseKind::Dragged | MouseKind::Up => {
+                        if let Some(control) = field
+                            && let Some(r) = layout.rect(&Spot::Field(control))
+                        {
+                            let words = self.words_in(control, r, &layout, scale);
+                            if let Some(text) = self.field_of(control) {
+                                text.pointer_in(face(control), mouse, words, scale);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
         }
         Outcome::Stay
+    }
+
+    /// Where the words of the field at `r` stand in it, as it is drawn:
+    /// before its eye and before Saved.
+    fn words_in(&self, control: Control, r: Rect, layout: &Layout, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let mut words = Rect { x: r.x + px(10.), width: r.width - px(20.), ..r };
+        if let Control::EnvValue(at) = control
+            && self.env.get(usize::from(at)).is_some_and(|row| row.held.is_some() && row.hidden)
+        {
+            words.width -= px(26.);
+        }
+        if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved) && at.x > r.x && at.x < r.x + r.width && at.y == r.y).then_some(at.x)) {
+            words.width = words.width.min(saved - px(8.) - words.x).max(0);
+        }
+        words
     }
 
     /// Scrolls the list so that the chosen row is in view.
@@ -2395,24 +2419,17 @@ impl ProjectsPage {
                 if refused && !has {
                     the::edge_of(p, r, scale::CONTROL, 1.5, tint(theme.status_label("blocked"), 0xff));
                 }
-                let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
-                let row = match control {
-                    Control::EnvValue(at) => self.env.get(usize::from(*at)),
-                    _ => None,
-                };
-                if let Some(row) = row
+                let inner = self.words_in(*control, r, layout, p.scale);
+                if let Control::EnvValue(at) = control
+                    && let Some(row) = self.env.get(usize::from(*at))
                     && row.held.is_some()
                     && row.hidden
+                    && !row.shown
+                    && row.value.value.is_empty()
+                    && !has
                 {
-                    inner.width -= p.px(26.);
-                    if !row.shown && row.value.value.is_empty() && !has {
-                        p.text(inner, super::DOTS, Style::Mono, Align::Start, c.tertiary);
-                        return None;
-                    }
-                }
-                // Saved, where it stands in the field, ends what it holds.
-                if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved) && at.x > r.x && at.x < r.x + r.width && at.y == r.y).then_some(at.x)) {
-                    inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
+                    p.text(inner, super::DOTS, Style::Mono, Align::Start, c.tertiary);
+                    return None;
                 }
                 // A field's own clip is its rect alone: one the pane shows
                 // in part is drawn as plain text, which the pane clips.

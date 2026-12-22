@@ -188,7 +188,10 @@ impl Viewer {
             }
             _ => return false,
         }
-        match page.input(view, event, self.size, self.glyphs.scale) {
+        let outcome = page.input(view, event, self.size, self.glyphs.scale);
+        self.copy_told(view, event);
+        let Some(page) = &mut self.projects_page else { return true };
+        match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_projects_page(view),
             Outcome::Start(under) => {
