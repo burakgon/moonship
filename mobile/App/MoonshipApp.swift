@@ -145,7 +145,7 @@ struct WindowRoot: View {
         case .issues:
             IssuesPage(hinge: listToHinge)
         case .more:
-            PagePlace(place: place, empty: "Choose a row", hinge: listToHinge) { MorePage() }
+            MorePage(hinge: listToHinge)
         }
     }
 
@@ -442,13 +442,13 @@ struct PanelContent: View {
         case .pairingCode: PairingFlow(typed: true)
         case .computer(let id): ComputerEditor(id.flatMap(host))
         case .login(let id): if let host = host(id) { SignIn(computer: host) } else { unavailable }
-        case .connections: Connections()
+        case .connections: MoreSheet(first: .row(.computers))
+        case .connection(let id): MoreSheet(first: .computer(id))
         case .sessions(let h, let id, let side):
             if let c = host(h) { SessionsView(host: c, beside: id, side: side) } else { unavailable }
-        case .settings: PreferencesView()
+        case .settings: MoreSheet(first: .row(.settings))
         // Asked by the system's questions (`TabQuestions`), never in a sheet.
         case .rename, .close: EmptyView()
-        case .keyBar: KeyBarSettings()
         case .copyMode(let h, let id):
             if let t = host(h)?.terminals[id] { CopyModeView(terminal: t) } else { unavailable }
         case .newWorkspace(let h, let item):

@@ -181,8 +181,12 @@ struct WorkPageView: View {
 }
 
 extension View {
-    /// The pages a stack can push over what it shows.
-    func opensWorkPages() -> some View {
-        navigationDestination(for: WorkRoute.self) { WorkPageView(route: $0) }
+    /// The pages a stack can push over what it shows. `column`: those of the
+    /// stack itself, not the session's. Said of the pages, too: on a narrow
+    /// screen they stand in the list's stack, and hear nothing said of theirs.
+    func opensWorkPages(in column: ColumnPages? = nil) -> some View {
+        navigationDestination(for: WorkRoute.self) { route in
+            WorkPageView(route: route).transformEnvironment(\.columnPages) { if let column { $0 = column } }
+        }
     }
 }

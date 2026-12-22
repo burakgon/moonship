@@ -23,10 +23,12 @@ enum Panel: Identifiable {
     case send(UUID, TerminalID)
     case rename(UUID, TerminalID)
     case close(UUID, TerminalID)
+    /// The computers, over a window that has no places yet.
     case connections
+    /// One computer's page, where it needs its person before it connects.
+    case connection(UUID)
     case sessions(UUID, TerminalID?, Side?)
     case copyMode(UUID, TerminalID)
-    case keyBar
 
     /// A sheet, a cover, or one of the system's questions (renaming and
     /// closing a tab), which `TabQuestions` asks.
@@ -45,7 +47,8 @@ enum Panel: Identifiable {
 
     var ownsNavigation: Bool {
         switch self {
-        case .live: true
+        // A page of More brings the pages under it.
+        case .live, .connections, .connection, .settings: true
         default: false
         }
     }
@@ -54,7 +57,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .resume, .addProject, .computer, .discover, .keyBar, .login: true
+        case .connections, .sessions, .resume, .addProject, .computer, .discover, .login: true
         default: false
         }
     }
@@ -98,6 +101,7 @@ final class Fleet {
     /// What the Tasks place has open.
     let tasksPlace = TasksPlace()
     let issuesPlace = IssuesPlace()
+    let morePlace = MorePlace()
     /// The place in front: the selection of the window's tab view (0.32).
     /// Only the agents' list and the inbox show the work beside them.
     var homeTab = HomeTab.agents {
@@ -339,7 +343,7 @@ final class Fleet {
         target.profile = profile
         if registered { windows.publish(self) }
         panel = nil
-        show(target)
+        bring(target)
         target.connect()
     }
 
@@ -419,7 +423,7 @@ final class Fleet {
             target.state = .login
             scheduleSave()
         }
-        show(target)
+        bring(target)
         panel = target.state == .login ? .login(target.id) : nil
     }
 
@@ -483,6 +487,13 @@ final class Fleet {
         if !homeTab.holdsWork { homeTab = .agents }
     }
 
+    /// Brings a computer in front where its work is in sight. A person who
+    /// adds or signs in to one from another place stays there, and sees there
+    /// how it goes.
+    func bring(_ host: Computer) {
+        if homeTab.holdsWork || current == nil { show(host) }
+    }
+
     // An explicit Connect from a sheet, the sidebar or an empty workspace
     // must complete the same handoff. Temporary SSH credentials are cleared
     // on Disconnect. In that case continue directly to sign-in.
@@ -495,7 +506,7 @@ final class Fleet {
         }
         switch host.state {
         case .login: panel = .login(host.id)
-        case .verify, .replaced, .stopped: panel = .connections
+        case .verify, .replaced, .stopped: panel = .connection(host.id)
         default: panel = nil
         }
     }
@@ -536,6 +547,7 @@ final class Fleet {
                 target.state = .stopped(String(localized: "Select a verified SSH jump host."))
             }
             computers.removeAll { $0 === host }
+            morePlace.leave(host.id)
             if host.id == focused {
                 focused = nil
                 // The next computer in front, its list in sight, in the place

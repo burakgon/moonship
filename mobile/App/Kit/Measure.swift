@@ -34,4 +34,9 @@ enum Measure {
     static func foot(below: CGFloat, column: Bool) -> CGFloat {
         below > 0 && below < 50 ? min(0, (column ? 26 : 21) - below) : gap
     }
+
+    /// Under a page's main action, by the same. It goes down into the room
+    /// over the home indicator, and stands clear of the places along an
+    /// iPhone's foot, which are lower than any keyboard.
+    static func action(below: CGFloat) -> CGFloat { (49..<200).contains(below) ? gap : -9 }
 }

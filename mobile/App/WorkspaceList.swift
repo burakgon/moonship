@@ -758,7 +758,7 @@ struct WorkspaceList: View {
             .accessibilityIdentifier("new-workspace")
         } else {
             Button {
-                if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
+                if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.openMore(.computers) }
             } label: {
                 Label("New workspace", systemImage: "plus")
             }
@@ -884,7 +884,7 @@ struct WorkspaceList: View {
             } else {
                 Button("Connect", systemImage: "bolt.horizontal") { fleet.connect(host) }
             }
-            Button("Computer settings…", systemImage: "gearshape") { fleet.panel = .computer(host.id) }
+            Button("Computer Settings…", systemImage: "gearshape") { fleet.openMore(.computers, .computer(host.id)) }
         }
         .padding(.horizontal, size.outside + size.inside).padding(.top, 10)
     }

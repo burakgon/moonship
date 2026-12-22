@@ -98,6 +98,7 @@ extension Fleet {
         for host in removed { host.disconnect() }
         if !removed.isEmpty {
             computers.removeAll { !remaining.contains($0.id) }
+            for host in removed { morePlace.leave(host.id) }
             panel = nil
         }
         for profile in profiles {
@@ -134,8 +135,11 @@ extension Fleet {
         }
         if current == nil {
             focused = nil
+            // The person stays in the place they are in.
+            let place = homeTab
             if let first = computers.first { show(first) }
             compactColumn = .sidebar
+            homeTab = place
         }
     }
 }
@@ -150,6 +154,7 @@ extension Computer {
         terminals = [:]
         facts = [:]
         layout = Sidebar()
+        projects.forget()
         selected = nil
         zoomed = false
         fullScreen = false

@@ -2,330 +2,333 @@ import MoonshipBridge
 import MoonshipLink
 import SwiftUI
 
+/// How a computer stands with Moonship Direct.
+enum DirectStand: Equatable {
+    case unpaired, paired
+    /// Paired, and left aside: SSH alone is used.
+    case off
+    /// Its access has run out, and is given anew by pairing again.
+    case expired
+
+    init(_ profile: Profile) {
+        guard let access = profile.directAccess else {
+            self = .unpaired
+            return
+        }
+        self = !access.ticket.valid ? .expired : access.mode == .ssh ? .off : .paired
+    }
+
+    var words: String {
+        switch self {
+        case .unpaired: String(localized: "Not paired")
+        case .paired: String(localized: "Paired")
+        case .off: String(localized: "Off")
+        case .expired: String(localized: "Expired")
+        }
+    }
+}
+
+/// Moonship Direct with one computer: whether it is paired, what carries the
+/// work now, and the pairing itself. What is chosen is used at once: the page
+/// stays, and shows how that goes.
 struct DirectSettings: View {
-    @Environment(Fleet.self) private var fleet
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var type
     let host: Computer
-    @State private var mode: DirectAccess.Mode = .automatic
-    @State private var preferred = ""
-    @State private var busy = false
-    @State private var question: Action?
-    @State private var feedback: String?
-    @State private var result: Double?
-    @State private var checking = false
-    @FocusState private var editingAddress: Bool
-    @Environment(\.theme) private var theme
-    private enum Action { case enroll, revoke, remove }
-    private var isLive: Bool { host.online && host.directDestination != nil }
-    private var canEnroll: Bool { host.canInteract && host.profile.supportsDirect && host.ssh?.active == true }
-    private var selectedAddress: String { preferred.trimmingCharacters(in: .whitespacesAndNewlines) }
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.scenePhase) private var phase
+    @State private var address = ""
+    @State private var asked: Action?
+    @State private var busy: Action?
+    /// What the last check found, and why the last step was not done.
+    @State private var found: Double?
+    @State private var problem: String?
+    /// The step that was tried last: its words stand under its rows.
+    @State private var tried = Action.check
+    @FocusState private var typing: Bool
+
+    private enum Action { case pair, check, remove }
+
+    private var access: DirectAccess? { host.profile.directAccess }
+    private var stand: DirectStand { DirectStand(host.profile) }
+    private var live: Bool { host.online && host.directDestination != nil }
+    /// The computer can be asked over SSH: to let this device in, or no more.
+    private var reached: Bool { host.canInteract && host.profile.supportsDirect && host.ssh?.active == true }
+    private var written: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
-        selectedAddress.isEmpty || Endpoint(host: selectedAddress, user: host.profile.endpoint.user).valid
+        written.isEmpty || Endpoint(host: written, user: host.profile.endpoint.user).valid
     }
 
     var body: some View {
         Form {
-            Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Image(systemName: "bolt.horizontal.circle.fill")
-                            .font(.largeTitle).symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(isLive ? StatusInk.finished.color : StatusInk.working.color)
-                        Text(verbatim: "Moonship Direct").font(.headline)
-                    }.accessibilityElement(children: .combine)
-                    if host.online {
-                        HStack {
-                            StatusDot(color: host.statusColor)
-                            Text(verbatim: host.transportName).font(.subheadline.weight(.semibold))
-                            if !type.isAccessibilitySize, let latency = host.latency {
-                                Spacer()
-                                Text(verbatim: TimingSamples.time(latency)).font(.subheadline.monospacedDigit())
-                            }
-                        }.accessibilityIdentifier("transport-status")
-                        if type.isAccessibilitySize, let latency = host.latency {
-                            Text(verbatim: TimingSamples.time(latency)).font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(verbatim: host.address).font(.system(.footnote, design: .monospaced))
-                            .foregroundStyle(.secondary).textSelection(.enabled)
-                    } else {
-                        Text(host.statusLabel).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 6)
-                if let access = host.profile.directAccess, access.ticket.valid, mode != .ssh {
-                    checkButton(access)
-                }
-            } footer: {
-                if host.profile.directAccess?.ticket.valid != true {
-                    Text(
-                        "Pair once with a verified Mac. QUIC carries the terminal and live video over the network you choose."
-                    )
-                }
-            }
-            if let access = host.profile.directAccess, access.ticket.valid {
-                if host.profile.supportsDirect {
-                    Section {
-                        Picker("Transport", selection: $mode) {
-                            Text("Automatic").tag(DirectAccess.Mode.automatic)
-                            Text("Direct only").tag(DirectAccess.Mode.direct)
-                            Text("SSH only").tag(DirectAccess.Mode.ssh)
-                        }.pickerStyle(.inline)
-                    } footer: {
-                        switch mode {
-                        case .automatic:
-                            Text("Try Direct first. Keep SSH available for tunnels, older computers and backup.")
-                        case .direct: Text("Use only Direct. SSH port forwarding stays off.")
-                        case .ssh: Text("Keep the pairing on this device and connect using SSH.")
-                        }
-                    }
-                }
+            Section { state }
+            if let access, access.ticket.valid {
                 Section {
-                    if mode != .ssh { addressField }
-                    Button("Apply and connect", systemImage: "checkmark") {
-                        var updated = access
-                        if mode != .ssh { updated.preferred = selectedAddress }
-                        updated.mode = mode
-                        apply(updated)
-                    }
-                    .disabled(
-                        (!valid && mode != .ssh)
-                            || (isLive && mode == access.mode && selectedAddress == access.preferred)
-                    )
-                    .accessibilityIdentifier("direct-apply")
+                    // Another way would cut the one a step is asked by.
+                    choices(access).disabled(busy != nil)
                 } footer: {
-                    if mode != .ssh { addressHelp }
+                    if !valid {
+                        Text("Use a hostname or IP address without a URL scheme or port.")
+                            .foregroundStyle(Ink.waitingText).accessibilityIdentifier("direct-hint")
+                    }
                 }
             } else {
                 Section {
-                    Button("Scan pairing code", systemImage: "qrcode.viewfinder") {
-                        fleet.panel = .pairing
-                    }.accessibilityIdentifier("direct-scan")
-                    addressField
-                    Button("Pair this iPhone or iPad", systemImage: "lock.shield") { question = .enroll }
-                        .disabled(!canEnroll || !valid).accessibilityIdentifier("direct-pair")
-                } header: {
-                    Text("Set up on this Mac")
+                    pairing
                 } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(
-                            "In Moonship on your computer: Computers ▸ Connect a Phone…. Or authorize this device using a verified SSH connection."
-                        )
-                        addressHelp
-                    }
+                    said([.pair])
                 }
             }
-
-            if let access = host.profile.directAccess {
+            if let access {
                 Section {
-                    LabeledContent(
-                        "Access expires", value: access.expires.formatted(date: .abbreviated, time: .omitted))
-                    LabeledContent("Device key") {
+                    LabeledContent("Access Ends") {
+                        Text(access.expires.formatted(date: .long, time: .omitted))
+                    }
+                    // As the Mac's own list of devices shows it.
+                    LabeledContent("Device Key") {
                         Text(
-                            verbatim: access.ticket.identity.pin.prefix(6).map { String(format: "%02X", $0) }.joined(
-                                separator: " ")
+                            verbatim: access.ticket.identity.pin.prefix(6).map { String(format: "%02X", $0) }
+                                .joined(separator: " ")
                         )
-                        .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        .font(.footnote.monospaced()).textSelection(.enabled)
                     }
-                    if canEnroll {
-                        Button("Revoke on Mac", role: .destructive) { question = .revoke }
-                    } else {
-                        Button("Forget on this device", role: .destructive) { question = .remove }
-                    }
+                }
+                Section {
+                    if access.ticket.valid, access.mode != .ssh { check(access) }
+                    remove(access)
                 } footer: {
-                    Text(
-                        "Revoke a key on the Mac to block it immediately. Removing a local copy leaves the Mac’s access list unchanged."
-                    )
+                    said([.check, .remove])
                 }
             }
         }
-        .navigationTitle("Direct").navigationBarTitleDisplayMode(.inline)
-        .disabled(busy)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let feedback {
-                HStack(alignment: .top, spacing: 8) {
-                    Text(verbatim: feedback).font(.callout).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Close", systemImage: "xmark") { self.feedback = nil }
-                        .labelStyle(.iconOnly).buttonStyle(IconAction())
-                }.padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.regularMaterial)
-            } else if busy && !checking {
-                ProgressView().frame(maxWidth: .infinity).padding(14).background(.bar)
+        .accessibilityIdentifier("direct-page")
+        .pageFoot(cards: true) { ComputerFoot(host: host) }
+        .navigationTitle(Text(verbatim: "Moonship Direct")).navigationBarTitleDisplayMode(.inline)
+        // Also the one that a new pairing brings, or another window writes.
+        .onChange(of: access?.preferred, initial: true) { _, now in if !typing { address = now ?? "" } }
+        .onChange(of: address) {
+            found = nil
+            problem = nil
+        }
+        // Return, a touch elsewhere, or leaving the page: what was written is meant.
+        .onChange(of: typing) { _, typing in if !typing { useAddress() } }
+        // Not where the page goes because the app was left in the middle of it.
+        .onDisappear { if phase == .active { useAddress() } }
+    }
+
+    // MARK: How it stands
+
+    @ViewBuilder private var state: some View {
+        LabeledContent("Status") {
+            StandLine(
+                dot: live ? Ink.done : stand == .expired ? Ink.waiting : Ink.tertiary, words: stand.words,
+                ink: stand == .expired ? Ink.waitingText : Ink.secondary)
+        }
+        .accessibilityIdentifier("direct-status")
+        if host.online {
+            LabeledContent("Transport") {
+                Text(verbatim: live ? "QUIC · " + String(localized: "direct") : host.transportName)
+            }
+            .accessibilityIdentifier("transport-status")
+            if let latency = host.latency {
+                LabeledContent("Round Trip") { Text(verbatim: TimingSamples.shown(latency)).monospacedDigit() }
             }
         }
-        .onAppear {
-            if let access = host.profile.directAccess {
-                preferred = access.preferred
-                mode = access.mode
+    }
+
+    /// What was said of a step that was not done, under its rows.
+    @ViewBuilder private func said(_ steps: [Action]) -> some View {
+        if let problem, steps.contains(tried) {
+            Text(verbatim: problem).foregroundStyle(Ink.failedText).accessibilityIdentifier("direct-problem")
+        }
+    }
+
+    // MARK: What is used
+
+    @ViewBuilder private func choices(_ access: DirectAccess) -> some View {
+        // Paired by a code alone, it has no sign-in to fall back on.
+        if host.profile.supportsDirect {
+            Picker(
+                "Use",
+                selection: Binding(
+                    get: { access.mode },
+                    set: { mode in
+                        var next = access
+                        next.mode = mode
+                        use(next)
+                    })
+            ) {
+                Text("Automatic").tag(DirectAccess.Mode.automatic)
+                Text("Direct Only").tag(DirectAccess.Mode.direct)
+                Text("SSH Only").tag(DirectAccess.Mode.ssh)
             }
+            .accessibilityIdentifier("direct-use")
         }
-        .onChange(of: preferred) {
-            result = nil
-            feedback = nil
-        }
-        .onChange(of: mode) {
-            result = nil
-            feedback = nil
-        }
-        .confirmationDialog(
-            "Moonship Direct", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
-            titleVisibility: .visible, presenting: question
-        ) { action in
-            switch action {
-            case .enroll:
-                Button("Allow terminal access") { Task { await enroll() } }.accessibilityIdentifier("direct-confirm")
-            case .revoke:
-                Button("Revoke on Mac", role: .destructive) { Task { await revoke() } }
-            case .remove:
-                Button("Forget on this device", role: .destructive) { apply(nil) }
-            }
-        } message: { action in
-            if action == .enroll {
-                Text(
-                    "Allow this device to open terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac."
+        if access.mode != .ssh {
+            LabeledContent("Direct Address") {
+                TextField(
+                    "Direct Address", text: $address, prompt: Text("Saved addresses").foregroundStyle(Ink.tertiary)
                 )
-            } else {
-                Text("Direct connections from this device will end. Your terminals stay open on the Mac.")
+                .literalInput().keyboardType(.URL).submitLabel(.done)
+                .focused($typing).onSubmit { typing = false }
+                .accessibilityIdentifier("direct-address")
             }
+            .labeledContentStyle(FieldRow()).contentShape(.rect).onTapGesture { typing = true }
         }
     }
 
-    private func checkButton(_ access: DirectAccess) -> some View {
-        Button {
-            editingAddress = false
-            Task { await check(access) }
-        } label: {
-            let stacked = type >= .xxLarge
-            let layout =
-                stacked
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                if !stacked {
-                    if checking {
-                        ProgressView()
-                    } else if result != nil {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(StatusInk.finished.color)
-                    } else {
-                        Image(systemName: "waveform.path.ecg")
-                    }
-                }
-                if checking {
-                    Text("Checking Direct…")
-                } else if let result {
-                    Text("Verified round trip").font(.subheadline).foregroundStyle(.primary)
-                    if !stacked { Spacer(minLength: 0) }
-                    Text(verbatim: TimingSamples.time(result)).font(.body.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(StatusInk.finished.color)
-                } else {
-                    Text("Check Direct")
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-        }
-        .accessibilityIdentifier("direct-check")
-        .accessibilityHint(result == nil ? Text("") : Text("Check again"))
-        .disabled(!valid)
+    private func useAddress() {
+        guard var next = access, next.ticket.valid, next.mode != .ssh, valid, written != next.preferred else { return }
+        next.preferred = written
+        use(next)
     }
 
-    private var addressField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Direct address (optional)").font(.subheadline.weight(.medium))
-            TextField(
-                "Direct address (optional)", text: $preferred,
-                prompt: Text(verbatim: "mac.local").foregroundStyle(theme.muted)
-            )
-            .literalInput().keyboardType(.URL)
-            .focused($editingAddress).submitLabel(.done).onSubmit { editingAddress = false }
-            .accessibilityIdentifier("direct-address")
-            if !valid {
-                Text("Use a hostname or IP address without a URL scheme or port.")
-                    .font(.footnote).foregroundStyle(StatusInk.waiting.color)
-            }
-        }.padding(.vertical, 4)
-    }
-    private var addressHelp: some View {
-        Text("Leave blank to use the computer’s saved addresses, or choose a LAN, VPN or Tailscale address.")
-    }
-
-    private func apply(_ access: DirectAccess?) {
+    /// Keeps it, and connects anew by it; a computer that was let go stays so.
+    private func use(_ access: DirectAccess?) {
         guard fleet.computers.contains(where: { $0 === host }) else { return }
         let old = host.profile.direct
         let pending = host.requestDirect
         host.requestDirect = false
         host.profile.direct = access
+        (found, problem) = (nil, nil)
         do {
             try fleet.save()
-            host.connect()
-            dismiss()
+            if host.state != .idle { host.connect() }
         } catch {
             host.profile.direct = old
             host.requestDirect = pending
-            feedback = error.localizedDescription
+            problem = error.localizedDescription
         }
     }
 
-    private func enroll() async {
-        guard !busy, let ssh = host.ssh, canEnroll, let device = host.profile.installation else { return }
-        busy = true
-        feedback = nil
-        defer { busy = false }
+    // MARK: The pairing
+
+    @ViewBuilder private var pairing: some View {
+        Button("Scan Pairing Code", systemImage: "qrcode.viewfinder") { fleet.panel = .pairing }
+            .labelStyle(FormActionLabel()).accessibilityIdentifier("direct-scan")
+        if reached {
+            step("Pair This iPhone or iPad", .pair) { asked = .pair }
+                .accessibilityIdentifier("direct-pair")
+                .askBeside(
+                    Text("Allow Terminal access?"), isPresented: asks(.pair),
+                    message: Text(
+                        "This device may open Terminals on the Mac for up to 90 days. Only its public key is sent. Screen sharing has separate controls on the Mac."
+                    )
+                ) {
+                    Button("Allow Terminal Access") { Task { await pair() } }
+                        .accessibilityIdentifier("direct-confirm")
+                }
+        }
+    }
+
+    private func check(_ access: DirectAccess) -> some View {
+        Button {
+            typing = false
+            Task { await check(access) }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Check Direct")
+                Spacer(minLength: Measure.gap)
+                if busy == .check {
+                    ProgressView().controlSize(.small)
+                } else if let found {
+                    Text(verbatim: TimingSamples.shown(found)).foregroundStyle(Ink.secondary).monospacedDigit()
+                    Image(systemName: "checkmark.circle").foregroundStyle(Ink.done).accessibilityHidden(true)
+                }
+            }
+        }
+        .disabled(busy != nil || !valid).accessibilityIdentifier("direct-check")
+    }
+
+    /// Where the Mac can be asked, it closes its door too; else only this
+    /// device lets go, and the Mac still lists it.
+    private func remove(_ access: DirectAccess) -> some View {
+        let there = reached
+        return step("Remove Pairing…", .remove, role: .destructive) { asked = .remove }
+            .accessibilityIdentifier("direct-remove")
+            .askBeside(
+                Text("Remove the pairing?"), isPresented: asks(.remove),
+                message: there
+                    ? Text("Direct connections from this device end. Your Terminals stay open on the Mac.")
+                    : Text(
+                        "The Mac goes on listing this device: revoke it there too, in Settings › Computers and Phones.")
+            ) {
+                Button(there ? "Revoke on Mac" : "Forget on This Device", role: .destructive) {
+                    if there { Task { await revoke(access) } } else { use(nil) }
+                }
+                .accessibilityIdentifier("direct-remove-now")
+            }
+    }
+
+    private func asks(_ action: Action) -> Binding<Bool> {
+        Binding(get: { asked == action }, set: { asked = $0 ? action : nil })
+    }
+
+    private func step(
+        _ title: LocalizedStringKey, _ action: Action, role: ButtonRole? = nil, _ start: @escaping () -> Void
+    ) -> some View {
+        Button(role: role) {
+            typing = false
+            start()
+        } label: {
+            HStack {
+                Text(title)
+                if busy == action {
+                    Spacer(minLength: Measure.gap)
+                    ProgressView().controlSize(.small)
+                }
+            }
+        }
+        .disabled(busy != nil)
+    }
+
+    private func pair() async {
+        guard busy == nil, let ssh = host.ssh, reached, let device = host.profile.installation else { return }
+        (busy, tried, problem) = (.pair, .pair, nil)
+        defer { busy = nil }
         do {
             var access = try await DirectAccess.enroll(
                 session: ssh, user: host.profile.endpoint.user, installation: device)
-            guard host.ssh === ssh, canEnroll, host.profile.installation == device,
+            // Given anew, it is still reached where the person wrote.
+            access.preferred = host.profile.directAccess?.preferred ?? ""
+            guard host.ssh === ssh, reached, host.profile.installation == device,
                 fleet.computers.contains(where: { $0 === host })
             else {
                 try? await access.revoke(on: ssh)
                 throw BridgeFailure.disconnected
             }
-            access.preferred = selectedAddress
-            apply(access)
+            use(access)
             if host.profile.direct != access { try? await access.revoke(on: ssh) }
         } catch {
-            feedback = String(
-                localized: "Couldn’t pair. Open Moonship on this Mac and check Direct in the Moonship menu."
-            )
+            problem = String(localized: "The Mac did not pair. Look at Settings › Computers and Phones there.")
         }
     }
 
-    private func revoke() async {
-        guard !busy, let ssh = host.ssh, let access = host.profile.directAccess else { return }
-        busy = true
-        defer { busy = false }
+    private func revoke(_ access: DirectAccess) async {
+        guard busy == nil, let ssh = host.ssh else { return }
+        (busy, tried, problem) = (.remove, .remove, nil)
+        defer { busy = nil }
         do {
             try await access.revoke(on: ssh)
-            guard host.profile.directAccess == access else { return }
-            apply(nil)
+            if host.profile.directAccess == access { use(nil) }
         } catch {
-            feedback = String(localized: "Revocation wasn’t confirmed. Check the device list on the Mac.")
+            problem = String(localized: "The Mac did not confirm it. Look at Settings › Computers and Phones there.")
         }
     }
 
     private func check(_ access: DirectAccess) async {
-        guard !busy else { return }
-        busy = true
-        checking = true
-        result = nil
-        feedback = nil
-        defer {
-            busy = false
-            checking = false
-        }
-        var updated = access
-        updated.preferred = selectedAddress
-        for route in updated.routes(host.profile.routes) {
-            let endpoint = DirectDestination(
-                host: route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
-                ticket: access.ticket)
-            if let ms = try? await endpoint.ping() {
-                result = ms
+        guard busy == nil else { return }
+        (busy, tried, found, problem) = (.check, .check, nil, nil)
+        defer { busy = nil }
+        var asked = access
+        asked.preferred = written
+        for route in asked.routes(host.profile.routes) {
+            let place = DirectDestination(
+                host: route.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), ticket: access.ticket)
+            if let time = try? await place.ping() {
+                found = time
                 return
             }
         }
-        feedback = String(localized: "Direct didn’t respond. Check the selected address and UDP access on the Mac.")
+        problem = String(localized: "Direct did not answer. Check the address, and UDP on the Mac.")
     }
 }

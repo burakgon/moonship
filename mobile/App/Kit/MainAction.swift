@@ -11,6 +11,7 @@ struct MainAction: View {
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
     @Environment(\.footMargin) private var margin
+    @Environment(\.footDrop) private var drop
 
     init(_ title: Text, busy: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -36,7 +37,7 @@ struct MainAction: View {
         // Off, it lets through what scrolls under it: the ground stands behind it.
         .background { if busy || !enabled { Capsule().fill(Plane.ground) } }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, margin ?? Measure.margin).padding(.top, 6).padding(.bottom, -9)
+        .padding(.horizontal, margin ?? Measure.margin).padding(.top, 6).padding(.bottom, drop)
     }
 }
 
@@ -44,6 +45,8 @@ extension EnvironmentValues {
     /// From the edges of a page's room to what stands at its foot, where it
     /// is not the page's own margin.
     @Entry var footMargin: CGFloat?
+    /// From a main action to what the system keeps free under the page.
+    @Entry var footDrop = Measure.action(below: 0)
 }
 
 extension View {
@@ -64,6 +67,8 @@ private struct PageFoot<Foot: View>: ViewModifier {
     let cards: Bool
     let foot: Foot
     @Environment(Fleet.self) private var fleet
+    /// What the system keeps free under the page.
+    @State private var below: CGFloat = 0
 
     func body(content: Content) -> some View {
         // Beside a Duo's column the cards reach its room. Beside the list a
@@ -71,8 +76,15 @@ private struct PageFoot<Foot: View>: ViewModifier {
         // and where they have it, it changes nothing.
         let column = cards && fleet.sideBar
         content
-            .safeAreaBar(edge: .bottom) { foot.environment(\.footMargin, column ? 0 : nil) }
+            .safeAreaBar(edge: .bottom) {
+                foot.environment(\.footMargin, column ? 0 : nil).environment(\.footDrop, Measure.action(below: below))
+            }
             .safeAreaPadding(.leading, column ? Measure.margin : 0)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.safeAreaInsets.bottom
+            } action: {
+                below = $0
+            }
     }
 }
 

@@ -204,6 +204,16 @@ struct KeyBarLayout: Equatable, Codable {
             right.move(fromOffsets: indices, toOffset: target)
         }
     }
+    /// Puts the keys as they were arranged by hand. Neither half is left
+    /// without one: it takes the nearest of the other.
+    mutating func arrange(left: [StripKey], right: [StripKey]) {
+        var (left, right) = (left.map(\.id), right.map(\.id))
+        guard left.count + right.count > 1 else { return }
+        if left.isEmpty { left.append(right.removeFirst()) }
+        if right.isEmpty { right.append(left.removeLast()) }
+        self.left = left
+        self.right = right
+    }
     mutating func restoreKeys() {
         left = Self.standard.left
         right = Self.standard.right

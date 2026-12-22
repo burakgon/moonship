@@ -167,7 +167,7 @@ private struct ProjectColumn: View {
                     Task { await read() }
                 }
             }
-            DeskButton(title: "Browse folders", symbol: "folder", id: "inspector-browse") {
+            DeskButton(title: "Browse Folders", symbol: "folder", id: "inspector-browse") {
                 fleet.browseFolders(of: terminal, on: host)
             }
         }

@@ -1,6 +1,7 @@
 #if DEBUG && targetEnvironment(simulator)
     import Foundation
     import MoonshipBridge
+    import MoonshipLink
     import UIKit
 
     /// A fixture never registers for normal profile persistence.
@@ -207,11 +208,21 @@
         /// - `folder:PATH`, `file:PATH`: that folder, or that file, in Files,
         ///   by its path from the Terminal's folder; `search:WORDS`: what is
         ///   looked for there.
-        /// - `sheet:settings|computers|address|computer|pairing|code|discover|keys|
+        /// - `more:ROW[/PAGE…]`: a row of More, and pages over its first one.
+        ///   ROW: `pulls`, `projects`, `computers`, `usage`, `settings`; PAGE:
+        ///   `computer`, `address`, `sign-in`, `why`, `direct` and `history`,
+        ///   each with `@NAME` for another computer than the one in front;
+        ///   `diagnostics`, `report`, `colours`, `keys`, `news`, `notes`,
+        ///   `acknowledgements`, or the name of a kind of key.
+        /// - `direct:paired|ssh|expired|none`: how the computer in front stands
+        ///   with Moonship Direct, for a picture: nothing is asked of it.
+        /// - `sheet:settings|computers|address|computer|pairing|code|discover|
         ///   resume|new-workspace|add-project|browser|screens`.
         ///   `discover` browses the network around (Bonjour): not for the lab.
-        /// - `net:connecting|offline|sign-in`: what the computer in front says
-        ///   of its connection, for a picture: the connection itself stands.
+        /// - `net:connecting|offline|sign-in|verify|replaced`: what the computer
+        ///   in front says of its connection, for a picture: the connection
+        ///   itself stands. `net:stopped`: with words of why; `net:gone`: none
+        ///   of the computers is reached.
         /// - `task[:NAME]`, `issue[:NUMBER]`: that one's page, NAME part of the
         ///   task's; none: the first. After `place:` and a `wait`: they are
         ///   among those their place has read.
@@ -255,6 +266,31 @@
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
 
+        /// A page of More by its name in a route, with `@` the computer it is of.
+        private func moreRoute(_ name: String, on host: Computer) -> MoreRoute? {
+            let parts = name.split(separator: "@", maxSplits: 1).map { String($0) }
+            let of =
+                parts.count < 2
+                ? host : computers.first { $0.profile.name.localizedCaseInsensitiveContains(parts[1]) }
+            guard let page = parts.first, let id = of?.id else { return nil }
+            return switch page {
+            case "computer": .computer(id)
+            case "address": .address(id)
+            case "sign-in": .signIn(id)
+            case "why": .why(id)
+            case "direct": .direct(id)
+            case "history": .history(id)
+            case "diagnostics": .diagnostics
+            case "report": .report
+            case "colours": .colours
+            case "keys": .keys
+            case "news": .news
+            case "notes": .notes
+            case "acknowledgements": .acknowledgements
+            default: KeyGroup(rawValue: page).map { .keyGroup($0) }
+            }
+        }
+
         /// One step of a route: nil when taken, else why not.
         private func take(_ word: String, _ value: String, on host: Computer) -> String? {
             let chats = Set(host.layout.chats.keys).union(host.layout.talks.keys)
@@ -281,6 +317,16 @@
                 homeTab = tab
                 compactColumn = .sidebar
                 putKeyboardAway(host)
+            case "more":
+                let names = value.split(separator: "/").map { String($0) }
+                guard let row = names.first.flatMap({ MoreRow(rawValue: $0) }) else { return "no row \(value)" }
+                let routes = names.dropFirst().map { moreRoute($0, on: host) }
+                guard !routes.contains(nil) else { return "no page \(value)" }
+                morePlace.open(row, routes.compactMap { $0 })
+                homeTab = .more
+                putKeyboardAway(host)
+            case "direct":
+                do { host.profile.direct = try DirectAccess.sample(value, for: host) } catch { return "\(error)" }
             case "nokeyboard": putKeyboardAway(host)
             case "chat":
                 guard let id = ordered.first(where: { chats.contains($0) && named($0) }) else { return "no chat" }
@@ -341,7 +387,6 @@
                 case "pairing": panel = .pairing
                 case "code": panel = .pairingCode
                 case "discover": panel = .discover
-                case "keys": panel = .keyBar
                 case "resume": panel = .resume(host.id)
                 case "new-workspace": startWorkspace()
                 case "add-project": panel = .addProject(host.id)
@@ -388,12 +433,49 @@
                 case "connecting": host.state = .dialing
                 case "offline": host.state = .stopped("")
                 case "sign-in": host.state = .login
+                case "verify": host.state = .verify(host.profile.endpoint.fingerprints.first ?? "")
+                case "replaced": host.state = .replaced
+                case "stopped": host.state = .stopped(BridgeFailure.incompatible.localizedDescription)
+                case "gone": for each in computers { each.state = .stopped("") }
                 default: return "no connection \(value)"
                 }
             case "wait": break
             default: return "no step \(word)"
             }
             return nil
+        }
+    }
+
+    extension DirectAccess {
+        /// A pairing for pictures and tests, with a certificate that no
+        /// computer knows: `paired`, `ssh`, `expired`; nil for `none`.
+        @MainActor static func sample(_ stand: String, for host: Computer) throws -> Self? {
+            guard stand != "none" else { return nil }
+            let certificate = [
+                "MIIBJjCBzAIJAOiCwCBmPxf2MAoGCCqGSM49BAMCMBoxGDAWBgNVBAMMD01vb25zaGlwIENsaWVudDAgFw0y",
+                "NjEyMjIwNDE1MTdaGA8yMTI2MTEyODA0MTUxN1owGjEYMBYGA1UEAwwPTW9vbnNoaXAgQ2xpZW50MFkwEwYH",
+                "KoZIzj0CAQYIKoZIzj0DAQcDQgAEoFuE0m0rycZZ/BAkxWo1fGwCJS5FoylUpJaKwIT7LvrEgqeASfTcbX7O",
+                "/v6ba2h+Vlm4WoYphtxOP1KjTX68eTAKBggqhkjOPQQDAgNJADBGAiEAoj7QLjz6lflQttrKbwO3YMp0m+M4",
+                "A4DQ7MxK0yMASkYCIQDvvZxcvEw3n+N5+LYEC7ZIEpwT7WfXcfSdxsomQkwHnw==",
+            ].joined()
+            let secret = "NYj0673JpOHg+TtOsUtRUeSPwhiabZLmJ75NpJAf/us="
+            guard let certificate = Data(base64Encoded: certificate), let secret = Data(base64Encoded: secret) else {
+                throw BridgeFailure.malformed
+            }
+            let device = host.profile.installation ?? Data(repeating: 7, count: 16)
+            host.profile.installation = device
+            let grant = LinkGrant(
+                certificate: certificate, server: Data(repeating: 9, count: 32), port: 7447,
+                expires: Int64(Date.now.addingTimeInterval(82 * 86400).timeIntervalSince1970))
+            var ticket = try LinkTicket(grant: grant, key: .init(rawRepresentation: secret))
+            if stand == "expired" {
+                var kept = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ticket)) as? [String: Any] ?? [:]
+                kept["expires"] = Int64(Date.now.addingTimeInterval(-86400).timeIntervalSince1970)
+                ticket = try JSONDecoder().decode(LinkTicket.self, from: JSONSerialization.data(withJSONObject: kept))
+            }
+            var access = Self(ticket: ticket, user: host.profile.endpoint.user, device: device)
+            if stand == "ssh" { access.mode = .ssh }
+            return access
         }
     }
 

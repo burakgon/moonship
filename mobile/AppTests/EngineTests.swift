@@ -129,7 +129,11 @@ struct EngineTests {
         #expect(fleet.current === other)
         other.state = .verify("pending")
         fleet.connect(other)
-        if case .connections = fleet.panel {} else { Issue.record("Must review identity") }
+        guard case .connection(let id) = fleet.panel else {
+            Issue.record("Must review identity")
+            return
+        }
+        #expect(id == other.id)
         #expect(other.state == .verify("pending"))
         #expect(first.connectionID == before)
         // A tap already in flight cannot select a newly created replacement.

@@ -657,9 +657,7 @@ final class Computer: Identifiable {
                             }
                         }
                         client.conserving = constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled
-                        if profile.usesStandby, showing, !background, !visible.isEmpty {
-                            standby.primaryAnswered()
-                        }
+                        if wantsStandby { standby.primaryAnswered() }
                         roundTrips.add(ms)
                         if latency == nil || abs((latency ?? 0) - ms) >= 0.5 { latency = ms }
                     }
@@ -1347,6 +1345,17 @@ final class Computer: Identifiable {
             }
         }
     }
+    /// The page that says how the second connection stands is in front. With
+    /// no Terminal in sight that connection rests, and the page could only
+    /// ever say so.
+    @ObservationIgnored var measured = false {
+        didSet { if measured != oldValue { standby.setVisible(wantsStandby) } }
+    }
+    /// A second connection is worth its login beside a Terminal in sight, and
+    /// while its page is read.
+    var wantsStandby: Bool {
+        profile.usesStandby && !background && online && (measured || showing && !visible.isEmpty)
+    }
     func reconcile() {
         let next = (showing && online) ? group?.ids ?? [] : []
         for id in visible where !next.contains(id) {
@@ -1368,7 +1377,7 @@ final class Computer: Identifiable {
             fitOnShow = false
             for id in group?.ids ?? [] { terminals[id]?.selectSize() }
         }
-        standby.setVisible(!next.isEmpty && !background && profile.usesStandby)
+        standby.setVisible(wantsStandby)
         recent.removeAll { next.contains($0) || terminals[$0] == nil }
         recent.append(contentsOf: next)
         trimCache()

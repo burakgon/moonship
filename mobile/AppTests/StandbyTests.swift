@@ -72,4 +72,20 @@ import Testing
         #expect(host.selected == 7 && host.online && host.connectionID == id && changes == 2)
         #expect(host.standby.status == .idle && host.profile.standby == nil)
     }
+
+    /// The page that says how the second connection stands keeps it as a
+    /// Terminal in sight does: resting there, it could never read "Ready".
+    @Test func theSecondConnectionIsKeptWhileItsPageIsRead() {
+        let host = Computer(Profile(name: "Workspace", endpoint: .init(host: "test.invalid", user: "dev")))
+        host.state = .online
+        host.measured = true
+        #expect(!host.wantsStandby, "Only where the person asked for one")
+        host.setStandby(true)
+        #expect(host.wantsStandby)
+        host.measured = false
+        #expect(!host.wantsStandby, "No Terminal is in sight either")
+        host.measured = true
+        host.state = .suspended
+        #expect(!host.wantsStandby)
+    }
 }

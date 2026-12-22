@@ -112,6 +112,8 @@ private struct HandsWords: ViewModifier {
 
     private func give(_ words: HandedWords, to agent: Terminal) {
         stack.close()
+        // From another place its own pages go, too: they would cover the words.
+        if !fleet.homeTab.holdsWork { fleet.closePages() }
         fleet.panel = nil
         fleet.select(host, agent.id)
         Task {

@@ -1,0 +1,127 @@
+import MoonshipBridge
+import SwiftUI
+
+/// Why a computer does not connect: what was tried, what answered, and what
+/// to look at on the computer. Its foot tries again.
+struct WhyPage: View {
+    let host: Computer
+    @Environment(\.morePages) private var pages
+
+    private var profile: Profile { host.profile }
+    private var moonship: Bool { profile.mode == .moonship }
+    /// It is reached by its code: also where that has run out, and nothing
+    /// else may be used.
+    private var paired: Bool { profile.activeDirect != nil || profile.directAccess?.mode == .direct }
+
+    var body: some View {
+        Form {
+            Section {
+                tried
+            } header: {
+                CardTitle("What Was Tried")
+            }
+            Section {
+                answer
+            } header: {
+                CardTitle("What Answered")
+            }
+            Section {
+                look
+            } header: {
+                CardTitle("Look on the Computer")
+            }
+        }
+        .accessibilityIdentifier("why-page")
+        .pageFoot(cards: true) { ComputerFoot(host: host, again: true) }
+        .navigationTitle("Why Can’t I Connect?").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            PageMenu {
+                Button("Edit Computer…", systemImage: "pencil") { pages?.open(.address(host.id)) }
+                    .accessibilityIdentifier("why-edit")
+            }
+        }
+    }
+
+    @ViewBuilder private var tried: some View {
+        let endpoint = profile.endpoint
+        LabeledContent("Address") {
+            Text(verbatim: endpoint.host + (endpoint.port == 22 || endpoint.port == 0 ? "" : ":\(endpoint.port)"))
+                .textSelection(.enabled)
+        }
+        LabeledContent("Way") {
+            if !moonship {
+                Text(verbatim: profile.mode == .shell ? "SSH" : "SSH · " + profile.mode.rawValue)
+            } else if paired {
+                Text("Paired by code")
+            } else {
+                Text(verbatim: "SSH")
+            }
+        }
+        // Where one is written, it alone is tried by the code.
+        if let address = profile.activeDirect?.preferred, !address.isEmpty {
+            LabeledContent("Direct Address") { Text(verbatim: address).textSelection(.enabled) }
+        }
+        if !profile.alternate.isEmpty {
+            LabeledContent("Backup Address") { Text(verbatim: profile.alternate).textSelection(.enabled) }
+        }
+        LabeledContent("Account") { Text(verbatim: endpoint.user).textSelection(.enabled) }
+    }
+
+    @ViewBuilder private var answer: some View {
+        if host.online {
+            Label {
+                Text("Connected")
+            } icon: {
+                Image(systemName: "checkmark.circle").foregroundStyle(Ink.done)
+            }
+        } else if let loss = host.keeperLoss {
+            TimelineView(.periodic(from: loss.since, by: 1)) { tick in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Moonship there lost touch with its background program, and reconnects.")
+                    if tick.date.timeIntervalSince(loss.since) > 10 {
+                        Text("If this stays, quit Moonship there and open it again: your Terminals keep running.")
+                            .foregroundStyle(Ink.secondary)
+                    }
+                }
+            }
+        } else if let why = host.why {
+            Text(verbatim: why).textSelection(.enabled)
+        } else if ComputerStand(host).unreached {
+            // Nothing came back at all.
+            Text("No answer: the computer was not reached.")
+        } else {
+            // It was not tried, or is on its way.
+            Text(verbatim: ComputerStand(host).words)
+        }
+    }
+
+    @ViewBuilder private var look: some View {
+        if moonship {
+            point("Moonship is open, the computer is awake")
+        } else {
+            point("The computer is awake")
+        }
+        point("The phone and the computer are on one network, or both on Tailscale")
+        if moonship && profile.directAccess != nil {
+            point("Settings › Computers and Phones lists this phone")
+        }
+        if profile.triesSSH { point("For SSH: Remote Login is on") }
+    }
+
+    private func point(_ words: LocalizedStringKey) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: "circle").font(.footnote).foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+            Text(words)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension Profile {
+    /// Whether it is signed in to over SSH, too: not where Direct alone is
+    /// used, nor where it is known by its code alone.
+    var triesSSH: Bool {
+        guard mode == .moonship, let directAccess else { return true }
+        return directAccess.mode != .direct && (supportsDirect || !directAccess.ticket.valid)
+    }
+}

@@ -47,10 +47,26 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("arrow-pad").waitForExistence(timeout: 5), app.debugDescription)
     }
 
-    /// Computers opens from the top of the list.
-    private func openComputers() {
-        showList()
-        button("list-computers").tap()
+    /// One of More's rows on its first page, wherever More was left: on a
+    /// narrow screen it is gone back to its list for it.
+    private func openMore(_ row: String) {
+        homeTab("more")
+        let found = app.buttons[row].firstMatch
+        for _ in 0..<6 where !(found.waitForExistence(timeout: 2) && found.isHittable) {
+            let back = app.buttons["BackButton"].firstMatch
+            guard back.exists && back.isHittable else { break }
+            back.tap()
+        }
+        button(row).tap()
+    }
+
+    private func openComputers() { openMore("more-computers") }
+
+    /// A computer's own page, from Computers.
+    private func openComputer(_ name: String = "Studio") {
+        openComputers()
+        button("computer-" + name).tap()
+        XCTAssertTrue(element("computer-page").waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// Compose… is in the menu of the "+" beside the keys; the field opens in their place.
@@ -88,11 +104,33 @@ final class Flows: XCTestCase {
 
     /// The key bar's settings, from Settings in More.
     private func editKeyBar() {
-        homeTab("more")
-        // More stands where it was left: in Settings, the second time.
-        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { button("list-settings").tap() }
-        visibleButton("Key bar").tap()
-        XCTAssertTrue(app.navigationBars["Key bar"].waitForExistence(timeout: 5), app.debugDescription)
+        openMore("list-settings")
+        visibleButton("settings-key-bar").tap()
+        XCTAssertTrue(app.navigationBars["Key Bar"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// One kind of key, from the key bar's page.
+    private func keyGroup(_ group: String) {
+        visibleButton("bar-group-" + group).tap()
+        XCTAssertTrue(element("key-group-page").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Puts the keys back in their first order, from the key bar's page.
+    private func resetKeys() {
+        visibleButton("bar-reset").tap()
+        let reset = questionButton("bar-reset-now", "Reset Keys")
+        XCTAssertTrue(reset.waitForExistence(timeout: 4), app.debugDescription)
+        reset.tap()
+        XCTAssertTrue(app.buttons["bar-reset"].firstMatch.wait(for: \.isEnabled, toEqual: false, timeout: 4))
+    }
+
+    /// The keys in their first order, whatever a run before left of them,
+    /// and the head of their page in sight.
+    private func startKeysAnew() {
+        let reset = app.buttons["bar-reset"].firstMatch
+        for _ in 0..<6 where !reset.exists { presentedContent().swipeUp() }
+        if reset.isEnabled { resetKeys() }
+        for _ in 0..<6 where !element("bar-sample").exists { presentedContent().swipeDown() }
     }
 
     /// The project's files, from the session's "…".
@@ -280,7 +318,9 @@ final class Flows: XCTestCase {
                 return list
             }
         }
-        return app
+        // On an open Duo none of them says that it can be touched. The window
+        // is swiped there: a swipe of the app goes to the folded screen.
+        return app.windows.firstMatch
     }
 
     // A dedicated Duo simulator can change displays at selected checkpoints.
@@ -440,48 +480,43 @@ final class Flows: XCTestCase {
         capture("Terminal height after switching")
     }
 
-    private func openAboutMoonship() {
-        connectSimulatedKeyboard()
-        app.typeKey(",", modifierFlags: .command)
-        button("settings-sections").tap()
-        visibleButton("settings-about").tap()
-    }
-
     private func checkReleaseSummary(_ items: [String]) {
         for phrase in items {
             let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", phrase)).firstMatch
+            for _ in 0..<4 where !text.exists { presentedContent().swipeUp(velocity: .slow) }
             XCTAssertTrue(text.waitForExistence(timeout: 3), phrase)
         }
     }
 
+    /// Settings names the version, with a dot until its page was read.
     func testInstalledReleaseInSettings() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-about, settings-sections.")
         try start()
-        openAboutMoonship()
-        let notes = button("settings-whats-new")
-        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        openMore("list-settings")
+        let notes = visibleButton("settings-whats-new")
         XCTAssertEqual(notes.label, "What’s New")
         // The app and the test bundle share the project's marketing
-        // version and build. Check both in Settings and in the notes.
+        // version and build. Check both in Settings and on the page.
         let info = try XCTUnwrap(Bundle(for: Flows.self).infoDictionary)
         let version = try XCTUnwrap(info["CFBundleShortVersionString"] as? String)
         let build = try XCTUnwrap(info["CFBundleVersion"] as? String)
         let title = "Moonship \(version) (\(build))"
         XCTAssertTrue(try XCTUnwrap(notes.value as? String).contains(title))
-        capture("About Moonship", fold: false, fullDisplay: true)
+        capture("Settings, what is new", fold: false, fullDisplay: true)
         notes.tap()
         XCTAssertTrue(app.navigationBars["What’s New"].waitForExistence(timeout: 4))
-        let installed = app.staticTexts["installed-release"].firstMatch
-        XCTAssertEqual(installed.label, title)
-        XCTAssertTrue(installed.isHittable)
-        checkReleaseSummary([
-            "New workspace", "This folder", "Preview release notes", "desktop", "mobile source code",
-        ])
-        XCTAssertTrue(button("preview-release-notes").isHittable)
-        capture("Installed release", fold: false, fullDisplay: true)
+        let installed = element("installed-release")
+        XCTAssertTrue(installed.waitForExistence(timeout: 4))
+        XCTAssertTrue(installed.label.contains(version) && installed.isHittable, installed.label)
+        checkReleaseSummary(["in one list", "the next step", "starts from one field"])
+        XCTAssertTrue(visibleButton("preview-release-notes").isHittable)
+        capture("What is new", fold: false, fullDisplay: true)
+        button("BackButton").tap()
+        XCTAssertEqual(visibleButton("settings-whats-new").value as? String, title)
     }
 
-    private func offlineAbout(turkish: Bool = true, extra: [String] = []) -> XCUIElement {
+    /// Settings over the welcome, where no computer is needed: a sheet with
+    /// one way out on its first page.
+    private func offlineSettings(turkish: Bool = true, extra: [String] = []) -> XCUIElement {
         continueAfterFailure = false
         app.launchArguments = [
             "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", turkish ? "(tr)" : "(en)",
@@ -490,91 +525,90 @@ final class Flows: XCTestCase {
         app.launchArguments += extra
         app.launch()
         button("welcome-settings").tap()
-        button("settings-sections").tap()
-        visibleButton("settings-about").tap()
-        let notes = button("settings-whats-new")
-        XCTAssertTrue(notes.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(element("settings-page").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(button(turkish ? "Kapat" : "Close").isHittable)
+        XCTAssertFalse(app.buttons["BackButton"].firstMatch.isHittable)
+        let notes = visibleButton("settings-whats-new")
         XCTAssertEqual(notes.label, turkish ? "Yenilikler" : "What’s New")
         return notes
     }
 
-    func testPublicReleasePreviewOnRequest() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-about, settings-sections.")
-        try publicReleasePreview(turkish: true)
-    }
+    func testReleaseNotesOnRequest() throws { try releaseNotes(turkish: true) }
 
-    func testPublicReleasePreviewAtLargeType() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-about, settings-sections.")
-        try publicReleasePreview(turkish: false, large: true)
-    }
+    func testReleaseNotesAtLargeType() throws { try releaseNotes(turkish: false, large: true) }
 
-    private func publicReleasePreview(turkish: Bool, large: Bool = false) throws {
-        guard let version = ProcessInfo.processInfo.environment["MS_TEST_RELEASE_PREVIEW"], !version.isEmpty else {
-            throw XCTSkip("Opt in with the published GitHub version to check the live release.")
+    /// What the last release says of itself is read when it is asked for:
+    /// here a release the app is given, never GitHub's.
+    private func releaseNotes(turkish: Bool, large: Bool = false) throws {
+        let asked = ProcessInfo.processInfo.environment["MS_TEST_RELEASE_PREVIEW"] ?? ""
+        let version = asked.isEmpty ? "0.40.0" : asked
+        var extra = ["-MoonshipTestRelease", version]
+        if large {
+            extra += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue]
         }
-        let extra =
-            large ? ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue] : []
-        offlineAbout(turkish: turkish, extra: extra).tap()
-        let installed = app.staticTexts["installed-release"].firstMatch
-        XCTAssertTrue(installed.waitForExistence(timeout: 4))
-        let title = installed.label
-        let preview = app.buttons["preview-release-notes"].firstMatch
-        for _ in 0..<4 where !preview.exists || !preview.isHittable {
-            presentedContent().swipeUp(velocity: .slow)
-        }
-        preview.tap()
-        let release = app.staticTexts["published-release"].firstMatch
-        XCTAssertTrue(release.waitForExistence(timeout: 16))
-        XCTAssertEqual(release.label, "GitHub · " + version)
+        offlineSettings(turkish: turkish, extra: extra).tap()
+        XCTAssertTrue(element("installed-release").waitForExistence(timeout: 4))
+        visibleButton("preview-release-notes").tap()
+        let release = element("published-release")
+        XCTAssertTrue(release.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(release.label, version)
         XCTAssertTrue(release.isHittable)
-        let current = app.staticTexts["preview-installed-version"].firstMatch
-        XCTAssertEqual(current.label, (turkish ? "Bu cihazda · " : "On this device · ") + title)
-        XCTAssertTrue(current.isHittable)
-        checkReleaseSummary([turkish ? "mobil kaynak kodu" : "mobile source code"])
+        let info = try XCTUnwrap(Bundle(for: Flows.self).infoDictionary)
+        let installed = try XCTUnwrap(info["CFBundleShortVersionString"] as? String)
+        let current = element("preview-installed-version")
+        XCTAssertTrue(current.exists, app.debugDescription)
+        XCTAssertTrue((current.label + String(describing: current.value)).contains(installed), current.debugDescription)
         let language = turkish ? "TR" : "EN"
-        capture("Published release \(language)", fold: false, fullDisplay: true)
+        capture("Release notes \(language)", fold: false, fullDisplay: true)
         presentedContent().swipeUp(velocity: .slow)
-        capture("Published entries \(language)", fold: false, fullDisplay: true)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(button("preview-release-notes").isHittable)
+        capture("Release notes, further \(language)", fold: false, fullDisplay: true)
+        button("BackButton").tap()
+        XCTAssertTrue(visibleButton("preview-release-notes").isHittable)
     }
 
-    func testGitHubReleaseNotesAtLargeType() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-sections, settings-about.")
-        let notes = offlineAbout(extra: [
+    /// Notes that do not come are said, and asked for again.
+    func testReleaseNotesThatDoNotCome() throws {
+        offlineSettings(turkish: false, extra: ["-MoonshipTestRelease", "none"]).tap()
+        visibleButton("preview-release-notes").tap()
+        let again = button("release-notes-again")
+        XCTAssertTrue(again.isHittable)
+        capture("Release notes, not come", fold: false, fullDisplay: true)
+        again.tap()
+        XCTAssertTrue(button("release-notes-again").isHittable)
+        XCTAssertFalse(element("published-release").exists)
+    }
+
+    func testGitHubLinkAtLargeType() throws {
+        let notes = offlineSettings(extra: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
         ])
-        capture("About large TR", fold: false, fullDisplay: true)
+        capture("Settings large TR", fold: false, fullDisplay: true)
         notes.tap()
         XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
         capture("Installed large TR", fold: false, fullDisplay: true)
-        let link = app.descendants(matching: .any)["github-release-notes"].firstMatch
-        for _ in 0..<4 where !link.exists || !link.isHittable {
+        let link = element("github-release-notes")
+        for _ in 0..<6 where !link.exists || !link.isHittable {
             presentedContent().swipeUp(velocity: .slow)
         }
         XCTAssertTrue(link.isHittable)
-        XCTAssertEqual(link.label, "GitHub’da aç")
+        XCTAssertTrue(link.label.contains("GitHub’da Aç"), link.label)
         XCTAssertGreaterThanOrEqual(link.frame.height, 44)
         // Leave external navigation up to the reader.
-        capture("Before update large TR", fold: false, fullDisplay: true)
+        capture("GitHub large TR", fold: false, fullDisplay: true)
     }
 
     func testReadReleaseSurvivesRelaunch() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives settings-about, settings-sections.")
-        let previous = offlineAbout(extra: ["-release-notes-read", "Moonship 0.15.8 (94)"])
+        let previous = offlineSettings(extra: ["-release-notes-read", "Moonship 0.15.8 (94)"])
         let unread = try XCTUnwrap(previous.value as? String)
         XCTAssertTrue(unread.hasPrefix("Okunmamış · "))
         capture("Unread release TR", fold: false, fullDisplay: true)
         previous.tap()
-        let installed = app.staticTexts["installed-release"].firstMatch
-        XCTAssertTrue(installed.waitForExistence(timeout: 4))
-        let title = installed.label
-        XCTAssertEqual(unread, "Okunmamış · " + title)
+        XCTAssertTrue(element("installed-release").waitForExistence(timeout: 4))
         app.terminate()
-        let read = offlineAbout(extra: [
+        let read = offlineSettings(extra: [
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.extraSmall.rawValue,
         ])
-        XCTAssertEqual(read.value as? String, title)
+        XCTAssertEqual(read.value as? String, String(unread.dropFirst("Okunmamış · ".count)))
         capture("Read release TR", fold: false, fullDisplay: true)
     }
 
@@ -627,12 +661,12 @@ final class Flows: XCTestCase {
 
     func testKeyBarRetainsSelection() throws {
         try start()
-        func editBar() { editKeyBar() }
-        editBar()
+        editKeyBar()
+        startKeysAnew()
+        keyGroup("common")
         let escape = button("bar-add-key-1")
-        if !escape.isSelected { escape.tap() }
         XCTAssertTrue(escape.wait(for: \.isSelected, toEqual: true, timeout: 3))
-        capture("Key bar")
+        capture("Essentials", fold: false)
         escape.tap()
         XCTAssertTrue(escape.wait(for: \.isSelected, toEqual: false, timeout: 3))
         homeTab("agents")
@@ -643,9 +677,9 @@ final class Flows: XCTestCase {
         try start()
         XCTAssertTrue(button("strip-key-3").isHittable)
         XCTAssertFalse(app.buttons["strip-key-1"].exists)
-        editBar()
-        button("bar-reset").tap()
-        button("Reset keys").tap()
+        editKeyBar()
+        capture("Key Bar", fold: false)
+        resetKeys()
         homeTab("agents")
         openShellWorkspace()
         XCTAssertTrue(button("strip-key-1").isHittable)
@@ -1336,8 +1370,7 @@ final class Flows: XCTestCase {
     func testHoldingBackspaceOnKeyBar() throws {
         try start()
         editKeyBar()
-        button("bar-group").tap()
-        button("Navigation").tap()
+        keyGroup("navigation")
         let item = visibleButton("bar-add-key-4")
         if item.isSelected { item.tap() }
         item.tap()
@@ -1348,15 +1381,19 @@ final class Flows: XCTestCase {
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
         app.typeText(": #q" + String(repeating: "z", count: 24))
-        // A key added in Settings is at the end of its side: scroll the bar to
-        // it, a little at a time, or it goes on under the "+".
+        // A key added in Settings is at the end of the bar: scroll to it, near
+        // it a little at a time, or it goes on under the "+".
         let bar = app.scrollViews.containing(.button, identifier: "strip-key-3").firstMatch
         func inSight() -> Bool { bar.frame.insetBy(dx: -1, dy: -1).contains(key.frame) }
-        for _ in 0..<12 where !inSight() {
+        for _ in 0..<24 where !inSight() {
+            let away = key.frame.midX - bar.frame.midX
+            if abs(away) > bar.frame.width * 1.5 {
+                if away > 0 { bar.swipeLeft() } else { bar.swipeRight() }
+                continue
+            }
             let from = bar.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
             from.press(
-                forDuration: 0.02,
-                thenDragTo: from.withOffset(.init(dx: key.frame.midX > bar.frame.midX ? -70 : 70, dy: 0)),
+                forDuration: 0.02, thenDragTo: from.withOffset(.init(dx: away > 0 ? -70 : 70, dy: 0)),
                 withVelocity: .slow, thenHoldForDuration: 0.1)
         }
         XCTAssertTrue(inSight(), app.debugDescription)
@@ -1365,8 +1402,7 @@ final class Flows: XCTestCase {
         capture("Key bar after hold")
         try finishDeleteHold()
         editKeyBar()
-        button("bar-reset").tap()
-        button("Reset keys").tap()
+        resetKeys()
         homeTab("agents")
         openShellWorkspace()
         XCTAssertFalse(app.buttons["strip-key-4"].exists)
@@ -2480,13 +2516,19 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 6))
     }
 
+    /// The address form from the first screen, where it is in the menu of the last way.
+    private func enterFirstAddress(turkish: Bool = false) {
+        visibleButton("add-first-computer").tap()
+        menuButton(turkish ? "Adres Gir (SSH)" : "Enter an Address (SSH)").tap()
+    }
+
     func testConnectionEditorSurvivesInterruption() throws {
         continueAfterFailure = false
         app.launchArguments = [
             "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
         app.launch()
-        button("add-first-computer").tap()
+        enterFirstAddress()
         let address = app.textFields["computer-address"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 4))
         address.tap()
@@ -2498,48 +2540,44 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("add-first-computer").isHittable)
     }
 
+    /// Two computers with one name are told apart by their accounts, and each
+    /// row's button is about its own.
     func testSavedComputersWithSimilarNames() throws {
-        try XCTSkipIf(
-            true, "Not yet on the one-list screens: drives computers-clear, computers-field, computers-filter.")
         try startWithSavedComputers(large: false)
+        for port in ["2233", "2244"] {
+            XCTAssertTrue(said("build@atlas.local:" + port).waitForExistence(timeout: 4), app.debugDescription)
+        }
+        // One name that no other has needs no account under it.
+        XCTAssertFalse(said("alex@luna.invalid").exists)
         capture("Saved computers", fold: false)
-        let filter = button("computers-filter")
-        filter.tap()
-        let field = app.descendants(matching: .any)["computers-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.typeText("missing")
-        XCTAssertTrue(app.staticTexts["No matching computers"].waitForExistence(timeout: 4))
-        button("computers-clear").tap()
-        field.typeText("build atlas 2244\n")
-        let account = "build@atlas.local:2244"
-        let host = app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2244'")).firstMatch
-        XCTAssertTrue(host.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "value CONTAINS '2233'")).firstMatch.exists)
-        capture("Saved computer search", fold: false)
-        let options = button("Computer options")
-        options.tap()
-        XCTAssertTrue(app.buttons["direct-settings"].firstMatch.waitForExistence(timeout: 5))
-        capture("Saved computer controls", fold: false)
-        button("Connect").tap()
+        connectSaved("2244").tap()
         XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertTrue(app.staticTexts[account].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["build@atlas.local:2244"].exists, app.debugDescription)
         capture("Saved computer sign in", fold: false)
+        button("Close").tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(element("computers-page").exists, "The person stays where they are")
     }
 
     func testSavedComputerLargeText() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives computers-field, computers-filter.")
         try startWithSavedComputers(large: true)
         capture("Saved computers AX TR", fold: false)
-        button("computers-filter").tap()
-        let field = app.descendants(matching: .any)["computers-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
-        field.typeText("istanbul 2244\n")
-        let connect = visibleButton("Bağlan")
+        let connect = connectSaved("2244")
+        XCTAssertEqual(connect.label, "Bağlan")
+        XCTAssertGreaterThanOrEqual(connect.frame.height, 44)
         capture("Saved computer AX TR", fold: false)
-        XCTAssertGreaterThanOrEqual(connect.frame.height, 48)
         connect.tap()
         XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
         capture("Saved computer sign in AX TR", fold: false)
+    }
+
+    /// The button in the row of the saved computer with this port.
+    private func connectSaved(_ port: String) -> XCUIElement {
+        let connect = app.cells.containing(NSPredicate(format: "label CONTAINS %@", port)).firstMatch
+            .buttons["computer-act"].firstMatch
+        for _ in 0..<6 where !connect.exists || !connect.isHittable { presentedContent().swipeUp(velocity: .slow) }
+        XCTAssertTrue(connect.exists && connect.isHittable, app.debugDescription)
+        return connect
     }
 
     private func startWithSavedComputers(large: Bool) throws {
@@ -2559,16 +2597,11 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.navigationBars[large ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
     }
 
-    private func directSettings(turkish: Bool = false) {
-        // Direct is on the computer's page, one tap into Computers.
-        let computer = app.buttons["computer-Studio"].firstMatch
-        if computer.exists && computer.isHittable { computer.tap() }
-        let settings = app.buttons["direct-settings"].firstMatch
-        for _ in 0..<4 where !settings.exists || !settings.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(settings.isHittable, app.debugDescription)
-        settings.tap()
-        XCTAssertTrue(
-            app.navigationBars[turkish ? "Doğrudan" : "Direct"].waitForExistence(timeout: 4), app.debugDescription)
+    /// Moonship Direct with the fixture computer, from its page.
+    private func directSettings() {
+        openComputer()
+        visibleButton("direct-settings").tap()
+        XCTAssertTrue(app.navigationBars["Moonship Direct"].waitForExistence(timeout: 4), app.debugDescription)
     }
 
     private func findTailnet() throws {
@@ -2580,21 +2613,9 @@ final class Flows: XCTestCase {
     }
 
     private func readTailnet() {
-        let search = app.buttons["discover-computers"].firstMatch
-        // A lazy list may keep an offscreen row in the hierarchy after
-        // disconnecting. Its activation point is outside the sheet.
-        let content = presentedContent()
-        for _ in 0..<4 {
-            if search.exists
-                && content.frame.insetBy(dx: 0, dy: 4).contains(CGPoint(x: search.frame.midX, y: search.frame.midY))
-                && search.isHittable
-            {
-                break
-            }
-            content.swipeDown()
-        }
-        XCTAssertTrue(search.isHittable, app.debugDescription)
-        search.tap()
+        // The ways to add a computer are one menu.
+        button("add-computer").tap()
+        menuButton("Find One Nearby").tap()
         XCTAssertTrue(app.navigationBars["Find computers"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["lan-discover"].exists)
         capture("Find computers")
@@ -2625,15 +2646,26 @@ final class Flows: XCTestCase {
     private func pairDirect(turkish: Bool = false) throws {
         try start(turkish: turkish)
         connectSimulatedKeyboard()
-        openComputers()
-        XCTAssertTrue(app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
-        directSettings(turkish: turkish)
+        directSettings()
         capture("Direct pairing")
-        button("direct-pair").tap()
-        let confirm = app.buttons["direct-confirm"].firstMatch
+        visibleButton("direct-pair").tap()
+        let confirm = questionButton(
+            "direct-confirm", turkish ? "Terminal Erişimine İzin Ver" : "Allow Terminal Access")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         confirm.tap()
-        XCTAssertTrue(app.buttons["direct-settings"].waitForExistence(timeout: 8), app.debugDescription)
+        // The page stays, and shows how it goes.
+        XCTAssertTrue(app.buttons["direct-remove"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// What a row of a card says at its end.
+    private func cardRow(_ id: String, says words: String, timeout: TimeInterval = 8) -> Bool {
+        let row = element(id)
+        let limit = Date().addingTimeInterval(timeout)
+        repeat {
+            if row.exists, (row.label + " " + String(describing: row.value ?? "")).contains(words) { return true }
+            usleep(200_000)
+        } while Date() < limit
+        return false
     }
 
     // Decoding and counting frames alone cannot catch a black display.
@@ -2729,16 +2761,12 @@ final class Flows: XCTestCase {
 
     private func useDirectOnly(turkish: Bool = false) throws {
         try pairDirect(turkish: turkish)
-        directSettings(turkish: turkish)
-        button(turkish ? "Yalnızca Direct" : "Direct only").tap()
-        let apply = app.buttons["direct-apply"].firstMatch
-        if !apply.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(apply.isHittable, app.debugDescription)
-        apply.tap()
-        XCTAssertTrue(app.navigationBars[turkish ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["connection-live"].waitForExistence(timeout: 6), app.debugDescription)
-        XCTAssertFalse(app.buttons["Port forwarding"].exists)
-        button(turkish ? "Kapat" : "Close").tap()
+        button("direct-use").tap()
+        menuButton(turkish ? "Yalnız Direct" : "Direct Only").tap()
+        // Chosen, it is used at once: the page stays while it connects anew.
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
+        homeTab("agents")
+        openShellWorkspace()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 8), app.debugDescription)
     }
 
@@ -3235,61 +3263,55 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["live-control"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// Paired with a yes that stands by its button, measured, and let go
+    /// again on the computer too: all on one page, which stays.
     func testDirectPairingAndRevocation() throws {
         try pairDirect()
-        let active = app.staticTexts["Direct · QUIC"].firstMatch
-        directSettings()
-        XCTAssertTrue(active.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
+        XCTAssertTrue(cardRow("direct-status", says: "Paired"), app.debugDescription)
         capture("Direct transport")
-        let ping = visibleButton("direct-check")
-        if !ping.isHittable { presentedContent().swipeUp() }
-        ping.tap()
-        let result = expectation(
-            for: NSPredicate(format: "label CONTAINS 'Verified round trip' AND label CONTAINS 'ms'"),
-            evaluatedWith: ping)
-        wait(for: [result], timeout: 8)
-        XCTAssertTrue(ping.isHittable, app.debugDescription)
+        visibleButton("direct-check").tap()
+        XCTAssertTrue(cardRow("direct-check", says: " ms"), app.debugDescription)
         capture("Direct measurement")
-        let revoke = app.buttons["Revoke on Mac"].firstMatch
-        for _ in 0..<4 where !revoke.exists || !revoke.isHittable { presentedContent().swipeUp() }
-        XCTAssertTrue(revoke.isHittable, app.debugDescription)
+        visibleButton("direct-remove").tap()
+        let revoke = questionButton("direct-remove-now", "Revoke on Mac")
+        XCTAssertTrue(revoke.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Remove the pairing", fold: false)
         revoke.tap()
-        let confirmed = app.buttons.matching(identifier: "Revoke on Mac").allElementsBoundByIndex.last { $0.isHittable }
-        try XCTUnwrap(confirmed).tap()
-        XCTAssertTrue(app.buttons["direct-settings"].waitForExistence(timeout: 8), app.debugDescription)
-        directSettings()
-        XCTAssertTrue(app.buttons["direct-pair"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(active.exists)
+        XCTAssertTrue(app.buttons["direct-pair"].firstMatch.waitForExistence(timeout: 14), app.debugDescription)
+        XCTAssertTrue(cardRow("direct-status", says: "Not paired"), app.debugDescription)
+        XCTAssertFalse(app.buttons["direct-remove"].exists)
     }
 
+    /// A second connection is kept ready from the computer's page alone, and
+    /// the Terminal in front goes on as it was.
     func testStandbyWithoutEndingMyTerminal() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives terminal-overview.")
         try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        let shown = try XCTUnwrap(grid.value as? String)
         connectSimulatedKeyboard()
-        openComputers()
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+        openComputer()
         let toggle = app.switches["live-standby"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
-        let list = presentedContent()
-        if !toggle.isHittable || toggle.frame.maxY > list.frame.maxY {
-            list.swipeUp()
-        }
-        XCTAssertTrue(toggle.isHittable)
+        for _ in 0..<4 where !toggle.exists || !toggle.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(toggle.isHittable, app.debugDescription)
         waitForValue("0", of: toggle)
         let handle = toggle.coordinate(withNormalizedOffset: .init(dx: 0.91, dy: 0.5))
         handle.tap()
         waitForValue("1", of: toggle)
-        let ready = expectation(for: NSPredicate(format: "label CONTAINS 'Ready'"), evaluatedWith: toggle)
-        wait(for: [ready], timeout: 6)
-        XCTAssertTrue(toggle.isHittable)
+        visibleButton("diagnostics").tap()
+        XCTAssertTrue(cardRow("standby-status", says: "Ready"), app.debugDescription)
         capture("Standby ready")
+        button("BackButton").tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         handle.tap()
         waitForValue("0", of: toggle)
-        XCTAssertFalse(toggle.label.contains("Ready"))
-        button("Close").tap()
-        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
-        XCTAssertTrue(button("terminal-overview").label.contains("Moonship"))
-        XCTAssertTrue(try XCTUnwrap(grid.value as? String).contains("Build succeeded"))
+        visibleButton("diagnostics").tap()
+        XCTAssertTrue(element("diagnostics-page").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("standby-status").exists)
+        homeTab("agents")
+        openShellWorkspace()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertEqual(grid.value as? String, shown)
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
@@ -3633,20 +3655,13 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["workspace-tabs"].firstMatch.exists)
         capture("Terminal without SSH")
         connectSimulatedKeyboard()
-        openComputers()
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 6))
         directSettings()
-        XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["SSH only"].exists)
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC"), app.debugDescription)
+        // Without a sign-in there is nothing else to choose.
+        XCTAssertFalse(element("direct-use").exists)
         capture("Verified QR connection")
-        // On the Duo cover, the system places Back in the side controls.
-        for _ in 0..<2 {
-            let back = app.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.last { $0.isHittable }
-            try XCTUnwrap(back, app.debugDescription).tap()
-        }
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
-        visibleButton("Close").tap()
-        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 8))
+        homeTab("agents")
+        backToList()
     }
 
     func testFirstSignInPrefersDirect() throws {
@@ -3657,11 +3672,9 @@ final class Flows: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["keyboard"].waitForExistence(timeout: 12), app.debugDescription)
         connectSimulatedKeyboard()
-        openComputers()
-        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
         directSettings()
-        XCTAssertTrue(app.staticTexts["Direct · QUIC"].firstMatch.waitForExistence(timeout: 14), app.debugDescription)
-        XCTAssertTrue(app.buttons["Automatic"].firstMatch.isSelected)
+        XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
+        XCTAssertTrue(cardRow("direct-use", says: "Automatic"), app.debugDescription)
         capture("First login prefers Direct")
     }
 
@@ -3767,7 +3780,7 @@ final class Flows: XCTestCase {
             visibleButton("Manage computers").tap()
             // The ways to add a computer are one menu.
             visibleButton("add-computer").tap()
-            visibleButton("computer-pair").tap()
+            menuButton("Scan a Code").tap()
             review(true)
             let choice = app.switches["pair-add-alternate"].firstMatch
             if attempt == 1 {
@@ -3792,7 +3805,7 @@ final class Flows: XCTestCase {
             "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
         ]
         app.launch()
-        visibleButton("add-first-computer").tap()
+        enterFirstAddress()
         let address = app.textFields["computer-address"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         address.tap()
@@ -3807,57 +3820,42 @@ final class Flows: XCTestCase {
         capture("Manual sign in")
     }
 
-    func testWelcomeAndAddressInTurkish() throws {
-        try XCTSkipIf(true, "Not yet on the one-list screens: drives connection-keyboard-done, connection-port-range.")
+    /// The address form in Turkish: Return goes on to the next field, what is
+    /// wrong is said under them, and Save waits for it.
+    func testAddressFormInTurkish() throws {
         continueAfterFailure = false
         app.launchArguments = [
             "-MoonshipTestHost", "-MoonshipBlank", "-AppleLanguages", "(tr)", "-AppleLocale", "tr_TR",
         ]
         app.launch()
-        let first = button("add-first-computer")
-        XCTAssertTrue(first.isHittable)
         XCTAssertTrue(button("welcome-settings").isHittable)
-        XCTAssertEqual(first.label, "Bilgisayar ekle")
-        capture("Welcome TR")
-        first.tap()
+        enterFirstAddress(turkish: true)
         let save = button("save-computer")
-        _ = visibleButton("computer-find")
         let address = app.textFields["computer-address"].firstMatch
-        if !address.isHittable { presentedContent().swipeDown() }
-        let username = app.textFields["computer-user"].firstMatch
+        let user = app.textFields["computer-user"].firstMatch
         let port = app.textFields["computer-port"].firstMatch
+        let hint = app.staticTexts["connection-hint"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
-        XCTAssertTrue(address.waitForExistence(timeout: 4))
+        XCTAssertFalse(hint.exists)
+        capture("Address form TR", fold: false)
         address.tap()
         address.typeText("mac.local\n")
-        XCTAssertTrue(username.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertTrue(user.wait(for: \.isHittable, toEqual: true, timeout: 4))
         app.typeText("sample")
-        waitForValue("sample", of: username)
-        let accessory = app.buttons["connection-keyboard-done"].firstMatch
-        if accessory.isHittable {
-            XCTAssertLessThanOrEqual(username.frame.maxY, accessory.frame.minY - 4)
-        }
-        XCTAssertTrue(save.isEnabled)
-        capture("Connection fields TR")
-        if !port.isHittable { presentedContent().swipeUp() }
+        waitForValue("sample", of: user)
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        capture("Address form filled TR", fold: false)
         port.tap()
         port.typeText("99999")
         waitForValue("99999", of: port)
         XCTAssertFalse(save.isEnabled)
-        let hint = app.staticTexts["connection-hint"].firstMatch
-        let range = app.staticTexts["connection-port-range"].firstMatch
-        XCTAssertTrue(range.waitForExistence(timeout: 3))
-        XCTAssertTrue(range.isHittable)
+        // Said once the field is left: while it is written in, its own bar says it.
         XCTAssertFalse(hint.exists)
-        XCTAssertGreaterThanOrEqual(range.frame.minY, port.frame.maxY - 1)
-        capture("Invalid port TR")
-        let done = app.buttons["connection-keyboard-done"].firstMatch
-        XCTAssertTrue(done.isHittable)
-        done.tap()
-        XCTAssertTrue(hint.waitForExistence(timeout: 4))
-        XCTAssertFalse(range.exists)
+        address.tap()
+        XCTAssertTrue(hint.waitForExistence(timeout: 4), app.debugDescription)
         XCTAssertFalse(save.isEnabled)
-        XCTAssertTrue(app.staticTexts["Kullanıcı adı"].firstMatch.exists)
+        capture("Invalid port TR", fold: false)
     }
 
     func testKeyboardToWorkspaceInTurkish() throws {
@@ -5348,17 +5346,13 @@ final class Flows: XCTestCase {
         UIDevice.current.userInterfaceIdiom == .pad ? "you, on the iPad" : "you, on the iPhone"
     }
 
-    /// The fixture computer disconnected from Computers, back where it was.
+    /// The fixture computer disconnected on its own page; then the agents,
+    /// as they were left.
     private func disconnectStudio() {
-        button("list-computers").tap()
-        button("computer-Studio").tap()
-        let disconnect = app.buttons["Disconnect"].firstMatch
-        for _ in 0..<3 where !disconnect.exists { presentedContent().swipeUp() }
-        XCTAssertTrue(disconnect.waitForExistence(timeout: 3), app.debugDescription)
-        disconnect.tap()
-        button("BackButton").tap()
-        button("Close").tap()
-        XCTAssertTrue(app.buttons["Connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        openComputer()
+        visibleButton("computer-disconnect").tap()
+        XCTAssertTrue(app.buttons["computer-connect"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        homeTab("agents")
     }
 
     /// How many texts in the chat say exactly these words: the list's rows,
@@ -6170,15 +6164,18 @@ final class Flows: XCTestCase {
     }
 
     /// The list's head holds no rings (0.32): what each profile's plan has
-    /// left stands in More, both Claude profiles' and Codex's
+    /// left stands in More's Usage, both Claude profiles' and Codex's
     /// (MS_TEST_PROFILES=2).
     func testTheListLeavesUsageToMore() throws {
         try startProfiles(plans: "2")
         showList()
         XCTAssertFalse(element("usage-rings").exists, app.debugDescription)
-        homeTab("more")
-        for words in ["Week 81% left", "Week 24% left", "Week used up"] {
-            XCTAssertTrue(said(words).waitForExistence(timeout: 20), words)
+        openMore("more-usage")
+        XCTAssertTrue(element("usage-page").waitForExistence(timeout: 5), app.debugDescription)
+        for words in ["81% left", "24% left", "used up"] {
+            let meter = said(words)
+            for _ in 0..<4 where !meter.waitForExistence(timeout: 8) { presentedContent().swipeUp(velocity: .slow) }
+            XCTAssertTrue(meter.exists, words)
         }
         capture("More, usage", fold: false)
     }
@@ -6474,22 +6471,30 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
+    /// More's Computers and Settings each hold everything of theirs, and
+    /// each page has one way out: back.
     func testComputersAndSettingsAreOneScreenEach() throws {
         try start(list: true)
-        button("list-computers").tap()
+        openComputers()
         XCTAssertTrue(button("add-computer").exists)
+        XCTAssertFalse(app.buttons["Close"].exists)
         button("computer-Studio").tap()
-        for item in ["Disconnect", "Remove computer…", "Diagnostics"] {
+        for item in [
+            "computer-edit", "computer-login", "direct-settings", "diagnostics", "computer-disconnect",
+            "computer-remove",
+        ] {
             let control = app.buttons[item].firstMatch
             for _ in 0..<3 where !control.exists { presentedContent().swipeUp() }
             XCTAssertTrue(control.waitForExistence(timeout: 3), item)
         }
         capture("Computer", fold: false)
-        // The Duo's cover puts the back button in its side column.
-        button("BackButton").tap()
-        button("Close").tap()
-        button("list-settings").tap()
-        for item in ["Theme", "Key bar", "Lock Moonship", "Agent alerts"] {
+        openMore("list-settings")
+        XCTAssertTrue(element("settings-page").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Close"].exists)
+        for item in [
+            "settings-size", "settings-colors", "settings-key-bar", "settings-alerts", "settings-lock",
+            "settings-whats-new",
+        ] {
             let control = element(item)
             for _ in 0..<3 where !control.exists { presentedContent().swipeUp() }
             XCTAssertTrue(control.waitForExistence(timeout: 3), item)
@@ -6977,17 +6982,13 @@ final class Flows: XCTestCase {
             }
         }
 
-        showList()
-        button("list-computers").tap()
+        openComputers()
         sleep(2)
         capture("16 Computers", fold: false)
-        putAway()
-
-        showList()
-        button("list-settings").tap()
+        openMore("list-settings")
         sleep(2)
         capture("17 Settings", fold: false)
-        putAway()
+        homeTab("agents")
     }
 
     /// Folding and unfolding keeps the work as it was: the terminal in
@@ -7247,6 +7248,326 @@ final class Flows: XCTestCase {
         if parts.contains("cut") { cutPictures() }
         if parts.contains("remote") { remotelessPictures() }
         if parts.contains("behind") { behindPictures(turkish ? ", Turkish" : "") }
+    }
+
+    // MARK: More
+
+    /// The app on the fixture computer, opened on a page by its route.
+    private func startAt(_ route: String, turkish: Bool = false, extra: [String] = []) {
+        continueAfterFailure = false
+        app.launchArguments =
+            [
+                "-MoonshipTestHost", "-AppleLanguages", turkish ? "(tr)" : "(en)", "-AppleLocale",
+                turkish ? "tr_TR" : "en_US", "-MoonshipTestOpen", route,
+            ] + extra
+        app.launch()
+    }
+
+    /// Each row of More opens its page, over the list or beside it, and is
+    /// marked there; the page has one way out.
+    func testEachRowOfMoreOpensItsPage() throws {
+        try start(list: true)
+        for (row, page, title) in [
+            ("more-pulls", "pulls-page", "Pull Requests"), ("more-projects", "projects-page", "Projects"),
+            ("more-computers", "computers-page", "Computers"), ("more-usage", "usage-page", "Usage"),
+            ("list-settings", "settings-page", "Settings"),
+        ] {
+            openMore(row)
+            XCTAssertTrue(element(page).waitForExistence(timeout: 5), row)
+            XCTAssertTrue(app.navigationBars[title].exists, title)
+            XCTAssertFalse(app.buttons["Close"].exists, "\(row) has one way out")
+            marked(app.buttons[row].firstMatch)
+        }
+        // The place stands where it was left, however the person comes back.
+        homeTab("agents")
+        XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 4))
+        homeTab("more")
+        XCTAssertTrue(element("settings-page").waitForExistence(timeout: 4), app.debugDescription)
+    }
+
+    /// Connecting from a computer's own page leaves the person there: the
+    /// page shows how it goes, and More stays in front.
+    func testConnectingAComputerStaysOnItsPage() throws {
+        startAt("net:offline,more:computers/computer")
+        XCTAssertTrue(element("computer-page").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(cardRow("computer-status", says: "Offline"), app.debugDescription)
+        let connect = button("computer-connect")
+        checkPlaces(clearOf: connect)
+        capture("A computer, offline", fold: false)
+        connect.tap()
+        XCTAssertTrue(cardRow("computer-status", says: "Connected", timeout: 14), app.debugDescription)
+        XCTAssertTrue(element("computer-page").exists)
+        XCTAssertTrue(connect.waitForNonExistence(timeout: 3))
+        capture("A computer, connected", fold: false)
+        // Let go by its person it asks for its sign-in again, over the page.
+        visibleButton("computer-disconnect").tap()
+        button("computer-connect").tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForExistence(timeout: 6), app.debugDescription)
+        button("Close").tap()
+        XCTAssertTrue(app.secureTextFields["ssh-password"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(element("computer-page").exists, "The person stays where they are")
+    }
+
+    /// The same from the row of a computer in the list of them, which says
+    /// what it needs and does it.
+    func testAComputersRowConnectsItWhereItStands() throws {
+        startAt("net:offline,more:computers")
+        XCTAssertTrue(element("computers-page").waitForExistence(timeout: 15), app.debugDescription)
+        let act = button("computer-act")
+        XCTAssertEqual(act.label, "Connect")
+        XCTAssertTrue(app.buttons["why-not-connected"].exists)
+        act.tap()
+        XCTAssertTrue(act.waitForNonExistence(timeout: 14), app.debugDescription)
+        XCTAssertTrue(app.buttons["why-not-connected"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(element("computers-page").exists, "The person stays where they are")
+    }
+
+    /// A new name is saved, and the connection goes on.
+    func testAComputersNameChangesWithoutLosingItsConnection() throws {
+        try start()
+        openComputer()
+        visibleButton("computer-edit").tap()
+        let save = button("save-computer")
+        XCTAssertFalse(save.isEnabled, "Nothing was changed yet")
+        let name = app.textFields["computer-name"].firstMatch
+        for _ in 0..<4 where !name.exists || !name.isHittable { presentedContent().swipeUp() }
+        // At the end of what is written there.
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        name.typeText(" Two")
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        save.tap()
+        XCTAssertTrue(app.navigationBars["Studio Two"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(cardRow("computer-status", says: "Connected", timeout: 1), app.debugDescription)
+        XCTAssertFalse(app.buttons["computer-connect"].exists)
+    }
+
+    /// Why a computer does not connect, and the ways on from there; computers
+    /// of one name are told apart by their accounts.
+    func testWhyAComputerDoesNotConnect() throws {
+        startAt("net:gone,more:computers", extra: ["-MoonshipTestComputers"])
+        XCTAssertTrue(element("computers-page").waitForExistence(timeout: 15), app.debugDescription)
+        for port in ["2233", "2244"] {
+            XCTAssertTrue(said(port).waitForExistence(timeout: 4), app.debugDescription)
+        }
+        capture("Several computers", fold: false)
+        // Where several are not reached, first which.
+        visibleButton("why-not-connected").tap()
+        menuButton("Luna").tap()
+        XCTAssertTrue(element("why-page").waitForExistence(timeout: 5), app.debugDescription)
+        for words in ["luna.invalid", "tmux", "alex"] { XCTAssertTrue(said(words).exists, words) }
+        button("BackButton").tap()
+        // Its own page leads there too.
+        button("computer-Luna").tap()
+        visibleButton("why-not-connected").tap()
+        XCTAssertTrue(element("why-page").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(button("computer-connect").label, "Try Again")
+        checkPlaces(clearOf: button("computer-connect"))
+        capture("Why it does not connect", fold: false)
+        pageMenu().tap()
+        menuButton("Edit Computer…").tap()
+        XCTAssertTrue(app.textFields["computer-address"].waitForExistence(timeout: 5), app.debugDescription)
+        button("BackButton").tap()
+        XCTAssertTrue(element("why-page").waitForExistence(timeout: 5))
+    }
+
+    /// A page with its main action stands alone on a narrow screen: the
+    /// places are there only where its list stands beside it.
+    private func checkPlaces(clearOf action: XCUIElement) {
+        let (list, places) = (app.buttons["more-computers"].firstMatch, place("more"))
+        let beside = list.exists && list.isHittable
+        for _ in 0..<12 where (places.exists && places.isHittable) != beside {
+            RunLoop.current.run(until: Date() + 0.25)
+        }
+        XCTAssertEqual(places.exists && places.isHittable, beside, app.debugDescription)
+        XCTAssertTrue(action.isHittable)
+    }
+
+    /// Where the one computer is away a place offers to connect it, clear of
+    /// the places themselves; they stay, for this is one of them.
+    func testTheWayToConnectStandsClearOfThePlaces() throws {
+        for route in ["more:projects", "place:tasks"] {
+            startAt("net:offline," + route)
+            let connect = button("place-connect")
+            capture("A place, offline, " + route, fold: false)
+            for name in ["agents", "inbox", "tasks", "issues", "more"] {
+                let other = place(name)
+                XCTAssertTrue(other.exists && other.isHittable, name)
+                XCTAssertFalse(
+                    connect.frame.insetBy(dx: 0, dy: -4).intersects(other.frame),
+                    "\(connect.frame), \(name) \(other.frame)")
+            }
+            app.terminate()
+        }
+    }
+
+    /// A computer is removed on its page alone, once it was asked.
+    func testAComputerIsRemovedOnItsPage() throws {
+        startAt("more:computers/computer@Luna", extra: ["-MoonshipTestComputers"])
+        XCTAssertTrue(element("computer-page").waitForExistence(timeout: 15), app.debugDescription)
+        visibleButton("computer-remove").tap()
+        let now = questionButton("computer-remove-now", "Remove")
+        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Remove a computer", fold: false)
+        cancelQuestion("computer-remove-cancel")
+        XCTAssertTrue(now.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(element("computer-page").exists)
+        visibleButton("computer-remove").tap()
+        XCTAssertTrue(now.waitForExistence(timeout: 4))
+        now.tap()
+        XCTAssertTrue(app.buttons["computer-Studio"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["computer-Luna"].waitForNonExistence(timeout: 4))
+        XCTAssertFalse(element("computer-page").exists)
+    }
+
+    /// A folder of the computer becomes a project, is named anew and leaves
+    /// the list, all in the projects' own page. One with something open in it
+    /// stays, and the page's foot says why.
+    func testAProjectIsOpenedNamedAndRemovedInItsPage() throws {
+        try start(list: true)
+        openMore("more-projects")
+        let add = button("project-add")
+        XCTAssertTrue(add.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
+        add.tap()
+        let path = app.textFields["project-path"].firstMatch
+        XCTAssertTrue(path.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(button("project-save").isEnabled, "Nothing was written yet")
+        path.tap()
+        path.typeText("~/Sketchbook")
+        capture("Open a folder", fold: false)
+        button("project-save").tap()
+        XCTAssertTrue(path.waitForNonExistence(timeout: 10), app.debugDescription)
+        let row = app.buttons["project-Sketchbook"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.swipeLeft()
+        button("project-name").tap()
+        let naming = app.alerts.firstMatch
+        XCTAssertTrue(naming.waitForExistence(timeout: 4), app.debugDescription)
+        naming.textFields.firstMatch.typeText(" Two")
+        capture("Rename a project", fold: false)
+        naming.buttons["Rename"].firstMatch.tap()
+        let named = app.buttons["project-Sketchbook Two"].firstMatch
+        XCTAssertTrue(named.waitForExistence(timeout: 10), app.debugDescription)
+        named.swipeLeft()
+        button("project-remove").tap()
+        let now = questionButton("project-remove-now", "Remove")
+        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
+        capture("Remove a project", fold: false)
+        cancelQuestion("project-remove-cancel")
+        XCTAssertTrue(now.waitForNonExistence(timeout: 4) && named.exists, app.debugDescription)
+        named.swipeLeft()
+        button("project-remove").tap()
+        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
+        now.tap()
+        XCTAssertTrue(named.waitForNonExistence(timeout: 10), app.debugDescription)
+        // The fixture's own has its Terminals open.
+        app.buttons["project-Projects"].firstMatch.swipeLeft()
+        button("project-remove").tap()
+        XCTAssertTrue(said("Close the project’s Terminal").waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertFalse(now.exists)
+        capture("A project in use", fold: false)
+    }
+
+    /// A pull request opens from More's list of them, over it or beside, and
+    /// the way back leads to that list (MS_TEST_GH=lab, as below).
+    func testAPullRequestOpensFromMoreAndComesBack() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_GH"] == "lab" else {
+            throw XCTSkip("Use the scene with the lab's GitHub (MS_TEST_GH=lab).")
+        }
+        try start(list: true)
+        openMore("more-pulls")
+        let row = app.buttons["pull-row-128"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+        capture("Pull requests", fold: false)
+        row.tap()
+        XCTAssertTrue(element("pull-page").waitForExistence(timeout: 15), app.debugDescription)
+        capture("A pull request from More", fold: false)
+        // Its own pages stand over it here, not over a session.
+        let files = element("pull-files")
+        for _ in 0..<6 where !files.exists || !files.isHittable { presentedContent().swipeUp(velocity: .slow) }
+        files.tap()
+        let file = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pull-file-'")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+        file.tap()
+        XCTAssertTrue(element("pull-viewed").waitForExistence(timeout: 10), app.debugDescription)
+        back()
+        back()
+        XCTAssertTrue(element("pull-page").waitForExistence(timeout: 5), app.debugDescription)
+        back()
+        XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isHittable, app.debugDescription)
+        XCTAssertTrue(place("more").isSelected, app.debugDescription)
+    }
+
+    /// The colours of the Terminal: one of the four, seen at once.
+    func testColoursAreChosenOnTheirPage() throws {
+        try start(list: true)
+        openMore("list-settings")
+        visibleButton("settings-colors").tap()
+        XCTAssertTrue(element("colors-page").waitForExistence(timeout: 5), app.debugDescription)
+        for name in ["Light", "Dark", "OLED"] {
+            let choice = app.buttons[name].firstMatch
+            for _ in 0..<3 where !choice.exists || !choice.isHittable { presentedContent().swipeUp() }
+            choice.tap()
+            XCTAssertTrue(choice.wait(for: \.isSelected, toEqual: true, timeout: 3), name)
+            capture("Colours, " + name, fold: false)
+        }
+        button("BackButton").tap()
+        XCTAssertTrue(cardRow("settings-colors", says: "OLED"), app.debugDescription)
+    }
+
+    /// Keys leave the bar and come back into it, and the sample over them
+    /// shows the row as it is (its value names the keys in order).
+    func testTheKeyBarsSampleFollowsItsKeys() throws {
+        try start(list: true)
+        editKeyBar()
+        startKeysAnew()
+        func order() -> [String] {
+            for _ in 0..<6 where !element("bar-sample").exists { presentedContent().swipeDown() }
+            return (element("bar-sample").value as? String ?? "").components(separatedBy: ", ")
+        }
+        XCTAssertEqual(Array(order().prefix(5)), ["Escape", "Tab", "Shift Tab", "Control", "Control C"])
+        keyGroup("functions")
+        button("bar-add-key-21").tap()
+        button("BackButton").tap()
+        XCTAssertEqual(order().last, "F1")
+        capture("Key bar, F1 added", fold: false)
+        resetKeys()
+        XCTAssertFalse(order().contains("F1"))
+    }
+
+    /// A key is drawn by its grip to another place, on a Duo also past the
+    /// hinge, and stands there when the app comes again.
+    func testAKeyIsDrawnToItsPlace() throws {
+        try start(list: true)
+        editKeyBar()
+        startKeysAnew()
+        func order() -> [String] {
+            for _ in 0..<6 where !element("bar-sample").exists { presentedContent().swipeDown() }
+            return (element("bar-sample").value as? String ?? "").components(separatedBy: ", ")
+        }
+        // Down to the place of another, which goes up for it.
+        func draw(_ key: String, to other: String) {
+            let (grip, goal) = (app.buttons["Reorder " + key].firstMatch, app.buttons["Reorder " + other].firstMatch)
+            for _ in 0..<4 where !grip.isHittable || !goal.isHittable { presentedContent().swipeUp(velocity: .slow) }
+            let from = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(
+                forDuration: 0.4,
+                thenDragTo: from.withOffset(CGVector(dx: 0, dy: goal.frame.midY - grip.frame.midY + 8)),
+                withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertEqual(Array(order().prefix(3)), ["Escape", "Tab", "Shift Tab"])
+        draw("Escape", to: "Tab")
+        XCTAssertEqual(Array(order().prefix(3)), ["Tab", "Escape", "Shift Tab"], app.debugDescription)
+        // The last at the left goes to the first place at the right.
+        let hinged = app.staticTexts["Right of the Hinge"].exists
+        draw("Control C", to: "Return")
+        XCTAssertEqual(Array(order()[4...5]), ["Return", "Control C"], app.debugDescription)
+        capture("Key bar, keys drawn" + (hinged ? " past the hinge" : ""), fold: false)
+        app.terminate()
+        try start(list: true)
+        editKeyBar()
+        XCTAssertEqual(Array(order().prefix(6)), ["Tab", "Escape", "Shift Tab", "Control", "Return", "Control C"])
+        resetKeys()
+        XCTAssertEqual(Array(order().prefix(3)), ["Escape", "Tab", "Shift Tab"])
     }
 
     // MARK: Inbox, Tasks and Issues

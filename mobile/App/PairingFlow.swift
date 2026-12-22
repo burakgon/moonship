@@ -181,9 +181,11 @@ struct PairingFlow: View {
             Text("On your computer").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Group {
                 if camera == .ready {
-                    Text("In Moonship on your computer: Computers ▸ Connect a Phone…, then scan the code.")
+                    Text(
+                        "In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…, then scan the code."
+                    )
                 } else {
-                    Text("In Moonship on your computer: Computers ▸ Connect a Phone… ▸ Copy Code.")
+                    Text("In Moonship on your Mac: Settings › Computers and Phones › Connect a Phone… › Copy code.")
                 }
             }.font(.body).foregroundStyle(theme.muted)
         }
@@ -346,7 +348,7 @@ struct PairingFlow: View {
                         .accessibilityIdentifier("pair-error")
                 } else {
                     if !typing || !type.isAccessibilitySize {
-                        Text("In Moonship on your computer: Computers ▸ Connect a Phone… ▸ Copy Code.")
+                        Text("In Moonship on your Mac: Settings › Computers and Phones › Connect a Phone… › Copy code.")
                             .font(.subheadline).foregroundStyle(theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }

@@ -157,7 +157,7 @@ struct Welcome: View {
                     // Two ways first (0.31); SSH, keys and fingerprints behind the third.
                     option(
                         "Scan the Code on Your Computer", "qrcode.viewfinder",
-                        "In Moonship there: Computers ▸ Connect a Phone…"
+                        "In Moonship there: Settings › Computers and Phones › Connect a Phone…"
                     ) {
                         fleet.panel = .pairing
                     }

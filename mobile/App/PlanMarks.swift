@@ -49,6 +49,7 @@ struct LimitLine: Equatable {
     /// left of the window over its length, where both are known.
     let pace: Double?
     /// "13:00", "Thu 22:00", "26 Dec"; empty where the computer names none.
+    /// In Turkish with its ending, where it stands in a sentence.
     let resets: String
 
     /// The length of a window, where it is known.
@@ -71,7 +72,7 @@ struct LimitLine: Equatable {
     /// `now` by the computer's clock, in seconds since 1970.
     init(
         _ window: PlanWindow, now: UInt64, zone: TimeZone = .current, locale: Locale = .autoupdatingCurrent,
-        bundle: Bundle = .main
+        bundle: Bundle = .main, ending: Bool = false
     ) {
         name = PlanWords.name(window, bundle: bundle)
         let out = window.used >= 100
@@ -83,7 +84,7 @@ struct LimitLine: Equatable {
             window.resets.map {
                 ResetWords.when(
                     Date(timeIntervalSince1970: TimeInterval($0)), now: Date(timeIntervalSince1970: TimeInterval(now)),
-                    zone: zone, locale: locale, bundle: bundle, ending: false)
+                    zone: zone, locale: locale, bundle: bundle, ending: ending)
             } ?? ""
     }
 }
@@ -346,20 +347,26 @@ struct LimitRows: View {
 struct LimitBar: View {
     let line: LimitLine
     var height: CGFloat = 7
+    /// In place of the ink its words are said in.
+    var fill: Color?
 
     var body: some View {
         GeometryReader { box in
             let width = box.size.width
             ZStack(alignment: .leading) {
                 Capsule().fill(Ink.rule)
-                Capsule().fill(line.ink.color).frame(width: width * line.share)
+                Capsule().fill(fill ?? line.ink.color).frame(width: width * line.share)
+            }
+            // The tick stands over the bar, which is as high without one.
+            .frame(height: height)
+            .overlay(alignment: .leading) {
                 if let pace = line.pace {
                     RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.55))
                         .frame(width: 2, height: height + 6)
                         .offset(x: min(max(0, width * pace - 1), width - 2))
                 }
             }
-            .frame(height: height).frame(maxHeight: .infinity)
+            .frame(maxHeight: .infinity)
         }
         .frame(height: height + 6)
         .accessibilityHidden(true)

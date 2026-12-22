@@ -40,7 +40,11 @@ final class Projects {
     private(set) var catalog: ProjectCatalog? { didSet { profiles = catalog?.profiles } }
     /// The computer's profiles (0.25), as its list has them or as it told
     /// them since; nil for a computer of before them.
-    var profiles: [AgentProfile]?
+    var profiles: [AgentProfile]? { didSet { if let profiles { known = profiles } } }
+    /// Those it told last, and the projects with their work, also while it is
+    /// away or reached anew: `profiles` and `groups` hold what holds now.
+    private(set) var known = [AgentProfile]()
+    private(set) var told = [Group]()
     private(set) var failure: String?
     private(set) var saving = false
     /// What comes next for each workspace, as last read in this connection.
@@ -85,6 +89,11 @@ final class Projects {
         saving = false
         refreshAfterSave = false
         legacy = false
+    }
+
+    /// Another account's work is not this one's.
+    func forget() {
+        (rows, groups, told, labels, ungrouped, known) = ([], [], [], [:], [], [])
     }
 
     func retry(on host: Computer) {
@@ -269,8 +278,9 @@ final class Projects {
         }
         if catalog == nil { rows = groups.flatMap(\.workspaces) }
         if (catalog != nil || !rows.isEmpty) && self.rows != rows { self.rows = rows }
-        if self.groups != groups {
-            self.groups = groups
+        if self.groups != groups { self.groups = groups }
+        if (catalog != nil || failure != nil) && told != groups {
+            told = groups
             labels = Self.distinctNames(groups)
         }
         let remaining = order.filter { !grouped.contains($0) }
@@ -311,7 +321,7 @@ final class Projects {
     /// The letters and the hue of a project's tile: those it chose in its
     /// settings (0.29), else those its name gives, as the list draws it.
     func tile(root: String) -> (letters: String, hue: Int)? {
-        guard let group = groups.first(where: { $0.id == Data(root.utf8) }) else { return nil }
+        guard let group = told.first(where: { $0.id == Data(root.utf8) }) else { return nil }
         let items = group.workspaces.compactMap(\.workspace)
         let hue =
             items.lazy.compactMap(\.colour).first.flatMap(ProjectHue.index)
@@ -545,118 +555,6 @@ extension Fleet {
                     notice = error.localizedDescription
                 }
             }
-        }
-    }
-}
-
-struct AddProject: View {
-    let host: Computer
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        ProjectFolderForm(host: host) { _ in
-            if case .addProject(host.id) = fleet.panel { fleet.panel = nil }
-        }
-        .sheetTitle("Add project")
-    }
-}
-
-/// Saves a folder of the computer in Projects. What asked for it goes on with
-/// the workspace, where the computer's answer tells which one it is.
-struct ProjectFolderForm: View {
-    let host: Computer
-    let added: (ProjectWorkspace?) -> Void
-    @State private var folder = ""
-    @State private var error: String?
-    @State private var connection: UUID?
-    @State private var browsing = false
-    @State private var origin = ""
-    @FocusState private var focused: Bool
-
-    private var valid: Bool {
-        let path = folder
-        return (path.hasPrefix("/") || path.hasPrefix("~/") || path == "~")
-            && path.utf8.count <= 4096 && host.canInteract
-            && host.connectionID == connection && !host.projects.saving
-    }
-
-    var body: some View {
-        Group {
-            if !host.canInteract || (connection != nil && connection != host.connectionID) {
-                Text(verbatim: WorkspaceIssue.offline.localizedDescription).padding()
-            } else if let failure = host.projects.failure {
-                RetryNotice(error: failure) { host.projects.retry(on: host) }
-            } else {
-                Form {
-                    Section {
-                        Label(host.profile.name, systemImage: "laptopcomputer")
-                        Text(verbatim: host.profile.accountLabel).font(.caption.monospaced()).foregroundStyle(
-                            .secondary)
-                    }
-                    Section {
-                        TextField("~/Projects", text: $folder).literalInput().focused($focused)
-                            .accessibilityLabel("Folder on computer")
-                            .accessibilityIdentifier("project-path")
-                            .onSubmit { focused = false }
-                        if let terminal = host.selectedTerminal, !terminal.facts.folder.isEmpty {
-                            Button("Browse folders", systemImage: "folder") {
-                                focused = false
-                                origin = terminal.facts.folder
-                                browsing = true
-                            }
-                            .accessibilityIdentifier("project-browse")
-                        }
-                    } header: {
-                        Text("Folder on computer")
-                    } footer: {
-                        Text("Choose an existing folder. Git is optional.")
-                    }
-                    if let error { Text(verbatim: error).foregroundStyle(StatusInk.error.color) }
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .bottom) {
-                    Button(action: save) {
-                        Label("Add project", systemImage: "folder.badge.plus")
-                            .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 38)
-                    }
-                    .prominentAction().buttonBorderShape(.capsule)
-                    .accessibilityIdentifier("project-save")
-                    .disabled(!valid)
-                    .padding(.horizontal).padding(.vertical, 8).background(.bar)
-                }
-            }
-        }
-        .onAppear { if connection == nil { connection = host.connectionID } }
-        .navigationDestination(isPresented: $browsing) {
-            if let terminal = host.selectedTerminal, host.connectionID == connection {
-                ProjectFolders(host: host, terminal: terminal, folder: origin) { choice in
-                    folder = choice.path
-                    browsing = false
-                }
-            } else {
-                Text(verbatim: WorkspaceIssue.changed.localizedDescription).padding()
-            }
-        }
-    }
-
-    private func save() {
-        guard valid else { return }
-        let path = folder
-        focused = false
-        error = nil
-        Task {
-            do {
-                guard connection == host.connectionID else { throw WorkspaceIssue.changed }
-                let before = Set((host.projects.catalog?.workspaces ?? []).map(\.id))
-                try await host.projects.update(on: host) { try await $0.addProject(path) }
-                // The computer spells the home folder out. One that was saved
-                // already is found by its end.
-                let list = host.projects.catalog?.workspaces ?? []
-                let end = path == "~" ? "/" : String(path.drop { $0 == "~" })
-                added(
-                    list.first { !before.contains($0.id) }
-                        ?? list.filter { $0.folder.hasSuffix(end) }.min { $0.folder.utf8.count < $1.folder.utf8.count })
-            } catch { self.error = error.localizedDescription }
         }
     }
 }

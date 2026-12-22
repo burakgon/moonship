@@ -869,7 +869,8 @@ struct HostLine: View {
 
     private var line: NetLine? {
         let name = host.profile.name
-        let connect = { fleet.connect(host) }
+        // A page in a place that holds no work keeps the person there.
+        let connect = { if fleet.homeTab.holdsWork { fleet.connect(host) } else { fleet.reconnect(host) } }
         switch host.state {
         case .online: return nil
         case .dialing: return NetLine(.dialing, text: Text("Connecting to \(name)"))

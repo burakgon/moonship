@@ -324,11 +324,15 @@ private func line(_ json: String) -> [String: ChatValue] {
 
         // The watcher's list: rows without a workspace or a number go.
         let notes = PullNote.list(.object(line(#"""
-            {"version":1,"pulls":[{"workspace":"w1","number":12,"state":"open","checks":"failing","conflict":true},
+            {"version":1,"pulls":[{"workspace":"w1","number":12,"state":"open","checks":"failing","conflict":true,
+               "title":"Draw less","url":"https://example.com/12"},
               {"workspace":"","number":3},{"number":4},{"workspace":"w2","number":"5"},
-              {"workspace":"w3","number":7}]}
+              {"workspace":"w3","number":7,"url":"file:///etc"}]}
             """#)))
         #expect(notes.keys.sorted() == ["w1", "w3"] && notes["w1"]?.conflict == true && notes["w3"]?.state == "open")
+        #expect(notes["w1"]?.title == "Draw less" && notes["w1"]?.page?.host == "example.com")
+        // One that does not say is called by its number, and what is no web address opens nothing.
+        #expect(notes["w3"]?.title == "" && notes["w3"]?.page == nil)
         #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
     }
 

@@ -25,9 +25,11 @@ Moonship, or any computer you reach over SSH.
   the host key's fingerprint on the computer. Choose **Moonship** for its
   workspaces and agents, or SSH, tmux, Zellij or Herdr for a plain session.
 
-**More** lists your computers, each with its Moonship's version, and **Add
-computer**. The **…** beside one renames, disconnects or removes it; **Why
-can't I connect?** says what was tried and what to look at.
+**More → Computers** lists them, each with its Moonship's version, and **Add
+Computer**. A row opens the computer's page: how it is connected, its name
+and address, sign-in, Moonship Direct, Diagnostics, **Disconnect** and
+**Remove Computer…**. For one that is not reached, **Why Can't I Connect?**
+says what was tried, what answered and what to look at.
 
 ## Moonship Direct on a Mac
 
@@ -171,10 +173,18 @@ fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close tab, ⌘P
 search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G
 Changes, ⇧⌘C copy mode.
 
-## Settings
+## More
 
-Theme (System, Light, Dark, OLED or an imported Ghostty or iTerm theme),
-font and size, the key bar, lock, agent alerts, and What's New.
+**Pull Requests** are those open in your workspaces. **Projects** opens a
+folder as one; a swipe renames it or takes it off the list, and its files
+stay. **Usage** shows what each plan has left: every limit with a bar, a
+mark where an even pace would stand, and when it starts anew.
+
+**Settings** holds font and size, colors (System, Light, Dark, OLED or an
+imported Ghostty or iTerm theme), the key bar, agent alerts, lock, and
+What's New. **Key Bar** shows the row as the Terminal has it: take a key
+out, put another in, or drag one to its place, on a foldable past the hinge
+too.
 
 ## Build and install
 

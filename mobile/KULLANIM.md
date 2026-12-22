@@ -17,24 +17,28 @@ değiştirdiğini oku, gönder ve sıradaki işi başlat. Uygulama Türkçe ve
 Ajanlarının çalıştığı bilgisayarı ekle: Moonship kurulu bir Mac veya
 Linux bilgisayar ya da SSH ile ulaştığın herhangi bir bilgisayar.
 
-- **Kod tara:** Mac’te **Computers → Connect phone**’daki kodu tara.
-  İzin vermeden önce iki cihazdaki altı haneyi karşılaştır.
-- **Kod gir:** Kamera yoksa bilgisayarda **Copy code**’u seç ve
-  kodu telefonda yapıştır.
-- **Yakındakini bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
-- **SSH:** Adres, hesap ve parola ya da anahtar ister. Sunucu anahtarının
-  parmak izini bilgisayarda doğrula. Çalışma alanları ve ajanlar için
-  **Moonship**’i, düz bir oturum için SSH, tmux, Zellij veya Herdr’ı seç.
+- **Kod Tara:** Kodu bilgisayarda Settings › Computers and Phones’daki
+  **Connect a Phone…** gösterir. Mac’te izin vermeden önce iki aygıttaki
+  altı haneyi karşılaştır.
+- **Kod Gir:** Mac’te **Copy code** ile kopyaladığın kodu alır.
+- **Yakındakini Bul:** Bu ağdaki ve Tailscale’deki bilgisayarları listeler.
+- **Adres Gir (SSH):** Hesap ve parola ya da anahtar ister. Sunucu
+  anahtarının parmak izini bilgisayarda doğrula. Çalışma alanları ve ajanlar
+  için **Moonship**’i, düz bir oturum için SSH, tmux, Zellij veya Herdr’ı seç.
 
-Listenin üstündeki **Bilgisayarlar** her bilgisayarın sayfasını açar:
-bağlantısı, Moonship Direct, giriş, Bağlantıyı kes, Kaldır ve Tanılama.
+**Diğer → Bilgisayarlar** her bilgisayarın sayfasını açar: nasıl bağlı
+olduğu, adı ve adresi, giriş, Moonship Direct, Tanılama, **Bağlantıyı
+Kes** ve **Bilgisayarı Kaldır…**. Ulaşılamayan bir bilgisayarda **Neden
+Bağlanamıyorum?** neyin denendiğini, neyin yanıt verdiğini ve bilgisayarda
+neye bakacağını söyler.
 
 ## Mac’te Moonship Direct
 
 Direct, Moonship’in Mac’e kendi bağlantısıdır: özel ağlarda veya
 Tailscale’de UDP 47761. Eşleme telefona kabuğuna ve dosyalarına en çok 90
 gün erişim verir; anahtar telefonda kalır. Bir telefonun erişimini Mac’te
-**Moonship → Moonship Direct…** içinden kaldır. Ekranlar Direct ister.
+Settings › Computers and Phones’daki **Revoke** kaldırır. Ekranlar Direct
+ister.
 
 ## Liste
 
@@ -142,7 +146,7 @@ bunu ve geri dönüş yolunu söyler.
 
 ### Bilgisayarları ve sunucuları bul
 
-**Yakındakini bul** bu ağdaki ve Tailscale’deki bilgisayarları listeler.
+**Yakındakini Bul** bu ağdaki ve Tailscale’deki bilgisayarları listeler.
 Tarayıcı, bilgisayarda çalışan geliştirme sunucularını gösterir; birini
 açmak onu bir tünelle telefona getirir. Satırını kaydırınca çıkan
 **Tüneli Kapat** bunu bitirir ve sayfalarını kapatır.
@@ -168,11 +172,22 @@ kendi tarafında kalır. Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme
 kapat, ⌘P ara, ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘]
 sekmeler, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu.
 
-## Ayarlar
+## Diğer
 
-Tema (Sistem, Açık, Koyu, OLED veya içe aktarılan bir Ghostty ya da iTerm
-teması), yazı tipi ve boyutu, tuş çubuğu, kilit, ajan bildirimleri,
-Yenilikler ve açık kaynak lisansları.
+**Diğer** bütün çalışma alanlarının pull request’lerini; projeleri (bir
+klasör açılır, adı değişir veya listeden kaldırılır, dosyaları kalır);
+bilgisayarları; kullanımı ve **Ayarlar**’ı tutar: yazı tipi ve boyutu,
+renkler (Sistem, Açık, Koyu, OLED veya içe aktarılan bir Ghostty ya da
+iTerm teması), tuş çubuğu, ajan bildirimleri, kilit, Yenilikler ve açık
+kaynak lisansları.
+
+**Tuş Çubuğu** tuşları Terminal’de durdukları gibi gösterir. Bir tuşu
+çıkar, başka birini ekle veya yerine sürükle; katlanan bir telefonda
+menteşenin öbür yanına da geçer.
+
+**Kullanım** her planda kalanı gösterir: her sınırın çubuğu, eşit bir
+hızın nerede duracağını gösteren bir çizgi ve sınırın ne zaman
+yenileneceği.
 
 ## Derle ve yükle
 

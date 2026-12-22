@@ -18,6 +18,36 @@ struct ReleasePreview {
         return config
     }
 
+    /// The last release's notes: from GitHub, or in a test's simulator those
+    /// that the test was started with, so that none asks the network.
+    static func latest() async throws -> Self {
+        #if DEBUG && targetEnvironment(simulator)
+            if let given = try given(ProcessInfo.processInfo.arguments) { return given }
+        #endif
+        return try await fetch()
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+        /// `-MoonshipTestRelease VERSION`: notes of a release that is none;
+        /// `none` in the version's place: they do not come.
+        static func given(_ arguments: [String]) throws -> Self? {
+            guard let at = arguments.firstIndex(of: "-MoonshipTestRelease"), at + 1 < arguments.count else {
+                return nil
+            }
+            let version = arguments[at + 1]
+            guard version != "none" else { throw URLError(.notConnectedToInternet) }
+            let notes = """
+                ## \(version) · 2026-12-20
+                ### Phone
+                - Every workspace of every computer is in one list.
+                - Pull requests, projects and computers have pages of their own under More.
+                ### Computers
+                - A computer that does not connect says what was tried and what answered.
+                """
+            return try Self(Data(notes.utf8), version: version)
+        }
+    #endif
+
     static func fetch() async throws -> Self {
         let latest = "https://github.com/burakgon/moonship/releases/latest/download/release-notes.md"
         guard let url = URL(string: latest) else { throw URLError(.badURL) }
@@ -45,6 +75,15 @@ struct ReleasePreview {
     let version: String
     let date: String
     let entries: [Entry]
+
+    /// Its day as people write it: "20 December 2026".
+    func day(locale: Locale = .autoupdatingCurrent) -> String {
+        let form = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+        guard let day = try? Date(date, strategy: form) else { return date }
+        var style = Date.FormatStyle(date: .long, time: .omitted, locale: locale)
+        style.timeZone = .gmt
+        return day.formatted(style)
+    }
 
     fileprivate static func numeric(_ version: String) -> Bool {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)

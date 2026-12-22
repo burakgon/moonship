@@ -238,7 +238,13 @@ public struct PullNote: Equatable, Sendable {
     /// failing, running, passing or none.
     public let checks: String
     public let conflict: Bool
+    /// changes, approved, required or none.
     public let review: String
+    /// What it is called and where it stands on GitHub; empty where the
+    /// computer does not say.
+    public let title: String
+    private let url: String
+    public var page: URL? { url.hasPrefix("https://") || url.hasPrefix("http://") ? URL(string: url) : nil }
 
     /// Each workspace's of a `pulls` answer.
     public static func list(_ answer: ChatValue) -> [String: PullNote] {
@@ -250,7 +256,8 @@ public struct PullNote: Equatable, Sendable {
             notes[workspace] = PullNote(
                 workspace: workspace, number: number, state: item["state"]?.string ?? "open",
                 checks: item["checks"]?.string ?? "none", conflict: item["conflict"]?.bool ?? false,
-                review: item["review"]?.string ?? "none")
+                review: item["review"]?.string ?? "none", title: String((item["title"]?.string ?? "").prefix(512)),
+                url: item["url"]?.string ?? "")
         }
         return notes
     }

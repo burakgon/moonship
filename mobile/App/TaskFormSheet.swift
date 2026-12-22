@@ -831,6 +831,8 @@ struct TaskFormSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(host?.agentProfiles == nil)
+        // Labelled content reads as words alone, also in a button.
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("task-form-agent")
     }
 

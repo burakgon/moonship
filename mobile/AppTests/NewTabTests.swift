@@ -84,13 +84,13 @@ import Testing
         func inEnglish(_ w: PlanWindow) -> String { PlanWords.left(w, now: now, zone: zone, locale: gb, bundle: english) }
         func inTurkish(_ w: PlanWindow) -> String { PlanWords.left(w, now: now, zone: zone, locale: gb, bundle: tr) }
         #expect(inEnglish(window(76, saturday)) == "24% left · resets Sat 00:00")
-        #expect(inTurkish(window(76, saturday)) == "%24 kaldı · Cmt 00:00'da sıfırlanır")
+        #expect(inTurkish(window(76, saturday)) == "%24 kaldı · Cmt 00:00’da sıfırlanır")
         #expect(inEnglish(window(100, saturday)) == "used up · resets Sat 00:00")
-        #expect(inTurkish(window(100, saturday)) == "bitti · Cmt 00:00'da sıfırlanır")
+        #expect(inTurkish(window(100, saturday)) == "bitti · Cmt 00:00’da sıfırlanır")
         #expect(inEnglish(window(76, today)) == "24% left · resets 18:00")
-        #expect(inTurkish(window(76, today)) == "%24 kaldı · 18:00'de sıfırlanır")
+        #expect(inTurkish(window(76, today)) == "%24 kaldı · 18:00’de sıfırlanır")
         #expect(inEnglish(window(76, later)) == "24% left · resets 28 Dec")
-        #expect(inTurkish(window(76, later)) == "%24 kaldı · 28 Aralık'ta sıfırlanır")
+        #expect(inTurkish(window(76, later)) == "%24 kaldı · 28 Aralık’ta sıfırlanır")
         #expect(inEnglish(window(76, nil)) == "24% left" && inTurkish(window(100, nil)) == "bitti")
         #expect(PlanWords.name(window(1, nil), bundle: tr) == "Haftalık")
         // The row's window first, then the rest in the computer's order.

@@ -8,10 +8,12 @@ import SwiftUI
 /// one chosen; nothing under any other. A row's `listRowBackground`.
 struct RowFace: View {
     let lit: Bool
+    var corner: CGFloat = 12
+    var inset = Measure.gap
 
     var body: some View {
         if lit {
-            RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.12)).padding(.horizontal, Measure.gap)
+            RoundedRectangle(cornerRadius: corner).fill(Color.primary.opacity(0.12)).padding(.horizontal, inset)
         } else {
             Color.clear
         }
@@ -36,7 +38,7 @@ extension Fleet {
         }
         switch host.state {
         case .login: panel = .login(host.id)
-        case .verify, .replaced, .stopped: panel = .connections
+        case .verify, .replaced, .stopped: panel = .connection(host.id)
         default: break
         }
     }

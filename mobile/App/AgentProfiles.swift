@@ -159,7 +159,7 @@ enum PlanWords {
 
 /// When a window starts anew, in the phone's zone and words: today's as
 /// the time alone, this week's with its day, a later one as its date. In
-/// Turkish with the ending the time or month is read with, `Cmt 00:00'da`,
+/// Turkish with the ending the time or month is read with, `Cmt 00:00’da`,
 /// where `ending`: a limit's row says the time alone.
 enum ResetWords {
     static func when(
@@ -190,7 +190,7 @@ enum ResetWords {
             days > 6
             ? ["ta", "ta", "ta", "da", "ta", "da", "da", "ta", "de", "de", "da", "ta"][(parts.month ?? 1) - 1]
             : read(parts.minute.flatMap { $0 == 0 ? nil : $0 } ?? parts.hour ?? 0)
-        return words + "'" + ending
+        return words + "’" + ending
     }
 
     /// The locative ending of a number as it is read, 0 to 59.
