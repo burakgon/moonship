@@ -56,6 +56,40 @@ import Testing
         #expect(older.older && older.tasks.isEmpty)
     }
 
+    /// Runs that did not come are said to be missing until they do; the
+    /// newest is known from the list all the same.
+    @Test func runsThatDoNotComeAreToldApartFromNone() async throws {
+        func answer(_ runs: String) throws -> ChatValue { try told(#"{"version":1,"runs":[\#(runs)]}"#) }
+        let first = try list(task("t1", "Nightly", #""on":true,"last":{"run":"r2","end":"done"}"#))
+        let mac = AskedComputer { $0[1] == "history" ? .failure(.silence) : .success(first) }
+        let book = TaskBook()
+        await book.read(mac.ask)
+        await book.history("t1", mac.ask)
+        #expect(book.untold == ["t1"])
+        #expect(try book.runs(of: #require(book.task("t1"))).map(\.id) == ["r2"])
+        // Asked again, that is said no longer.
+        let two = try answer(#"{"run":"r2","end":"done"},{"run":"r1","end":"failed"}"#)
+        mac.answers = { _ in .success(two) }
+        mac.holds = { _ in true }
+        async let again: Void = book.history("t1", mac.ask)
+        await mac.held(1)
+        #expect(book.untold.isEmpty)
+        mac.letGo()
+        await again
+        #expect(try book.runs(of: #require(book.task("t1"))).map(\.id) == ["r2", "r1"])
+        // One that began since is told with the list; what was read stays.
+        let next = try list(task("t1", "Nightly", #""on":true,"last":{"run":"r3","end":"running"}"#))
+        mac.holds = { _ in false }
+        mac.answers = { $0[1] == "history" ? .failure(.silence) : .success(next) }
+        await book.read(mac.ask)
+        await book.history("t1", mac.ask)
+        #expect(try book.runs(of: #require(book.task("t1"))).map(\.id) == ["r3", "r2", "r1"])
+        #expect(book.untold == ["t1"])
+        // One lost with the connection is asked for over the next.
+        await book.history("t1", mac.ask, here: { false })
+        #expect(book.untold.isEmpty)
+    }
+
     /// The switch stands as it was pressed last, however fast; the presses
     /// between are not sent.
     @Test func theLastPressOfASwitchIsTheOneThatStands() async throws {

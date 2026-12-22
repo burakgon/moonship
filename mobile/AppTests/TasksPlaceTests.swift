@@ -44,6 +44,24 @@ import XCTest
         XCTAssertTrue(stage.takes("task-new"))
     }
 
+    /// The runs of a task that did not come were not spoken of, as if it had
+    /// no others than its last.
+    func testRunsThatCouldNotBeReadAreSaidToBe() async throws {
+        let tasks = list(task)
+        // What is no answer of this kind is taken for words that refuse.
+        var runs = "The store is busy."
+        let stage = try await Stage(["tasks": { $0[1] == "history" ? runs : tasks }])
+        defer { stage.close() }
+        stage.fleet.openTask("t1", on: stage.host)
+        let words = String(localized: "Its runs could not be read")
+        try await stage.until("It is not said that they could not be read") { stage.says(words) }
+        runs = #"{"version":1,"runs":[{"run":"r1","end":"done","began":1796990000,"ended":1796990252}]}"#
+        try await stage.press("task-runs-again")
+        try await stage.until("The runs do not come back") {
+            stage.label("task-run-r1") != nil && !stage.says(words)
+        }
+    }
+
     /// One that has none, and runs none, says why.
     func testAComputerThatRunsNoneSaysWhy() async throws {
         let off = "This computer's Moonship does not run scheduled tasks: it is off."

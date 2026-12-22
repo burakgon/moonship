@@ -505,7 +505,7 @@ struct TaskPage: View {
         // Taken away elsewhere, there is nothing left to ask about.
         .onChange(of: task == nil) { _, gone in if gone { deleting = nil } }
         .task(id: Told(run: task?.last?.id, end: task?.last?.end, running: task?.running, reached: host.canInteract)) {
-            if host.canInteract { await book?.history(id, host.projectAnswer) }
+            if host.canInteract { await book?.history(id, on: host) }
         }
         .task(id: Asked(of: task?.place, reached: host.canInteract)) {
             guard host.canInteract else { return }
@@ -514,7 +514,7 @@ struct TaskPage: View {
         }
         .refreshable {
             await book?.read(host)
-            await book?.history(id, host.projectAnswer)
+            await book?.history(id, on: host)
             await readTalk()
         }
     }
@@ -595,9 +595,9 @@ struct TaskPage: View {
 
     private func warning(_ words: String) -> some View { Text(verbatim: words).foregroundStyle(Ink.waitingText) }
 
-    private func history(_ task: ScheduledTask, _ book: TaskBook) -> some View {
-        let runs = book.runs[task.id] ?? task.last.map { [$0] } ?? []
-        return Section {
+    @ViewBuilder private func history(_ task: ScheduledTask, _ book: TaskBook) -> some View {
+        let runs = book.runs(of: task)
+        Section {
             if runs.isEmpty { Text("No runs yet.").foregroundStyle(Ink.secondary) }
             ForEach(everyRun ? runs : Array(runs.prefix(Self.runsShown))) { run in
                 RunLine(
@@ -610,6 +610,18 @@ struct TaskPage: View {
             }
         } header: {
             CardTitle("History")
+        }
+        // What is known of them stands over it: the newest is told with its task.
+        if host.canInteract && book.untold.contains(task.id) {
+            Section {
+                NetLine(
+                    .failed, text: Text("Its runs could not be read"), actionTitle: Text("Try Again"),
+                    actionID: "task-runs-again"
+                ) {
+                    Task { await book.history(task.id, on: host) }
+                }
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
         }
     }
 

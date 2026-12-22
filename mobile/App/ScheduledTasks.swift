@@ -27,6 +27,8 @@ final class TaskBook {
     /// The computer is of before scheduled tasks.
     private(set) var older = false
     private(set) var runs = [String: [TaskRun]]()
+    /// The tasks whose runs were asked for and did not come.
+    private(set) var untold = Set<String>()
     /// The order each task is on, while it goes: "run", "stop".
     private(set) var orders = [String: String]()
     /// The switches as the person set them, until the computer's list says
@@ -106,14 +108,34 @@ final class TaskBook {
         return TaskForm.day(year: day.year ?? 2026, month: day.month ?? 1, day: day.day ?? 1)
     }
 
-    func history(_ id: String, _ ask: Ask) async {
+    func history(_ id: String, on host: Computer) async {
+        await history(id, { await host.projectAnswer($0) }, here: { host.canInteract })
+    }
+
+    /// `here`: its computer can be asked. An answer that was lost with the
+    /// connection is asked for again over the next one.
+    func history(_ id: String, _ ask: Ask, here: () -> Bool = { true }) async {
         asked += 1
         let stamp = asked
-        guard case .success(let answer) = await ask(["tasks", "history", id]), let list = TaskRun.history(answer),
-            stamp > landedRuns[id] ?? 0
-        else { return }
+        untold.remove(id)
+        let answer = await ask(["tasks", "history", id])
+        guard stamp > landedRuns[id] ?? 0 else { return }
+        guard case .success(let told) = answer, let list = TaskRun.history(told) else {
+            // Of a page that closed, nothing is said.
+            if here() && !Task.isCancelled { untold.insert(id) }
+            return
+        }
         landedRuns[id] = stamp
+        untold.remove(id)
         runs[id] = list
+    }
+
+    /// The runs of a task as far as they are known, newest first. One that
+    /// only the list tells began since they came.
+    func runs(of task: ScheduledTask) -> [TaskRun] {
+        guard let all = runs[task.id] else { return task.last.map { [$0] } ?? [] }
+        guard let last = task.last, landed > landedRuns[task.id] ?? 0 else { return all }
+        return [last] + all.filter { $0.id != last.id }
     }
 
     /// Switches a task on or off. The switch stands as it was pressed last,

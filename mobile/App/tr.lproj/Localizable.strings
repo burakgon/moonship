@@ -1470,6 +1470,7 @@
 "Added by a program; switch it on to let it run" = "Bir program ekledi; çalışması için açın";
 "No tasks" = "Görev yok";
 "The tasks could not be read" = "Görevler okunamadı";
+"Its runs could not be read" = "Çalıştırmaları okunamadı";
 "Run an agent on a schedule." = "Bir ajanı belirli zamanlarda çalıştırın.";
 "Open Its Conversation" = "Konuşmasını Aç";
 "Edit…" = "Düzenle…";
