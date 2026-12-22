@@ -2654,6 +2654,7 @@ impl IssuesPage {
             }
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+                let primary = held == modifiers::COMMAND || cfg!(target_os = "linux") && held == modifiers::CONTROL;
                 if !key.composing && key.code == 0x35 {
                     let (searching, writing) = (self.focus == Some(Spot::Search), self.new.is_some() || self.editing.is_some());
                     // Esc: a search first, then the page.
@@ -2729,7 +2730,7 @@ impl IssuesPage {
                         }
                     }
                     Some(Spot::EditBody) => {
-                        if enter && held == modifiers::COMMAND {
+                        if enter && primary {
                             return self.press(&waker, Spot::SaveEdit, &l);
                         }
                         if let (Some(r), Some((_, body))) = (self.field_rect(&l, &Spot::EditBody), &mut self.editing) {
@@ -2737,7 +2738,7 @@ impl IssuesPage {
                         }
                     }
                     Some(spot @ (Spot::Comment | Spot::Body)) => {
-                        if enter && held == modifiers::COMMAND {
+                        if enter && primary {
                             return self.press(&waker, if spot == Spot::Comment { Spot::Send } else { Spot::Make }, &l);
                         }
                         if let Some(r) = self.field_rect(&l, &spot) {

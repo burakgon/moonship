@@ -5,6 +5,10 @@
 //! of the tasks is off: nothing runs.
 use super::*;
 
+/// ⌘Return as a keyboard here sends it: Ctrl+Return on Linux, as the
+/// buttons it stands for say there.
+const COMMAND_RETURN: &str = if cfg!(target_os = "linux") { "key down 24 40000 0d 0d 0d" } else { "key down 24 100000 0d 0d 0d" };
+
 /// Orbit, a Git project on GitHub with a Terminal in it, the stand-in `gh`
 /// with its three issues, and the picture one of them shows.
 fn orbit(host: &Client) {
@@ -72,6 +76,29 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     app.ask("command 401");
     see(&mut app, "What you wrote before is back, as you left it.");
     assert!(app.scene().contains(" Weekly notes\n"), "{}", app.scene());
+}
+
+/// A new task is saved from where it is written with the keys its Save says:
+/// from its words, in which Return alone begins a line, and from its name.
+#[test]
+fn a_new_task_is_saved_from_its_fields_with_the_keys_its_button_says() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    for (name, last) in [("Nightly review", "Words"), ("Weekly notes", "Name")] {
+        new_form(&mut app);
+        app.click("tasks field Words");
+        app.ask("commit Review the commits since yesterday.");
+        see(&mut app, "Review the commits since yesterday.");
+        app.click("tasks field Name");
+        app.ask(&format!("commit {name}"));
+        see(&mut app, &format!(" {name}\n"));
+        app.click(&format!("tasks field {last}"));
+        app.ask(COMMAND_RETURN);
+        see(&mut app, &format!("\ntasks row {name} "));
+    }
+    assert_eq!(host.ok(&["tasks", "list"]).matches(r#""words":"Review the commits since yesterday.""#).count(), 2);
 }
 
 #[test]
@@ -1120,7 +1147,7 @@ fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it
     see(&mut app, " Seen on an iPad too.\n");
     std::fs::write(host.0.join("slow"), "").unwrap();
     // ⌘Return sends it from its field, as Comment.
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     until(|| host.0.join("gh-state/comments-41").exists());
     // Another issue read while it is answered, and words written for it:
     // the answer leaves them.
@@ -1219,7 +1246,7 @@ fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
     app.click("issues field Comment");
     app.ask("commit Seen on an iPad too.");
     // ⌘Return sends it from its field, as Comment.
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     until(|| !comments(41).is_empty());
     // Pull Requests over the page, and Issues again.
     app.ask("command 121");
@@ -1231,7 +1258,7 @@ fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
     see(&mut app, " Commenting…");
     assert!(field(&mut app, " Seen on an iPad too."), "{}", app.scene());
     app.click("issues field Comment");
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     app.click("issues button Comment");
     // Another issue has nothing on its way.
     app.click("issues row #38");
@@ -1239,7 +1266,7 @@ fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
     assert!(!app.scene().contains(" Commenting…"), "{}", app.scene());
     app.click("issues field Comment");
     app.ask("commit Words for this one.");
-    app.ask("key down 24 100000 0d 0d 0d");
+    app.ask(COMMAND_RETURN);
     see(&mut app, " Commented.");
     assert_eq!(comments(38), "Words for this one.\n");
     // Answered while it is read, it is in the issue and no longer written.

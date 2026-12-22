@@ -2719,6 +2719,7 @@ impl TasksPage {
             }
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
                 let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+                let primary = held == modifiers::COMMAND || cfg!(target_os = "linux") && held == modifiers::CONTROL;
                 // A field has the keys: what it does not take, the page does.
                 if self.focus == Some(Spot::Search) {
                     // Esc empties the search, then leaves it for a form, or
@@ -2792,7 +2793,7 @@ impl TasksPage {
                         let f = *f;
                         if !key.composing && matches!(key.code, 0x24 | 0x4c) {
                             self.blur(&waker);
-                            if self.form.as_ref().is_some_and(|form| form.editing.is_none()) && held == modifiers::COMMAND {
+                            if self.form.as_ref().is_some_and(|form| form.editing.is_none()) && primary {
                                 self.save(&waker);
                             }
                             return Outcome::Stay;
@@ -2806,7 +2807,7 @@ impl TasksPage {
                         Outcome::Stay
                     }
                     (Some(Spot::Words), Some(form)) => {
-                        if !key.composing && matches!(key.code, 0x24 | 0x4c) && held == modifiers::COMMAND {
+                        if !key.composing && matches!(key.code, 0x24 | 0x4c) && primary {
                             self.blur(&waker);
                             if self.form.as_ref().is_some_and(|form| form.editing.is_none()) {
                                 self.save(&waker);
