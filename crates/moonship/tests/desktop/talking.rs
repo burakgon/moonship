@@ -873,6 +873,30 @@ fn what_was_written_of_a_change_that_came_too_late_stays() {
     }
 }
 
+/// A double click on Send Again sends the message once more, and not twice.
+#[test]
+fn a_double_click_on_send_again_sends_once_more() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Measure it","files":[],"state":"failed"}]}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-said i1 ");
+    let (x, y) = (x + w - 20, y + h - 16);
+    for clicks in [1, 2] {
+        app.ask(&format!("mouse down 0 {x} {y} {clicks}"));
+        app.ask(&format!("mouse up 0 {x} {y} {clicks}"));
+    }
+    let said = || host.ok(&["chat", "read", &id, "--json"]).matches(r#""text":"Measure it""#).count();
+    until(|| said() > 1);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(said(), 2);
+}
+
 /// What waits stands at the conversation's end, under its last row and over
 /// the field, in the order it goes. The next to go says what can be done
 /// with it; another says so only while the pointer is over it, beside it,

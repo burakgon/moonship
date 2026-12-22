@@ -28,6 +28,9 @@ const SAID_MOST: usize = 100;
 const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
+/// How long after Send Again another press of it is of the same double
+/// click.
+const AGAIN: Duration = Duration::from_secs(1);
 
 /// The key that sends the first waiting message now, as tips name it.
 pub const FIRST_NOW: &str = if cfg!(target_os = "linux") { "Ctrl+Return with the field empty" } else { "⌘↩ with the field empty" };
@@ -837,6 +840,13 @@ impl Talk {
         if text.trim().is_empty() && files.is_empty() {
             return;
         }
+        // A second press before the first is answered, or of a double click,
+        // sends it no second time.
+        let on_its_way = self.asked.iter().any(|(_, r)| r.str("do") == Some("send") && r.str("text") == Some(text.as_str()));
+        if on_its_way || self.sent_again.as_ref().is_some_and(|(last, at)| last == id && at.elapsed() < AGAIN) {
+            return;
+        }
+        self.sent_again = Some((id.to_owned(), Instant::now()));
         // A program before 0.29 takes no file by its path.
         let files = if self.can("move") { files } else { vec![] };
         self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", "now"));

@@ -277,6 +277,8 @@ pub struct Talk {
     /// copied last, which says so for a moment.
     pub over: Option<String>,
     copied: Option<(String, Instant)>,
+    /// The message Send Again was pressed on last, and when.
+    pub(super) sent_again: Option<(String, Instant)>,
     pressed: Option<Hit>,
     pub selection: Option<(Point, Point)>,
     /// What a press took and still holds, for a drag to go on from.
@@ -446,6 +448,7 @@ impl Talk {
             hover: None,
             over: None,
             copied: None,
+            sent_again: None,
             pressed: None,
             selection: None,
             selecting: None,
