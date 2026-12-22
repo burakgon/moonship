@@ -27,6 +27,13 @@ import Testing
         }
     }
 
+    @Test func filesWhoseNamesBeginSoComeFirst() async {
+        let files = await ChatFiles.of(["a/string.c", "docs/Ring.md", "ring.ml", "ring/notes.md", "spring.txt"])
+        #expect(files.named("ring") == ["ring.ml", "docs/Ring.md", "a/string.c", "spring.txt", "ring/notes.md"])
+        #expect(files.named("ring/") == ["ring/notes.md"] && files.named("ring", most: 1) == ["ring.ml"])
+        #expect(files.named("", most: 2) == ["ring.ml", "a/string.c"] && files.named("box").isEmpty)
+    }
+
     /// "+" begins one there too.
     @Test func aFileIsOfferedOnALineOfItsOwn() async throws {
         let talk = try await chat(["docs/ring.md", "ring.ml"])
