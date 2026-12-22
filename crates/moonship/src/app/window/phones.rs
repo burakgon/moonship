@@ -9,7 +9,7 @@ impl Viewer {
     pub(super) fn tend_phones(&mut self, view: View) {
         let Some(card) = &mut self.computers else { return };
         if let Some(why) = card.tend_phones(view) {
-            self.opening_failed(view, &why);
+            self.toast_failed(view, why);
         }
     }
 

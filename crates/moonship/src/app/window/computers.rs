@@ -809,17 +809,23 @@ impl Viewer {
                 // Saved over Settings: Settings, as it was.
                 self.computers_over_settings(view, false);
             }
-            (Doing::Add(..) | Doing::Set(..), Err(trouble)) => {
+            (doing @ (Doing::Add(..) | Doing::Set(..)), Err(trouble)) => {
+                // One that never answered leaves the list again: where its
+                // form was put away, nothing else says why.
+                if matches!(doing, Doing::Add(..)) && !self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) {
+                    self.toast_failed(view, format!("{name} was not added. {}", trouble.says));
+                }
                 if let Some(form) = self.computers.as_mut().and_then(|card| card.form_for(&name)) {
                     form.failed(trouble);
                 } else if let Some(draft) = self.computer_draft.as_mut().filter(|draft| draft.sent() == Some(&name)) {
                     draft.failed(trouble);
                 }
             }
-            (Doing::Disconnect, Err(trouble)) => self.opening_failed(view, &format!("{name} did not disconnect: {}", trouble.says)),
-            (Doing::Remove, Err(trouble)) => self.opening_failed(view, &format!("{name} was not removed: {}", trouble.says)),
+            // Over the page too, where it was asked for.
+            (Doing::Disconnect, Err(trouble)) => self.toast_failed(view, format!("{name} did not disconnect. {}", trouble.says)),
+            (Doing::Remove, Err(trouble)) => self.toast_failed(view, format!("{name} was not removed. {}", trouble.says)),
             // Its row says it, where the card is still there.
-            (Doing::Install, Err(trouble)) if self.computers.is_none() => self.opening_failed(view, &trouble.says),
+            (Doing::Install, Err(trouble)) if self.computers.is_none() => self.toast_failed(view, trouble.says),
             _ => {}
         }
         view.request_frame();

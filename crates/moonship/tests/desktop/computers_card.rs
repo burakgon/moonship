@@ -5,8 +5,9 @@
 use super::*;
 
 /// Writes the stand-in: `studio` and `studio.local` reach the other
-/// Moonship, `slow-…` never answers, `refused-…` refuses the key, anything
-/// else does not answer at once. Each host asked for is noted in `dialed`.
+/// Moonship, `slow-…` never answers, `refused-…` refuses the key and
+/// `late-…` does so after a second, anything else does not answer at once.
+/// Each host asked for is noted in `dialed`.
 fn stand_in(here: &Client, there: &Client) {
     use std::os::unix::fs::PermissionsExt;
     let script = format!(
@@ -21,6 +22,7 @@ case "$host" in
   studio|studio.local) echo $$ >> '{here}/connections'; exec /usr/bin/env -i {sealed} SHELL='{there}.lab/shell/sh' PATH=/usr/bin:/bin MOONSHIP_RUNTIME_DIR='{there}/r' MOONSHIP_RESTORE='{there}/state/restore' MOONSHIP_SETTINGS='{there}/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='{there}.lab/system-bin' '{bin}' bridge serve ;;
   slow-*) exec sleep 20 ;;
   refused-*) echo 'Permission denied (publickey).' >&2; exit 255 ;;
+  late-*) sleep 1; echo 'Permission denied (publickey).' >&2; exit 255 ;;
   *) echo "ssh: connect to host $host port 22: Operation timed out" >&2; exit 255 ;;
 esac
 "#,
@@ -232,6 +234,44 @@ fn one_that_fails_keeps_what_was_typed_says_why_and_is_left_out_until_it_connect
     until(|| app.scene().contains("active-computer studio "));
     let list = saved(&here);
     assert!(list.contains("studio\tdev@studio\t") && !list.contains("refused"), "{list}");
+}
+
+/// A computer that was being added as its form was put away leaves the list
+/// again where it could not connect: the window says so and why, over
+/// Settings and without it, and the form has what was typed.
+#[test]
+fn one_that_fails_once_its_form_was_put_away_is_told_and_keeps_what_was_typed() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("\npane "));
+    let told = |app: &mut App| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(" late-box was not added. The key was refused. "));
+    app.ask("computers");
+    app.click("computers-add");
+    app.ask("commit ops@late-box");
+    app.click("computers-main");
+    says(&mut app, "computers-main", "off Connecting…");
+    // ⌘W: Settings' list again, where it connects.
+    app.ask("command 7");
+    says(&mut app, "computers-row late-box", "connecting | late-box");
+    until(|| told(&mut app));
+    assert!(!app.scene().contains("\ncomputers-row late-box "), "{}", app.scene());
+    let kept = |app: &mut App| {
+        app.click("computers-add");
+        says(app, "computers-field address", "text ops@late-box");
+        assert!(line(app, "computers-hint").ends_with(" The key was refused. Check ~/.ssh/config, then try again."));
+    };
+    kept(&mut app);
+    until(|| !told(&mut app));
+    // Tried again, with Settings closed over it.
+    app.click("computers-main");
+    app.ask("command 7");
+    app.ask("command 1");
+    until(|| !app.scene().contains("\nsetting card "));
+    until(|| told(&mut app));
+    app.ask("computers");
+    kept(&mut app);
 }
 
 #[test]
