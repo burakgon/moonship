@@ -77,10 +77,11 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
         val found = List(3) { ArrayList<String>() }
         for (one in all) {
             val place = when {
+                // There may be a hundred thousand, at every letter: most hold it nowhere, and are looked through once.
+                typed !in one.folded -> continue
                 one.folded.startsWith(typed, one.name) -> 0
                 one.folded.indexOf(typed, one.name) >= 0 -> 1
-                typed in one.folded -> 2
-                else -> continue
+                else -> 2
             }
             if (found[place].size < most) found[place] += one.path
             if (found[0].size == most) break
