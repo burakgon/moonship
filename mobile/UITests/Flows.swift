@@ -79,10 +79,11 @@ final class Flows: XCTestCase {
         if shell.exists && !shell.isSelected { shell.tap() }
     }
 
-    /// The key bar's settings, from Settings at the top of the list.
+    /// The key bar's settings, from Settings in More.
     private func editKeyBar() {
-        showList()
-        button("list-settings").tap()
+        homeTab("more")
+        // More stands where it was left: in Settings, the second time.
+        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { button("list-settings").tap() }
         visibleButton("Key bar").tap()
         XCTAssertTrue(app.navigationBars["Key bar"].waitForExistence(timeout: 5), app.debugDescription)
     }
@@ -169,11 +170,39 @@ final class Flows: XCTestCase {
 
     /// A tab other than the fixture's three appears in the strip.
     private func waitForNewTab(timeout: TimeInterval) -> Bool {
+        waitForTab(besides: ["workspace-tab-1", "workspace-tab-2", "workspace-tab-3"], timeout: timeout)
+    }
+
+    private func waitForTab(besides known: [String], timeout: TimeInterval) -> Bool {
         app.buttons.matching(
-            NSPredicate(
-                format: "identifier BEGINSWITH 'workspace-tab-' AND NOT (identifier IN %@)",
-                ["workspace-tab-1", "workspace-tab-2", "workspace-tab-3"])
+            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND NOT (identifier IN %@)", known)
         ).firstMatch.waitForExistence(timeout: timeout)
+    }
+
+    /// A tab of the strip. A Duo's cover has none while the keyboard is up,
+    /// which a tap on the Terminal puts away.
+    private func tapTab(_ name: String) {
+        let strip = app.scrollViews["workspace-tabs"].firstMatch
+        if !strip.exists && !app.buttons[name].firstMatch.waitForExistence(timeout: 1) {
+            app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'"))
+                .firstMatch.tap()
+        }
+        // Past the strip's edge a tab is not there to press: the finger goes
+        // along the tabs, to their beginning and then to their end. Never from
+        // the strip's own edge, where a pull goes back to the list.
+        let tab = app.buttons[name].firstMatch
+        for ends in [[0.35, 0.95], [0.35, 0.95], [0.9, 0.3], [0.9, 0.3], [0.9, 0.3]]
+        where strip.exists && !(tab.exists && strip.frame.insetBy(dx: -4, dy: -40).contains(tab.frame)) {
+            strip.coordinate(withNormalizedOffset: .init(dx: ends[0], dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: strip.coordinate(withNormalizedOffset: .init(dx: ends[1], dy: 0.5)))
+        }
+        button(name).tap()
+    }
+
+    /// The tabs of the strip, also one an earlier flow left open.
+    private func openTabs() -> [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
+            .allElementsBoundByIndex.map(\.identifier)
     }
 
     /// Back to the list of workspaces from a workspace: the system's back,
@@ -316,8 +345,9 @@ final class Flows: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.22)
         let position = app.sliders["history-position"].firstMatch
         XCTAssertTrue(position.waitForExistence(timeout: 5))
+        // Somewhere in the middle: on a cover the slider is short, and a hundred lines are a few points.
         position.adjust(toNormalizedSliderPosition: 0.5)
-        let middle = NSPredicate(format: "value MATCHES %@", "(?s).*101[0-9][0-9].*")
+        let middle = NSPredicate(format: "value MATCHES %@", "(?s).*10(0[4-9]|1[0-9]|2[0-3])[0-9].*")
         wait(for: [expectation(for: middle, evaluatedWith: grid)], timeout: 5)
         let short = lines()
         XCTAssertLessThan(short.count, initial)
@@ -583,7 +613,7 @@ final class Flows: XCTestCase {
         capture("Key bar")
         escape.tap()
         XCTAssertTrue(escape.wait(for: \.isSelected, toEqual: false, timeout: 3))
-        button("Close").tap()
+        homeTab("agents")
         openShellWorkspace()
         XCTAssertTrue(button("strip-key-3").isHittable)
         XCTAssertFalse(app.buttons["strip-key-1"].exists)
@@ -594,7 +624,7 @@ final class Flows: XCTestCase {
         editBar()
         button("bar-reset").tap()
         button("Reset keys").tap()
-        button("Close").tap()
+        homeTab("agents")
         openShellWorkspace()
         XCTAssertTrue(button("strip-key-1").isHittable)
     }
@@ -602,8 +632,12 @@ final class Flows: XCTestCase {
     // Tests on the shared host outlive a simulator app relaunch. Keep
     // scrollback bursts and close operations out of the three fixture panes.
     private func newTestTerminal() throws -> XCUIElement {
+        let was = openTabs()
         connectSimulatedKeyboard()
         app.typeKey("t", modifierFlags: .command)
+        // A Duo's simulator loses some of the keys that are typed for it: the
+        // app never hears of them. New Tab's menu does the same.
+        if !waitForTab(besides: was, timeout: 5) { newTab("Terminal") }
         return try waitForTestTerminal(timeout: 6)
     }
 
@@ -620,17 +654,35 @@ final class Flows: XCTestCase {
         return app.descendants(matching: .any)[key].firstMatch
     }
 
+    /// Whether closing a tab was answered within five seconds: with the
+    /// question of a program that runs, as a shell still starting is one,
+    /// which gets its yes here, or with the row that takes it back. It looks
+    /// no longer than it must: that row stays for eight seconds.
+    private func closingAnswered() -> Bool {
+        let confirm = questionButton("confirm-close", "Close tab")
+        let undo = app.buttons["undo-close"].firstMatch
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if undo.exists { return true }
+            if confirm.exists {
+                confirm.tap()
+                return true
+            }
+            RunLoop.current.run(until: Date() + 0.1)
+        }
+        return false
+    }
+
     private func endTestTerminal(_ grid: XCUIElement, immediately: Bool = false) {
         XCTAssertTrue(grid.exists)
         connectSimulatedKeyboard()
         app.typeKey("w", modifierFlags: .command)
-        // A tab asks first only when a program would be lost.
-        let confirm = questionButton("confirm-close", "Close tab")
-        let undo = app.buttons["undo-close"].firstMatch
-        // A shell still starting counts as a running program: closing asks.
-        let deadline = Date().addingTimeInterval(5)
-        while !confirm.exists && !undo.exists && Date() < deadline { RunLoop.current.run(until: Date() + 0.1) }
-        if confirm.exists { confirm.tap() }
+        // The key can be lost by the simulator, as New Tab's.
+        if !closingAnswered() {
+            sessionMenu().tap()
+            menuButton("Close tab").tap()
+            _ = closingAnswered()
+        }
         // Xcode can finish waiting for the last animation after the
         // undo window has expired. Cleanup needs the terminal gone.
         // The close tests also exercise the explicit immediate action.
@@ -692,9 +744,16 @@ final class Flows: XCTestCase {
         wait(for: [expectation(for: tail, evaluatedWith: grid)], timeout: 5)
         let liveFrame = grid.frame
         connectSimulatedKeyboard()
-        app.typeKey(.upArrow, modifierFlags: .command)
         let slider = app.sliders["history-position"].firstMatch
-        XCTAssertTrue(slider.waitForExistence(timeout: 4), app.debugDescription)
+        // An iPhone's simulator keeps ⌘↑ to itself, and a Duo's delivers no
+        // key for a while after the on-screen keyboard: a page back does as
+        // well, once it arrives.
+        for flags: XCUIElement.KeyModifierFlags in [.command, [.command, .shift], [.command, .shift], [.command, .shift]]
+        where !slider.exists {
+            app.typeKey(.upArrow, modifierFlags: flags)
+            _ = slider.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(slider.exists, app.debugDescription)
         XCTAssertEqual(liveFrame, grid.frame)
         XCTAssertGreaterThanOrEqual(slider.frame.minY, grid.frame.maxY - 1)
         let original = try XCTUnwrap(grid.value as? String)
@@ -735,9 +794,7 @@ final class Flows: XCTestCase {
         let new = try waitForTestTerminal(timeout: 12)
         XCTAssertTrue(new.isSelected)
         XCTAssertFalse(try XCTUnwrap(new.value as? String).contains("xyz"))
-        let original = button("workspace-tab-1")
-        if !original.isHittable { app.scrollViews["workspace-tabs"].firstMatch.swipeRight() }
-        original.tap()
+        tapTab("workspace-tab-1")
         wait(for: [expectation(for: typed, evaluatedWith: old)], timeout: 4)
         capture("Original terminal after opening")
         XCTAssertFalse(pending.contains("px"), pending)
@@ -1251,17 +1308,24 @@ final class Flows: XCTestCase {
         if item.isSelected { item.tap() }
         item.tap()
         XCTAssertTrue(item.wait(for: \.isSelected, toEqual: true, timeout: 4))
-        button("Close").tap()
+        homeTab("agents")
         openShellWorkspace()
         let key = button("strip-key-4")
-        // A key added in Settings is at the end of its side: scroll the bar to it.
-        let bar = app.scrollViews.containing(.button, identifier: "strip-key-3").firstMatch
-        for _ in 0..<4 where !key.isHittable { bar.swipeLeft() }
-        XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
         button("keyboard").tap()
         XCTAssertTrue(app.textViews["terminal-input"].waitForExistence(timeout: 5))
         app.typeText(": #q" + String(repeating: "z", count: 24))
-        XCTAssertTrue(key.isHittable, app.debugDescription)
+        // A key added in Settings is at the end of its side: scroll the bar to
+        // it, a little at a time, or it goes on under the "+".
+        let bar = app.scrollViews.containing(.button, identifier: "strip-key-3").firstMatch
+        func inSight() -> Bool { bar.frame.insetBy(dx: -1, dy: -1).contains(key.frame) }
+        for _ in 0..<12 where !inSight() {
+            let from = bar.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            from.press(
+                forDuration: 0.02,
+                thenDragTo: from.withOffset(.init(dx: key.frame.midX > bar.frame.midX ? -70 : 70, dy: 0)),
+                withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(inSight(), app.debugDescription)
         capture("Backspace on key bar")
         key.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 1.5)
         capture("Key bar after hold")
@@ -1269,7 +1333,7 @@ final class Flows: XCTestCase {
         editKeyBar()
         button("bar-reset").tap()
         button("Reset keys").tap()
-        button("Close").tap()
+        homeTab("agents")
         openShellWorkspace()
         XCTAssertFalse(app.buttons["strip-key-4"].exists)
         XCTAssertTrue(button("strip-key-1").isHittable, app.debugDescription)
@@ -1350,9 +1414,9 @@ final class Flows: XCTestCase {
         editor.tap()
         let draft = "echo waits-here"
         editor.typeText(draft)
-        button("workspace-tab-3").tap()
+        tapTab("workspace-tab-3")
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
-        button("workspace-tab-1").tap()
+        tapTab("workspace-tab-1")
         waitForValue(draft, of: editor)
         capture("Words back with their terminal", fold: false)
         backgroundAndReturn()
@@ -1364,6 +1428,35 @@ final class Flows: XCTestCase {
         waitForValue(draft, of: editor)
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertFalse(try XCTUnwrap(grid.value as? String).contains("waits-here"))
+    }
+
+    /// A finger that pulls the tabs to the right turns the strip back, and
+    /// never the page: not from its end, and not where it stands at its start.
+    func testPullingTheTabsBackNeverLeavesTheSession() throws {
+        try start()
+        newTab("Terminal")
+        XCTAssertTrue(waitForNewTab(timeout: 8), app.debugDescription)
+        let strip = app.scrollViews["workspace-tabs"].firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 4), app.debugDescription)
+        let first = app.buttons["workspace-tab-1"].firstMatch
+        // By its place: in a cover's first row no tab says that it can be pressed.
+        func atStart() -> Bool { first.exists && first.frame.minX >= strip.frame.minX - 1 }
+        // From a tab, and not from the strip's edge, which is back's too.
+        func pull(_ velocity: XCUIGestureVelocity) {
+            strip.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.5)).press(
+                forDuration: 0.02, thenDragTo: strip.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)),
+                withVelocity: velocity, thenHoldForDuration: 0)
+        }
+        for _ in 0..<5 where !atStart() {
+            pull(.default)
+            XCTAssertTrue(strip.exists, app.debugDescription)
+        }
+        XCTAssertTrue(atStart(), app.debugDescription)
+        pull(.default)
+        pull(.fast)
+        sleep(1)
+        XCTAssertTrue(strip.exists && atStart(), app.debugDescription)
+        capture("Tabs pulled back")
     }
 
     /// Full screen leaves the work and its one way out: no tabs, no bar and
@@ -3619,10 +3712,10 @@ final class Flows: XCTestCase {
     func testUndoClose() throws {
         try start()
         let grid = try newTestTerminal()
-        app.typeKey("w", modifierFlags: .command)
-        let confirm = questionButton("confirm-close", "Close tab")
-        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
-        XCTAssertTrue(button("undo-close").exists)
+        sessionMenu().tap()
+        menuButton("Close tab").tap()
+        XCTAssertTrue(closingAnswered(), "Neither the question nor the way back came")
+        XCTAssertTrue(app.buttons["undo-close"].firstMatch.waitForExistence(timeout: 4), app.debugDescription)
         // Exercising all postures exceeds the intentional eight-second grace period.
         capture("Undo close", fold: false)
         button("undo-close").tap()

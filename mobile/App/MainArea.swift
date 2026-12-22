@@ -9,6 +9,7 @@ struct MainArea: View {
     var wide = false
     var panel: Binding<Bool> = .constant(false)
     private var immersive: Bool { host.immersive }
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var phase
@@ -38,8 +39,8 @@ struct MainArea: View {
     /// view's second column, whose bar shows a foot only once one is added
     /// there: the foot leaves as the screen widens and comes back after.
     @State private var footAway = false
-    /// The tabs stand in the first row now.
-    private var stripFirst: Bool { firstRow && !immersive && host.selectedTerminal != nil }
+    /// The first row is the work's own: in full screen, and with no tab to name.
+    private var firstRowRests: Bool { immersive || host.selectedTerminal == nil }
     /// Someone types in the work: the keyboard is up for it, not for a
     /// question over it.
     private var typing: Bool { keyboardUp && fleet.panel == nil }
@@ -151,10 +152,14 @@ struct MainArea: View {
                 .padding(.bottom, footRoom)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { below = $0 }
         // On a Duo's cover the tabs stand in the screen's first row, and
         // leave it while the keyboard is up.
-        .firstRowStrip(stripFirst, showsStrip: !typing) { TabStrip(host: host) }
+        .firstRowStrip(firstRow, rests: firstRowRests, showsStrip: !typing) { TabStrip(host: host) }
+        .onGeometryChange(for: CGFloat.self) {
+            $0.safeAreaInsets.bottom
+        } action: {
+            below = $0
+        }
         .fullScreenSurface(immersive)
         // Several panes stand on one ground with the tabs over them.
         .background(several ? theme.backdrop : Color(rgb: theme.background))
@@ -249,7 +254,7 @@ struct MainArea: View {
                 // Only on the cover: the inner screen's column holds the
                 // places too, and the list beside the session shows who waits.
                 if firstRow && fleet.sideBar && othersWait {
-                    ToolbarItem(placement: .bottomBar) { NextWaiting() }
+                    ToolbarItem(placement: .bottomBar) { NextWaiting(large: type.isAccessibilitySize) }
                     ToolbarSpacer(.fixed, placement: .bottomBar)
                 }
                 if FormSwitch(host: host, terminal: terminal) != nil {
@@ -298,11 +303,16 @@ private struct SessionQuestions: ViewModifier {
 /// Next Waiting (0.33): to the next tab that waits for the person, with how
 /// many wait. Only where a column holds the bar's items.
 private struct NextWaiting: View {
+    /// The text is of an accessibility size: the system's badge would grow
+    /// over the sign. Read outside the bar, whose items are of the usual sizes.
+    let large: Bool
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
+        let count = fleet.waitingAgents.count
         Button("Next waiting agent", systemImage: "forward") { fleet.nextWaitingAgent() }
-            .badge(fleet.waitingAgents.count)
+            .badge(large ? 0 : count)
+            .accessibilityValue(large ? Text(count, format: .number) : Text(verbatim: ""))
             .accessibilityIdentifier("next-waiting")
     }
 }
@@ -791,6 +801,8 @@ struct FindBar: View {
             GlassCircle("Done", systemImage: "xmark") { terminal.endFind() }
                 .accessibilityIdentifier("find-done")
         }
+        // One row of glass of one height, as the keys' own.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onChange(of: terminal.query) { _, _ in terminal.find(fresh: true) }
         .onAppear { focused = true }
         // The Keyboard key of a Duo's cover: Find's field takes the keyboard.

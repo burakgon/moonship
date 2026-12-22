@@ -13,7 +13,8 @@ import XCTest
 ///   (U+001F).
 /// - `MS_PICTURE_STEPS`: steps separated by `|`:
 ///   `tap:ID`, `label:TEXT` (a button or text by its label), `press:ID` (held),
-///   `swipeleft:ID`, `swiperight:ID`, `type:TEXT`, `back`, `wait:SECONDS`,
+///   `swipeleft:ID`, `swiperight:ID`, `drag:X,Y,TOX,TOY` (points of the screen),
+///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
 ///   ID is an accessibility identifier; one that ends in `*` is a prefix.
 @MainActor
@@ -77,6 +78,13 @@ final class Pictures: XCTestCase {
         case "swipeleft": try found(value).swipeLeft()
         case "swiperight": try found(value).swipeRight()
         case "swipeup": try found(value).swipeUp()
+        case "drag":
+            // "drag:X,Y,TOX,TOY" in points of the screen.
+            let at = value.split(separator: ",").compactMap { Double($0) }
+            guard at.count == 4 else { throw XCTSkip("No drag \(value)") }
+            let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(.init(dx: at[0], dy: at[1])).press(
+                forDuration: 0.02, thenDragTo: origin.withOffset(.init(dx: at[2], dy: at[3])))
         case "type": app.typeText(value)
         case "back": app.navigationBars.buttons.element(boundBy: 0).tap()
         case "scroll": app.swipeUp()

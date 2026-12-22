@@ -20,9 +20,9 @@ enum Measure {
     /// The room under a page's own foot, a field or a row of keys, by what the
     /// system keeps free below the page (`below`, the bottom safe area). The
     /// foot goes down into it as far as the system's own floating bars do: 21
-    /// points from the screen's edge, 24 beside a Duo's column, level with the
+    /// points from the screen's edge, 26 beside a Duo's column, level with the
     /// column's last button. Over a keyboard, or with nothing kept free, a gap.
     static func foot(below: CGFloat, column: Bool) -> CGFloat {
-        below > 0 && below < 50 ? min(0, (column ? 24 : 21) - below) : gap
+        below > 0 && below < 50 ? min(0, (column ? 26 : 21) - below) : gap
     }
 }

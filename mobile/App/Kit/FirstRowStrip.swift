@@ -8,8 +8,12 @@ import SwiftUI
 /// This is the one hand-placed piece of the design. Turn it on only where
 /// that row is empty: `toolbarVerticalEdge != nil` and a compact width.
 /// Elsewhere the strip belongs in the bar (`ToolbarItem(.principal)`).
+/// Turning it on or off makes the page anew: where a page has its row for
+/// itself only for a while, as in full screen, `rests` leaves it alone.
 struct FirstRowStrip<Strip: View>: ViewModifier {
     let isOn: Bool
+    /// The page has the row for itself, and stands as without this.
+    let rests: Bool
     /// Whether the strip shows; without it (the keyboard is up) what scrolls runs to the screen's top.
     let showsStrip: Bool
     /// The middle of the first row, from the screen's top.
@@ -17,7 +21,7 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
     @ViewBuilder let strip: Strip
 
     /// Where the words beneath become whole: under the strip, or near the top.
-    private var clear: CGFloat { showsStrip ? rowMiddle + 26 : 14 }
+    private var clear: CGFloat { rests ? 0 : showsStrip ? rowMiddle + 26 : 14 }
     /// Where they begin to show: just under the strip's tabs.
     private var from: CGFloat { showsStrip ? (rowMiddle + 15) / clear : 0 }
 
@@ -29,7 +33,7 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
                 // starts below, and a row that scrolls sideways lower down (the
                 // keys, a field's attachments) keeps its own top.
                 .safeAreaPadding(.top, clear)
-                .scrollEdgeEffectHidden(true, for: .top)
+                .scrollEdgeEffectHidden(!rests, for: .top)
                 .mask {
                     VStack(spacing: 0) {
                         LinearGradient(
@@ -39,12 +43,12 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
                         .frame(height: clear)
                         // A page's foot stands lower than the page, in the
                         // room the system keeps at the screen's edge.
-                        Rectangle().padding(.bottom, -60)
+                        Rectangle().padding(.bottom, -60).padding(.top, rests ? -60 : 0)
                     }
                 }
-                .ignoresSafeArea(.container, edges: .top)
+                .ignoresSafeArea(.container, edges: rests ? [] : .top)
                 .overlay(alignment: .top) {
-                    if showsStrip {
+                    if showsStrip && !rests {
                         // The first tab's sign stands on the margin the words beneath keep.
                         strip
                             .padding(.leading, Measure.margin - 10)
@@ -61,8 +65,9 @@ struct FirstRowStrip<Strip: View>: ViewModifier {
 extension View {
     /// Puts `strip` in the screen's first row (see `FirstRowStrip`).
     func firstRowStrip(
-        _ isOn: Bool, showsStrip: Bool = true, rowMiddle: CGFloat = 20, @ViewBuilder strip: () -> some View
+        _ isOn: Bool, rests: Bool = false, showsStrip: Bool = true, rowMiddle: CGFloat = 20,
+        @ViewBuilder strip: () -> some View
     ) -> some View {
-        modifier(FirstRowStrip(isOn: isOn, showsStrip: showsStrip, rowMiddle: rowMiddle, strip: strip))
+        modifier(FirstRowStrip(isOn: isOn, rests: rests, showsStrip: showsStrip, rowMiddle: rowMiddle, strip: strip))
     }
 }

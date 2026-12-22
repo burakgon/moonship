@@ -96,6 +96,7 @@ struct TabChips<ID: Hashable>: View {
             HStack(spacing: 2) {
                 ForEach(tabs) { chip($0) }
             }
+            .background { KeepsSwipes() }
         }
         .scrollIndicators(.hidden)
         .onScrollGeometryChange(for: Past.self) { view in
@@ -155,6 +156,31 @@ struct TabChips<ID: Hashable>: View {
                 if let close {
                     Button("Close Tab", systemImage: "xmark", role: .destructive) { close(tab.id) }
                 }
+            }
+        }
+    }
+}
+
+/// Behind what scrolls sideways: a finger that pulls it to the right turns
+/// it back, and never the page. The system's back swipe starts anywhere on a
+/// page, and in a bar it does not wait for what scrolls there.
+private struct KeepsSwipes: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Finder() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class Finder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            isUserInteractionEnabled = false
+            var next: UIResponder? = superview
+            var pan: UIPanGestureRecognizer?
+            while let responder = next {
+                if pan == nil { pan = (responder as? UIScrollView)?.panGestureRecognizer }
+                if let pan, let back = (responder as? UINavigationController)?.interactiveContentPopGestureRecognizer {
+                    back.require(toFail: pan)
+                }
+                next = responder.next
             }
         }
     }
