@@ -219,6 +219,14 @@ impl Input {
         matches!(self, Self::Paste(text) if text.contains(['\r', '\n']))
     }
 
+    /// How many lines it pastes: what comes after the last line's end is one
+    /// more, if anything does.
+    pub(super) fn pasted_lines(&self) -> usize {
+        let Self::Paste(text) = self else { return 0 };
+        let text = text.replace("\r\n", "\n");
+        text.split(['\r', '\n']).count() - usize::from(text.is_empty() || text.ends_with(['\r', '\n']))
+    }
+
     pub(super) fn size(&self) -> usize {
         match self {
             Self::Physical(key) => key.characters.len() + key.text.len() + key.shifted.len() + key.base.len(),

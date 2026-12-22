@@ -1542,7 +1542,8 @@ pub fn said(answer: &Answer, pattern: bool) -> String {
     }
 }
 
-fn thousands(n: usize) -> String {
+/// A count with its thousands apart: "2,403".
+pub(super) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {

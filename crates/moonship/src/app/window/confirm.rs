@@ -85,9 +85,10 @@ impl Viewer {
                     name => name,
                 };
                 let name = self.bar.as_ref().map(|bar| bar.name(terminal).into_owned()).unwrap_or_else(|| format!("Terminal {terminal}"));
-                let lines = vec![(Tone::Plain, format!("Each line may run as a command, in {name} on {place}."))];
+                let (asked, runs) = paste_asked(inputs.iter().map(Input::pasted_lines).sum());
+                let lines = vec![(Tone::Plain, format!("{runs}, in {name} on {place}."))];
                 let words = Words { card: "paste review", cancel: "cancel", accept: "confirm" };
-                let mut question = Question::new(words, "Paste several lines?".into(), lines, "Paste");
+                let mut question = Question::new(words, asked, lines, "Paste");
                 // A Return that was meant for the Terminal pastes nothing.
                 question.hesitate();
                 let matter = Matter::Paste { terminal, focused: self.focused, pane: index, subscription, inputs, given };
@@ -301,5 +302,32 @@ impl Viewer {
             Matter::RemoveProject { tab, root } => self.remove_project_now(view, tab, &root),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
         }
+    }
+}
+
+/// How a paste of so many lines is asked about, and what each may do where
+/// it goes. One is asked about too, as it ends with a Return.
+fn paste_asked(lines: usize) -> (String, &'static str) {
+    match lines {
+        1 => ("Paste this line?".into(), "It ends with a Return, so it may run as a command at once"),
+        _ => (format!("Paste {} lines?", crate::app::project_find::thousands(lines)), "Each line may run as a command"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_is_asked_about_by_how_many_lines_it_has() {
+        let asked = |text: &str| paste_asked(Input::Paste(text.into()).pasted_lines()).0;
+        // One line that ends with a Return would run as well.
+        for one in ["ls -la\n", "ls -la\r", "ls -la\r\n"] {
+            assert_eq!(asked(one), "Paste this line?");
+        }
+        for two in ["cd /\nls", "cd /\r\nls\r\n", "\nls"] {
+            assert_eq!(asked(two), "Paste 2 lines?");
+        }
+        assert_eq!(asked(&"echo\n".repeat(1204)), "Paste 1,204 lines?");
     }
 }
