@@ -264,7 +264,7 @@ impl Inner {
             }
             Inner::New { project, sending, draft } => {
                 let cancel = Button { quiet: true, ..Button::words("Cancel") };
-                let plain = [Button::words("Discard Draft"), cancel];
+                let plain = [Button { off: *sending, ..Button::words("Discard Draft") }, cancel];
                 let main = Main { off: *sending, ..Main::new(if *sending { "Making…" } else { MAKE }) };
                 // Its project in a select beside its name.
                 let ahead = f64::from(the::select_wide(project, 1.)).min(220.);
@@ -1678,6 +1678,7 @@ impl IssuesPage {
             Spot::Start if self.working_here() => ("Start Another".into(), "start"),
             Spot::Start => ("Start a Workspace".into(), "start"),
             Spot::OpenWorkspace => ("Open Its Workspace".into(), "open-workspace"),
+            Spot::Discard if self.new.as_ref().is_some_and(|form| form.sending) => return None,
             Spot::Discard => ("Discard Draft".into(), "discard"),
             Spot::Cancel => ("Cancel".into(), "cancel"),
             Spot::CancelEdit => ("Cancel".into(), "cancel-edit"),
@@ -2840,6 +2841,8 @@ impl IssuesPage {
             Spot::Cancel if self.new.as_ref().is_some_and(|form| form.sending) => self.set_aside(),
             Spot::Cancel => self.new = None,
             Spot::Draft(id) => self.open_draft(&id),
+            // On its way, it is made all the same.
+            Spot::Discard if self.new.as_ref().is_some_and(|form| form.sending) => {}
             Spot::Discard => {
                 if let Some((id, _)) = self.new.take().and_then(|form| form.draft) {
                     self.drop_draft(waker, id);

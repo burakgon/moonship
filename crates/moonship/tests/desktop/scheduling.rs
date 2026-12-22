@@ -548,16 +548,59 @@ fn a_comment_answered_once_another_issue_is_read_leaves_the_words_written_for_it
 /// A comment on its way as the page goes is so on the page opened after: its
 /// issue says so, and it is not sent again; another issue takes one of its
 /// own meanwhile.
+/// GitHub takes a comment on #41 and a new issue at once, and answers once
+/// the file `held` is gone.
+fn held(host: &Client) {
+    let gh = include_str!("../projects/issues-gh");
+    let wait = r#"{ select(undef, undef, undef, 0.05); }"#;
+    let slow = gh
+        .replace(r#"add("comments-$id", "$body\n"); print"#, &format!(r#"add("comments-$id", "$body\n"); while ($id == 41 && -f "$ENV{{HOME}}/held") {wait} print"#))
+        .replace(r#"printf('{"data":{"createIssue""#, &format!(r#"while (-f "$ENV{{HOME}}/held") {wait} printf('{{"data":{{"createIssue""#));
+    assert_eq!(slow.matches("/held").count(), 2);
+    install_in(host, "gh", &slow);
+    std::fs::write(host.0.join("held"), "").unwrap();
+}
+
+/// Opens the Issues page with an issue an agent drafted in its form.
+fn with_a_drafted_issue(host: &Client) -> App {
+    let orbit = host.0.join("Orbit");
+    let out = host.command(&["issues", "new", "Crash on launch", "--body", "On every Mac.", "--project", orbit.to_str().unwrap()]).env("MOONSHIP_TERMINAL", "1").output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("drafted"), "{out:?}");
+    let mut app = window(host);
+    app.ask("command 402");
+    see(&mut app, "\nissues draft ");
+    app.click("issues draft");
+    see(&mut app, "\nissues button Discard Draft ");
+    app
+}
+
+/// How many issues GitHub made, and how many wait as drafts.
+fn made_and_drafted(host: &Client) -> (String, usize) {
+    (std::fs::read_to_string(host.0.join("gh-state/made")).unwrap_or_default(), std::fs::read_dir(host.0.join("state/issue-drafts")).map_or(0, Iterator::count))
+}
+
+#[test]
+fn a_draft_whose_issue_is_being_made_is_not_discarded() {
+    let host = Client::new();
+    orbit(&host);
+    held(&host);
+    let mut app = with_a_drafted_issue(&host);
+    app.click("issues button Make Issue");
+    until(|| made_and_drafted(&host).0 == "1");
+    see(&mut app, "\nissues button Making… ");
+    app.click("issues button Discard Draft");
+    assert!(app.scene().contains("\nissues button Making… "), "{}", app.scene());
+    assert_eq!(made_and_drafted(&host).1, 1);
+    std::fs::remove_file(host.0.join("held")).unwrap();
+    see(&mut app, "Issue #101 was made.");
+    until(|| made_and_drafted(&host) == ("1".into(), 0));
+}
+
 #[test]
 fn a_comment_on_its_way_as_the_page_went_is_never_sent_twice() {
     let host = Client::new();
     orbit(&host);
-    // GitHub takes the comment on #41 at once, and answers once `held` goes.
-    let gh = include_str!("../projects/issues-gh");
-    let held = gh.replace(r#"add("comments-$id", "$body\n"); print"#, r#"add("comments-$id", "$body\n"); while ($id == 41 && -f "$ENV{HOME}/held") { select(undef, undef, undef, 0.05); } print"#);
-    assert_ne!(held, gh);
-    install_in(&host, "gh", &held);
-    std::fs::write(host.0.join("held"), "").unwrap();
+    held(&host);
     let mut app = window(&host);
     app.ask("resize 1360 1300");
     let comments = |number: u32| std::fs::read_to_string(host.0.join(format!("gh-state/comments-{number}"))).unwrap_or_default();
