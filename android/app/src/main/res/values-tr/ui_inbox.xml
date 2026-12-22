@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The two parts of the Inbox -->
+    <string name="inbox_waiting">Sizi bekleyenler</string>
+    <string name="inbox_happened">Olup bitenler</string>
+    <!-- A row: what a swipe does, and what is said of one that is not read yet -->
+    <string name="inbox_read">Okundu</string>
+    <string name="inbox_unread">Okunmadı</string>
+    <!-- What became of a scheduled task -->
+    <string name="inbox_stopped">Durduruldu</string>
+    <string name="inbox_switched_off">Kendini kapattı</string>
+    <string name="inbox_not_started">Başlamadı</string>
+    <string name="inbox_by_agent">Bir ajan ekledi</string>
+    <string name="inbox_by_agent_waits">Bir ajan ekledi; açmanızı bekliyor</string>
+    <string name="inbox_by_program">Bir program ekledi</string>
+    <string name="inbox_by_program_waits">Bir program ekledi; açmanızı bekliyor</string>
+    <!-- Where there is no row, and what a press on one that leads nowhere says -->
+    <string name="inbox_none">Henüz bildirim yok</string>
+    <string name="inbox_about">Bir ajanın bitirdiği, sorduğu ya da yapamadığı şeyler burada, en yenisi üstte listelenir.</string>
+    <string name="inbox_update">Bildirimlerini burada görmek için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="inbox_no_answer">%1$s yanıt vermedi</string>
+    <string name="inbox_gone">Sekmesi de çalışma alanı da artık yok.</string>
+</resources>

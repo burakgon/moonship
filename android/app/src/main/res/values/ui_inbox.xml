@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The two parts of the Inbox -->
+    <string name="inbox_waiting">Waiting for you</string>
+    <string name="inbox_happened">What happened</string>
+    <!-- A row: what a swipe does, and what is said of one that is not read yet -->
+    <string name="inbox_read">Read</string>
+    <string name="inbox_unread">Unread</string>
+    <!-- What became of a scheduled task -->
+    <string name="inbox_stopped">Stopped</string>
+    <string name="inbox_switched_off">Switched itself off</string>
+    <string name="inbox_not_started">Did not start</string>
+    <string name="inbox_by_agent">Added by an agent</string>
+    <string name="inbox_by_agent_waits">Added by an agent; switch it on to let it run</string>
+    <string name="inbox_by_program">Added by a program</string>
+    <string name="inbox_by_program_waits">Added by a program; switch it on to let it run</string>
+    <!-- Where there is no row, and what a press on one that leads nowhere says -->
+    <string name="inbox_none">No notifications yet</string>
+    <string name="inbox_about">What an agent finishes, asks or fails at is listed here, newest first.</string>
+    <string name="inbox_update">Update Moonship on %1$s to see its notifications here.</string>
+    <string name="inbox_no_answer">%1$s did not answer</string>
+    <string name="inbox_gone">Its tab and its workspace are no longer there.</string>
+</resources>
