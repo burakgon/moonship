@@ -796,7 +796,7 @@
 /* 0.29: chat: Edit from Here, Continue with Another Agent */
 "Another chat works in this folder now: the files can be taken back once it stops." = "Şu an bu klasörde başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
 "The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı. Kontrol noktası için klasörün bir Git deposunda olması gerekir.";
-"Edit from Here?" = "Buradan düzenlensin mi?";
+"Edit from here?" = "Buradan düzenlensin mi?";
 "Keep the Files" = "Dosyaları Koru";
 "Take the Files Back Too" = "Dosyaları da Geri Al";
 "The message" = "Mesaj";

@@ -153,7 +153,7 @@ struct ChatRewindQuestion: ViewModifier {
 
     func body(content: Content) -> some View {
         content.alert(
-            Text("Edit from Here?"),
+            Text("Edit from here?"),
             isPresented: Binding(get: { feed.rewinding != nil }, set: { if !$0 { feed.rewinding = nil } }),
             presenting: asking
         ) { item in
