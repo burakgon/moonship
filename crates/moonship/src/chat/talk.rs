@@ -964,13 +964,13 @@ impl Talk {
         open.extend(self.memory(&turn).cloned());
         for mut item in open {
             let changed = match item.str("kind") {
+                // What goes on in the background goes on past its turn, and
+                // what is inside it, a card too: the agent says how it ends.
+                Some("text" | "thought" | "step" | "ask") if self.behind(&item) => false,
                 Some("text" | "thought") if item.flag("open") => {
                     item.remove("open");
                     true
                 }
-                // What goes on in the background goes on past its turn, and
-                // what is inside it: the agent says how it ends.
-                Some("step") if item.str("state") == Some("doing") && self.behind(&item) => false,
                 Some("step") if item.str("state") == Some("doing") => {
                     item.set("state", if end == "failed" || end == "unknown" { "failed" } else { "stopped" });
                     true

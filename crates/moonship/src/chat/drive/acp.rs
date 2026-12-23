@@ -13,7 +13,11 @@
 //! them, a conversation taken up again where it can load or resume one
 //! (and only then does its process rest), its model, mode and effort as it
 //! offers them (`models`, `modes` or `configOptions`), its commands, its
-//! title and the room its context has where it tells them.
+//! title and the room its context has where it tells them, and the
+//! sub-agents it names (`helpers`).
+
+mod helpers;
+mod voice;
 
 use super::process::Process;
 use super::{Driver, Event, Message, dialect};
@@ -45,13 +49,17 @@ pub struct Acp {
     events: Vec<Event>,
     /// The prompt that runs: its request, and the message it carries.
     prompt: Option<(u64, String, bool)>,
+    /// It goes on without one, on what a sub-agent brought back: when it
+    /// told something last.
+    own: Option<Instant>,
     stopping: bool,
-    /// The words that stream now, and the thought: id and what came.
-    text: Option<(String, String)>,
-    thought: Option<(String, String)>,
+    /// What the conversation says and does, apart from its sub-agents.
+    voice: voice::Voice,
+    helpers: helpers::Helpers,
     parts: u64,
-    steps: HashMap<String, J>,
     asks: HashMap<String, (J, J)>,
+    /// It told how full the conversation is.
+    total: bool,
     /// Qwen's questions asked as a permission, by card: each its words and
     /// its choices' labels.
     asked_questions: HashMap<String, Vec<(String, Vec<String>)>>,
@@ -102,12 +110,13 @@ impl Acp {
             held: Vec::new(),
             events: Vec::new(),
             prompt: None,
+            own: None,
             stopping: false,
-            text: None,
-            thought: None,
+            voice: voice::Voice::default(),
+            helpers: helpers::Helpers::default(),
             parts: 0,
-            steps: HashMap::new(),
             asks: HashMap::new(),
+            total: false,
             asked_questions: HashMap::new(),
             models: J::Null,
             modes: J::Null,
@@ -174,10 +183,11 @@ impl Acp {
         }
         self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("{} did not start ({e}).", self.title()))?);
         self.runs += 1;
+        self.helpers.forget();
         self.ready = false;
         self.booted = Some(Instant::now());
         self.events.push(Event::State(J::obj().with("phase", "starting")));
-        let capabilities = J::obj().with("fs", J::obj().with("readTextFile", false).with("writeTextFile", false)).with("terminal", false);
+        let capabilities = J::obj().with("fs", J::obj().with("readTextFile", false).with("writeTextFile", false)).with("terminal", false).with("subagents", J::obj());
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
         self.call("initialize", J::obj().with("protocolVersion", 1u64).with("clientCapabilities", capabilities).with("clientInfo", info), "initialize", true);
         Ok(())
@@ -215,6 +225,12 @@ impl Acp {
     /// ACP agent has no Terminal form to sign in from.
     fn signed_out(&mut self) {
         self.note("bad", &format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name()));
+    }
+
+    /// An id no other item has.
+    fn made(&mut self, of: &str) -> String {
+        self.parts += 1;
+        format!("{of}-{}-{}", self.nonce, self.parts)
     }
 
     fn note(&mut self, tone: &str, text: &str) {
@@ -346,7 +362,13 @@ impl Acp {
                 self.asked(&id, method, message.get("params").cloned().unwrap_or_default());
             }
             (Some(J::Num(id)), None) if *id >= 0.0 => self.answered(*id as u64, &message),
-            (None, Some("session/update")) => self.update(message.get("params").and_then(|p| p.get("update")).cloned().unwrap_or_default()),
+            (None, Some("session/update")) => self.told(message.get("params").unwrap_or(&J::Null)),
+            // It asks no longer: its request is answered all the same.
+            (None, Some("$/cancel_request")) => {
+                let over = message.get("params").and_then(|p| p.get("requestId"));
+                let card = self.asks.iter().find(|(_, (id, _))| Some(id) == over).map(|(card, _)| card.clone());
+                self.unasked(|item| item.str("id") == card.as_deref());
+            }
             _ => {}
         }
     }
@@ -421,6 +443,7 @@ impl Acp {
                     if let Some(mut process) = self.process.take() {
                         process.end();
                     }
+                    self.helpers_lost();
                     self.held.clear();
                     self.ready = false;
                     self.events.push(Event::State(J::obj().with("phase", J::Null)));
@@ -490,13 +513,7 @@ impl Acp {
                         self.note("bad", &error);
                     }
                 } else if how == "failed" {
-                    let reason = match result.str("stopReason") {
-                        Some("max_tokens") => "It ran out of room for its answer.",
-                        Some("max_turn_requests") => "It took as many steps as it may.",
-                        Some("refusal") => "It refused.",
-                        _ => "The turn failed.",
-                    };
-                    self.note("bad", reason);
+                    self.note("bad", reason(result.str("stopReason").unwrap_or_default()));
                 }
                 // An answer to the prompt says it was read; an error, not.
                 if answered {
@@ -562,6 +579,7 @@ impl Acp {
         // Only its words, thoughts and steps say it read the prompt; what it
         // tells of its commands, modes or usage may come before (rule 1).
         if !self.loading && matches!(kind.as_str(), "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan") {
+            self.own_work();
             self.heard();
         }
         match kind.as_str() {
@@ -576,115 +594,7 @@ impl Acp {
                     self.events.push(Event::Set(J::obj().with("id", id).with("kind", "user").with("text", text).with("state", "sent")));
                 }
             }
-            "agent_message_chunk" | "agent_thought_chunk" => {
-                let text = update.get("content").and_then(|c| c.str("text")).unwrap_or_default().to_owned();
-                // Kimi sends an empty thought beside each answer
-                // (kimi-dialect.ts): nothing to show.
-                if text.is_empty() {
-                    return;
-                }
-                let thought = kind == "agent_thought_chunk";
-                if if thought { self.thought.is_none() } else { self.text.is_none() } {
-                    self.parts += 1;
-                    let id = format!("{}-{}-{}", if thought { "th" } else { "tx" }, self.nonce, self.parts);
-                    self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", if thought { "thought" } else { "text" }).with("text", "").with("open", true)));
-                    let open = if thought { &mut self.thought } else { &mut self.text };
-                    *open = Some((id, String::new()));
-                }
-                let open = if thought { &mut self.thought } else { &mut self.text };
-                if let Some((id, all)) = open.as_mut()
-                    && !text.is_empty()
-                {
-                    all.push_str(&text);
-                    self.events.push(Event::Grow { id: id.clone(), field: "text", text });
-                }
-            }
-            "tool_call" | "tool_call_update" => {
-                self.close_words();
-                let id = update.str("toolCallId").unwrap_or_default().to_owned();
-                if id.is_empty() {
-                    return;
-                }
-                let mut step = self.steps.get(&id).cloned().unwrap_or_else(|| J::obj().with("id", id.as_str()).with("kind", "step").with("state", "doing"));
-                if let Some(title) = update.str("title") {
-                    step.set("what", title);
-                }
-                if let Some(kind) = update.str("kind") {
-                    step.set("tool", kind);
-                }
-                let kind = step.str("tool").unwrap_or_default().to_owned();
-                let (verb, doing, done) = match kind.as_str() {
-                    "read" => ("read", "Reading", "Read"),
-                    "edit" | "delete" | "move" => ("edit", "Editing", "Edited"),
-                    "search" => ("search", "Searching", "Searched"),
-                    "execute" => ("run", "Running", "Ran"),
-                    "fetch" => ("fetch", "Fetching", "Fetched"),
-                    "think" => ("tool", "Thinking", "Thought"),
-                    _ => ("tool", "Using", "Used"),
-                };
-                step.set("verb", verb);
-                let agent = self.who.name();
-                let command = match dialect::command(agent, &update) {
-                    Some(own) => own,
-                    None => update.get("rawInput").and_then(command_of).map(str::to_owned),
-                };
-                if let Some(command) = command {
-                    if let Some(short) = super::short(&command, &self.folder) {
-                        step.set("short", short);
-                    }
-                    step.set("what", command);
-                }
-                let mut out = String::new();
-                for part in update.arr("content") {
-                    match part.str("type") {
-                        Some("diff") => {
-                            let (path, diff) = diff(part, &self.folder);
-                            let (add, del) = crate::chat::diff::counts(&diff);
-                            step.set("add", add);
-                            step.set("del", del);
-                            step.set("diff", diff);
-                            step.set("what", path);
-                        }
-                        Some("content") => out += part.get("content").and_then(|c| c.str("text")).unwrap_or_default(),
-                        _ => {}
-                    }
-                }
-                // The output and exit as the agent gives them apart; its
-                // words only repeat them.
-                if let Some(shell) = dialect::shell(agent, &update) {
-                    out = shell.out;
-                    if let Some(exit) = shell.exit {
-                        step.set("exit", exit as f64);
-                    }
-                }
-                if !out.is_empty() {
-                    let cut = out.len().saturating_sub(4096);
-                    let mut from = cut;
-                    while !out.is_char_boundary(from) {
-                        from += 1;
-                    }
-                    step.set("out", out.get(from..).unwrap_or_default());
-                    if from > 0 {
-                        step.set("cut", from);
-                    }
-                }
-                crate::chat::pictures::give(&mut step, update.get("content"), None);
-                let from = step.remove(crate::chat::pictures::FROM);
-                match update.str("status") {
-                    Some("completed") if dialect::failed_within(agent, &update) => step.set("state", "failed"),
-                    Some("completed") => step.set("state", "done"),
-                    Some("failed") => step.set("state", "failed"),
-                    _ => {}
-                }
-                step.set("title", if step.str("state") == Some("doing") { doing } else { done });
-                self.steps.insert(id, step.clone());
-                let mut shown = step;
-                shown.remove("tool");
-                if let Some(from) = from {
-                    shown.set(crate::chat::pictures::FROM, from);
-                }
-                self.events.push(Event::Set(shown));
-            }
+            "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" => self.says(None, &update),
             "plan" => {
                 let steps: Vec<J> = update
                     .arr("entries")
@@ -720,7 +630,14 @@ impl Acp {
                     && used >= 0.0
                     && of > 0.0
                 {
-                    self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", of))));
+                    self.total = true;
+                    let mut told = J::obj().with("context", J::obj().with("used", used).with("of", of));
+                    // The whole conversation's, its sub-agents' in it: shown
+                    // where it is in dollars, as every cost here is.
+                    if let Some(cost) = update.get("cost").filter(|cost| cost.str("currency") == Some("USD")).and_then(|cost| cost.num("amount")) {
+                        told.set("usage", J::obj().with("cost", cost));
+                    }
+                    self.events.push(Event::State(told));
                 }
             }
             "session_info_update" => {
@@ -751,11 +668,7 @@ impl Acp {
 
     /// What streamed is whole once a step comes between.
     fn close_words(&mut self) {
-        for (kind, open) in [("text", self.text.take()), ("thought", self.thought.take())] {
-            if let Some((id, all)) = open {
-                self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
-            }
-        }
+        self.events.extend(self.voice.close());
     }
 
     fn asked(&mut self, id: &J, method: &str, params: J) {
@@ -769,8 +682,13 @@ impl Acp {
             }
             return;
         }
-        self.heard();
-        self.close_words();
+        // The conversation asks, or a sub-agent of it.
+        let session = params.str("sessionId").unwrap_or_default();
+        if !self.helpers.has(session) {
+            self.own_work();
+            self.heard();
+            self.close_words();
+        }
         let call = params.get("toolCall").cloned().unwrap_or_default();
         let own = match id {
             J::Num(n) => format!("{n}"),
@@ -791,6 +709,7 @@ impl Acp {
                 .collect();
             let item = J::obj().with("id", key.as_str()).with("kind", "ask").with("state", "open").with("of", "choose").with("title", title).with("questions", J::Arr(questions));
             self.asked_questions.insert(key.clone(), asked);
+            let item = self.whose(session, item);
             self.asks.insert(key, (id.clone(), item.clone()));
             self.events.push(Event::Set(item));
             return;
@@ -857,23 +776,28 @@ impl Acp {
             })
             .collect();
         item.set("choices", J::Arr(choices));
+        let item = self.whose(session, item);
         self.asks.insert(key, (id.clone(), item.clone()));
         self.events.push(Event::Set(item));
     }
 
+    /// The turn is over. Its sub-agents may work on, and what they ask stays
+    /// asked.
     fn end(&mut self, how: &'static str) {
-        if self.prompt.take().is_none() {
+        if self.prompt.take().is_none() && self.own.take().is_none() {
             return;
         }
         if let Some(p) = self.process.as_mut() {
             p.turn(false);
         }
+        self.own = None;
         self.stopping = false;
         self.close_words();
-        self.steps.clear();
-        for (_, (id, item)) in std::mem::take(&mut self.asks) {
-            self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "cancelled")));
-            self.events.push(Event::Set(item.with("state", "gone")));
+        self.voice.forget();
+        let stay: Vec<String> = self.asks.iter().filter(|(_, (_, item))| item.get("in").is_some() && (how == "done" || self.of_one_at_work(item))).map(|(key, _)| key.clone()).collect();
+        self.unasked(|item| !stay.iter().any(|key| item.str("id") == Some(key)));
+        if how == "done" && !self.total {
+            self.events.push(Event::State(J::obj().with(crate::chat::telling::SILENT, true)));
         }
         self.events.push(Event::Ended(how));
     }
@@ -896,9 +820,10 @@ impl Acp {
         self.booted = None;
         self.held.clear();
         self.loading = false;
-        if let Some((_, item, sent)) = self.prompt.clone() {
-            if !sent {
-                self.events.push(Event::Unsure(item));
+        self.helpers_lost();
+        if self.prompt.is_some() || self.own.is_some() {
+            if let Some((_, item, false)) = &self.prompt {
+                self.events.push(Event::Unsure(item.clone()));
             }
             let mut words = format!("{} ended unexpectedly ({}).", self.title(), process.exit_words());
             let said = String::from_utf8_lossy(&process.said).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
@@ -919,6 +844,16 @@ impl Acp {
         }
         self.pending.clear();
         self.events.push(Event::State(J::obj().with("phase", J::Null)));
+    }
+}
+
+/// Why an agent stopped, by the protocol's word for it.
+fn reason(why: &str) -> &'static str {
+    match why {
+        "max_tokens" => "It ran out of room for its answer.",
+        "max_turn_requests" => "It took as many steps as it may.",
+        "refusal" => "It refused.",
+        _ => "The turn failed.",
     }
 }
 
@@ -966,7 +901,7 @@ impl Driver for Acp {
 
     fn wake(&self) -> Option<Instant> {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
-        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).min()
+        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).chain(self.own_over()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -977,6 +912,8 @@ impl Driver for Acp {
                 process.end();
             }
             self.lost();
+        } else if self.own_over().is_some_and(|at| now >= at) {
+            self.end(if self.stopping { "stopped" } else { "done" });
         }
     }
 
@@ -1042,7 +979,7 @@ impl Driver for Acp {
     }
 
     fn stop(&mut self, hard: bool) -> Result<(), String> {
-        if self.prompt.is_none() {
+        if self.prompt.is_none() && self.own.is_none() {
             return Ok(());
         }
         self.stopping = true;
@@ -1053,12 +990,12 @@ impl Driver for Acp {
             self.lost();
             return Ok(());
         }
-        // A client must answer every request it left open with cancelled.
-        for (_, (id, item)) in std::mem::take(&mut self.asks) {
-            self.reply(&id, J::obj().with("outcome", J::obj().with("outcome", "cancelled")));
-            self.events.push(Event::Set(item.with("state", "gone")));
-        }
+        // A client must answer every request it left open with cancelled;
+        // those of a sub-agent once the agent says that it stopped, too.
+        self.unasked(|item| item.get("in").is_none());
         self.notify("session/cancel", J::obj().with("sessionId", self.session.as_str()));
+        // Only a prompt is answered.
+        self.own = self.own.map(|_| Instant::now());
         Ok(())
     }
 
@@ -1078,8 +1015,19 @@ impl Driver for Acp {
         Ok(())
     }
 
-    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+    fn act(&mut self, item: &J, action: &str) -> Result<(), String> {
+        if action == "stop" {
+            return self.stop_helper(item.str("id").unwrap_or_default());
+        }
         Err(format!("Sign in with {} in a Terminal, then send again.", self.who.name()))
+    }
+
+    /// It lists no sub-agents, and says which work only by naming them.
+    fn asks(&mut self, _key: &str, what: &str, _request: &J) -> Result<Option<J>, String> {
+        match what {
+            "listed-agents" => Ok(Some(J::obj().with("untold", !self.helpers.named))),
+            _ => Err(crate::chat::asked::NOT_HERE.into()),
+        }
     }
 
     fn commands(&mut self) -> J {
@@ -1106,7 +1054,7 @@ impl Driver for Acp {
     }
 
     fn busy(&self) -> bool {
-        self.prompt.is_some() || (self.process.is_some() && !self.ready)
+        self.prompt.is_some() || self.own.is_some() || self.helpers.works() || (self.process.is_some() && !self.ready)
     }
 
     /// Only one that can take its conversation up again rests: another
