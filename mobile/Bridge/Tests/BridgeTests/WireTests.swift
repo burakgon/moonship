@@ -271,6 +271,17 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     #expect(list.workspaces.map(\.lastStart) == [
         LastStart(profile: "claude@work", place: .branch), nil, LastStart(profile: "", place: .folder), LastStart(),
     ])
+    // What new work opens with, of a project and of the computer: "" is a
+    // Terminal only, and a computer that says nothing of it is an older one.
+    let told = try ProjectCatalog(reading: Data(#"""
+        {"version":1,"workspaces":[
+        {"id":"a","project":"Ay","root":"/Ay","name":"Ay","folder":"/Ay","branch":"","terminals":[],"lastStart":{"profile":"codex","place":"folder","always":"claude@work","alwaysPlace":"branch"}},
+        {"id":"b","project":"Su","root":"/Su","name":"Su","folder":"/Su","branch":"","terminals":[],"lastStart":{"profile":"codex"}}
+        ],"agents":[],"profiles":[],"lastStart":{"profile":"codex","always":"","alwaysPlace":"elsewhere"}}
+        """#.utf8))
+    #expect(told.workspaces.map(\.lastStart?.always) == ["claude@work", nil])
+    #expect(told.workspaces.map(\.lastStart?.alwaysPlace) == [.branch, nil])
+    #expect(told.lastStart?.always == "" && told.lastStart?.alwaysPlace == nil)
     // Nothing started there yet, and inside the whole list.
     let whole = #"{"version":1,"workspaces":[],"agents":[],"workspaceCatalog":{"version":1,"workspaces":[],"agents":[],"lastStart":{}}}"#
     #expect(try ProjectCatalog(reading: Data(whole.utf8)).lastStart == LastStart())

@@ -475,9 +475,12 @@ private func line(_ json: String) -> [String: ChatValue] {
               {"run":"r3","end":"stopped","why":"Its agent's plan stopped it, which is no failure."},
               {"run":"r2","end":"stopped","why":"Stopped by you."},
               {"run":"r1","end":"skipped","count":12,"how":"clock","terminal":7,"agent":"claude","session":"abc"},
+              {"run":"r4","end":"stopped","why":"Its agent's plan stopped it, which is no failure. Work's plan is used up until 22:00: started with Personal."},
               {"run":"r0","end":"exploded"},{"end":"done"}]}
             """#))))
-        #expect(runs.map(\.id) == ["r3", "r2", "r1"])
+        #expect(runs.map(\.id) == ["r3", "r2", "r1", "r4"])
+        // What became of its account may stand after it.
+        #expect(runs[3].byPlan)
         // A plan's stop is no failure; a person's is no plan's.
         #expect(runs[0].byPlan && !runs[1].byPlan && runs[2].count == 12 && runs[2].terminal == 7 && runs[2].session == "abc")
     }

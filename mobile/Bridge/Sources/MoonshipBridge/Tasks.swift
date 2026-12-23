@@ -244,10 +244,11 @@ public struct TaskRun: Equatable, Sendable, Identifiable {
 
     /// Its agent's plan stopped it, which is no failure: its why says so in
     /// the computer's words ("Its agent reached its 5-hour limit, which is
-    /// no failure: Plan used up until 15:00.").
+    /// no failure: Plan used up until 15:00."). Which account it ran with
+    /// may stand after it.
     public var byPlan: Bool {
         end == "stopped"
-            && (why == "Its agent's plan stopped it, which is no failure."
+            && (why.hasPrefix("Its agent's plan stopped it, which is no failure.")
                 || why.hasPrefix("Its agent reached its ") && why.contains(", which is no failure: "))
     }
 }
