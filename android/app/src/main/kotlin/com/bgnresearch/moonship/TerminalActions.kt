@@ -27,7 +27,7 @@ internal fun Composer(target: Target, cancel: () -> Unit) {
     val title = t(R.string.compose_target, session.facts.label, host.profile.name)
     fun insert(paste: PasteTarget) {
         review = null
-        if (paste.current && session.draft == paste.text && session.paste(paste.text, paste.enter)) {
+        if (paste.current && session.draft == paste.text && session.hand(paste.text, paste.enter)) {
             session.draft = ""
             cancel()
         } else host.notice = R.string.target_changed

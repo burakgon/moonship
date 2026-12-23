@@ -85,7 +85,6 @@
     </plurals>
     <string name="wide_choose">Choose a workspace</string>
     <string name="start_default_name">Workspace</string>
-    <string name="key_compose">Compose</string>
     <!-- The list (ADR-0024): a row's second line where its agent said nothing, folding, and its ages read aloud. -->
     <string name="list_attention">Wants your attention</string>
     <string name="list_sign_in">Sign in to continue</string>

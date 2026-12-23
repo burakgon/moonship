@@ -26,7 +26,6 @@ internal open class Events : TerminalCallbacks {
     val pinches = mutableListOf<Pair<Float, TerminalGesture>>()
     var activated = 0
     var rejected = 0
-    var overviews = 0
     var accept = true
     var swipe = false
     override fun onSize(size: TerminalSize) { sizes.add(size) }
@@ -45,7 +44,6 @@ internal open class Events : TerminalCallbacks {
         swipes.add(Triple(direction, fraction, phase))
     }
     override fun onPinch(x: Float, y: Float, scale: Float, phase: TerminalGesture) { pinches.add(scale to phase) }
-    override fun onOverview() { overviews++ }
 }
 
 internal fun TerminalView.fit(width: Int, height: Int) {

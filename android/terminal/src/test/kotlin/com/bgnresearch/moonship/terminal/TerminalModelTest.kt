@@ -31,6 +31,22 @@ class TerminalModelTest {
         assertNull(GridProjection(0, 0, 0, 10, 5, 10, 1, 1).hit(0f, 0f))
     }
 
+    @Test fun aGridOnItsWayToTheSizeOfTheViewKeepsItsWordsAndIsTouchedOnlyWhereItIsSeen() {
+        // 38 rows in a room for 20: the 18 at the top have gone above it.
+        val grid = GridProjection(5, 10 - 18 * 20, 400, 407, 10, 20, 60, 38, natural = true, ceiling = 10)
+        assertEquals(1f, grid.scale, 0f)
+        assertEquals(GridHit(18, 0, 0, 360), grid.hit(5f, 10f))
+        assertEquals(GridHit(37, 39, 399, 759), grid.hit(404.9f, 409.9f))
+        assertNull(grid.hit(5f, 9f))
+        assertNull(grid.hit(405f, 20f))
+        assertNull(grid.hit(5f, 410f))
+        // In a taller room it stands low, and the rows over it are not its own.
+        val low = GridProjection(5, 10 + 6 * 20, 400, 600, 10, 20, 40, 20, natural = true, ceiling = 10)
+        assertNull(low.hit(5f, 100f))
+        assertEquals(GridHit(0, 0, 0, 0), low.hit(5f, 130f))
+        assertEquals(GridHit(19, 39, 399, 399), low.hit(404f, 529f))
+    }
+
     @Test fun everyCenterRoundTripsAcrossNarrowAndWideWindows() {
         for (width in listOf(120, 313, 512, 1024, 2732)) for (height in listOf(83, 320, 1024)) {
             val g = GridProjection(13, 23, width, height, 19, 41, 133, 59)

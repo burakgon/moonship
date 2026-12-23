@@ -96,13 +96,16 @@ internal class KeyBarHostTest : EmulatorClient() {
             assertTrue("right $trailing, hinge ${gap.bounds}", trailing.left >= gap.bounds.right)
         }
         gapClear("strip-left", "strip-right")
-        ui.onNodeWithTag("strip-left").performScrollToKey("key-14")
-        ui.onNodeWithTag("strip-key-14").assertIsDisplayed()
+        // Each half has its own keys and scrolls by itself; the ones that are always there stand at the end of the second.
+        ui.onNodeWithTag("strip-left").performScrollToKey("ctrl-C")
         ui.onNodeWithTag("strip-ctrl-C").assertIsDisplayed()
+        ui.onNodeWithTag("strip-right").performScrollToKey("key-14")
+        ui.onNodeWithTag("strip-key-14").assertIsDisplayed()
+        gapClear("strip-left", "arrow-pad")
+        ui.onNodeWithTag("terminal-keyboard").assertIsDisplayed()
         capture("keybar-hinge")
         folding.overrideWindowLayoutInfo(TestWindowLayoutInfo())
         ui.waitUntil(6_000) { ui.onAllNodesWithTag("strip-all").fetchSemanticsNodes().isNotEmpty() }
-        press("terminal-more")
         press("terminal-keyboard")
         waitFor("keyboard open") { owner.keyboard && owner.keyboardVisible() && owner.view?.hasFocus() == true }
         ui.runOnUiThread { host.select(sibling.id) }
@@ -130,7 +133,6 @@ internal class KeyBarHostTest : EmulatorClient() {
         fun fitted() = owner.ready && owner.screen?.rows == owner.view?.terminalSize?.rows
         waitFor("initial terminal size") { !owner.keyboardVisible() && fitted() }
         val rows = ui.runOnUiThread { owner.screen!!.rows }
-        press("terminal-more")
         press("terminal-keyboard")
         waitFor("keyboard reduces the grid") { owner.keyboardVisible() && fitted() && owner.screen!!.rows < rows }
         submit("nav-client $prompt")

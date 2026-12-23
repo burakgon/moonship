@@ -534,10 +534,16 @@ class Bridge private constructor(
     }
 
     /** False means the bytes were not accepted. A lost receipt disables
-     * typing only for the affected panes. Wheel activity never implies a lost key. */
-    fun write(id: Int, bytes: ByteArray, wheel: Boolean = false): Boolean {
+     * typing only for the affected panes. Wheel activity never implies a lost key.
+     *
+     * [told] hears once what became of bytes that were accepted: true when the computer has them, false when the connection ended before
+     * it said so. They may have arrived even then. */
+    fun write(id: Int, bytes: ByteArray, wheel: Boolean = false, told: ((Boolean) -> Unit)? = null): Boolean {
         if (!active || !started || paused || returning) return false
-        if (bytes.isEmpty()) return true
+        if (bytes.isEmpty()) {
+            told?.invoke(true)
+            return true
+        }
         if (!receipts.canWrite(bytes.size, wheel)) return false
         val opening = writer == null
         if (opening) {
@@ -550,7 +556,7 @@ class Bridge private constructor(
         inputRevision++
         lastActivity = sent
         if (!wheel) lastWrite = sent
-        receipts.add(id, bytes.size, wheel, sent)
+        receipts.add(id, bytes.size, wheel, sent, told)
         send(frame)
         return active
     }
@@ -751,10 +757,10 @@ internal fun Throwable.asLinkError(): LinkException = when (this) {
     else -> LinkException(Failure.Invalid)
 }
 
-/** Store only counts, timestamps and destinations. A receipt can never
+/** Store only counts, timestamps, destinations and who asked to be told. A receipt can never
  * resubmit a key to this or a replacement connection. */
 internal class Receipts {
-    private data class Entry(val terminal: Int?, val size: Int, val at: Long)
+    private class Entry(val terminal: Int?, val size: Int, val at: Long, val told: ((Boolean) -> Unit)?)
     private val queue = ArrayDeque<Entry>()
     private var bytes = 0
     private var keys = 0
@@ -770,9 +776,9 @@ internal class Receipts {
         val budget = if (wheel) MIB else 2 * MIB
         return size in 1..(budget - bytes) && if (wheel) queue.size < 32 else keys < 64
     }
-    fun add(id: Int, size: Int, wheel: Boolean, now: Long) {
+    fun add(id: Int, size: Int, wheel: Boolean, now: Long, told: ((Boolean) -> Unit)? = null) {
         if (queue.isEmpty()) progress(now)
-        queue.addLast(Entry(if (wheel) null else id, size, now))
+        queue.addLast(Entry(if (wheel) null else id, size, now, told))
         if (!wheel) keys++
         bytes += size
     }
@@ -796,14 +802,16 @@ internal class Receipts {
         progress(now)
         bytes -= entry.size
         if (entry.terminal != null) keys--
+        entry.told?.invoke(true)
         return true
     }
     fun clear(): Set<Int> {
-        val lost = queue.mapNotNullTo(mutableSetOf()) { it.terminal }
+        val entries = queue.toList()
         queue.clear()
         progress(0)
         keys = 0
         bytes = 0
-        return lost
+        for (entry in entries) entry.told?.invoke(false)
+        return entries.mapNotNullTo(mutableSetOf()) { it.terminal }
     }
 }

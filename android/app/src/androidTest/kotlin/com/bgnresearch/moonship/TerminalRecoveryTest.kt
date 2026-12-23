@@ -27,7 +27,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         ui.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    /** Enter is a key of the bar under the terminal; the arrows are the direction key's, here its full-size keys. */
+    /** Enter is one of the keys under the Terminal; the arrows are the direction key's, here opened as keys of their own. */
     private fun key(direction: String) {
         if (direction == "enter") {
             ui.onNodeWithTag("strip-all").performScrollToKey("key-2")
@@ -38,7 +38,8 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         if (ui.onAllNodesWithTag("arrow-key-$code").fetchSemanticsNodes().isEmpty()) press("arrow-pad")
         ui.waitUntil(5_000) { ui.onAllNodesWithTag("arrow-key-$code").fetchSemanticsNodes().isNotEmpty() }
         press("arrow-key-$code")
-        press("close-arrow-keys")
+        press("arrow-pad")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("strip-all").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun open(direct: Boolean): Session {
@@ -53,11 +54,11 @@ internal class TerminalRecoveryTest : EmulatorClient() {
     }
 
     private fun marker(action: String, owner: Session) {
-        remoteFiles { it.upload(byteArrayOf(1), "test-$action-${owner.id}", "/home/guest") }
+        remoteFiles { it.upload(byteArrayOf(1), "test-$action-${owner.id}", it.list().path) }
     }
 
     private fun events(name: String) = remoteFiles {
-        it.revision("/home/guest/$name").bytes().decodeToString().lines().filter(String::isNotBlank)
+        it.revision("${it.list().path}/$name").bytes().decodeToString().lines().filter(String::isNotBlank)
     }
 
     private fun assertPromptKeys(owner: Session) {
@@ -169,7 +170,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         waitFor("review survives returning and a late receipt") {
             owner.issue == InputIssue.Uncertain && owner.view?.inputEnabled == false && session === owner
         }
-        press("terminal-continue")
+        press("terminal-line-action")
         waitFor("prompt accepts new keys") { owner.view?.inputEnabled == true }
         assertEquals(2, events("prompt-events-${owner.id}").count { it == "mark" })
     }
@@ -208,7 +209,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         }
         capture("prompt-receipts")
         marker("release", owner)
-        press("terminal-continue")
+        press("terminal-line-action")
         waitFor("explicitly resumed input") { owner.issue == null && owner.view?.inputEnabled == true }
         ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
         waitFor("second intentional key confirmed") { "Mark 2" in owner.screen!!.text && !stable.awaitingInput }
@@ -248,6 +249,36 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         }
     }
 
+    /** The field is empty once its words are on their way. Where nobody says that they arrived they are back in it. */
+    @Test fun wordsFromTheirOwnFieldComeBackWhenTheirReceiptDoesNot() {
+        val owner = open(true)
+        waitFor("command confirmed") { !host.bridge!!.awaitingInput }
+        fun put(words: String) {
+            press("terminal-attach")
+            ui.onNodeWithTag("compose").performScrollTo().performClick()
+            ui.onNodeWithTag("draft").performTextReplacement(words)
+            ui.onNodeWithTag("compose-insert").performScrollTo().performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isEmpty() }
+        }
+        put("x")
+        waitFor("words that arrived") { "Mark 1" in owner.screen!!.text && !host.bridge!!.awaitingInput }
+        assertTrue(ui.runOnUiThread { owner.draft.isEmpty() && !owner.returned })
+        marker("hold", owner)
+        put("xx")
+        waitFor("the program has them, and the phone does not know") { "Mark 3" in owner.screen!!.text && host.bridge!!.awaitingInput }
+        assertTrue(ui.runOnUiThread { owner.draft.isEmpty() })
+        waitFor("no word of them") { owner.issue == InputIssue.Uncertain }
+        assertEquals("xx", ui.runOnUiThread { owner.draft })
+        capture("words-back")
+        marker("release", owner)
+        press("terminal-line-action")
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("draft").assertTextContains("xx")
+        capture("words-back-open")
+        // Nothing was sent a second time by itself.
+        assertEquals(3, events("prompt-events-${owner.id}").count { it == "mark" })
+    }
+
     @Test fun directRepeatedViewerLossOffersManualRefreshWithoutReplayingInput() {
         val owner = open(true)
         val bridge = ui.runOnUiThread { host.bridge!! }
@@ -264,7 +295,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             assertFalse(owner.ready)
         }
         capture("prompt-interrupted")
-        press("terminal-refresh-${owner.id}")
+        press("terminal-line-action")
         waitFor("manual refresh") {
             owner.screen !== stopped && owner.ready && owner.view?.inputEnabled == true && owner.error == null
         }
@@ -287,7 +318,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
     private fun exerciseTruncatedUpdates(direct: Boolean) {
         val owner = open(direct)
         val original = ui.runOnUiThread { host.bridge!! }
-        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", "/home/guest") }
+        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", it.list().path) }
         ui.runOnUiThread {
             original.stop(LinkException(Failure.Ended))
         }
@@ -425,7 +456,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         }
         assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
         capture("unconfirmed-route")
-        press("terminal-continue")
+        press("terminal-line-action")
         waitFor("explicit resumption") { owner.issue == null && owner.view?.inputEnabled == true }
         ui.runOnUiThread { assertTrue(owner.view!!.sendKey(TerminalKey.CHAR, text = "x")) }
         waitFor("second deliberate key confirmed") {
@@ -534,7 +565,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         assumeTrue(options.getString("enroll") == "yes")
         val owner = open(false)
         val first = ui.runOnUiThread { host.bridge!! }
-        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", "/home/guest") }
+        remoteFiles { it.upload(byteArrayOf(1), "test-list-start-0", it.list().path) }
         grantDirect(true)
         ui.waitUntil(8_000) { events("trace-${owner.id}").count { it == "attach" } == 2 }
         val start = android.os.SystemClock.elapsedRealtime()
@@ -574,7 +605,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         val owner = open(false)
         grantDirect(true)
         awaitDirect(owner)
-        remoteFiles { it.upload(byteArrayOf(1), "drop-direct-once", "/home/guest") }
+        remoteFiles { it.upload(byteArrayOf(1), "drop-direct-once", it.list().path) }
         ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
         waitFor("verified SSH fallback") {
             host.link?.login != null && host.interactive && owner === session && owner.view?.inputEnabled == true
@@ -583,7 +614,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
         waitFor("accepted on fallback") { owner.screen?.text?.contains("Mark 1") == true }
         awaitDirect(owner, 2)
         assertEquals(1, events("prompt-events-${owner.id}").count { it == "mark" })
-        remoteFiles { it.upload(byteArrayOf(1), "change-keeper-once", "/home/guest") }
+        remoteFiles { it.upload(byteArrayOf(1), "change-keeper-once", it.list().path) }
         ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
         waitFor("keeper change stops instead of trying another account") {
             host.failure == Failure.Keeper && !host.wantsConnection && host.link == null
@@ -592,10 +623,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
             assertFalse(owner.paste("x"))
             assertFalse(owner.ready)
         }
-        ui.onNodeWithContentDescription(ui.activity.getString(R.string.review_keeper)).performClick()
-        capture("changed-keeper")
-        assertNull(ui.runOnUiThread { host.link })
-        ui.onNodeWithTag("confirm-action").performClick()
+        reviewNewTerminals("changed-keeper")
         waitFor("explicit confirmation creates an entirely new terminal owner") {
             host.interactive && host.link?.direct != null && host.selectedSession !== owner && host.selectedSession?.ready == true
         }

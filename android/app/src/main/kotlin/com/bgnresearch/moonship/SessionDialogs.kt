@@ -3,7 +3,6 @@ package com.bgnresearch.moonship
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.kit.NameAlert
@@ -11,7 +10,6 @@ import com.bgnresearch.moonship.kit.NameAlert
 @Composable
 internal fun WorkspaceDialogs(state: WorkspaceState) {
     val host = state.host
-    val context = LocalContext.current
     // A fold and a turn make the window anew, and this state with it: a name that was being typed is there again as it was left.
     var renaming by rememberSaveable { mutableStateOf<Int?>(null) }
     val left = remember { renaming }
@@ -51,11 +49,6 @@ internal fun WorkspaceDialogs(state: WorkspaceState) {
     state.attaching?.let { attach ->
         AttachmentPicker(remember(attach) { DraftDestination.terminal(attach.target) }, { state.attaching = null },
             start = if (attach.photo) AttachStart.Photo else AttachStart.File)
-    }
-    val terminal = host.selectedSession
-    if (state.composing == null && state.paste == null) terminal?.clipboard?.let { text ->
-        Confirm(t(R.string.terminal_clipboard), text.take(1_024), t(R.string.copy),
-            { terminal.clipboard = null }) { context.copy(text); terminal.clipboard = null }
     }
 }
 

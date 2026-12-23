@@ -164,7 +164,7 @@ internal class TerminalAccessibility(private val view: TerminalView) {
     private fun scroll(forward: Boolean): Boolean {
         if (program) {
             val grid = view.projection ?: return false
-            val point = grid.hit((grid.left + grid.right) / 2, (grid.top + grid.bottom) / 2) ?: return false
+            val point = grid.hit((grid.left + grid.end) / 2, (grid.upper + grid.lower) / 2) ?: return false
             return view.sendWheel(if (forward) -1 else 1, point)
         }
         if (forward && !view.readingHistory || !forward &&

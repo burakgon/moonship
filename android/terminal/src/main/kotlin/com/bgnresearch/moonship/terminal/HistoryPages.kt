@@ -103,6 +103,17 @@ internal class HistoryPages(private val view: TerminalView) {
         if (top < screen.start) load(top)
     }
 
+    /** The page that ends where the live screen begins. It is looked at while the view is taller than the screen, and reads no history:
+     * what is not on this phone by now stays empty. */
+    fun above(): TerminalScreen? {
+        val screen = live ?: return null
+        if (reading || screen.alternate || screen.history == TerminalHistory.NONE || screen.columns * screen.rows > 65536) return null
+        val top = maxOf(start, screen.first - maxOf(1, screen.rows - 1))
+        if (top >= screen.first) return null
+        if (top !in pages && top >= screen.start) store(top, screen.viewport(top))
+        return pages[top] ?: pages.floorEntry(screen.first - 1)?.value?.takeIf { it.first + it.rows >= screen.first }
+    }
+
     fun output() {
         val screen = live ?: return
         if (!reading) {

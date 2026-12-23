@@ -27,6 +27,12 @@ class KeyLayoutTest {
         assertEquals(KeyLayout(), KeyLayout().safe())
     }
 
+    @Test fun onlyWhatMovesOrDeletesGoesOnWhileItIsHeld() {
+        // Backspace and Delete, the four arrows, the two pages. A held Esc was a row of them, and the second is another command to an agent.
+        assertEquals(setOf("key-4", "key-6", "key-7", "key-8", "key-9", "key-10", "key-11", "key-12"),
+            BarKey.all.filter { it.repeats }.map { it.id }.toSet())
+    }
+
     @Test fun corruptedSettingsCannotInjectCommandsOrLeaveEitherSideEmpty() {
         assertEquals(KeyLayout(), KeyLayout.decode("a".repeat(5000)))
         assertEquals(KeyLayout(), KeyLayout.decode("key-1:key-1:330:70:70:false:false"))

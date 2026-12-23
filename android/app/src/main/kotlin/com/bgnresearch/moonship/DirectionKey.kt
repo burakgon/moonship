@@ -1,15 +1,15 @@
 package com.bgnresearch.moonship
 
-import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,33 +17,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.terminal.TerminalKey
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.Job
@@ -58,6 +67,8 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
     Down(TerminalKey.DOWN, 0, 1, G.ArrowDown, R.string.terminal_down);
 
     val vertical get() = y != 0
+    /** How far the upper key of the four is turned to be this one. */
+    val turn get() = if (vertical) (if (y < 0) 0f else 180f) else (if (x > 0) 90f else 270f)
 
     companion object {
         /** A finger this near (dp) to where it began rests, and nothing moves. */
@@ -77,8 +88,8 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
             return if (a > b) (if (x < 0) Left else Right) else (if (y < 0) Up else Down)
         }
 
-        /** The edge under a finger, measured (dp, at the bar's own size) from the middle of a key 56 by 44. The middle is
-         * an ellipse of 12 by 8: small, but worth more than its size, since a miss there would send an arrow nobody asked for. */
+        /** The edge under a finger, measured from the middle of a key that is taken as 56 by 44, whatever its size on the screen. The middle
+         * is an ellipse of 12 by 8: small, but worth more than its size, since a miss there would send an arrow nobody asked for. */
         fun at(x: Float, y: Float): Way? {
             if ((x / 12) * (x / 12) + (y / 8) * (y / 8) <= 1) return null
             return if (abs(x) / 28 > abs(y) / 22) (if (x < 0) Left else Right) else (if (y < 0) Up else Down)
@@ -93,22 +104,14 @@ internal enum class Way(val code: Int, val x: Int, val y: Int, val arrow: G, val
     }
 }
 
-/** The arrows in one key that is always in sight, beside the scrolling row. A drag goes that way at once and goes
- * on after the set delay, faster the further the finger is; back at the middle it rests. A tap on an edge is one
- * step, a tap on the middle opens the keys of full size ([expand]). */
+/** The arrows in one key that is always in sight. A drag goes that way at once and goes on after the set delay, faster the further the
+ * finger is; back at the middle it rests. A tap on an edge is one step, and goes on while it is held. A tap on the middle opens the four
+ * arrows in the keys' place ([toggle]); while they are [open] a tap anywhere on it closes them. */
 @Composable
-internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
+internal fun DirectionKey(target: PressTarget, open: Boolean, resting: Boolean, toggle: () -> Unit) {
     val density = LocalDensity.current
-    val scale = density.fontScale.coerceIn(1f, 1.4f)
-    val short = shortWindow()
-    val width = 56.dp * scale
-    val height = (if (short) 36.dp else 39.dp) * scale
-    val context = LocalContext.current
-    // With animations turned off the dot stays put and nothing slides.
-    val still = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    // A finger has the whole height of the bar; a short window gives the rest to the terminal.
-    val room = if (short) height + 6.dp else max(52f, height.value + 13f).dp
     val scope = rememberCoroutineScope()
+    val opened by rememberUpdatedState(open)
     /** Where it goes now, once it goes. */
     var way by remember(target) { mutableStateOf<Way?>(null) }
     /** The edge the finger came down on. */
@@ -145,11 +148,11 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
             while (target.enabled && target.arrow(next.code, repeated = true)) delay(Way.pause(chosen, pull.x, pull.y))
         }
     }
-    /** Down on an edge and held there: after the set delay it goes that way, as if pulled from the middle. */
-    fun land(place: Offset) {
-        edge = Way.at(place.x / scale, place.y / scale)
+    /** Down on an edge and held there: after the set delay it goes that way, as if pulled from the middle. [side] is the edge at [place]. */
+    fun land(place: Offset, side: Way?) {
+        edge = side
         touched = true
-        val held = edge ?: return
+        val held = side ?: return
         going = scope.launch {
             delay(target.layout.delay.toLong())
             if (!target.enabled) return@launch
@@ -173,20 +176,25 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
     }
     val names = Way.entries.associateWith { t(it.label) }
     val label = t(R.string.arrow_keys)
-    val hint = t(R.string.arrow_keys_open)
+    val hint = t(if (open) R.string.arrow_keys_close else R.string.arrow_keys_open)
     val held = names[way]
-    Box(Modifier.size(width, room).testTag("arrow-pad").semantics {
+    Box(Modifier.width(PIECE).fillMaxHeight().testTag("arrow-pad").semantics {
         contentDescription = label
         role = Role.Button
+        selected = open
+        if (!target.enabled) disabled()
         held?.let { stateDescription = it }
-        onClick(hint) { if (target.enabled) expand(); target.enabled }
+        onClick(hint) { if (target.enabled) toggle(); target.enabled }
         customActions = Way.entries.map { side -> CustomAccessibilityAction(names.getValue(side)) { target.arrow(side.code) } }
     }.pointerInput(target) {
         awaitEachGesture {
             val down = awaitFirstDown()
             if (!target.enabled) return@awaitEachGesture
             down.consume()
-            land((down.position - Offset(width.toPx() / 2, room.toPx() / 2)) / density.density)
+            val place = (down.position - Offset(size.width / 2f, size.height / 2f)) / density.density
+            // Open, it has no edges: a tap anywhere closes the arrows.
+            val at = if (opened) null else Way.at(place.x * 56 / size.width.toDp().value, place.y * 44 / size.height.toDp().value)
+            land(place, at)
             var lifted = false
             while (true) {
                 val event = awaitPointerEvent()
@@ -196,48 +204,39 @@ internal fun DirectionKey(target: PressTarget, expand: () -> Unit) {
                 dragged(d.x, d.y)
                 change.consume()
             }
-            // Let go of before it went: an edge is one step, the middle opens the keys of full size.
+            // Let go of before it went: an edge is one step, the middle opens the arrows or puts them away.
             val tapped = lifted && touched && !moved && target.enabled
             val side = edge
             stop()
-            if (tapped) { if (side != null) target.arrow(side.code) else expand() }
+            if (tapped) { if (side != null) target.arrow(side.code) else toggle() }
         }
     }, contentAlignment = Alignment.Center) {
-        val enabled = target.enabled
-        Box(Modifier.size(width, height).clip(RoundedCornerShape(11.dp))
-            .background(if (!touched) ink.text.copy(alpha = .1f) else ink.tint.copy(alpha = .23f))
-            .alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
-            // Four small chevrons round the dot; the one of the way held is strong.
-            val color = ink.text
-            androidx.compose.foundation.Canvas(Modifier.size(width, height)) {
-                val unit = 1.dp.toPx() * scale
-                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.9f * unit, cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    join = androidx.compose.ui.graphics.StrokeJoin.Round)
-                for (side in Way.entries) {
-                    val aim = way ?: edge
-                    val strength = if (aim == null) .7f else if (aim == side) 1f else .25f
-                    val tip = Offset(center.x + side.x * 20f * unit, center.y + side.y * 13.5f * unit)
-                    // Arms 3.6 wide, 2.2 back from the tip, turned to face the way.
-                    val back = Offset(-side.x * 2.2f * unit, -side.y * 2.2f * unit)
-                    val across = Offset(side.y * 3.6f * unit, side.x * 3.6f * unit)
-                    val path = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(tip.x + back.x + across.x, tip.y + back.y + across.y)
-                        lineTo(tip.x, tip.y)
-                        lineTo(tip.x + back.x - across.x, tip.y + back.y - across.y)
-                    }
-                    drawPath(path, color.copy(alpha = strength), style = stroke)
-                }
-            }
-            // The dot follows the finger a little way, as a stick would.
-            val far = max(1f, hypot(pull.x, pull.y))
-            val reach = if (still) 0f else min(far * .3f, 6f * scale)
-            Box(Modifier.offset { IntOffset((pull.x / far * reach).dp.roundToPx(), (pull.y / far * reach).dp.roundToPx()) }
-                .size(7.dp * scale).clip(CircleShape)
-                .background(ink.text.copy(alpha = if (touched) .9f else .32f)))
-        }
+        Spacer(Modifier.size(34.dp).lit(touched || open))
+        PadSign(way ?: edge, Modifier.alpha(if (resting) RESTING else 1f))
         // The finger covers the key: where it goes stands above the finger.
         way?.let { Callout(it, pull) }
     }
+}
+
+/** Four keys round a middle, as on a game's controller; the one of the way it goes is filled. */
+@Composable
+private fun PadSign(way: Way?, modifier: Modifier) {
+    val tint = ink.text
+    Spacer(modifier.size(25.dp.grown()).drawWithCache {
+        // The upper one; the others are the same, turned about the middle.
+        val petal = PathParser().parsePathString(
+            "M10.3 2h3.4A1.2 1.2 0 0 1 14.9 3.2v3.4a1.2 1.2 0 0 1-.35.85L12.75 9.25a1.06 1.06 0 0 1-1.5 0L9.45 7.45A1.2 1.2 0 0 1 9.1 6.6V3.2A1.2 1.2 0 0 1 10.3 2Z").toPath()
+        val factor = size.minDimension / 24f
+        val line = Stroke(1.55f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        onDrawBehind {
+            scale(factor, factor, Offset.Zero) {
+                for (side in Way.entries) rotate(side.turn, Offset(12f, 12f)) {
+                    drawPath(petal, tint, style = line)
+                    if (side == way) drawPath(petal, tint, style = Fill)
+                }
+            }
+        }
+    })
 }
 
 @Composable
@@ -245,10 +244,9 @@ private fun Callout(way: Way, pull: Offset) {
     val density = LocalDensity.current
     val offset = with(density) { IntOffset((pull.x * .35f).dp.roundToPx(), (-74f + min(0f, pull.y) * .9f).dp.roundToPx()) }
     Popup(alignment = Alignment.Center, offset = offset, properties = PopupProperties(focusable = false, clippingEnabled = false)) {
-        Box(Modifier.size(56.dp).shadow(14.dp, RoundedCornerShape(17.dp), ambientColor = Color.Black.copy(alpha = .25f),
-            spotColor = Color.Black.copy(alpha = .25f)).clip(RoundedCornerShape(17.dp)).background(ink.card)
-            .border(.5.dp, ink.hairline, RoundedCornerShape(17.dp)).testTag("arrow-callout"), contentAlignment = Alignment.Center) {
-            Glyph(way.arrow, tint = ink.text, size = 23.dp)
+        Box(Modifier.size(56.dp).shadow(6.dp, CircleShape).background(Plane.field, CircleShape).border(1.dp, Plane.line, CircleShape)
+            .testTag("arrow-callout"), contentAlignment = Alignment.Center) {
+            Glyph(way.arrow, tint = ink.text, size = 24.dp)
         }
     }
 }

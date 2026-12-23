@@ -497,6 +497,30 @@ class ProtocolTest {
         assertTrue(pipe.closed)
     }
 
+    @Test fun whoWroteHearsOnceWhetherTheComputerHasIt() = runBlocking {
+        val pipe = Scripted(greeting)
+        val bridge = Bridge.prepare(pipe, dispatcher = coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        val told = mutableListOf<String>()
+        bridge.onLostInput = { told += "lost $it" }
+        // Nothing was accepted yet, so there is nothing to hear of it.
+        assertFalse(bridge.write(5, "early".toByteArray()) { told += "early $it" })
+        bridge.start()
+        assertTrue(bridge.write(5, "first".toByteArray()) { told += "first $it" })
+        assertTrue(bridge.write(5, "second".toByteArray()) { told += "second $it" })
+        assertTrue(bridge.write(5, "third".toByteArray()) { told += "third $it" })
+        assertTrue(told.isEmpty())
+        // Nothing at all is there at once.
+        assertTrue(bridge.write(5, ByteArray(0)) { told += "nothing $it" })
+        assertEquals(listOf("nothing true"), told)
+        told.clear()
+        pipe.feed(Packet.make(2, 1, Writer().apply { tag(3) }.frame()))
+        pipe.feed(Packet.make(9, 0))
+        withTimeout(2_000) { while (bridge.active) kotlinx.coroutines.delay(1) }
+        assertEquals(listOf("first true", "second false", "third false", "lost [5]"), told)
+        assertFalse(bridge.write(5, "late".toByteArray()) { told += "late $it" })
+        assertEquals(4, told.size)
+    }
+
     @Test fun frozenWriterClearsOnlyThatChannelAndLateReceiptsNeverConfirmNewKeys() = runBlocking {
         var now = 0L
         val pipe = Scripted(greeting)

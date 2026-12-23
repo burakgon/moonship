@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,14 +122,17 @@ internal enum class Net {
     NeedsYou,
     /** Something did not get through. */
     Failed,
+    /** The program that ran there has ended. */
+    Over,
 }
 
 /** The connection's state and its one way on, on a plane over the field or the keys: "Studio is offline" with Connect, "Connecting
  * to Studio", "Sign-in needed" with Sign In, "Input was not sent" with Keep Typing. The way on is words at the line's end; it goes
  * under what is said where both have no room. TalkBack hears a new state, but of the tries at reaching the computer only the first
- * and the one that was asked for here. */
+ * and the one that was asked for here; it says [spoken] where the words are too short to be understood without the page. */
 @Composable
-internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, tag: String = "", action: String? = null, onAction: () -> Unit = {}) {
+internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, tag: String = "", action: String? = null, spoken: String? = null,
+    onAction: () -> Unit = {}) {
     val voice = remember { Voice() }
     Row(modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised).tagged(tag)
         .padding(start = Measure.inset, end = if (action == null) Measure.inset else Measure.inset - ACTION), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
@@ -138,12 +142,14 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
                 Net.Dialing -> TurningRing(size = 18.dp.grown(), tint = ink.muted)
                 Net.NeedsYou -> StatusGlyph(Status.Question, size = 18.dp.grown(), silent = true)
                 Net.Failed -> StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true)
+                Net.Over -> Glyph(G.CircleStop, tint = ink.muted, size = 18.dp.grown())
             }
         }
         LineWords(words, action, if (tag.isEmpty()) "" else "$tag-action", {
             voice.asked()
             onAction()
-        }, Modifier.weight(1f), Modifier.tells(words, another = state == Net.Dialing, voice = voice))
+        }, Modifier.weight(1f), Modifier.tells(words, another = state == Net.Dialing, voice = voice)
+            .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }))
     }
 }
 

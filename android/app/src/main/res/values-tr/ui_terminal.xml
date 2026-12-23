@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The row under a Terminal: Add, the keyboard's key, the way through the history, and the one line that says what is in the way. -->
+    <string name="keys_file">Dosya…</string>
+    <string name="keys_photo">Fotoğraf…</string>
+    <string name="keys_compose">Yaz…</string>
+    <string name="keys_keyboard_show">Klavyeyi Göster</string>
+    <string name="keys_keyboard_hide">Klavyeyi Gizle</string>
+    <string name="keys_history">Terminal geçmişi</string>
+    <string name="keys_page_before">Önceki sayfa</string>
+    <string name="keys_page_after">Sonraki sayfa</string>
+    <string name="keys_live">Canlı</string>
+    <plurals name="keys_lines_back">
+        <item quantity="one">%1$d satır geride</item>
+        <item quantity="other">%1$d satır geride</item>
+    </plurals>
+    <string name="line_unsent">Girdi gönderilmedi</string>
+    <string name="line_uncertain">Son satırı kontrol edin</string>
+    <string name="line_uncertain_spoken">İletilmiş olabilir. Terminali kontrol edin.</string>
+    <string name="line_keep_typing">Yazmayı Sürdür</string>
+    <string name="line_updating">Terminal güncelleniyor</string>
+    <string name="line_stale">Terminal güncellenmiyor</string>
+    <string name="line_close_tab">Sekmeyi Kapat</string>
+    <string name="line_connecting">%1$s ile bağlantı kuruluyor</string>
+    <string name="line_sign_in_needed">Giriş gerekli</string>
+    <string name="line_sign_in">Giriş Yap</string>
+    <string name="line_restarted">%1$s üzerinde Moonship yeniden başladı</string>
+    <string name="line_review">İncele</string>
+    <string name="line_review_question">Yeni Terminalleri İncele</string>
+    <string name="line_pair_again">%1$s yeniden eşleştirilmeli</string>
+    <string name="line_scan">Kodu Tara</string>
+    <string name="line_copy_offered">Bilgisayardaki metin kopyalansın mı?</string>
+</resources>

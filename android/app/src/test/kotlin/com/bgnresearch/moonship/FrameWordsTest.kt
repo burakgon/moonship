@@ -12,7 +12,7 @@ class FrameWordsTest {
     }
 
     @Test fun whateverElseIsSaidDidNotWork() {
-        for (words in listOf(R.string.target_changed, R.string.projects_check, R.string.lock_setup, R.string.clipboard_empty, R.string.terminal_missed))
+        for (words in listOf(R.string.target_changed, R.string.projects_check, R.string.lock_setup, R.string.clipboard_empty, R.string.failure_overflow))
             assertTrue(saysFailure(words))
     }
 }

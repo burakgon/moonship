@@ -124,6 +124,10 @@ class FilmsWatch {
             val view = main { checkNotNull(host.selectedSession?.view) }
             val at = IntArray(2).also { main { view.getLocationOnScreen(it) } }
             film("terminal", 6) { tap(at[0] + view.width / 2f, at[1] + view.height / 3f); Thread.sleep(2_000); back(); Thread.sleep(1_500) }
+            // The same with words from top to bottom: the last of them go up and down with the keyboard, as large as they are.
+            main { host.selectedSession?.paste((1..60).joinToString("\n") { "line $it of what was said here" }, enter = true) }
+            Thread.sleep(1_200)
+            film("terminal-full", 6) { tap(at[0] + view.width / 2f, at[1] + view.height / 3f); Thread.sleep(2_000); back(); Thread.sleep(1_500) }
             film("find", 7) { tap(R.string.more); Thread.sleep(900); tap(R.string.space_find); Thread.sleep(3_000) }
             back(); back(); Thread.sleep(600)
             open("Measure the hidden panes")

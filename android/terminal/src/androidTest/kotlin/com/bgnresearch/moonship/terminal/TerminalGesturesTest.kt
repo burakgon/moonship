@@ -212,7 +212,6 @@ class TerminalGesturesTest {
             two(MotionEvent.ACTION_POINTER_UP or index, 400f, 280f)
             view.event(MotionEvent.ACTION_UP, 80f, 220f)
             assertEquals(1f to TerminalGesture.END, events.pinches.last())
-            assertEquals(1, events.overviews)
             assertEquals(0, events.activated)
             assertTrue(events.writes.isEmpty())
         }
@@ -238,7 +237,7 @@ class TerminalGesturesTest {
         }
     }
 
-    @Test fun palmRejectionAndExtraPointersCancelExactlyOnceWithoutOpeningOverview() = onMain {
+    @Test fun palmRejectionAndExtraPointersCancelExactlyOnce() = onMain {
         TerminalScreen(40, 10).use { screen ->
             val events = Events()
             val view = terminalView(screen, events)
@@ -267,7 +266,6 @@ class TerminalGesturesTest {
                 view.event(MotionEvent.ACTION_UP, 350f, 200f)
                 assertEquals(listOf(TerminalGesture.BEGIN, TerminalGesture.UPDATE, TerminalGesture.CANCEL),
                     events.pinches.map { it.second })
-                assertEquals(0, events.overviews)
                 assertEquals(0, events.activated)
                 assertTrue(events.writes.isEmpty())
             }

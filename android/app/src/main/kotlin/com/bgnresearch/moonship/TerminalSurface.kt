@@ -9,7 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +21,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -35,12 +35,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.window.layout.FoldingFeature
+import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.Side
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.LocalFootEdge
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Net
+import com.bgnresearch.moonship.kit.NetLine
+import com.bgnresearch.moonship.kit.OneRow
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Status
+import com.bgnresearch.moonship.kit.TabChip
+import com.bgnresearch.moonship.kit.TabSign
+import com.bgnresearch.moonship.kit.TurningRing
+import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.terminal.TerminalCallbacks
 import com.bgnresearch.moonship.terminal.TerminalDirection
 import com.bgnresearch.moonship.terminal.TerminalGesture
@@ -80,6 +92,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
             session.view?.requestKeyboard()
         }
     }
+    override fun onTakesTaps(takes: Boolean) { session.takesTaps = takes }
     override fun onLink(url: String) {
         if (host.sessions[id] !== session || session.closing) return
         val link = WebInvitation(host, url, Target(session))
@@ -170,6 +183,10 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     val keyboard = session.keyboard
     val screen = session.screen
     val label = t(R.string.terminal_access, session.id, session.facts.label)
+    // What lies over its last rows: the line over the keys, and a row that has grown beyond its place.
+    val foot = LocalFootEdge.current
+    var end by remember { mutableFloatStateOf(0f) }
+    val covered by remember(foot) { derivedStateOf { if (foot == null) 0 else (end - foot.top).toInt().coerceAtLeast(0) } }
     AndroidView(
         factory = { context ->
             TerminalView(context).also {
@@ -177,13 +194,18 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
                 session.bind(it)
             }
         },
-        modifier = modifier.clipToBounds().testTag("terminal-${session.id}"),
+        modifier = modifier.clipToBounds().testTag("terminal-${session.id}").onGloballyPositioned {
+            val seen = it.boundsInWindow().bottom
+            // One of many that scroll may go on beyond the pane: its last rows are out of sight whatever lies there.
+            end = if (it.positionInWindow().y + it.size.height > seen + 1) 0f else seen
+        },
         onRelease = {
             motion.cancelGestures()
             session.unbind(it)
             it.release()
         },
         update = update@{ view ->
+            view.covered = covered
             if (session.inputEpoch != epoch) return@update
             session.bind(view)
             if (!enabled) view.inputEnabled = false
@@ -198,8 +220,11 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             view.modifiers = session.modifiers
         },
     )
-    LaunchedEffect(session, selected, keyboard, enabled, epoch) {
-        if (selected && enabled && session.inputEpoch == epoch) {
+    // While its words are looked for, or a command is written, that field has the focus. A line that drops and comes back begins a new
+    // epoch: asked for here then, the focus would leave the field, and the next letters would go to the program.
+    val elsewhere = motion.workspace.finding?.session === session || motion.workspace.composing?.session === session
+    LaunchedEffect(session, selected, keyboard, enabled, epoch, elsewhere) {
+        if (selected && enabled && !elsewhere && session.inputEpoch == epoch) {
             val target = session.view
             if (keyboard) target?.requestKeyboard() else target?.requestFocus()
         }
@@ -209,9 +234,14 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     LaunchedEffect(focused) { if (focused && session.keyboard) session.view?.takeIf { it.isFocused }?.requestKeyboard() }
 }
 
+/** What a Terminal keeps free round its words. */
+internal val AROUND_WORDS = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+
+/** A Terminal to be looked at and not written in. [asOpened] shows its words where they will stand once it is opened, and not all of
+ * them made smaller to fit. */
 @Composable
 internal fun Thumbnail(
-    session: Session, modifier: Modifier = Modifier, rounded: Boolean = true, choose: () -> Unit,
+    session: Session, modifier: Modifier = Modifier, rounded: Boolean = true, asOpened: Boolean = false, choose: () -> Unit,
 ) {
     val style = terminalStyle()
     val now by rememberUpdatedState(choose)
@@ -221,6 +251,7 @@ internal fun Thumbnail(
         factory = { context ->
             TerminalView(context).apply {
                 previewOnly = true
+                previewAsOpened = asOpened
                 // Keep the first prompt and last line out of the rounded corners.
                 if (rounded) {
                     val margin = (5f * resources.displayMetrics.density).toInt()
@@ -344,21 +375,22 @@ private fun SplitHandle(host: Computer, handle: Handle) {
         contentAlignment = Alignment.Center,
     ) {
         val size = if (across) Modifier.size(4.dp, 30.dp) else Modifier.size(30.dp, 4.dp)
-        Spacer(size.clip(RoundedCornerShape(2.dp)).background(if (shift == 0f) ink.quiet else ink.tint))
+        Spacer(size.clip(RoundedCornerShape(2.dp)).background(if (shift == 0f) ink.quiet else Brand.blue))
     }
 }
 
+/** One Terminal, alone or as one of several panes. Of several each is a card with a line of its own, and the one the keys go to has a
+ * ring round it; there is one foot under them all. */
 @Composable
 private fun PaneSurface(
     workspace: WorkspaceState, session: Session, motion: Motion, multiple: Boolean, modifier: Modifier,
 ) {
     val active = session.active
     val host = session.host
-    val shape = RoundedCornerShape(if (multiple) 10.dp else 0.dp)
-    val edge = if (multiple) Modifier.border(if (active) 1.5.dp else 1.dp, if (active) ink.tint else ink.hairline, shape)
+    val shape = RoundedCornerShape(if (multiple) Measure.corner else 0.dp)
+    val edge = if (multiple) Modifier.border(if (active) 1.5.dp else 1.dp, if (active) Brand.blue.copy(alpha = .75f) else Plane.line, shape)
         .padding(2.dp) else Modifier
     val reduce = prefs.reduceMotion
-    val tint = ink.tint
     Box(modifier.testTag("pane-${session.id}")
         .clip(shape).background(Color(ink.terminal.background or 0xff000000.toInt())).then(edge)) {
         Column(Modifier.fillMaxSize().graphicsLayer {
@@ -369,55 +401,45 @@ private fun PaneSurface(
             scaleX = if (reduce) 1f else motion.scale
             scaleY = if (reduce) 1f else motion.scale
         }) {
-            if (multiple) {
-                Row(
-                    Modifier.fillMaxWidth().height(34.dp).background(if (active) ink.raised else ink.layer)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val options = t(R.string.pane_options, visibleText(session.tabTitle))
-                    val info = session.shownFacts
-                    // A conversation its plan stopped waits for it: the plan's words and clock, not the error's.
-                    val plan = session.plan
-                    val status = if (plan != null) planWords(plan, System.currentTimeMillis()) else info.summary()
-                    Row(Modifier.weight(1f).fillMaxHeight().testTag("pane-title-${session.id}")
-                        .semantics { stateDescription = status }
-                        .selectable(active, enabled = !session.closing, role = Role.Tab) {
-                            if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(session.id.toString(), color = if (active) ink.tint else ink.quiet,
-                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(visibleText(session.tabTitle), Modifier.weight(1f).padding(horizontal = 7.dp),
-                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (plan != null) Glyph(G.Clock3, tint = ink.warning, size = 16.dp)
-                        else if (info.needsAttention) Glyph(info.icon, tint = info.accent(), size = 16.dp)
-                    }
-                }
-            }
+            if (multiple) PaneHead(session)
             if (session.showChat) WorkspaceChat(workspace, session)
-            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 2.dp))
+            else LiveSurface(session, motion, Modifier.fillMaxWidth().weight(1f).padding(AROUND_WORDS))
         }
-        if (!session.showChat && session.screen == null && host.online && !session.ended && session.error == null && !session.recovering) {
-            CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = tint, strokeWidth = 2.dp)
-        }
-        if (!session.showChat && host.online && !session.ended && !session.closing && (session.recovering || session.error != null)) {
-            val banner = RoundedCornerShape(15.dp)
-            Row(Modifier.align(Alignment.TopCenter).padding(top = if (multiple) 34.dp else 0.dp)
-                .padding(6.dp).border(1.dp, tint.copy(alpha = .5f), banner).clip(banner)
-                .background(ink.raised).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (session.recovering) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(t(if (session.recovering) R.string.terminal_restoring else R.string.terminal_interrupted),
-                    Modifier.weight(1f, fill = false).padding(vertical = 9.dp), maxLines = 2,
-                    fontSize = 13.sp, lineHeight = 16.sp, color = ink.text, overflow = TextOverflow.Ellipsis)
-                if (!session.recovering) {
-                    Tool(G.RefreshCw, t(R.string.terminal_refresh), Modifier.testTag("terminal-refresh-${session.id}"),
-                        onClick = session::refreshScreen)
-                }
-            }
+        if (!session.showChat && host.online && !session.over) {
+            if (session.screen == null && session.error == null && !session.recovering) TurningRing(Modifier.align(Alignment.Center))
+            // The one in front has this in the line over the keys.
+            else if (!active) PaneLine(session, Modifier.align(Alignment.BottomCenter).padding(6.dp))
         }
         motion.slide?.let { SlidePreview(it, motion) }
     }
+}
+
+/** A pane's own line: the sign and the name that its tab has. A press brings it to the front. */
+@Composable
+private fun PaneHead(session: Session) = OneRow {
+    val host = session.host
+    val active = session.active
+    val facts = session.shownFacts
+    val signal = session.signal
+    val agent = AgentProgram.told(session.facts.app, session.facts.program)
+    // A conversation its plan stopped waits for it: the plan's words and clock, not the error's.
+    val state = session.plan?.let { planWords(it, System.currentTimeMillis()) } ?: facts.summary()
+    val bare = signal == Signal.None && agent == null && facts.status.isEmpty() && !facts.conversation && session.id !in host.sidebar.chats
+    val color = if (active) ink.text else ink.muted
+    Row(Modifier.fillMaxWidth().height(34.dp).testTag("pane-title-${session.id}").semantics { stateDescription = state }
+        .selectable(active, enabled = !session.closing, role = Role.Tab) {
+            if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
+        }.padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        TabSign(TabChip(session.id, "", Status.of(signal), agent, bare), color)
+        Text(visibleText(session.tabTitle), Modifier.weight(1f), color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            style = Type.second.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal))
+    }
+}
+
+/** What is wrong with the screen of a pane that is not in front. */
+@Composable
+private fun PaneLine(session: Session, modifier: Modifier) {
+    val tag = "pane-line-${session.id}"
+    if (lasting(session.recovering, session)) NetLine(Net.Dialing, t(R.string.line_updating), modifier, tag)
+    else if (session.error != null) NetLine(Net.Failed, t(R.string.line_stale), modifier, tag, t(R.string.refresh)) { session.refreshScreen() }
 }

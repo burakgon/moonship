@@ -125,6 +125,8 @@ interface TerminalCallbacks {
     fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean = false
     fun onInputRejected() {}
     fun onActivate() {}
+    /** Whether the program takes the taps on its screen itself: none of them comes to [onActivate] then, which opens the keyboard. */
+    fun onTakesTaps(takes: Boolean) {}
     fun onLink(url: String) {}
     fun onCopy(text: String) {}
     /** The program would receive Return for line breaks. Nothing has been written. */

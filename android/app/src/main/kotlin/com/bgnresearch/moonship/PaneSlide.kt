@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -22,7 +21,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.Brand
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.terminal.TerminalDirection
 
 /** Only a gesture on the selected, single visible pane may borrow a
@@ -57,10 +60,10 @@ internal fun BoxScope.SlidePreview(slide: PaneSlide, motion: Motion) {
             translationX = if (slide.across) distance * size.width else 0f
             translationY = if (!slide.across) distance * size.height else 0f
         }.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-            if (target.screen != null) Thumbnail(target, Modifier.fillMaxSize(), rounded = false) {}
+            if (target.screen != null) Thumbnail(target, Modifier.fillMaxSize().padding(AROUND_WORDS), rounded = false, asOpened = true) {}
             else Glyph(G.Terminal, tint = ink.quiet, size = 32.dp)
         }
-        val edge = ink.hairline
+        val edge = Plane.line
         Canvas(Modifier.fillMaxSize()) {
             val cut = if (slide.sign > 0f) motion.fraction else 1f - motion.fraction
             if (slide.across) {
@@ -72,14 +75,13 @@ internal fun BoxScope.SlidePreview(slide: PaneSlide, motion: Motion) {
             }
         }
     }
-    val shape = RoundedCornerShape(22.dp)
-    val indicator = ink.tint
-    val quiet = ink.quiet
+    val shape = RoundedCornerShape(Measure.corner)
+    val indicator = Brand.blue
+    val quiet = ink.text
     Row(
         Modifier.align(Alignment.BottomCenter).padding(12.dp).widthIn(max = 310.dp).testTag("pane-slide")
-            .shadow(8.dp, shape).clip(shape).background(ink.raised).border(1.dp, ink.hairline, shape)
-            .padding(horizontal = 13.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically,
+            .clip(shape).background(Plane.raised).border(1.dp, Plane.line, shape).padding(horizontal = Measure.inset, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(Modifier.size(70.dp, 44.dp).testTag("pane-map")) {
             val boxes = slide.plan.cells
@@ -105,12 +107,10 @@ internal fun BoxScope.SlidePreview(slide: PaneSlide, motion: Motion) {
             drawRoundRect(indicator, place.topLeft, place.size, corner, style = Stroke(1.3.dp.toPx()))
         }
         Column(Modifier.weight(1f, fill = false)) {
-            Text(visibleText(slide.source.session.tabTitle), color = ink.muted, maxLines = 1,
-                fontSize = 12.sp, lineHeight = 16.sp, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(slide.icon, size = 18.dp)
-                Text(visibleText(target.tabTitle), Modifier.padding(start = 4.dp), maxLines = 1,
-                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 18.sp,
+            Text(visibleText(slide.source.session.tabTitle), color = ink.muted, style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Glyph(slide.icon, size = 18.dp.grown())
+                Text(visibleText(target.tabTitle), color = ink.text, style = Type.row.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
         }

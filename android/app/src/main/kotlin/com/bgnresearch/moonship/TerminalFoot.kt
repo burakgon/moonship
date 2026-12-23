@@ -1,45 +1,223 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.foundation.layout.Column
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.window.layout.FoldingFeature
+import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.OneRow
+import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.RoundControl
+import com.bgnresearch.moonship.kit.RoundTarget
 import com.bgnresearch.moonship.kit.foot
 
-/** What stands under a Terminal, one thing at a time: what was not sent, how its program ended, the words that are looked for, the
- * way through what it said before, else the keys. In Full Screen the keys are there only with the keyboard.
+/** What stands under a Terminal: one row, with the keys or what takes their place for a while (the words that are looked for, the way
+ * through the history), and over it one line where something is in the way of typing.
  *
- * Its height is the Terminal's: the program is told of every change and draws itself anew. What comes in passing lies over it. */
+ * Its height is the Terminal's: the program is told of every change and draws itself anew, an agent its whole screen. So the row has
+ * one height whatever it holds, and what is higher, or comes in passing, lies over the last lines of the Terminal. */
 @Composable
 internal fun SessionFoot(state: WorkspaceState, session: Session) {
     val host = state.host
-    val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val code = session.facts.exitCode
-    Column(Modifier.foot()) {
+    val resting = resting(session)
+    OfferedCopy(session, state.fleet.notices)
+    // An older conversation that is shown as a chat has a field of its own there, which the line must not cover.
+    if (session.showChat) {
+        Box(Modifier.foot()) { SessionLine(state, session, resting, connection = false) }
+        return
+    }
+    val up = keyboardUp()
+    // In Full Screen the keys are there with the keyboard, and only then. What is looked for and the way through the history lie over the
+    // work without it.
+    val over = host.fullScreen && !up
+    FootSlot(host.fullScreen, over, line = { SessionLine(state, session, resting) }, beside = {
+        val hidden = over && session.takesTaps && session.history == null && state.finding == null
+        if (hidden) RoundControl(G.Keyboard, t(R.string.keys_keyboard_show), tag = "terminal-keyboard") {
+            session.keyboard = true
+            session.view?.requestKeyboard()
+        }
+    }) {
         when {
-            session.issue != null -> {
-                val issue = if (session.issue == InputIssue.Uncertain) R.string.terminal_unconfirmed
-                    else R.string.terminal_missed
-                Detail(t(R.string.terminal_continue), Modifier.testTag("terminal-continue"), subtitle = t(issue),
-                    icon = G.CircleExclamationPoint, tone = ink.warning,
-                    enabled = session.ready && host.interactive) { session.acknowledge() }
-            }
-            code != null || session.ended -> Detail(
-                if (code == null) t(R.string.ended) else t(R.string.terminal_end, code),
-                icon = G.CircleStop, end = {
-                    Tool(G.Plus, t(R.string.new_terminal), enabled = host.interactive) {
-                        host.projects.newTerminal(state.fleet, session)
-                    }
-                    Tool(G.X, t(R.string.close), enabled = host.interactive) { state.closing = CloseIntent(Target(session)) }
-                },
-            )
-            state.finding?.session === session -> FindBar(state, session)
-            session.showChat -> Unit
-            session.history != null -> HistoryBar(state, session)
-            !host.fullScreen || writing -> KeyShelf(state, session, writing)
+            state.finding?.session === session -> Box(Modifier.foot()) { FindBar(state, session) }
+            session.history != null -> OneRow { HistoryRow(state, session, up, over) }
+            !over -> OneRow { KeyRow(state, session, up, resting) }
         }
     }
 }
+
+/** The room under a Terminal: [Measure.foot] of it, whatever stands there, and in Full Screen ([full]) as much as has come up of the
+ * keyboard so far. A row that is higher goes up over the Terminal, and so does one that lies [over] the work, which has no room of its
+ * own at all. The [line] stands on top of the row, and [beside] what stands over the way out of Full Screen. */
+@Composable
+private fun FootSlot(full: Boolean, over: Boolean, line: @Composable () -> Unit, beside: @Composable () -> Unit, row: @Composable () -> Unit) {
+    val usual = Measure.foot
+    val keys = WindowInsets.ime
+    Layout(listOf(line, beside, row), Modifier.fillMaxWidth().foot()) { (lines, more, rows), constraints ->
+        val wide = constraints.maxWidth
+        val high = usual.roundToPx()
+        val own = if (full) minOf(high, keys.getBottom(this)) else high
+        val gap = Measure.gap.roundToPx()
+        val under = rows.firstOrNull()?.measure(Constraints(minWidth = wide, maxWidth = wide))
+        // It comes up with the keyboard's edge, and is not there at once with the keyboard still on its way.
+        val top = if (under != null && (over || under.height > high)) own - under.height else 0
+        val said = lines.firstOrNull()?.measure(Constraints(maxWidth = wide))
+        val second = more.firstOrNull()?.measure(Constraints())
+        layout(wide, own) {
+            under?.place(0, top)
+            // Without a row it keeps as far from the edge as what is seen of a row does.
+            val end = if (under == null) own - gap else top
+            said?.placeRelative(0, end - said.height)
+            // The way out of Full Screen stands a gap over the uppermost of these.
+            val out = (if (said == null) own else end - said.height) - gap - Measure.target.roundToPx()
+            second?.placeRelative(wide - Measure.margin.roundToPx() + RIM.roundToPx() - second.width, out - second.height)
+        }
+    }
+}
+
+/** One line of controls, as high as every foot of a session. [lead] stands before the [middle], each a round control in its target; from
+ * its end one after the other gives its room up where the middle has less than it needs ([least], or what it asks for itself). What is in
+ * [end] is always there; it is [round] where it is such a control too. [before] and [after] stay free on both sides, up to what is seen
+ * of the first control and of the last. */
+@Composable
+internal fun FootRow(lead: List<@Composable () -> Unit>, end: (@Composable () -> Unit)?, modifier: Modifier = Modifier, least: Dp? = 0.dp,
+    before: Dp = Measure.margin, after: Dp = Measure.margin, round: Boolean = false, middle: @Composable () -> Unit) {
+    val none: @Composable () -> Unit = {}
+    Layout(lead + listOf(middle, end ?: none), modifier.fillMaxWidth().height(Measure.foot)) { pieces, constraints ->
+        val gap = Measure.gap.roundToPx()
+        val rim = RIM.roundToPx()
+        val high = constraints.maxHeight
+        val loose = Constraints(maxHeight = high)
+        val first = pieces.take(lead.size).mapNotNull { it.firstOrNull()?.measure(loose) }
+        val last = pieces.last().firstOrNull()?.measure(loose)
+        // A round control brings the rim of its target with it: between what is seen of two of them there is one gap, as everywhere.
+        fun from(count: Int) = before.roundToPx() - (if (count == 0) 0 else rim) + first.take(count).sumOf { it.width } + (if (count == 0) 0 else gap - rim)
+        val edge = constraints.maxWidth - after.roundToPx() + (if (round) rim else 0)
+        val to = if (last == null) constraints.maxWidth - after.roundToPx() else edge - last.width - (if (round) gap - rim else gap)
+        val main = pieces[lead.size].firstOrNull()
+        val need = least?.roundToPx() ?: main?.minIntrinsicWidth(high) ?: 0
+        val stay = leadThatFits(first.size, need) { to - from(it) }
+        val rest = main?.measure(Constraints(maxWidth = (to - from(stay)).coerceAtLeast(0), maxHeight = high))
+        layout(constraints.maxWidth, high) {
+            var x = before.roundToPx() - rim
+            for (piece in first.take(stay)) {
+                piece.placeRelative(x, (high - piece.height) / 2)
+                x += piece.width
+            }
+            rest?.placeRelative(from(stay), (high - rest.height) / 2)
+            last?.placeRelative(edge - last.width, (high - last.height) / 2)
+        }
+    }
+}
+
+/** What a round control's target has on each side of what is seen of it. */
+internal val RIM = (Measure.target - Measure.line) / 2
+
+/** How many of [count] leading controls stay where what follows them needs [least]: the last one goes first. [left] is what is left for
+ * it beside so many of them. */
+internal fun leadThatFits(count: Int, least: Int, left: (Int) -> Int): Int = (count downTo 1).firstOrNull { left(it) >= least } ?: 0
+
+/** What leads the row: the other form of what goes on in the tab, and Add. */
+internal fun lead(state: WorkspaceState, session: Session, resting: Boolean): List<@Composable () -> Unit> =
+    listOf({ FormSwitch(state, session) }, { AddControl(state, session, resting) })
+
+/** The switch between a conversation's two forms, a chat and its Terminal: at the same place in both. */
+@Composable
+internal fun FormSwitch(state: WorkspaceState, session: Session, modifier: Modifier = Modifier) {
+    val asChat = state.otherForm(session) ?: return
+    RoundTarget(if (asChat) G.MessagesSquare else G.SquareTerminal, t(asChat.formName), Plane.raised, ink.text, modifier, "workspace-form", enabled = true,
+        chosen = null) { state.showForm(Target(session), asChat) }
+}
+
+/** What can be put into the program's line besides what is typed: the clipboard, a file, a photo, or a longer command that is written
+ * first. While the menu is up it has the window's focus, so a row asks only whether this is still the same Terminal. Add is dim where the
+ * keys are ([resting]) and nothing of this can be done either, and not for every moment without the computer. */
+@Composable
+private fun AddControl(state: WorkspaceState, session: Session, resting: Boolean) {
+    var open by remember(session) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val here = Target(session)
+    val waits = session.draft.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+    Box {
+        RoundControl(G.Plus, t(R.string.key_attach), tag = "terminal-attach", enabled = !session.over && (here.valid || !resting)) { open = true }
+        MenuPopup(open, { open = false }) {
+            val words = open && (session.acceptsInput || session.waitingForGrid) && context.holdsWords()
+            group {
+                item(t(R.string.paste), G.ClipboardPaste, "terminal-paste", enabled = here.valid && words) {
+                    session.view?.let { view -> if (here.valid) state.paste(session, view.context.pasted()) }
+                }
+                item(t(R.string.keys_file), G.File, "attach-file", enabled = here.valid) { if (here.valid) state.attaching = Attaching(here, false) }
+                item(t(R.string.keys_photo), G.Image, "attach-photo", enabled = here.valid) { if (here.valid) state.attaching = Attaching(here, true) }
+            }
+            group { item(t(R.string.keys_compose), G.SquarePen, "compose", note = waits, enabled = here.valid) { if (here.valid) state.composing = here } }
+        }
+    }
+}
+
+/** Whether there are words in the clipboard, asked without reading them: Android tells the person of every reading. */
+private fun Context.holdsWords(): Boolean {
+    val clip = getSystemService(ClipboardManager::class.java)?.primaryClipDescription ?: return false
+    return clip.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) || clip.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+}
+
+/** Its program has ended, and nothing can be typed any more. */
+internal val Session.over get() = ended || facts.exitCode != null
+
+@Composable
+internal fun keyboardUp(): Boolean {
+    val keys = WindowInsets.ime
+    val density = LocalDensity.current
+    val up by remember(keys, density) { derivedStateOf { keys.getBottom(density) > 0 } }
+    return up
+}
+
+/** Nothing can be typed, and it has been so for a moment. A tab that is opened with its program ended, or while its computer is away,
+ * is so from the start. */
+@Composable
+private fun resting(session: Session): Boolean {
+    val away = lasting(!session.host.online, session.host)
+    return lasting(!session.acceptsInput && !session.waitingForGrid, session, already = away || session.over)
+}
+
+/** Tells [content] where a hinge that stands upright parts it: how far the first half goes, and what lies between it and the second.
+ * Nothing where the screen is one, or where a half would have no room for what is always there. */
+@Composable
+internal fun AtHinge(content: @Composable (Pair<Dp, Dp>?) -> Unit) {
+    val hinge = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL && it.isSeparating }?.bounds
+    var start by remember { mutableIntStateOf(0) }
+    var wide by remember { mutableIntStateOf(0) }
+    Box(if (hinge == null) Modifier else Modifier.fillMaxWidth().onGloballyPositioned {
+        start = it.positionInWindow().x.toInt()
+        wide = it.size.width
+    }) {
+        content(if (hinge == null) null else with(LocalDensity.current) {
+            val before = (hinge.left - start).toDp() - 3.dp
+            val after = (hinge.right - start).toDp() + 3.dp
+            (before to after - before).takeIf { before >= HALF && wide.toDp() - after >= HALF }
+        })
+    }
+}
+
+/** The least a half of the row measures beside a hinge. */
+private val HALF = 180.dp

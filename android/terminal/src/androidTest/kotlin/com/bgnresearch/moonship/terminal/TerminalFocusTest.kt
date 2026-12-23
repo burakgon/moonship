@@ -54,8 +54,9 @@ class TerminalFocusTest {
                     assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.REPEAT))
                     assertFalse(view.sendKey(TerminalKey.BACKSPACE))
                     assertNull(view.onCreateInputConnection(EditorInfo()))
-                    assertEquals(0, view.modifiers)
-                    assertEquals(0, view.lockedModifiers)
+                    // What somebody has locked is theirs to unlock.
+                    assertEquals(TerminalKey.CTRL, view.modifiers)
+                    assertEquals(TerminalKey.CTRL, view.lockedModifiers)
                     activity.bottom.awaitingScreen = false
                     assertTrue(activity.bottomEvents.writes.isEmpty())
                     assertEquals(1, activity.bottomEvents.rejected)
@@ -73,6 +74,8 @@ class TerminalFocusTest {
                 assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.REPEAT))
                 assertFalse(view.sendKey(TerminalKey.LEFT, action = TerminalKey.RELEASE))
                 assertEquals(2, activity.topEvents.writes.size)
+                view.lockedModifiers = 0
+                view.modifiers = 0
                 val fresh = checkNotNull(view.onCreateInputConnection(EditorInfo()))
                 assertTrue(fresh.commitText("fresh", 1))
                 assertEquals(listOf("fresh"), activity.topEvents.writes.drop(2))

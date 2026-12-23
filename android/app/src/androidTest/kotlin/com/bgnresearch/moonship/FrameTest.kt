@@ -369,7 +369,7 @@ internal class FrameTest : Tour() {
         open("notes")
         write("terminal-${session.id}")
         main { fleet.notice = R.string.copied }
-        assertTrue(told().bottom <= bounds("terminal-more").top)
+        assertTrue(told().bottom <= bounds("terminal-keyboard").top)
         hide()
         main { fleet.notices.turn(); fleet.home() }
         ui.waitForIdle()
@@ -483,7 +483,7 @@ internal class FrameTest : Tour() {
         // Where the person writes, the keyboard takes its room.
         tap(terminal)
         ui.waitUntil(8_000) { bounds(terminal).height < before.height }
-        assertTrue(bounds("terminal-more").bottom <= above)
+        assertTrue(bounds("terminal-keyboard").bottom <= above)
         folded()
     }
 

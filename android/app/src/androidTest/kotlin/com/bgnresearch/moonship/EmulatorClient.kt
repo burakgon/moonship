@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
@@ -74,6 +75,16 @@ internal abstract class EmulatorClient {
     protected fun manage(computer: Computer) {
         fromMore("more-computer-menu-${computer.id}")
         ui.onNodeWithText(context.getString(R.string.more_address)).performClick()
+    }
+
+    /** Moonship began anew on the computer, and the line over the keys says so: its new terminals are there after a yes, and nothing is reached before that. */
+    protected fun reviewNewTerminals(picture: String) {
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("terminal-line-action").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("terminal-line-action").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("terminal-line-ask").fetchSemanticsNodes().isNotEmpty() }
+        capture(picture)
+        assertNull(ui.runOnUiThread { host.link })
+        ui.pressOnceSettled("terminal-line-review")
     }
 
     protected fun capture(name: String) {

@@ -3,11 +3,7 @@
         <item quantity="one">%1$d terminal</item>
         <item quantity="other">%1$d terminals</item>
     </plurals>
-    <string name="terminal_paused">Last screen · Read only</string>
     <string name="terminal_opening">Opening terminal… Input is paused.</string>
-    <string name="terminal_unconfirmed">Some keystrokes may not have arrived. Check the command before continuing. Nothing will be resent.</string>
-    <string name="terminal_missed">Input stopped because a key couldn’t be sent. Check the command before continuing.</string>
-    <string name="terminal_continue">Resume typing</string>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program ended with status %1$d</string>
     <string name="terminal_name">Terminal name</string>
@@ -27,12 +23,10 @@
     <string name="terminal_live">Back to live</string>
     <string name="terminal_page_up">Page up</string>
     <string name="terminal_page_down">Page down</string>
-    <string name="terminal_clipboard">The computer offers text to copy</string>
     <string name="terminal_link">Open link</string>
     <string name="terminal_link_here">Open on this device</string>
     <string name="terminal_link_review">Check the address before opening it.</string>
     <string name="terminal_link_unavailable">No compatible app could open this address.</string>
-    <string name="terminal_keyboard">Show keyboard</string>
     <string name="terminal_keyboard_hide">Hide keyboard</string>
     <string name="terminal_up">Up arrow</string>
     <string name="terminal_down">Down arrow</string>
@@ -65,8 +59,4 @@
     <string name="rename">Rename</string>
     <string name="split_drag">Resize split</string>
     <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
-    <string name="terminal_restoring">Restoring this screen…</string>
-    <string name="terminal_interrupted">This screen paused. Refresh to continue.</string>
-    <string name="terminal_refresh">Refresh this screen</string>
-    <string name="terminal_key_bar">Show key bar</string>
 </resources>

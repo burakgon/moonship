@@ -15,7 +15,9 @@ internal class BarKey private constructor(
     val modifier: Int = 0,
     val tool: KeyTool? = null,
 ) {
-    val repeats get() = code in 1..14 && code != TerminalKey.ENTER
+    /** Held, a key that moves or deletes goes on. Esc, Tab, Return and the like are pressed once however long the finger stays: a second
+     * Esc is another command to an agent. */
+    val repeats get() = code == TerminalKey.BACKSPACE || code in TerminalKey.DELETE..TerminalKey.PAGE_DOWN
     val switch get() = modifier != 0 && text.isEmpty() && code == TerminalKey.CHAR
 
     companion object {
@@ -112,10 +114,10 @@ internal data class KeyLayout(
         symbols, false).joinToString(":")
 
     companion object {
-        // 0.31, as drawn: esc, tab, ⇧tab, ctrl and ^C in the row; the keyboard has its own Return. The arrows have a key of
-        // their own beside the row, always in sight (DirectionKey); the rest is behind More, one press away.
+        // esc, tab, ⇧tab, ctrl and ^C come first, so that they are in sight; the keyboard has its own Return. The arrows have a key of
+        // their own beside the row, always in sight (DirectionKey); the rest follows in the same line, a scroll away.
         private val primary = listOf("key-1", "key-3", "key-backtab", "mod-4", "ctrl-C")
-        /** The row of 0.30, kept by nobody's choice: it becomes the new one, and what it had goes behind More. */
+        /** The row of 0.30, kept by nobody's choice: it becomes the new one, and what it had comes after that. */
         private val before030 = listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14")
         /** The row before the direction key: kept by nobody's choice, so it becomes the new one. */
         private val before = listOf(

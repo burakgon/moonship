@@ -145,6 +145,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     var modifiers by mutableIntStateOf(0)
     var locked by mutableIntStateOf(0)
     var keyboard by mutableStateOf(false)
+    /** The program takes the taps on its screen, so that none of them opens the keyboard. */
+    var takesTaps by mutableStateOf(false)
     var arrows by mutableStateOf(false)
     var previousKeys: KeyLayout? = null
     val keyBandAnchors = mutableMapOf<String, String>()
@@ -156,9 +158,18 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         get() = textDraft
         set(value) {
             textDraft = value
-            if (value.isEmpty()) references.items.clear()
-            recovery.schedule(DraftBody(value))
+            if (value.isEmpty()) {
+                references.items.clear()
+                returned = false
+            }
+            saveDraft()
         }
+    private val handed = HandedWords()
+    /** What is being handed over right now: each write until that is done is a part of it. */
+    private var handing: HandedWords.Handed? = null
+    /** The draft holds words that were sent and did not surely arrive. */
+    var returned by mutableStateOf(false)
+        private set
     var fileDraft by mutableStateOf<DocumentDraft?>(null)
     val documents = mutableStateListOf<WorkspaceFile>()
     var document by mutableStateOf<WorkspaceFile?>(null)
@@ -536,10 +547,44 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
                 (screen?.columns != grid.columns || screen?.rows != grid.rows)
             ) host.bridge?.present(id, grid, claim = true)
         }
-        val sent = if (raw) shell?.send(data, wheel) == true else host.bridge?.write(id, data, wheel) == true
+        val words = handing.takeIf { !raw && !wheel }
+        words?.let { it.writes++ }
+        val sent = if (raw) shell?.send(data, wheel) == true
+            else host.bridge?.write(id, data, wheel, words?.let { { arrived -> told(it, arrived) } }) == true
         if (!sent && !wheel) reportMissed()
         return sent
     }
+
+    /** Puts [text] into the program's line as [paste] does, for words that leave the field they were written in: they are kept until the
+     * computer has them, and stand in the draft again where the connection ends before it says so. False means that they were not taken,
+     * and stay where they are. */
+    fun hand(text: String, enter: Boolean = false): Boolean {
+        if (!acceptsInput || handing != null) return false
+        val words = handed.hand(text)
+        handing = words
+        val taken = try { paste(text, enter) } finally { handing = null }
+        // A plain shell tells of no write what became of it.
+        if (!taken || words.lost || words.writes == 0) {
+            handed.forget(words)
+            return taken && !words.lost
+        }
+        // Their field forgets them now, and the app can end before the computer has them.
+        saveDraft()
+        return true
+    }
+
+    private fun told(words: HandedWords.Handed, arrived: Boolean) {
+        when {
+            arrived -> if (handed.arrived(words)) saveDraft()
+            handing === words -> words.lost = true
+            else -> handed.back(textDraft)?.let {
+                draft = it
+                returned = true
+            }
+        }
+    }
+
+    private fun saveDraft() = recovery.schedule(DraftBody(handed.before(textDraft)))
 
     /** Encode with the active terminal's live modes, never with a stored grid. */
     fun paste(text: String, enter: Boolean = false): Boolean {

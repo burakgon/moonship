@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The row under a Terminal: Add, the keyboard's key, the way through the history, and the one line that says what is in the way. -->
+    <string name="keys_file">File…</string>
+    <string name="keys_photo">Photo…</string>
+    <string name="keys_compose">Compose…</string>
+    <string name="keys_keyboard_show">Show Keyboard</string>
+    <string name="keys_keyboard_hide">Hide Keyboard</string>
+    <string name="keys_history">Terminal history</string>
+    <string name="keys_page_before">Previous page</string>
+    <string name="keys_page_after">Next page</string>
+    <string name="keys_live">Live</string>
+    <plurals name="keys_lines_back">
+        <item quantity="one">%1$d line back</item>
+        <item quantity="other">%1$d lines back</item>
+    </plurals>
+    <string name="line_unsent">Input wasn’t sent</string>
+    <string name="line_uncertain">Check the last line</string>
+    <string name="line_uncertain_spoken">Input may have arrived. Check the terminal.</string>
+    <string name="line_keep_typing">Keep Typing</string>
+    <string name="line_updating">Updating terminal</string>
+    <string name="line_stale">Terminal isn’t updating</string>
+    <string name="line_close_tab">Close Tab</string>
+    <string name="line_connecting">Connecting to %1$s</string>
+    <string name="line_sign_in_needed">Sign-in needed</string>
+    <string name="line_sign_in">Sign In</string>
+    <string name="line_restarted">Moonship restarted on %1$s</string>
+    <string name="line_review">Review</string>
+    <string name="line_review_question">Review New Terminals</string>
+    <string name="line_pair_again">%1$s must be paired again</string>
+    <string name="line_scan">Scan Code</string>
+    <string name="line_copy_offered">Copy text from computer?</string>
+</resources>

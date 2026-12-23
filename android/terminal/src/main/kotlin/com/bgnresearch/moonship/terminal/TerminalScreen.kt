@@ -30,6 +30,8 @@ class TerminalScreen(
     var rows = rows
         private set
     private var pointer = 0L
+    /** It has had the size of a view of this phone: it is this phone's own, also in a view made anew as the device folds or turns. */
+    internal var fitted = false
     private var observers = emptyList<WeakReference<ScreenObserver>>()
     private val searches = mutableSetOf<Search>()
     private var cached: TerminalFrame? = null

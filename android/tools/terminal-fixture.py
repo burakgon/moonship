@@ -169,6 +169,7 @@ def relay(core):
     documents = {}
     quiet = None
     late_pong = None
+    late_marks = []
     delay_reply = False
 
     def trigger(action, terminal):
@@ -255,6 +256,9 @@ def relay(core):
         if quiet is not None:
             if kind == 6:
                 late_pong = raw
+            elif kind == 7:
+                # The Core counts these, and ends a connection whose receipts for them do not come in order.
+                late_marks.append(raw)
             return
         if delay_reply and kind == 6:
             delay_reply = False
@@ -299,8 +303,9 @@ def relay(core):
                     client(kind, stream, raw[9:], raw)
         if quiet is not None and late_pong and trigger("answer", quiet):
             event(f"trace-{quiet}", "resumed")
-            send(1, late_pong)
+            send(1, b"".join(late_marks) + late_pong)
             quiet = late_pong = None
+            late_marks.clear()
         for stream, (terminal, data) in list(documents.items()):
             if data and trigger("doc-release", terminal):
                 send(1, data)

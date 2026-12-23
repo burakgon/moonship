@@ -108,7 +108,6 @@ class TerminalPointerTest {
                 assertEquals(h * 0.55f, samples.last().y, 1f)
                 assertEquals(0.50f, samples.last().scale, 0.006f)
                 assertTrue(it.bottom.hasFocus())
-                assertEquals(0, owner.overviews)
                 assertEquals(0, owner.activated)
                 assertEquals(sizes, owner.sizes.size)
                 assertTrue(owner.writes.isEmpty())

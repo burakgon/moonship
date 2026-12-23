@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship.terminal
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -18,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.AnimationUtils
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -82,6 +84,8 @@ class TerminalView @JvmOverloads constructor(
                 reportSize()
                 pages.warm()
                 restartEditor()
+                takesTaps = null
+                tellOfTaps()
                 invalidate()
             }
         }
@@ -99,6 +103,26 @@ class TerminalView @JvmOverloads constructor(
         private set
     internal var projection: GridProjection? = null
         private set
+    private val stand = GridStand()
+    /** Every size that the host was told of, as columns and rows. A screen of one of them is this phone's own. */
+    private val told = HashSet<Pair<Int, Int>>()
+    /** The screen has not been given the size of this view for so long that somebody else must hold it. */
+    private var refused = false
+    private var waiting = false
+    private val giveUp = Runnable {
+        waiting = false
+        refused = true
+        updateProjection()
+        invalidate()
+    }
+    private var takesTaps: Boolean? = null
+    private var moving = false
+    private var movedAt = 0L
+    private var steppedAt = 0L
+    private val step = Runnable {
+        moving = false
+        stepToRest()
+    }
 
     var screen: TerminalScreen? = null
         set(value) {
@@ -110,6 +134,9 @@ class TerminalView @JvmOverloads constructor(
                 value.history == field?.history && pages.reading) pages.currentTop else null
             val handoff = awaitingScreen && inputEnabled && !previewOnly && value != null
             discardState(keepInput = handoff)
+            // The same rows in another height: they stay where they stand until they have come to rest.
+            if (value != null && value.columns == field?.columns && isOwn(value)) stand.answered(value.rows, painter.cellHeight)
+            else stand.forget()
             field = value
             if (!detached) value?.observe(observer, true)
             updateProjection()
@@ -117,6 +144,7 @@ class TerminalView @JvmOverloads constructor(
             historyChanged()
             if (!handoff) restartEditor()
             if (value == null) lastSize = null
+            tellOfTaps()
             access.contentChanged()
         }
 
@@ -181,6 +209,24 @@ class TerminalView @JvmOverloads constructor(
             isFocusable = inputEnabled && !value
             historyChanged()
             restartEditor()
+        }
+    /** A preview that stands as the screen will once it is opened, where another shows the whole of it, however small. */
+    var previewAsOpened = false
+        set(value) {
+            if (field == value) return
+            field = value
+            stand.forget()
+            updateProjection()
+            invalidate()
+        }
+    /** How much of its end something lies over for a while, in pixels: a line that says what is in the way, a field that grows. The program
+     * keeps its size, and its last rows go up from under it. */
+    var covered = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            updateProjection()
+            invalidate()
         }
     var programScrollEnabled = true
         set(value) {
@@ -260,6 +306,7 @@ class TerminalView @JvmOverloads constructor(
         layers.clear()
         painter.clear()
         painter = newPainter()
+        stand.forget()
         updateProjection()
         reportSize()
         requestLayout()
@@ -287,10 +334,79 @@ class TerminalView @JvmOverloads constructor(
     private fun updateProjection() {
         val w = width - paddingLeft - paddingRight
         val h = height - paddingTop - paddingBottom
+        val before = projection
         terminalSize = if (w > 0 && h > 0) painter.size(w, h) else null
-        projection = screen?.takeIf { w > 0 && h > 0 }?.let {
-            GridProjection(paddingLeft, paddingTop, w, h, painter.cellWidth, painter.cellHeight, it.columns, it.rows)
+        val live = screen
+        if (live == null || terminalSize == null) {
+            projection = null
+            stand.forget()
+            return
         }
+        val cell = painter.cellHeight
+        val fits = live.columns * painter.cellWidth <= w && live.rows * cell <= h
+        if (fits) refused = false
+        // The computer is about to give this phone's own screen the size of the view, and until then the words stay as large as they are.
+        // They are made smaller, for the whole screen to be seen, only while another device holds a bigger one.
+        val natural = isOwn(live) && !refused
+        if (!natural || live.isClosed) stand.forget() else if (readingHistory) stand.lower() else stand.fit(rowsOf(live), h, cell, covered)
+        projection = GridProjection(paddingLeft, paddingTop + stand.shift.roundToInt(), w, h, painter.cellWidth, cell,
+            live.columns, live.rows, natural, paddingTop)
+        val changed = before == null || before.width != w || before.height != h
+        if (changed) movedAt = AnimationUtils.currentAnimationTimeMillis()
+        if (fits || !natural || changed) {
+            removeCallbacks(giveUp)
+            waiting = false
+        }
+        if (natural && !fits && !waiting) {
+            waiting = true
+            postDelayed(giveUp, PATIENCE)
+        }
+        moveToRest()
+    }
+
+    /** Where the grid stands depends on what is on it, and not on the size of the view alone. */
+    private val moves get() = projection?.natural == true && (covered > 0 || screen?.rows != terminalSize?.rows)
+
+    private fun isOwn(live: TerminalScreen): Boolean {
+        if (previewOnly) return previewAsOpened && live.fitted
+        val size = terminalSize
+        val grid = live.columns to live.rows
+        if (grid == size?.let { it.columns to it.rows } || grid in told) live.fitted = true
+        return live.fitted
+    }
+
+    private fun rowsOf(live: TerminalScreen): GridRows {
+        val frame = live.displayFrame
+        val end = live.rows - 1
+        val cursor = (frame?.cursorRow ?: end).coerceIn(0, end)
+        val written = when {
+            frame == null -> end
+            frame.runCount == 0 -> 0
+            else -> frame.runs[(frame.runCount - 1) * TerminalFrame.RUN + TerminalFrame.ROW]
+        }
+        val older = if (live.alternate || live.history == TerminalHistory.NONE) 0 else (live.first - pages.start).coerceAtLeast(0)
+        return GridRows(live.rows, maxOf(cursor, written) + 1, cursor, older)
+    }
+
+    private fun moveToRest() {
+        if (moving || stand.resting) return
+        moving = true
+        steppedAt = AnimationUtils.currentAnimationTimeMillis()
+        postOnAnimation(step)
+    }
+
+    private fun stepToRest() {
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        // The keyboard moves the edge of the view with every frame. It is there once none has moved it for a moment.
+        val quiet = movedAt + QUIET
+        if (now > quiet) settle((now - maxOf(quiet, steppedAt)) / 1000.0, style.reduceMotion || !ValueAnimator.areAnimatorsEnabled())
+        moveToRest()
+    }
+
+    internal fun settle(seconds: Double, still: Boolean) {
+        stand.settle(seconds, still)
+        projection = projection?.copy(top = paddingTop + stand.shift.roundToInt())
+        invalidate()
     }
 
     /** Hosts that debounce size changes must check again before applying one.
@@ -308,6 +424,7 @@ class TerminalView @JvmOverloads constructor(
         if (detached || releasing || callbacks === Unbound || previewOnly ||
             touch.navigating || lastSize == size || !canResize(size.columns, size.rows)) return
         lastSize = size
+        told.add(size.columns to size.rows)
         callbacks.onSize(size)
     }
 
@@ -318,6 +435,8 @@ class TerminalView @JvmOverloads constructor(
             ScreenChange.OUTPUT -> {
                 pages.output()
                 if (source !== screen) return
+                tellOfTaps()
+                if (moves) updateProjection()
                 if (source.synchronizedDrawing || readingHistory) return
                 touch.output()
             }
@@ -330,13 +449,28 @@ class TerminalView @JvmOverloads constructor(
                 match = null
                 clearSelection()
                 if (change == ScreenChange.RESET) cancelInput()
+                if (change == ScreenChange.RESIZE && source.columns == projection?.columns && isOwn(source))
+                    stand.answered(source.rows, painter.cellHeight)
+                else stand.forget()
                 updateProjection()
-                if (top != null) pages.seek(top)
+                if (top != null) {
+                    // It is read on at once where it was.
+                    pages.seek(top)
+                    settle(0.0, still = true)
+                }
                 historyChanged()
+                tellOfTaps()
             }
         }
         postInvalidateOnAnimation()
         access.contentChanged()
+    }
+
+    private fun tellOfTaps() {
+        val takes = screen?.takeUnless { it.isClosed }?.tracksMouse == true
+        if (takes == takesTaps || previewOnly) return
+        takesTaps = takes
+        callbacks.onTakesTaps(takes)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -378,8 +512,9 @@ class TerminalView @JvmOverloads constructor(
             return
         }
         canvas.drawColor(painter.base(frame))
+        if (grid.top > grid.ceiling) drawOlder(canvas, grid, live)
         val checkpoint = canvas.save()
-        canvas.clipRect(grid.left.toFloat(), grid.top.toFloat(), grid.right, grid.bottom)
+        canvas.clipRect(grid.left.toFloat(), grid.upper.toFloat(), grid.end, grid.lower)
         canvas.translate(grid.left.toFloat(), grid.top.toFloat())
         canvas.scale(grid.scale, grid.scale)
         val noMotion = style.reduceMotion || previewOnly
@@ -409,6 +544,17 @@ class TerminalView @JvmOverloads constructor(
             blinkScheduled = true
             postDelayed(blinkTick, 550)
         }
+    }
+
+    /** The rows that the computer is about to bring back from the history stand over the screen already, as far as they are here. */
+    private fun drawOlder(canvas: Canvas, grid: GridProjection, live: TerminalScreen) {
+        val page = pages.above() ?: return
+        val frame = page.displayFrame ?: return
+        val saved = canvas.save()
+        canvas.clipRect(grid.left.toFloat(), grid.ceiling.toFloat(), grid.end, grid.top.toFloat())
+        canvas.translate(grid.left.toFloat(), grid.top - (live.first - page.first) * grid.rowHeight)
+        layers.draw(canvas, painter, page, frame, blink = true, snapshot = true, preview = previewOnly, scale = grid.scale)
+        canvas.restoreToCount(saved)
     }
 
     private fun discardState(keepInput: Boolean = false) {
@@ -449,6 +595,11 @@ class TerminalView @JvmOverloads constructor(
         detached = true
         screen?.observe(observer, false)
         discardState()
+        removeCallbacks(step)
+        removeCallbacks(giveUp)
+        moving = false
+        waiting = false
+        stand.forget()
         lastSize = null
         lastPosition = null
         super.onDetachedFromWindow()
@@ -493,7 +644,7 @@ class TerminalView @JvmOverloads constructor(
         windowSuspended = !hasWindowFocus
         // A dialog or another activity can own the IME while the view
         // remains focused. Never let its previous connection resume.
-        if (windowSuspended) cancelInput()
+        if (windowSuspended) cancelInput(keepsLock = true)
         else {
             restartEditor()
             pages.warm()
@@ -553,16 +704,20 @@ class TerminalView @JvmOverloads constructor(
             context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
-    fun cancelInput() {
+    fun cancelInput() = cancelInput(keepsLock = false)
+
+    /** [keepsLock] where something only comes in between, as a menu does: who locked a modifier has it until it is pressed again. */
+    private fun cancelInput(keepsLock: Boolean) {
         inputGeneration++
         pages.cancelWarmup()
         input.cancel()
         firstGrid.cancel()
         touch.cancel()
-        val changed = modifiers != 0 || lockedModifiers != 0
-        modifiers = 0
-        lockedModifiers = 0
-        if (changed) callbacks.onModifiers(0)
+        val kept = if (keepsLock) lockedModifiers else 0
+        val changed = modifiers != kept || lockedModifiers != kept
+        modifiers = kept
+        lockedModifiers = kept
+        if (changed) callbacks.onModifiers(kept)
         restartEditor()
     }
 
@@ -682,6 +837,7 @@ class TerminalView @JvmOverloads constructor(
 
     internal fun historyChanged() {
         val position = pages.position
+        if (moves) updateProjection()
         if (!readingHistory) {
             layers.clear()
             pages.warm()
@@ -769,4 +925,11 @@ class TerminalView @JvmOverloads constructor(
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
         access.perform(action, arguments) ?: super.performAccessibilityAction(action, arguments)
+
+    private companion object {
+        /** How long a screen of this phone's own may wait for the size of its view, over a slow line too, before it is shown whole. */
+        const val PATIENCE = 2500L
+        /** The computer is asked for the new size 65 ms after the edge has come to rest. The grid is on its way there by then. */
+        const val QUIET = 40L
+    }
 }

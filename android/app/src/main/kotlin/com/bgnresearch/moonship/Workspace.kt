@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.LocalFootEdge
+import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.RoundControl
 import com.bgnresearch.moonship.kit.overFoot
 import com.bgnresearch.moonship.kit.yields
@@ -79,7 +80,8 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
         // Full Screen hides every bar, so the way out of it is always there: over the foot, where a thumb is, and over no line of a
         // program that begins at the top.
         val edge = LocalFootEdge.current
-        if (host.fullScreen && edge != null) RoundControl(G.Minimize, t(R.string.frame_exit_full), Modifier.overFoot(edge, atEnd = true), "exit-full") { host.full() }
+        if (host.fullScreen && edge != null) RoundControl(G.Minimize, t(R.string.frame_exit_full),
+            Modifier.overFoot(edge, margin = Measure.margin - RIM, atEnd = true), "exit-full") { host.full() }
     }
     WorkspaceDialogs(state)
 }

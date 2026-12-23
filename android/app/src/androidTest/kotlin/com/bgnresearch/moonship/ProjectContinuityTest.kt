@@ -163,9 +163,7 @@ internal class ProjectContinuityTest : ProjectClient() {
         waitFor("old reading position") { owner.history?.top == 50L }
         ui.runOnUiThread { host.bridge!!.stop(LinkException(Failure.Ended)) }
         waitFor("keeper rejection") { host.failure == Failure.Keeper && !host.wantsConnection && host.link == null }
-        ui.onNodeWithContentDescription(context.getString(R.string.review_keeper)).performClick()
-        capture("review-keeper")
-        ui.onNodeWithTag("confirm-action").performClick()
+        reviewNewTerminals("review-keeper")
         waitFor("same number in the reviewed connection") {
             host.interactive && host.selected == logs && session !== owner && session.view?.inputEnabled == true
         }
