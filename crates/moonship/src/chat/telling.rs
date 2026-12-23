@@ -23,17 +23,24 @@ fn tells(agent: &str, follows: bool) -> bool {
     }
 }
 
+/// Whether `word` is in what a chat `can`.
+fn says(can: &[J], word: &str) -> bool {
+    can.iter().any(|can| can.as_str() == Some(word))
+}
+
 /// Whether the chat of `head` has a Context panel of the total alone, by
-/// what its driver `told`: not where the agent tells what fills it.
+/// what its driver `told`: not where the agent tells what fills it. A
+/// driver that knows of its agent that it tells the total says `room`
+/// itself: that holds also while none is told, as after a Compact.
 fn has_room(head: &J, told: &J) -> bool {
-    let kinds = told.arr("can").iter().any(|can| can.as_str() == Some("context"));
-    !kinds && (told.get("context").is_some() || !told.flag(SILENT) && tells(head.str("agent").unwrap_or_default(), told.flag("follows")))
+    let can = told.arr("can");
+    !says(can, "context") && (says(can, "room") || told.get("context").is_some() || !told.flag(SILENT) && tells(head.str("agent").unwrap_or_default(), told.flag("follows")))
 }
 
 /// Adds to what a chat `can` the panels that hang on what its agent tells:
 /// `room`, the total alone, and `agents`, its types of sub-agents.
 pub fn offer(head: &J, told: &J, can: &mut Vec<J>) {
-    if has_room(head, told) {
+    if has_room(head, told) && !says(can, "room") {
         can.push(J::from("room"));
     }
     if types::has(head.str("agent").unwrap_or_default()) {
@@ -64,8 +71,9 @@ mod tests {
     use super::*;
 
     fn can(agent: &str, told: &str) -> Vec<String> {
-        let mut can = Vec::new();
-        offer(&J::obj().with("agent", agent), &J::parse(told).unwrap(), &mut can);
+        let told = J::parse(told).unwrap();
+        let mut can = told.arr("can").to_vec();
+        offer(&J::obj().with("agent", agent), &told, &mut can);
         can.iter().filter_map(J::as_str).map(str::to_owned).collect()
     }
 
@@ -80,8 +88,12 @@ mod tests {
         }
         // One that ended a turn without it has it no longer.
         assert!(!can("kimi", r#"{"silent":true}"#).contains(&"room".to_owned()));
-        // In their Terminals it is Antigravity that tells it, and not Pi.
+        // In their Terminals it is Antigravity that tells it, and Pi where
+        // its driver says so: once, whether a total is told now or not.
         assert_eq!((can("antigravity", r#"{"follows":true}"#).len(), can("pi", r#"{"follows":true}"#).len()), (2, 0));
+        for told in ["", r#","context":{"used":1,"of":2}"#] {
+            assert_eq!(can("pi", &format!(r#"{{"follows":true,"can":["room","compact"]{told}}}"#)), ["room", "compact"]);
+        }
         // Those without sub-agents of their own offer none.
         for (agent, there) in [("codex", true), ("claude", true), ("antigravity", true), ("droid", true), ("pi", false), ("cline", false)] {
             assert_eq!(can(agent, "{}").contains(&"agents".to_owned()), there, "{agent}");
@@ -95,6 +107,11 @@ mod tests {
         let told = J::parse(r#"{"context":{"used":48000,"of":272000},"usage":{"input":31000,"output":5000}}"#).unwrap();
         assert_eq!(total(&head, &told, &look).unwrap().text(), r#"{"used":48000,"of":272000,"usage":{"input":31000,"output":5000}}"#);
         assert_eq!(total(&head, &J::obj(), &look).unwrap().text(), "{}");
+        // Pi in a Terminal knows no total right after a Compact, and is not
+        // refused for that where its driver says that it tells one.
+        let pi = J::obj().with("agent", "pi");
+        assert_eq!(total(&pi, &J::parse(r#"{"follows":true,"can":["room"]}"#).unwrap(), &look).unwrap().text(), "{}");
+        assert!(total(&pi, &J::parse(r#"{"follows":true,"can":["compact"]}"#).unwrap(), &look).is_none());
         // What another asks, and of an agent that tells its kinds, is not this one's to answer.
         assert!(total(&head, &told, &J::parse(r#"{"do":"look","at":"mcp"}"#).unwrap()).is_none());
         assert!(total(&J::obj().with("agent", "claude"), &J::parse(r#"{"can":["context"],"context":{"used":1,"of":2}}"#).unwrap(), &look).is_none());
