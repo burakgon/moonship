@@ -611,6 +611,21 @@ pub fn root_of(folder: &str) -> String {
     super::checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root)
 }
 
+/// The actions that test or check the project of `folder`, by the sign each
+/// has: its name, its command and what that looks at. For what ran in a turn
+/// of a chat (`chat::ran`).
+pub fn checks(folder: &str) -> Vec<(String, String, crate::chat::ran::Kind)> {
+    let root = root_of(folder);
+    let all = load();
+    let kind = |action: &Action| crate::chat::ran::kind_of(&action.name, &action.icon);
+    list(&root, all.get(&root)).into_iter().filter(|listed| listed.source != Source::Setup).filter_map(|Listed { action, .. }| Some((action.name.clone(), action.command.clone(), kind(&action)?))).collect()
+}
+
+/// Whether the project of `folder` has tests, as far as its own files say.
+pub fn proposes_tests(folder: &str) -> bool {
+    !folder.is_empty() && propose(Path::new(&root_of(folder))).iter().any(|proposal| proposal.action.icon == "test")
+}
+
 /// What the list of a project's own folder says of its actions, for the
 /// projects' list: empty where it has none.
 pub fn row(root: &str, all: &BTreeMap<String, Kept>, setups: &BTreeMap<String, super::setup::Saved>) -> String {

@@ -33,6 +33,10 @@ sub files_kept {
     open my $file, '<', $said // '' or return 0;
     return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
 }
+# A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
+# home holds, and while `changes` is there a file of its folder changes after it.
+sub output { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 sub uuid { sprintf '%08x-cf0b-4478-8915-f9407702%04x', $$, ++$count }
 sub stamp { my $t = Time::HiRes::time(); return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%06dZ', ($t - int $t) * 1e6 }
@@ -204,6 +208,20 @@ sub acts {
         return asks($t, $n, 'Which colour?', { askQuestion => { questions => $asked } }, sub { now($t, $n, 'DONE'); ends($t, 'Answers: ' . join '; ', map { $_->{writeInResponse} // ($_->{skipped} ? 'skipped' : join ',', @{ $_->{selectedOptionIds} // [] }) } @{ $_[0]{askQuestion}{responses} }) });
     }
     if ($word eq 'say') { return ends($t, $rest) }
+    if ($word eq 'checks') {
+        my ($exit, $line) = split / /, $rest, 2;
+        my ($run, $since, $does) = ($t->{run}, Time::HiRes::time());
+        my $n = step($t, 'GENERIC', 'RUNNING', tool => ['run_command', { CommandLine => $line, Cwd => $here }], generic => { args => { CommandLine => $line } });
+        $does = sub {
+            my $waited = Time::HiRes::time() - $since;
+            return after(0.05, $does) if $waited < 0.4 || !files_kept($here, $t->{id}, $t->{began});
+            $t->{steps}[$n]{type} = 'CORTEX_STEP_TYPE_RUN_COMMAND';
+            now($t, $n, 'DONE', generic => undef, runCommand => { commandLine => $line, exitCode => 0 + $exit, combinedOutput => { full => "Command exited with code $exit.\n\nCommand output:\n" . output() } });
+            changed($here);
+            after(0.1, sub { ends($t, "ran $line") if ($t->{run} // '') eq $run });
+        };
+        return $does->();
+    }
     if ($word eq 'writes') {
         # Writes a file of its folder; while `holds` is in its home the run goes on.
         my ($path, $words) = split / /, $rest, 2;

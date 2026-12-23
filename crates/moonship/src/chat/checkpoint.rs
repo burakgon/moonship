@@ -20,6 +20,7 @@
 //! Everything here runs Git and may take time: never on a thread that must
 //! not wait.
 
+use super::ran::Look;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -751,6 +752,23 @@ impl Repo {
         since.still = folders.iter().filter(|made| **made < at).fold(since.still, |last, made| last.max(*made));
         since.files.sort();
         since
+    }
+
+    /// What `taken`, the last checkpoint taken here, tells of when its files
+    /// changed, those left out of it with them: the last change of any,
+    /// before `until` where one is given.
+    pub(super) fn look(&self, taken: &Taken, until: Option<(i64, i64)>) -> Look {
+        let seen = self.seen.borrow();
+        let (mut latest, mut whole) = ((0, 0), !taken.new_left && taken.left.iter().all(|path| seen.contains_key(path)));
+        for stamp in seen.values() {
+            // One changed since then may have been before it, too.
+            if until.is_some_and(|until| stamp.ctime >= until) {
+                whole = false;
+            } else {
+                latest = latest.max(stamp.ctime);
+            }
+        }
+        Look { latest: latest.0 as f64 * 1000.0 + latest.1 as f64 / 1e6, whole }
     }
 
     /// Of `paths`, which are not there, those that may have gone since `at`:

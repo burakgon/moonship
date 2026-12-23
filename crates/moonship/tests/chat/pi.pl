@@ -12,6 +12,10 @@ use JSON::PP;
 use Time::HiRes qw(time);
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
+# A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
+# home holds, and while `changes` is there a file of its folder changes after it.
+sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub logged { open my $log, '>>', "$ENV{HOME}/pi.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 my ($session) = join(' ', @ARGV) =~ /--session-id (\S+)/;
@@ -209,6 +213,18 @@ while (defined(my $in = take())) {
             out({ type => 'tool_execution_update', toolCallId => 'call_1', toolName => 'bash', partialResult => { content => [{ type => 'text', text => 'bench' }] } });
             out({ type => 'tool_execution_end', toolCallId => 'call_1', toolName => 'bash', result => { content => [{ type => 'text', text => 'bench ok' }] }, isError => JSON::PP::false, durationMs => 12 });
             said('ran it');
+            settled(0);
+        } elsif ($word eq 'checks') {
+            my ($exit, $command) = $text =~ /^\S+ (\d+) (.+)$/;
+            my $call = { type => 'toolCall', id => 'call_c' . keys(%row), name => 'bash', arguments => { command => $command } };
+            out({ type => 'message_start', message => { role => 'assistant', content => [], stopReason => 'pending' } });
+            out({ type => 'message_update', assistantMessageEvent => { type => 'toolcall_end', contentIndex => 0, toolCall => $call } });
+            out({ type => 'message_end', message => { role => 'assistant', content => [$call], stopReason => 'toolUse' } });
+            out({ type => 'tool_execution_start', toolCallId => $call->{id}, toolName => 'bash', args => $call->{arguments} });
+            my $printed = printed();
+            out({ type => 'tool_execution_end', toolCallId => $call->{id}, toolName => 'bash', result => { content => [{ type => 'text', text => $exit ? "$printed\n\nCommand exited with code $exit" : $printed }] }, isError => $exit ? JSON::PP::true : JSON::PP::false, durationMs => 1200 });
+            changed('.');
+            said("ran $command");
             settled(0);
         } elsif ($word eq 'ask') {
             out({ type => 'extension_ui_request', id => 'ui-1', method => 'confirm', title => 'Run cargo bench?', message => 'It takes a minute.' });

@@ -19,6 +19,7 @@ pub mod beside;
 
 use super::checkpoint::{Repo, Work};
 use super::js::{J, now_ms};
+use super::ran::Look;
 use super::turns::{CHANGED, NOT_YET};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ const APART: f64 = 3_000.0;
 /// How far a turn too short for any stretch may be from one.
 const NEAR: f64 = 2_000.0;
 /// How long after a turn its files may still be on their way to be kept.
-const LATE: f64 = 10_000.0;
+pub const LATE: f64 = 10_000.0;
 /// How long a message typed in a Terminal waits for its files at most, and
 /// for how long, in milliseconds, none does once one waited in vain.
 const HOLD_MOST: Duration = Duration::from_millis(4_500);
@@ -65,8 +66,10 @@ pub struct Stretch {
     pub still: f64,
     pub after: Option<String>,
     pub then: Option<String>,
-    /// When a file last changed before its end.
+    /// When a file last changed before its end, or one was made or gone.
     pub last: f64,
+    /// When the files there at its end last changed before it.
+    pub look: Option<Look>,
     /// `before` with what commits brought in meanwhile, where any did.
     pub base: Option<String>,
     /// The files it changed, the lines added and those removed.
@@ -96,6 +99,8 @@ impl Stretch {
         set("after", text(&self.after));
         set("then", text(&self.then));
         set("last", time(self.last));
+        set("newest", self.look.map(|look| J::from(look.latest)));
+        set("whole", self.look.map(|look| J::from(look.whole)));
         set("base", text(&self.base));
         if let Some((files, add, del)) = self.counts {
             set("files", Some(files.into()));
@@ -123,6 +128,7 @@ impl Stretch {
             after: tree("after"),
             then: tree("then"),
             last: told.num("last").unwrap_or_default(),
+            look: told.num("newest").map(|latest| Look { latest, whole: told.flag("whole") }),
             base: tree("base"),
             counts: count("files").zip(count("add")).zip(count("del")).map(|((files, add), del)| (files, add, del)),
             why: text("why"),
@@ -305,6 +311,8 @@ pub struct Told {
 pub struct Files {
     pub checkpoint: J,
     pub counts: Option<(u64, u64, u64)>,
+    /// The look at them after the turn.
+    pub look: Option<Look>,
     /// Of a turn that rested in its middle, what to count that by: no
     /// stretch has all it changed.
     pub all: Option<All>,
@@ -496,7 +504,7 @@ impl<'a> Matched<'a> {
             }
         };
         let before = self.before(turn);
-        let (mut counts, mut all) = (None, None);
+        let (mut counts, mut all, mut look) = (None, None, None);
         if self.here(first) && self.here(last) {
             let (began, ended) = (&self.stretches[first], &self.stretches[last]);
             if self.turns[first].first() == Some(&turn) {
@@ -512,6 +520,7 @@ impl<'a> Matched<'a> {
             if self.turns[last].last() == Some(&turn) && self.told.turns[turn].ended.is_some() {
                 set("after", &ended.after);
                 set("then", &ended.then);
+                look = ended.look.filter(|_| ended.after.is_some());
             }
             if of.iter().all(|&k| self.turns[k].len() == 1) {
                 if of.len() == 1 {
@@ -524,7 +533,7 @@ impl<'a> Matched<'a> {
         if let Err(Some(why)) = before {
             checkpoint.set("why", why);
         }
-        Some(Files { checkpoint, counts, all })
+        Some(Files { checkpoint, counts, look, all })
     }
 }
 
@@ -574,7 +583,7 @@ pub fn hand_on(agent: &str, session: &str, to: &str, stay: &Told) -> Result<(), 
         .filter_map(|(stretch, turns)| last(turns).map(|ended| (stretch.clone(), ended)))
         // One that went on with a turn that is not in the copy: how the files
         // stood in between nobody kept.
-        .map(|(stretch, ended)| if stretch.to.is_none_or(|to| to > ended + APART) { Stretch { to: Some(ended), after: None, then: None, last: 0.0, base: None, counts: None, ..stretch } } else { stretch })
+        .map(|(stretch, ended)| if stretch.to.is_none_or(|to| to > ended + APART) { Stretch { to: Some(ended), after: None, then: None, last: 0.0, look: None, base: None, counts: None, ..stretch } } else { stretch })
         .collect();
     let Some(until) = stretches.last().map(|stretch| stretch.from) else { return Ok(()) };
     change(agent, to, |record| {

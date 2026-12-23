@@ -10,6 +10,7 @@ use super::voice::Voice;
 use super::{Acp, reason};
 use crate::chat::drive::Event;
 use crate::chat::js::{self, J};
+use crate::chat::ran::{HERE, within};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -340,7 +341,18 @@ impl Acp {
             format!("{of}-{nonce}-{parts}")
         };
         let now = (!self.loading).then(Instant::now);
-        self.events.extend(voice.takes(update, self.who.name(), &self.folder, now, &mut made));
+        let mut events = voice.takes(update, self.who.name(), &self.folder, now, &mut made);
+        // One that works elsewhere runs its commands there.
+        if let Some(folder) = of.and_then(|of| self.helpers.folder(of)).filter(|folder| *folder != self.folder) {
+            for event in &mut events {
+                if let Event::Set(item) = event
+                    && let Some(here) = item.str(HERE).map(|here| within(folder, here))
+                {
+                    item.set(HERE, here);
+                }
+            }
+        }
+        self.events.extend(events);
     }
 
     /// A person allowed the step `step`, whosever it is.

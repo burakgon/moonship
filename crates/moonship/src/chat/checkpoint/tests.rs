@@ -359,6 +359,8 @@ fn a_file_git_is_told_to_think_unchanged_and_a_repository_inside_without_a_commi
     let repo = lab.repo();
     let taken = repo.take("c1", "turn i1 began").unwrap();
     assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:README", taken.tree)]), "changed while Git looks away");
+    // Nothing is known of the files of the one inside.
+    assert!(!repo.look(&taken, None).whole);
     lab.write("README", "the agent's\n");
     repo.restore("c1", &taken.tree, "back").unwrap();
     assert_eq!(lab.read("README").as_deref(), Some("changed while Git looks away\n"));
@@ -688,6 +690,13 @@ fn files_left_out_are_never_taken_back_however_many_and_whatever_their_names() {
     fill("v1");
     let then = repo.take("c44", "turn i1 began").unwrap();
     assert_eq!(then.left.len(), 502);
+    // When they changed is known all the same.
+    let changed = |path: &str| std::fs::symlink_metadata(lab.dir.join(path)).map(|meta| (std::os::unix::fs::MetadataExt::ctime(&meta), std::os::unix::fs::MetadataExt::ctime_nsec(&meta))).unwrap();
+    let ms = |at: (i64, i64)| at.0 as f64 * 1000.0 + at.1 as f64 / 1e6;
+    let newest = names.iter().map(|name| changed(name)).max().unwrap();
+    assert_eq!(repo.look(&then, None), Look { latest: ms(newest), whole: true });
+    let before = repo.look(&then, Some(newest));
+    assert!(before.latest < ms(newest) && !before.whole);
     assert!(!lab.git(&["ls-tree", "-r", "--name-only", &then.tree]).contains("f0.bin"));
     // Then each changes again and is committed, so that the index holds
     // other bytes; and the turn makes a file of its own.

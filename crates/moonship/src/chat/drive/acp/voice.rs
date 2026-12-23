@@ -4,7 +4,7 @@
 
 use super::super::{Event, dialect, short};
 use super::took::Took;
-use super::{command_of, diff};
+use super::{command_of, diff, folder_of};
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -107,6 +107,13 @@ impl Voice {
                 step.set("short", short);
             }
             step.set("what", command);
+        }
+        // Where it runs, where the agent says: else in the folder of whoever
+        // runs it, as a call that names none does.
+        if verb == "run"
+            && let Some(input) = update.get("rawInput").filter(|input| !input.members().is_empty())
+        {
+            step.set(crate::chat::ran::HERE, folder_of(input));
         }
         let mut out = String::new();
         for part in update.arr("content") {

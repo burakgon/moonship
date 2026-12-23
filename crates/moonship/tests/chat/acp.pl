@@ -4,10 +4,15 @@
 use strict;
 use warnings;
 use JSON::PP;
+use Time::HiRes ();
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 sub logged { open my $log, '>>', "$ENV{HOME}/acp.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
+# A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
+# home holds, and while `changes` is there a file of its folder changes after it.
+sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub out { print $json->encode({ jsonrpc => '2.0', %{ $_[0] } }), "\n" }
 my @later;
 sub take {
@@ -72,6 +77,18 @@ while (defined(my $in = take())) {
             update({ sessionUpdate => 'tool_call_update', toolCallId => 'call_1', status => $ok ? 'completed' : 'failed', content => [{ type => 'content', content => { type => 'text', text => $ok ? 'bench ok' : 'denied' } }] });
             update({ sessionUpdate => 'tool_call', toolCallId => 'call_2', title => 'src/a.rs', kind => 'edit', status => 'completed', content => [{ type => 'diff', path => "$ENV{PWD}/src/a.rs", oldText => "a\n", newText => "b\nc\n" }] }) if $ok;
             chunk('Finished.');
+            out({ id => $id, result => { stopReason => 'end_turn' } });
+        } elsif ($word eq 'checks') {
+            # A command, its output and exit apart as OpenCode gives them.
+            my ($exit, $line) = $text =~ /^\S+ (\d+) (.+)$/;
+            my $call = 'call_c' . ++$asked;
+            update({ sessionUpdate => 'tool_call', toolCallId => $call, title => 'bash', kind => 'execute', status => 'pending', rawInput => {} });
+            update({ sessionUpdate => 'tool_call_update', toolCallId => $call, status => 'in_progress', rawInput => { command => $line, workdir => $ENV{PWD} } });
+            select undef, undef, undef, 0.05;
+            my $printed = printed();
+            update({ sessionUpdate => 'tool_call_update', toolCallId => $call, status => 'completed', content => [{ type => 'content', content => { type => 'text', text => $printed } }], rawOutput => { output => $printed, metadata => { exit => 0 + $exit, output => $printed } } });
+            changed('.');
+            chunk("ran $line");
             out({ id => $id, result => { stopReason => 'end_turn' } });
         } elsif ($word eq 'titled') {
             # A command named only in the call's title, as an agent may.

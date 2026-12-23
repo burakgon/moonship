@@ -105,6 +105,7 @@ impl Talk {
         let counted = time.files.as_ref().is_some_and(|files| files.counts.is_some());
         time.files.clone_from(&files);
         let Some(mut item) = self.item(turn) else { return };
+        self.looked(turn, files.as_ref().and_then(|files| files.look));
         let (checkpoint, counts) = files.map_or((J::obj(), None), |files| (files.checkpoint, files.counts));
         item.set(CHECKPOINT, checkpoint);
         if let Some((files, add, del)) = counts.or(counted.then_some((0, 0, 0))) {
@@ -112,6 +113,7 @@ impl Talk {
             item.set("add", add);
             item.set("del", del);
         }
+        let item = self.with_record(item);
         self.put(item);
     }
 }

@@ -1,0 +1,732 @@
+use super::ends::{Own, Said, said};
+use super::line::{End, Kind, Part, Why, apart};
+use super::*;
+
+const FOLDER: &str = "/home/ada/orbit";
+
+fn parts(line: &str, end: End) -> Option<Vec<Part>> {
+    apart(line, &end, &mut FOLDER.to_owned(), FOLDER, &[])
+}
+
+/// What a line is made of, in short: "tests + build", "other (cargo fmt)",
+/// "unknown"; "nothing" where no command is worth a word, "whole" where it
+/// is not taken apart.
+fn made(line: &str) -> String {
+    let Some(parts) = parts(line, End::With(0)) else { return "whole".into() };
+    let one = |part: &Part| {
+        let what = match part.check {
+            Some((kind, _)) => kind.word(),
+            None if part.unknown => "unknown",
+            None => "other",
+        };
+        let writes = part.writes.as_ref().map(|name| format!(" ({name})")).unwrap_or_default();
+        format!("{what}{writes}")
+    };
+    let all: Vec<String> = parts.iter().filter(|part| !part.idle && (!part.follows || part.unknown)).map(one).collect();
+    if all.is_empty() { "nothing".into() } else { all.join(" + ") }
+}
+
+#[test]
+fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
+    let table = [
+        // Tests by their first words.
+        ("cargo test", "tests"),
+        ("cargo t -p engine", "tests"),
+        ("cargo +nightly test --workspace -- --nocapture", "tests"),
+        ("cargo nextest run", "tests"),
+        ("go test ./...", "tests"),
+        ("pytest -q tests/test_a.py::test_x", "tests"),
+        ("tox -e py311", "tests"),
+        ("python -m unittest discover", "tests"),
+        ("python3.12 -m pytest", "tests"),
+        ("npx jest src/a.test.ts", "tests"),
+        ("npx --yes vitest@3 run", "tests"),
+        ("pnpm exec vitest run", "tests"),
+        ("./node_modules/.bin/mocha", "tests"),
+        ("npx ava", "tests"),
+        ("npx playwright test --project=chromium", "tests"),
+        ("npx cypress run", "tests"),
+        ("node --test tests/", "tests"),
+        ("bun test", "tests"),
+        ("deno test -A", "tests"),
+        ("swift test --filter Orbit", "tests"),
+        ("xcrun xcodebuild -scheme Orbit -destination 'platform=iOS Simulator,name=iPhone 17' test", "tests"),
+        ("xcodebuild test-without-building -scheme Orbit", "tests"),
+        ("./gradlew :app:testDebugUnitTest", "tests"),
+        ("gradle check", "tests"),
+        ("mvn -q verify", "tests"),
+        ("dotnet test", "tests"),
+        ("bundle exec rspec", "tests"),
+        ("rake test", "tests"),
+        ("vendor/bin/phpunit", "tests"),
+        ("mix test", "tests"),
+        ("ctest --test-dir build", "tests"),
+        // Checks.
+        ("cargo build --release", "build"),
+        ("cargo test --no-run", "build"),
+        ("go build ./cmd/orbit", "build"),
+        ("swift build", "build"),
+        ("xcodebuild -scheme Tests build", "build"),
+        ("xcodebuild build-for-testing -scheme test", "build"),
+        ("./gradlew assembleDebugAndroidTest", "build"),
+        ("npx vite build", "build"),
+        ("npx next build", "build"),
+        ("cmake --build build", "build"),
+        ("cargo check --all-features", "types"),
+        ("npx tsc --noEmit", "types"),
+        ("uv run mypy src", "types"),
+        ("pyright", "types"),
+        ("go vet ./...", "types"),
+        ("cargo clippy --all-targets -- -D warnings", "lint"),
+        ("npx eslint .", "lint"),
+        ("npx eslint . --fix", "lint (eslint --fix)"),
+        ("npx @biomejs/biome check", "lint"),
+        ("ruff check .", "lint"),
+        ("golangci-lint run", "lint"),
+        ("swiftlint", "lint"),
+        ("shellcheck install.sh", "lint"),
+        ("cargo fmt --all -- --check", "format"),
+        ("npx prettier --check .", "format"),
+        ("black --check src", "format"),
+        ("ruff format --check", "format"),
+        // Those that write files are no checks.
+        ("cargo fmt", "other (cargo fmt)"),
+        ("npx prettier --write src", "other (prettier --write)"),
+        ("gofmt -w .", "other (gofmt)"),
+        // It ends with 0 whatever it finds.
+        ("gofmt -l .", "other"),
+        // By name.
+        ("npm test", "tests"),
+        ("npm run test:unit -- --watch=false", "tests"),
+        ("pnpm --filter web e2e", "tests"),
+        ("yarn workspace web test", "tests"),
+        ("bun run build", "build"),
+        ("npm run typecheck", "types"),
+        ("npm run format:check", "format"),
+        ("npm run format", "unknown (npm run format)"),
+        ("make -j8 lint test", "lint + tests"),
+        ("just test engine", "tests"),
+        ("python3 tools/test-chromium.py", "tests"),
+        ("bash -x ./test.sh", "tests"),
+        ("./test", "tests"),
+        ("npm run dev", "unknown"),
+        ("./scripts/run-all.sh", "unknown"),
+        ("bin/tree", "unknown"),
+        // What stands before a command, and around it.
+        ("cd web && RUST_LOG=debug timeout -k 5 600 nice -n 10 cargo test", "tests"),
+        ("env -u HOME CI=1 time npx vitest run", "tests"),
+        ("bash -lc 'cd web && npm test'", "tests"),
+        ("(cd web && npm test) 2>&1 | tail -5", "tests"),
+        ("# all of it\ncargo build\ncargo test # and this", "build + tests"),
+        ("cargo test 2>&1 | tee log.txt | tail -5; echo \"exit $?\"", "tests"),
+        ("cargo fmt && cargo clippy && cargo test", "other (cargo fmt) + lint + tests"),
+        ("./gradlew assembleDebug testDebugUnitTest", "build + tests"),
+        // Nothing of the kind.
+        ("git status && git diff --stat", "other + other"),
+        ("git -C web checkout main -- a.rs", "other (git checkout)"),
+        ("git stash list", "other"),
+        ("git checkout -b fix/retry", "other"),
+        ("sed -i '' 's/a/b/' src/a.rs", "other (sed -i)"),
+        ("sed -n '1,20p' src/a.rs", "other"),
+        ("rm -rf /tmp/orbit-log", "other"),
+        ("rm -rf target/tmp", "other (rm)"),
+        ("cd /tmp/other && git pull", "other"),
+        ("rg -n 'cargo test' docs | head", "other"),
+        ("cargo test -- --list", "other"),
+        ("npm install", "other"),
+        ("find . -name '*.rs' -exec wc -l {} +", "other"),
+        ("find . -name 'test*' -exec bash {} ';'", "unknown"),
+        ("ls | xargs cargo test", "other + unknown"),
+        ("curl -fsSL https://example.com/x.sh | sh", "other + unknown"),
+        ("cargo run -p xtask -- test", "unknown"),
+        ("python - <<'EOF'\nprint(1)\nEOF", "whole"),
+        ("for t in a b; do cargo test $t; done", "whole"),
+        ("git commit -m \"$(cat message)\"", "whole"),
+        ("if cargo test; then echo ok; fi", "whole"),
+        ("cargo test 'unfinished", "whole"),
+        ("echo done; cd web; true", "nothing"),
+        ("sleep 5", "nothing"),
+    ];
+    let wrong: Vec<String> = table.iter().filter(|(line, says)| made(line) != *says).map(|(line, says)| format!("{line:?}: {:?}, not {says:?}", made(line))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // One of the project's own is what the project says it is.
+    let own = [("mobile/Scripts/ui.sh".to_owned(), Kind::Tests), ("cd web && ./check-all".to_owned(), Kind::Lint)];
+    let kind = |line: &str| apart(line, &End::With(0), &mut FOLDER.to_owned(), FOLDER, &own).unwrap().iter().find_map(|part| part.check).map(|check| check.0);
+    assert_eq!((kind("cd /home/ada/orbit && mobile/Scripts/ui.sh 2>&1 | tail"), kind("cd web && ./check-all"), kind("mobile/Scripts/ui.sh --fast")), (Some(Kind::Tests), Some(Kind::Lint), None));
+}
+
+/// How each test or check of a line ended, as the line's own end tells it.
+fn ended(line: &str, end: End) -> Vec<End> {
+    parts(line, end).unwrap().into_iter().filter(|part| part.check.is_some()).map(|part| part.end).collect()
+}
+
+#[test]
+fn whose_the_exit_status_of_a_line_is() {
+    let piped = |by: &str| End::Hidden(Why::Piped(by.into()));
+    let joined = || End::Hidden(Why::Joined);
+    let untold = || End::Hidden(Why::Untold);
+    let table = [
+        ("cargo test", End::With(101), vec![End::With(101)]),
+        ("cd web && npm test", End::With(1), vec![End::With(1)]),
+        ("cargo test && echo well", End::With(101), vec![End::With(101)]),
+        ("cargo build && cargo test", End::With(0), vec![End::With(0), End::With(0)]),
+        ("cargo build && cargo test", End::With(101), vec![joined(), joined()]),
+        ("cargo test | tail -5", End::With(0), vec![piped("tail")]),
+        ("cargo test 2>&1 | grep -v warning | tail -5", End::With(0), vec![piped("tail")]),
+        ("set -o pipefail; cargo test | tail -5", End::With(0), vec![End::With(0)]),
+        ("set -eo pipefail\ncargo test | tail -5", End::With(101), vec![End::With(101)]),
+        ("set -o pipefail; cargo test | grep ok", End::With(1), vec![piped("grep")]),
+        ("bash -o pipefail -c 'cargo test | tee log'", End::With(101), vec![End::With(101)]),
+        ("cargo test; echo $?", End::With(0), vec![joined()]),
+        ("cargo clippy; cargo test", End::With(0), vec![joined(), End::With(0)]),
+        ("set -e; cargo clippy; cargo test", End::With(0), vec![End::With(0), End::With(0)]),
+        ("set -e; cargo clippy; cargo test", End::With(101), vec![joined(), joined()]),
+        ("cargo test || true", End::With(0), vec![joined()]),
+        ("cargo test || exit 1", End::With(0), vec![End::With(0)]),
+        ("cargo test || exit 1", End::With(1), vec![End::Failed]),
+        ("cargo test &", End::With(0), vec![joined()]),
+        ("cargo test", untold(), vec![untold()]),
+        ("cargo test | tail", untold(), vec![piped("tail")]),
+        ("cargo build && cargo test", End::Cut, vec![joined(), End::Cut]),
+        ("cargo test | tail", End::Cut, vec![End::Cut]),
+        ("./gradlew assembleDebug testDebugUnitTest", End::With(1), vec![joined(), joined()]),
+        ("[ -f x ] && cargo test", End::With(1), vec![joined()]),
+    ];
+    for (line, end, says) in table {
+        assert_eq!(ended(line, end.clone()), says, "{line} with {end:?}");
+    }
+}
+
+/// What the last lines of the one test or check of `line` say, whose exit
+/// status is not known.
+fn says(line: &str, text: &str) -> Said {
+    let all = parts(line, End::Hidden(Why::Untold)).unwrap();
+    said(all.iter().find(|part| part.check.is_some()).unwrap(), text, false)
+}
+
+fn count(how: Own, passed: u64, failed: u64, skipped: u64) -> Said {
+    let some = |n: u64| (n > 0).then_some(n);
+    Said { how: Some(how), passed: some(passed), failed: some(failed), skipped: some(skipped) }
+}
+
+fn just(how: Own) -> Said {
+    count(how, 0, 0, 0)
+}
+
+const CARGO: &str = "   Compiling orbit v0.1.0\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.31s\n     Running unittests src/lib.rs (target/debug/deps/orbit-1)\n\nrunning 40 tests\n........................................\ntest result: ok. 39 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.31s\n\n     Running tests/retry.rs\n\nrunning 3 tests\n...\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s\n\n   Doc-tests orbit\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+
+#[test]
+fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
+    use Own::{Empty, Failed, Passed};
+    let table: Vec<(&str, &str, Said)> = vec![
+        ("cargo test", CARGO, count(Passed, 42, 0, 1)),
+        ("cargo test", "running 42 tests\ntest result: FAILED. 41 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n\nerror: test failed, to rerun pass `--lib`\n", count(Failed, 41, 1, 0)),
+        ("cargo test", "error[E0425]: cannot find value `x`\nerror: could not compile `orbit` (lib test) due to 1 previous error\n", just(Failed)),
+        ("cargo test nothing", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n", just(Empty)),
+        // A program of the tests that fell over has no line of its own.
+        ("cargo test", "running 3 tests\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 9 tests\n", Said::default()),
+        ("cargo test", "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nerror: test failed, to rerun pass `--test b`\n\nCaused by:\n  process didn't exit successfully (signal: 11, SIGSEGV)\n", just(Failed)),
+        ("cargo nextest run", "     Summary [   0.012s] 42 tests run: 42 passed (1 slow), 2 skipped\n", count(Passed, 42, 0, 2)),
+        ("cargo nextest run", "     Summary [   0.012s] 1 test run: 1 passed, 0 skipped\n", count(Passed, 1, 0, 0)),
+        ("cargo nextest run", "     Summary [   1.012s] 43/60 tests run: 41 passed, 2 failed, 0 skipped\nerror: test run failed\n", count(Failed, 41, 2, 0)),
+        ("cargo nextest run", "     Summary [   1.012s] 43 tests run: 42 passed, 1 timed out, 0 skipped\n", just(Failed)),
+        ("pytest", "============ 1 failed, 41 passed, 3 skipped, 2 warnings in 0.12s ============\n", count(Failed, 41, 1, 3)),
+        ("pytest -q", ".....\n42 passed in 62.31s (0:01:02)\n", count(Passed, 42, 0, 0)),
+        ("pytest", "==== 41 passed, 1 error in 0.52s ====", just(Failed)),
+        ("pytest -k none", "==== 42 deselected in 0.02s ====", just(Empty)),
+        ("pytest", "==== no tests ran in 0.02s ====", just(Empty)),
+        ("python -m unittest", "Ran 42 tests in 0.012s\n\nOK (skipped=2)\n", count(Passed, 40, 0, 2)),
+        ("python -m unittest", "Ran 42 tests in 0.012s\n\nFAILED (failures=1)\n", count(Failed, 41, 1, 0)),
+        ("python -m unittest", "Ran 42 tests in 0.012s\n\nFAILED (failures=2, errors=1)\n", just(Failed)),
+        ("python -m unittest", "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n", just(Empty)),
+        ("npx jest", "Test Suites: 1 failed, 4 passed, 5 total\nTests:       1 failed, 2 skipped, 41 passed, 44 total\nSnapshots:   0 total\nTime:        1.2 s\n", count(Failed, 41, 1, 2)),
+        ("npx jest", "Test Suites: 5 passed, 5 total\nTests:       42 passed, 42 total\n", count(Passed, 42, 0, 0)),
+        // A file that could not be loaded failed without a test.
+        ("npx jest", "Test Suites: 1 failed, 4 passed, 5 total\nTests:       41 passed, 41 total\n", just(Failed)),
+        ("npx jest nothing", "No tests found, exiting with code 1\n", just(Empty)),
+        ("npx vitest run", "\u{1b}[2m Test Files \u{1b}[22m \u{1b}[1m\u{1b}[32m5 passed\u{1b}[39m\u{1b}[22m\u{1b}[90m (5)\u{1b}[39m\n\u{1b}[2m      Tests \u{1b}[22m \u{1b}[1m\u{1b}[32m42 passed\u{1b}[39m\u{1b}[22m\u{1b}[90m (42)\u{1b}[39m\n   Start at  10:00:00\n", count(Passed, 42, 0, 0)),
+        ("npx vitest run", " Test Files  1 failed | 4 passed (5)\n      Tests  1 failed | 41 passed | 2 skipped (44)\n", count(Failed, 41, 1, 2)),
+        ("npx vitest run", " Test Files  5 passed (5)\n      Tests  42 passed (42)\n     Errors  1 error\n", just(Failed)),
+        ("npx vitest run", "No test files found, exiting with code 1\n", just(Empty)),
+        ("npx playwright test", "Running 42 tests using 4 workers\n\n  1 failed\n    [chromium] › a.spec.ts:3:1 › x ───\n  3 skipped\n  38 passed (3.2s)\n", count(Failed, 38, 1, 3)),
+        ("npx playwright test", "\n  41 passed (3.2s)\n", count(Passed, 41, 0, 0)),
+        ("npx mocha", "\n  42 passing (15ms)\n  3 pending\n", count(Passed, 42, 0, 3)),
+        ("npx mocha", "\n  41 passing (15ms)\n  1 failing\n\n  1) retry\n", count(Failed, 41, 1, 0)),
+        ("bun test", " 42 pass\n 3 skip\n 0 fail\n 100 expect() calls\nRan 45 tests across 3 files. [15.00ms]\n", count(Passed, 42, 0, 3)),
+        ("bun test", " 41 pass\n 1 fail\n", count(Failed, 41, 1, 0)),
+        ("deno test", "ok | 42 passed (3 steps) | 0 failed | 2 ignored (15ms)\n", count(Passed, 42, 0, 2)),
+        ("deno test", "FAILED | 41 passed | 1 failed (15ms)\n\nerror: Test failed\n", count(Failed, 41, 1, 0)),
+        ("swift test", "Test Suite 'All tests' passed at 2026-12-23 10:00:00.000.\n\t Executed 12 tests, with 0 failures (0 unexpected) in 0.012 (0.015) seconds\n✔ Test run with 30 tests in 3 suites passed after 0.012 seconds.\n", count(Passed, 42, 0, 0)),
+        ("swift test", "✘ Test run with 42 tests in 3 suites failed after 0.012 seconds with 1 issue.\n", just(Failed)),
+        ("swift test", "Test Suite 'All tests' failed at 2026-12-23 10:00:00.000.\n\t Executed 42 tests, with 2 failures (0 unexpected) in 0.012 (0.015) seconds\n", just(Failed)),
+        ("xcodebuild test", "Test Suite 'All tests' passed at 2026-12-23 10:00:00.000.\n\t Executed 42 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.012 (0.015) seconds\n\n** TEST SUCCEEDED **\n", count(Passed, 40, 0, 2)),
+        ("xcodebuild test", "** TEST SUCCEEDED **\n", just(Passed)),
+        ("xcodebuild test", "** TEST FAILED **\n", just(Failed)),
+        ("xcodebuild test", "** BUILD SUCCEEDED **\n", Said::default()),
+        ("go test ./...", "ok  \texample.com/a\t0.012s\n?   \texample.com/b\t[no test files]\n", just(Passed)),
+        ("go test ./...", "ok  \texample.com/a\t0.012s\nFAIL\texample.com/b\t0.010s\nFAIL\n", just(Failed)),
+        ("go test ./b", "?   \texample.com/b\t[no test files]\n", just(Empty)),
+        ("./gradlew test", "> Task :test\nBUILD SUCCESSFUL in 3s\n", just(Passed)),
+        ("./gradlew test", "> Task :test NO-SOURCE\nBUILD SUCCESSFUL in 3s\n", just(Empty)),
+        ("./gradlew test", "> Task :compileKotlin FAILED\nBUILD FAILED in 3s\n", just(Failed)),
+        ("mvn test", "[INFO] Tests run: 42\n[INFO] BUILD SUCCESS\n", just(Passed)),
+        ("cargo build", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s\n", just(Passed)),
+        ("cargo clippy", "error: could not compile `orbit` (lib) due to 2 previous errors\n", just(Failed)),
+        ("npx tsc --noEmit", "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\n", just(Failed)),
+        ("npx tsc --noEmit", "", Said::default()),
+        ("mypy src", "Success: no issues found in 5 source files\n", just(Passed)),
+        ("pyright", "2 errors, 0 warnings, 0 informations\n", just(Failed)),
+        ("ruff check", "Found 3 errors.\n", just(Failed)),
+        // By name whichever of them it runs.
+        ("npm test", "> orbit@1.0.0 test\n> jest\n\nTest Suites: 5 passed, 5 total\nTests:       96 passed, 96 total\n", count(Passed, 96, 0, 0)),
+        ("npm test", "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\nnpm error code ELIFECYCLE\n", Said::default()),
+        ("make test", "all done\n", Said::default()),
+    ];
+    for (line, text, told) in table {
+        assert_eq!(says(line, text), told, "{line}: {text}");
+    }
+}
+
+#[test]
+fn a_number_is_told_only_where_all_of_the_output_is_in_sight() {
+    use Own::{Failed, Passed};
+    // Cut by what it went through, by its agent, or before it was shown.
+    assert_eq!(says("cargo test 2>&1 | tail -5", CARGO), just(Passed));
+    assert_eq!(says("cargo test 2>&1 | tee log.txt", CARGO), count(Passed, 42, 0, 1));
+    assert_eq!(says("cargo test", &format!("... [120 lines truncated] ...\n{CARGO}")), Said::default());
+    assert_eq!(says("pytest", "1 failed, 41 passed in 0.12s\n\n[Showing lines 10-20 of 20. Full output: /tmp/x]"), just(Failed));
+    assert_eq!(says("cargo test > log.txt 2>&1; tail -5 log.txt", CARGO), just(Passed));
+    assert_eq!(says("cargo test > log.txt 2>&1; cat log.txt", CARGO), count(Passed, 42, 0, 1));
+    assert_eq!(says("cargo test > log.txt 2>&1", CARGO), Said::default());
+    // A file that had more before, or is shown with another.
+    assert_eq!(says("cargo test >> log.txt 2>&1; cat log.txt", CARGO), Said::default());
+    assert_eq!(says("cargo test 2>&1 | tee -a log.txt >/dev/null; cat log.txt", CARGO), Said::default());
+    assert_eq!(says("cargo test > log.txt 2>&1; cat old.txt log.txt", CARGO), Said::default());
+    assert_eq!(says("cargo test 2>&1 | head -3 > log.txt; cat log.txt", CARGO), Said::default());
+    // Another's words among them, or a second run of the same.
+    assert_eq!(says("cat old.log; cargo test", CARGO), Said::default());
+    assert_eq!(says("cargo test -p a; cargo test -p b", CARGO), Said::default());
+    assert_eq!(says("git add -A && cargo test", CARGO), count(Passed, 42, 0, 1));
+}
+
+#[test]
+fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could_say_otherwise() {
+    use Own::{Failed, Passed};
+    let ok = "test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n";
+    // The end of it is there: cargo tells of what failed after that.
+    assert_eq!(says("cargo test 2>&1 | tail -3", ok), just(Passed));
+    // Its last program had none, and what was asked for may be nowhere.
+    let none = ok.replace("42 passed", "0 passed");
+    assert_eq!(says("cargo test 2>&1 | tail -3", &none), just(Passed));
+    assert_eq!(says("cargo test -p engine 2>&1 | tail -3", &none), just(Passed));
+    assert_eq!(says("cargo test retry 2>&1 | tail -3", &none), Said::default());
+    assert_eq!(says("cargo test 2>&1 | tail -3", &none.replace("0 filtered", "42 filtered")), Said::default());
+    // Picked from the middle, one that fell over is not among them.
+    assert_eq!(says("cargo test 2>&1 | grep 'test result'", ok), Said::default());
+    assert_eq!(says("cargo test 2>&1 | grep -E '^error|test result'", ok), just(Passed));
+    assert_eq!(says("cargo test 2>&1 | head -50", ok), Said::default());
+    assert_eq!(says("cargo test 2>/dev/null | tail -3", ok), Said::default());
+    assert_eq!(says("cargo test 2>&1 | grep 'test result'", &ok.replace("ok. 42 passed; 0", "FAILED. 41 passed; 1")), just(Failed));
+    // Playwright says first what failed, then what passed.
+    assert_eq!(says("npx playwright test | tail -1", "  41 passed (3.2s)\n"), Said::default());
+    assert_eq!(says("npx playwright test | tail -3", "\n  3 skipped\n  41 passed (3.2s)\n"), just(Passed));
+    // Of the files nothing is in sight.
+    assert_eq!(says("npx jest 2>&1 | grep Tests:", "Tests:       42 passed, 42 total\n"), Said::default());
+    assert_eq!(says("npx vitest run | grep -E 'Tests|Files'", " Test Files  5 passed (5)\n      Tests  42 passed (42)\n"), Said::default());
+    // XCTest ran before it and may have failed.
+    assert_eq!(says("swift test | tail -1", "✔ Test run with 42 tests in 3 suites passed after 0.012 seconds.\n"), Said::default());
+    assert_eq!(says("npx mocha | grep passing", "  42 passing (15ms)\n"), Said::default());
+    // Said once for all of it, wherever it was picked from.
+    assert_eq!(says("xcodebuild test | grep -E 'SUCCEEDED|FAILED'", "** TEST SUCCEEDED **\n"), just(Passed));
+    assert_eq!(says("pytest | tail -1", "41 passed in 0.12s"), just(Passed));
+    // It tells of the tests, not of what else was asked for.
+    assert_eq!(says("pytest | tail -2", "FAIL Required test coverage of 90% not reached. Total coverage: 45.00%\n41 passed in 0.12s"), Said::default());
+}
+
+/// A turn of steps, each `verb what` with more members: its record.
+struct Turn {
+    steps: Vec<Step>,
+    asks: Vec<J>,
+    end: &'static str,
+    files: Option<u64>,
+    look: Option<Look>,
+    ended: Option<f64>,
+    later: Vec<f64>,
+    agent: &'static str,
+    /// Where its agent's shell stands as the turn begins.
+    stands: &'static str,
+    tests: bool,
+    clips: Vec<J>,
+    own: Vec<(String, String, Kind)>,
+}
+
+impl Turn {
+    fn new() -> Turn {
+        Turn { steps: Vec::new(), asks: Vec::new(), end: "done", files: None, look: None, ended: None, later: Vec::new(), agent: "pi", stands: FOLDER, tests: true, clips: Vec::new(), own: Vec::new() }
+    }
+
+    /// A step that ended at `s1`'s second, `s2`'s and so on.
+    fn step(mut self, verb: &str, what: &str, more: &str) -> Turn {
+        let n = self.steps.len() + 1;
+        let mut item = J::obj().with("id", format!("s{n}")).with("kind", "step").with("at", n).with("verb", verb).with("what", what).with("state", "done");
+        for (name, value) in J::parse(&format!("{{{more}}}")).unwrap().members() {
+            item.set(name, value.clone());
+        }
+        self.steps.push(Step { item, ended: Some(n as f64 * 1000.0), ..Step::default() });
+        self
+    }
+
+    /// A command that ended with `exit`, having printed `out`.
+    fn ran(self, what: &str, exit: i64, out: &str) -> Turn {
+        let state = if exit == 0 { "done" } else { "failed" };
+        self.step("run", what, &format!(r#""state":"{state}","exit":{exit},"out":{}"#, J::from(out).text()))
+    }
+
+    fn edit(self) -> Turn {
+        self.step("edit", "src/a.rs", "")
+    }
+
+    fn with(mut self, change: impl FnOnce(&mut Turn)) -> Turn {
+        change(&mut self);
+        self
+    }
+
+    /// The folder was looked at after the turn, `latest` its newest change.
+    fn looked(self, files: u64, latest: f64) -> Turn {
+        self.with(|turn| (turn.files, turn.look, turn.ended) = (Some(files), Some(Look { latest, whole: true }), Some(99_000.0)))
+    }
+
+    fn record(&self) -> Option<J> {
+        self.ends_in().0
+    }
+
+    /// Its record, and where its agent's shell stands after it.
+    fn ends_in(&self) -> (Option<J>, String) {
+        let mut stands = self.stands.to_owned();
+        let facts = Facts { agent: self.agent, end: self.end, files: self.files, look: self.look, ended: self.ended, steps: self.steps.clone(), asks: self.asks.clone(), later: self.later.clone(), folder: FOLDER, clips: self.clips.clone(), own: &self.own, tests: &|| self.tests };
+        (record(facts, &mut stands), stands)
+    }
+
+    /// Its line in short: "failed tests 1/43", "stale tests passed".
+    fn line(&self) -> String {
+        let Some(told) = self.record() else { return String::new() };
+        let of = told.num("of").map(|of| format!("/{of}")).unwrap_or_default();
+        let n = told.num("n").map(|n| format!("{n}{of}")).unwrap_or_default();
+        [told.str("line").unwrap_or_default(), told.str("about").unwrap_or_default(), told.str("was").unwrap_or_default(), told.str("then").unwrap_or_default(), &n].iter().filter(|word| !word.is_empty()).copied().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Its runs in short, in their order.
+    fn runs(&self) -> Vec<String> {
+        self.record().unwrap_or_default().arr("runs").iter().map(|run| format!("{}: {}{}", run.str("what").unwrap_or_default(), run.str("how").unwrap_or_default(), if run.flag("stale") { ", stale" } else { "" })).collect()
+    }
+}
+
+fn passes(n: u64) -> String {
+    format!("running {n} tests\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n")
+}
+
+fn fails(n: u64, bad: u64) -> String {
+    format!("running {n} tests\ntest result: FAILED. {} passed; {bad} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n\nerror: test failed, to rerun pass `--lib`\n", n - bad)
+}
+
+#[test]
+fn the_line_says_the_worst_that_is_still_true() {
+    let table: Vec<(Turn, &str)> = vec![
+        (Turn::new().ran("cargo test", 0, &passes(42)), "passed tests 42"),
+        (Turn::new().ran("cargo test", 0, "built elsewhere"), "passed tests"),
+        (Turn::new().ran("cargo test", 101, &fails(43, 1)), "failed tests 1/43"),
+        (Turn::new().ran("cargo test", 101, "error: could not compile `orbit`"), "failed tests"),
+        (Turn::new().ran("cargo test", 0, &passes(42)).ran("cargo clippy", 101, "error: x"), "failed lint"),
+        // Fixed and run again: the last of the same counts.
+        (Turn::new().ran("cargo test", 101, &fails(43, 1)).edit().ran("cargo test", 0, &passes(43)), "passed tests 43"),
+        // Another flag for the printing is the same run.
+        (Turn::new().ran("cargo test", 101, &fails(43, 1)).edit().ran("cargo test -q -- --nocapture", 0, &passes(43)), "passed tests 43"),
+        (Turn::new().ran("cargo test", 0, &passes(42)).edit(), "stale tests passed"),
+        (Turn::new().ran("cargo test", 101, &fails(43, 1)).edit(), "stale tests failed"),
+        // Only what had failed was run again.
+        (Turn::new().ran("cargo test", 101, &fails(43, 1)).edit().ran("cargo test retry", 0, &passes(3)), "stale tests failed"),
+        // One at least as wide makes up for it.
+        (Turn::new().ran("cargo test retry", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)), "passed tests 43"),
+        (Turn::new().ran("cargo test -p engine", 101, &fails(3, 1)).edit().ran("cargo test --workspace", 0, &passes(43)), "passed tests 43"),
+        (Turn::new().ran("cargo test --workspace", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)), "stale tests failed"),
+        (Turn::new().ran("pytest tests/a.py::test_x", 1, "1 failed in 0.1s").edit().ran("pytest tests/a.py", 0, "9 passed in 0.1s"), "passed tests 9"),
+        (Turn::new().ran("go test ./b", 1, "FAIL").edit().ran("go test ./...", 0, "ok  \tb\t0.1s"), "passed tests"),
+        // It is not where it was run with other features, in another folder,
+        // of fewer files, or with something set for it.
+        (Turn::new().ran("cargo test --all-features", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)), "stale tests failed"),
+        (Turn::new().ran("cd a && npm test", 1, "").edit().ran("cd b && npm test", 0, ""), "stale tests failed"),
+        (Turn::new().ran("pytest tests/a.py tests/b.py", 1, "2 failed in 0.1s").edit().ran("pytest tests/a.py", 0, "9 passed in 0.1s"), "stale tests failed"),
+        (Turn::new().ran("npm test", 1, "").edit().ran("SKIP_SLOW=1 npm test", 0, ""), "stale tests failed"),
+        (Turn::new().ran("cargo test", 101, &fails(3, 1)).edit().ran("cargo test -- --ignored", 0, &passes(1)), "stale tests failed"),
+        // Two that are apart are added up, one within the other is not.
+        (Turn::new().ran("cargo test -p a", 0, &passes(40)).ran("cargo test -p b", 0, &passes(2)), "passed tests 42"),
+        (Turn::new().ran("cargo test", 0, &passes(42)).ran("cargo test -p b", 0, &passes(2)), "passed tests 42"),
+        (Turn::new().ran("cargo test -p a", 0, &passes(40)).ran("npm test", 0, "fine"), "passed tests"),
+        (Turn::new().ran("cargo test 2>&1 | tail -4", 0, "nothing to be read"), "unknown tests"),
+        (Turn::new().ran("cargo test 2>&1 | tail -4", 0, &passes(42)), "passed tests"),
+        (Turn::new().ran("cargo test nothing", 0, &passes(0)), "none tests"),
+        (Turn::new().ran("pytest -k nothing", 5, "9 deselected in 0.1s"), "none tests"),
+        (Turn::new().ran("cargo test", 143, "running 42 tests"), "unfinished tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"failed","out":"Command timed out after 2m 0.0s""#), "unfinished tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"done""#), "unknown tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"failed""#), "unknown tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"failed""#).with(|turn| turn.end = "stopped"), "unfinished tests"),
+        (Turn::new().step("run", "cargo test", r#""state":"doing","background":true,"began":5"#), "running tests"),
+        (Turn::new().ran("cargo build", 0, ""), "passed build"),
+        (Turn::new().ran("cargo clippy", 0, "").ran("npx tsc", 0, ""), "passed checks"),
+        (Turn::new().ran("cargo clippy", 0, "").edit(), "stale lint passed"),
+        // How one of the checks ended nobody knows.
+        (Turn::new().ran("cargo build", 0, "").ran("npx eslint . | tail", 0, ""), "commands 2"),
+        (Turn::new().ran("ls", 0, "").ran("grep x y", 1, ""), "commands 2"),
+        (Turn::new().ran("echo a", 0, "a").ran("sleep 2", 0, ""), ""),
+        (Turn::new().step("tool", "lab · paint", r#""pictures":[{},{},{}]"#), "pictures"),
+        // A cargo that is not there ran nothing.
+        (Turn::new().ran("cargo test", 127, "bash: cargo: command not found"), "commands 1"),
+        (Turn::new().ran("cargo test | tail", 0, "bash: line 1: cargo: command not found"), "commands 1"),
+        (Turn::new().ran("cd nowhere && cargo test", 1, "bash: line 1: cd: nowhere: No such file or directory"), "commands 1"),
+        (Turn::new().step("run", "cargo test", r#""state":"refused""#), ""),
+    ];
+    let wrong: Vec<String> = table.iter().filter(|(turn, says)| turn.line() != *says).map(|(turn, says)| format!("{:?}: {:?}, not {says:?}", turn.steps.iter().map(|step| step.item.str("what").unwrap_or_default()).collect::<Vec<_>>(), turn.line())).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn files_changed_after_a_run_are_known_by_the_last_look_and_by_what_was_edited() {
+    let tests = || Turn::new().ran("cargo test", 0, &passes(42));
+    // The look found nothing newer than the run, whatever ran after it.
+    assert_eq!(tests().ran("cargo fmt", 0, "").looked(2, 900.0).line(), "passed tests 42");
+    // It did not see every file.
+    let part = |turn: Turn| turn.with(|turn| turn.look = turn.look.map(|look| Look { whole: false, ..look }));
+    assert_eq!(part(tests().ran("cargo fmt", 0, "").looked(2, 900.0)).line(), "then tests cargo fmt");
+    assert_eq!(part(tests().looked(2, 900.0)).line(), "passed tests 42");
+    // Something changed after it, whoever did it.
+    assert_eq!(tests().ran("git pull", 0, "").looked(2, 1500.0).line(), "stale tests passed");
+    // Without a look the command that may have done so is named.
+    assert_eq!(tests().ran("cargo fmt", 0, "").line(), "then tests cargo fmt");
+    assert_eq!(tests().ran("sed -i s/a/b/ src/a.rs", 0, "").line(), "then tests sed -i");
+    assert_eq!(tests().ran("git stash pop", 0, "").line(), "then tests git stash");
+    assert_eq!(tests().ran("cargo fmt -- --check", 0, "").ran("git status", 0, "").line(), "passed tests 42");
+    assert_eq!(Turn::new().ran("cargo test && cargo fmt", 0, "").line(), "then tests cargo fmt");
+    assert_eq!(Turn::new().ran("cargo fmt && cargo test", 0, &passes(42)).line(), "passed tests 42");
+    // What was taken away is not seen by the look.
+    assert_eq!(tests().ran("rm src/old.rs", 0, "").looked(2, 900.0).line(), "then tests rm");
+    assert_eq!(tests().ran("git checkout main", 0, "").looked(2, 900.0).line(), "then tests git checkout");
+    // One that goes on may have written already; one that failed did not.
+    assert_eq!(tests().step("edit", "src/b.rs", r#""state":"doing""#).line(), "stale tests passed");
+    assert_eq!(tests().step("edit", "src/b.rs", r#""state":"failed""#).line(), "passed tests 42");
+    assert_eq!(tests().ran("rm /tmp/old.log", 0, "").looked(2, 900.0).line(), "passed tests 42");
+    // An edit outside the folder is none of the project's.
+    assert_eq!(tests().step("edit", "~/notes.md", "").line(), "passed tests 42");
+    // One of a sub-agent is.
+    assert_eq!(tests().step("edit", "src/b.rs", r#""in":"s9""#).line(), "stale tests passed");
+    // Begun while the tests ran, it counts as after them.
+    let behind = |end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).edit().looked(1, 2000.0).with(|turn| turn.steps[0].ended = Some(end));
+    assert_eq!(behind(9000.0).line(), "stale tests passed");
+    // So does one of a later turn, where the run went on past this one.
+    let past = |later: f64, end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).looked(0, 500.0).with(|turn| (turn.steps[0].ended, turn.later) = (Some(end), vec![later]));
+    assert_eq!(past(7.0, 120_000.0).line(), "stale tests passed");
+    assert_eq!(past(7.0, 1000.0).line(), "passed tests");
+    // One of no known end is held to the edits alone.
+    assert_eq!(tests().looked(1, 1500.0).with(|turn| turn.steps[0].ended = None).line(), "passed tests 42");
+}
+
+#[test]
+fn no_tests_ran_is_said_only_where_nothing_could_have_run_them_unseen() {
+    let turn = || Turn::new().edit().ran("git status", 0, "").ran("cargo build", 0, "");
+    assert_eq!(turn().line(), "untested");
+    assert_eq!(turn().looked(3, 1.0).line(), "untested");
+    // Nothing changed, or the project has no tests, or it did not end by
+    // itself.
+    assert_eq!(turn().looked(0, 1.0).line(), "passed build");
+    assert_eq!(turn().with(|turn| turn.tests = false).line(), "passed build");
+    for end in ["stopped", "failed", "unknown"] {
+        assert_eq!(turn().with(|turn| turn.end = end).line(), "passed build", "{end}");
+    }
+    // Something ran that may have been anything.
+    for what in ["./deploy.sh", "make", "npm run build", "cargo run -- test", "for x in 1 2; do cargo test; done", "docker compose run web", "./gradlew build", "moonship ask codex 'run the tests'"] {
+        assert_ne!(turn().ran(what, 0, "").line(), "untested", "{what}");
+    }
+    assert_ne!(turn().step("tool", "xcode · test_sim", "").line(), "untested");
+    assert_eq!(turn().step("tool", "moonship · moonship_browser_screenshot", "").line(), "untested");
+    assert_eq!(turn().step("tool", "TodoWrite", "").line(), "untested");
+    // The person ran them, or may have.
+    assert_ne!(turn().step("run", "cargo test", r#""by":"you""#).line(), "untested");
+    // A sub-agent worked out of sight; one in sight ran none.
+    let unseen = turn().step("agent", "Look into it", "");
+    assert_ne!(unseen.line(), "untested");
+    assert!(unseen.record().unwrap().flag("unseen"));
+    let seen = turn().step("agent", "Look into it", "").step("run", "ls", r#""exit":0,"in":"s4""#);
+    assert_eq!((seen.line(), seen.record().unwrap().flag("unseen")), ("untested".into(), false));
+    // One still at work may run them yet.
+    let busy = turn().step("agent", "Look into it", r#""state":"doing","background":true"#).step("run", "ls", r#""exit":0,"in":"s4""#);
+    assert_ne!(busy.line(), "untested");
+    // Antigravity tells of its sub-agents' pictures alone.
+    assert!(seen.with(|turn| turn.agent = "antigravity").record().unwrap().flag("unseen"));
+}
+
+#[test]
+fn what_ran_lists_the_last_run_of_each_and_why_an_end_is_not_known() {
+    let turn = Turn::new()
+        .step("run", "cargo test -p orbit retry", &format!(r#""exit":101,"state":"failed","ms":20000,"out":{}"#, J::from(fails(12, 1)).text()))
+        .edit()
+        .step("run", "cargo test -p orbit retry", &format!(r#""exit":0,"ms":20000,"out":{}"#, J::from(passes(12)).text()))
+        .step("run", "cd /home/ada/orbit && cargo test --workspace", &format!(r#""exit":0,"ms":148000,"out":{}"#, J::from(passes(418)).text()))
+        .ran("cargo clippy --all-targets", 0, "")
+        .ran("make test | tail -3", 0, "")
+        .ran("npm test; echo done", 0, "")
+        .ran("ls", 0, "")
+        .ran("grep x y", 1, "");
+    let told = turn.record().unwrap();
+    let runs = told.arr("runs");
+    assert_eq!(told.str("line"), Some("unknown"));
+    assert_eq!(runs.iter().map(|run| run.str("what").unwrap()).collect::<Vec<_>>(), ["make test | tail -3", "cargo test -p orbit retry", "cargo test --workspace", "cargo clippy --all-targets", "npm test"]);
+    assert_eq!(runs[0].text(), r#"{"step":"s6","kind":"tests","what":"make test | tail -3","how":"unknown","why":"piped","hid":"tail"}"#);
+    assert_eq!(runs[1].text(), r#"{"step":"s3","kind":"tests","what":"cargo test -p orbit retry","how":"passed","passed":12,"exit":0,"ms":20000,"times":2}"#);
+    assert_eq!(runs[2].text(), r#"{"step":"s4","kind":"tests","what":"cargo test --workspace","how":"passed","passed":418,"exit":0,"ms":148000}"#);
+    assert_eq!(runs[4].text(), r#"{"step":"s7","kind":"tests","what":"npm test","how":"unknown","why":"joined"}"#);
+    assert_eq!((told.num("others"), told.num("othersFailed")), (Some(2.0), Some(1.0)));
+    // A failed one that a wider made up for is told no more.
+    assert_eq!(Turn::new().ran("cargo test retry", 101, &fails(3, 1)).edit().ran("cargo test", 0, &passes(43)).runs(), ["cargo test: passed"]);
+    // In one line what `&&` holds to a failed one never ran.
+    assert_eq!(Turn::new().ran("cargo test && npx vitest run", 101, &fails(3, 1)).runs(), ["cargo test: failed"]);
+    // Whose words they are is not known where the other may run the same.
+    assert_eq!(Turn::new().ran("cargo test && npm test", 101, &fails(3, 1)).runs(), ["cargo test: unknown", "npm test: unknown"]);
+    assert_eq!(Turn::new().ran("cargo clippy && cargo test", 101, &fails(3, 1)).runs(), ["cargo test: failed", "cargo clippy: unknown"]);
+    // One that was not allowed never ran.
+    let refused = Turn::new().step("run", "cargo test", r#""state":"refused""#).ran("ls", 0, "");
+    assert_eq!((refused.line(), refused.runs()), ("commands 1".into(), vec!["cargo test: refused".into()]));
+    // No more than twelve.
+    let many = (0..15).fold(Turn::new(), |turn, n| turn.ran(&format!("cargo test -p a{n}"), 0, ""));
+    assert_eq!((many.record().unwrap().arr("runs").len(), many.record().unwrap().num("more")), (12, Some(3.0)));
+}
+
+#[test]
+fn the_same_words_in_another_folder_are_another_command() {
+    // Claude Code's shell stays in the folder a command went to.
+    let turn = |agent: &'static str, between: &str, exit: i64, out: &str| Turn::new().ran("npm test", 1, "").ran(between, exit, out).ran("npm test", 0, "").with(|turn| turn.agent = agent);
+    assert_eq!(turn("claude", "cd web && ls", 0, "").line(), "failed tests");
+    assert_eq!(turn("claude", "ls web", 0, "").line(), "passed tests");
+    assert_eq!(turn("pi", "cd web && ls", 0, "").line(), "passed tests");
+    // Not where that did not end well, nor where it was taken back.
+    assert_eq!(turn("claude", "cd web && false", 1, "").line(), "passed tests");
+    assert_eq!(turn("claude", "cd /tmp && ls", 0, "a\nShell cwd was reset to /home/ada/orbit").line(), "passed tests");
+    // What cannot be taken apart may have gone anywhere.
+    assert_eq!(turn("claude", "for d in a b; do cd $d; done", 0, "").line(), "failed tests");
+    assert_eq!(turn("claude", "for d in a b; do ls $d; done", 0, "").line(), "passed tests");
+    // It stands there in the next turn, too.
+    assert_eq!(turn("claude", "cd web && ls", 0, "").ends_in().1, "/home/ada/orbit/web");
+    let next = Turn::new().ran("npm test", 1, "").ran("cd /home/ada/orbit/web && npm test", 0, "").with(|turn| (turn.agent, turn.stands) = ("claude", "/home/ada/orbit/web"));
+    assert_eq!(next.line(), "passed tests");
+    // A sub-agent's begin in the chat's folder.
+    let inside = Turn::new().ran("cd web && ls", 0, "").step("agent", "Look", "").step("run", "npm test", r#""exit":1,"in":"s2""#).step("run", "cd /home/ada/orbit && npm test", r#""exit":0,"in":"s2""#).with(|turn| turn.agent = "claude");
+    assert_eq!(inside.line(), "passed tests");
+    // Others say with each command where it ran; one that does not is the
+    // same as no other.
+    let told = |first: Option<&str>, second: Option<&str>| {
+        let here = [first.map(str::to_owned), second.map(str::to_owned)];
+        Turn::new().ran("npm test", 1, "").ran("npm test", 0, "").with(|turn| {
+            turn.agent = "codex";
+            turn.steps.iter_mut().zip(here).for_each(|(step, here)| step.here = here);
+        })
+    };
+    assert_eq!(told(Some("/home/ada/orbit"), Some("")).line(), "passed tests");
+    assert_eq!(told(Some("web"), Some("/home/ada/orbit/web/")).line(), "passed tests");
+    assert_eq!(told(Some("web"), Some("")).line(), "failed tests");
+    assert_eq!(told(None, None).line(), "failed tests");
+    // Whether Droid's shell stays where a command went is not known: then
+    // one that says nothing of its folder is the same as no other.
+    let droid = |between: &str| turn("droid", between, 0, "").with(|turn| turn.steps.iter_mut().for_each(|step| step.here = Some(String::new())));
+    assert_eq!(droid("ls web").line(), "passed tests");
+    assert_eq!(droid("cd web && ls").line(), "failed tests");
+    assert_eq!(droid("for d in a b; do cd $d; done").line(), "failed tests");
+}
+
+#[test]
+fn what_a_person_did_not_allow_never_ran_whatever_its_agent_calls_it() {
+    let turn = |choice: &str, state: &str| {
+        let card = format!(r#"{{"id":"a1","kind":"ask","of":"allow","state":"answered","step":"s1","code":"cargo test","choices":[{{"id":"y","name":"Allow"}},{{"id":"n","name":"Reject","no":true}}],"answer":{{"by":"x","choice":"{choice}"}}}}"#);
+        Turn::new().step("run", "cargo test", &format!(r#""state":"{state}""#)).with(|turn| turn.asks = vec![J::parse(&card).unwrap()])
+    };
+    assert_eq!((turn("n", "failed").line(), turn("n", "failed").runs()), ("answers".into(), vec!["cargo test: refused".into()]));
+    assert_eq!(turn("y", "failed").line(), "unknown tests");
+    // It ran all the same.
+    assert_eq!(turn("n", "done").line(), "unknown tests");
+}
+
+#[test]
+fn several_commands_that_share_one_exit_status_are_not_told_apart_by_it() {
+    let turn = |exit: i64| Turn::new().ran("cargo test\nnpx eslint .", exit, "").with(|turn| turn.agent = "cline");
+    assert_eq!(turn(1).runs(), ["cargo test: unknown", "npx eslint .: unknown"]);
+    assert_eq!(turn(0).runs(), ["cargo test: passed", "npx eslint .: passed"]);
+    // In a shell of one it is the last one's.
+    assert_eq!(turn(1).with(|turn| turn.agent = "pi").runs(), ["npx eslint .: failed", "cargo test: unknown"]);
+}
+
+#[test]
+fn a_picture_or_recording_saved_of_a_page_is_found_by_its_command() {
+    let left = |line: &str| line::left(line, "/home/ada/orbit/web", FOLDER, Some("/home/ada")).into_iter().map(|left| (left.path.display().to_string(), left.clip)).collect::<Vec<_>>();
+    let one = |path: &str, clip: bool| vec![(path.to_owned(), clip)];
+    assert_eq!(left("moonship browser screenshot 4 /tmp/a.png"), one("/tmp/a.png", false));
+    assert_eq!(left("/usr/local/bin/moonship browser fullpage 4 '~/a b.png' && echo done"), one("/home/ada/a b.png", false));
+    assert_eq!(left("cd .. && moonship browser screenshot 4 ./out/a.png"), one("/home/ada/orbit/out/a.png", false));
+    assert_eq!(left("moonship browser attachment 4 x1 a.png; moonship browser attachment 4 x2 b.MP4"), [("/home/ada/orbit/web/a.png".into(), false), ("/home/ada/orbit/web/b.MP4".into(), true)]);
+    assert_eq!(left("moonship browser record 4 start && sleep 5 && moonship browser record 4 stop /tmp/clip.mp4"), one("/tmp/clip.mp4", true));
+    for line in ["moonship browser screenshot 4 -", "moonship browser screenshot 4 \"$OUT\"", "moonship browser record 4 start", "echo moonship browser screenshot 4 /tmp/a.png", "cd $X && moonship browser screenshot 4 a.png", "moonship browser list"] {
+        assert_eq!(left(line), [], "{line}");
+    }
+}
+
+#[test]
+fn an_action_of_the_project_run_by_moonship_counts_as_what_it_runs() {
+    let turn = |out: &str| Turn::new().step("tool", "moonship · moonship_action_run", &format!(r#""out":{}"#, J::from(out).text())).with(|turn| turn.own = vec![("Test".into(), "cargo test".into(), Kind::Tests)]);
+    let passed = turn(&J::obj().with("version", 1.0).with("terminal", 5.0).with("name", "Test").with("exit", 0.0).with("output", passes(42)).text());
+    assert_eq!((passed.line(), passed.runs()), ("passed tests".into(), vec!["cargo test: passed".into()]));
+    assert_eq!(turn(r#"{"version":1,"terminal":5,"name":"Test","exit":101,"output":""}"#).line(), "failed tests");
+    assert_eq!(turn(r#"{"version":1,"terminal":5,"name":"Test","stopped":true,"output":""}"#).line(), "unfinished tests");
+    // One that was only begun.
+    assert_eq!(turn(r#"{"version":1,"terminal":5,"name":"Test"}"#).edit().line(), "");
+}
+
+#[test]
+fn what_was_allowed_is_told_with_who_and_a_standing_yes_in_its_own_words() {
+    let card = |id: &str, choice: &str, by: &str| J::parse(&format!(r#"{{"id":"{id}","kind":"ask","of":"allow","state":"answered","title":"Run this command?","code":"npm test\n","choices":[{{"id":"y","name":"Allow"}},{{"id":"a","name":"Always allow npm test in this chat","standing":true}},{{"id":"n","name":"Don’t Allow","no":true}}],"answer":{{"by":"{by}","choice":"{choice}"}}}}"#)).unwrap();
+    let turn = Turn::new().with(|turn| turn.asks = vec![card("a1", "y", "Ada's iPhone"), card("a2", "a", "Ada's iPhone"), card("a3", "n", "Lab"), J::parse(r#"{"id":"a4","kind":"ask","of":"allow","state":"answered","answer":{"by":"Terminal"}}"#).unwrap()]);
+    let told = turn.record().unwrap();
+    assert_eq!((told.str("line"), told.num("allowed"), told.num("refused")), (Some("answers"), Some(2.0), Some(1.0)));
+    assert_eq!(told.arr("answers").iter().map(J::text).collect::<Vec<_>>(), [
+        r#"{"ask":"a1","said":"yes","what":"npm test","by":"Ada's iPhone"}"#,
+        r#"{"ask":"a2","said":"always","what":"Always allow npm test in this chat","by":"Ada's iPhone"}"#,
+        r#"{"ask":"a3","said":"no","what":"npm test","by":"Lab"}"#,
+    ]);
+    // The last five; all of them are counted.
+    let many = Turn::new().with(|turn| turn.asks = (0..7).map(|n| card(&format!("a{n}"), "y", "Lab")).collect()).record().unwrap();
+    assert_eq!((many.arr("answers").len(), many.arr("answers")[0].str("ask"), many.num("allowed")), (5, Some("a2"), Some(7.0)));
+    // Beside commands they are told, but not at rest.
+    assert_eq!(Turn::new().ran("npm test", 0, "").with(|turn| turn.asks = vec![card("a1", "y", "Lab")]).line(), "passed tests");
+}
+
+#[test]
+fn an_answer_names_the_file_the_command_or_the_tool_and_a_plan_started_on_is_none() {
+    let allowed = |more: &str| {
+        let card = J::parse(&format!(r#"{{"id":"a1","kind":"ask","of":"allow","state":"answered","choices":[{{"id":"y","name":"Allow"}}],"answer":{{"by":"Lab","choice":"y"}},{more}}}"#)).unwrap();
+        let told = Turn::new().step("run", "git push", r#""exit":0"#).with(|turn| turn.asks = vec![card]).record().unwrap();
+        (told.num("allowed"), told.arr("answers").first().and_then(|answer| answer.str("what")).map(str::to_owned))
+    };
+    let one = |what: &str| (Some(1.0), Some(what.to_owned()));
+    assert_eq!(allowed(r#""title":"Run this command?","code":"cd /w && git push","short":"git push""#), one("git push"));
+    let diff = J::from("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n").text();
+    assert_eq!(allowed(&format!(r#""title":"Make this edit?","what":"src/lib.rs","code":{diff},"diff":{diff}"#)), one("src/lib.rs"));
+    assert_eq!(allowed(r#""title":"Allow linear · create_issue?","code":"{\n  \"title\": \"x\"\n}""#), one("linear · create_issue"));
+    // Where the card could not say the command, its step does.
+    assert_eq!(allowed(r#""title":"Run this command?","partial":"Not all of it.","step":"s1""#), one("git push"));
+    // None of these allowed anything the agent did.
+    for other in [r#""title":"Start on this plan?","step":"toolu_1""#, r#""title":"Send these answers?","why":"Which? The first""#, r#""title":"Do you trust this folder?","trust":true,"what":"/home/ada/orbit""#] {
+        assert_eq!(allowed(other), (None, None), "{other}");
+    }
+}
+
+#[test]
+fn a_run_of_a_sub_agent_says_whose_it_is() {
+    let turn = Turn::new().step("agent", "Look into it", "").step("run", "cargo test", r#""exit":0,"in":"s1""#);
+    assert_eq!(turn.record().unwrap().arr("runs")[0].str("in"), Some("s1"));
+}

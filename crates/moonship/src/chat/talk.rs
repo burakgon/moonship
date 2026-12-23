@@ -14,9 +14,11 @@ use std::time::{Duration, Instant};
 
 mod back;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, RAN, up_to};
+pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;
 mod going_on;
+mod ran;
 mod there;
 pub use there::STAYED;
 mod times;
@@ -264,6 +266,8 @@ pub struct Talk {
     /// When its turns ran, where the files of them are kept beside the
     /// Core.
     times: Option<times::Times>,
+    /// What is noted of the steps for what ran in each turn.
+    ran: ran::Notes,
     /// What a new chat that goes on from an answer of it is told in parts,
     /// until the last: the item it asked for, and the copy up to there.
     copying: Option<(String, Copied)>,
@@ -375,9 +379,11 @@ impl Talk {
     /// Finishes a turn the program lost from what the agent's own
     /// transcript tells: its items, and how it ended (rule 8).
     pub fn finish_lost(&mut self, turn: &J, items: Vec<J>, end: Option<&'static str>) {
-        for item in items {
-            self.put(item);
-        }
+        self.takes_past(|talk| {
+            for item in items {
+                talk.put(item);
+            }
+        });
         self.pictures.fill();
         if let Some(end) = end {
             let mut done = turn.clone().with("end", end);
@@ -427,6 +433,7 @@ impl Talk {
             changing: None,
             since: f64::NEG_INFINITY,
             times: None,
+            ran: ran::Notes::default(),
             copying: None,
             keeps_first: false,
             going: going_on::GoingOn::default(),
@@ -586,13 +593,15 @@ impl Talk {
     /// Items said elsewhere, in a Terminal, taken in as they are: turns
     /// that ended there end here too.
     pub fn import(&mut self, items: Vec<J>) {
-        for item in items {
-            let ended = item.str("kind") == Some("turn") && item.get("end").is_some();
-            self.put(item);
-            if ended {
-                self.running = None;
+        self.takes_past(|talk| {
+            for item in items {
+                let ended = item.str("kind") == Some("turn") && item.get("end").is_some();
+                talk.put(item);
+                if ended {
+                    talk.running = None;
+                }
             }
-        }
+        });
         self.pictures.fill();
     }
 
@@ -751,7 +760,7 @@ impl Talk {
     /// (one still streaming is told only).
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
-        let item = self.carry(item);
+        let item = self.accessed(self.carry(item));
         let item = self.name_pictures(item);
         let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
@@ -779,6 +788,7 @@ impl Talk {
         let n = self.n;
         let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams };
         let new = !self.ids.contains_key(&id);
+        let mut before = None;
         match self.ids.get(&id).copied() {
             Some(index) => {
                 let moved = self.entries[index].at != at;
@@ -786,6 +796,7 @@ impl Talk {
                 if place.is_none() {
                     self.entries[index].place = old.place;
                 }
+                before = old.item.or_else(|| old.place.filter(|_| kind == "turn").and_then(|place| self.journal.read(place)));
                 if moved {
                     let entry = self.entries.remove(index);
                     let to = self.entries.partition_point(|e| e.at <= entry.at);
@@ -806,6 +817,7 @@ impl Talk {
         }
         self.gone.retain(|(g, _)| *g != id);
         self.after_put(&item, new);
+        self.ran_note(&item, before.as_ref(), new);
         streams || place.is_some()
     }
 
@@ -865,6 +877,8 @@ impl Talk {
         if let Some(from) = take(pictures::FROM) {
             self.pictures.take(&id, &from);
         }
+        let noted = (take(super::ran::PART), take(super::ran::ENDED), take(super::ran::HERE));
+        self.ran.told(&id, noted);
         let turn = match take("turn") {
             Some(J::Str(turn)) => Some(turn),
             Some(_) => None,
@@ -966,6 +980,7 @@ impl Talk {
         if let Some(item) = self.item(&turn) {
             let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
             self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
+            self.ran_waits(&turn);
         }
         self.stopping = None;
         self.stuck = false;
@@ -1342,6 +1357,10 @@ impl Talk {
                     }
                 }
                 self.limit_told();
+                self.access_told();
+                if change.str("phase") == Some("starting") {
+                    self.starts_anew();
+                }
             }
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
@@ -1411,6 +1430,7 @@ impl Talk {
         if let Some(times) = self.times.as_mut() {
             times.gone(&gone.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>());
         }
+        self.ran.gone(&gone.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>());
         for entry in &gone {
             let _ = self.journal.append(&J::obj().with("id", entry.id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
         }

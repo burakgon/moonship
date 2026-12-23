@@ -13,7 +13,7 @@ use super::pi::pi_terminal;
 use super::*;
 
 /// The folder the Terminals open in, as a repository with one commit.
-fn repository(ms: &Moonship) -> PathBuf {
+pub(super) fn repository(ms: &Moonship) -> PathBuf {
     let folder = ms.dir.join("folder");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("notes.txt"), "as committed\n").unwrap();
@@ -32,7 +32,7 @@ fn git(ms: &Moonship, args: &[&str]) -> String {
 }
 
 /// The program of `agent` in a new Terminal.
-fn terminal(ms: &Moonship, agent: &str) -> String {
+pub(super) fn terminal(ms: &Moonship, agent: &str) -> String {
     match agent {
         "claude" => {
             write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
@@ -55,7 +55,7 @@ fn writes(ms: &Moonship, id: &str, path: &str, words: &str) {
 }
 
 /// The id of the turn whose message says `words`.
-fn turn_id<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
+pub(super) fn turn_id<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
     let said = lines.rfind(&format!(r#""text":"{words}""#))?;
     let turn = lines[said..].find(r#""kind":"turn""#).map(|at| said + at)?;
     let id = lines[..turn].rfind(r#"{"id":""#)? + 7;
@@ -63,13 +63,13 @@ fn turn_id<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
 }
 
 /// That turn, as it was told last.
-fn turn_of<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
+pub(super) fn turn_of<'a>(lines: &'a str, words: &str) -> Option<&'a str> {
     item(lines, turn_id(lines, words)?)
 }
 
 /// Reads on until the turn of the message `words` is told as `wanted` takes
 /// it: all that was told by then.
-fn told(client: &mut Client, mut lines: String, words: &str, wanted: impl Fn(&str) -> bool) -> String {
+pub(super) fn told(client: &mut Client, mut lines: String, words: &str, wanted: impl Fn(&str) -> bool) -> String {
     let until = Instant::now() + Duration::from_secs(15);
     while !turn_of(&lines, words).is_some_and(&wanted) {
         let line = client.lines.recv_timeout(until.saturating_duration_since(Instant::now()));

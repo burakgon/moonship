@@ -110,6 +110,8 @@ impl Talk {
             item.set("add", add);
             item.set("del", del);
         }
+        // What ran in it comes with them.
+        let item = self.with_record(item);
         self.put(item);
     }
 

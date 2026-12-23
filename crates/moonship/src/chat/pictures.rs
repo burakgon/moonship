@@ -281,6 +281,19 @@ pub fn files(item: &mut J, paths: &[PathBuf]) {
     item.set("pictures", J::Arr(found.iter().map(|(path, seen, facts)| said(*facts, seen.len as usize).with("file", path.display().to_string())).collect()));
 }
 
+/// How many bytes each of the files at `paths` has, as far as that can be
+/// told in a moment.
+pub fn sizes(paths: &[PathBuf]) -> Vec<Option<u64>> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let (tell, heard) = std::sync::mpsc::channel();
+    let all = paths.to_vec();
+    let size = |path: PathBuf| std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).map(|meta| meta.len());
+    let looked = std::thread::Builder::new().name("chat-clips".into()).spawn(move || drop(tell.send(all.into_iter().map(size).collect())));
+    looked.ok().and_then(|_| heard.recv_timeout(LOOK_MOST).ok()).unwrap_or_else(|| vec![None; paths.len()])
+}
+
 /// The pictures' files an answer names, whole, as it names them: in a
 /// link or a picture of Markdown, in backticks, or as they stand, from `/`,
 /// `~/` (in `home`) or `file:///`; one in the chat's `folder` by a path

@@ -7,13 +7,33 @@ use super::Event;
 use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end, told_mode};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
+use crate::chat::ran::{ENDED, HERE};
+use crate::chat::talk::{ACCESS, width};
 use std::collections::HashMap;
 
-/// A turn that runs: its item's id, and when it began.
+/// A turn that runs: its item's id, when it began, and the most Claude Code
+/// might do unasked in it.
 #[derive(Debug)]
 struct Turn {
     id: String,
     began: f64,
+    access: Option<&'static str>,
+}
+
+/// What a mode of Claude Code's lets it do unasked, in Moonship's words;
+/// none for the others, as that which plans and changes nothing.
+fn access_of(mode: &str) -> Option<&'static str> {
+    [("default", "ask"), ("acceptEdits", "edits"), ("auto", "auto"), ("bypassPermissions", "full")].iter().find(|(name, _)| *name == mode).map(|(_, access)| *access)
+}
+
+impl Turn {
+    fn item(&self) -> J {
+        let item = J::obj().with("id", self.id.as_str()).with("kind", "turn").with("began", self.began);
+        match self.access {
+            Some(access) => item.with(ACCESS, access),
+            None => item,
+        }
+    }
 }
 
 /// A step whose result has not come, or whose work goes on in the
@@ -97,6 +117,8 @@ pub struct Transcript {
     pub lean: bool,
     /// When the last record was written.
     pub last: f64,
+    /// Where Claude Code's shell stood as the last record was written.
+    cwd: Option<String>,
     /// The line being read: the file it is in, where it begins there, and
     /// how long it is. What it has pictures of is read there again.
     pub here: Option<(Book, u64, usize)>,
@@ -287,6 +309,9 @@ impl Transcript {
         if let Some(mode) = record.str("permissionMode") {
             self.mode = Some(told_mode(mode));
         }
+        if let Some(cwd) = record.str("cwd").filter(|cwd| cwd.starts_with('/')) {
+            self.cwd = Some(cwd.to_owned());
+        }
         let (before, messages) = (self.events.len(), self.messages);
         match record.str("type") {
             Some("user") => self.user(&record, when),
@@ -296,6 +321,8 @@ impl Transcript {
             Some("attachment") => self.attachment(&record),
             _ => {}
         }
+        // The message that begins a turn tells the mode of that one.
+        self.widened();
         let after = if self.messages == messages { self.comes_after(&record) } else { self.now };
         for event in &self.events[before..] {
             if let Event::Set(item) = event
@@ -505,9 +532,32 @@ impl Transcript {
     }
 
     fn begin(&mut self, id: String, when: f64) {
-        self.set(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", when));
-        self.turn = Some(Turn { id, began: when });
+        let turn = Turn { id, began: when, access: self.mode.as_deref().and_then(access_of) };
+        let item = turn.item();
+        self.set(match &self.cwd {
+            Some(cwd) => item.with(HERE, cwd.as_str()),
+            None => item,
+        });
+        self.turn = Some(turn);
         self.ended = None;
+    }
+
+    /// Claude Code is in `mode` from here on.
+    pub fn enters(&mut self, mode: String) {
+        self.mode = Some(mode);
+        self.widened();
+    }
+
+    /// The turn that runs says the widest mode it had.
+    fn widened(&mut self) {
+        let access = self.mode.as_deref().and_then(access_of);
+        if let Some(turn) = &mut self.turn
+            && width(access.unwrap_or_default()) > width(turn.access.unwrap_or_default())
+        {
+            turn.access = access;
+            let item = turn.item();
+            self.set(item);
+        }
     }
 
     /// The turn ends: what is open in it ends with it in the chat, but for
@@ -515,7 +565,7 @@ impl Transcript {
     fn end(&mut self, how: &'static str, when: f64, ms: Option<f64>) {
         let Some(turn) = self.turn.take() else { return };
         let ms = ms.unwrap_or(when - turn.began).max(0.0);
-        self.set(J::obj().with("id", turn.id.as_str()).with("kind", "turn").with("began", turn.began).with("end", how).with("ms", ms));
+        self.set(turn.item().with("end", how).with("ms", ms));
         self.steps.retain(|_, open| open.behind);
         self.asked.clear();
         self.ended = Some((String::new(), turn.id));
@@ -714,7 +764,7 @@ impl Transcript {
             item.remove("out");
             item.remove("diff");
         }
-        self.set(item);
+        self.set(item.with(ENDED, when));
         self.events.extend(words.map(Event::Set));
     }
 
@@ -757,7 +807,7 @@ impl Transcript {
         {
             item.set("exit", exit);
         }
-        self.set(item);
+        self.set(item.with(ENDED, when));
     }
 
     fn system(&mut self, record: &J, when: f64) {
@@ -1095,6 +1145,25 @@ mod tests {
         assert_eq!((copy.model.take(), copy.effort.take(), copy.mode.take()), (Some("claude-opus-5-5".into()), Some("high".into()), Some("plan".into())));
     }
 
+    /// The widest it had, whatever it went back to; none while it planned.
+    #[test]
+    fn a_turn_says_what_claude_code_might_do_unasked_in_it_and_where_its_shell_stood() {
+        let asks = |uuid: &str, mode: &str, cwd: &str| format!(r#"{{"type":"user","uuid":"{uuid}","cwd":"{cwd}","permissionMode":"{mode}","timestamp":"2026-12-16T23:13:11.000Z","message":{{"role":"user","content":"Go"}}}}"#);
+        let mut reader = Transcript::new("/tmp/orbit");
+        let mut turns = Vec::new();
+        let mut told = |reader: &mut Transcript| {
+            let of = |event: Event| if let Event::Set(item) = event { (item.str("kind") == Some("turn")).then(|| [item.str("access"), item.str(HERE)].map(|word| word.unwrap_or("none").to_owned()).join(" in ")) } else { None };
+            turns.extend(reader.take().into_iter().filter_map(of));
+        };
+        reader.line(asks("u1", "plan", "/tmp/orbit").as_bytes());
+        // The person let it do more as it worked, and less again.
+        reader.enters("acceptEdits".into());
+        reader.enters("default".into());
+        reader.line(asks("u2", "bypassPermissions", "/tmp/orbit/web").as_bytes());
+        told(&mut reader);
+        assert_eq!(turns, ["none in /tmp/orbit", "edits in none", "edits in none", "full in /tmp/orbit/web"]);
+    }
+
     #[test]
     fn the_exit_of_a_command_is_never_said_to_be_0_where_claude_does_not_say_so() {
         let ran = |id: &str, result: &str| {
@@ -1105,13 +1174,16 @@ mod tests {
                 &format!(r#"{{"type":"user","uuid":"n1","timestamp":"2026-12-16T23:14:47.000Z","origin":{{"kind":"task-notification"}},"message":{{"role":"user","content":"<task-notification>\n<tool-use-id>{id}</tool-use-id>\n<output-file>/tmp/orbit-none/b1.output</output-file>\n<status>failed</status>\n<summary>Background command \"make\" failed with exit code 3</summary>\n</task-notification>"}}}}"#),
             ]);
             let step = items.iter().find(|item| item.str("id") == Some(id)).unwrap();
-            (step.str("state").unwrap().to_owned(), step.num("exit"))
+            (step.str("state").unwrap().to_owned(), step.num("exit"), step.get(crate::chat::ran::PART).is_some(), step.num(ENDED))
         };
-        assert_eq!(ran("t1", r#"{"stdout":"","stderr":"","interrupted":false}"#), ("done".into(), Some(0.0)));
+        let ended = |at: &str| iso_ms(at);
+        assert_eq!(ran("t1", r#"{"stdout":"","stderr":"","interrupted":false}"#), ("done".into(), Some(0.0), false, ended("2026-12-16T23:13:21.000Z")));
         // An end other than 0 that Claude calls no error.
-        assert_eq!(ran("t2", r#"{"stdout":"","stderr":"","interrupted":false,"returnCodeInterpretation":"No matches found"}"#), ("done".into(), None));
+        assert_eq!(ran("t2", r#"{"stdout":"","stderr":"","interrupted":false,"returnCodeInterpretation":"No matches found"}"#).1, None);
+        // The rest of a long output is in a file.
+        assert!(ran("t3", r#"{"stdout":"…","stderr":"","persistedOutputPath":"/tmp/orbit-none/t3.txt","persistedOutputSize":90000}"#).2);
         // The file of one in the background is gone: its notice says it too.
-        assert_eq!(ran("t4", r#"{"stdout":"","backgroundTaskId":"b1"}"#), ("failed".into(), Some(3.0)));
+        assert_eq!(ran("t4", r#"{"stdout":"","backgroundTaskId":"b1"}"#), ("failed".into(), Some(3.0), false, ended("2026-12-16T23:14:47.000Z")));
     }
 
     /// As Claude Code 2.1.354 wrote it: neither the turn's last words nor

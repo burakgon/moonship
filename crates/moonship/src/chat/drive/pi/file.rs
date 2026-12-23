@@ -267,6 +267,7 @@ impl Said {
                 let mut item = ended(open.item, &open.tool, message.get("content"), message.get("details"), message.flag("isError"), &self.folder);
                 item.set("ms", (when - open.began).max(0.0));
                 pictures::give(&mut item, message.get("content"), self.place(id));
+                item.set(crate::chat::ran::ENDED, when);
                 if self.lean {
                     item.remove("out");
                     item.remove("diff");

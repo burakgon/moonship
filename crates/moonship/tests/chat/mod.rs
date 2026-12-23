@@ -27,6 +27,7 @@ mod pi_back;
 mod pi_copies;
 mod pi_there;
 mod pictures;
+mod ran;
 mod review;
 mod second;
 mod setup;

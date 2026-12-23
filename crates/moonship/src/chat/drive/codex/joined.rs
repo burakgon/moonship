@@ -111,11 +111,17 @@ struct Turn {
     told: bool,
     /// How it ended, with its length, when that is known already.
     ended: Option<(&'static str, f64)>,
+    /// What Codex might do unasked as it began, in a Terminal: a change goes
+    /// with the next one. The program of a chat of its own knows it.
+    access: String,
 }
 
 impl Turn {
     fn item(&self) -> J {
-        let item = J::obj().with("id", named(&self.id)).with("kind", "turn").with("began", self.began);
+        let mut item = J::obj().with("id", named(&self.id)).with("kind", "turn").with("began", self.began);
+        if !self.access.is_empty() {
+            item.set(crate::chat::talk::ACCESS, self.access.as_str());
+        }
         match self.ended {
             Some((end, ms)) => item.with("end", end).with("ms", ms),
             None => item,
@@ -848,7 +854,7 @@ impl Joined {
                 // Told already, but for what went on past it.
                 let (known, runs) = (item.str("id").is_some_and(|id| self.open.contains_key(id)), item.str("status") == Some("inProgress"));
                 if known && !runs {
-                    self.done(&item.clone(), id);
+                    self.done(&item.clone(), id, entry.num("completedAtMs"));
                 } else if !known && item.str("id").is_some_and(|i| behind.iter().any(|b| b == i)) {
                     self.began(item.clone(), id);
                     self.behind(Some(id));
@@ -882,7 +888,7 @@ impl Joined {
                     self.over_turns.insert(id.to_owned());
                 }
                 // Joined again, a turn that was here goes on from what is.
-                let now = Turn { id: id.to_owned(), began, told: self.here.as_deref() == Some(id), ended: how };
+                let now = Turn { id: id.to_owned(), began, told: self.here.as_deref() == Some(id), ended: how, access: String::new() };
                 let ended = (now.told && now.ended.is_some()).then(|| now.item());
                 self.events.extend(std::mem::replace(&mut closes, ended).map(Event::Set));
                 self.turn = Some(now);
@@ -899,7 +905,7 @@ impl Joined {
                 if goes_on {
                     item.set("status", "completed");
                 }
-                self.done(&item, id);
+                self.done(&item, id, entry.num("completedAtMs"));
             }
         }
         if let Some((turn, why, tone)) = failed {
@@ -966,8 +972,8 @@ impl Joined {
         self.tell_turn(turn);
     }
 
-    /// An item of Codex's that is done.
-    fn done(&mut self, item: &J, turn: &str) {
+    /// An item of Codex's that is done, since `ended` where that is told.
+    fn done(&mut self, item: &J, turn: &str, ended: Option<f64>) {
         let id = item.str("id").unwrap_or_default();
         let open = self.open.remove(id);
         if item.str("type") == Some("userMessage") {
@@ -999,6 +1005,9 @@ impl Joined {
                 if let Some(open) = open.filter(|open| open.item.flag("behind")) {
                     shown.set("background", true);
                     shown.set("began", open.began);
+                }
+                if let Some(ended) = ended.filter(|_| shown.str("kind") == Some("step")) {
+                    shown.set(crate::chat::ran::ENDED, ended);
                 }
                 self.set(shown.clone());
                 self.gave(item, &shown);
@@ -1129,7 +1138,8 @@ impl Joined {
                 let id = params.get("turn").and_then(|t| t.str("id")).unwrap_or_default();
                 self.active = true;
                 if self.turn.as_ref().is_none_or(|now| now.id != id) {
-                    self.turn = Some(Turn { id: id.to_owned(), began: js::now_ms(), told: false, ended: None });
+                    let access = if self.own_ref().is_none() && self.mode != "plan" { self.access.clone() } else { String::new() };
+                    self.turn = Some(Turn { id: id.to_owned(), began: js::now_ms(), told: false, ended: None, access });
                 }
                 // Whatever was asked of the plan is answered by going on.
                 self.put_away_plan();
@@ -1142,7 +1152,7 @@ impl Joined {
             }
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
-            "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
+            "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn, params.num("completedAtMs")),
             // A write the model asked for, and what it was answered: one Codex
             // refused before it began is a step of its own.
             "rawResponseItem/completed" => {

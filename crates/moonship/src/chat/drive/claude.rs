@@ -1999,6 +1999,10 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
             } else if !failed && !meant {
                 item.set("exit", 0.0);
             }
+            // The whole of a long output is in a file of Claude's alone.
+            if result.str("persistedOutputPath").is_some_and(|path| !path.is_empty()) {
+                item.set(crate::chat::ran::PART, true);
+            }
         }
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
             if let Some(diff) = patch(result, &shown_path(input.str("file_path").unwrap_or_default(), folder)) {

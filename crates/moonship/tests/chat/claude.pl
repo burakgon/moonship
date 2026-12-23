@@ -32,6 +32,10 @@ sub files_kept {
     open my $file, '<', $said // '' or return 0;
     return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
 }
+# A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
+# home holds, and while `changes` is there a file of its folder changes after it.
+sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('program', $0);
@@ -876,6 +880,26 @@ unless (grep { $_ eq '-p' } @ARGV) {
             print "\e]7501;state=" . ($left ? 'working' : 'idle') . ':app=claude-code' . ($left ? ':msg=' . MIME::Base64::encode_base64('1 shell still running', '') : '') . "\e\\";
             $say->("wrote $words"); next;
         }
+        if ($line =~ /^checks (\d+) (.+)$/) {
+            my ($exit, $command, $since) = ($1, $2, int(Time::HiRes::time() * 1000));
+            my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+            $n++;
+            my ($last, $asked, $called, $gave, $answered) = ($ends->(), map { $uuid->() } 1 .. 4);
+            my $row = sub { my ($id, $after, %more) = @_; $write->($json->encode({ uuid => $id, parentUuid => $after, timestamp => $now->(), cwd => Cwd::getcwd(), permissionMode => $mode, %more }) . "\n") };
+            print "\e]7501;state=working:app=claude-code\e\\";
+            $row->($asked, $last, type => 'user', message => { role => 'user', content => $line });
+            select undef, undef, undef, 0.4;
+            select undef, undef, undef, 0.05 until files_kept(Cwd::getcwd(), $session, $since);
+            $row->($called, $asked, type => 'assistant', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_t$n", name => 'Bash', input => { command => $command } }] });
+            my $printed = printed();
+            my $said = $exit ? "Exit code $exit\n$printed" : $printed;
+            $row->($gave, $called, type => 'user', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_t$n", content => $said, is_error => $exit ? JSON::PP::true : JSON::PP::false }] }, toolUseResult => $exit ? "Error: $said" : { stdout => $printed, stderr => '', interrupted => JSON::PP::false });
+            changed('.');
+            select undef, undef, undef, 0.1;
+            $row->($answered, $gave, type => 'assistant', message => { id => "msg_term_${n}b", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "ran $command" }] });
+            print "\e]7501;state=idle:app=claude-code\e\\";
+            $say->("ran $command"); next;
+        }
         logged('message', length $line);
         if (open my $said, '>>:encoding(UTF-8)', "$ENV{HOME}/said") { print $said "$line\n" }
         $back->();
@@ -1277,6 +1301,18 @@ sub turn {
         tool_result("toolu_e$n", 'edited', { filePath => "$ENV{PWD}/src/render.rs", structuredPatch => [{ oldStart => 10, oldLines => 2, newStart => 10, newLines => 2, lines => [' a', '-b', '+c'] }] });
         begin_message("${msg}b");
         stream_text("${msg}b", 0, 'text', map { "Paragraph $_ of turn $n: the renderer skips panes that did not change, and the tests pass. " } 1 .. 20);
+        return finish($uuid);
+    }
+    if ($word eq 'checks') {
+        my ($exit, $command) = $text =~ /^\S+ (\d+) (.+)$/;
+        my ($id, $printed) = ("toolu_c$messages", printed());
+        begin_message($msg);
+        tool_use($msg, $id, 'Bash', { command => $command });
+        my $said = $exit ? "Exit code $exit\n$printed" : $printed;
+        tool_result($id, $said, $exit ? "Error: $said" : { stdout => $printed, stderr => '', interrupted => JSON::PP::false }, $exit);
+        changed('.');
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', "ran $command");
         return finish($uuid);
     }
     if ($word eq 'big') {

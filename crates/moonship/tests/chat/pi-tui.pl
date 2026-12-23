@@ -125,6 +125,7 @@ sub begins {
     $runs++ if !$goes;
     noted('pi-runs', "$runs " . words($content));
     return writes($text, $1, $2) if $text =~ /^writes (\S+) (.+)$/;
+    return checks($text, $1, $2) if $text =~ /^checks (\d+) (.+)$/;
     entry({ type => 'message', message => { role => 'user', content => $content } });
     report() if @{ [grep { written($_) } @rows] } == 1;
     ($does, $answers) = ('answers', join '', map { $_->{text} // '' } @$content);
@@ -146,6 +147,32 @@ sub writes {
     select(undef, undef, undef, 0.05) while -e "$home/holds";
     $last = "wrote $words";
     entry({ type => 'message', timestamp => $now->(), message => { role => 'assistant', content => [{ type => 'text', text => $last }], stopReason => 'stop', provider => $model->{provider}, model => $model->{id} } });
+    status('done');
+    tells();
+}
+# A command it does not run: it printed what `printed` in its home holds, and while `changes` is there a file of its
+# folder changes after it.
+sub printed { open my $from, '<', "$home/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { return unless -e "$home/changes"; select(undef, undef, undef, 0.05); open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to time, "\n"; close $to }
+sub checks {
+    my ($text, $exit, $command) = @_;
+    my $since = int(time * 1000);
+    my $now = sub { my $t = time; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+    my $says = sub { entry({ type => 'message', timestamp => $now->(), message => { @_ } }) };
+    my @by = (provider => $model->{provider}, model => $model->{id});
+    status('working');
+    $says->(role => 'user', content => [{ type => 'text', text => $text }]);
+    report() if @{ [grep { written($_) } @rows] } == 1;
+    select(undef, undef, undef, 0.4);
+    select(undef, undef, undef, 0.05) until files_kept($folder, $id, $since);
+    my $call = "call_$named";
+    $says->(role => 'assistant', content => [{ type => 'toolCall', id => $call, name => 'bash', arguments => { command => $command } }], stopReason => 'toolUse', @by);
+    my $printed = printed();
+    $says->(role => 'toolResult', toolCallId => $call, toolName => 'bash', content => [{ type => 'text', text => $exit ? "$printed\n\nCommand exited with code $exit" : $printed }], isError => $exit ? JSON::PP::true : JSON::PP::false);
+    changed();
+    select(undef, undef, undef, 0.1);
+    $last = "ran $command";
+    $says->(role => 'assistant', content => [{ type => 'text', text => $last }], stopReason => 'stop', @by);
     status('done');
     tells();
 }

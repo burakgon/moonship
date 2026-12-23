@@ -90,6 +90,10 @@ sub files_kept {
     open my $file, '<', $said // '' or return 0;
     return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
 }
+# A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
+# home holds, and while `changes` is there a file of its folder changes after it.
+sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
+sub changed { my ($folder) = @_; return unless -e "$ENV{HOME}/changes"; select undef, undef, undef, 0.05; open my $to, '>', "$folder/later.txt" or die "later.txt: $!"; print $to Time::HiRes::time(), "\n"; close $to }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 # Troubles of a server that was started again, as files in HOME too: codex-restores: it has open what it had;
 # codex-unread: a conversation that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds
@@ -289,6 +293,22 @@ sub acts {
             done($t, { %$item, status => decided($_[0]) ? 'completed' : 'declined' });
             $end->();
         });
+    }
+    if ($word eq 'checks') {
+        my ($exit, $line) = split / /, $rest, 2;
+        my $folder = $t->{cwd} // $ENV{PWD};
+        my $item = started($t, { type => 'commandExecution', id => uuid(), command => "/bin/zsh -lc '$line'", cwd => $folder, commandActions => [{ type => 'unknown', command => $line }], status => 'inProgress', aggregatedOutput => undef });
+        my $since = Time::HiRes::time();
+        my ($turn, $does) = ($t->{turn});
+        $does = sub {
+            my $waited = Time::HiRes::time() - $since;
+            return after(0.05, $does) if $waited < 0.4 || !files_kept($folder, $t->{id}, $turn->{began});
+            return if ($t->{turn} // 0) != $turn;
+            done($t, { %$item, status => $exit ? 'failed' : 'completed', aggregatedOutput => printed(), exitCode => 0 + $exit, durationMs => 1200 });
+            changed($folder);
+            after(0.1, sub { says($t, "ran $line"); ended($t, 'completed') });
+        };
+        return $does->();
     }
     if ($word eq 'writes') {
         # Writes a file of its folder; while `holds` is in its home the turn goes on.

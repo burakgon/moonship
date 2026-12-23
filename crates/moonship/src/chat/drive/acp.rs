@@ -910,6 +910,12 @@ fn command_of(input: &J) -> Option<&str> {
     input.str("command").or_else(|| input.str("CommandLine")).or_else(|| input.str("cmd"))
 }
 
+/// The folder a command's call runs it in, as agents name it in its input,
+/// or none.
+fn folder_of(input: &J) -> &str {
+    ["workdir", "cwd", "directory", "dir_path", "working_directory", "workingDirectory", "Cwd"].iter().find_map(|name| input.str(name)).unwrap_or_default()
+}
+
 impl Driver for Acp {
     fn blocked(&self) -> bool {
         super::process::leaving() || !self.gate.open()
@@ -1146,17 +1152,25 @@ mod tests {
     }
 
     #[test]
-    fn a_command_says_how_long_it_took() {
+    fn a_command_says_where_it_ran_and_how_long_it_took() {
         let mut a = acp("opencode");
         let mut told = |update: &str| {
             a.line(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{update}}}}}"#));
             a.events().into_iter().find_map(|e| if let Event::Set(item) = e { Some(item) } else { None }).unwrap()
         };
-        assert_eq!(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c1","kind":"execute","status":"pending","title":"bash","rawInput":{}}"#).num("ms"), None);
-        assert_eq!(told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"in_progress","rawInput":{"command":"npm test"}}"#).num("ms"), None);
+        let here = |item: &J| item.str(crate::chat::ran::HERE).map(str::to_owned);
+        let step = told(r#"{"sessionUpdate":"tool_call","toolCallId":"c1","kind":"execute","status":"pending","title":"bash","rawInput":{}}"#);
+        assert_eq!((here(&step), step.num("ms")), (None, None));
+        let step = told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"in_progress","rawInput":{"command":"npm test","workdir":"web"}}"#);
+        assert_eq!((here(&step).as_deref(), step.num("ms")), (Some("web"), None));
         std::thread::sleep(Duration::from_millis(30));
         let step = told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","rawOutput":{"output":"ok","metadata":{"exit":0}}}"#);
         assert!(step.num("ms").is_some_and(|ms| (30.0..20_000.0).contains(&ms)), "{}", step.text());
+        assert_eq!((here(&step).as_deref(), step.num("exit")), (Some("web"), Some(0.0)));
+        // One that names no folder runs in the chat's.
+        assert_eq!(here(&told(r#"{"sessionUpdate":"tool_call","toolCallId":"c2","kind":"execute","rawInput":{"command":"ls"}}"#)).as_deref(), Some(""));
+        // A file read has none.
+        assert_eq!(here(&told(r#"{"sessionUpdate":"tool_call","toolCallId":"c3","kind":"read","rawInput":{"path":"a"}}"#)), None);
     }
 
     #[test]

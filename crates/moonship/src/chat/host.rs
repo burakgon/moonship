@@ -372,7 +372,9 @@ impl Host {
             let later = self.late.as_ref().filter(|late| late.asks() || late.waits()).map(|_| Instant::now() + Duration::from_millis(250));
             // It wants to end, and stays for files.
             let stays = self.driver.over() && self.taking.writes();
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later)];
+            // What ran in the last turn waits for its files, a while at most.
+            let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later), ("ran", ran)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());

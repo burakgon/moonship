@@ -528,6 +528,7 @@ impl Folder {
         if let Look::Taken(taken, _) = look {
             let since = self.since(taken, to);
             open.stretch.last = since.still;
+            open.stretch.look = self.repo.as_ref().map(|repo| repo.look(taken, Some(time(to))));
             if since.files.len() <= UNSURE_MOST {
                 let more: Vec<String> = since.files.into_iter().filter(|path| !open.stretch.unsure.contains(path)).collect();
                 open.stretch.unsure.extend(more);

@@ -86,9 +86,15 @@ fn what_an_agent_changed_is_kept_with_the_files_before_and_after_it() {
     assert!(open.still > 0.0 && open.still < from && open.head.is_some());
     at.lab.write("src/a.rs", "fn a() { by the agent }\n");
     at.lab.write("src/new.rs", "fn new() {}\n");
+    // What Git ignores is no file of the project's, though a folder of it is
+    // made in one that is.
+    let changed = moment();
+    at.lab.write(".git/info/exclude", "dist/\n");
+    at.lab.write("dist/a.js", "a\n");
     let to = moment();
     at.rests(3, to);
     let whole = at.last();
+    assert!(whole.look.is_some_and(|look| look.whole && look.latest > from && look.latest < changed) && whole.last > changed);
     assert_eq!((whole.to, whole.counts, whole.unsure.len(), whole.shared), (Some(to), Some((2, 2, 1)), 0, false));
     assert_eq!(at.of(whole.after.as_ref(), "src/a.rs"), "fn a() { by the agent }");
     assert!(whole.last > from && whole.last < to && whole.base.is_none());
@@ -180,6 +186,8 @@ fn what_changed_after_the_end_is_not_taken_for_the_agents() {
     at.rests(3, to);
     let end = at.last();
     assert_eq!((end.after.is_some(), &end.unsure[..]), (true, &["README".to_owned(), "src/a.rs".into()][..]));
+    // Whether that one was changed last before the end or after nobody knows.
+    assert!(end.look.is_some_and(|look| !look.whole && look.latest < to));
     // More than can be named: how it ended is not known.
     at.begins(3, rested());
     let to = moment();

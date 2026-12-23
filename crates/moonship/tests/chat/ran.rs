@@ -1,0 +1,132 @@
+//! What ran in a turn, told under it: in a chat of its own with each agent
+//! and in a conversation that goes on in a Terminal. The stand-ins tell of a
+//! command where a message says `checks EXIT LINE`; what it printed is
+//! `printed` in their home, and while `changes` is there a file of the folder
+//! changes after it.
+use super::files::{repository, terminal, told, turn_id, turn_of};
+use super::joined::talks;
+use super::*;
+
+const PASSED: &str = "running 42 tests\n\ntest result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n";
+const FAILED: &str = "running 42 tests\n\ntest result: FAILED. 41 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n\nerror: test failed, to rerun pass `--lib`\n";
+
+fn prints(ms: &Moonship, words: &str) {
+    std::fs::write(ms.dir.join("home/printed"), words).unwrap();
+}
+
+/// A chat of its own with `agent`, in the folder of `repository`.
+fn chat(ms: &Moonship, agent: &str) -> Client {
+    let (program, stand_in) = match agent {
+        "claude" => ("claude", super::claude::STAND_IN),
+        "codex" => ("codex", include_str!("shared.pl")),
+        "pi" => ("pi", include_str!("pi.pl")),
+        _ => ("opencode", include_str!("acp.pl")),
+    };
+    write_program(&ms.dir.join("bin").join(program), stand_in.as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", agent]);
+    Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#).0
+}
+
+/// Sends `words`: the record of their turn, once it is told. An agent whose
+/// records do not say that the folder is trusted asks for that first.
+fn record(client: &mut Client, words: &str) -> String {
+    let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#)).join("\n");
+    if let Some((_, ask)) = lines.split_once(r#""asks":["trust-"#) {
+        let ask = format!("trust-{}", ask.split('"').next().unwrap());
+        lines += &client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#)).join("\n");
+    }
+    let lines = told(client, lines, words, |turn| turn.contains(r#""ran":"#));
+    ran(turn_of(&lines, words).unwrap())
+}
+
+/// The record of a turn, but for the ids of its steps and how long each
+/// took, which are each agent's own.
+fn ran(turn: &str) -> String {
+    let from = turn.find(r#""ran":"#).unwrap_or_else(|| panic!("no record: {turn}")) + 6;
+    let mut deep = 0;
+    let end = turn[from..].find(|c| {
+        deep += i32::from(matches!(c, '{' | '[')) - i32::from(matches!(c, '}' | ']'));
+        deep == 0
+    });
+    let mut record = turn[from..=from + end.unwrap()].to_owned();
+    while let Some(at) = record.find(r#""step":""#) {
+        let end = at + 8 + record[at + 8..].find(r#"","#).unwrap() + 2;
+        record.replace_range(at..end, "");
+    }
+    while let Some(at) = record.find(r#","ms":"#) {
+        let end = at + 6 + record[at + 6..].find([',', '}']).unwrap();
+        record.replace_range(at..end, "");
+    }
+    record
+}
+
+const LINE: &str = r#"{"line":"failed","about":"tests","n":1,"of":42,"runs":[{"kind":"tests","what":"cargo test","how":"failed","passed":41,"failed":1,"exit":101}]}"#;
+
+/// Failed, then passed, then passed with a file changed after it: by each
+/// agent's own program for a chat.
+#[test]
+fn what_ran_in_a_turn_of_a_chat_is_told_as_it_ends_for_every_agent() {
+    for agent in ["claude", "codex", "pi", "opencode"] {
+        let ms = agents();
+        repository(&ms);
+        prints(&ms, FAILED);
+        let mut client = chat(&ms, agent);
+        assert_eq!(record(&mut client, "checks 101 cargo test"), LINE, "{agent}");
+        prints(&ms, PASSED);
+        assert_eq!(record(&mut client, "checks 0 cargo test --lib"), r#"{"line":"passed","about":"tests","n":42,"runs":[{"kind":"tests","what":"cargo test --lib","how":"passed","passed":42,"exit":0}]}"#, "{agent}");
+        std::fs::write(ms.dir.join("home/changes"), "").unwrap();
+        let told = record(&mut client, "checks 0 cargo test -q");
+        assert!(told.starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#) && told.contains(r#""stale":true"#), "{agent}: {told}");
+        // What may be asked of the person was as the agent told it.
+        let lines = client.ask_lines(r#"{"do":"page","last":40}"#).join("\n");
+        assert!(!lines.contains(r#""ended":"#) && !lines.contains(r#""here":"#) && !lines.contains(r#""part":"#), "{agent}: {lines}");
+    }
+}
+
+/// Typed into the agent's own program, with no chat of it open and with one.
+#[test]
+fn what_ran_in_a_turn_in_a_terminal_is_told_with_its_files() {
+    let ms = agents();
+    repository(&ms);
+    for agent in ["claude", "codex", "pi", "agy"] {
+        prints(&ms, FAILED);
+        let _ = std::fs::remove_file(ms.dir.join("home/changes"));
+        let id = terminal(&ms, agent);
+        let types = |words: &str| {
+            ms.ok(&["write", &id, &format!("{words}\r")]);
+            let ends = words.splitn(3, ' ').nth(2).unwrap();
+            ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("ran {ends}")) && !r.contains("checks")));
+        };
+        types("checks 101 cargo test");
+        talks(&ms, &id);
+        let (mut client, first) = Client::reach(&ms, &id);
+        let lines = told(&mut client, first.join("\n"), "checks 101 cargo test", |turn| turn.contains(r#""ran":"#));
+        let turn = turn_of(&lines, "checks 101 cargo test").unwrap();
+        assert_eq!(ran(turn), LINE, "{agent}");
+        // What it might do unasked, where its records say it.
+        let access = turn.split(r#""access":""#).nth(1).and_then(|rest| rest.split('"').next());
+        assert_eq!((agent, access), (agent, if agent == "claude" { Some("ask") } else { None }));
+        // With its chat open, and a file changed after the tests.
+        prints(&ms, PASSED);
+        std::fs::write(ms.dir.join("home/changes"), "").unwrap();
+        types("checks 0 cargo test --lib");
+        let lines = told(&mut client, String::new(), "checks 0 cargo test --lib", |turn| turn.contains(r#""files":1"#));
+        let turn = turn_of(&lines, "checks 0 cargo test --lib").unwrap();
+        assert!(ran(turn).starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#), "{agent}: {turn}");
+        // It came with the files, once.
+        let id = turn_id(&lines, "checks 0 cargo test --lib").unwrap().to_owned();
+        let records: Vec<&str> = lines.lines().filter(|line| line.contains(r#""ran":"#) && item(line, &id).is_some()).collect();
+        assert_eq!(records.len(), 1, "{agent}: {records:#?}");
+    }
+}
+
+/// No repository, so nobody looks at the files: what ran is told all the
+/// same, and the command that may have changed some is named.
+#[test]
+fn without_a_repository_what_ran_is_told_as_the_turn_ends() {
+    let ms = agents();
+    prints(&ms, PASSED);
+    let mut client = chat(&ms, "claude");
+    assert!(record(&mut client, "checks 0 cargo test && cargo fmt").starts_with(r#"{"line":"then","about":"tests","then":"cargo fmt","runs":["#));
+}

@@ -171,6 +171,6 @@ fn a_picture_an_acp_agent_s_tool_gave_is_told_and_kept_as_claude_code_s_are() {
     send(&mut client, &format!("look {}", encoded(&shot)));
     let turn = quiet(&mut client);
     assert!(turn.contains(&format!(r#""pictures":[{}]"#, said(&shot))) && turn.contains(r#""out":"The page""#) && !turn.contains(r#""from":["#), "{turn}");
-    let step = turn.lines().rev().find(|l| l.contains(r#""pictures""#)).and_then(|l| l.split(r#"{"id":""#).skip(1).find(|s| s.contains(r#""pictures""#))).and_then(|s| s.split('"').next()).unwrap().to_owned();
+    let step = turn.lines().rev().find(|l| l.contains(r#""pictures":["#)).and_then(|l| l.split(r#"{"id":""#).skip(1).find(|s| s.contains(r#""pictures":["#))).and_then(|s| s.split('"').next()).unwrap().to_owned();
     assert_eq!(fetch(&mut client, &step, 0), Ok(shot));
 }

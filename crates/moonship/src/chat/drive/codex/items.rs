@@ -72,6 +72,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
         step("run", ("Running", "Ran"), &command, state)
     };
     step.set("out", out);
+    if let Some(cwd) = item.str("cwd") {
+        step.set(crate::chat::ran::HERE, cwd);
+    }
     if done {
         if let Some(code) = exit {
             step.set("exit", code);
@@ -689,6 +692,8 @@ mod tests {
         assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"You ran","what":"rg -n todo src""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""title":"Not run""#));
+        // Where it ran is for the chat's own program.
+        assert!(ran(r#""command":"cargo test","cwd":"/w/web","commandActions":[],"status":"completed""#, true).contains(r#""here":"/w/web""#));
     }
 
     #[test]

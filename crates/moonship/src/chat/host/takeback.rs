@@ -81,6 +81,7 @@ impl Taking {
         talk.outside_git = !folder.is_empty() && !std::path::Path::new(&folder).ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
         let folder = folder.as_str();
         if driver.follows() {
+            talk.reads_there();
             // A Helper's are of the turn it is asked in.
             let there = (keeps && !talk.outside_git && !driver.helper()).then(|| There::new(talk.head.str("agent")?, folder)).flatten();
             if there.is_some() {
@@ -365,6 +366,10 @@ impl Host {
         let marks = self.talk.take_marks();
         self.files_there();
         self.marked(marks);
+        // What ran in the turns that ended, where it did not come with their
+        // files.
+        let last = self.taking.there.as_ref().and_then(|there| there.waits(&self.talk));
+        self.talk.records(last.as_deref());
         // A message that waited long enough goes without them: its turn
         // has no checkpoint of before it, and says so.
         if self.taking.gate.is_some_and(|until| Instant::now() >= until) {
@@ -375,7 +380,7 @@ impl Host {
 
     fn marked(&mut self, marks: Vec<Mark>) {
         let resting = self.taking.resting();
-        let Some(turns) = self.taking.turns.as_mut() else { return };
+        let Some(turns) = self.taking.turns.as_mut() else { return self.talk.none_looks() };
         if !self.taking.off_told
             && let Some(why) = turns.off()
         {
@@ -406,17 +411,28 @@ impl Host {
         }
         for done in turns.take() {
             match done {
-                Done::Turn { turn, checkpoint, counts, unkept } => {
+                Done::Turn { turn, checkpoint, counts, unkept, look } => {
+                    if look.is_some() {
+                        self.talk.looked(&turn, look);
+                    }
                     self.talk.checkpointed(&turn, checkpoint, counts);
                     if unkept {
                         self.talk.unkept(&turn);
                     }
                 }
-                Done::Unrecorded { turn, why, end } => self.talk.unrecorded(&turn, &why, end),
+                Done::Unrecorded { turn, why, end } => {
+                    if end {
+                        self.talk.looked(&turn, None);
+                    }
+                    self.talk.unrecorded(&turn, &why, end);
+                }
                 Done::Restored { key, result } => self.restored(&key, result.map(|restored| *restored)),
                 Done::Ahead { slow } => self.kept_ahead(slow),
                 Done::Nothing => {}
             }
+        }
+        if self.taking.turns.as_ref().is_some_and(|turns| !turns.owed()) {
+            self.talk.none_looks();
         }
     }
 

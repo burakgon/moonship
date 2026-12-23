@@ -6,6 +6,7 @@ use crate::chat::diff;
 use crate::chat::drive::claude::{iso_ms, shown_path};
 use crate::chat::drive::{line, short, step as shown};
 use crate::chat::js::J;
+use crate::chat::ran::{ENDED, HERE};
 use crate::chat::{path_of, pictures};
 use std::path::Path;
 
@@ -80,8 +81,11 @@ fn began(step: &J) -> Option<f64> {
 /// A step of its own name, how far it is, and how long it took.
 fn made(step: &J, verb: &str, titles: (&str, &str), what: &str) -> J {
     let mut item = shown(verb, titles, what, state(step));
-    if let Some((began, ended)) = began(step).zip(at(step, "completedAt")) {
-        item.set("ms", (ended - began).max(0.0));
+    if let Some(ended) = at(step, "completedAt") {
+        item.set(ENDED, ended);
+        if let Some(began) = began(step) {
+            item.set("ms", (ended - began).max(0.0));
+        }
     }
     let why = of(step, "error");
     if let Some(why) = ["userErrorMessage", "shortError", "fullError"].iter().find_map(|key| why.str(key)).filter(|why| !why.is_empty() && item.str("state") == Some("failed")) {
@@ -129,6 +133,7 @@ fn ran(step: &J, folder: &str) -> J {
     let given = given(step);
     let command = run.str("commandLine").or_else(|| given.str("CommandLine")).unwrap_or_default();
     let mut item = made(step, "run", ("Running", "Ran"), command);
+    item.set(HERE, run.str("cwd").or_else(|| given.str("Cwd")).unwrap_or_default());
     if let Some(short) = short(command, folder) {
         item.set("short", short);
     }
@@ -622,6 +627,20 @@ mod tests {
         ] {
             assert_eq!(said(kind, status, &more), wanted, "{kind} {more}");
         }
+    }
+
+    /// For the chat's own program: a window is not told of either.
+    #[test]
+    fn a_command_says_where_it_ran_and_when_it_ended() {
+        let of = |more: &str| items(&step("RUN_COMMAND", "DONE", more), "s1", "/w/orbit").remove(0);
+        let ran = of(r#""runCommand":{"commandLine":"npm test","cwd":"/w/orbit/web","exitCode":0}"#);
+        assert_eq!((ran.str(HERE), ran.num(ENDED), ran.num("ms")), (Some("/w/orbit/web"), Some(1_797_512_403_250.0), Some(2250.0)));
+        // One that names no folder ran in the chat's.
+        assert_eq!(of(r#""runCommand":{"commandLine":"npm test","exitCode":0}"#).str(HERE), Some(""));
+        let asked = of(r#""runCommand":{"exitCode":0},"metadata":{"toolCall":{"name":"run_command","argumentsJson":"{\"CommandLine\":\"npm test\",\"Cwd\":\"/w/orbit/api\"}"}}"#);
+        assert_eq!((asked.str("what"), asked.str(HERE)), (Some("npm test"), Some("/w/orbit/api")));
+        // Nothing but a command has a folder.
+        assert_eq!(items(&step("GREP_SEARCH", "DONE", r#""grepSearch":{"query":"a"}"#), "s1", "/w/orbit").remove(0).str(HERE), None);
     }
 
     #[test]

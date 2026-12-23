@@ -192,7 +192,7 @@ impl Follow {
         self.chosen.beside = Some(now + BESIDE);
         let Some(screen) = self.screen().ok().filter(|screen| !screen.modes().synchronized) else { return };
         if let Some(mode) = prompt::access(&screen) {
-            self.reader.mode = Some(mode.to_owned());
+            self.reader.enters(mode.to_owned());
         }
         if let Some(effort) = prompt::effort(&screen) {
             self.reader.effort = Some(effort);
@@ -384,7 +384,7 @@ impl Follow {
             What::Effort(level) => self.reader.effort = Some(level.clone()),
             What::Mode(mode) => {
                 self.chosen.enters(mode, None);
-                self.reader.mode = Some(mode.clone());
+                self.reader.enters(mode.clone());
             }
             What::Compact(_) => {}
         }

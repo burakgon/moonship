@@ -80,6 +80,13 @@ fn turns_that_ran_as_one_and_a_turn_that_rested_have_what_is_known_of_their_ends
     // The second began as the first ended, with a message that waited.
     let two = told(&[(10.0, 20.0), (20.1, 30.0)]);
     assert_eq!(said(&two, &[stretch(10.0, 30.1, 'a', 'b')]), ["a - - 0", "!its files were not yet kept when it began. - b 0"]);
+    // What the look after it found of when its files changed is of the last
+    // of the two alone, and of none whose files after it were not kept.
+    let look = Some(Look { latest: 29_000.0, whole: true });
+    let looks = |stretch: Stretch| files_of(&two, &[stretch], HERE).into_iter().map(|files| files.and_then(|files| files.look)).collect::<Vec<_>>();
+    let both = Stretch { look, ..stretch(10.0, 30.1, 'a', 'b') };
+    assert_eq!(looks(both.clone()), [None, look]);
+    assert_eq!(looks(Stretch { after: None, ..both }), [None, None]);
     // Work that paused in the middle of a turn.
     let one = told(&[(10.0, 30.0)]);
     assert_eq!(said(&one, &[stretch(10.0, 15.0, 'a', 'b'), stretch(20.0, 30.2, 'c', 'd')]), ["a - d 0"]);
@@ -159,7 +166,7 @@ fn a_later_turn_seen_late_or_elsewhere_or_without_an_end_is_known_to_have_change
 fn what_is_kept_is_read_again_as_it_was_and_is_no_more_than_two_hundred_stretches() {
     let session = format!("kept-{}", std::process::id());
     assert_eq!(read("codex", &session), Record::default());
-    let whole = Stretch { still: 9_000.0, base: Some(tree('9')), why: Some("“why”".into()), unsure: vec!["a b".into(), "c\"d\n".into()], shared: true, ..stretch(10.0, 20.0, 'a', 'b') };
+    let whole = Stretch { still: 9_000.0, base: Some(tree('9')), why: Some("“why”".into()), unsure: vec!["a b".into(), "c\"d\n".into()], shared: true, look: Some(Look { latest: 19_000.5, whole: true }), ..stretch(10.0, 20.0, 'a', 'b') };
     let open = Stretch { to: None, after: None, then: None, counts: None, last: 0.0, ..stretch(30.0, 40.0, 'b', 'c') };
     let held = Held { folder: "/repo".into(), tree: tree('d'), head: Some(tree('e')), from: 1.0, to: 2.0 };
     let record = Record { stretches: vec![whole.clone(), open.clone()], held: Some(held), rest: 5.0, off: Some("too many".into()) };

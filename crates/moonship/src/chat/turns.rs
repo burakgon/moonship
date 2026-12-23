@@ -5,6 +5,7 @@
 
 use super::checkpoint::{Repo, Restored, TOO_MANY, Taken};
 use super::js::J;
+use super::ran::Look;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
 
@@ -93,8 +94,8 @@ pub enum Done {
     /// A turn's checkpoint, as its item tells it, and what the turn changed
     /// once it ended: files, lines added and removed; `unkept`: its new
     /// files were too many or too large to keep, and the turn before's were
-    /// not.
-    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: bool },
+    /// not; `look`: what the files after it say of when they changed.
+    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: bool, look: Option<Look> },
     /// The checkpoint of turn `turn`'s beginning, or of its `end`, could
     /// not be made, for `why`.
     Unrecorded { turn: String, why: String, end: bool },
@@ -244,7 +245,7 @@ impl Turns {
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                         let checkpoint = told(&taken, "before", "head");
                         began.insert(turn.clone(), (taken, at));
-                        Some(Done::Turn { turn, checkpoint, counts: None, unkept: false })
+                        Some(Done::Turn { turn, checkpoint, counts: None, unkept: false, look: None })
                     }
                     Job::Ended { turn, checkpoint, began: began_ms } => {
                         let repo = repo.as_ref()?;
@@ -274,7 +275,7 @@ impl Turns {
                             }
                             counts = Some((changed.files, changed.add, changed.del));
                         }
-                        Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly })
+                        Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly, look: Some(repo.look(&after, None)) })
                     }
                     Job::Restore { key, to, what, check } => {
                         let result = match &repo {
