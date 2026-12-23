@@ -21,9 +21,9 @@ impl Viewer {
         }
         if !native::for_text(&key) {
             // A key being set in Settings is no command yet, and the one
-            // that talks is held.
+            // that talks may be held.
             let setting = self.screen.as_ref().and_then(|card| card.keys.as_ref()).is_some_and(|page| page.recording());
-            let command = shortcut_of(&key).filter(|command| self.bar.is_some() && !key.composing && !setting && *command != Command::Talk);
+            let command = shortcut_of(&key).filter(|command| self.bar.is_some() && !key.composing && !setting && !(*command == Command::Talk && crate::app::voice::is_held(&key)));
             return Some(command.map_or(Event::Key(key), |command| Event::Command(command as isize)));
         }
         if self.typing() {

@@ -1142,7 +1142,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::Git(row @ GitRow::Colours) if value == "colour-blind" => row.line().into(),
         Part::Language if value == crate::app::voice::KEYBOARD => LANGUAGES_HERE.into(),
         Part::Language if value == crate::app::voice::AUTO => LANGUAGE_GUESSED.into(),
-        Part::TalkKey => crate::app::voice::KeyMode::ALL.into_iter().find(|key| key.name() == value)?.line().into(),
+        Part::TalkKey => crate::app::voice::KeyMode::ALL.into_iter().find(|key| key.name() == value)?.line(),
         Part::Silence if value == "off" => "Listening goes on until you stop it.".into(),
         Part::Tidy => tidy_line(value),
         _ => return None,
@@ -1221,15 +1221,19 @@ const LANGUAGE_GUESSED: &str = "Left to the model: it hears which language you s
 
 /// What a row of talking says under its title, as it is chosen now.
 fn voice_line(row: Row, settings: &Settings) -> String {
-    use crate::app::voice::{KEY_SHOWN, KEYBOARD, known};
+    use crate::app::voice::{KEYBOARD, KeyMode, known, talk_key};
     let voice = &settings.voice;
     if let Some(line) = hears_line(row, settings) {
         return line;
     }
     match row {
         Row::Voice => {
-            let how = if voice.key == crate::app::voice::KeyMode::Press { "Press" } else { "Hold" };
-            format!("{how} {KEY_SHOWN} or click the microphone in a field, and what you say is written where you type.")
+            let how = match talk_key() {
+                Some((key, true)) if voice.key != KeyMode::Press => format!("Hold {key} or click"),
+                Some((key, _)) => format!("Press {key} or click"),
+                None => "Click".into(),
+            };
+            format!("{how} the microphone in a field, and what you say is written where you type.")
         }
         Row::Language if voice.hears != crate::app::voice::APPLE => match voice.language.as_str() {
             KEYBOARD | crate::app::voice::AUTO => LANGUAGE_GUESSED.into(),
@@ -1240,7 +1244,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
             None if voice.language == KEYBOARD => "This Mac recognizes no language of the keyboard by itself. Add one in System Settings, Keyboard, Dictation.".into(),
             None => LANGUAGES_HERE.into(),
         },
-        Row::TalkKey => voice.key.line().into(),
+        Row::TalkKey => voice.key.line(),
         Row::Sends if voice.sends => "What you said is sent once it stands in a chat, or starts the new work. Never in a Terminal.".into(),
         Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_held)),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
@@ -4084,8 +4088,15 @@ mod tests {
                 None => assert_eq!(size.0, 420),
             }
         }
-        let said = |form: &Form| form.feet[0].2.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
-        assert_eq!(said(&card.form(&now, (1360, 850), 1.)), format!("Hold {} or click the microphone in a field, and what you say is written where you type.", crate::app::voice::KEY_SHOWN));
+        // The sentence names the key as it is set and what it does.
+        let (key, _) = crate::app::voice::talk_key().unwrap();
+        for (way, how) in [("press-or-hold", "Hold"), ("hold", "Hold"), ("press", "Press")] {
+            let mut settings = heard_by_apple();
+            settings.voice.set("voice-key", way).unwrap();
+            let form = card.form(&super::tests::now(&settings), (1360, 850), 1.);
+            let said = form.feet[0].2.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
+            assert_eq!(said, format!("{how} {key} or click the microphone in a field, and what you say is written where you type."));
+        }
         // Pressed, it opens and closes; closed, nothing under it has a stop.
         let form = card.form(&now, (1360, 850), 1.);
         assert_eq!(card.stops(&now)[2..], [Part::Voice, Part::HeardBy, Part::TalkKey, Part::Language, Part::Microphone, Part::Test, Part::Advanced]);

@@ -63,11 +63,12 @@ impl Viewer {
         // The key and the menu's item are there while talking is.
         let offered = self.voice.offered();
         let title = if self.voice.listening() { STOP } else { START };
-        if self.voice.titled != Some((offered, title)) {
-            self.voice.titled = Some((offered, title));
+        let held = offered && talking::holds();
+        if self.voice.titled != Some((offered, held, title)) {
+            self.voice.titled = Some((offered, held, title));
             #[cfg(target_os = "macos")]
             {
-                view.hold_keys(if offered { &[(talking::KEY_CODE, talking::KEY_HELD)] } else { &[] });
+                view.hold_keys(if held { &[(talking::KEY_CODE, talking::KEY_HELD)] } else { &[] });
                 let _ = view.hide_item(Command::Talk as isize, !offered);
                 let _ = view.retitle(Command::Talk as isize, title);
             }

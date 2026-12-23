@@ -523,6 +523,11 @@ fn row_of(command: Command) -> Option<usize> {
     table().iter().position(|row| row.command == command)
 }
 
+/// The keys `menus.rs` gives a command, the one its menu item shows first.
+pub fn given(command: Command) -> &'static [Chord] {
+    row_of(command).and_then(|at| table().get(at)).map_or(&[], |row| row.defaults.as_slice())
+}
+
 /// The command a line names: by its name, its name in the code, or
 /// Ghostty's.
 pub fn named(name: &str) -> Option<Command> {
@@ -1431,7 +1436,10 @@ mod tests {
                 let keys = |row: &place_keys::Row| if mac { row.mac_keys() } else { row.keys() };
                 for (at, row) in place.rows.iter().enumerate() {
                     // Two that never stand together share what they like.
-                    for other in place.rows[at + 1..].iter().filter(|other| row.held.is_none() || other.held.is_none() || row.held == other.held) {
+                    let together = |other: &&place_keys::Row| {
+                        row.held.zip(other.held).is_none_or(|(a, b)| a == b) && row.talks.zip(other.talks).is_none_or(|(a, b)| a.iter().any(|way| b.contains(way)))
+                    };
+                    for other in place.rows[at + 1..].iter().filter(together) {
                         if row.when == other.when && keys(row).iter().any(|key| keys(other).contains(key)) {
                             both.push(format!("{}: {} and {}", place.word, row.does, other.does));
                         }

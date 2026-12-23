@@ -27,7 +27,7 @@ pub mod words;
 
 pub use paint::{covers, dock, noted, room, terminal};
 
-use crate::app::{connection::Connection, sidebar::Rect};
+use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect};
 use desktop::window::{Key, KeyKind, Waker, modifiers};
 use ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
 use std::cell::RefCell;
@@ -45,9 +45,10 @@ pub struct Shown {
 }
 
 /// How the talk key works.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum KeyMode {
     /// Held, it talks until let go; pressed short, until pressed again.
+    #[default]
     PressOrHold,
     Hold,
     Press,
@@ -72,17 +73,43 @@ impl KeyMode {
         }
     }
 
-    /// What it does, in a sentence.
-    pub fn line(self) -> &'static str {
-        match self {
-            KeyMode::PressOrHold if cfg!(target_os = "macos") => "Hold ⇧⌘Space while you talk, or press it once to start and again to stop.",
-            KeyMode::Hold if cfg!(target_os = "macos") => "Talk while you hold ⇧⌘Space; letting go stops.",
-            KeyMode::Press if cfg!(target_os = "macos") => "Press ⇧⌘Space to start talking and again to stop.",
-            KeyMode::PressOrHold => "Hold Ctrl+Shift+Space while you talk, or press it once to start and again to stop.",
-            KeyMode::Hold => "Talk while you hold Ctrl+Shift+Space; letting go stops.",
-            KeyMode::Press => "Press Ctrl+Shift+Space to start talking and again to stop.",
+    /// What it does with the key Start Talking has, in a sentence.
+    pub fn line(self) -> String {
+        match (talk_key(), self) {
+            (None, _) => "Start Talking has no key. Give it one in Keyboard Shortcuts.".into(),
+            (Some((key, _)), KeyMode::Press) => format!("Press {key} to start talking and again to stop."),
+            (Some((key, true)), KeyMode::PressOrHold) => format!("Hold {key} while you talk, or press it once to start and again to stop."),
+            (Some((key, true)), KeyMode::Hold) => format!("Talk while you hold {key}; letting go stops."),
+            (Some((key, false)), _) => format!("{key} starts talking and stops it. Only {} can be held.", given_key().map(Chord::label).unwrap_or_default()),
         }
     }
+}
+
+/// The key Start Talking comes with, the one that can be held: the window
+/// is told of no other as it is let go.
+fn given_key() -> Option<&'static Chord> {
+    shortcuts::given(Command::Talk).first()
+}
+
+/// Whether Start Talking still has it.
+pub fn holds() -> bool {
+    given_key().is_some_and(|key| shortcuts::now().keys(Command::Talk).contains(key))
+}
+
+/// The key that talks, as the menus write it, and whether it can be held:
+/// the one Start Talking comes with where it still has that, else the first
+/// a person gave it, which starts and stops; none where it has none.
+pub fn talk_key() -> Option<(String, bool)> {
+    if holds() {
+        return Some((given_key()?.label(), true));
+    }
+    shortcuts::now().keys(Command::Talk).first().map(|key| (key.label(), false))
+}
+
+/// Whether a key pressed is the one that can be held.
+pub fn is_held(key: &Key) -> bool {
+    let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+    key.code == KEY_CODE && held == KEY_HELD && holds()
 }
 
 /// The settings of talking, as the settings file has them.
@@ -302,11 +329,6 @@ pub const KEY_HELD: usize = modifiers::SHIFT | modifiers::COMMAND;
 /// leave Ctrl+Shift+Space to the window.
 #[cfg(not(target_os = "macos"))]
 pub const KEY_HELD: usize = modifiers::SHIFT | modifiers::CONTROL;
-/// The key as the menus and the hints write it.
-#[cfg(target_os = "macos")]
-pub const KEY_SHOWN: &str = "⇧⌘Space";
-#[cfg(not(target_os = "macos"))]
-pub const KEY_SHOWN: &str = "Ctrl+Shift+Space";
 
 /// How long macOS may take to say why it stopped the microphone.
 const TELLS_WHY: Duration = Duration::from_millis(300);
@@ -434,11 +456,11 @@ impl Hit {
     /// What the pointer's tip says of it, as talking is.
     pub fn tip(self, listening: bool, refused: bool) -> Option<String> {
         Some(match self {
-            Hit::Mic if listening => format!("Stop and keep what you said ({KEY_SHOWN})"),
+            Hit::Mic if listening => shortcuts::hint("Stop and keep what you said", Command::Talk),
             Hit::Mic if refused => "Allow the microphone in System Settings".to_owned(),
-            Hit::Mic => format!("Talk instead of typing ({KEY_SHOWN})"),
+            Hit::Mic => shortcuts::hint("Talk instead of typing", Command::Talk),
             Hit::Cancel => "Throw away what you said (Esc)".to_owned(),
-            Hit::Done => format!("Stop and keep what you said ({KEY_SHOWN})"),
+            Hit::Done => shortcuts::hint("Stop and keep what you said", Command::Talk),
             Hit::Act => return None,
         })
     }
@@ -605,6 +627,8 @@ pub struct Look {
 #[derive(Debug, Clone, Default)]
 pub struct Known {
     pub possible: bool,
+    /// How the talk key works.
+    pub key: KeyMode,
     pub keyboard: Option<String>,
     /// None until read.
     pub languages: Option<Vec<Language>>,
@@ -826,8 +850,9 @@ pub struct Voice {
     /// The field words were last shown in.
     pub shown: Option<Target>,
     /// What the window last made of the key and the menu's item: whether
-    /// talking is there, and the item's title.
-    pub titled: Option<(bool, &'static str)>,
+    /// talking is there, whether the key is held for it, and the item's
+    /// title.
+    pub titled: Option<(bool, bool, &'static str)>,
     /// The control the mouse went down on.
     pub pressed: Option<Hit>,
     /// What macOS lets Moonship do as last asked, and when: a frame does
@@ -1745,9 +1770,8 @@ impl Voice {
             return false;
         }
         let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
-        let ours = key.code == KEY_CODE && held == KEY_HELD;
         match key.kind {
-            Some(KeyKind::Down) if ours => {
+            Some(KeyKind::Down) if is_held(key) => {
                 if !key.repeat {
                     self.press(front, names, waker, now);
                 }
@@ -1895,6 +1919,7 @@ impl Voice {
         };
         let known = Known {
             possible: self.possible(),
+            key: self.choices.key,
             keyboard: self.keyboard.as_ref().and_then(|(_, k)| k.clone()),
             languages: self.languages.clone(),
             recognizes: self.recognizes(),
@@ -2190,6 +2215,38 @@ mod tests {
             assert_eq!([0, command, modifiers::SHIFT, modifiers::OPTION, command | modifiers::OPTION].map(|held| pressed(code, held)), [Some(false), Some(true), None, None, None]);
         }
         assert_eq!(pressed(0x31, 0), None);
+    }
+
+    /// What is said of the key that talks follows the way it is set to and
+    /// the key Start Talking has: another than the one it comes with is not
+    /// told as it is let go, so it is never said to be held.
+    #[test]
+    fn the_talk_key_is_said_as_it_is_set_and_only_the_given_one_as_held() {
+        use shortcuts::Keymap;
+        let said = || KeyMode::ALL.map(KeyMode::line);
+        let press = |held: usize| is_held(&Key { kind: Some(KeyKind::Down), code: KEY_CODE, modifiers: held, ..Key::default() });
+        let given = given_key().expect("the menus give it one");
+        let key = given.label();
+        assert_eq!(key, if cfg!(target_os = "macos") { "⇧⌘Space" } else { "Ctrl+Shift+Space" });
+        assert_eq!(said(), [format!("Hold {key} while you talk, or press it once to start and again to stop."), format!("Talk while you hold {key}; letting go stops."), format!("Press {key} to start talking and again to stop.")]);
+        assert_eq!((talk_key(), press(KEY_HELD), press(KEY_HELD | modifiers::OPTION)), (Some((key.clone(), true)), true, false));
+        assert_eq!(Hit::Mic.tip(false, false), Some(format!("Talk instead of typing ({key})")));
+        // One of the person's own beside it: that one can still be held.
+        let own = shortcuts::parse("ctrl+f5=close_tab").expect("a line").chord;
+        let line = shortcuts::line(&own, Command::Talk);
+        shortcuts::set(Keymap::of(std::slice::from_ref(&line), &[]));
+        assert_eq!((talk_key(), press(KEY_HELD)), (Some((key.clone(), true)), true));
+        // In its place: that key starts and stops, and the old one is free.
+        shortcuts::set(Keymap::of(&[line, shortcuts::unbound(given)], &[]));
+        let other = own.label();
+        let both = format!("{other} starts talking and stops it. Only {key} can be held.");
+        assert_eq!(said(), [both.clone(), both, format!("Press {other} to start talking and again to stop.")]);
+        assert_eq!((talk_key(), press(KEY_HELD)), (Some((other.clone(), false)), false));
+        assert_eq!(Hit::Mic.tip(true, false), Some(format!("Stop and keep what you said ({other})")));
+        // None at all.
+        shortcuts::set(Keymap::of(&[shortcuts::unbound(given)], &[]));
+        assert!(said().iter().all(|line| line == "Start Talking has no key. Give it one in Keyboard Shortcuts."));
+        assert_eq!((talk_key(), press(KEY_HELD), Hit::Done.tip(true, false).as_deref()), (None, false, Some("Stop and keep what you said")));
     }
 
     #[test]

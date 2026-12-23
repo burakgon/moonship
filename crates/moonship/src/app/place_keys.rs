@@ -6,6 +6,7 @@
 //! says where (`Copied`), so that the two can be read side by side.
 
 use super::shortcuts::{self, Chord, Keymap};
+use super::voice::{self, KeyMode};
 use desktop::window::Key as Pressed;
 use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
@@ -55,10 +56,12 @@ pub struct Row {
     /// Whether it is so only while ⌘Return sends what is written in a chat,
     /// or only while Return does, as Settings say.
     pub held: Option<bool>,
+    /// The ways of the talk key it is so by, of a key for talking.
+    pub talks: Option<&'static [KeyMode]>,
 }
 
 const fn row(mac: &'static [K], does: &'static str) -> Row {
-    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No, held: None }
+    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No, held: None, talks: None }
 }
 
 impl Row {
@@ -97,9 +100,21 @@ impl Row {
         self
     }
 
-    /// Whether it is so now, by the key that sends.
+    /// Only where this computer can talk, with the talk key set to one of
+    /// these ways.
+    const fn talks(mut self, ways: &'static [KeyMode]) -> Row {
+        self.talks = Some(ways);
+        self
+    }
+
+    /// Whether it is so now, by the key that sends and by the one that
+    /// talks, which Start Talking has unless the person took it away.
     pub fn stands(&self) -> bool {
-        self.held.is_none_or(|held| held == super::talk::send_held())
+        let talks = |ways: &[KeyMode]| {
+            let known = voice::known();
+            known.possible && ways.contains(&known.key) && (self.over == Over::No || voice::holds())
+        };
+        self.held.is_none_or(|held| held == super::talk::send_held()) && self.talks.is_none_or(talks)
     }
 
     /// The keys on this computer, as a menu names them: none where it has
@@ -235,6 +250,8 @@ const RET: K = k(RETURN, 0);
 const ESC: K = k(ESCAPE, 0);
 const TABS: [K; 2] = [k(TAB, 0), k(TAB, SHIFT)];
 const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
+/// The key Start Talking comes with.
+const TALK: [K; 1] = [k(SPACE, COMMAND | SHIFT)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
@@ -662,11 +679,13 @@ pub static PLACES: [Place; 36] = [
         name: "Talking",
         source: Source::Copied("app/voice/mod.rs (key)"),
         rows: &[
-            row(&[k(SPACE, COMMAND | SHIFT)], "Hold to listen until let go; press to listen until pressed again").mac_only().over(Over::Same("Talk")),
-            row(&[RET], "Finish, and send once the words are in").when("while listening").mac_only().return_sends(),
-            row(&[k(RETURN, COMMAND)], "Finish, and send once the words are in").when("while listening").mac_only().command_return_sends(),
-            row(&[RET], "Finish; the words wait in the field").when("while listening").mac_only().command_return_sends(),
-            row(&[ESC], "Throw away what was said").when("while listening").mac_only(),
+            row(&TALK, "Hold to listen until let go; press to listen until pressed again").ctrl().talks(&[KeyMode::PressOrHold]).over(Over::Same("Talk")),
+            row(&TALK, "Hold to listen until let go").ctrl().talks(&[KeyMode::Hold]).over(Over::Same("Talk")),
+            row(&TALK, "Press to listen until pressed again").ctrl().talks(&[KeyMode::Press]).over(Over::Same("Talk")),
+            row(&[RET], "Finish, and send once the words are in").when("while listening").talks(&KeyMode::ALL).return_sends(),
+            row(&[k(RETURN, COMMAND)], "Finish, and send once the words are in").when("while listening").ctrl().talks(&KeyMode::ALL).command_return_sends(),
+            row(&[RET], "Finish; the words wait in the field").when("while listening").talks(&KeyMode::ALL).command_return_sends(),
+            row(&[ESC], "Throw away what was said").when("while listening").talks(&KeyMode::ALL),
         ],
     },
     Place {
@@ -790,6 +809,25 @@ mod tests {
             assert!(rows.iter().any(|row| row.mac.iter().any(|k| k.0 == held && k.1 == CONTROL)), "Control and {held}");
         }
         assert!(has(RET) && has(ESC));
+    }
+
+    /// The key that talks is in the list as it is set, on every computer that
+    /// can talk, and not where it is another command's.
+    #[test]
+    fn the_talk_key_is_listed_by_its_way_where_one_can_talk() {
+        use voice::Known;
+        let listed = |known: Known| {
+            voice::know(known);
+            place("talking").unwrap().rows.iter().filter(|row| row.stands() && !row.keys().is_empty()).map(|row| (row.keys()[0].label(), row.does)).collect::<Vec<_>>()
+        };
+        let key = if cfg!(target_os = "linux") { "Ctrl+Shift+Space" } else { "⇧⌘Space" };
+        for (way, does) in [(KeyMode::PressOrHold, "Hold to listen until let go; press to listen until pressed again"), (KeyMode::Hold, "Hold to listen until let go"), (KeyMode::Press, "Press to listen until pressed again")] {
+            let rows = listed(Known { possible: true, key: way, ..Known::default() });
+            assert_eq!((rows.len(), &rows[0]), (3, &(key.to_owned(), does)));
+        }
+        assert!(listed(Known::default()).is_empty());
+        shortcuts::set(Keymap::of(&[shortcuts::unbound(&shortcuts::given(shortcuts::named("Talk").unwrap())[0])], &[]));
+        assert_eq!(listed(Known { possible: true, ..Known::default() }).len(), 2);
     }
 
     #[test]
