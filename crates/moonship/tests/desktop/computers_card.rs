@@ -136,7 +136,7 @@ fn a_computer_added_by_keyboard_alone_connects_and_is_shown() {
 }
 
 /// A computer just added is shown without the page new work was written on
-/// for the one before, whose words are on the next page opened there.
+/// for the one before, whose words wait there for their project.
 #[test]
 fn a_computer_just_added_is_shown_without_the_new_work_written_for_the_one_before() {
     let (here, there) = (Client::new(), Client::new());
@@ -157,6 +157,11 @@ fn a_computer_just_added_is_shown_without_the_new_work_written_for_the_one_befor
     see(&mut app, "active-computer studio ");
     assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
     until(|| app.row("studio.Harbor").is_some_and(|row| row.front));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    says(&mut app, "new-words field", " text ");
+    assert!(!app.scene().contains("Fix the paste"), "{}", app.scene());
+    app.back_to("local.Orbit");
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     says(&mut app, "new-words field", " text Fix the paste");

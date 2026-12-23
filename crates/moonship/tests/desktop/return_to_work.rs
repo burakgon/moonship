@@ -242,8 +242,13 @@ fn leaving_any_tool_returns_to_the_unsaved_file() {
             }
             let scene = app.scene();
             assert!(!scene.contains("files-lines "), "{tool} did not open at {width}");
-            // A review is a place of its own, with a tab beside the file's.
-            assert!(scene.contains("behind notes.txt ") || tool == "review-changes", "{tool} at {width} hid the file: {scene}");
+            // A review is a place of its own, with a tab beside the file's;
+            // so is new work, and the file's waits in the strip.
+            let new_work = ["command 81", "button new-workspace"].contains(&tool);
+            if new_work {
+                assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")) && scene.contains("\nfile-tab notes.txt "), "{tool} at {width} hid the file: {scene}");
+            }
+            assert!(scene.contains("behind notes.txt ") || new_work || tool == "review-changes", "{tool} at {width} hid the file: {scene}");
             escape_to_the_file(&mut app, tool);
             app.ask("commit .");
             typed += 1;
@@ -542,8 +547,9 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         for tool in ["settings", "go-to-terminal", "command 81", "command 26", "command 26"] {
             app.ask(tool);
             if tool != "command 26" {
+                // New work is a place of its own: the review waits in its tab.
                 let scene = app.scene();
-                assert!(!scene.contains("\nchanges ") && scene.contains("behind Changes "), "{tool}: {scene}");
+                assert!(!scene.contains("\nchanges ") && scene.contains(if tool == "command 81" { "\nreview-tab changes " } else { "behind Changes " }), "{tool}: {scene}");
                 send_key(&mut app, 0x35, 0);
             }
             // It has nothing to read again.
@@ -582,9 +588,15 @@ fn a_file_beside_the_terminal_stays_there_and_keeps_the_keyboard_where_it_was() 
         }
         if !tool.starts_with("command") {
             let scene = app.scene();
-            assert!(!scene.contains("files-lines ") && scene.contains("behind notes.txt "), "{tool}: {scene}");
-            assert_eq!(rect_of(&scene, "pane 1 "), beside, "{tool} resized the Terminal");
+            if tool == "button new-workspace" {
+                // New work has the whole middle; the file waits in its tab.
+                assert!(!scene.contains("files-lines ") && scene.contains("\nfile-tab notes.txt ") && !scene.contains("\npane 1 "), "{tool}: {scene}");
+            } else {
+                assert!(!scene.contains("files-lines ") && scene.contains("behind notes.txt "), "{tool}: {scene}");
+                assert_eq!(rect_of(&scene, "pane 1 "), beside, "{tool} resized the Terminal");
+            }
             send_key(&mut app, 0x35, 0);
+            assert_eq!(rect_of(&app.scene(), "pane 1 "), beside, "{tool} resized the Terminal");
         }
         assert!(app.scene().contains("file-divider right "), "{tool}: {}", app.scene());
         app.ask("commit .");

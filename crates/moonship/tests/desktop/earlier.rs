@@ -42,9 +42,11 @@ fn an_earlier_computer_puts_work_on_a_branch_with_the_name_it_was_given() {
         let pair = Pair::earlier(version);
         let mut app = window(&pair);
         app.click("button new-workspace");
-        until(|| app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
+        until(|| app.scene().contains(" New Branch | From main, in a folder of its own\n"));
+        app.click("new-place branch");
+        until(|| app.scene().lines().any(|line| line.starts_with("new-place branch ") && line.contains(" holds ")));
         // It could not tell an agent what to do: the words are a name.
-        assert!(app.scene().contains(" Name the workspace\n"), "{version}: {}", app.scene());
+        assert!(app.scene().lines().any(|line| line.starts_with("new-hint field ") && line.contains(" Name it, or just start")), "{version}: {}", app.scene());
         app.ask("commit Better search");
         app.ask(RETURN);
         until(|| app.row("studio.Better_search").is_some_and(|row| row.front && row.terminal == "2" && row.aside == "Orbit"));
@@ -59,10 +61,9 @@ fn work_in_a_folder_of_a_0_15_computer_is_a_tab_of_its_row_and_the_card_says_so(
     let mut app = window(&pair);
     app.click("button new-workspace");
     see(&mut app, "\nnew-workspace page ");
-    // Where the work goes is in the card of the place's chip (0.32).
-    app.click("button new-options");
-    app.click("select new-goes");
-    see(&mut app, "\nnew-place folder ");
+    // It keeps no two apart in one folder: a new branch is where its work
+    // goes, until the folder is chosen.
+    until(|| app.scene().lines().any(|line| line.starts_with("new-place branch ") && line.contains(" holds ")));
     app.click("new-place folder");
     see(&mut app, " It opens as a tab of Orbit. Update Moonship on studio to keep it apart.\n");
     app.ask("commit Reading list");

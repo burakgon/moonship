@@ -983,11 +983,11 @@ fn the_sidebars_edge_is_dragged_over_pull_requests_and_scheduled_tasks() {
     }
 }
 
-/// Beside the page of a new workspace the edges of the Sidebar and of the
-/// panel are dragged, and the window is moved by its top, as beside a
+/// Beside the page new work is written on the edges of the Sidebar and of
+/// the panel are dragged, and the window is moved by its top, as beside a
 /// Terminal.
 #[test]
-fn the_edges_are_dragged_and_the_window_moved_beside_a_new_workspace() {
+fn the_edges_are_dragged_and_the_window_moved_beside_the_page_of_new_work() {
     let host = Client::new();
     two_workspaces(&host);
     let mut app = window(&host, "1400 860");
@@ -995,6 +995,9 @@ fn the_edges_are_dragged_and_the_window_moved_beside_a_new_workspace() {
     for page in ["pane 1 ", "new-workspace page "] {
         if page == "new-workspace page " {
             app.ask("command 81");
+            see(&mut app, "new-workspace page ");
+            app.click("button panel");
+            see(&mut app, "\npanel right ");
         }
         see(&mut app, &format!("\n{page}"));
         app.still();

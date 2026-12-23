@@ -45,6 +45,10 @@ mod list;
 mod menus;
 #[path = "named_rows.rs"]
 mod named_rows;
+#[path = "new_work_page.rs"]
+mod new_work_page;
+#[path = "new_work_pictures.rs"]
+mod new_work_pictures;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

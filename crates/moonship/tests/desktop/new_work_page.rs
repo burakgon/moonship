@@ -1,0 +1,212 @@
+//! The page new work is written on, among all there is in the window: its
+//! words wait for their project and its heading takes them to another, a
+//! piece of work that is there already is a place on it too, and what is
+//! opened beside it comes in front of it and leaves it as it was.
+use super::starting::{ESCAPE, RETURN, chip, git, half, half_is, halves, new_card, note_of, orbit, pick, place, words};
+use super::*;
+
+/// Opens the page of a project by a press on its row, with what it says.
+#[track_caller]
+fn page_of_row(app: &mut App, row: &str, project: &str) {
+    app.click(&format!("workspace {row}"));
+    until(|| page_of(app).as_deref() == Some(project));
+}
+
+/// Each project keeps what was written for it, also for the next window.
+/// The heading takes the words along to another: what waited there comes
+/// back once these are started.
+#[test]
+fn words_wait_for_their_project_and_the_heading_takes_them_to_another() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    terminal_in(&host, "Atlas", "Shell");
+    host.ok(&["focus", "1"]);
+    until(|| app.row("local.Atlas").is_some());
+    let written = [("Orbit", "Fix the build"), ("Atlas", "Read the log")];
+    for (project, says) in written {
+        page_of_row(&mut app, &format!("local.{project}"), project);
+        assert_eq!(words(&mut app), "", "{project}");
+        app.ask(&format!("commit {says}"));
+    }
+    drop(app);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.aside == "main") && app.row("local.Atlas").is_some());
+    for (project, says) in written.into_iter().chain(written) {
+        page_of_row(&mut app, &format!("local.{project}"), project);
+        assert_eq!(words(&mut app), says);
+        assert_eq!(note_of(&mut app), None, "{}", app.scene());
+    }
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    app.click("chip project");
+    app.choose("Atlas");
+    until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+    assert_eq!(words(&mut app), "Fix the build");
+    until(|| note_of(&mut app) == Some(("plain".into(), "Your earlier draft is kept, and comes back once this one is started or cleared.".into())));
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    assert_eq!(words(&mut app), "");
+    page_of_row(&mut app, "local.Atlas", "Atlas");
+    assert_eq!(words(&mut app), "Fix the build");
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_build").is_some_and(|row| row.front && row.aside == "Atlas"));
+    page_of_row(&mut app, "local.Atlas", "Atlas");
+    assert_eq!(words(&mut app), "Read the log");
+}
+
+/// The folder of a piece of work that is there already is a place of its
+/// own on the page: chosen from its row while no tab of it is open, it
+/// stands alone, with a cross that gives the project's two back.
+#[test]
+fn a_piece_of_work_is_a_place_of_its_own_and_its_cross_gives_the_two_back() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let list = host.ok(&["projects", "list"]);
+    host.ok(&["projects", "create", first_workspace(&list), "Skip idle frames"]);
+    let row = |app: &mut App| app.row("local.Skip_idle_frames");
+    until(|| row(&mut app).is_some_and(|row| row.terminal != "0"));
+    let terminal = row(&mut app).unwrap().terminal;
+    host.ok(&["close", &terminal]);
+    until(|| row(&mut app).is_some_and(|row| row.terminal == "0"));
+    let alone = [("work".to_owned(), vec!["holds".to_owned()], "Skip idle frames | On ms/skip-idle-frames, in the folder it already has".to_owned())];
+    page_of_row(&mut app, "local.Skip_idle_frames", "Orbit");
+    assert_eq!(halves(&mut app), alone, "{}", app.scene());
+    // It is the one lit, and the page is the project's.
+    assert!(row(&mut app).unwrap().front && !app.row("local.Orbit").unwrap().front, "{}", app.scene());
+    app.ask("commit Then the still ones");
+    app.click("button new-clear");
+    until(|| halves(&mut app).len() == 2);
+    assert_eq!((place(&mut app).as_str(), words(&mut app).as_str()), ("Project Folder | On main, in your own files", "Then the still ones"));
+    assert!(app.row("local.Orbit").unwrap().front && !row(&mut app).unwrap().front, "{}", app.scene());
+    // Chosen again, the words go on there: something of its own, in the
+    // same folder and on its branch, and nothing new is made.
+    page_of_row(&mut app, "local.Skip_idle_frames", "Orbit");
+    assert_eq!((halves(&mut app).as_slice(), words(&mut app).as_str()), (&alone[..], "Then the still ones"));
+    let folder = git(&host, &["worktree", "list", "--porcelain"]).lines().filter_map(|line| line.strip_prefix("worktree ")).last().unwrap().to_owned();
+    app.ask(RETURN);
+    until(|| app.row("local.Then_the_still_ones").is_some_and(|row| row.front));
+    until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == std::path::Path::new(&folder)));
+    assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 2);
+    assert_eq!(git(&host, &["branch", "--format=%(refname:short)"]).lines().collect::<Vec<_>>(), ["main", "ms/skip-idle-frames"]);
+    // Without a word it is a tab of the work's own row.
+    page_of_row(&mut app, "local.Skip_idle_frames", "Orbit");
+    assert_eq!(words(&mut app), "");
+    app.ask(RETURN);
+    until(|| row(&mut app).is_some_and(|row| row.front && row.terminal != "0"));
+    assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 2);
+}
+
+/// A diff and a file opened from the panel beside the page come in front
+/// of it: its tab stays in the strip, and Esc leads back to it with its
+/// words and its panel.
+#[test]
+fn what_is_opened_from_the_panel_comes_in_front_of_the_page_and_esc_leads_back_to_it() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    std::fs::write(host.0.join("Orbit/notes.md"), "not committed\n").unwrap();
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Fix the build");
+    app.click("button panel");
+    see(&mut app, "\nship-file 0 ");
+    let tab = |app: &mut App, stands: &str| app.scene().lines().any(|line| line.starts_with("tab-new ") && line.ends_with(&format!(" {stands} New Work")));
+    assert!(tab(&mut app, "front"), "{}", app.scene());
+    app.click("ship-file 0");
+    see(&mut app, "\nchanges ");
+    until(|| app.scene().lines().any(|line| line.starts_with("change-line ") && line.ends_with(" +not committed")));
+    assert!(tab(&mut app, "back") && !app.scene().contains("new-workspace page ") && app.row("local.Orbit").unwrap().front, "{}", app.scene());
+    app.ask(ESCAPE);
+    see(&mut app, "new-workspace page ");
+    assert!(tab(&mut app, "front") && app.scene().contains("\npanel right "), "{}", app.scene());
+    assert_eq!(words(&mut app), "Fix the build");
+    app.click("button files");
+    app.click("explorer-file notes.md");
+    see(&mut app, "\nfile-line 1 ");
+    assert!(tab(&mut app, "back"), "{}", app.scene());
+    // A press on its tab does what Esc does.
+    app.click("tab-new page");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(words(&mut app), "Fix the build");
+    app.ask(ESCAPE);
+    until(|| page_of(&mut app).is_none());
+    see(&mut app, "\npane 1 ");
+}
+
+/// The key of a new tab opens it in the project of the page, and not in
+/// that of the Terminal behind it.
+#[test]
+fn a_new_tab_from_the_page_opens_in_its_project() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    terminal_in(&host, "Atlas", "Shell");
+    host.ok(&["focus", "2"]);
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    page_of_row(&mut app, "local.Orbit", "Orbit");
+    app.ask("command 2"); // New Tab
+    until(|| page_of(&mut app).is_none() && host.ok(&["layout"]).contains("tab 3"));
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front && row.terminal == "3"));
+    assert_terminal_folder(&host, "3", "Orbit");
+}
+
+/// The page of another computer's project came in place of the Terminal one
+/// was at: Esc leads back to that, on its computer.
+#[test]
+fn esc_on_the_page_of_another_computer_leads_back_to_where_one_was() {
+    let pair = Pair::new();
+    terminal_in(&pair.there, "Atlas", "There");
+    let mut app = orbit(&pair.here);
+    pair.run(&["bridge", "connect", "studio"]);
+    see(&mut app, "\nworkspace studio.Atlas ");
+    page_of_row(&mut app, "studio.Atlas", "Atlas");
+    see(&mut app, "active-computer studio ");
+    app.ask("commit Over there");
+    app.ask(ESCAPE);
+    see(&mut app, "active-computer local ");
+    see(&mut app, "\npane 1 ");
+    assert!(page_of(&mut app).is_none() && app.row("local.Orbit").unwrap().front, "{}", app.scene());
+    // What was written waits there.
+    page_of_row(&mut app, "studio.Atlas", "Atlas");
+    assert_eq!(words(&mut app), "Over there");
+}
+
+/// A temp project has its folder and nothing else to choose; what is
+/// started from its page is a tab of it.
+#[test]
+fn the_page_of_a_temp_project_has_its_folder_alone() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    app.ask("command 344"); // New Temp Project
+    let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
+    until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
+    new_card(&mut app);
+    until(|| place(&mut app) == "Project Folder | Works in this temp project itself. Keep it to start branches.");
+    assert_eq!(halves(&mut app).len(), 1);
+    assert!(temp(&mut app).unwrap().contains(" front "), "{}", app.scene());
+    let before = host.ok(&["projects", "list"]);
+    app.ask("commit Read the docs");
+    app.ask(RETURN);
+    until(|| host.ok(&["layout"]).contains("tab 3") && page_of(&mut app).is_none());
+    until(|| host.ok(&["read", "3"]).contains("told Read the docs"));
+    // No row of a project came of it: it is the temp project's.
+    until(|| temp(&mut app).is_some_and(|row| row.contains(" front 3 | ")));
+    assert_eq!(host.ok(&["projects", "list"]).matches(r#""id":"#).count(), before.matches(r#""id":"#).count());
+}
+
+/// Whoever waits for an answer in the project's folder is said there; a
+/// new branch has nobody in it.
+#[test]
+fn an_agent_that_waits_in_the_projects_folder_is_said_on_the_page() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let agent = agent_in(&host, "Orbit", &[("blocked:kind=question", "Which port?", "Fix the list"), ("working", "Reading", "Fix the list"), ("idle", "", "Fix the list")]);
+    until(|| app.scene().contains(" Fix the list | Which port?\n"));
+    new_card(&mut app);
+    until(|| place(&mut app) == "Project Folder | Codex waits for you there");
+    assert!(half_is(&mut app, "folder", "busy") && !half_is(&mut app, "branch", "busy"), "{}", app.scene());
+    pick(&mut app, "place", "own");
+    until(|| place(&mut app) == "New Branch | Named after your task, from main");
+    host.ok(&["write", &agent, "\r"]);
+    until(|| half(&mut app, "folder") == "Project Folder | Codex is at work there now");
+    host.ok(&["write", &agent, "\r"]);
+    until(|| half(&mut app, "folder") == "Project Folder | On main, in your own files");
+    assert!(!half_is(&mut app, "folder", "busy") && chip(&mut app, "project") == "Orbit", "{}", app.scene());
+}

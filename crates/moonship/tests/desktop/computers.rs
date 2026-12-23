@@ -445,7 +445,7 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     send_key(&mut app, 0x24, 0);
     assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
     pair.run(&["bridge", "connect", "studio"]);
-    until(|| !off(&mut app) && app.scene().lines().any(|line| line.starts_with("chip place ") && line.ends_with(" New branch from main")));
+    until(|| !off(&mut app) && app.scene().lines().any(|line| line.starts_with("new-place folder ") && line.ends_with(" holds Project Folder | On main, in Orbit’s own files on studio")));
     send_key(&mut app, 0x24, 0);
     until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
@@ -513,10 +513,11 @@ fn task_written(app: &mut App) -> String {
 }
 
 /// The page new work is written on is of one computer: once another is
-/// chosen it is gone, so that Return starts nothing on the one left, and its
-/// words are on the next page opened there.
+/// chosen it is gone, so that Return starts nothing on the one left. Its
+/// words wait there for their project, and are not on the page of the
+/// project of the same path here; from there the heading takes them along.
 #[test]
-fn new_work_half_written_leaves_with_its_computer_and_starts_on_the_one_it_is_opened_on() {
+fn new_work_half_written_waits_with_its_computer_and_the_heading_takes_it_to_another() {
     let pair = Pair::new();
     // One path that is a project on both computers.
     let folder = pair.here.0.join("Both");
@@ -536,11 +537,28 @@ fn new_work_half_written_leaves_with_its_computer_and_starts_on_the_one_it_is_op
     assert!(!app.scene().contains("new-workspace page "), "{}", app.scene());
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
+    assert_eq!(task_written(&mut app), "");
+    app.ask("commit Read the log");
+    choose_computer(&mut app, THIS);
+    see(&mut app, "active-computer local ");
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(task_written(&mut app), "Fix the paste");
+    // The same project of the other computer, chosen in the heading: the
+    // words go along, and start there.
+    app.click("chip project");
+    let there = app.menu().into_iter().find(|item| item.contains("studio")).unwrap_or_else(|| panic!("{:?}", app.menu()));
+    app.choose(&there);
+    until(|| app.scene().lines().any(|line| line.starts_with("new-lead page ") && line.ends_with(" Both on studio")));
     assert_eq!(task_written(&mut app), "Fix the paste");
     until(|| !app.scene().lines().any(|line| line.starts_with("button start ") && line.ends_with(" off")));
     send_key(&mut app, 0x24, 0);
     until(|| app.row("studio.Fix_the_paste").is_some_and(|row| row.front));
     assert!(!pair.here.ok(&["projects", "list"]).contains("Fix the paste"));
+    // What was written there before waits, and comes back now.
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert_eq!(task_written(&mut app), "Read the log");
 }
 
 /// A new action half typed waits with its project: the same folder on another

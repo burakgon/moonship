@@ -2,7 +2,7 @@
 //! what becomes of it, against a real repository.
 use super::*;
 
-fn git(host: &Client, args: &[&str]) -> String {
+pub(super) fn git(host: &Client, args: &[&str]) -> String {
     let out = Command::new("/usr/bin/git")
         .current_dir(host.0.join("Orbit"))
         .env_clear()
@@ -61,10 +61,10 @@ impl Gate {
 
 /// An agent that says what it was told and where, and goes on. Asked for
 /// its models, as a card asks when it opens, it knows none.
-const AGENT: &str = "#!/bin/sh\ncase \"$1\" in -p|app-server) exit 0;; esac\npwd > \"$HOME/told\"\nfor word in \"$@\"; do printf 'told %s\\n' \"$word\"; done\nexec cat\n";
+pub(super) const AGENT: &str = "#!/bin/sh\ncase \"$1\" in -p|app-server) exit 0;; esac\npwd > \"$HOME/told\"\nfor word in \"$@\"; do printf 'told %s\\n' \"$word\"; done\nexec cat\n";
 
 /// A repository with one commit, and Claude Code and Codex installed.
-fn orbit(host: &Client) -> App {
+pub(super) fn orbit(host: &Client) -> App {
     install_in(host, ".local/bin/claude", AGENT);
     install_in(host, ".local/bin/codex", AGENT);
     github_fixture(host);
@@ -75,36 +75,75 @@ fn orbit(host: &Client) -> App {
     app
 }
 
-fn new_card(app: &mut App) {
+pub(super) fn new_card(app: &mut App) {
     app.click("button new-workspace");
     see(app, "new-workspace page ");
 }
 
 /// What a chip of the card says.
-fn chip(app: &mut App, name: &str) -> String {
+pub(super) fn chip(app: &mut App, name: &str) -> String {
     let scene = app.scene();
     let line = scene.lines().find_map(|line| line.strip_prefix("chip ")?.strip_prefix(name)).unwrap_or_else(|| panic!("no {name}: {scene}"));
     line.trim().splitn(5, ' ').nth(4).unwrap().to_owned()
 }
 
-/// Chooses on the page: in the menu of the project or the branch; for
-/// the agent, "As a Chat" and "In a Terminal" in the strip above the page,
-/// and an account, a model or an effort in the agent picker, which then
-/// closes.
-fn pick(app: &mut App, name: &str, item: &str) {
-    // Where the work goes is in the card of the place's chip (0.32): Goes
-    // In, the page's own menu, by its rows' words (own, folder);
-    // "branches" opens Start From.
-    if name == "place" {
-        options(app);
-        if item == "branches" {
-            app.click("select new-from");
-            return;
+/// The halves of the card under the words, from the left: each by its word,
+/// what holds of it, and its title with what it says.
+pub(super) fn halves(app: &mut App) -> Vec<(String, Vec<String>, String)> {
+    let scene = app.scene();
+    let halves = scene.lines().filter_map(|line| line.strip_prefix("new-place ")).map(|line| {
+        let mut words = line.split(' ');
+        let word = words.next().unwrap().to_owned();
+        let mut words = words.skip(4).peekable();
+        let mut holds = Vec::new();
+        while let Some(flag) = words.next_if(|word| ["holds", "busy", "focus"].contains(word)) {
+            holds.push(flag.to_owned());
         }
-        let item = if item == "folder" { "folder" } else { "own" };
-        app.click("select new-goes");
-        see(app, &format!("\nnew-place {item} "));
-        app.click(&format!("new-place {item}"));
+        (word, holds, words.collect::<Vec<_>>().join(" "))
+    });
+    halves.collect()
+}
+
+/// What a half says: its title and the line under it. Nothing where it is
+/// not there.
+pub(super) fn half(app: &mut App, word: &str) -> String {
+    halves(app).into_iter().find(|half| half.0 == word).map(|half| half.2).unwrap_or_default()
+}
+
+/// Whether something holds of a half: "holds" where it is the one chosen,
+/// "busy" where somebody is at work there, "focus" where it has the keys.
+pub(super) fn half_is(app: &mut App, word: &str, what: &str) -> bool {
+    halves(app).iter().any(|half| half.0 == word && half.1.iter().any(|flag| flag == what))
+}
+
+/// Where the work goes: what the half that is chosen says.
+pub(super) fn place(app: &mut App) -> String {
+    halves(app).into_iter().find(|half| half.1.iter().any(|flag| flag == "holds")).map(|half| half.2).unwrap_or_default()
+}
+
+/// Chooses New Branch, once the page says that it starts from `from`.
+#[track_caller]
+pub(super) fn on_a_branch(app: &mut App, from: &str) {
+    until(|| [format!("From {from}, in a folder of its own"), format!(" from {from}")].iter().any(|says| half(app, "branch").ends_with(says)));
+    app.click("new-place branch");
+    until(|| half_is(app, "branch", "holds"));
+}
+
+/// Chooses on the page: in the menu of the project; for the place, the
+/// project's own "folder", a branch of its "own", or where that starts from
+/// ("branches"), which opens the list of them; for the agent, "As a Chat"
+/// and "In a Terminal" beside it, and an account, a model or an effort in
+/// the agent picker, which then closes.
+pub(super) fn pick(app: &mut App, name: &str, item: &str) {
+    if name == "place" {
+        match item {
+            "folder" => app.click("new-place folder"),
+            "own" => app.click("new-place branch"),
+            _ => {
+                options(app);
+                app.click("select new-from");
+            }
+        }
         return;
     }
     if name != "agent" {
@@ -113,8 +152,8 @@ fn pick(app: &mut App, name: &str, item: &str) {
         return;
     }
     match item {
-        "As a Chat" => app.click("button show-chat"),
-        "In a Terminal" => app.click("button show-terminal"),
+        "As a Chat" => app.click("new-form chat"),
+        "In a Terminal" => app.click("new-form terminal"),
         _ => {
             picker(app);
             let mut row = false;
@@ -132,9 +171,20 @@ fn pick(app: &mut App, name: &str, item: &str) {
     }
 }
 
-/// Opens the card of where the work goes, under the place's chip on the
-/// composer's line, where it is closed.
-fn options(app: &mut App) {
+/// How what is started opens, as Chat | Terminal on the card has it; none
+/// where the agent can only be one of them.
+pub(super) fn form(app: &mut App) -> Option<String> {
+    let scene = app.scene();
+    let on = scene.lines().filter_map(|line| line.strip_prefix("new-form ")).find(|line| line.split(' ').nth(5) == Some("on"))?;
+    Some(on.split(' ').next()?.to_owned())
+}
+
+/// Opens the details of a new branch by a press on what it says, where they
+/// are closed; the branch is chosen first.
+pub(super) fn options(app: &mut App) {
+    if !half_is(app, "branch", "holds") {
+        app.click("new-place branch");
+    }
     see(app, "\nbutton new-options ");
     if app.scene().lines().any(|line| line.starts_with("button new-options ") && line.contains(" closed ")) {
         app.click("button new-options");
@@ -143,13 +193,13 @@ fn options(app: &mut App) {
 }
 
 /// Opens the agent picker from the chip of the page's composer.
-fn picker(app: &mut App) {
+pub(super) fn picker(app: &mut App) {
     app.click("chip agent");
     see(app, "\nagent-picker choose ");
 }
 
 /// Closes the agent picker, as Esc does.
-fn close_picker(app: &mut App) {
+pub(super) fn close_picker(app: &mut App) {
     while app.scene().contains("\nagent-picker ") {
         app.ask(ESCAPE);
     }
@@ -196,7 +246,7 @@ fn press_value(app: &mut App, name: &str) {
     app.ask(&format!("click {} {}", x + w / 2, y + h / 2));
 }
 
-fn words(app: &mut App) -> String {
+pub(super) fn words(app: &mut App) -> String {
     let scene = app.scene();
     let line = scene.lines().find(|line| line.starts_with("new-words field ")).unwrap_or_else(|| panic!("no card: {scene}"));
     line.split_once(" text ").unwrap().1.to_owned()
@@ -217,8 +267,37 @@ fn the_card_calls_the_home_folder_home_as_the_list_does() {
     assert!(!app.menu().contains(&own), "{:?}", app.menu());
 }
 
-const RETURN: &str = "key down 24 0 0d 0d 0d";
-const ESCAPE: &str = "key down 35 0 1b 1b 1b";
+pub(super) const RETURN: &str = "key down 24 0 0d 0d 0d";
+pub(super) const ESCAPE: &str = "key down 35 0 1b 1b 1b";
+
+/// Nothing chosen, the work goes on in the project's own folder, on the
+/// branch and with the files that are there, in a row of its own.
+#[test]
+fn a_task_and_return_put_the_agent_to_work_in_the_projects_own_folder() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    std::fs::write(host.0.join("Orbit/notes.md"), "not committed\n").unwrap();
+    new_card(&mut app);
+    // The empty field says what to write, and that "@" names a file.
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do? | @ names a file")), "{}", app.scene());
+    // Both places are there, each with what happens to the files.
+    until(|| half(&mut app, "folder") == "Project Folder | On main, with your 1 uncommitted file" && half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
+    assert!(half_is(&mut app, "folder", "holds") && !half_is(&mut app, "branch", "holds"), "{}", app.scene());
+    maybe_save_frame(&mut app, &host.0, "new-work");
+    app.ask("commit Make the retry test wait for the server instead of sleeping");
+    app.ask(RETURN);
+    assert!(!app.scene().contains("new-workspace page "));
+    until(|| app.row("local.Make_the_retry_test_wait").is_some_and(|row| row.front));
+    let row = app.row("local.Make_the_retry_test_wait").unwrap();
+    assert_eq!(row.aside, "Orbit");
+    until(|| host.ok(&["read", &row.terminal]).contains("told Make the retry test wait for the server instead of sleeping"));
+    let told = std::fs::read_to_string(host.0.join("told")).unwrap();
+    assert_eq!(std::path::Path::new(told.trim()), host.0.join("Orbit").canonicalize().unwrap());
+    // No branch and no folder was made, and the files are as they were.
+    assert_eq!(git(&host, &["branch", "--format=%(refname:short)"]).trim(), "main");
+    assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(git(&host, &["status", "--short"]).trim(), "?? notes.md");
+}
 
 #[test]
 fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
@@ -226,11 +305,10 @@ fn a_task_and_return_put_the_agent_to_work_on_a_branch_of_its_own() {
     let mut app = orbit(&host);
     let head = git(&host, &["rev-parse", "HEAD"]);
     new_card(&mut app);
-    // The empty field says what to write, and that "@" names a file.
-    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code. @ names a file, # an issue")), "{}", app.scene());
-    until(|| chip(&mut app, "place") == "New branch from main");
-    maybe_save_frame(&mut app, &host.0, "new-workspace");
+    on_a_branch(&mut app, "main");
+    assert_eq!(place(&mut app), "New Branch | Named after your task, from main");
     app.ask("commit Make the retry test wait for the server instead of sleeping");
+    assert_eq!(place(&mut app), "New Branch | ms/make-the-retry-test-wait from main");
     app.ask(RETURN);
     assert!(!app.scene().contains("new-workspace page "));
     until(|| app.row("local.Make_the_retry_test_wait").is_some_and(|row| row.front));
@@ -265,7 +343,7 @@ fn the_plus_on_a_projects_line_opens_the_card_for_that_project() {
         assert!(!app.scene().contains("new-workspace page "));
     }
     app.click("project-new local.Orbit");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| place(&mut app) == "Project Folder | On main, in your own files");
     app.ask("commit Sort the list");
     app.ask(RETURN);
     until(|| app.row("local.Sort_the_list").is_some_and(|row| row.front && row.aside == "Orbit"));
@@ -288,12 +366,14 @@ fn nothing_has_to_be_waited_for_and_several_are_on_their_way_at_once() {
     let gate = Gate::close(&host);
     new_card(&mut app);
     // The branches are not read yet.
-    assert_eq!(chip(&mut app, "place"), "New branch");
+    assert_eq!(half(&mut app, "branch"), "New Branch | In a folder of its own");
+    pick(&mut app, "place", "own");
     app.ask("commit First thing");
     app.ask(RETURN);
     let scene = app.scene();
     assert!(scene.contains("working First thing | Starting…") && scene.contains("\nopening waiting "), "{scene}");
     new_card(&mut app);
+    pick(&mut app, "place", "own");
     app.ask("commit Second thing");
     app.ask(RETURN);
     let scene = app.scene();
@@ -313,8 +393,9 @@ fn nothing_has_to_be_waited_for_and_several_are_on_their_way_at_once() {
 fn whoever_turns_to_something_else_is_not_taken_away_from_it() {
     let host = Client::new();
     let mut app = orbit(&host);
-    let gate = Gate::close(&host);
     new_card(&mut app);
+    on_a_branch(&mut app, "main");
+    let gate = Gate::close(&host);
     app.ask("commit In the background");
     app.ask(RETURN);
     see(&mut app, "\nstarting ");
@@ -333,8 +414,9 @@ fn whoever_turns_to_something_else_is_not_taken_away_from_it() {
 fn a_page_opened_from_the_list_stays_as_what_was_started_before_it_opens() {
     let host = Client::new();
     let mut app = orbit(&host);
-    let gate = Gate::close(&host);
     new_card(&mut app);
+    on_a_branch(&mut app, "main");
+    let gate = Gate::close(&host);
     app.ask("commit Another one");
     app.ask(RETURN);
     see(&mut app, "\nstarting ");
@@ -353,9 +435,11 @@ fn what_is_typed_meanwhile_is_for_the_new_terminal_and_never_for_the_old_one() {
     let mut app = orbit(&host);
     new_card(&mut app);
     pick(&mut app, "agent", "Terminal only");
-    assert!(app.scene().contains("Name the workspace"));
+    // A shell is asked for no task: a name, if anything, and there is no
+    // chat of it.
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Name it, or just start | A plain Terminal, with no agent")) && !app.scene().contains("\nnew-form "), "{}", app.scene());
     app.ask("commit Typed ahead");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     let gate = Gate::close(&host);
     app.ask(RETURN);
     app.ask("commit pwd > \"$HOME/early\"");
@@ -383,15 +467,14 @@ fn what_was_written_stays_until_it_is_started() {
     new_card(&mut app);
     assert_eq!(words(&mut app), "Write it down⏎and again");
     // Another project takes it along. A folder without Git has no branches.
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     app.click("chip project");
     assert!(app.scene().lines().any(|line| line.starts_with("context-holds ") && line.ends_with(" Orbit")), "{}", app.scene());
     app.choose("Notes");
     assert_eq!(chip(&mut app, "project"), "Notes");
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
-    // Its card says it is the folder itself, and why; nothing to choose.
-    options(&mut app);
-    assert!(app.scene().contains("Notes's own folder · not a Git repository") && !app.scene().contains("\nselect new-goes "), "{}", app.scene());
+    // One place there is, and why: nothing to choose.
+    assert_eq!(halves(&mut app), [("folder".to_owned(), vec!["holds".to_owned()], "Project Folder | Works in ~/Notes itself. Without Git there are no branches.".to_owned())]);
+    app.click("new-place folder");
     assert!(app.menu().is_empty());
     assert!(app.scene().contains("new-workspace page "));
     assert_eq!(words(&mut app), "Write it down⏎and again");
@@ -407,15 +490,17 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     let host = Client::new();
     let mut app = orbit(&host);
     // The place for worktrees is taken by a file.
-    let place = host.0.join("Moonship Workspaces");
-    std::fs::write(&place, "").unwrap();
+    let folders = host.0.join("Moonship Workspaces");
+    std::fs::write(&folders, "").unwrap();
     new_card(&mut app);
     pick(&mut app, "agent", "Codex");
+    pick(&mut app, "place", "own");
     app.ask("commit Not today");
     app.ask(RETURN);
     see(&mut app, "\nnew-note wrong ");
     maybe_save_frame(&mut app, &host.0, "could-not-start");
     assert_eq!((words(&mut app), chip(&mut app, "agent")), ("Not today".into(), "Codex".into()));
+    until(|| place(&mut app) == "New Branch | ms/not-today from main");
     assert!(!app.scene().contains("\nstarting "));
 
     // Out of sight it waits in the list, with the reason.
@@ -431,7 +516,7 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     app.click(&format!("starting {row}"));
     see(&mut app, "\nnew-note wrong ");
     assert_eq!(words(&mut app), "Not today");
-    std::fs::remove_file(&place).unwrap();
+    std::fs::remove_file(&folders).unwrap();
     app.ask(RETURN);
     until(|| app.row("local.Not_today").is_some_and(|row| row.front));
     assert_eq!(git(&host, &["worktree", "list"]).lines().count(), 2);
@@ -450,7 +535,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     git(&host, &["checkout", "-q", "main"]);
     new_card(&mut app);
     app.ask("commit Finish scrolling");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     pick(&mut app, "place", "branches");
     see(&mut app, "picker card ");
     app.ask("commit scr");
@@ -464,7 +549,7 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     pick(&mut app, "place", "branches");
     app.ask("commit scr");
     app.ask(RETURN);
-    assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
+    assert_eq!(place(&mut app), "New Branch | ms/finish-scrolling from fix/scroll");
     app.ask(RETURN);
     until(|| app.row("local.Finish_scrolling").is_some_and(|row| row.front));
     assert_eq!(git(&host, &["rev-parse", "ms/finish-scrolling"]), tip);
@@ -473,17 +558,18 @@ fn a_branch_is_found_by_typing_and_the_work_goes_on_from_it() {
     app.menu_of("workspace local.Finish_scrolling");
     app.choose("New Workspace from Here…");
     see(&mut app, "new-workspace page ");
-    // The page has room for the whole of it, which the card said shorter.
-    assert_eq!(chip(&mut app, "place"), "New branch from ms/finish-scrolling");
+    // The new branch is chosen, though a project's folder is where work
+    // goes else.
+    assert_eq!(place(&mut app), "New Branch | Named after your task, from ms/finish-scrolling");
     until(|| !app.scene().contains(" reading\n"));
     pick(&mut app, "place", "folder");
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
+    assert_eq!(place(&mut app), "Project Folder | On main, in your own files");
 }
 
-/// "A folder of its own" in another project starts from that project's
-/// own branch: never from the branch chosen in the project before.
+/// A new branch in another project starts from that project's own branch:
+/// never from the one chosen in the project before.
 #[test]
-fn a_folder_of_its_own_in_another_project_starts_from_its_own_branch() {
+fn a_new_branch_in_another_project_starts_from_its_own_branch() {
     let host = Client::new();
     let mut app = orbit(&host);
     git(&host, &["branch", "fix/scroll"]);
@@ -506,30 +592,25 @@ fn a_folder_of_its_own_in_another_project_starts_from_its_own_branch() {
     terminal_in(&host, "Atlas", "Notes");
     until(|| app.row("local.Atlas").is_some());
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     // In Orbit the work starts from fix/scroll.
     pick(&mut app, "place", "branches");
     see(&mut app, "picker card ");
     app.ask("commit scr");
     app.ask(RETURN);
-    until(|| chip(&mut app, "place") == "New branch from fix/scroll");
+    until(|| place(&mut app) == "New Branch | Named after your task, from fix/scroll");
     // In Atlas, from Atlas's main; also after its own folder was chosen
-    // and then a folder of its own again.
+    // and then a new branch again.
     app.click("chip project");
     app.choose("Atlas");
     until(|| app.scene().contains("chip project ") && chip(&mut app, "project") == "Atlas");
-    until(|| chip(&mut app, "place") == "New branch from main");
-    pick(&mut app, "place", "folder");
-    until(|| chip(&mut app, "place") == "In the project folder");
-    pick(&mut app, "place", "own");
-    until(|| !app.scene().contains("\nnew-place-menu "));
-    let mut said = String::new();
-    let end = patience();
-    while said != "New branch from main" && std::time::Instant::now() < end {
-        said = chip(&mut app, "place");
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    for _ in 0..2 {
+        until(|| half(&mut app, "branch").to_lowercase().contains("from main"));
+        pick(&mut app, "place", "folder");
+        until(|| place(&mut app) == "Project Folder | On main, in your own files");
+        pick(&mut app, "place", "own");
+        until(|| place(&mut app) == "New Branch | Named after your task, from main");
     }
-    assert_eq!(said, "New branch from main");
 }
 
 #[test]
@@ -669,20 +750,41 @@ fn the_keyboard_alone_is_enough() {
     let mut app = orbit(&host);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
-    let focus = |app: &mut App, name: &str| app.scene().lines().any(|line| line.starts_with(&format!("chip {name} ")) && line.contains(" focus "));
-    // Claude Code can be a chat here: its menu has the form.
-    for name in ["project", "agent", "place"] {
+    until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
+    // The part with the keys says so after its place; the words and Start
+    // are where nothing else does.
+    let focus = |app: &mut App| {
+        let scene = app.scene();
+        let parts = ["chip ", "new-form ", "button start ", "new-place ", "button new-options "];
+        let line = scene.lines().filter(|l| parts.iter().any(|part| l.starts_with(part))).find(|l| l.split(' ').skip(6).any(|word| word == "focus"));
+        line.map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_else(|| "words".into())
+    };
+    // From the words along the line under them, through the two places, to
+    // the project's name over them, and round again.
+    let mut went = Vec::new();
+    for _ in 0..7 {
         app.ask("key down 30 0 09 09 09");
-        assert!(focus(&mut app, name), "{name}: {}", app.scene());
+        went.push(focus(&mut app));
     }
-    assert!(!app.scene().contains("\nchip form "), "{}", app.scene());
+    assert_eq!(went, ["chip agent", "new-form terminal", "button start", "new-place folder", "new-place branch", "chip project", "words"], "{}", app.scene());
+    // Shift and Tab go the other way, and Space chooses a place: the keys
+    // are in the words again then.
+    for _ in 0..2 {
+        app.ask("key down 30 20000 19 09 19");
+    }
+    assert_eq!(focus(&mut app), "new-place branch");
+    app.ask("key down 31 0 20 20 20");
+    assert!(half_is(&mut app, "branch", "holds") && focus(&mut app) == "words", "{}", app.scene());
+    // Space goes from Terminal to Chat, and opens the agent picker.
+    app.ask("key down 30 0 09 09 09");
+    app.ask("key down 30 0 09 09 09");
+    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("new-form terminal", Some("terminal")));
+    app.ask("key down 31 0 20 20 20");
+    assert_eq!((focus(&mut app).as_str(), form(&mut app).as_deref()), ("new-form chat", Some("chat")));
     app.ask("key down 30 20000 19 09 19");
-    assert!(focus(&mut app, "agent"));
-    // Space opens the agent picker; the form is in the strip.
     app.ask("key down 31 0 20 20 20");
     see(&mut app, "\nagent-picker choose ");
     assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
-    assert!(app.scene().contains("\nbutton show-chat ") && app.scene().contains("\nbutton show-terminal "), "{}", app.scene());
     app.pick("Codex");
     close_picker(&mut app);
     // After a choice, what is typed is the task again.
@@ -716,97 +818,104 @@ fn words_go_along_to_a_project_of_another_computer() {
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
-/// The rows of the place's menu that stands: each by its word, then what
-/// it says after its rectangle.
-fn place_rows(app: &mut App) -> Vec<String> {
-    let scene = app.scene();
-    let rows = scene.lines().filter_map(|line| line.strip_prefix("new-place ")).map(|rest| {
-        let mut words = rest.splitn(6, ' ');
-        let word = words.next().unwrap();
-        format!("{word} {}", words.nth(4).unwrap())
-    });
-    rows.collect()
-}
-
+/// Both places stand under the words, side by side, each with what happens
+/// to the files: chosen by a press anywhere on it, or by ⌘E.
 #[test]
-fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
+fn each_place_says_what_will_happen_and_is_chosen_by_a_press_or_by_its_keys() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
-    options(&mut app);
-    app.click("select new-goes");
-    see(&mut app, "\nnew-place-menu ");
-    assert_eq!(
-        place_rows(&mut app),
-        [
-            "own holds lit A Folder of Its Own | A new branch in a folder of its own. Orbit's own folder stays as it is.",
-            "folder Orbit’s Own Folder | No new branch. The work happens in ~/Orbit, on main.",
-        ]
-    );
-    // It is the page's own: no menu of the system, and it stands under
-    // Goes In: right under it where it fits whole in the main area, else
-    // moved left, inside the area, as far as it must (wider letters, as
-    // Linux's, need more room).
-    assert!(app.menu().is_empty());
+    until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
+    assert_eq!(place(&mut app), "Project Folder | On main, in your own files");
     let scene = app.scene();
-    let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "select new-goes "));
-    let area = rect_of(&scene, "card window ");
-    assert!(menu[1] >= place[1] + place[3], "{scene}");
-    if place[0] + menu[2] <= area[0] + area[2] {
-        assert_eq!(menu[0], place[0], "{scene}");
-    } else {
-        assert!(menu[0] < place[0] && menu[0] >= area[0] && menu[0] + menu[2] < area[0] + area[2], "{scene}");
-    }
-    // By keys: down over the rule to the folder, and Return; one branch
-    // alone has no "Another branch…". Where its work always goes is said
-    // on the project's own page since 0.29, not here.
-    send_key(&mut app, 0x7d, 0);
-    until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
-    app.ask(RETURN);
-    until(|| chip(&mut app, "place") == "In the project folder");
-    assert!(!app.scene().contains("\nnew-place-menu "));
-    // By a press.
-    app.click("select new-goes");
-    see(&mut app, "\nnew-place-menu ");
-    assert!(place_rows(&mut app).iter().any(|row| row.starts_with("folder holds lit ")), "{}", app.scene());
-    app.click("new-place own");
-    until(|| chip(&mut app, "place") == "New branch from main");
-    // A first letter lights the choice it begins; Escape leaves it as it
-    // was, and the page with it.
-    app.click("select new-goes");
-    see(&mut app, "\nnew-place-menu ");
-    type_keys(&mut app, "o");
-    until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
+    let (folder, branch, card, words_at) = (rect_of(&scene, "new-place folder "), rect_of(&scene, "new-place branch "), rect_of(&scene, "new-composer page "), rect_of(&scene, "new-words field "));
+    // The two are of one size, beside each other in the card, under its
+    // words and under Start.
+    let start = rect_of(&scene, "button start ");
+    assert!(folder[1] == branch[1] && folder[2..] == branch[2..] && folder[0] + folder[2] < branch[0], "{scene}");
+    assert!(folder[0] >= card[0] && branch[0] + branch[2] <= card[0] + card[2] && folder[1] > start[1] + start[3] && folder[1] + folder[3] <= card[1] + card[3] && start[1] > words_at[1] + words_at[3], "{scene}");
+    // Files that are not committed are counted; the new branch is without
+    // them.
+    std::fs::write(host.0.join("Orbit/one.txt"), "1\n").unwrap();
+    std::fs::write(host.0.join("Orbit/two.txt"), "2\n").unwrap();
     app.ask(ESCAPE);
-    until(|| !app.scene().contains("\nnew-place-menu "));
-    assert!(app.scene().contains("new-workspace page ") && chip(&mut app, "place") == "New branch from main");
-    assert_eq!(words(&mut app), "");
-    // A press beside it puts it away and does nothing else.
-    app.click("select new-goes");
-    see(&mut app, "\nnew-place-menu ");
-    app.click("new-lead page");
-    until(|| !app.scene().contains("\nnew-place-menu "));
-    assert_eq!(chip(&mut app, "place"), "New branch from main");
+    new_card(&mut app);
+    until(|| place(&mut app) == "Project Folder | On main, with your 2 uncommitted files");
+    // By a press, at its left end as at its right one.
+    app.ask(&format!("click {} {}", branch[0] + branch[2] - 6, branch[1] + branch[3] - 6));
+    assert_eq!(place(&mut app), "New Branch | Named after your task, from main");
+    app.ask(&format!("click {} {}", folder[0] + 6, folder[1] + 6));
+    assert_eq!(place(&mut app), "Project Folder | On main, with your 2 uncommitted files");
+    // ⌘E chooses the branch and opens its details; again, it puts them
+    // away, and the branch stays.
+    app.ask("command 43");
+    see(&mut app, "\nnew-options page ");
+    assert_eq!(place(&mut app), "New Branch | Named after your task, from main");
+    app.ask("command 43");
+    until(|| !app.scene().contains("\nnew-options page "));
+    assert!(half_is(&mut app, "branch", "holds"), "{}", app.scene());
+    // A press on either chooses nothing else: no menu, no words, and what
+    // is typed is the task.
+    app.click("new-place folder");
+    assert!(app.menu().is_empty() && app.scene().contains("new-workspace page "));
+    app.ask("commit Say it");
+    assert_eq!(words(&mut app), "Say it");
+}
+
+/// Who is at work in the project's folder, or waits there for its person,
+/// is said where the files would be; and one that was started a moment ago,
+/// before it said a word of itself. A folder of its own has nobody in it.
+#[test]
+fn the_projects_folder_says_who_is_at_work_there() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    until(|| place(&mut app) == "Project Folder | On main, in your own files");
+    assert!(!half_is(&mut app, "folder", "busy"));
+    // Three quick ones, one after the other, in the same folder.
+    for (n, says) in ["Claude Code is at work there now", "2 agents are at work there now", "3 agents are at work there now"].into_iter().enumerate() {
+        app.ask(&format!("commit Task number {n}"));
+        app.ask(RETURN);
+        new_card(&mut app);
+        assert_eq!(place(&mut app), format!("Project Folder | {says}"), "{}", app.scene());
+        assert!(half_is(&mut app, "folder", "busy") && half_is(&mut app, "folder", "holds"), "{}", app.scene());
+        assert_eq!(half(&mut app, "branch"), "New Branch | From main, in a folder of its own");
+    }
+    // Nothing of it stands in the way of a start.
+    assert!(app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")), "{}", app.scene());
+    until(|| (0..3).all(|n| app.row(&format!("local.Task_number_{n}")).is_some()));
 }
 
 #[test]
 fn the_place_of_work_on_another_computer_says_where_it_happens_there() {
     let pair = Pair::new();
     install_in(&pair.there, ".local/bin/claude", AGENT);
+    github_fixture(&pair.there);
+    git(&pair.there, &["commit", "-qm", "First", "--allow-empty"]);
+    terminal_in(&pair.there, "Orbit", "There");
     terminal_in(&pair.there, "Atlas", "There");
     let mut app = orbit(&pair.here);
     pair.run(&["bridge", "connect", "studio"]);
     see(&mut app, "\nworkspace studio.Atlas ");
     new_card(&mut app);
+    // The heading says whose project it is. Without Git there is one place,
+    // and it says why.
     app.click("chip project");
     app.choose("Atlas");
     until(|| app.scene().contains("chip project ") && chip(&mut app, "project") == "Atlas");
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
-    // Its card says it is the folder itself, and why; nothing to choose.
-    options(&mut app);
-    assert!(app.scene().contains(" Atlas's own folder · not a Git repository\n") && !app.scene().contains("\nselect new-goes "), "{}", app.scene());
-    assert_eq!(chip(&mut app, "place"), "In the project folder");
+    assert!(app.scene().lines().any(|l| l.starts_with("new-lead page ") && l.ends_with(" Atlas on studio")), "{}", app.scene());
+    let atlas = pair.there.0.join("Atlas").canonicalize().unwrap();
+    assert_eq!(place(&mut app), format!("Project Folder | Works in {} itself, on studio. Without Git there are no branches.", atlas.display()));
+    assert_eq!(halves(&mut app).len(), 1);
+    // With it, both: the files are not the ones at hand, and it says so.
+    app.click("workspace studio.Orbit");
+    until(|| app.scene().lines().any(|l| l.starts_with("new-lead page ") && l.ends_with(" Orbit on studio")));
+    until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
+    assert_eq!(place(&mut app), "Project Folder | On main, in Orbit’s own files on studio");
+    std::fs::write(pair.there.0.join("Orbit/one.txt"), "1\n").unwrap();
+    app.ask(ESCAPE);
+    app.click("workspace studio.Orbit");
+    until(|| place(&mut app) == "Project Folder | On main, with 1 uncommitted file on studio");
 }
 
 /// The window goes to the project's computer, which may not have told its
@@ -831,7 +940,7 @@ fn a_project_of_another_computer_has_the_card_and_its_words_also_where_that_tell
 
 /// What the end of the row under the composer says, and whether that is
 /// something gone wrong.
-fn note_of(app: &mut App) -> Option<(String, String)> {
+pub(super) fn note_of(app: &mut App) -> Option<(String, String)> {
     app.scene().lines().find_map(|line| {
         let mut words = line.strip_prefix("new-note ")?.splitn(6, ' ');
         let kind = words.next()?.to_owned();
@@ -857,11 +966,12 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
         pick(&mut app, "agent", form);
         // The chip names it and, quietly, that it is to sign in; the row
         // says what Return does, and once it did, that it did.
-        until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+        until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
         let says = if n == 0 { "Not signed in: Return opens its sign-in" } else { signing };
         assert_eq!(note_of(&mut app), Some(("plain".into(), says.into())), "{form}");
         if words(&mut app).is_empty() {
             app.ask("commit Fix the login");
+            assert_eq!(note_of(&mut app).unwrap().1, "Not signed in: Return opens its sign-in. Your words wait here.");
         }
         let before = tabs(&host);
         app.ask(RETURN);
@@ -903,7 +1013,7 @@ fn a_fresh_reading_asked_for_while_one_is_being_read_is_read_again_once_that_one
     see(&mut app, "\nworkspace local.Orbit ");
     let readings = || std::fs::read_to_string(host.0.join("asked")).unwrap_or_default().lines().filter(|line| line.contains("--setting-sources")).count();
     new_card(&mut app);
-    until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+    until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
     assert_eq!(readings(), 1);
     // Read as signed out, the page asks anew as it opens; and opened once
     // more while that is read, it is asked once more after.
@@ -945,7 +1055,7 @@ fn a_computer_that_cannot_tell_who_is_signed_in_starts_its_agent_as_before() {
             app.ask(RETURN);
             until(|| app.row("studio.Look_at_it_there").is_some_and(|row| row.front));
         } else {
-            until(|| chip(&mut app, "agent") == "Claude Code · Sign in");
+            until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
             told_in = chosen.elapsed().max(std::time::Duration::from_millis(300));
             app.ask(RETURN);
             until(|| pair.there.ok(&["layout"]).matches("tab ").count() == tabs + 1 && !app.scene().contains("new-workspace page "));
@@ -967,11 +1077,15 @@ fn a_small_window_shows_the_whole_card() {
         let [x, y, width, height] = rect_of(&scene, "new-workspace page ");
         let scale = 2;
         assert!(x >= 0 && y >= 0 && x + width <= size.0 * scale && y + height <= size.1 * scale, "{size:?}: {scene}");
-        // The place's chip on Start's line, before it (0.32); Start inside
-        // the page.
+        // Start inside the page, and both places under it: in the page too,
+        // or as far under its foot as it scrolls.
         let start = rect_of(&scene, "button start ");
-        let place = rect_of(&scene, "chip place ");
-        assert!(place[1] >= start[1] && place[1] + place[3] <= start[1] + start[3] && place[0] + place[2] <= start[0] && start[1] + start[3] <= y + height, "{size:?}: {scene}");
+        assert!(start[1] + start[3] <= y + height && start[0] + start[2] <= x + width, "{size:?}: {scene}");
+        let most: i32 = scene.lines().find_map(|l| l.strip_prefix("new-scroll page ")).map_or(0, |l| l.rsplit(' ').next().unwrap().parse().unwrap());
+        for half in ["new-place folder ", "new-place branch "] {
+            let place = rect_of(&scene, half);
+            assert!(place[1] >= start[1] + start[3] && place[1] + place[3] <= y + height + most && place[0] >= x && place[0] + place[2] <= x + width, "{size:?}: {scene}");
+        }
         maybe_save_frame(&mut app, &host.0, &format!("new-workspace-{}x{}", size.0, size.1));
         app.ask("select-all");
         app.ask("key down 33 0 - - -");
@@ -979,73 +1093,110 @@ fn a_small_window_shows_the_whole_card() {
     }
 }
 
-/// The chip of where the work goes, on the composer's line, opens its card
-/// under the composer from the chip's left where the main area has room
-/// for it there, else kept inside the area (0.32): Goes In, Start From,
-/// Branch Name, Name and Setup, one under the other; a press on the chip
-/// again closes it.
+/// What New Branch says of the branch opens its details under it, from the
+/// half's left where the main area has room for them there, else kept
+/// inside the area: Branch Name, Start From, Name and Setup, one under the
+/// other, and the tick; a press on it again puts them away.
 #[test]
-fn the_chip_of_where_the_work_goes_opens_its_card_under_it() {
+fn a_press_on_the_new_branchs_name_opens_its_details_under_it() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
+    // Not chosen, the half has nothing to open.
+    until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
+    assert!(!app.scene().contains("\nbutton new-options "), "{}", app.scene());
+    on_a_branch(&mut app, "main");
     let scene = app.scene();
     assert!(scene.lines().any(|l| l.starts_with("button new-options ") && l.contains(" closed ")) && !scene.contains("\nnew-options page "), "{scene}");
-    app.click("chip place");
-    see(&mut app, "\nnew-options page ");
-    let scene = app.scene();
-    let (place, card, composer, area) = (rect_of(&scene, "chip place "), rect_of(&scene, "new-options page "), rect_of(&scene, "new-composer page "), rect_of(&scene, "new-workspace page "));
-    // Six points under the composer at a scale of 2. Beside the panel the
-    // main area has no room for it from the chip's left: it keeps 16
-    // points inside the area's right edge.
-    assert!(card[1] == composer[1] + composer[3] + 12 && card[0] < place[0] && card[0] + card[2] == area[0] + area[2] - 32, "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("button new-options ") && l.contains(" open ")), "{scene}");
-    let labels: Vec<(i32, i32, &str)> = scene
-        .lines()
-        .filter_map(|l| l.strip_prefix("new-option-label page "))
-        .map(|l| {
-            let mut words = l.splitn(5, ' ');
-            let (x, y) = (words.next().unwrap().parse().unwrap(), words.next().unwrap().parse().unwrap());
-            (x, y, words.nth(2).unwrap())
-        })
-        .collect();
-    assert_eq!(labels.iter().map(|(_, _, label)| *label).collect::<Vec<_>>(), ["Goes In", "Start From", "Branch Name", "Name", "Setup"], "{scene}");
-    assert!(labels.iter().all(|(x, _, _)| *x == labels[0].0) && labels.windows(2).all(|two| two[1].1 > two[0].1) && labels[0].0 > card[0], "{scene}");
-    // A wider window has the room: from the chip's left.
-    app.ask("resize 1600 900");
-    until(|| rect_of(&app.scene(), "new-workspace page ")[2] > area[2]);
-    let scene = app.scene();
-    let (place, card, composer) = (rect_of(&scene, "chip place "), rect_of(&scene, "new-options page "), rect_of(&scene, "new-composer page "));
-    assert!(card[0] == place[0] && card[1] == composer[1] + composer[3] + 12, "{scene}");
-    app.click("chip place");
-    until(|| !app.scene().contains("\nnew-options page "));
-    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+    for width in [1280, 1600] {
+        app.ask(&format!("resize {width} 800"));
+        until(|| rect_of(&app.scene(), "new-workspace page ")[2] > width);
+        app.click("button new-options");
+        see(&mut app, "\nnew-options page ");
+        let scene = app.scene();
+        let (branch, card, area) = (rect_of(&scene, "new-place branch "), rect_of(&scene, "new-options page "), rect_of(&scene, "new-workspace page "));
+        assert!(card[1] >= branch[1] + branch[3] && card[1] - (branch[1] + branch[3]) < 40, "{scene}");
+        assert!(card[0] >= area[0] && card[0] + card[2] <= area[0] + area[2] && card[0] <= branch[0], "{scene}");
+        assert!(scene.lines().any(|l| l.starts_with("button new-options ") && l.contains(" open ")), "{scene}");
+        let labels: Vec<(i32, i32, &str)> = scene
+            .lines()
+            .filter_map(|l| l.strip_prefix("new-option-label page "))
+            .map(|l| {
+                let mut words = l.splitn(5, ' ');
+                let (x, y) = (words.next().unwrap().parse().unwrap(), words.next().unwrap().parse().unwrap());
+                (x, y, words.nth(2).unwrap())
+            })
+            .collect();
+        assert_eq!(labels.iter().map(|(_, _, label)| *label).collect::<Vec<_>>(), ["Branch Name", "Start From", "Name", "Setup"], "{scene}");
+        assert!(labels.iter().all(|(x, _, _)| *x == labels[0].0) && labels.windows(2).all(|two| two[1].1 > two[0].1) && labels[0].0 > card[0], "{scene}");
+        assert!(scene.lines().any(|l| l.starts_with("check new-default ") && l.ends_with(" Make This the Default for Orbit")), "{scene}");
+        app.click("button new-options");
+        until(|| !app.scene().contains("\nnew-options page "));
+        assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
+    }
 }
 
-/// Esc puts the card of where the work goes away first and leaves the page
-/// with its words; the next puts the page away. A press beside the card
-/// puts it away and goes on to what it was on; one in it keeps it (0.32).
+/// The tick in the details makes New Branch the project's own place, as its
+/// page in Settings has it: the next page of it has it chosen already, and
+/// taken off, the project's folder is where its work goes again.
 #[test]
-fn esc_or_a_press_beside_it_puts_the_card_of_where_the_work_goes_away() {
+fn the_tick_in_the_details_makes_a_new_branch_the_projects_default() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| place(&mut app) == "Project Folder | On main, in your own files");
+    on_a_branch(&mut app, "main");
+    for (now, then) in [("off", "New Branch | Named after your task, from main"), ("on", "Project Folder | On main, in your own files")] {
+        options(&mut app);
+        let tick = |app: &mut App, is: &str| app.scene().lines().any(|l| l.starts_with("check new-default ") && l.split(' ').any(|word| word == is));
+        assert!(tick(&mut app, now), "{now}: {}", app.scene());
+        app.click("check new-default");
+        until(|| tick(&mut app, if now == "off" { "on" } else { "off" }));
+        // What is chosen stays chosen on this page.
+        assert!(half_is(&mut app, "branch", "holds"), "{}", app.scene());
+        app.ask(ESCAPE);
+        until(|| !app.scene().contains("\nnew-options page "));
+        app.ask(ESCAPE);
+        until(|| !app.scene().contains("new-workspace page "));
+        until(|| {
+            app.ask("command 81");
+            see(&mut app, "new-workspace page ");
+            let there = place(&mut app) == then;
+            if !there {
+                app.ask(ESCAPE);
+            }
+            there
+        });
+        if now == "off" {
+            app.ask("command 43");
+            see(&mut app, "\nnew-options page ");
+        }
+    }
+}
+
+/// Esc puts the details of a new branch away first and leaves the page with
+/// its words; the next puts the page away. A press beside them puts them
+/// away and goes on to what it was on; one in them keeps them.
+#[test]
+fn esc_or_a_press_beside_them_puts_the_details_of_a_new_branch_away() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    on_a_branch(&mut app, "main");
     app.ask("commit Fix the build");
     options(&mut app);
     app.ask(ESCAPE);
     until(|| !app.scene().contains("\nnew-options page "));
     assert!(app.scene().contains("new-workspace page ") && app.scene().lines().any(|l| l.starts_with("button new-options ") && l.contains(" closed ")), "{}", app.scene());
     assert_eq!(words(&mut app), "Fix the build");
-    // Beside it, the agent's chip: the card goes, its picker comes.
+    // Beside them, the agent's chip: they go, its picker comes.
     options(&mut app);
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");
     assert!(!app.scene().contains("\nnew-options page "), "{}", app.scene());
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nagent-picker "));
-    // In it, on a row's label: it stays.
+    // In them, on a row's label: they stay.
     options(&mut app);
     app.click("new-option-label page");
     assert!(app.scene().contains("\nnew-options page "), "{}", app.scene());
@@ -1056,36 +1207,41 @@ fn esc_or_a_press_beside_it_puts_the_card_of_where_the_work_goes_away() {
     until(|| !app.scene().contains("new-workspace page "));
 }
 
-/// With its card open, Tab goes from the chip of where the work goes
-/// through the card, row by row, and on to Start (0.32); ⌘E opens the
-/// card at its setup's link.
+/// With its details open, Tab goes from what New Branch says of the branch
+/// through them, row by row, and on to the project's name; ⌘E opens them at
+/// the branch's name, which is written over.
 #[test]
-fn tab_goes_from_the_chip_of_where_the_work_goes_through_its_card() {
+fn tab_goes_from_the_new_branch_through_its_details() {
     let host = Client::new();
     let mut app = orbit(&host);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     options(&mut app);
     // The part with the keys says " focus" after its place; the words and
     // Start say nothing.
     let focus = |app: &mut App| {
         let scene = app.scene();
-        let parts = ["chip ", "select new-", "check new-", "new-branch ", "new-name ", "button new-setup-edit "];
-        let line = scene.lines().filter(|l| parts.iter().any(|part| l.starts_with(part))).find(|l| l.split(' ').nth(6) == Some("focus"));
+        let parts = ["chip ", "new-place ", "select new-", "check new-", "new-branch ", "new-name ", "button new-setup-edit ", "button new-options "];
+        let line = scene.lines().filter(|l| parts.iter().any(|part| l.starts_with(part))).find(|l| l.split(' ').skip(6).take(2).any(|word| word == "focus"));
         line.map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_default()
     };
     let mut went = Vec::new();
-    for _ in 0..11 {
+    for _ in 0..13 {
         app.ask("key down 30 0 09 09 09");
         went.push(focus(&mut app));
     }
-    let from = went.iter().position(|part| part == "chip place").unwrap_or_else(|| panic!("{went:?}"));
-    assert_eq!(went[from..].iter().take(8).map(String::as_str).collect::<Vec<_>>(), ["chip place", "select new-goes", "check new-default", "select new-from", "new-branch field", "new-name field", "button new-setup-edit", ""], "{went:?}");
+    let from = went.iter().position(|part| part == "button new-options").unwrap_or_else(|| panic!("{went:?}"));
+    let round: Vec<&str> = went[from..].iter().chain(&went[..from]).map(String::as_str).collect();
+    assert_eq!(round[..7], ["button new-options", "new-branch field", "select new-from", "new-name field", "button new-setup-edit", "check new-default", "chip project"], "{went:?}");
     app.ask(ESCAPE);
     until(|| !app.scene().contains("\nnew-options page "));
+    app.click("new-place folder");
     app.ask("command 43"); // Use Selection for Find
     see(&mut app, "\nnew-options page ");
-    assert_eq!(focus(&mut app), "button new-setup-edit", "{}", app.scene());
+    assert_eq!(focus(&mut app), "new-branch field", "{}", app.scene());
+    app.ask("commit fix/the-build");
+    app.ask(RETURN);
+    until(|| app.row("local.the-build").is_some() || git(&host, &["branch", "--list", "fix/the-build"]).contains("fix/the-build"));
 }
 
 #[test]
@@ -1095,7 +1251,6 @@ fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
     let rows = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("workspace ")).count();
     let before = rows(&mut app);
     new_card(&mut app);
-    pick(&mut app, "place", "folder");
     app.ask(RETURN);
     let mut told = String::new();
     until(|| {
@@ -1107,7 +1262,6 @@ fn work_in_the_project_folder_without_a_word_is_a_tab_of_its_row() {
     assert_eq!(rows(&mut app), before, "{}", app.scene());
     // With words it is something of its own, in the same folder.
     new_card(&mut app);
-    pick(&mut app, "place", "folder");
     app.ask("commit Read the docs");
     app.ask(RETURN);
     until(|| app.row("local.Read_the_docs").is_some_and(|row| row.front));
@@ -1136,8 +1290,8 @@ fn orbit_with_pnpm(host: &Client) -> App {
     app
 }
 
-/// What the card of where the work goes says of the setup (0.31), where
-/// it says it: the card is opened first.
+/// What the details of a new branch say of the setup: they are opened
+/// first.
 fn setup_line(app: &mut App) -> Option<String> {
     options(app);
     let scene = app.scene();
@@ -1175,14 +1329,18 @@ fn the_page_says_the_setup_and_a_workspace_runs_it_first_once_its_project_says_s
     assert_eq!(ran.lines().count(), 1, "{ran}");
     assert!(ran.starts_with("pnpm install --frozen-lockfile in ") && !ran.trim_end().ends_with("/Orbit"), "{ran}");
     // In the project's own folder nothing new is made, and nothing is set
-    // up.
+    // up: a branch chosen and left again leaves nothing of itself.
     new_card(&mut app);
     until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
     pick(&mut app, "place", "folder");
-    assert_eq!(setup_line(&mut app), None, "{}", app.scene());
-    pick(&mut app, "place", "fresh");
-    assert_eq!(setup_line(&mut app).as_deref(), Some("pnpm install runs first ·"));
-    app.ask(ESCAPE);
+    assert!(!app.scene().contains("\nnew-setup page ") && !app.scene().contains("\nnew-options page "), "{}", app.scene());
+    app.ask("commit Read it");
+    app.ask(RETURN);
+    until(|| app.row("local.Read_it").is_some_and(|row| row.front));
+    let terminal = app.row("local.Read_it").unwrap().terminal;
+    until(|| host.ok(&["read", &terminal]).contains("told Read it"));
+    assert!(!host.ok(&["read", &terminal]).contains("pnpm install"), "{}", host.ok(&["read", &terminal]));
+    assert_eq!(std::fs::read_to_string(host.0.join("pnpm-ran")).unwrap(), ran);
 }
 
 #[test]
@@ -1190,7 +1348,7 @@ fn a_projects_setup_command_from_its_menu_leads_to_its_page_in_settings() {
     let host = Client::new();
     let mut app = orbit(&host);
     // Since 0.31 the row's menu has no Setup Command…: its page has the
-    // setup. The card of where the page's work goes leads there too.
+    // setup. The details of a new branch lead there too.
     let menu = app.menu_of("workspace local.Orbit");
     assert!(!menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
     app.ask(ESCAPE);
@@ -1257,22 +1415,21 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     new_card(&mut app);
-    // The computer's profiles in the agent picker the chip opens, where
-    // the card's chip had a menu; the form is in the strip. The list of
-    // models comes a moment after the page opened, and stays.
+    // The computer's profiles in the agent picker the chip opens; how it
+    // opens is beside it. The list of models comes a moment after the page
+    // opened, and stays.
     picker(&mut app);
     until(|| picker_column(&mut app, "model").iter().any(|model| model == "Haiku 5.5"));
     assert_eq!(picker_rows(&mut app), ["*Claude Code", "Codex", "Terminal only"]);
     assert_eq!(picker_column(&mut app, "model"), ["*Default", "Haiku 5.5"]);
-    assert!(app.scene().contains("\nbutton show-terminal ") && app.scene().lines().any(|l| l.starts_with("button show-terminal ") && l.ends_with(" shown")), "{}", app.scene());
+    assert_eq!(form(&mut app).as_deref(), Some("terminal"), "{}", app.scene());
     press_value(&mut app, "Haiku 5.5");
-    until(|| chip(&mut app, "agent") == "Haiku 5.5");
+    until(|| chip(&mut app, "agent") == "Claude Code | Haiku 5.5");
     // Its levels of effort, once it is chosen.
     until(|| picker_column(&mut app, "effort") == ["*Default", "Low", "High"]);
     press_value(&mut app, "High");
     close_picker(&mut app);
-    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
-    pick(&mut app, "place", "folder");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code | Haiku 5.5 · High");
     app.ask("commit In a Terminal");
     app.ask(RETURN);
     until(|| started(&host).ends_with("--model claude-haiku-5-5 --effort high -- In a Terminal"));
@@ -1283,28 +1440,26 @@ fn the_agents_chip_starts_it_with_the_model_and_effort_chosen_in_a_terminal_and_
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
     assert!(!host.0.join("config/profiles").exists());
     pick(&mut app, "agent", "As a Chat");
-    assert_eq!(chip(&mut app, "agent"), "Claude Code as a Chat");
-    // With a model named the chip says no more of the form.
+    assert_eq!((chip(&mut app, "agent").as_str(), form(&mut app).as_deref()), ("Claude Code", Some("chat")));
     pick(&mut app, "agent", "Haiku 5.5");
     pick(&mut app, "agent", "High");
-    assert_eq!(chip(&mut app, "agent"), "Haiku 5.5 · High");
+    assert_eq!((chip(&mut app, "agent").as_str(), form(&mut app).as_deref()), ("Claude Code | Haiku 5.5 · High", Some("chat")));
     // Codex can be a chat too: the form stays. Its stand-in's app-server
     // ends at once, so its list of models is empty, and the picker offers
     // it no model column, Default neither, as the menu offered none for an
     // agent whose list is empty. (An agent whose list has not come yet
     // looks the same.)
     pick(&mut app, "agent", "Codex");
-    assert_eq!(chip(&mut app, "agent"), "Codex as a Chat");
+    assert_eq!((chip(&mut app, "agent").as_str(), form(&mut app).as_deref()), ("Codex", Some("chat")));
     picker(&mut app);
     until(|| app.picks().iter().any(|row| row.starts_with('*') && row.contains("Codex")));
     assert!(picker_column(&mut app, "model").is_empty() && picker_column(&mut app, "effort").is_empty(), "{}", app.scene());
     close_picker(&mut app);
     // Back to Claude Code as it is set up, and then as chosen again.
     pick(&mut app, "agent", "Claude Code");
-    assert_eq!(chip(&mut app, "agent"), "Claude Code as a Chat");
+    assert_eq!((chip(&mut app, "agent").as_str(), form(&mut app).as_deref()), ("Claude Code", Some("chat")));
     pick(&mut app, "agent", "Haiku 5.5");
     pick(&mut app, "agent", "High");
-    pick(&mut app, "place", "folder");
     app.ask("commit As a chat");
     app.ask(RETURN);
     until(|| started(&host).contains("-p ") && started(&host).contains("--model claude-haiku-5-5 --effort high "));
@@ -1353,7 +1508,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     press_value(&mut app, "Haiku 5.5");
     press_value(&mut app, "Low");
     close_picker(&mut app);
-    assert_eq!(chip(&mut app, "agent"), "Work · Haiku 5.5 · Low");
+    assert_eq!(chip(&mut app, "agent"), "Claude Code · Work | Haiku 5.5 · Low");
     pick(&mut app, "agent", "In a Terminal");
     // Started through the profile: its arguments, the model chosen, and the
     // words in the agent's own.
@@ -1424,7 +1579,6 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
         if let Some(effort) = effort {
             pick(&mut app, "agent", effort);
         }
-        pick(&mut app, "place", "folder");
         app.ask(RETURN);
         until(|| args().trim() == args_then);
         until(|| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count() == tabs + 1);
@@ -1455,7 +1609,7 @@ fn a_page_that_is_open_says_and_starts_its_profile_as_it_is_set_up_since() {
     // Agents page of another window does: the chip says so by itself.
     host.ok(&["profiles", "set", "claude@work", "model", "claude-haiku-5-5"]);
     host.ok(&["profiles", "set", "claude@work", "effort", "low"]);
-    until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · Low");
+    until(|| chip(&mut app, "agent") == "Claude Code · Work | Haiku 5.5 · Low");
     // And what starts is what it says.
     pick(&mut app, "agent", "In a Terminal");
     app.ask("commit --fix the build");
@@ -1502,7 +1656,7 @@ fn the_tick_in_the_pages_picker_makes_what_is_chosen_the_accounts_own_and_the_pa
     until(|| std::fs::read_to_string(&file).unwrap() == set_up);
     // The list that says so comes after it, and changes nothing here.
     std::thread::sleep(std::time::Duration::from_millis(700));
-    assert_eq!((picker_column(&mut app, "model"), chip(&mut app, "agent").as_str()), (vec!["Default".to_owned(), "*Haiku 5.5".to_owned()], "Work · Haiku 5.5"));
+    assert_eq!((picker_column(&mut app, "model"), chip(&mut app, "agent").as_str()), (vec!["Default".to_owned(), "*Haiku 5.5".to_owned()], "Claude Code · Work | Haiku 5.5"));
     close_picker(&mut app);
     pick(&mut app, "agent", "In a Terminal");
     app.ask("commit --fix the build");
@@ -1522,7 +1676,7 @@ fn the_tick_in_the_pages_picker_makes_what_is_chosen_the_accounts_own_and_the_pa
 fn work_as_told(app: &mut App) {
     until(|| {
         pick(app, "agent", "Claude Code · Work");
-        let told = chip(app, "agent") == "Work · Haiku 5.5 · Low";
+        let told = chip(app, "agent") == "Claude Code · Work | Haiku 5.5 · Low";
         if !told {
             app.ask(ESCAPE);
             see(app, "\nworkspace local.Orbit ");
@@ -1533,13 +1687,13 @@ fn work_as_told(app: &mut App) {
 }
 
 /// The names of the files over the card's field, from the left.
-fn card_files(app: &mut App) -> Vec<String> {
+pub(super) fn card_files(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     scene.lines().filter_map(|l| l.strip_prefix("new-file ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().split(" | ").next().unwrap().to_owned()).collect()
 }
 
 /// Two pictures and a notes file, in a folder whose name has a space.
-fn three_files(host: &Client) -> [std::path::PathBuf; 3] {
+pub(super) fn three_files(host: &Client) -> [std::path::PathBuf; 3] {
     let shots = host.0.join("Screen Shots");
     std::fs::create_dir_all(&shots).unwrap();
     let files = [shots.join("login (1).png"), shots.join("b.png"), shots.join("notes.txt")];
@@ -1573,7 +1727,6 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     assert!(!app.scene().contains("new-workspace page "));
     new_card(&mut app);
     assert_eq!((words(&mut app), card_files(&mut app)), ("Fix the login".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
-    until(|| chip(&mut app, "place") == "New branch from main");
     app.ask(RETURN);
     // Named by the words alone; the paths go after them, as a drop into a
     // Terminal writes them.
@@ -1605,7 +1758,6 @@ fn a_chat_started_from_the_card_gets_its_pictures_and_files_with_its_first_messa
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
     assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
-    pick(&mut app, "place", "folder");
     app.ask(RETURN);
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
     let chat = host.ok(&["layout"]).lines().find_map(|l| l.strip_prefix("chat ")).unwrap().split(' ').next().unwrap().to_owned();
@@ -1642,7 +1794,6 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
         app.ask(&format!("paste-file {}", picture.display()));
         assert_eq!((words(&mut app).as_str(), card_files(&mut app)), ("Fix the login and the logout", vec!["Pasted Picture 1.png".to_owned(), "shot.png".to_owned()]));
     }
-    until(|| chip(&mut app, "place") == "New branch from main");
     app.ask(RETURN);
     until(|| app.row("local.Fix_the_login_and_the_logout").is_some_and(|row| row.front));
     let row = app.row("local.Fix_the_login_and_the_logout").unwrap();
@@ -1678,7 +1829,7 @@ fn named(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
+fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from_or_of_the_folder() {
     let host = Client::new();
     let mut app = orbit(&host);
     let orbit = host.0.join("Orbit");
@@ -1692,7 +1843,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     git(&host, &["commit", "-qm", "Scroll"]);
     git(&host, &["checkout", "-q", "main"]);
     new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
+    on_a_branch(&mut app, "main");
     // Not on main: only on the branch.
     app.ask("commit Look at @scr");
     until(|| app.scene().contains("\nnew-menu-none page "));
@@ -1704,7 +1855,7 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     see(&mut app, "picker card ");
     app.ask("commit scr");
     app.ask(RETURN);
-    assert_eq!(chip(&mut app, "place"), "New branch from fix/scroll");
+    assert!(place(&mut app).ends_with(" from fix/scroll"), "{}", app.scene());
     app.ask("commit o");
     until_scene(&mut app, |scene| scene.lines().filter_map(|l| l.strip_prefix("new-menu ")).any(|l| l.ends_with(" scroll.rs | src")));
     assert_eq!(named(&mut app), ["scroll.rs"]);
@@ -1761,7 +1912,7 @@ fn a_window_with_nothing_to_show_shows_the_page_on_its_project_until_something_i
 
 /// A folder that is no project yet: a repository with one commit where
 /// `git` says, else a plain folder.
-fn atlas(host: &Client, git: bool) {
+pub(super) fn atlas(host: &Client, git: bool) {
     let folder = host.0.join("Atlas");
     std::fs::create_dir_all(&folder).unwrap();
     for args in [&["init", "-q", "-b", "main"][..], &["commit", "-qm", "First", "--allow-empty"]].into_iter().filter(|_| git) {
@@ -1779,26 +1930,45 @@ fn atlas(host: &Client, git: bool) {
     }
 }
 
+/// The one thing the page asks for without a project, and what the row of
+/// it says while the folder chosen is read.
+fn asks_for_a_folder() -> String {
+    let computer = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+    format!("Choose a Folder… | A project is a folder on {computer}. Nothing in it is copied or moved.")
+}
+
 /// The window of a new library: no shell is opened, and the page asks for
 /// a folder.
-fn first_run(host: &Client) -> App {
+pub(super) fn first_run(host: &Client) -> App {
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "project") == "Choose a folder…");
+    until(|| half(&mut app, "choose") == asks_for_a_folder());
     app
+}
+
+/// What the page is headed with.
+pub(super) fn heading(app: &mut App) -> String {
+    let scene = app.scene();
+    let line = scene.lines().find_map(|line| line.strip_prefix("new-lead page ")).unwrap_or_else(|| panic!("no page: {scene}"));
+    line.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()
 }
 
 #[test]
 fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which_is_a_project_then() {
     let host = Client::new();
     let mut app = first_run(&host);
-    // Nothing was started, nothing was made a project; under the row of
-    // the composer, in the middle of its column, the page says where a
-    // shell is.
+    // Nothing was started, nothing was made a project; the page is headed
+    // with what it is for, and says under the card, in the middle of its
+    // column, where a shell is.
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
     assert!(!scene.contains("\npane ") && !scene.contains("\nbutton start-folder "), "{scene}");
+    assert_eq!(heading(&mut app), "New Work");
+    // Its strip has the page's tab alone, and the row on top of the list is
+    // lit, as no project's is.
+    assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")) && !scene.contains("\nbutton new-tab ") && !scene.contains("\nbutton panel "), "{scene}");
+    assert!(scene.contains("\nnew-workspace-lit sidebar "), "{scene}");
     // The key as the menus have it on this computer.
     let (says, key) = if cfg!(target_os = "macos") { ("⌘T", "11 100000 74 74 54") } else { ("Ctrl+Shift+T", "11 60000 14 74 54") };
     assert!(scene.lines().any(|l| l.starts_with("new-shell page ") && l.ends_with(&format!(" {says} opens a Terminal in your home folder"))), "{scene}");
@@ -1819,7 +1989,7 @@ fn a_new_library_opens_no_shell_and_command_t_opens_one_in_the_home_folder_which
     // Closed, the page stands on it, and says no more of ⌘T.
     host.ok(&["close", &terminal]);
     see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "project") != "Choose a folder…");
+    until(|| halves(&mut app).iter().any(|half| half.0 == "folder"));
     assert!(!app.scene().contains("\nnew-shell "), "{}", app.scene());
 }
 
@@ -1829,10 +1999,11 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     install_in(&host, ".local/bin/claude", AGENT);
     atlas(&host, true);
     let mut app = first_run(&host);
-    // No project: no place, no "@", nothing recent; Return asks for a folder.
+    // No project: one thing to choose, no "@", nothing recent; Return asks
+    // for a folder.
     let scene = app.scene();
-    assert!(!scene.contains("\nchip place ") && !scene.contains("\nnew-recent") && scene.contains(" Return asks for the folder to start in\n"), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Describe a task for Claude Code")), "{scene}");
+    assert!(halves(&mut app).len() == 1 && !scene.contains("\nnew-recent") && !scene.contains("\nchip project "), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do?")), "{scene}");
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
     app.ask("commit Fix the login @");
     assert!(!app.scene().contains("\nnew-menu"), "{}", app.scene());
@@ -1845,9 +2016,9 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     app.ask(RETURN);
     // The page on the project now, the words still there: the next Return
     // starts them.
-    until(|| chip(&mut app, "project") == "Atlas");
+    until(|| heading(&mut app) == "Atlas");
     assert_eq!(words(&mut app), "Fix the login");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| place(&mut app) == "Project Folder | On main, in your own files");
     assert!(app.scene().contains("new-workspace page ") && !app.scene().contains("\npane "), "{}", app.scene());
     app.ask(RETURN);
     until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
@@ -1857,10 +2028,10 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
 }
 
 /// The Core of a test's computer, stopped until this is dropped.
-struct HeldCore(String);
+pub(super) struct HeldCore(String);
 
 impl HeldCore {
-    fn hold(host: &Client) -> Self {
+    pub(super) fn hold(host: &Client) -> Self {
         let pid = std::fs::read_to_string(host.0.join("r/core.pid")).unwrap().trim().to_owned();
         assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
         Self(pid)
@@ -1873,6 +2044,11 @@ impl Drop for HeldCore {
     }
 }
 
+/// What the page says while its computer makes the folder chosen a project,
+/// and once Return waits for it.
+pub(super) const READING: &str = "Reading the Folder… | It becomes a project. Nothing in it is copied or moved.";
+pub(super) const WAITING: &str = "Reading the Folder… | The work starts once it is read.";
+
 #[test]
 fn while_the_folder_chosen_is_read_the_page_says_so_and_a_return_waits_for_it() {
     let host = Client::new();
@@ -1880,15 +2056,15 @@ fn while_the_folder_chosen_is_read_the_page_says_so_and_a_return_waits_for_it() 
     atlas(&host, true);
     let mut app = first_run(&host);
     app.ask("commit Fix the login");
-    app.click("chip project");
+    app.click("new-place choose");
     see(&mut app, "picker card ");
     app.ask("commit atlas");
     see(&mut app, " chosen Atlas | Git");
     // The computer is slow to make it a project.
     let held = HeldCore::hold(&host);
     app.ask(RETURN);
-    until(|| chip(&mut app, "place") == "Reading the folder…");
-    assert_eq!(chip(&mut app, "project"), "Choose a folder…");
+    until(|| half(&mut app, "choose") == READING);
+    assert_eq!(heading(&mut app), "New Work");
     // Its sheet put away, as the Mac's own panel goes once a folder is
     // chosen: the page is in front while the folder is read.
     // (The first Escape empties its field.)
@@ -1896,11 +2072,10 @@ fn while_the_folder_chosen_is_read_the_page_says_so_and_a_return_waits_for_it() 
         app.ask(ESCAPE);
         !app.scene().contains("\nfolders local ")
     });
-    assert_eq!(chip(&mut app, "place"), "Reading the folder…");
+    assert_eq!(half(&mut app, "choose"), READING);
     // Return says it waits, and nothing is started meanwhile.
     app.ask(RETURN);
-    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
-    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    until(|| half(&mut app, "choose") == WAITING);
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(app.scene().contains("new-workspace page ") && app.row("local.Fix_the_login").is_none(), "{}", app.scene());
     // Read, it starts there with the words.
@@ -1918,16 +2093,15 @@ fn without_an_agent_the_page_with_no_project_starts_a_terminal_in_the_folder_cho
     let mut app = first_run(&host);
     // The chip says the shell as the picker names it.
     assert_eq!(chip(&mut app, "agent"), "Terminal only");
-    // Its own chip asks for the folder too.
-    app.click("chip project");
+    app.click("new-place choose");
     see(&mut app, "picker card ");
     app.ask("commit atlas");
     see(&mut app, " chosen Atlas");
     app.ask(RETURN);
     until(|| app.scene().contains("/Atlas\n"));
     app.click("button pick-done");
-    until(|| chip(&mut app, "project") == "Atlas");
-    until(|| chip(&mut app, "place") == "In the project folder");
+    until(|| heading(&mut app) == "Atlas");
+    until(|| place(&mut app) == "Project Folder | Works in ~/Atlas itself. Without Git there are no branches.");
     app.ask(RETURN);
     until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") && app.scene().contains("\npane "));
     let row = app.row("local.Atlas").unwrap();
@@ -1940,7 +2114,7 @@ fn a_terminal_asked_for_while_its_folder_is_made_a_project_is_a_tab_of_the_proje
     let host = Client::new();
     atlas(&host, false);
     let mut app = first_run(&host);
-    app.click("chip project");
+    app.click("new-place choose");
     see(&mut app, "picker card ");
     app.ask("commit atlas");
     see(&mut app, " chosen Atlas");
@@ -1950,14 +2124,13 @@ fn a_terminal_asked_for_while_its_folder_is_made_a_project_is_a_tab_of_the_proje
     until(|| app.scene().contains("/Atlas\n"));
     let held = HeldCore::hold(&host);
     app.click("button pick-done");
-    until(|| chip(&mut app, "place") == "Reading the folder…");
+    until(|| half(&mut app, "choose") == READING);
     until(|| {
         app.ask(ESCAPE);
         !app.scene().contains("\nfolders local ")
     });
     app.ask(RETURN);
-    let says = |app: &mut App| app.scene().lines().find_map(|l| l.strip_prefix("new-return page ").map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()));
-    until(|| says(&mut app).as_deref() == Some("It starts once the folder is read"));
+    until(|| half(&mut app, "choose") == WAITING);
     // The computer makes it a project while the window is stopped, and is
     // slow again as the window goes on: the window has the answer to its
     // folder at once, and its list only once the computer answers again.
@@ -1966,7 +2139,7 @@ fn a_terminal_asked_for_while_its_folder_is_made_a_project_is_a_tab_of_the_proje
     until(|| host.ok(&["projects", "list"]).contains("/Atlas\""));
     let held = HeldCore::hold(&host);
     app.hold(false);
-    until(|| !app.scene().contains("new-workspace page ") || chip(&mut app, "project") == "Atlas");
+    until(|| !app.scene().contains("new-workspace page ") || heading(&mut app) == "Atlas");
     drop(held);
     until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") || app.scene().contains("\nworkspace local.Workspace_1 "));
     assert!(!app.scene().contains("\nworkspace local.Workspace_1 "), "{}", app.scene());
@@ -2007,7 +2180,8 @@ fn files_go_over_to_an_agent_in_a_terminal_of_another_computer_which_is_told_the
     see(&mut app, "\nworkspace studio.Orbit ");
     let [first, _, notes] = three_files(&pair.here);
     new_card(&mut app);
-    until(|| chip(&mut app, "project") == "Orbit" && chip(&mut app, "place") == "New branch from main");
+    until(|| chip(&mut app, "project") == "Orbit");
+    on_a_branch(&mut app, "main");
     app.ask("commit Look at @needl");
     until(|| named(&mut app) == ["needle.txt"]);
     app.ask(RETURN);
@@ -2188,7 +2362,7 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
     git(&host, &["commit", "-qm", "Login"]);
     let gate = Gate::close(&host);
     new_card(&mut app);
-    assert_eq!(chip(&mut app, "place"), "New branch");
+    pick(&mut app, "place", "own");
     app.ask("commit Look at @logi");
     see(&mut app, "\nnew-menu-none page ");
     assert!(app.scene().contains("Reading the project’s files…"), "{}", app.scene());
@@ -2200,7 +2374,7 @@ fn an_at_written_before_the_branches_are_read_names_files_once_they_are() {
 /// no account, and its computer reads that as signed out. Asked what its
 /// plan has left, it answers as the plan's own stand-in does, signed in
 /// unless `signed-out` is there.
-fn signed_in(host: &Client) {
+pub(super) fn signed_in(host: &Client) {
     install_in(host, "usage-claude", include_str!("../usage/claude.sh"));
     std::fs::rename(host.0.join(".local/bin/claude"), host.0.join(".local/bin/claude.chat")).unwrap();
     install_in(host, ".local/bin/claude", "#!/bin/sh\ncase \" $* \" in *\" --setting-sources \"*) exec \"$HOME/usage-claude\" \"$@\";; esac\nexec \"$HOME/.local/bin/claude.chat\" \"$@\"\n");
@@ -2210,7 +2384,7 @@ fn signed_in(host: &Client) {
 /// commit and a Terminal in it; Claude Code as installed and as Work, an
 /// account that adds `--chrome`; Codex and Antigravity; three
 /// conversations in Orbit, the newest one Work's.
-fn as_designed(host: &Client) {
+pub(super) fn as_designed(host: &Client) {
     use crate::made_up::{agent, claude, claude_conversation, codex_conversation, now};
     claude(&host.0);
     agent(&host.0, "codex");
@@ -2257,40 +2431,35 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
-    let arguments = |app: &mut App, said: &str| app.scene().lines().any(|l| l.starts_with("new-arguments page ") && l.ends_with(&format!(" {said}")));
     // What the agent was started with: a reading of its plan that comes
     // after it would leave its own words in claude.args.
     let args = || std::fs::read_to_string(host.0.join("claude.started")).unwrap_or_default();
-    // The account's own, which stand under the composer; a press on them
-    // opens the picker again. Nothing is typed in it.
     let typed = |app: &mut App| {
         new_card(app);
         pick(app, "agent", "Claude Code · Work");
-        until(|| arguments(app, "--chrome"));
         // The page has read its project, whose branches the places are.
         until(|| app.scene().lines().any(|line| line.starts_with("new-workspace page ") && !line.ends_with(" reading")));
     };
     typed(&mut app);
-    app.click("new-arguments page");
-    see(&mut app, "\nagent-picker choose ");
-    close_picker(&mut app);
-    // In a new branch, in one from a branch that is there, in the
-    // project's folder, and as a chat: the agent starts with the
-    // account's own, and the page says nothing against it.
-    for (n, (place, chat)) in [("", false), ("side", false), ("folder", false), ("", true)].into_iter().enumerate() {
+    // The account's own stand in the tip of its chip.
+    let (x, y) = app.center_of("chip agent");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    until(|| app.ask("tip").contains("--chrome"));
+    // In the project's folder, in a new branch, in one from a branch that
+    // is there, and as a chat: the agent starts with the account's own, and
+    // the page says nothing against it.
+    for (n, (at, chat)) in [("folder", false), ("own", false), ("side", false), ("folder", true)].into_iter().enumerate() {
         if n > 0 {
             typed(&mut app);
         }
-        match place {
-            "" => {}
-            "side" => {
-                pick(&mut app, "place", "branches");
-                see(&mut app, "picker card ");
-                app.ask("commit side");
-                app.ask(RETURN);
-                until(|| chip(&mut app, "place") == "New branch from side");
-            }
-            place => pick(&mut app, "place", place),
+        if at == "side" {
+            pick(&mut app, "place", "branches");
+            see(&mut app, "picker card ");
+            app.ask("commit side");
+            app.ask(RETURN);
+            until(|| place(&mut app).ends_with(" from side"));
+        } else {
+            pick(&mut app, "place", at);
         }
         if chat {
             pick(&mut app, "agent", "As a Chat");
@@ -2301,7 +2470,7 @@ fn a_profiles_own_arguments_reach_the_agent_wherever_the_page_starts_it() {
         app.ask(RETURN);
         until(|| args().contains("--chrome"));
         let started = args();
-        assert!(started.starts_with("--chrome ") && !started.contains("--add-dir"), "{place} {chat}: {started}");
+        assert!(started.starts_with("--chrome ") && !started.contains("--add-dir"), "{at} {chat}: {started}");
         assert!(!chat || started.contains("-p "), "{started}");
         let scene = app.scene();
         assert!(!scene.contains("\nnew-note ") && !scene.contains("new-workspace page "), "{scene}");
@@ -2329,36 +2498,50 @@ fn rect_after(line: &str, words: usize) -> [i32; 4] {
     [v[0], v[1], v[2], v[3]]
 }
 
+/// The page is in the place of the project's Terminals, and all around it
+/// is the project's: its row lit in the list, its tabs in the strip with
+/// the page's own after them, and the panel, closed until it is asked for,
+/// with its changes and files.
 #[test]
-fn the_page_takes_the_main_area_and_esc_gives_the_workspace_back() {
+fn the_page_takes_the_main_area_of_its_project_and_esc_gives_the_terminal_back() {
     let host = Client::new();
     let mut app = orbit(&host);
+    std::fs::write(host.0.join("Orbit/notes.md"), "not committed\n").unwrap();
     let pane = rect_of(&app.scene(), "pane 1 ");
+    let panel = app.scene().contains("\npanel right ");
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
     let scene = app.scene();
-    // Over the whole of the workspace's place: one tab of its own without
-    // ×, no Split; its row behind and New Work lit in the list.
     let page = rect_of(&scene, "new-workspace page ");
     assert!(page[0] <= pane[0] && page[1] <= pane[1] && page[0] + page[2] >= pane[0] + pane[2] && page[1] + page[3] >= pane[1] + pane[3], "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")), "{scene}");
-    assert!(!scene.contains("\nbutton split ") && !scene.contains("\nbutton 1.close ") && !scene.contains("\ntab 1 "), "{scene}");
-    assert!(scene.contains("\nnew-workspace-lit sidebar ") && !app.row("local.Orbit").unwrap().front, "{scene}");
-    // The panel beside it tells what comes, and its button puts it away.
-    see(&mut app, "\nbutton panel ");
-    if !app.scene().contains("\nnew-panel page ") {
-        app.click("button panel");
-    }
-    see(&mut app, "\nnew-panel page ");
-    assert!(app.scene().lines().any(|l| l.starts_with("new-panel page ") && l.ends_with(" Changes show once the workspace is made.")), "{}", app.scene());
+    // Its tabs are there, that of the page after them, in front and without
+    // a ×; what stands for a Terminal in front is not.
+    let (tab, own) = (rect_of(&scene, "tab 1 "), rect_after(scene.lines().find(|l| l.starts_with("tab-new page ")).unwrap(), 2));
+    assert!(tab[0] + tab[2] <= own[0] && scene.lines().any(|l| l.starts_with("tab-new ") && l.ends_with(" front New Work")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("tab 1 ") && l.contains(" back ")) && !scene.contains("\nbutton split "), "{scene}");
+    assert!(app.row("local.Orbit").unwrap().front && !scene.contains("\nnew-workspace-lit "), "{scene}");
+    assert_eq!(app.ask("window-title"), "ok New Work");
+    // The panel is closed at first, whatever it was beside the Terminal;
+    // its button opens it on the project's changes, with no Terminal asked.
+    assert!(!scene.contains("\npanel right ") && scene.contains("\nbutton panel "), "{scene}");
     app.click("button panel");
-    until(|| !app.scene().contains("\nnew-panel page "));
-    assert!(app.scene().contains("new-workspace page "));
-    // Esc gives the workspace back.
+    see(&mut app, "\npanel right ");
+    see(&mut app, " notes.md");
+    assert!(app.scene().contains("new-workspace page ") && app.scene().contains("\nship-file 0 "), "{}", app.scene());
+    app.click("button files");
+    see(&mut app, "\nexplorer-file notes.md ");
+    // Esc gives the Terminal back, and the panel as it was beside it.
+    app.click("new-lead page");
     app.ask(ESCAPE);
     until(|| !app.scene().contains("new-workspace page "));
-    see(&mut app, "\ntab 1 ");
-    assert!(app.row("local.Orbit").unwrap().front && !app.scene().contains("\ntab-new ") && !app.scene().contains("\nnew-workspace-lit sidebar "), "{}", app.scene());
+    let scene = app.scene();
+    assert!(scene.lines().any(|l| l.starts_with("tab 1 ") && l.contains(" front ")), "{scene}");
+    assert!(app.row("local.Orbit").unwrap().front && !scene.contains("\ntab-new ") && scene.contains("\npanel right ") == panel, "{scene}");
+    assert_eq!(rect_of(&scene, "pane 1 "), pane, "{scene}");
+    // Asked for again, it is closed again.
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    assert!(!app.scene().contains("\npanel right "), "{}", app.scene());
 }
 
 #[test]
@@ -2380,7 +2563,7 @@ fn going_to_a_tab_leaves_the_page_and_keeps_what_was_written() {
     see(&mut app, "new-workspace page ");
     assert_eq!(words(&mut app), "Half a thought");
     app.ask("key down 30 0 09 09 09");
-    until(|| app.scene().lines().any(|l| l.starts_with("chip project ") && l.contains(" focus ")));
+    until(|| app.scene().lines().any(|l| l.starts_with("chip agent ") && l.contains(" focus ")));
     app.ask("command 81");
     until(|| !app.scene().lines().any(|l| l.starts_with("chip ") && l.contains(" focus ")));
     app.ask("commit , and the rest");
@@ -2395,7 +2578,7 @@ fn the_page_lists_the_recent_conversations_of_its_project_and_resumes_one() {
     // Newest first, each with its agent and when; Work's says whose.
     let rows: Vec<String> = scene.lines().filter_map(|l| l.strip_prefix("new-recent ")).filter(|l| !l.starts_with("heading ") && !l.starts_with("all ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect();
     assert_eq!(rows, ["claude | Make the retry test wait for the upload to end | Work · 2h", "codex | Why does the resize redraw twice? | 1d", "claude | Notes for the next release | 4d"], "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-recent-heading page ") && l.ends_with(" Recent in Orbit")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-heading page ") && l.ends_with(" Recent")), "{scene}");
     let all = if cfg!(target_os = "linux") { " All Conversations Ctrl+Shift+Y" } else { " All Conversations ⌘Y" };
     assert!(scene.lines().any(|l| l.starts_with("new-recent-all page ") && l.ends_with(all)), "{scene}");
     // A row is resumed by a press on it, with no button of its own
@@ -2430,32 +2613,31 @@ fn a_project_without_conversations_has_no_recent_ones_on_the_page() {
     let mut app = orbit(&host);
     app.ask("command 81");
     see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "place") == "New branch from main");
+    until(|| half(&mut app, "branch") == "New Branch | From main, in a folder of its own");
     std::thread::sleep(std::time::Duration::from_millis(300));
     let scene = app.scene();
-    // Nothing under the composer: no recent ones, and no line (0.32).
-    assert!(!scene.contains("\nnew-recent") && !scene.contains("\nnew-return "), "{scene}");
+    // Nothing under the card: no recent ones, and no line.
+    assert!(!scene.contains("\nnew-recent") && !scene.contains("\nnew-note "), "{scene}");
 }
 
-/// With a project nothing under the composer says what Return does
-/// (0.32): empty, typed or with a file, the recent conversations stand
-/// right under it.
+/// With a project nothing under the card says what Return does: empty,
+/// typed or with a file, the recent conversations stand right under it.
 #[test]
-fn with_a_project_the_recent_conversations_stand_right_under_the_composer() {
+fn with_a_project_the_recent_conversations_stand_right_under_the_card() {
     let host = Client::new();
     let mut app = designed_page(&host, 1360, 850);
     let [first, _, _] = three_files(&host);
     let under = |app: &mut App| {
         let scene = app.scene();
         let (composer, heading) = (rect_of(&scene, "new-composer page "), rect_of(&scene, "new-recent-heading page "));
-        assert!(!scene.contains("\nnew-return "), "{scene}");
+        assert!(!scene.contains("\nnew-note "), "{scene}");
         heading[1] - (composer[1] + composer[3])
     };
-    // 24 points, at a scale of 2.
-    assert_eq!(under(&mut app), 48);
+    // 26 points, at a scale of 2.
+    assert_eq!(under(&mut app), 52);
     app.ask("commit Fix the build");
     assert_eq!(words(&mut app), "Fix the build");
-    assert_eq!(under(&mut app), 48);
+    assert_eq!(under(&mut app), 52);
     for _ in 0.."Fix the build".len() {
         app.ask("key down 33 0 7f 7f 7f");
     }
@@ -2463,13 +2645,13 @@ fn with_a_project_the_recent_conversations_stand_right_under_the_composer() {
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
     assert_eq!(card_files(&mut app), ["login (1).png"]);
-    assert_eq!(under(&mut app), 48);
+    assert_eq!(under(&mut app), 52);
 }
 
 #[test]
 fn a_low_or_narrow_window_cuts_nothing_of_the_page() {
     // What a line of the page says it covers, after how many words.
-    const PARTS: [(&str, usize); 11] = [("new-lead page ", 2), ("new-composer page ", 2), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-arguments page ", 2), ("new-recent-heading page ", 2), ("new-recent ", 2), ("new-setup page ", 2)];
+    const PARTS: [(&str, usize); 11] = [("new-lead page ", 2), ("new-composer page ", 2), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("new-form ", 2), ("button start ", 2), ("new-place ", 2), ("new-recent-heading page ", 2), ("new-recent ", 2), ("new-words field ", 2)];
     for (width, height) in [(700, 850), (1360, 500), (700, 500)] {
         let host = Client::new();
         let mut app = designed_page(&host, width, height);
@@ -2487,252 +2669,4 @@ fn a_low_or_narrow_window_cuts_nothing_of_the_page() {
         // The composer and Start are always there.
         assert!(scene.contains("\nnew-composer page ") && scene.contains("\nbutton start "), "{scene}");
     }
-}
-
-/// Pictures of the page in the three themes, as the design shows it and
-/// as it changes, with what the seam says of each beside it.
-#[test]
-#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_the_page"]
-fn pictures_of_the_page() {
-    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
-    let folder = std::path::PathBuf::from(folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let shoot = |app: &mut App, name: &str| {
-        for theme in ["oled", "dark", "light"] {
-            // The look of the computer comes back a moment later and
-            // chooses its own theme: the theme is chosen after it.
-            app.ask(if theme == "light" { "appearance light" } else { "appearance dark" });
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            app.ask(&format!("theme {theme}"));
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let path = folder.join(format!("{theme}-{name}.png"));
-            app.ask(&format!("frame {}", path.display()));
-            std::fs::write(folder.join(format!("{theme}-{name}.txt")), app.scene()).unwrap();
-        }
-    };
-    let ready = |app: &mut App| {
-        until(|| app.scene().contains("\nnew-recent 2 "));
-        until(|| chip(app, "place") == "New branch from main");
-    };
-    // As the design shows it; then with a task and two files; the
-    // picker open on it; the shell chosen; a start refused.
-    let host = Client::new();
-    as_designed(&host);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1360 850");
-    see(&mut app, "\nworkspace local.Orbit ");
-    app.click("button new-workspace");
-    see(&mut app, "new-workspace page ");
-    ready(&mut app);
-    // Work, with a model and an effort, as the design has it.
-    pick(&mut app, "agent", "Claude Code · Work");
-    pick(&mut app, "agent", "Haiku 5.5");
-    pick(&mut app, "agent", "High");
-    until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
-    shoot(&mut app, "new");
-    // As a chat, as the design has it chosen.
-    app.click("button show-chat");
-    until(|| app.scene().lines().any(|l| l.starts_with("button show-chat ") && l.ends_with(" shown")));
-    shoot(&mut app, "new-chat");
-    app.click("button show-terminal");
-    until(|| app.scene().lines().any(|l| l.starts_with("button show-terminal ") && l.ends_with(" shown")));
-    let [first, _, notes] = three_files(&host);
-    app.ask("commit Make the retry test wait for the upload to end, as the log says");
-    let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
-    app.ask(&format!("drop {} {}\tfile:{}\tfile:{}", x + 12, y + h - 12, first.display(), notes.display()));
-    until(|| card_files(&mut app).len() == 2);
-    shoot(&mut app, "task-and-files");
-    picker(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    shoot(&mut app, "picker");
-    app.pick("Terminal only");
-    close_picker(&mut app);
-    shoot(&mut app, "shell");
-    pick(&mut app, "agent", "Codex");
-    std::fs::write(host.0.join("Moonship Workspaces"), "").unwrap();
-    app.ask(RETURN);
-    see(&mut app, "\nnew-note wrong ");
-    shoot(&mut app, "refused");
-    std::fs::remove_file(host.0.join("Moonship Workspaces")).unwrap();
-    // Narrow, low, and both.
-    app.ask(ESCAPE);
-    for (name, width, height) in [("narrow", 700, 850), ("low", 1360, 500)] {
-        app.ask(&format!("resize {width} {height}"));
-        app.ask("command 81");
-        see(&mut app, "new-workspace page ");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        shoot(&mut app, name);
-        app.ask(ESCAPE);
-    }
-    drop(app);
-    // A project with no conversation yet.
-    let host = Client::new();
-    as_designed(&host);
-    for home in [".claude", ".claude-work", ".codex"] {
-        let _ = std::fs::remove_dir_all(host.0.join(home).join(if home == ".codex" { "sessions" } else { "projects" }));
-    }
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1360 850");
-    see(&mut app, "\nworkspace local.Orbit ");
-    app.ask("command 81");
-    see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "place") == "New branch from main");
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "no-recent");
-    drop(app);
-    // A project of another computer.
-    let pair = Pair::new();
-    as_designed(&pair.there);
-    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("resize 1360 850");
-    until(|| app.row("studio.Orbit").is_some());
-    app.click("workspace studio.Orbit");
-    see(&mut app, "new-workspace page ");
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    shoot(&mut app, "other-computer");
-    drop(app);
-    drop(pair);
-    // A window with nothing to show: the page, on its project.
-    let host = Client::new();
-    as_designed(&host);
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1360 850");
-    see(&mut app, "\nworkspace local.Orbit ");
-    until(|| {
-        let scene = app.scene();
-        for pane in scene.lines().filter_map(|l| l.strip_prefix("pane ")).filter_map(|l| l.split(' ').next()) {
-            let _ = host.run(&["close", pane]);
-        }
-        scene.contains("new-workspace page ") && !scene.contains("\npane ")
-    });
-    ready(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "empty");
-    drop(app);
-    // A computer with no project yet; then the folder chosen being read,
-    // with Return pressed.
-    let host = Client::new();
-    install_in(&host, ".local/bin/claude", AGENT);
-    atlas(&host, true);
-    let mut app = first_run(&host);
-    app.ask("resize 1360 850");
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "no-project");
-    app.ask("commit Fix the login");
-    app.click("chip project");
-    see(&mut app, "picker card ");
-    app.ask("commit atlas");
-    see(&mut app, " chosen Atlas | Git");
-    let held = HeldCore::hold(&host);
-    app.ask(RETURN);
-    until(|| chip(&mut app, "place") == "Reading the folder…");
-    until(|| {
-        app.ask(ESCAPE);
-        !app.scene().contains("\nfolders local ")
-    });
-    app.ask(RETURN);
-    see(&mut app, " It starts once the folder is read\n");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    shoot(&mut app, "reading");
-    drop(held);
-    drop(app);
-    // A profile its computer read as signed out, with words written; and
-    // the page once more after Return opened its sign-in.
-    let host = Client::new();
-    as_designed(&host);
-    std::fs::write(host.0.join("signed-out"), "").unwrap();
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1360 850");
-    see(&mut app, "\nworkspace local.Orbit ");
-    app.click("button new-workspace");
-    see(&mut app, "new-workspace page ");
-    ready(&mut app);
-    pick(&mut app, "agent", "Claude Code · Work");
-    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
-    app.ask("commit Make the retry test wait for the upload to end");
-    shoot(&mut app, "signed-out");
-    app.ask(RETURN);
-    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
-    app.ask("command 81");
-    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    shoot(&mut app, "signing-in");
-}
-
-#[test]
-#[ignore = "pictures, made by hand: MOONSHIP_PAGE_PICTURES=<folder> cargo test --test bridges -- --ignored pictures_of_where_the_page_stands"]
-fn pictures_of_where_the_page_stands() {
-    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
-    let folder = std::path::PathBuf::from(folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let shoot = |app: &mut App, name: &str| {
-        app.ask("appearance dark");
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        app.ask("theme oled");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        app.ask(&format!("frame {}", folder.join(format!("oled-{name}.png")).display()));
-        std::fs::write(folder.join(format!("oled-{name}.txt")), app.scene()).unwrap();
-    };
-    for (width, height) in [(980, 610), (1600, 1000)] {
-        // As the design shows it.
-        let host = Client::new();
-        as_designed(&host);
-        let mut app = App::start(&host, &["app", "--control"]);
-        app.ask(&format!("resize {width} {height}"));
-        see(&mut app, "\nworkspace local.Orbit ");
-        app.click("button new-workspace");
-        see(&mut app, "new-workspace page ");
-        until(|| app.scene().contains("\nnew-recent 2 "));
-        until(|| chip(&mut app, "place") == "New branch from main");
-        pick(&mut app, "agent", "Claude Code · Work");
-        pick(&mut app, "agent", "Haiku 5.5");
-        pick(&mut app, "agent", "High");
-        until(|| chip(&mut app, "agent") == "Work · Haiku 5.5 · High");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        shoot(&mut app, &format!("new-{width}x{height}"));
-        // The picker and the menu of "@" under the composer where it stands.
-        picker(&mut app);
-        std::thread::sleep(std::time::Duration::from_millis(600));
-        shoot(&mut app, &format!("picker-{width}x{height}"));
-        close_picker(&mut app);
-        app.ask("commit Look at @");
-        until(|| app.scene().contains("\nnew-menu"));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        shoot(&mut app, &format!("at-{width}x{height}"));
-        drop(app);
-        // A project with no conversation yet.
-        let host = Client::new();
-        as_designed(&host);
-        for home in [".claude", ".claude-work", ".codex"] {
-            let _ = std::fs::remove_dir_all(host.0.join(home).join(if home == ".codex" { "sessions" } else { "projects" }));
-        }
-        let mut app = App::start(&host, &["app", "--control"]);
-        app.ask(&format!("resize {width} {height}"));
-        see(&mut app, "\nworkspace local.Orbit ");
-        app.ask("command 81");
-        see(&mut app, "new-workspace page ");
-        until(|| chip(&mut app, "place") == "New branch from main");
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        shoot(&mut app, &format!("no-recent-{width}x{height}"));
-        drop(app);
-    }
-    // Narrow, the row with what Return does while a profile is signed in.
-    let host = Client::new();
-    as_designed(&host);
-    std::fs::write(host.0.join("signed-out"), "").unwrap();
-    let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 980 610");
-    see(&mut app, "\nworkspace local.Orbit ");
-    app.click("button new-workspace");
-    see(&mut app, "new-workspace page ");
-    until(|| chip(&mut app, "place") == "New branch from main");
-    pick(&mut app, "agent", "Claude Code · Work");
-    until(|| chip(&mut app, "agent").ends_with(" · Sign in"));
-    app.ask("commit Make the retry test wait for the upload to end");
-    app.ask(RETURN);
-    until(|| !app.scene().contains("new-workspace page ") && app.scene().contains("\npane "));
-    app.ask("command 81");
-    see(&mut app, " Finish the sign-in in its Terminal, then press Return\n");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    shoot(&mut app, "signing-in-980x610");
 }

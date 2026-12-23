@@ -1623,7 +1623,8 @@ impl NewWorkspace {
             Part::Resume(_) => Outcome::Stay,
             Part::Project | Part::Agent => {
                 self.held = None;
-                let rect = if part == Part::Agent { Some(form.card.agent) } else { form.project };
+                // The agents open under the card, as wide as it.
+                let rect = if part == Part::Agent { Some(form.card.rect) } else { form.project };
                 rect.map_or(Outcome::Stay, |rect| Outcome::Menu(part, rect))
             }
         }
