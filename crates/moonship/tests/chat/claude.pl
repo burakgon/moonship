@@ -78,9 +78,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # that, `odd` has another key under the list, `stuck` opens no other
     # conversation, `heavy` opens one after a while and `hook` after longer
     # than anybody waits, its prompt empty meanwhile; `screen` draws a plan it
-    # asks about as in the full screen, `dull` does nothing on the next Return
-    # in a dialog; and of its mod, `forbidden` refuses it each thing and
-    # `mute` ends its program as it is asked for one.
+    # asks about as in the full screen, and has it written down as it asks,
+    # `dull` does nothing on the next Return in a dialog; and of its mod,
+    # `forbidden` refuses it each thing and `mute` ends its program as it is
+    # asked for one.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -338,13 +339,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $record->(sessionSince => int(Time::HiRes::time() * 1000));
         if ($slow) { ($slow, $late) = (0, 1) } else { $report->() }
     };
+    my $used = sub {
+        my ($id, $name, $input) = @_;
+        $json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => $name, input => $input }] } }) . "\n";
+    };
     # A question answered, the next is shown, and at last it is told.
     my $over = sub {
         my ($told, $refused) = @_;
         my $plan = $ask->{plan};
         my $input = defined $plan ? { plan => $plan } : { questions => $ask->{questions} };
         my $name = defined $plan ? 'ExitPlanMode' : 'AskUserQuestion';
-        my $id = $ask->{id};
+        my ($id, $written) = @$ask{qw(id written)};
         # As Claude Code keeps them: what was answered to which question, or
         # with a no what was said to do instead.
         my $result = "The user doesn't want to proceed with this tool use.";
@@ -357,7 +362,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $result = $told unless $refused || $kept eq "Error: $result";
         $ask = undef;
         logged($refused ? 'declined' : "answers $told");
-        $write->($json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => $name, input => $input }] } }) . "\n"
+        $write->(($written ? '' : $used->($id, $name, $input))
             . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $result, is_error => $result eq $told ? JSON::PP::false : JSON::PP::true }] }, toolUseResult => $kept }) . "\n"
             . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
                 : $json->encode({ type => 'assistant', uuid => "at-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { id => "mt-$id", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Told: $told" }] } })) . "\n");
@@ -733,7 +738,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
             open my $to, '>:encoding(UTF-8)', $path or die "$path: $!"; print $to $kept; close $to;
             $ask = { id => "$$-" . ++$n, plan => $shown, cursor => 0, words => '' };
             $write->($json->encode({ type => 'user', uuid => "ua-$ask->{id}", timestamp => '2026-12-16T15:00:06.000Z', message => { role => 'user', content => 'Plan it' } }) . "\n"
-                . qq({"parentUuid":"ua-$ask->{id}","isSidechain":false,"attachment":{"type":"plan_mode","reminderType":"full","isSubAgent":false,"planFilePath":"$path","planExists":false},"type":"attachment","uuid":"up-$ask->{id}","timestamp":"2026-12-16T15:00:06.000Z"}\n));
+                . qq({"parentUuid":"ua-$ask->{id}","isSidechain":false,"attachment":{"type":"plan_mode","reminderType":"full","isSubAgent":false,"planFilePath":"$path","planExists":false},"type":"attachment","uuid":"up-$ask->{id}","timestamp":"2026-12-16T15:00:06.000Z"}\n)
+                . ($told_to{screen} ? $used->($ask->{id}, 'ExitPlanMode', { plan => $kept, planFilePath => $path }) : ''));
+            $ask->{written} = $told_to{screen};
             print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64('approve plan', '') . "\e\\";
             $working = 1; $draw->(); next
         }

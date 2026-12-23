@@ -1163,14 +1163,13 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     // The words are the person's, once.
     assert!(after.contains(&format!(r#"{{"id":"{first}-words","kind":"user""#)) && !after.contains(r#""id":"toolu_"#), "{after}");
     // What the transcript has of it is the same item, not one more.
-    let ids = |lines: &str| lines.split(r#"{"id":"planned-"#).skip(1).map(|l| l.split('"').next().unwrap().to_owned()).collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(ids(&(before + &after)).len(), 1, "{after}");
+    assert_eq!(plan_ids(&(before + &after)).len(), 1, "{after}");
     // Nothing of it went as a message besides.
     assert!(!after.contains(r#""state":"waiting""#) && !log(&ms).contains("dropped"), "{after}\n{}", log(&ms));
     ms.ok(&["write", &id, "plan parts\r"]);
     // Asked again, it stands there again.
     let again = client.until(|l| l.contains("Start on this plan?")).join("\n");
-    assert!(ids(&again).iter().all(|id| id.ends_with("-1")) && ids(&again).len() == 1, "{again}");
+    assert!(plan_ids(&again).iter().all(|id| id.ends_with("-1")) && plan_ids(&again).len() == 1, "{again}");
     let (second, _) = card(&mut client, &again, "Start on this plan?");
     // Words with a yes are the next message: nothing that is said is lost.
     let started = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{second}","choice":"2","words":"And keep it short."}}"#)).join("\n");
@@ -1199,13 +1198,18 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     // of what cannot be read.
     ms.ok(&["write", &id, "plan parts other\r"]);
     let lines = client.until(|l| l.contains("Start on this plan?")).join("\n");
-    assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"planned-"#) && ids(&lines).is_empty(), "{lines}");
+    assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"planned-"#) && plan_ids(&lines).is_empty(), "{lines}");
 }
 
 /// A plan with a line that reads as one of the dialog's own, and what notes
 /// on its lines begin with.
 const SHORT: &str = "# Plan: say the number\n\n1. Write it\n2. Show 20 more lines\n";
 const NOTES: &str = "My notes on your plan. The quoted lines are the plan's.";
+
+/// The plans that `lines` tell, by their ids without what those begin with.
+fn plan_ids(lines: &str) -> std::collections::BTreeSet<&str> {
+    lines.split(r#"{"id":"planned-"#).skip(1).filter_map(|l| l.split('"').next()).collect()
+}
 
 /// Writes down the plan the stand-in asks about once it is told `plan NAME`.
 fn plans(ms: &Moonship, name: &str, plan: &str) {
@@ -1245,6 +1249,8 @@ fn answers_as_one_types(ms: &Moonship, id: &str, client: &mut Client, answer: &s
 /// one of the dialog's own, and where it is longer than the screen, whether
 /// that shows its end or, as the full screen, its beginning. Nothing a person
 /// types there meanwhile is among it: that goes on after it, into the prompt.
+/// In the conversation it stands under the one plan it is about, in the turn
+/// that goes on with it.
 #[test]
 fn what_is_said_of_a_plan_goes_whole_and_alone_into_its_row_in_the_terminal() {
     let ms = agents();
@@ -1260,14 +1266,18 @@ fn what_is_said_of_a_plan_goes_whole_and_alone_into_its_row_in_the_terminal() {
             told_to(&ms, &id, "screen");
         }
         ms.ok(&["write", &id, "\x15plan short\r"]);
-        let (ask, _) = card(&mut client, "", "Start on this plan?");
+        let before = client.until(|l| l.contains(r#""state":"open""#) && l.contains("Start on this plan?")).join("\n");
+        let (ask, asked) = card(&mut client, &before, "Start on this plan?");
         let said = words.replace('\n', "\\n");
         let told = answers_as_one_types(&ms, &id, &mut client, &format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"{said}"}}"#));
         assert!(told.contains(r#""ok":true"#), "{told}\n{}\n{}", ms.ok(&["read", &id]), log(&ms));
         let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
         assert!(after.contains(&format!(r#""text":"Told: to change: {said}""#)), "{after}");
         // Said once, by the person, and what was typed is in the prompt.
-        assert!(after.contains(&format!(r#"{{"id":"{ask}-words","kind":"user""#)) && !log(&ms).contains("dropped"), "{after}\n{}", log(&ms));
+        assert!(!log(&ms).contains("dropped"), "{after}\n{}", log(&ms));
+        let told = item(&after, &format!("{ask}-words")).unwrap_or_else(|| panic!("{after}"));
+        assert!(told.contains(r#""kind":"user""#) && field(told, "turn") == field(&asked, "turn") && asked.contains(r#""turn":""#), "{told}\n{asked}");
+        assert_eq!(plan_ids(&(before + &after)).len(), 1, "{after}");
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("❯ x")));
     }
 }

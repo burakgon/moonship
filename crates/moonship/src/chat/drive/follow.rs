@@ -970,7 +970,12 @@ impl Driver for Follow {
             }
             if let Some(words) = answer.str("words").filter(|w| !w.trim().is_empty()) {
                 self.change = Some(words.to_owned());
-                self.events.push(Event::Set(said_with(ask, words, "sent")));
+                let mut said = said_with(ask, words, "sent");
+                // Its turn goes on with them: what it says then stands after.
+                if let Some(turn) = ask.str("turn") {
+                    said.set("turn", turn);
+                }
+                self.events.push(Event::Set(said));
             }
             return Ok(true);
         }

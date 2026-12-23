@@ -464,14 +464,22 @@ impl Transcript {
         self.set(item);
     }
 
-    /// A plan Claude asks to start on, as words it says: the same item when
-    /// it asks and once the transcript has it, another each time it asks.
+    /// The plan Claude asks to start on now, as words it says: the same item
+    /// as the transcript has of it, written down as it asked or once it was
+    /// answered, and another each time it asks.
     pub fn planned(&self, plan: &str) -> J {
+        let written = |(_, name, input): &&(String, String, J)| name == "ExitPlanMode" && input.str("plan").is_some_and(|asked| asked.trim() == plan.trim());
+        self.plan_of(plan, self.asked.iter().filter(written).count())
+    }
+
+    /// The text of a plan it asks to start on, of which it wrote down `open`
+    /// that wait for their answer.
+    fn plan_of(&self, plan: &str, open: usize) -> J {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         plan.trim().hash(&mut hash);
         let same = format!("planned-{:016x}", hash.finish());
-        let before = self.plans.iter().filter(|id| id.starts_with(&same)).count();
+        let before = self.plans.iter().filter(|id| id.starts_with(&same)).count().saturating_sub(open);
         let item = super::plan_text(&format!("{same}-{before}"), plan.trim());
         match self.turn_id() {
             Some(turn) => item.with("turn", turn),
@@ -609,7 +617,7 @@ impl Transcript {
             "AskUserQuestion" => return,
             "ExitPlanMode" => {
                 if let Some(plan) = input.str("plan").filter(|plan| !plan.trim().is_empty()) {
-                    let item = self.planned(plan);
+                    let item = self.plan_of(plan, 0);
                     self.plans.extend(item.str("id").map(str::to_owned));
                     self.set(item);
                 }
@@ -926,6 +934,31 @@ mod tests {
         ]);
         let [ran] = &items[..] else { panic!("{items:?}") };
         assert_eq!((ran.str("title"), ran.str("by"), ran.num("began"), ran.num("ms")), (Some("You ran"), Some("you"), iso_ms("2026-12-16T23:13:11.000Z"), Some(2500.0)), "{}", ran.text());
+    }
+
+    /// Claude Code 2.1.357 writes a plan down as it asks about it, one of
+    /// before did once it was answered: it is the card's in both, and the
+    /// same plan asked about again is another.
+    #[test]
+    fn a_plan_is_one_item_whenever_it_was_written_down() {
+        let asks = |n: u32| format!(r##"{{"type":"assistant","uuid":"a{n}","timestamp":"2026-12-16T23:13:13.265Z","message":{{"id":"m{n}","content":[{{"type":"tool_use","id":"toolu_{n}","name":"ExitPlanMode","input":{{"plan":"# Plan\n\n1. Look\n"}}}}],"stop_reason":"tool_use"}}}}"##);
+        let answered = |n: u32| format!(r#"{{"type":"user","uuid":"r{n}","timestamp":"2026-12-16T23:13:21.298Z","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{n}","type":"tool_result","content":"User has approved your plan."}}]}}}}"#);
+        let mut reader = Transcript::default();
+        let mut reads = |lines: &[String]| {
+            lines.iter().for_each(|line| reader.line(line.as_bytes()));
+            let told = reader.take().into_iter().filter_map(|event| match event {
+                Event::Set(item) if item.flag("plan") => item.str("id").map(str::to_owned),
+                _ => None,
+            });
+            (told.collect::<Vec<_>>(), reader.planned("# Plan\n\n1. Look").str("id").unwrap().to_owned())
+        };
+        let (told, first) = reads(&[asks(1)]);
+        assert_eq!(told, [first.as_str()]);
+        let (told, second) = reads(&[answered(1)]);
+        assert!(told.is_empty() && second != first, "{second}");
+        let (told, third) = reads(&[asks(2), answered(2)]);
+        assert_eq!(told, [second.as_str()]);
+        assert!(third != second && third != first, "{third}");
     }
 
     #[test]
