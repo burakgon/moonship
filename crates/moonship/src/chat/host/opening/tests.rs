@@ -15,6 +15,8 @@ use std::rc::Rc;
 struct Program {
     session: String,
     events: Vec<Event>,
+    /// What each look at it brings, before all of `events` at once.
+    looks: std::collections::VecDeque<Vec<Event>>,
     asked: Vec<Open>,
     sent: Vec<String>,
     /// Why it cannot be asked now, known at once.
@@ -44,7 +46,8 @@ impl Driver for There {
         Ok(())
     }
     fn events(&mut self) -> Vec<Event> {
-        std::mem::take(&mut self.0.borrow_mut().events)
+        let mut program = self.0.borrow_mut();
+        program.looks.pop_front().unwrap_or_else(|| std::mem::take(&mut program.events))
     }
     fn over(&self) -> bool {
         self.0.borrow().over
@@ -233,6 +236,31 @@ fn a_client_who_has_the_number_of_a_line_that_closed_is_heard() {
     let mut events = [EMPTY; 4];
     let heard = host.kq.wait(&mut events, Some(Duration::from_secs(5))).unwrap();
     assert!(events[..heard].iter().any(|event| host.clients.contains_key(&(event.ident as RawFd))));
+}
+
+/// What comes at the very moment a client joins is told them too: they have
+/// all of it until then at once, and what comes from then on after it.
+#[test]
+fn a_client_misses_nothing_that_comes_as_they_join() {
+    let mut read = read(&name("joins"), "", &SAID);
+    let note = |n: usize| Event::Set(J::obj().with("id", format!("note-{n}")).with("kind", "note").with("text", format!("Note {n}.")));
+    // Each time the loop turns there is one more of them.
+    read.there.0.borrow_mut().looks = (0..4).flat_map(|n| [vec![note(n)], Vec::new()]).collect();
+    let host = &mut read.host;
+    host.listener.set_nonblocking(true).unwrap();
+    let mut window = UnixStream::connect(&host.path).unwrap();
+    host.accept();
+    window.write_all(b"{\"hello\":1}\n").unwrap();
+    let fd = *host.clients.keys().next().unwrap();
+    host.read(fd);
+    while !read.there.0.borrow().looks.is_empty() {
+        host.settle();
+    }
+    window.set_nonblocking(true).unwrap();
+    let mut told = String::new();
+    let _ = std::io::Read::read_to_string(&mut window, &mut told);
+    let missed: Vec<usize> = (0..4).filter(|n| !told.contains(&format!("Note {n}."))).collect();
+    assert!(told.contains(r#""ready":true"#) && missed.is_empty(), "missed {missed:?}: {told}");
 }
 
 const WENT: &str = "Went back to before “fix the tests”. The files stay as they are.";

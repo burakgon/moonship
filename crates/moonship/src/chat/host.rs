@@ -734,22 +734,7 @@ impl Host {
         // A conversation followed is the Terminal's to keep awake.
         self.awake((working || behind) && !self.driver.follows());
         self.talk.publish_state();
-        let lines = self.talk.take_out();
-        if !lines.is_empty() {
-            self.stirred = true;
-            let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
-            for line in &lines {
-                bytes.extend_from_slice(line.as_bytes());
-                bytes.push(b'\n');
-            }
-            let fds: Vec<RawFd> = self.clients.iter().filter(|(_, c)| c.ready).map(|(&fd, _)| fd).collect();
-            for fd in fds {
-                if let Some(client) = self.clients.get_mut(&fd) {
-                    client.outbox.extend_from_slice(&bytes);
-                }
-                self.flush(fd);
-            }
-        }
+        self.tell_all();
         // The answers the panels waited for go to whoever asked.
         for (key, line) in self.talk.take_later() {
             let Some(fd) = self.later.remove(&key) else { continue };
@@ -774,6 +759,27 @@ impl Host {
             _ => None,
         };
         self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
+    }
+
+    /// Tells every client who has joined what changed.
+    fn tell_all(&mut self) {
+        let lines = self.talk.take_out();
+        if lines.is_empty() {
+            return;
+        }
+        self.stirred = true;
+        let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+        for line in &lines {
+            bytes.extend_from_slice(line.as_bytes());
+            bytes.push(b'\n');
+        }
+        let fds: Vec<RawFd> = self.clients.iter().filter(|(_, c)| c.ready).map(|(&fd, _)| fd).collect();
+        for fd in fds {
+            if let Some(client) = self.clients.get_mut(&fd) {
+                client.outbox.extend_from_slice(&bytes);
+            }
+            self.flush(fd);
+        }
     }
 
     fn accept(&mut self) {
@@ -962,7 +968,9 @@ impl Host {
         // Whatever is owed to the others goes before this client joins.
         self.settle();
         let lines = self.talk.hello(since.as_ref().map(|(e, n)| (e.as_str(), *n)), last);
-        self.settle();
+        // What that had told is in its first part already. Nothing new is
+        // taken in before it has joined: it would never be told of it.
+        self.tell_all();
         let Some(client) = self.clients.get_mut(&fd) else { return };
         // A program in a Terminal is named by its Terminal, never as it says.
         client.who.by = client.named.clone().unwrap_or_else(|| by.clone());
