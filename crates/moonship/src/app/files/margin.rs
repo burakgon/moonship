@@ -9,7 +9,7 @@ use super::{
     Action, Files,
     layout::{Bounds, Canvas, rect, right},
 };
-use crate::app::{card, card::tint, glyphs::Style, icons::Icon, renderer::Align};
+use crate::app::{card, card::tint, glyphs::Style, icons::Icon, renderer::{Align, Mark}};
 use crate::review::files::{self, Act, Answer, Blame};
 use desktop::window::View;
 use std::{
@@ -337,6 +337,7 @@ impl Files {
         let first = e.at_shown(e.top.max(0.) as usize).0;
         let last = e.at_shown(e.top.max(0.) as usize + b.page().ceil() as usize + 1).0;
         let at = |row: usize| b.row(e.shown(row), e.top).y;
+        c.p.marks.push(Mark::Clip(Some(b.body)));
         for (i, h) in self.margin.hunks.iter().enumerate() {
             let color = match h.kind() {
                 Kind::Added => ch.status[3],
@@ -362,6 +363,7 @@ impl Files {
             let (y0, y1) = (at(top.max(first)), at(end.min(last + 1) - 1) + b.step);
             c.p.fill(rect(x, y0, w, y1 - y0), 1., tint(color, alpha));
         }
+        c.p.marks.push(Mark::Clip(None));
     }
 
     /// The change in the margin under the pointer, by its row.
@@ -487,6 +489,7 @@ fn plural(n: usize, word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::sidebar::Rect;
 
     #[test]
     fn changes_against_the_last_commit_are_found_line_by_line() {
@@ -508,5 +511,30 @@ mod tests {
         assert_eq!(hunks(&many, &other).len(), 1);
         assert_eq!(ago(0, 59), "just now");
         assert_eq!(ago(0, 3 * 2_592_000), "3 months ago");
+    }
+
+    /// The last row in sight can stand half under the file's foot, and so
+    /// does its bar: never over what the window has below the file.
+    #[test]
+    fn the_bar_of_a_changed_line_ends_where_the_file_does() {
+        let text: String = (0..60).map(|n| format!("line {n}\n")).collect();
+        let mut files = Files::empty(1, "/w/orbit".into(), crate::app::connection::Connection::new(None, false));
+        files.editor = Some(super::super::editor::Editor::new(files::Document { path: "a.txt".into(), text, revision: [5; 32], crlf: false, editable: true, created: 0 }, 1));
+        files.margin.hunks = vec![Hunk { start: 0, count: 60, old: vec![] }];
+        let theme = crate::app::theme::Theme::named("dark").unwrap();
+        for height in 600..640 {
+            let area = Rect { x: 40, y: 20, width: 900, height };
+            let mut clip: Option<Rect> = None;
+            for mark in files.scene(Bounds::new(&files, area, 2.), &theme, true).marks {
+                match mark {
+                    Mark::Clip(to) => clip = to,
+                    Mark::Rect { y, height, .. } => {
+                        let end = (y + i32::from(height)).min(clip.map_or(i32::MAX, |clip| clip.y + clip.height));
+                        assert!(end <= area.y + area.height, "{height}");
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
