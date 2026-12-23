@@ -171,9 +171,9 @@ impl Files {
                     let began = Instant::now();
                     // Where they cannot be kept its message goes all the
                     // same: they are looked at as its turn begins, too.
-                    let agent = self.agent.clone();
+                    let (agent, folder) = (self.agent.clone(), self.folder.clone());
                     if let Ok(repo) = self.repo() {
-                        let _ = kept::hold(repo, &agent, &session);
+                        let _ = kept::keep_ahead(repo, &agent, &session, &folder);
                     }
                     Did::Ahead { slow: began.elapsed() > AHEAD_MOST }
                 }

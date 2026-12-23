@@ -11,7 +11,7 @@
 //! also as its Core ends or becomes a newer version: the next one waits for
 //! that and goes on with what is kept.
 
-use super::{Stretch, change, name, read};
+use super::{Held, Stretch, change, name, read};
 use crate::chat::checkpoint::{Repo, TOO_MANY, Taken};
 use crate::chat::js::{J, now_ms};
 use crate::chat::turns::{CHANGED, NOT_YET, unread};
@@ -36,8 +36,9 @@ const SLOW: Duration = Duration::from_secs(5);
 const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 /// How long this one waits for the one before it to end, at most.
 const BEFORE_MOST: Duration = Duration::from_secs(60);
-/// How long before work begins its files may have been kept for it.
-const HELD_BEFORE: f64 = 5_000.0;
+/// How long before work begins its files may have been looked at for it: as
+/// long as a message waits for them, and then for its agent.
+const HELD_BEFORE: f64 = 10_000.0;
 
 /// What the Core tells of a Terminal.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -331,7 +332,7 @@ impl Open {
         let _ = change(agent, session, |record| {
             record.off = off.cloned();
             // Kept for this message, not for one that waits.
-            record.held.take_if(|held| held.from <= stretch.from + SOON);
+            record.held.take_if(|held| held.from <= stretch.from);
             match record.stretches.iter_mut().rev().find(|kept| (kept.terminal, kept.from) == (stretch.terminal, stretch.from)) {
                 Some(kept) => *kept = stretch.clone(),
                 None => record.stretches.push(stretch.clone()),
@@ -487,13 +488,18 @@ impl Folder {
     }
 
     /// Takes the files its agent waited for as those before the work told
-    /// of, where they were kept for it; whether they were. What changed
-    /// while they were kept is unsure; what did after that, the agent did.
+    /// of, where they were kept for it; whether they were. What changed from
+    /// then until it began is unsure; what did after that, the agent did.
     fn held(&self, told: &Told, taken: &Taken, stretch: &mut Stretch) -> bool {
-        let held = name(&told.agent, &told.session).and_then(|_| read(&told.agent, &told.session).held);
-        let Some(held) = held.filter(|held| (told.at - HELD_BEFORE..=told.at + SOON).contains(&held.from)) else { return false };
+        if name(&told.agent, &told.session).is_none() {
+            return false;
+        }
+        let record = read(&told.agent, &told.session);
+        let rested = record.stretches.last().map_or(0.0, |last| last.to.unwrap_or(last.from));
+        let ahead = |held: &Held| held.folder == self.folder && held.from >= rested && (told.at - HELD_BEFORE..=told.at).contains(&held.from);
+        let Some(held) = record.held.filter(ahead) else { return false };
         let since = self.since(taken, held.from);
-        let later: HashSet<String> = self.since(taken, held.to).files.into_iter().collect();
+        let later: HashSet<String> = self.since(taken, held.to.max(told.at - EARLY)).files.into_iter().collect();
         let unsure: Vec<String> = since.files.into_iter().filter(|path| !later.contains(path)).collect();
         if unsure.len() > UNSURE_MOST {
             return false;

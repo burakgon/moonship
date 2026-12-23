@@ -21,7 +21,7 @@ use super::checkpoint::{Repo, Work};
 use super::js::{J, now_ms};
 use super::turns::{CHANGED, NOT_YET};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// No more stretches are kept of one conversation: the oldest go, whose
@@ -44,6 +44,10 @@ const APART: f64 = 3_000.0;
 const NEAR: f64 = 2_000.0;
 /// How long after a turn its files may still be on their way to be kept.
 const LATE: f64 = 10_000.0;
+/// How long a message typed in a Terminal waits for its files at most, and
+/// for how long, in milliseconds, none does once one waited in vain.
+const HOLD_MOST: Duration = Duration::from_millis(4_500);
+const HOLD_REST: f64 = 5.0 * 60.0 * 1_000.0;
 
 /// An agent at work in a Terminal, from where it began to where it rested:
 /// times in milliseconds since 1970, checkpoints by their trees.
@@ -132,6 +136,7 @@ impl Stretch {
 /// for (`hold`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
+    pub folder: String,
     pub tree: String,
     pub head: Option<String>,
     /// When they were looked at, from the first to the last.
@@ -156,7 +161,10 @@ impl Record {
         let told = J::parse(text).unwrap_or_default();
         let mut stretches: Vec<Stretch> = told.arr("stretches").iter().filter_map(Stretch::of).collect();
         stretches.sort_by(|a, b| a.from.total_cmp(&b.from));
-        let held = told.get("held").and_then(|held| Some(Held { tree: held.str("tree").filter(|id| super::checkpoint::object_id(id))?.to_owned(), head: held.str("head").map(str::to_owned), from: held.num("from")?, to: held.num("to")? }));
+        let held = told.get("held").and_then(|held| {
+            let tree = |key: &str| held.str(key).filter(|id| super::checkpoint::object_id(id)).map(str::to_owned);
+            Some(Held { folder: held.str("folder")?.to_owned(), tree: tree("tree")?, head: tree("head"), from: held.num("from")?, to: held.num("to")? })
+        });
         Record { stretches, held, rest: told.num("rest").unwrap_or_default(), off: told.str("off").map(str::to_owned) }
     }
 
@@ -164,7 +172,7 @@ impl Record {
         let old = self.stretches.len().saturating_sub(MOST);
         let mut told = J::obj().with("stretches", J::Arr(self.stretches[old..].iter().map(Stretch::json).collect()));
         if let Some(held) = &self.held {
-            let mut said = J::obj().with("tree", held.tree.as_str()).with("from", held.from).with("to", held.to);
+            let mut said = J::obj().with("folder", held.folder.as_str()).with("tree", held.tree.as_str()).with("from", held.from).with("to", held.to);
             if let Some(head) = &held.head {
                 said.set("head", head.as_str());
             }
@@ -227,7 +235,7 @@ pub fn put(agent: &str, session: &str, stretches: Vec<Stretch>) {
 fn sweep() {
     let Some(folder) = path("claude", "any").and_then(|path| path.parent().map(PathBuf::from)) else { return };
     let mark = folder.join(".swept");
-    let age = |path: &std::path::Path| std::fs::symlink_metadata(path).and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
+    let age = |path: &Path| std::fs::symlink_metadata(path).and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
     if age(&mark).is_some_and(|age| age < Duration::from_secs(24 * 60 * 60)) || !folder.is_dir() || std::fs::write(&mark, "").is_err() {
         return;
     }
@@ -241,7 +249,7 @@ fn sweep() {
         if let Some(name) = name.strip_suffix(".json") {
             let stretches = std::fs::read_to_string(&path).map(|text| Record::parse(&text)).unwrap_or_default().stretches;
             let folders: std::collections::BTreeSet<String> = stretches.into_iter().map(|stretch| stretch.folder).collect();
-            for repo in folders.iter().filter_map(|folder| Repo::of(std::path::Path::new(folder))) {
+            for repo in folders.iter().filter_map(|folder| Repo::of(Path::new(folder))) {
                 let _ = repo.forget(name);
             }
         }
@@ -251,7 +259,7 @@ fn sweep() {
 
 /// Holds the folder `path` is in for this program until it is let go: a few
 /// milliseconds each time, whoever has it.
-fn alone(path: &std::path::Path) -> Result<std::fs::File, String> {
+fn alone(path: &Path) -> Result<std::fs::File, String> {
     let folder = path.parent().ok_or("no folder to keep it in")?;
     super::unsent::folder(folder)?;
     let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(folder.join(".lock")).map_err(|e| e.to_string())?;
@@ -300,15 +308,47 @@ pub fn whole(told: &Told, stretches: &[Stretch]) -> bool {
     stretches.last().is_none_or(|last| last.to.is_some()) && !told.turns.last().is_some_and(unseen)
 }
 
-/// The files as they are, kept for the message that is about to go to
-/// `session` of `agent`: the turn it begins has them as those before it.
-pub fn hold(repo: &Repo, agent: &str, session: &str) -> Result<(), String> {
+/// The files as they are in `folder`, as the disk names it, kept for the
+/// message that is about to go to `session` of `agent`: the turn it begins
+/// has them as those before it.
+pub fn keep_ahead(repo: &Repo, agent: &str, session: &str, folder: &str) -> Result<(), String> {
     let name = name(agent, session).ok_or(NO_NAME)?;
     let from = now_ms();
     let taken = repo.snapshot()?;
     let to = now_ms();
     repo.keep(&name, &taken, "before a message")?;
-    change(agent, session, |record| record.held = Some(Held { tree: taken.tree, head: taken.head, from, to }))
+    change(agent, session, |record| record.held = Some(Held { folder: folder.to_owned(), tree: taken.tree, head: taken.head, from, to }))
+}
+
+/// `moonship chat keep AGENT SESSION`, in the folder of the conversation: a
+/// message typed to the agent in its Terminal, that begins a turn, waits
+/// there until this ends. It says nothing, and ends at once where no files
+/// are kept.
+pub fn hold(agent: &str, session: &str, folder: &Path) {
+    hold_within(agent, session, folder, HOLD_MOST);
+}
+
+/// Waits no longer than `most`, and once that was not enough no message
+/// waits for a while.
+fn hold_within(agent: &str, session: &str, folder: &Path, most: Duration) {
+    let record = read(agent, session);
+    if name(agent, session).is_none() || record.off.is_some() || record.rest > now_ms() || std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_some() {
+        return;
+    }
+    let Some(folder) = std::fs::canonicalize(folder).ok().filter(|folder| beside::in_git(folder)).and_then(|folder| folder.into_os_string().into_string().ok()) else { return };
+    let (tell, done) = std::sync::mpsc::channel();
+    let (to, of) = (agent.to_owned(), session.to_owned());
+    let looks = move || {
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+        if let Some(repo) = Repo::of(Path::new(&folder)).filter(|repo| repo.keeps(home.as_deref()).is_ok()) {
+            let _ = keep_ahead(&repo, &to, &of, &folder);
+        }
+        let _ = tell.send(());
+    };
+    let looked = std::thread::Builder::new().name("kept-ahead".into()).spawn(looks).is_ok();
+    if looked && done.recv_timeout(most) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+        let _ = change(agent, session, |record| record.rest = now_ms() + HOLD_REST);
+    }
 }
 
 /// The stretches of a conversation with the turns they had.

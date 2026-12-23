@@ -137,7 +137,7 @@ fn what_is_kept_is_read_again_as_it_was_and_is_no_more_than_two_hundred_stretche
     assert_eq!(read("codex", &session), Record::default());
     let whole = Stretch { still: 9_000.0, base: Some(tree('9')), why: Some("“why”".into()), unsure: vec!["a b".into(), "c\"d\n".into()], shared: true, ..stretch(10.0, 20.0, 'a', 'b') };
     let open = Stretch { to: None, after: None, then: None, counts: None, last: 0.0, ..stretch(30.0, 40.0, 'b', 'c') };
-    let held = Held { tree: tree('d'), head: None, from: 1.0, to: 2.0 };
+    let held = Held { folder: "/repo".into(), tree: tree('d'), head: Some(tree('e')), from: 1.0, to: 2.0 };
     let record = Record { stretches: vec![whole.clone(), open.clone()], held: Some(held), rest: 5.0, off: Some("too many".into()) };
     change("codex", &session, |kept| *kept = record.clone()).unwrap();
     assert_eq!(read("codex", &session), record);

@@ -333,23 +333,79 @@ fn a_folder_with_no_repository_is_left_alone_and_one_too_large_says_so() {
 #[test]
 fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_at() {
     let mut at = At::new("kept-held");
-    let repo = Repo::of(&at.lab.dir).unwrap();
+    rested();
+    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    let held = at.record().held.unwrap();
+    assert_eq!((held.folder.as_str(), held.tree.as_str()), (at.folder.folder.as_str(), at.lab.git(&["rev-parse", "HEAD^{tree}"]).as_str()));
+    // Saved by the person just before the message went, and then the first
+    // change of the agent, long before anyone looks again.
+    std::thread::sleep(Duration::from_millis(20));
+    at.lab.write("README", "saved by the person\n");
     let from = rested();
-    let taken = repo.take(&name("codex", &at.session).unwrap(), "held").unwrap();
-    let to = moment();
-    change("codex", &at.session, |record| record.held = Some(crate::chat::kept::Held { tree: taken.tree.clone(), head: taken.head.clone(), from, to })).unwrap();
-    // Its first change, long before anyone looks again.
     at.lab.write("src/a.rs", "by the agent\n");
     std::thread::sleep(Duration::from_millis(SOON as u64 + 100));
-    at.begins(3, from + 20.0);
+    at.begins(3, from);
     let began = at.last();
-    assert_eq!((began.before.as_deref(), began.unsure.len(), at.record().held), (Some(taken.tree.as_str()), 0, None));
+    assert_eq!((began.before.as_ref(), &began.unsure[..], at.record().held), (Some(&held.tree), &["README".to_owned()][..], None));
     at.rests(3, moment());
-    assert_eq!(at.last().counts, Some((1, 1, 1)));
-    // What is of another message is not taken for this one's.
-    change("codex", &at.session, |record| record.held = Some(crate::chat::kept::Held { tree: taken.tree.clone(), head: None, from, to })).unwrap();
-    at.begins(3, from + HELD_BEFORE + 60_000.0);
-    assert_ne!(at.last().before, Some(taken.tree));
+    assert_eq!(at.last().counts, Some((2, 2, 2)));
+}
+
+/// Only for the message they were kept for: files kept before one that never
+/// went, before work already seen, in another folder or while it worked
+/// already are none of the next one's.
+#[test]
+fn files_kept_for_another_message_are_not_taken_for_those_before_this_one() {
+    let mut at = At::new("kept-held-else");
+    crate::chat::kept::hold("codex", &at.session, &at.lab.dir);
+    let held = at.record().held.unwrap();
+    at.lab.write("src/a.rs", "as it is now\n");
+    let from = rested();
+    let not = |at: &mut At, held: Held, begins: f64| {
+        let tree = held.tree.clone();
+        change("codex", &at.session, |record| record.held = Some(held)).unwrap();
+        at.begins(3, begins);
+        assert_ne!(at.last().before, Some(tree));
+        at.folder.open.clear();
+    };
+    not(&mut at, Held { from: from - HELD_BEFORE - 1.0, ..held.clone() }, from);
+    not(&mut at, Held { folder: "/else".into(), from, ..held.clone() }, from + 1.0);
+    not(&mut at, Held { from: from + 3.0, to: from + 4.0, ..held.clone() }, from + 2.0);
+    // Kept before the last work had come to its end.
+    let to = moment();
+    at.begins(3, from + 5.0);
+    at.rests(3, to);
+    not(&mut at, Held { from: to - 1.0, ..held }, to + 1.0);
+}
+
+/// It holds up nobody where nothing is kept, and after one look that took
+/// too long no message waits for a while.
+#[test]
+fn a_message_waits_for_its_files_only_where_they_are_kept_and_never_long() {
+    use crate::chat::kept::{HOLD_REST, hold, hold_within};
+    let at = At::new("kept-hold");
+    let held = |at: &At| at.record().held.is_some();
+    hold("codex", &at.session, at.lab.dir.parent().unwrap());
+    hold("codex", "../no name", &at.lab.dir);
+    assert_eq!(at.record(), Record::default());
+    // None are kept in this folder at all.
+    change("codex", &at.session, |record| record.off = Some("too many".into())).unwrap();
+    hold("codex", &at.session, &at.lab.dir);
+    assert!(!held(&at));
+    change("codex", &at.session, |record| record.off = None).unwrap();
+    // Too slow once.
+    let before = now_ms();
+    hold_within("codex", &at.session, &at.lab.dir, Duration::ZERO);
+    let rest = at.record().rest;
+    assert!(rest >= before + HOLD_REST && rest <= now_ms() + HOLD_REST, "{rest}");
+    std::thread::sleep(Duration::from_millis(500));
+    change("codex", &at.session, |record| record.held = None).unwrap();
+    hold("codex", &at.session, &at.lab.dir);
+    assert!(!held(&at) && at.record().rest == rest);
+    // And again once that is over.
+    change("codex", &at.session, |record| record.rest = now_ms() - 1.0).unwrap();
+    hold("codex", &at.session, &at.lab.dir);
+    assert!(held(&at));
 }
 
 #[test]

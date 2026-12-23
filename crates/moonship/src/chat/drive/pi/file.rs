@@ -250,7 +250,7 @@ impl Said {
                     "done"
                 };
                 let title = if message.flag("excludeFromContext") { UNREAD.1 } else { "Ran" };
-                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", title).with("what", command).with("state", state);
+                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", title).with("what", command).with("state", state).with("by", "you").with("began", when);
                 if let Some(short) = super::super::short(command, &self.folder) {
                     item.set("short", short);
                 }
@@ -716,6 +716,16 @@ mod tests {
         }
         assert_eq!(failed(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
         assert_eq!(failed(r#"Provider failed: {"code":7}"#, None), "Provider failed");
+    }
+
+    /// What it changed is theirs, whatever the agent did right before.
+    #[test]
+    fn a_line_the_person_ran_is_theirs_and_says_when() {
+        let mut said = Said::new("/tmp/orbit");
+        said.line(br#"{"type":"message","id":"b1","timestamp":"2026-12-19T10:00:01.500Z","message":{"role":"bashExecution","command":"git pull","output":"Fast-forward","exitCode":0,"cancelled":false}}"#);
+        let items = said.take();
+        let [ran] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((ran.str("id"), ran.str("by"), ran.num("began"), ran.str("turn")), (Some("b-b1"), Some("you"), super::super::super::claude::iso_ms("2026-12-19T10:00:01.500Z"), None), "{}", ran.text());
     }
 
     #[test]

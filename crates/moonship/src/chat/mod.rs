@@ -411,6 +411,13 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["follow", terminal] => follow(terminal).map(|()| 0),
         // Beside the Core, which tells it of the agents at work.
         ["keep"] => kept::beside::run().map(|()| 0),
+        // In an agent's own program, for a message typed to it there.
+        ["keep", agent, session] => {
+            if let Ok(folder) = std::env::current_dir() {
+                kept::hold(agent, session, &folder);
+            }
+            Ok(0)
+        }
         ["answer", id, ask, choice] => {
             person()?;
             answer(id, ask, choice)

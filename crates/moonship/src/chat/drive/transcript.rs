@@ -371,7 +371,7 @@ impl Transcript {
             let line = line.trim().to_owned();
             let id = self.claim(&format!("!{line}"), false).unwrap_or_else(|| format!("b-{uuid}"));
             self.made.insert(id.clone(), self.now);
-            let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "run").with("title", "Running").with("what", line.as_str()).with("state", "doing").with("by", "you");
+            let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "run").with("title", "Running").with("what", line.as_str()).with("state", "doing").with("by", "you").with("began", when);
             self.set(item);
             self.bash = Some((id, line, when));
             return;
@@ -388,6 +388,7 @@ impl Transcript {
             .with("what", line)
             .with("state", "done")
             .with("by", "you")
+            .with("began", began)
             .with("out", shown)
             .with("ms", (when - began).max(0.0));
         self.set(item);
@@ -817,6 +818,17 @@ mod tests {
         assert_eq!(card.get("answer").unwrap().text(), r#"{"answers":{"q1":["choice-2"],"q2":["choice-1","choice-3","and lint, too"],"q3":["GitHub, my own"],"q4":[]}}"#);
         let at = |kind: &str| items.iter().position(|i| i.str("kind") == Some(kind)).unwrap();
         assert!(at("ask") < at("text"));
+    }
+
+    /// What it changed is theirs, whatever the agent did right before.
+    #[test]
+    fn a_line_the_person_ran_is_theirs_and_says_when() {
+        let items = read(&[
+            r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"<bash-input>git pull</bash-input>"}}"#,
+            r#"{"type":"user","uuid":"u2","timestamp":"2026-12-16T23:13:13.500Z","message":{"role":"user","content":"<bash-stdout>Fast-forward</bash-stdout><bash-stderr></bash-stderr>"}}"#,
+        ]);
+        let [ran] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((ran.str("title"), ran.str("by"), ran.num("began"), ran.num("ms")), (Some("You ran"), Some("you"), iso_ms("2026-12-16T23:13:11.000Z"), Some(2500.0)), "{}", ran.text());
     }
 
     #[test]
