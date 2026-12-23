@@ -43,7 +43,12 @@ impl Socket {
             if let Some(at) = raw.windows(4).position(|four| four == b"\r\n\r\n") {
                 break at + 4;
             }
-            let n = stream.read(&mut chunk)?;
+            let n = match stream.read(&mut chunk) {
+                // A signal woke it, which says nothing of the server: the
+                // greeting is still to come.
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read?,
+            };
             if n == 0 || raw.len() > 16 << 10 {
                 return Err(io::Error::other("the server did not answer"));
             }

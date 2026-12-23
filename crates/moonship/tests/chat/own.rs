@@ -775,6 +775,31 @@ fn a_conversation_begun_in_a_chat_has_a_name_by_which_it_is_found_and_resumed_on
     assert!(list.contains(&format!(r#","chat":true,"terminal":{again}}}"#)), "{list}");
 }
 
+/// A signal may wake the chat while it waits for the server's greeting,
+/// which says nothing of the server: the first message goes all the same.
+#[test]
+fn a_first_message_goes_also_where_a_signal_comes_as_the_chat_joins_the_server() {
+    let ms = agents();
+    stand_in(&ms);
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/codex-hello-late"), "0.6").unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            logs(&ms, "joins");
+            let program = Command::new("pgrep").args(["-f", &format!("^{} chat --agent codex", ms.dir.join("moonship").display())]).output().unwrap();
+            let pid = String::from_utf8(program.stdout).unwrap().trim().to_owned();
+            for signal in ["-STOP", "-CONT"] {
+                assert!(Command::new("kill").args([signal, &pid]).status().unwrap().success(), "{pid:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (_, mut client, _) = chat(&ms, &[]);
+        send(&mut client, "hello");
+        let said = turn(&mut client, "done");
+        assert!(said.contains("You said: hello"), "{said}");
+    });
+}
+
 /// Codex's server runs the commands of every conversation in its own
 /// environment: a chat says to it what those of its workspace are given.
 #[test]
