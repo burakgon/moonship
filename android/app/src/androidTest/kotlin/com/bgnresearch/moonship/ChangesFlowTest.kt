@@ -8,8 +8,10 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextRange
 import com.bgnresearch.moonship.ChangesBook.Writing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Changes from its first look to what each step leaves in Git, against a real repository: the words of a commit are there after every way out,
- * only what is marked goes in, a hook is read and handed over, a conflict is settled by its rows, and a branch is made of what was typed.
+ * only what is marked goes in, a hook is read and handed over, a conflict is settled by its rows or by hand, and a branch is made of what was typed.
  * Run with the sample work and what Changes has to show, `sample twob ship=yes`; each case has a workspace of its own. */
 internal class ChangesFlowTest : Tour() {
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
@@ -180,6 +182,61 @@ internal class ChangesFlowTest : Tour() {
         waitFor("the merge is made", 40_000) { book.ship?.paused == null && book.ship?.head != before && book.step == null }
         assertNull(ui.runOnUiThread { book.issue })
         assertFalse(exists("settle-undo-$torn"))
+    }
+
+    /** A press on a file in conflict opens it as it is, with Git's markers. With these taken out and saved its row says so, and it opens still. */
+    @Test fun aFileInConflictOpensAndIsSettledByHand() {
+        begin()
+        val book = changesOf("Resolve the conflicts")
+        val torn = ui.runOnUiThread { checkNotNull(book.ship?.paused).unresolved.single() }
+        fun opened(): ProjectFilesPage {
+            wait("conflict-open-$torn")
+            tap("conflict-open-$torn")
+            waitFor("the file", 20_000) { (fleet.panel as? ProjectFilesPage)?.editor?.path == torn }
+            assertEquals("no keyboard comes with it", 0, ime())
+            return ui.runOnUiThread { fleet.panel as ProjectFilesPage }
+        }
+        val page = opened()
+        val text = ui.runOnUiThread { page.editor!!.draft.body }
+        assertTrue(text, "<<<<<<<" in text && ">>>>>>>" in text)
+        shot("conflict-file", 500)
+        val mine = text.lines().filterNot { line -> listOf("<<<<<<<", "=======", ">>>>>>>").any(line::startsWith) }.joinToString("\n")
+        main { page.editor!!.draft.run { select(TextRange(0, body.length)); replace(mine) } }
+        tap("project-save")
+        wait("project-confirm-save")
+        tap("project-confirm-save")
+        waitFor("it is saved", 20_000) { !page.busy && page.editor?.dirty == false }
+        back()
+        wait("changes")
+        waitFor("it is no longer in conflict", 20_000) { book.ship?.paused?.unresolved?.isEmpty() == true }
+        val resolved = context.getString(R.string.changes_resolved)
+        ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("conflict-open-$torn") and hasText(resolved)).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(exists("settle-undo-$torn"))
+        shot("conflict-resolved", 500)
+        val again = opened()
+        assertEquals(mine, ui.runOnUiThread { again.editor!!.draft.body })
+        back()
+        wait("changes")
+    }
+
+    /** One with no text to change is shown as Files shows it, and whoever leaves it is back where it was opened. */
+    @Test fun aPictureOpensAsAPicture() {
+        begin()
+        val book = changesOf("Resolve the conflicts")
+        val (reader, root) = ui.runOnUiThread { (fleet.panel as ChangesPage).reader to checkNotNull(book.item).folder }
+        // A dot of one pixel.
+        val dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        main { reader.write("printf %s '$dot' | base64 -d > '$root/dot.png' && echo DOT_THERE\r".toByteArray()) }
+        waitFor("the picture", 10_000) { reader.screen?.text?.lines()?.any { it.trim() == "DOT_THERE" } == true }
+        // Each time it is asked for: its folder is listed first, and what is to be opened must not get lost at the end of that.
+        for ((time, name) in (List(8) { "dot.png" } + "gone.png").withIndex()) {
+            main { (fleet.panel as ChangesPage).opens(fleet)!!(name) }
+            if (name == "gone.png") waitFor("why it does not come") { (fleet.panel as? ProjectFilesPage)?.let { !it.busy && it.message != null } == true }
+            else waitFor("it is shown", 20_000) { (fleet.panel as? ProjectFilesPage)?.looked?.preview?.image != null }
+            if (time > 6) shot("conflict-$name".removeSuffix(".png"), 500)
+            back()
+            wait("changes")
+        }
     }
 
     @Test fun whatIsDiscardedComesBackAndTheWayBackIsThereNoLongerThanItWorks() {

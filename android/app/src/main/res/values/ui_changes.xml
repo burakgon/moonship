@@ -180,6 +180,7 @@
     <string name="changes_file_new">New</string>
     <string name="changes_file_deleted">Deleted</string>
     <string name="changes_file_renamed">Renamed</string>
+    <string name="changes_open_file">Opens the file</string>
     <string name="changes_file_conflict">In conflict</string>
     <string name="changes_file_changed">Changed</string>
     <string name="changes_discard_file">Discard Changes…</string>

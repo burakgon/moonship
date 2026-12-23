@@ -105,7 +105,11 @@ internal class ProjectEditor(
     fun clearPrevious() { previous = null }
 }
 
-internal class ExactFile(val folder: String, val root: String, val path: String, val line: Int?)
+/** A file to open at a [line], read through a Terminal in [folder]. Its [path] is that in the repository at [root] or, where nobody has told
+ * that, in the one [of] is in: a Terminal may have gone on into another repository within it. */
+internal class ExactFile(val folder: String, private val root: String?, val path: String, val line: Int?, private val of: String = folder) {
+    fun isIn(found: String) = if (root == null) !found.startsWith(of.trimEnd('/') + "/") else found == root
+}
 internal class FileSave(val target: Target, val editor: ProjectEditor) {
     val original = editor.source
     val text = editor.draft.body

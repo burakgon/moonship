@@ -46,6 +46,11 @@ internal class ProjectFilesPage(
     private var names: ProjectNames? = null
     private var pending: String? = null
     private var initial = initial
+    /** Made for one file, that of a diff or of a conflict: the page is this file, and whoever leaves it is back where it was opened. */
+    val alone = initial?.takeIf { tab == null }
+    /** That file where it has no text to change, as a picture: it is shown as Files shows it. */
+    var looked by mutableStateOf<FileBrowser?>(null)
+        private set
     var catalog by mutableStateOf<ProjectCatalog?>(null)
         private set
     var hits by mutableStateOf<ProjectHits?>(null)
@@ -60,7 +65,7 @@ internal class ProjectFilesPage(
         private set
     var overflow by mutableStateOf(false)
     val sameTarget get() = greeting != null && !terminal.raw && host.profile.greeting == greeting &&
-        host.profile.endpoint.user == account && host.sessions[terminal.id] === terminal && terminal.active &&
+        host.profile.endpoint.user == account && host.sessions[terminal.id] === terminal && (terminal.active || alone != null) &&
         terminal.facts.folder == folder && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
     val online get() = sameTarget && host.interactive
     val validListing get() = online && sourceLink == host.connectionId && catalog != null
@@ -99,7 +104,7 @@ internal class ProjectFilesPage(
         }
     }
 
-    private fun valid(target: Target) = sameTarget && target.session === terminal && target.selected
+    private fun valid(target: Target) = sameTarget && target.session === terminal && (target.selected || alone != null && target.valid)
 
     private fun perform(kind: DocumentJob, block: suspend (Target, ProjectDocuments) -> Unit) {
         if (busy) return
@@ -163,16 +168,17 @@ internal class ProjectFilesPage(
         val recent = terminal.documentRecents.recent(value.project, value::contains)
         filterJob?.cancel()
         searching = true
-        filterJob = scope.launch {
+        // Never within what listed them: a search that is over at once would open what is wanted while that task still holds the page.
+        filterJob = scope.launch(Dispatchers.Main) {
             val result = withContext(Dispatchers.Default) { index.search(input, recent) }
             if (names !== index || query.text.toString() != input) return@launch
             hits = result
             searching = false
             choice = 0
-            val wanted = initial
+            val wanted = initial ?: alone
             initial = null
             if (wanted != null) {
-                if (wanted.folder == folder && wanted.root == value.root && wanted.path in value) open(wanted.path, wanted.line)
+                if (wanted.folder == folder && wanted.isIn(value.root) && wanted.path in value) open(wanted.path, wanted.line)
                 else problem = R.string.doc_changed
             } else if (pending == input) submit()
             pending = null
@@ -216,7 +222,14 @@ internal class ProjectFilesPage(
             return
         }
         perform(DocumentJob.Open) { target, api ->
-            val document = api.open(value, path)
+            val document = try {
+                api.open(value, path)
+            } catch (refused: DocumentException) {
+                guard(target)
+                if (alone == null || !host.canUseFiles || refused.issue != DocumentIssue.Unsupported && refused.issue != DocumentIssue.Large) throw refused
+                looked = FileBrowser.of(host, terminal, value.root.trimEnd('/') + "/" + path)
+                return@perform
+            }
             guard(target)
             if (catalog !== value || !document.matches(value)) throw DocumentException(DocumentIssue.Changed)
             editor = ProjectEditor(document, folder, target.link, line ?: 1)
@@ -249,7 +262,7 @@ internal class ProjectFilesPage(
     }
 
     fun cancelOrBack(fleet: Fleet) {
-        if (editor != null && !busy) returnToList() else fleet.back()
+        if (editor != null && !busy && alone == null) returnToList() else fleet.back()
     }
 
     fun save(snapshot: FileSave) {
@@ -337,6 +350,7 @@ internal class ProjectFilesPage(
 
     override fun close() {
         editor?.let { keep(it) }
+        looked?.close()
         super.close()
     }
 }

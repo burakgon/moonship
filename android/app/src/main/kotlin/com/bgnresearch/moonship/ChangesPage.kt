@@ -78,6 +78,12 @@ internal class ChangesPage(val session: Session) : TaskPanel() {
             return item.terminals.firstNotNullOfOrNull { id -> host.sessions[id]?.takeIf { !it.closing && !it.ended && reads(it) } } ?: session
         }
 
+    /** Opens a file as it is in its folder now, on a page of its own; none on a computer that opens no files. */
+    fun opens(fleet: Fleet): ((String) -> Unit)? = if (session.raw) null else { path ->
+        val through = reader
+        fleet.open(ProjectFilesPage(through, ExactFile(through.facts.folder, null, path, 1, book.item?.folder ?: through.facts.folder)))
+    }
+
     /** Where the computer takes no step of Changes, what is staged is committed the way it always was. */
     val commitsStaged get() = book.ship == null && host.ships.takesNone(session) && book.reading?.commits == true
 
@@ -197,7 +203,7 @@ internal fun ChangesScreen(fleet: Fleet, page: ChangesPage, aside: Boolean = fal
             if (place == PlaceState.Full) LazyColumn(Modifier.fillMaxSize().then(if (foot) Modifier else Modifier.toEnd()).testTag("changes-list"),
                 contentPadding = PaddingValues(bottom = if (foot) FOOT_FADE else LocalEnd.current + 8.dp)) {
                 for (part in over) item(part.key) { part.content() }
-                ship?.paused?.let { conflicts(book, it, ship.branch) }
+                ship?.paused?.let { conflicts(book, it, ship.branch, page.opens(fleet)) }
                 changedFiles(book) { fleet.open(ReviewPage(page.reader, focus = it.path, chosen = if (page.session.raw) reading?.folder else null)) }
                 commits(book, clock) { fleet.open(ReviewPage(page.reader, commit = it)) }
             // Nothing here scrolls, and it can be pulled all the same to be read anew.

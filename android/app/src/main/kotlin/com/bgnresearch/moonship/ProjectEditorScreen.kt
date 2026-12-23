@@ -278,7 +278,11 @@ internal fun ProjectEditorScreen(
             }
         }
         SourceDialog.Discard -> Confirm(t(R.string.file_discard), t(R.string.file_discard_body, editor.path),
-            t(R.string.file_discard), close, danger = true) { close(); page.returnToList(discard = true) }
+            t(R.string.file_discard), close, danger = true) {
+            close()
+            page.returnToList(discard = true)
+            if (page.alone != null) fleet.back()
+        }
         null -> Unit
     }
 

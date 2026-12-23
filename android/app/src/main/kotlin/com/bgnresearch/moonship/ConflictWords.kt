@@ -88,6 +88,15 @@ internal object Conflict {
     /** Both sides have the file. */
     private fun both(kind: String) = kind !in setOf("deleted-by-us", "added-by-them", "deleted-by-them", "added-by-us", "both-deleted")
 
+    /** Whether the file is in its folder, whatever stands in it. */
+    fun stands(paused: GitPaused, path: String): Boolean =
+        paused.settled(path)?.takeIf { path !in paused.unresolved }?.let { it.took != "deleted" } ?: (paused.kind(path) != "both-deleted")
+
+    /** How the conflict of a file ended, in a word; none while it stands. Git itself knows only of those that were staged: of one whose
+     * markers are gone the word is said too. */
+    fun outcome(paused: GitPaused, path: String, branch: String): Say? =
+        if (path in paused.unresolved) null else paused.settled(path)?.let { took(it, paused, branch) } ?: Say.of(R.string.changes_resolved)
+
     /** What was chosen for a file that is settled. */
     fun took(settled: GitPaused.Settled, paused: GitPaused, branch: String): Say = when {
         settled.took == "deleted" -> Say.of(R.string.changes_deleted)

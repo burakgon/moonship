@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.GitPaused
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,6 +41,34 @@ class ConflictWordsTest {
     @Test fun whereOneSideDeletedTheFileItIsTheFileOrItsDeletion() {
         assertEquals(listOf("keep", "delete"), ways(paused("merge", "main", "deleted-by-them")).map { it.second })
         assertEquals(listOf("delete"), ways(paused("merge", "main", "both-deleted")).map { it.second })
+    }
+
+    /** Git counts a file as settled once it is staged: one whose markers were taken out by hand is told apart by its being no longer open. */
+    @Test fun whatBecameOfAFileIsSaidOnceItIsNoLongerInConflict() {
+        val merge = requireNotNull(ship(""""paused":{"operation":"merge","onto":"main","branch":"topic","conflicts":["a.rs","b.rs","c.rs","d.rs"],"unresolved":["a.rs"],
+            "kinds":["both-changed","both-changed","both-changed","deleted-by-them"],
+            "settled":[{"path":"c.rs","took":"theirs","kind":"both-changed","undo":true},{"path":"d.rs","took":"deleted","kind":"deleted-by-them","undo":true}]}""").paused)
+        fun outcome(path: String) = Conflict.outcome(merge, path, "topic")
+        assertNull(outcome("a.rs"))
+        assertEquals(Say.of(R.string.changes_resolved), outcome("b.rs"))
+        assertEquals(Say.of(R.string.changes_took, "main"), outcome("c.rs"))
+        assertEquals(Say.of(R.string.changes_deleted), outcome("d.rs"))
+        // Each can be opened but the one that is gone.
+        assertEquals(listOf("a.rs", "b.rs", "c.rs"), Conflict.files(merge).filter { Conflict.stands(merge, it) })
+        assertFalse(Conflict.stands(paused("merge", "main", "both-deleted"), "a.rs"))
+        assertTrue(Conflict.stands(paused("merge", "main", "deleted-by-us"), "a.rs"))
+    }
+
+    /** A Terminal of the work may have gone on into another repository within its folder, where a file may be called the same. */
+    @Test fun theFileThatOpensIsOfTheRepositoryItsWorkIsIn() {
+        val file = ExactFile("/work/orbit/lib", null, "a.rs", 1, "/work/orbit")
+        assertTrue(file.isIn("/work/orbit"))
+        assertTrue("the work is a folder of it", file.isIn("/work"))
+        assertTrue("called by another way", file.isIn("/private/work/orbit"))
+        assertFalse(file.isIn("/work/orbit/lib"))
+        val told = ExactFile("/work/orbit/lib", "/work/orbit/lib", "a.rs", 1)
+        assertTrue(told.isIn("/work/orbit/lib"))
+        assertFalse(told.isIn("/work/orbit"))
     }
 
     @Test fun anAgentIsToldWhatGitDoesAndHowItGoesOn() {

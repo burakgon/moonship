@@ -180,6 +180,7 @@
     <string name="changes_file_new">Yeni</string>
     <string name="changes_file_deleted">Silindi</string>
     <string name="changes_file_renamed">Yeniden adlandırıldı</string>
+    <string name="changes_open_file">Dosyayı açar</string>
     <string name="changes_file_conflict">Çakışıyor</string>
     <string name="changes_file_changed">Değişti</string>
     <string name="changes_discard_file">Değişiklikleri Sil…</string>

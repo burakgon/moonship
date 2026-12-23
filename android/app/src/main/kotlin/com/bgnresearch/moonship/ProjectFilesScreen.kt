@@ -83,8 +83,18 @@ internal fun ProjectFilesScreen(fleet: Fleet, page: ProjectFilesPage) {
         else page.cancelOrBack(fleet)
     }
 
+    val looked = page.looked
+    if (looked != null) {
+        FilesScreen(fleet, looked)
+        return
+    }
     BackHandler { back() }
-    TwoPanes(
+    if (page.alone != null) {
+        // Its computer was away as it was asked for, or as it was to be opened.
+        LaunchedEffect(page.online) { if (page.online && !page.searching && page.editor == null && page.looked == null) page.refresh() }
+        if (current != null) ProjectEditorScreen(fleet, page, current, expanded = false, ::back)
+        else FileWaits(page.alone.path.substringAfterLast('/'), page.host, page.busy || page.searching, page.message, page::refresh, ::back)
+    } else TwoPanes(
         showDetail = current != null,
         master = { expanded -> ProjectPicker(fleet, page, expanded, ::back) },
         detail = { expanded ->
@@ -92,7 +102,17 @@ internal fun ProjectFilesScreen(fleet: Fleet, page: ProjectFilesPage) {
             else EmptyProjectPanel(page)
         },
     )
-    if (leaving && current != null) DocumentLeave(page, current) { leaving = false }
+    if (leaving && current != null) DocumentLeave(page, current, onLeave = { if (page.alone != null) fleet.back() }) { leaving = false }
+}
+
+/** One file that is on its way, or why it does not come: until it is there nothing else stands in its place. */
+@Composable
+internal fun FileWaits(name: String, host: Computer, busy: Boolean, problem: Int?, again: () -> Unit, back: () -> Unit) {
+    Column(Modifier.fillMaxSize().testTag("file-waits")) {
+        Top(visibleText(name), host.profile.name, { Tool(G.ArrowLeft, t(R.string.back), Modifier.testTag("file-back"), onClick = back) })
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        ErrorNote(problem?.let { t(it) }, if (busy || !host.interactive) null else again)
+    }
 }
 
 @Composable

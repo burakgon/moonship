@@ -99,8 +99,11 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
     }
 
     val canDrop = !page.busy && page.online && page.upload == null && page.preview == null
-    Box(Modifier.fillMaxSize().dragAndDropTarget({ canDrop }, target)) {
-        TwoPanes(
+    Box(Modifier.fillMaxSize().dragAndDropTarget({ canDrop && page.alone == null }, target)) {
+        if (page.alone != null) {
+            if (preview != null) PreviewScreen(page, preview, expanded = false) { page.back(fleet) }
+            else FileWaits(page.alone, page.host, page.busy, page.problem, page::look) { page.back(fleet) }
+        } else TwoPanes(
             showDetail = preview != null,
             master = {
                 FileList(

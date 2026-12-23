@@ -327,26 +327,30 @@ internal fun ChangedRow(file: ChangedFile, tick: Tick?, marks: Boolean, mark: ()
     }
 }
 
-/** A file in conflict: under its name what settles it, or how it was settled, with the way back where there is one. */
+/** A file in conflict: under its name what settles it, or what became of it, with the way back where there is one. A press on it opens the
+ * file, to settle it by hand; none where it is not there. */
 @Composable
-internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settling: Boolean, enabled: Boolean, settle: (String) -> Unit) {
-    val open = path in paused.unresolved
-    val settled = if (open) null else paused.settled(path)
-    val state = t(if (open) R.string.changes_file_conflict else R.string.changes_resolved)
+internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settling: Boolean, enabled: Boolean, open: (() -> Unit)?, settle: (String) -> Unit) {
+    val stands = path in paused.unresolved
+    val ended = Conflict.outcome(paused, path, branch)?.let { said(it) }
+    val torn = t(R.string.changes_file_conflict)
     val ways = when {
-        open -> Conflict.takes(paused, path, branch).map { said(it.words) to it.how }
-        settled?.undo == true -> listOf(t(R.string.kit_undo) to "undo")
+        stands -> Conflict.takes(paused, path, branch).map { said(it.words) to it.how }
+        paused.settled(path)?.undo == true -> listOf(t(R.string.kit_undo) to "undo")
         else -> emptyList()
     }
-    Column(Modifier.inPage().lined().heightIn(min = Measure.target).padding(horizontal = Measure.margin).padding(top = 10.dp, bottom = if (ways.isEmpty()) 10.dp else 4.dp)) {
-        Row(Modifier.semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(ChangesRow.sign).semantics { contentDescription = state }, contentAlignment = Alignment.Center) {
-                StatusGlyph(if (open) Status.Failed else Status.Done, size = 18.dp, silent = true)
+    Column(Modifier.inPage().lined()) {
+        val opens = t(R.string.changes_open_file)
+        Row((if (open == null) Modifier else Modifier.clickable(onClickLabel = opens, role = Role.Button, onClick = open)).tagged("conflict-open-$path")
+            .semantics(mergeDescendants = true) {}.fillMaxWidth().heightIn(min = Measure.target).padding(horizontal = Measure.margin, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(ChangesRow.sign).then(if (stands) Modifier.semantics { contentDescription = torn } else Modifier), contentAlignment = Alignment.Center) {
+                StatusGlyph(if (stands) Status.Failed else Status.Done, size = 18.dp, silent = true)
             }
             val outcome: @Composable () -> Unit = {
-                // Which side was taken, or that it is on its way.
+                // What became of it, or that it is on its way.
                 if (settling) TurningRing(size = 18.dp, tint = ink.muted)
-                else if (settled != null) NameText(said(Conflict.took(settled, paused, branch)), if (largeText) Modifier else Modifier.atMostHalf(), ink.muted, Type.second, maxLines = 2)
+                else if (ended != null) NameText(ended, if (largeText) Modifier else Modifier.atMostHalf(), ink.muted, Type.second, maxLines = 2)
             }
             if (largeText) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PathName(path)
@@ -356,7 +360,7 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
                 outcome()
             }
         }
-        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words - Measure.margin), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words, end = Measure.margin, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
             for ((words, how) in ways) SideWay(words, "settle-$how-$path", enabled && !settling) { settle(how) }
         }
     }
@@ -403,8 +407,8 @@ private fun short(time: Long, clock: Long): String {
     return if (unit == Ago.Now) t(unit.words) else t(unit.words, count)
 }
 
-/** The files in conflict while Git waits: those to settle and those that are settled. */
-internal fun LazyListScope.conflicts(book: ChangesBook, paused: GitPaused, branch: String) {
+/** The files in conflict while Git waits: those to settle and those that are settled. [look] opens one, where its files can be opened. */
+internal fun LazyListScope.conflicts(book: ChangesBook, paused: GitPaused, branch: String, look: ((String) -> Unit)?) {
     val files = Conflict.files(paused)
     if (files.isEmpty()) return
     val open = paused.unresolved.size
@@ -414,9 +418,8 @@ internal fun LazyListScope.conflicts(book: ChangesBook, paused: GitPaused, branc
             end = if (done == 0 || open == 0) null else ({ NameText(t(R.string.changes_settled, done), color = ink.muted, style = Type.second) }))
     }
     items(files, { "conflict/$it" }, { "conflict" }) { path ->
-        ConflictRow(path, paused, branch, book.settling.any { it.first == path }, book.ready && (book.step == null || book.step == ChangesBook.Step.Settling)) {
-            book.settle(path, it)
-        }
+        ConflictRow(path, paused, branch, book.settling.any { it.first == path }, book.ready && (book.step == null || book.step == ChangesBook.Step.Settling),
+            look?.takeIf { Conflict.stands(paused, path) }?.let { { it(path) } }) { book.settle(path, it) }
     }
 }
 

@@ -17,6 +17,8 @@ internal data class FileProgress(val name: String, val total: Long?, val complet
 
 internal class FileBrowser private constructor(
     val host: Computer, val terminal: Session?, val initial: String, shown: Directory?,
+    /** The name of the one file it is about, where it is about one alone: whoever leaves that is back where it was opened. */
+    val alone: String? = null,
 ) : TaskPanel() {
     constructor(
         host: Computer, terminal: Session? = host.selectedSession,
@@ -56,7 +58,7 @@ internal class FileBrowser private constructor(
         private set
     var launchExport by mutableStateOf(false)
 
-    init { if (shown == null) visit(initial) }
+    init { if (shown == null) if (alone == null) visit(initial) else look() }
 
     /** A workspace inspector can outlive a tab. Copy its visible directory
      * into a fresh, terminal-bound page before offering any file actions. */
@@ -87,6 +89,12 @@ internal class FileBrowser private constructor(
         listing = current
     }
 
+    /** Brings the one file it is about. */
+    fun look() = run {
+        read(initial)
+        show(listing?.files?.firstOrNull { it.name == alone } ?: throw LinkException(Failure.NotFound))
+    }
+
     fun visit(path: String) {
         if (listing == null) location = path
         run { read(path, remember = true) }
@@ -98,7 +106,9 @@ internal class FileBrowser private constructor(
                 if (draft == null) retained = null
                 editor = null
                 problem = null
+                if (alone != null) fleet.back()
             }
+            alone != null -> fleet.back()
             preview != null -> if (!busy) closePreview()
             transfer != null -> cancelTask()
             history.isNotEmpty() && !busy -> {
@@ -259,21 +269,23 @@ internal class FileBrowser private constructor(
     }
 
     fun open(file: RemoteFile, download: Boolean = false) {
-        run(onError = { problem = if (it is LinkException) it.failure.message() else R.string.failure_write }) {
-            if (!download && (file.size ?: Long.MAX_VALUE) > (32 shl 20)) throw LinkException(Failure.Overflow)
-            transferring(file.name, file.size) { progress ->
-                val doc = SharedDocument.download(app, files(), file, progress)
-                try {
-                    if (download) prepareExport(doc)
-                    else {
-                        val value = FilePreview.read(file, doc)
-                        closePreview()
-                        preview = value
-                    }
-                } catch (error: Throwable) {
-                    doc.close()
-                    throw error
+        run(onError = { problem = if (it is LinkException) it.failure.message() else R.string.failure_write }) { show(file, download) }
+    }
+
+    private suspend fun show(file: RemoteFile, download: Boolean = false) {
+        if (!download && (file.size ?: Long.MAX_VALUE) > (32 shl 20)) throw LinkException(Failure.Overflow)
+        transferring(file.name, file.size) { progress ->
+            val doc = SharedDocument.download(app, files(), file, progress)
+            try {
+                if (download) prepareExport(doc)
+                else {
+                    val value = FilePreview.read(file, doc)
+                    closePreview()
+                    preview = value
                 }
+            } catch (error: Throwable) {
+                doc.close()
+                throw error
             }
         }
     }
@@ -312,5 +324,11 @@ internal class FileBrowser private constructor(
         cancelUpload()
         export?.close()
         export = null
+    }
+
+    companion object {
+        /** The file at [path] alone, for a page that is about it. */
+        fun of(host: Computer, terminal: Session, path: String) =
+            FileBrowser(host, terminal, path.substringBeforeLast('/').ifEmpty { "/" }, null, path.substringAfterLast('/'))
     }
 }
