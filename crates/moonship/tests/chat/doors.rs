@@ -91,6 +91,15 @@ fn shows(ms: &Moonship, id: &str, row: &str) {
     ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.trim() == row));
 }
 
+/// `words`, and then Return, as a person gives them: both at once are a paste
+/// to a Codex that is just drawing another conversation.
+fn types(ms: &Moonship, id: &str, words: &str) {
+    ms.ok(&["write", id, words]);
+    shows(ms, id, &format!("› {words}"));
+    std::thread::sleep(Duration::from_millis(150));
+    say(ms, id, "", &format!("• You said: {words}"), 1);
+}
+
 /// Every reader of the chat of Terminal `id` that runs.
 pub(super) fn readers(ms: &Moonship, id: &str) -> Vec<String> {
     let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
@@ -166,7 +175,7 @@ fn what_is_said_after_going_back_goes_on_in_the_copy_and_a_message_of_the_chat_c
     let sent = send(&mut client, "two, better");
     let turned = turn(&mut client, "done");
     assert!(turned.contains("You said: two, better") && client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"), "{turned}");
-    say(&ms, &id, "from there", "• You said: from there", 1);
+    types(&ms, &id, "from there");
     client.until(|l| l.contains("You said: from there"));
     // Back once more, in the copy, to a message of the chat's own.
     let (_, answer) = back(&mut client, &sent);
@@ -180,7 +189,7 @@ fn what_is_said_after_going_back_goes_on_in_the_copy_and_a_message_of_the_chat_c
     // going back, nothing is undone.
     let (_, answer) = back(&mut client, &sent);
     assert!(answer.contains(r#""ok":true"#), "{answer}");
-    say(&ms, &id, "typed after it", "• You said: typed after it", 1);
+    types(&ms, &id, "typed after it");
     client.until(|l| l.contains("You said: typed after it"));
     assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo"));
     let last = heard(&ms).pop().unwrap();
@@ -208,7 +217,7 @@ fn before_the_first_message_is_a_new_conversation_and_undo_has_the_old_one() {
         let (_, answer) = back(&mut client, &message(&first, "one"));
         let new = field(&answer, "session").unwrap();
         let shown = if from_there {
-            say(&ms, &id, "one, better", "• You said: one, better", 1);
+            types(&ms, &id, "one, better");
             client.until(|l| l.contains("You said: one, better")).join("\n") + &turn(&mut client, "done")
         } else {
             send(&mut client, "one, better");
@@ -625,6 +634,8 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
                 assert!(Instant::now() < deadline, "{answer}");
                 std::thread::sleep(Duration::from_millis(20));
             }
+            // Whoever types on has seen it first.
+            std::thread::sleep(Duration::from_millis(300));
             raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, arrived, || {
                 let answer = client.ask(r#"{"do":"undo"}"#);
                 // A message that arrived before it leaves nothing to undo.

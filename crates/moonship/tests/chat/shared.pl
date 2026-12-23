@@ -17,6 +17,9 @@
 # takes; codex-closes: the seconds after which the server closes a conversation nobody is on. codex-version is another
 # version it says it is; codex-server: its server was started by somebody else, with the variables there, one a line;
 # codex-hello-late: the seconds until its server greets who joins it.
+# That its Terminal comes to show another conversation its server says first; then the program says that it shows none,
+# draws, and says which. What is typed as it draws it reads at once, and takes three letters in a row for a paste, in
+# which Return begins a line.
 use strict;
 use warnings;
 use Cwd;
@@ -68,8 +71,9 @@ my ($anew, $called) = (0);
 # Told to end: once no turn runs.
 my $leaves = 0;
 my $draws = !$daemon && !$joins && -e "$ENV{HOME}/codex-draws";
-# What its Terminal is at: another conversation is being shown, a paste, keys not read yet, the rows drawn over the cursor.
-my ($swaps, $pasting, $input, $up) = (0, 0, '', undef);
+# What its Terminal is at: another conversation is asked for (1) or drawn (2), a paste, keys not read yet, the rows drawn
+# over the cursor, and when it took what it read for a paste.
+my ($swaps, $pasting, $input, $up, $taken) = (0, 0, '', undef, 0);
 sub policy { open my $file, '<', "$ENV{HOME}/codex-policy" or return (); local $/; return (shell_environment_policy => $json->decode(<$file>)) }
 sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
@@ -622,11 +626,9 @@ sub swaps {
     if ($thread && $thread->{turn} || unlink "$ENV{HOME}/codex-refuses") { $typed = $line; return shown("'/$what' is disabled while a task is in progress.") }
     logged('swaps', $line);
     $swaps = 1;
-    after(told('codex-swap', 0.06), sub {
+    my $shows = sub {
         ($swaps, $up) = (0, undef);
-        report('clear=1');
         print "\e[2J\e[H";
-        $then->();
         titled_anew();
         titled('');
         tells($thread) if @{ $thread->{turns} };
@@ -634,7 +636,16 @@ sub swaps {
         shown("• Thread forked from " . ($thread->{called} // 'one') . " ($thread->{from})") if $thread->{from};
         status('idle');
         drawn();
+        (my $keys, $input) = ($input, '');
+        $taken = Time::HiRes::time() if $keys =~ /^[^\e]*[^\x00-\x1f\x7f]{3}/;
+        keys_of($keys);
+    };
+    after(told('codex-swap', 0.06), sub {
+        $then->();
         @{ $thread->{turns} } ? goal($thread) : note($thread, 'thread/started', thread => thread_of($thread));
+        $swaps = 2;
+        after(0.004, sub { report('clear=1') });
+        after(0.04, $shows);
     });
 }
 sub typed_line {
@@ -653,8 +664,9 @@ sub typed_line {
 sub keys_of {
     my ($keys) = @_;
     # What comes while it changes reaches neither.
-    if ($swaps) { return logged('lost', $json->encode([$keys])) }
+    if ($swaps == 1) { return logged('lost', $json->encode([$keys])) }
     $input .= $keys;
+    return if $swaps;
     while (length $input) {
         if ($pasting) {
             if ($input =~ s/^(.*?)\e\[201~//s) { $typed .= $1; $pasting = 0 } else { $typed .= $input; $input = '' }
@@ -668,7 +680,8 @@ sub keys_of {
             logged('ctrl-c', $typed eq '' ? 'quits' : $typed);
             exit 0 if $typed eq '';
             $typed = '';
-        } elsif ($key eq "\r") {
+        } elsif ($key eq "\r" && Time::HiRes::time() < $taken + 0.12) { $typed .= "\n" }
+        elsif ($key eq "\r") {
             (my $line, $typed) = ($typed, '');
             typed_line($line) if $line =~ /\S/;
             if ($swaps) { logged('lost', $json->encode([$input])) if length $input; $input = '' }

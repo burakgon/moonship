@@ -46,11 +46,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   Before it types into the agent's prompt it shuts the Terminal's **gate** (0.38, ADR-0055): `Gate { id, pid, shut }`,
   tag 70, a person's alone and never over a Bridge. While a connection has it shut, only what that one writes goes in.
   What anyone else writes there, a window, a phone, the console or `moonship write`, is answered as ever, kept in its
-  order, and passed on 15 ms apart once the gate is open. That is by the same request with `shut` 0, as the connection
-  ends, 1.5 seconds after the last thing written through it, 5 seconds after it was shut, at the Terminal's end, and
-  before the Core stops or hands over. A `WriteFor` of that connection after it opened by itself is refused. "Something
-  else is typed in the Terminal now." where another connection has it: the follower tries again. A Core of before
-  answers `Failed "malformed request"`: a message is typed as it was before, and a command that needs the gate is not.
+  order, and passed on 15 ms apart once the gate is open, a Return a quarter of a second after that and after the words
+  before it: an agent that draws still reads them at once as a paste, in which Return begins a line. It is open by the
+  same request with `shut` 0, as the connection ends, 1.5 seconds after the last thing written through it, 5 seconds
+  after it was shut, at the Terminal's end, and before the Core stops or hands over. A `WriteFor` of that connection
+  after it opened by itself is refused. "Something else is typed in the Terminal now." where another connection has it,
+  or what was kept has yet to go on: the follower tries again. A Core of before answers `Failed "malformed request"`: a
+  message is typed as it was before, and a command that needs the gate is not.
   An answer to one of its dialogs (questions, the review of them, a plan) goes in behind the gate too, every key of it
   through that connection: what a person types there meanwhile is neither sent with the words nor chooses something else,
   and goes into the prompt after. Words of one's own are pasted into the dialog's own row, and Return follows only once

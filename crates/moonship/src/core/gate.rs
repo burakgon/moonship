@@ -24,11 +24,17 @@ const SIGN: Duration = Duration::from_millis(1500);
 /// wrong there, holds a person's keys for longer.
 const MOST: Duration = Duration::from_secs(5);
 /// Between two writes that were kept, as they are passed on: an agent takes
-/// keys that come all at once for a paste, where Return begins a line.
+/// keys that come all at once for a paste.
 const APART: Duration = Duration::from_millis(15);
-/// How long after it was opened anything waits still. What is typed in that
-/// time goes on in its turn; a mouse on the move writes faster than
-/// [`APART`], and would never be caught up with.
+/// How long after it was opened, and after what was kept, a Return goes on.
+/// An agent that draws reads what came meanwhile at once, however far apart
+/// it came, and takes it for a paste, in which, and for a tenth of a second
+/// after, Return begins a line: what is typed next would be one message with
+/// the words before it.
+const RETURN: Duration = Duration::from_millis(250);
+/// How long after it was opened anything but a Return waits still. What is
+/// typed in that time goes on in its turn; a mouse on the move writes faster
+/// than [`APART`], and would never be caught up with.
 const CAUGHT_UP: Duration = Duration::from_millis(600);
 
 /// The timers of the gates: the first is this, then one for each Terminal,
@@ -39,7 +45,8 @@ pub(super) const TIMER: usize = 1 << 41;
 /// caught up with: it is asked again a moment later.
 const TAKEN: &str = "Something else is typed in the Terminal now.";
 
-/// One Terminal's, from when it is shut until all that was kept went on.
+/// One Terminal's, from when it is shut until all that was kept went on, and
+/// a Return need not wait for that any more.
 #[derive(Debug)]
 pub(super) struct Gate {
     /// The connection that has it shut: none once it is open again.
@@ -49,11 +56,24 @@ pub(super) struct Gate {
     /// on at once.
     until: Instant,
     kept: VecDeque<Vec<u8>>,
+    /// When it was opened, or something that was kept went on after that, but
+    /// for a Return.
+    went: Option<Instant>,
+}
+
+fn returns(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\r")
 }
 
 impl Gate {
     fn new(by: RawFd, now: Instant) -> Gate {
-        Gate { by: Some(by), shut: now, until: now + SIGN, kept: VecDeque::new() }
+        Gate { by: Some(by), shut: now, until: now + SIGN, kept: VecDeque::new(), went: None }
+    }
+
+    /// Whether another connection may shut it: nobody has it shut, and all
+    /// that was kept went on.
+    fn free(&self) -> bool {
+        self.by.is_none() && self.kept.is_empty()
     }
 
     /// What `client` writes at `now`: the same again where it goes in at
@@ -63,6 +83,9 @@ impl Gate {
             self.until = (now + SIGN).min(self.shut + MOST);
             return Some(bytes);
         }
+        if self.free() && !(returns(&bytes) && self.waits(now).is_some()) {
+            return Some(bytes);
+        }
         self.kept.push_back(bytes);
         None
     }
@@ -70,13 +93,38 @@ impl Gate {
     fn open(&mut self, now: Instant) {
         self.by = None;
         self.until = now + CAUGHT_UP;
+        self.went = Some(now);
     }
 
-    /// What goes on at `now`, once it is open: the next, or all that is left
-    /// when it has waited long enough.
+    /// How long a Return waits still at `now`.
+    fn waits(&self, now: Instant) -> Option<Duration> {
+        self.went.map(|at| (at + RETURN).saturating_duration_since(now)).filter(|left| !left.is_zero())
+    }
+
+    /// What goes on at `now`, once it is open: the next, or all up to a
+    /// Return when it has waited long enough.
     fn next(&mut self, now: Instant) -> Vec<Vec<u8>> {
-        let count = if now >= self.until { self.kept.len() } else { 1.min(self.kept.len()) };
-        self.kept.drain(..count).collect()
+        let mut next = Vec::new();
+        while let Some(bytes) = self.kept.front()
+            && (next.is_empty() || now >= self.until)
+            && !(returns(bytes) && self.waits(now).is_some())
+        {
+            if !returns(bytes) {
+                self.went = Some(now);
+            }
+            next.extend(self.kept.pop_front());
+        }
+        next
+    }
+
+    /// How long until more goes on, once it is open: none when all did, and
+    /// a Return typed now need not wait for it.
+    fn due(&self, now: Instant) -> Option<Duration> {
+        match self.kept.front() {
+            Some(bytes) if !returns(bytes) => Some(APART),
+            Some(_) => Some(self.waits(now).unwrap_or_default().max(APART)),
+            None => self.waits(now),
+        }
     }
 }
 
@@ -96,7 +144,7 @@ impl Core {
             return Reply::Failed { reason };
         }
         // The next Core knows of no gate: none is shut on the way to it.
-        if self.handoff.is_some() || !has && self.gates.contains_key(&id) {
+        if self.handoff.is_some() || !has && self.gates.get(&id).is_some_and(|gate| !gate.free()) {
             return Reply::Failed { reason: TAKEN.into() };
         }
         if !has {
@@ -104,7 +152,8 @@ impl Core {
                 return Reply::Failed { reason: TAKEN.into() };
             }
             self.opened.remove(&(client, id));
-            self.gates.insert(id, Gate::new(client, Instant::now()));
+            let went = self.gates.get(&id).and_then(|gate| gate.went);
+            self.gates.insert(id, Gate { went, ..Gate::new(client, Instant::now()) });
         }
         Reply::Done
     }
@@ -154,12 +203,11 @@ impl Core {
     /// The next of what was kept goes on, and a moment later the one after.
     fn next_kept(&mut self, id: u32) {
         let Some(gate) = self.gates.get_mut(&id) else { return };
-        let mut next = gate.next(Instant::now());
+        let now = Instant::now();
+        let mut next = gate.next(now);
         // With no timer to go by nothing waits.
-        if !gate.kept.is_empty() && self.kq.after(TIMER + id as usize, APART).is_err() {
+        if gate.due(now).is_none_or(|due| self.kq.after(TIMER + id as usize, due.max(Duration::from_millis(1))).is_err()) {
             next.extend(gate.kept.drain(..));
-        }
-        if gate.kept.is_empty() {
             self.gates.remove(&id);
         }
         for bytes in next {
@@ -236,10 +284,10 @@ mod tests {
     const WINDOW: RawFd = 4;
     const PHONE: RawFd = 5;
 
-    /// What reaches the program, as the Core passes it on: the gate shut by
-    /// the driver, each write at its time, opened at `open`, and a turn of
-    /// the timer every `APART` after that.
-    fn through(writes: &[(u64, RawFd, String)], open: u64) -> Vec<String> {
+    /// What reaches the program, and when, as the Core passes it on: the
+    /// gate shut by the driver, each write at its time, opened at `open`,
+    /// and a turn of the timer whenever more is due after that.
+    fn through(writes: &[(u64, RawFd, String)], open: u64) -> Vec<(u64, String)> {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let (mut gate, mut went, mut next, mut opened) = (Some(Gate::new(DRIVER, start)), Vec::new(), open, false);
@@ -247,10 +295,11 @@ mod tests {
         for ms in 0..20_000 {
             while let Some((_, client, words)) = writes.next_if(|(when, ..)| *when == ms) {
                 let bytes = words.clone().into_bytes();
-                went.extend(match gate.as_mut() {
+                let bytes = match gate.as_mut() {
                     Some(gate) => gate.write(*client, bytes, at(ms)),
                     None => Some(bytes),
-                });
+                };
+                went.extend(bytes.map(|bytes| (ms, bytes)));
             }
             if ms == next
                 && let Some(shut) = gate.as_mut()
@@ -258,13 +307,15 @@ mod tests {
                 if !std::mem::replace(&mut opened, true) {
                     shut.open(at(ms));
                 }
-                went.extend(shut.next(at(ms)));
-                next = ms + APART.as_millis() as u64;
-                gate.take_if(|gate| gate.kept.is_empty());
+                went.extend(shut.next(at(ms)).into_iter().map(|bytes| (ms, bytes)));
+                match shut.due(at(ms)) {
+                    Some(due) => next = ms + due.as_millis() as u64,
+                    None => gate = None,
+                }
             }
         }
         assert!(gate.is_none(), "something is kept for ever");
-        went.into_iter().map(|bytes| String::from_utf8(bytes).unwrap()).collect()
+        went.into_iter().map(|(at, bytes)| (at, String::from_utf8(bytes).unwrap())).collect()
     }
 
     /// Whenever the command goes in and whenever the gate is opened, what
@@ -291,10 +342,47 @@ mod tests {
             let command = 40 + below(20);
             let first = writes.iter().position(|(at, ..)| *at >= command).unwrap_or(writes.len());
             writes.insert(first, (command, DRIVER, "/resume NEW\r".to_owned()));
-            let went = through(&writes, open);
+            let went: Vec<String> = through(&writes, open).into_iter().map(|(_, words)| words).collect();
             assert_eq!(went.first().map(String::as_str), Some("/resume NEW\r"), "turn {turn}: {went:?}");
             assert_eq!(went[1..], typed, "turn {turn}");
         }
+    }
+
+    /// Return begins a line in what an agent takes for a paste: one typed
+    /// behind words that were kept comes well after them, and after the
+    /// opening, while the agent may draw still, whether it was kept too, came
+    /// while they went on, or right after the last of them, and what is typed
+    /// behind it comes behind it. One typed later waits for nothing.
+    #[test]
+    fn a_return_goes_on_well_after_the_opening_and_the_words_that_were_kept_before_it() {
+        for apart in [5, 20, 60, 110] {
+            for open in [30, 80, 200, 390] {
+                let keys = "one\rtwo\r\rthree\r".chars();
+                let writes: Vec<(u64, RawFd, String)> = keys.enumerate().map(|(n, key)| (20 + n as u64 * apart, WINDOW, key.to_string())).collect();
+                let went = through(&writes, open);
+                assert_eq!(went.iter().map(|(_, key)| key.as_str()).collect::<String>(), "one\rtwo\r\rthree\r", "{apart} {open}");
+                // Those that went in at once are typed as fast as ever.
+                let mut kept = open;
+                for ((at, key), (typed, ..)) in went.iter().zip(&writes) {
+                    if key != "\r" {
+                        kept = if at > typed { *at } else { kept };
+                    } else {
+                        assert!(at - kept >= RETURN.as_millis() as u64, "{apart} {open}: {went:?}");
+                    }
+                }
+                let (last, typed) = (went.last().unwrap().0, writes.last().unwrap().0);
+                assert!(last <= typed.max(open) + 5 * RETURN.as_millis() as u64, "{apart} {open}: {went:?}");
+            }
+        }
+        // All went on long ago.
+        let start = Instant::now();
+        let mut gate = Gate::new(DRIVER, start);
+        gate.write(WINDOW, b"a".to_vec(), start);
+        gate.open(start);
+        assert_eq!((gate.next(start), gate.due(start)), (vec![b"a".to_vec()], Some(RETURN)));
+        assert_eq!(gate.write(WINDOW, b"b".to_vec(), start + APART), Some(b"b".to_vec()));
+        assert_eq!(gate.write(WINDOW, b"\r".to_vec(), start + RETURN), Some(b"\r".to_vec()));
+        assert_eq!(gate.due(start + RETURN), None);
     }
 
     /// A mouse on the move writes more often than kept keys go on one by
