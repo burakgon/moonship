@@ -149,7 +149,7 @@ An **Agent** as its user set it up on one computer: a name and, where they diffe
 _Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
 
 **Agent picker**:
-The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New workspace page**, and above the model chip of a **Chat** that runs (ADR-0029).
+The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. A model and an effort chosen in it are for one start, until its tick, Make This the Default, makes them the **Profile**'s own (ADR-0051). It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New workspace page**, and above the model chip of a **Chat** that runs (ADR-0029).
 _Avoid_: start card, new-tab card, launcher, model picker
 
 **New workspace page**:
@@ -161,7 +161,7 @@ The section of Settings where the **Profiles** of each computer are set up, open
 _Avoid_: Agents card, accounts, providers
 
 **Fallback**:
-The **Profile** that a start from a window goes to while this one's plan is used up, named on the profile's page, or None. A fallback that is used up or signed out passes on to its own, never back (ADR-0038).
+The **Profile** that a start from a window, or a **Run** of a scheduled task, goes to while this one's plan is used up, named on the profile's page, or None. A fallback that is used up or signed out passes on to its own, never back (ADR-0038).
 _Avoid_: failover, backup account
 
 **Going on** (at a reset):
@@ -169,7 +169,7 @@ A **Chat** stopped by its plan sending "continue" once when the plan starts anew
 _Avoid_: auto-resume, retry
 
 **New Work**:
-The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last.
+The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last. The **New workspace page**, the "+" and the **Bar at the bottom** all go by it.
 _Avoid_: default agent, the one used last, always
 
 **Hidden profile**:

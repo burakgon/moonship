@@ -10,7 +10,7 @@ From 0.27:
 - **One picker serves every start**: under the "+" of a workspace, from the chip in the field of the New workspace page, and above the model chip of a chat that runs. It is one module, and its marks are drawn by one function, so the places a start is chosen in cannot drift apart again.
 - **New work is started on a page in the main area**, not on a card: the chat's own field, the project in the headline, the place of the work under it. The same page stands wherever the window has nothing to show, so a new library opens no shell by itself.
 - **A project opens with what it was last started with.** The computer that runs the agents notes, for each project, the profile of the last start a person made and, for a new workspace, whether it took a branch of its own or the project's folder, in a file beside the projects' own. Every window and phone is told it with the list. A window keeps a start of its own until a listing asked for after it tells what the computer knows.
-- **A model and an effort chosen at a start are still where the profile's next start begins** (ADR-0025). They are what changes from one task to the next. Everything else is the profile's.
+- **A model and an effort chosen at a start are still where the profile's next start begins** (ADR-0025). They are what changes from one task to the next. Everything else is the profile's. (No longer so: they are for that start alone. ADR-0051.)
 
 ## Considered options
 

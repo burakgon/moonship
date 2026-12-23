@@ -32,7 +32,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
 
-**To start as a chat**, for Codex from version 0.156, choose **Chat** beside **Open as** in the card under **+**, or **Chat** at the top right of the **New workspace** page. Moonship remembers it. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** at the end of the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
+**To start as a chat**, for Codex from version 0.156, choose **Chat** beside **Open as** in the card under **+**, or **Chat** at the top right of the **New workspace** page. Once an agent started so, the next ones open so too. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** at the end of the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 
 | To | Do this |
 |---|---|
@@ -73,7 +73,7 @@ For programs: [what is said with a chat](chat.md).
 
 Press **+** beside the tabs, or **⌃⌘T** on Mac and **Ctrl+Alt+Shift+N** on Linux. One card opens under it: a terminal, **Resume a Conversation…**, the browser, every profile of the computer in front with what its plan has left, and last **New Profile…** and **Agents…**. Type to narrow it. Return opens the row that is lit, as a chat or in a terminal as **Open as** at the foot says. The row that is lit is the profile this project starts new work with, as **New Work** on its page in Settings › Projects sets it, never the one used last.
 
-**›** at the end of a row, or →, opens the **Model** and the **Effort** of that profile in the same card, from the agent’s own list. What you pick there is for this start, and **Default** leaves it to the agent. **Starts with** says what else the profile adds. Where a Codex chat was told no models, as offline or right after an install, its model chip and `/model` offer what a start offers, and say “Codex told no models: these are what a start offers.” Codex’s highest effort is **Extra High**.
+**›** at the end of a row, or →, opens the **Model** and the **Effort** of that profile in the same card, from the agent’s own list. What you pick there is for this start alone, and **Default** leaves it to the agent. **Make This the Default for Work**, the tick under them, makes it what the profile starts with from now on; take it off, and the profile has back what it had. **Starts with** says what else the profile adds. Where a Codex chat was told no models, as offline or right after an install, its model chip and `/model` offer what a start offers, and say “Codex told no models: these are what a start offers.” Codex’s highest effort is **Extra High**.
 
 Nothing more is typed at a start. Arguments, variables, another program and another sign-in belong to a profile, which you set up once: **Edit Profile…** opens the one that is lit on the Agents page, and **New Profile…** makes another. To start the same agent in two ways, make two profiles of it: they can share one sign-in, and one plan.
 
@@ -81,7 +81,7 @@ The same picker opens from the chip in the field of the **New workspace** page, 
 
 ### Profiles
 
-**Agents…** in the picker, in the card of the bar at the bottom or in the Moonship menu (⇧⌘A) opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and at the right all that is set for the one chosen, also what starts in its place while its plan is used up. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Change…** beside the program opens its field, and **Choose…** there finds one in the system's panel.
+**Agents…** in the picker, in the card of the bar at the bottom or in the Moonship menu (⇧⌘A) opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and at the right all that is set for the one chosen, also what starts in its place while its plan is used up: under **+**, on the **New workspace** page, from Search and at a scheduled task’s run, which each say so. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Change…** beside the program opens its field, and **Choose…** there finds one in the system's panel.
 
 Each variable is a row of its name and its value, changed where it stands: **+ Add Variable** adds one, Tab goes from a name to its value, Return sets it. Pasting `NAME=value` into a name fills both. **Paste .env…** reads a whole `.env` file from the clipboard and says what it found before **Add 3 Variables** adds a row of each line. A value is kept as plain text in the profiles file on the profile's computer, which agents can read; locking one comes in a later release.
 
@@ -108,7 +108,7 @@ home = ~/.config/moonship/homes/claude-work
 |---|---|
 | See what each plan has left | `moonship usage` |
 | Start a profile in a tab | `moonship open -- agent:claude@work` |
-| With a model, an effort and arguments | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
+| With a model, an effort and arguments, this once | `moonship open -- agent:claude@work --model opus --effort high --arguments '--add-dir ../shared'` |
 | The same profile as a chat | `moonship open -- chat:claude@work` |
 | Make a profile whole at once | `moonship profiles add claude Nightly program ~/bin/claude-nightly sign-in own model opus` |
 | Make one like another, but for what you say | `moonship profiles add claude "Work 2" like claude@work effort high` |
@@ -139,7 +139,7 @@ The Agents page shows under each profile the version of its agent. One that is b
 
 ### What is left, all the time
 
-A quiet bar along the window’s bottom says how things stand on the computer in front, in words. It shows the account of the session in front and its plan: each limit with a ring, what is left and, beside a clock, when it renews, “6d 1h”; with no agent in front, the account **New work starts with**. Under a tenth left a limit turns amber. A plan used up says which other account can work, “Personal can work”, and leads to **Continue with Another Agent…**; a banked reset in its last day adds a red ↻ with its time. Then “2 agents to update”, “3 servers” and the cup. Rest the pointer on the account to see every limit; a press on it opens **Usage**, the card of every account.
+A quiet bar along the window’s bottom says how things stand on the computer in front, in words. It shows the account of the session in front and its plan: each limit with a ring, what is left and, beside a clock, when it renews, “6d 1h”; with no agent in front, the account that new work and **+** open on, “New work starts with Work”, or none where that is **Terminal only**. Under a tenth left a limit turns amber. A plan used up says which other account can work, “Personal can work”, and leads to **Continue with Another Agent…**; a banked reset in its last day adds a red ↻ with its time. Then “2 agents to update”, “3 servers” and the cup. Rest the pointer on the account to see every limit; a press on it opens **Usage**, the card of every account.
 
 The card names the computer in its head, with a menu of your other computers, and **Left** or **Used** for every percent. Under each account’s limits it says “runs out in 1h 44m” where the pace says so, **Extra usage** (“$31.60 left of $50.00”), **Credits** and **Resets**, how many resets are banked and when the next ends. An account that is signed out has **Sign In…**; one that tells no limits, or runs on its own key, says so. A reading that failed stays, dimmed, “Last reading · retrying in 10m”. **Agents…** there, or a press on the agents to update, opens Agents in Settings.
 

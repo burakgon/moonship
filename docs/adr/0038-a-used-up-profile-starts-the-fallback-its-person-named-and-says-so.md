@@ -24,6 +24,6 @@ This does not undo ADR-0025: the person names each step, a start says what it di
 ## Consequences
 
 - The fallback is kept in the profiles file of the computer that runs the agent (ADR-0025), with whether pickers show the profile and its colour, and told at the end of what windows read. A Moonship of before 0.29 on that computer counts those lines among the ones it does not know, and starts its profiles without them.
-- The window applies the fallback; the Core does not. A start from a shell, as `moonship open -- agent:claude@work`, gets the profile it names.
+- The window applies the fallback; the Core does not. A start from a shell, as `moonship open -- agent:claude@work`, gets the profile it names. A scheduled task's run is the one exception: no window need be open, so the computer that runs it applies the fallback, by the same rules and by what it reads of the plans itself, and the run's line in the task's history says so. Where the fallback may not start in the task's folder, the run starts with the task's own profile, and says that (ADR-0051).
 - Going on at a reset works for Claude Code and Codex, which tell when a plan starts anew, Codex from its account's limits. Gemini CLI and OpenCode in a chat tell a limit without a time, so their chat has no Go On. Antigravity, Pi and an agent in a Terminal tell no limit Moonship can read: there it stays a failure, and nothing is guessed from an error's words.
 - A hidden profile can still be another's fallback.

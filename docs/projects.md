@@ -90,15 +90,16 @@ them all.
 - **The agent.** It is the one this project starts new work with: its own,
   else that of **Defaults for All Projects**, else the first agent, as **New
   Work** on the project’s page in **Settings › Projects** sets it, never the
-  one used last. The chip in the field opens the agent picker: each account
-  of each agent with what its plan has left, the models of the one chosen and
-  the levels of effort of its model. Choose **Terminal only** for a shell.
-  Then the field is the name. Where the agent can also be a chat, **Chat**
-  and **Terminal** above the page choose how it opens. The chip says the
-  model and effort chosen, such as “Opus 5.5 · High”: those the account is
-  set up with, until you choose others for this start. **Default** leaves it
-  to the agent’s own settings. The account’s own arguments stand under the
-  field: a new workspace starts with those and adds none of its own.
+  one used last. The chip in the field opens the agent picker: each account of
+  each agent with what its plan has left, the models of the one chosen and the
+  levels of effort of its model. Choose **Terminal only** for a shell. Then
+  the field is the name. Where the agent can also be a chat, **Chat** and
+  **Terminal** above the page choose how it opens. The chip says the model and
+  effort chosen, such as “Opus 5.5 · High”: those the account is set up with,
+  until you choose others. What you choose is for this start alone; **Make
+  This the Default for Work** under it makes it the account’s own. **Default**
+  leaves it to the agent’s own settings. The account’s own arguments stand
+  under the field: a new workspace starts with those and adds none of its own.
 - **Where it goes.** The chip beside the agent’s says it, such as “New branch
   from main”, and opens a card. **Goes In** is a folder of its own with a new
   branch, or the project’s own folder, which uses the files as they are,
@@ -335,18 +336,22 @@ moonship projects remove FOLDER
 - `bases` lists the branches to start from, each with a key, and the agents
   that are installed. `--latest KEY` asks the Git server for the newest commit
   of that branch first. `--base KEY` takes exactly the commit listed. With
-  neither, the new branch starts at the commit that is checked out. The reply
-  has the commit in `head`, and `baseStatus` says whether the server answered
-  (`fetched`), the copy here was used (`cached`) or no server was needed
-  (`local`).
+  neither, the new branch starts where the project’s new work does: from the
+  latest of the branch its page names under **Starts From**, else of its
+  default branch, whatever is checked out in its folder. `bases` marks that
+  one with `"detail":"Default branch"`; where it is the one checked out, it is
+  the first of the list. The reply has the commit in `head`, and `baseStatus`
+  says whether the server answered (`fetched`), the copy here was used
+  (`cached`) or no server was needed (`local`).
 - `--task` is the first message of an agent from `taskAgents`, up to 16,384
   bytes. The agent gets it in its command line, so keep secrets out of it.
   Moonship never sends it twice. With `""` as the name, the computer makes one
   from the first line.
-- `--model` and `--effort` start the agent with a model of its own list and
-  a level of effort that model has, with the agent's own flags, or as a chat
-  with `chat:` before its name. They change none of the agent's settings.
-  `list` says `"agentModels":true` where the computer takes them.
+- `--model` and `--effort` start the agent with a model of its own list and a
+  level of effort that model has, with the agent's own flags, or as a chat
+  with `chat:` before its name. They are for that start alone: neither the
+  agent's settings nor the profile change. `list` says `"agentModels":true`
+  where the computer takes them.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm.
@@ -400,15 +405,19 @@ moonship projects remove FOLDER
   `"actions":{"list":[…],"last"}`, and `"actions":true` where the computer
   keeps them. A terminal opened for an action says `action:ID` as its
   program, for every window and phone.
-- `list` says on the row of a project’s own folder what it was last
-  started with: `"lastStart":{"profile":"claude@work","place":"branch"}`,
-  the profile’s id (`""` for a Terminal only) and, for a new workspace,
-  `branch` or `folder`, each once it is known. Once for the computer it says
-  the profile last started there, or `"lastStart":{}` before the first; a
-  computer that does not say it keeps no such note. A new workspace notes
-  both, a tab with an agent its profile alone; restoring Terminals,
-  resuming a conversation, a Helper and a shell note nothing. The note is
-  kept beside the projects’ own file and outlives the Core.
+- `list` says on the row of a project’s own folder what it was last started
+  with: `"lastStart":{"profile":"claude@work","place":"branch"}`, the
+  profile’s id (`""` for a Terminal only) and, for a new workspace, `branch`
+  or `folder`, each once it is known. Where a person set what the project
+  always starts with, the row has that too, as `always` and `alwaysPlace`.
+  Once for the computer it says the profile last started there, and in
+  `always` the one new work starts with in every project that says none of its
+  own: `""` for a Terminal only, never one that is hidden or gone. A computer
+  that says no `always` there writes the model and effort of a start into its
+  profile. A new workspace notes both, a tab with an agent its profile alone;
+  restoring Terminals, resuming a conversation, a Helper, a shell and the run
+  of a scheduled task note nothing. The note is kept beside the projects’ own
+  file and outlives the Core.
 - `files` lists the project’s files, one to a line: in its folder, or as
   they are on the branch of a key from `bases`. The card’s @ reads them.
 - `upload` begins a file for an agent on that computer, at most 50 MB, and
