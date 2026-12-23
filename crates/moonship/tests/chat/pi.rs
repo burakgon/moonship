@@ -243,7 +243,7 @@ fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_
 
 /// Pi's own program in a new Terminal, typed into a shell with `args`, once
 /// the Core tells of its conversation; its id.
-fn pi_terminal(ms: &Moonship, args: &[&str]) -> String {
+pub(super) fn pi_terminal(ms: &Moonship, args: &[&str]) -> String {
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     let id = ms.open(&[&["pi"], args].concat());
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));

@@ -440,7 +440,7 @@ fn went_text(message: &J, files: Option<&Files>) -> String {
 /// The first line of chat `chat`'s journal: its head as it was made.
 fn head_of(chat: &str) -> Option<J> {
     use std::io::{BufRead, Read};
-    let path = journal::path(chat).filter(|p| p.is_file())?;
+    let path = kept(chat)?;
     let mut first = String::new();
     std::io::BufReader::new(std::fs::File::open(path).ok()?.take(256 << 10)).read_line(&mut first).ok()?;
     J::parse(first.trim_end()).filter(|head| head.str("chat") == Some(chat))
@@ -480,19 +480,22 @@ pub struct Copied {
     pub turn: String,
     /// The key of the message that begins the turn after it.
     pub next: Option<String>,
-    /// The id of the item that begins the turn after it, a message that
-    /// went or a turn: a message typed in the agent's Terminal has no key.
+    /// The id of the item that begins the turn after it: a message typed
+    /// in the agent's Terminal, which has no key, or the turn.
     pub after: Option<String>,
     /// Every conversation of the agent's the journal named, in the order
     /// it named them: the chat's, and each a going back copied.
     pub sessions: Vec<String>,
+    /// The one of them its last turn was told in: the agent knows the turn
+    /// by its name there, whatever a copy calls it.
+    pub within: Option<String>,
 }
 
 impl Copied {
     /// All of it but its items, as the program that reads it tells another.
     pub(super) fn rest(&self) -> J {
         let mut rest = J::obj().with("head", self.head.clone()).with("turn", self.turn.as_str()).with("sessions", J::Arr(self.sessions.iter().map(|s| J::from(s.as_str())).collect()));
-        for (key, value) in [("next", &self.next), ("after", &self.after)] {
+        for (key, value) in [("next", &self.next), ("after", &self.after), ("within", &self.within)] {
             if let Some(value) = value {
                 rest.set(key, value.as_str());
             }
@@ -503,7 +506,7 @@ impl Copied {
     /// What `rest` and its `items` were told of.
     pub fn of(rest: &J, items: Vec<J>) -> Option<Copied> {
         let word = |key: &str| rest.str(key).map(str::to_owned);
-        Some(Copied { head: rest.get("head")?.clone(), items, turn: word("turn")?, next: word("next"), after: word("after"), sessions: rest.arr("sessions").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect() })
+        Some(Copied { head: rest.get("head")?.clone(), items, turn: word("turn")?, next: word("next"), after: word("after"), within: word("within"), sessions: rest.arr("sessions").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect() })
     }
 }
 
@@ -512,7 +515,7 @@ impl Copied {
 /// journal is now without taking it from its program: what a fork begins
 /// with.
 pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
-    let path = journal::find(&journal::folders(), chat).ok_or("That conversation is not kept on this computer.")?;
+    let path = kept(chat).ok_or("That conversation is not kept on this computer.")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("That conversation could not be read ({e})."))?;
     copied(&bytes, at)
 }
@@ -524,6 +527,10 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     let mut items: Vec<J> = Vec::new();
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut gone: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // The conversation each item was first told in, and before a note that
+    // another began in the Terminal the one that ended there.
+    let mut within: HashMap<String, String> = HashMap::new();
+    let mut ended: HashMap<String, String> = HashMap::new();
     for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let Some(value) = std::str::from_utf8(line).ok().and_then(J::parse) else { continue };
         match (value.str("id").map(str::to_owned), value.str("kind")) {
@@ -535,6 +542,16 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
                 match places.get(&id) {
                     Some(&k) => items[k] = value,
                     None => {
+                        if let Some(now) = sessions.last() {
+                            within.insert(id.clone(), now.clone());
+                        }
+                        if began(&value) {
+                            // The one that began may be named already.
+                            let named = id.strip_prefix("note-").filter(|named| !named.is_empty());
+                            let last = sessions.last().filter(|last| named.is_none_or(|named| !last.starts_with(named) && !last.ends_with(named)));
+                            let was = last.or_else(|| sessions.iter().rev().find(|session| Some(*session) != sessions.last()));
+                            ended.extend(was.map(|was| (id.clone(), was.clone())));
+                        }
                         places.insert(id, items.len());
                         items.push(value);
                     }
@@ -555,21 +572,34 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
             _ => {}
         }
     }
-    let head = head.ok_or("That conversation has no head.")?;
+    let mut head = head.ok_or("That conversation has no head.")?;
     items.retain(|i| !gone.contains(i.str("id").unwrap_or_default()));
     items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
     let item = items.iter().find(|i| i.str("id") == Some(at)).ok_or("There is no such answer in that conversation.")?;
     let turn = if item.str("kind") == Some("turn") { at.to_owned() } else { item.str("turn").ok_or("Fork from an answer of the agent.")?.to_owned() };
     let turn_item = items.iter().find(|i| i.str("id") == Some(turn.as_str())).ok_or("That turn is not kept.")?;
     if turn_item.get("end").is_none() {
-        return Err("That answer is not whole yet: wait for the turn to end.".into());
+        return Err(NOT_WHOLE.into());
     }
     let turn_at = turn_item.num("at").ok_or("That turn is not kept.")?;
-    // The next turn begins with a message of its own, or with the agent.
-    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || (i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str())));
-    let next_key = after.filter(|i| i.str("kind") == Some("user")).and_then(|i| i.str("key")).map(str::to_owned);
-    let after_id = after.and_then(|i| i.str("id")).map(str::to_owned);
+    // The next turn begins with a message of its own, or with the agent,
+    // where no other conversation began in the Terminal before it: then
+    // this answer is the last of the one that ended there.
+    let is_turn = |i: &&J| i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str());
+    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || is_turn(i) || began(i));
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
+    let other = after.filter(|i| began(i));
+    if let Some(was) = other.and_then(|note| ended.get(note.str("id")?)) {
+        head.set("session", was.as_str());
+        head.set("fork", J::Null);
+    }
+    let after = after.filter(|_| other.is_none());
+    let next_key = after.filter(|i| i.str("kind") == Some("user")).and_then(|i| i.str("key")).map(str::to_owned);
+    // A message sent from a chat is in the agent's record under the turn it
+    // began alone.
+    let of_chat = |i: &&J| i.str("kind") == Some("user") && i.str("id").is_some_and(|id| !id.starts_with("u-"));
+    let begun = after.filter(of_chat).and_then(|_| items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn));
+    let after_id = begun.or(after).and_then(|i| i.str("id")).map(str::to_owned);
     let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
     let kept = items
         .into_iter()
@@ -579,7 +609,26 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         })
         .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
         .collect();
-    Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions })
+    let within = within.remove(&turn);
+    Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions, within })
+}
+
+/// Whether `item` is the note under which another conversation begins, as
+/// the agent's own program in the Terminal went to one.
+fn began(item: &J) -> bool {
+    item.str("kind") == Some("note") && item.str("text") == Some(BEGAN)
+}
+
+/// Why nothing goes on yet from an answer that is still given.
+pub const NOT_WHOLE: &str = "That answer is not whole yet: wait for the turn to end.";
+
+/// What that note says.
+pub const BEGAN: &str = "A new conversation began in the Terminal.";
+
+/// Where conversation `chat` is kept, by this program or by one in a
+/// Terminal.
+fn kept(chat: &str) -> Option<std::path::PathBuf> {
+    journal::find(&journal::folders(), chat)
 }
 
 #[cfg(test)]

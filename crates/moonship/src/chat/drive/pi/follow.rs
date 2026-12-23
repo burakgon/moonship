@@ -134,9 +134,9 @@ impl Follow {
                 self.grow();
                 self.said.finish();
                 self.tell();
-                let id = format!("note-{}", told.session.chars().take(8).collect::<String>());
-                self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal.")));
             }
+            // Under a note, where another went before it (`host::opening`).
+            self.events.push(Event::Session(told.session.clone()));
             self.served.push(told.session.clone());
             self.said = Said::new(&told.folder);
             self.grow = Grow::default();

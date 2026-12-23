@@ -9,7 +9,7 @@ use super::*;
 
 /// A Moonship whose stand-in tells what it was told and did, where a test
 /// fails.
-struct Lab(Moonship);
+pub(super) struct Lab(Moonship);
 
 impl std::ops::Deref for Lab {
     type Target = Moonship;
@@ -26,7 +26,7 @@ impl Drop for Lab {
     }
 }
 
-fn lab() -> Lab {
+pub(super) fn lab() -> Lab {
     Lab(agents())
 }
 
@@ -43,7 +43,7 @@ fn told(ms: &Moonship, name: &str, what: &str) {
 
 /// A Codex in a Terminal that was told `said` there, a client of its chat,
 /// and all that said at first.
-fn codex(ms: &Moonship, arguments: &[&str], said: &[&str]) -> (String, Client, String) {
+pub(super) fn codex(ms: &Moonship, arguments: &[&str], said: &[&str]) -> (String, Client, String) {
     draws(ms);
     let id = codex_terminal(ms, arguments);
     for words in said {
@@ -55,25 +55,25 @@ fn codex(ms: &Moonship, arguments: &[&str], said: &[&str]) -> (String, Client, S
 }
 
 /// The id of the last item of the person's in `lines` that says `words`.
-fn message(lines: &str, words: &str) -> String {
+pub(super) fn message(lines: &str, words: &str) -> String {
     let at = lines.rfind(&format!(r#""text":"{words}","files""#)).unwrap_or_else(|| panic!("no {words}: {lines}"));
     let from = lines[..at].rfind(r#"{"id":""#).unwrap() + 7;
     lines[from..].split('"').next().unwrap().to_owned()
 }
 
-fn back(client: &mut Client, message: &str) -> (Vec<String>, String) {
+pub(super) fn back(client: &mut Client, message: &str) -> (Vec<String>, String) {
     let mut lines = client.ask_lines(&format!(r#"{{"do":"rewind","id":"{message}"}}"#));
     let answer = lines.pop().unwrap();
     (lines, answer)
 }
 
 /// What the stand-in was told in which conversation, in its order.
-fn heard(ms: &Moonship) -> Vec<(String, String)> {
+pub(super) fn heard(ms: &Moonship) -> Vec<(String, String)> {
     log(ms).lines().filter_map(|line| line.strip_prefix("said ")?.split_once(' ').map(|(of, words)| (of.to_owned(), words.to_owned()))).collect()
 }
 
 /// The conversation the first thing was said in.
-fn began(ms: &Moonship) -> String {
+pub(super) fn began(ms: &Moonship) -> String {
     heard(ms).swap_remove(0).0
 }
 
@@ -92,13 +92,13 @@ fn shows(ms: &Moonship, id: &str, row: &str) {
 }
 
 /// Every reader of the chat of Terminal `id` that runs.
-fn readers(ms: &Moonship, id: &str) -> Vec<String> {
+pub(super) fn readers(ms: &Moonship, id: &str) -> Vec<String> {
     let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
     String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect()
 }
 
 /// It ends at once, as with the computer or an update gone wrong.
-fn killed(ms: &Moonship, id: &str) {
+pub(super) fn killed(ms: &Moonship, id: &str) {
     for pid in readers(ms, id) {
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
     }

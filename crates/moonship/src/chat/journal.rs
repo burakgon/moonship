@@ -129,6 +129,23 @@ pub fn new_id() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The id of the chat of the conversation that goes on in process `pid` of
+/// Terminal `terminal`, which nothing keeps: one for as long as that process
+/// runs, whichever program reads it. So what began from it, a side question
+/// or a copy, finds it again after an update too. It begins with the
+/// Terminal; none where the system tells nothing of the process.
+pub fn there(terminal: u32, pid: crate::sys::Pid) -> Option<String> {
+    let started = crate::sys::process(pid)?.started;
+    let of = crate::sys::sha256(format!("{terminal} {pid} {started}").as_bytes());
+    Some(format!("{terminal:08x}{}", of.iter().take(12).map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+/// The Terminal such an id begins with. Any id does with some number: what
+/// is found there tells whether it was one.
+pub fn terminal_of(chat: &str) -> Option<u32> {
+    u32::from_str_radix(chat.get(..8)?, 16).ok().filter(|_| valid(chat))
+}
+
 /// What a scan found of an item: where its last line is.
 #[derive(Debug, Clone)]
 pub struct Seen {

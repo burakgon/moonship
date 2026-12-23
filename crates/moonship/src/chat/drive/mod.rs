@@ -443,6 +443,11 @@ pub trait Driver {
     fn conversation(&self) -> Option<String> {
         None
     }
+    /// The folder the agent's program in the Terminal keeps its records in,
+    /// where that may be another account's than this program's own.
+    fn home(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     /// Whether what a client asks for the conversation with `session` is for
     /// this one: what a Terminal shows may have changed by the time it comes.
     fn serves(&mut self, _session: &str) -> bool {

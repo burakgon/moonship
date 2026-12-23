@@ -264,9 +264,10 @@ impl Host {
     /// Whether a copy of this conversation can begin after item `at`.
     fn fork_check(&self, at: &str, kind: Option<&str>) -> Result<(), String> {
         if self.driver.follows() {
-            return crate::chat::copy::check(&self.talk.copied(at)?, kind);
+            return crate::chat::copy::check(&self.talk.copied(at)?, kind, self.driver.home().as_deref());
         }
-        crate::chat::copy::check(&crate::chat::talk::up_to(&self.talk.chat, at)?, kind)
+        self.talk.whole(at)?;
+        crate::chat::copy::check(&crate::chat::talk::up_to(&self.talk.chat, at)?, kind, None)
     }
 
     /// `{"do":"rewind","id":MESSAGE,"files":true}`: back to before the

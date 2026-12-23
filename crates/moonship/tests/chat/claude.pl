@@ -69,6 +69,11 @@ unless (grep { $_ eq '-p' } @ARGV) {
     require MIME::Base64;
     # The pictures pasted with what is typed, and how many there were ever.
     my ($marked, @pictures) = (0);
+    # Its records, each after the one before, as the conversation it opened
+    # ends with one.
+    my $made = 0;
+    my $uuid = sub { sprintf('%08x-7777-4777-8777-%012x', $$, ++$made) };
+    my $ends = sub { my $leaf; if (open my $rows, '<', $file) { while (<$rows>) { $leaf = $1 if /"uuid":"([^"]+)"/ && !/"isSidechain":true/ } } $leaf };
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh) = ('', 0, '', undef, 0, '', 0, 0, 0, 0, 0, 0, undef, 0);
     my @dialog;
     my ($rows, $cols) = (24, 80);
@@ -553,9 +558,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $say->('queued'); $draw->(); next
         }
         $n++;
+        my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
         open my $t, '>>', $file;
-        print $t $json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }), "\n";
-        print $t $json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
+        print $t $json->encode({ type => 'user', uuid => $asked, parentUuid => $last, timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }), "\n";
+        print $t $json->encode({ type => 'assistant', uuid => $answered, parentUuid => $asked, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }), "\n";
         close $t;
         if ($late) { $late = 0; $report->() }
         $say->('answered'); $draw->();

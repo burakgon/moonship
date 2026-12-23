@@ -27,6 +27,7 @@
 
 use super::*;
 use crate::chat::drive::{Recorder, Said};
+use crate::chat::talk::BEGAN;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -148,9 +149,6 @@ impl Recording {
     }
 }
 
-/// The words of the note over a conversation begun in the Terminal, as a
-/// followed Terminal's chat says them.
-pub const BEGAN: &str = "A new conversation began in the Terminal.";
 /// Where it cannot be told which the Terminal held.
 pub const UNTOLD: &str = "This agent does not say which conversation its Terminal holds: the chat shows the one it knew.";
 /// Where the Core is of before 0.29, as for the minute of an update.

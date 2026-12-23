@@ -196,9 +196,9 @@ impl Follow {
                 self.grow();
                 self.reader.finish("done");
                 self.tell();
-                let id = format!("note-{}", &told.session[..8.min(told.session.len())]);
-                self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal.")));
             }
+            // Under a note, where another went before it (`host::opening`).
+            self.events.push(Event::Session(told.session.clone()));
             self.served.push(told.session.clone());
             self.reader = self.reader.anew(&told.folder);
             self.path = None;
@@ -699,7 +699,7 @@ impl Follow {
 
     fn tell_state(&mut self) {
         // Stop only while Claude Code works there.
-        let mut can = vec![J::from("images"), J::from("queue"), J::from("steer")];
+        let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side"].map(J::from).to_vec();
         if matches!(self.told.status.as_str(), "working" | "blocked") {
             can.push(J::from("stop"));
         }
@@ -830,6 +830,10 @@ impl Driver for Follow {
 
     fn conversation(&self) -> Option<String> {
         Some(self.told.session.clone()).filter(|s| !s.is_empty())
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        crate::claude::home_of(self.told.pid)
     }
 
     /// Every session it went on in since it was first followed. One begun a

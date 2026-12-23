@@ -43,9 +43,10 @@ pub(crate) struct Record {
 }
 
 /// The records of Claude Code's transcript of `session` on the main line
-/// (a sub-agent's are left out), in the order written.
-fn records(session: &str) -> Option<Vec<Record>> {
-    let path = super::claude::transcript(session)?;
+/// (a sub-agent's are left out), in the order written: from the account
+/// that keeps its own in `home`, or this program's.
+fn records(home: Option<&std::path::Path>, session: &str) -> Option<Vec<Record>> {
+    let path = home.and_then(|home| super::claude::kept_in(home, session)).or_else(|| super::claude::transcript(session))?;
     let bytes = std::fs::read(path).ok()?;
     Some(parse(&bytes))
 }
@@ -69,7 +70,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Vec<Record> {
 /// `session`: the nearest answer above it. `Some(None)`: nothing came
 /// before it. None: the transcript has no such message.
 pub fn claude_before(session: &str, uuid: &str) -> Option<Option<String>> {
-    above(&records(session)?, uuid)
+    above(&records(None, session)?, uuid)
 }
 
 fn above(records: &[Record], uuid: &str) -> Option<Option<String>> {
@@ -95,9 +96,10 @@ pub const NO_ANSWER: &str = "Claude Code has no record of that answer on this co
 /// Looked up where it stands: after a going back no message went yet, the
 /// conversation is a copy not made yet of the one before (the head's
 /// `fork`, `begun` no) up to its record; a message's record is in every
-/// transcript of the conversation that has it, the copies too.
-pub fn claude_copy(head: &J, sessions: &[String], next: Option<&str>) -> Result<Fork, String> {
-    copy_in(head, sessions, next, &|session| records(session))
+/// transcript of the conversation that has it, the copies too. `home` is
+/// where the account keeps its own, where it may be another's.
+pub fn claude_copy(home: Option<&std::path::Path>, head: &J, sessions: &[String], next: Option<&str>) -> Result<Fork, String> {
+    copy_in(head, sessions, next, &|session| records(home, session))
 }
 
 pub(crate) fn copy_in(head: &J, sessions: &[String], next: Option<&str>, records: &dyn Fn(&str) -> Option<Vec<Record>>) -> Result<Fork, String> {

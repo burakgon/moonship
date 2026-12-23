@@ -95,11 +95,11 @@ fn tell_continued(from: String, chat: String) {
 /// as: `chat` is the new chat's id. A fork into a workspace of its own makes
 /// the workspace and moves `folder` there.
 pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, folder: &mut String) -> Result<Option<Copy>, String> {
-    let copied = match talk::up_to(from, at) {
+    let (copied, there) = match talk::up_to(from, at) {
         // One that goes on in a Terminal is kept by its agent alone: the
         // program that reads it there tells what it was.
-        Err(why) => read_there(from, at).unwrap_or(Err(why))?,
-        kept => kept?,
+        Err(why) => (read_there(from, at).unwrap_or(Err(why))?, true),
+        kept => (kept?, false),
     };
     let theirs = copied.head.str("agent").unwrap_or_default().to_owned();
     let name = copied.head.str("name").unwrap_or(&theirs).to_owned();
@@ -107,12 +107,15 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     if kind != "continue" && theirs != agent {
         return Err("A fork goes on with the same agent: continue with another agent instead.".into());
     }
-    let fork = fork_of(&copied, kind, agent, &name)?;
+    let fork = fork_of(&copied, kind, agent, &name, None)?;
     let place = copied.head.str("folder").unwrap_or(folder.as_str()).to_owned();
     let carry = (kind == "continue").then(|| super::brief::brief(&name, &place, &copied.items));
     let mut branch = None;
     if kind == "own" {
-        let (made, named) = own_workspace(from, &copied, &place, chat)?;
+        // The files of what is said in a Terminal are kept by the agent's
+        // own name of the conversation.
+        let kept = if there { format!("{theirs}-{}", copied.head.str("session").unwrap_or_default()) } else { from.to_owned() };
+        let (made, named) = own_workspace(&kept, &copied, &place, chat)?;
         *folder = made;
         branch = Some(named);
     } else if !place.is_empty() && std::path::Path::new(&place).is_dir() {
@@ -136,14 +139,15 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
 }
 
 /// The copy of chat `from` up to item `at` where that chat is a conversation
-/// that goes on in a Terminal, told by the program that reads it there now,
-/// in parts (`{"do":"copy"}`): none where no such program runs, or one of
-/// before that cannot.
+/// that goes on in a Terminal, told by the program that reads it there, in
+/// parts (`{"do":"copy"}`): the one that runs, or one begun for it where
+/// that ended meanwhile. None where there is none, or one of before that
+/// cannot.
 fn read_there(from: &str, at: &str) -> Option<Result<Copied, String>> {
     if cfg!(test) {
         return None;
     }
-    let mut line = super::connect(from, 0).ok().filter(|line| line.state.flag("follows"))?;
+    let mut line = super::read_in(from).ok().filter(|line| line.state.flag("follows"))?;
     let mut items = Vec::new();
     loop {
         match line.ask(J::obj().with("do", "copy").with("at", at).with("from", items.len() as f64)) {
@@ -163,25 +167,28 @@ fn read_there(from: &str, at: &str) -> Option<Result<Copied, String>> {
 
 /// Whether a chat can begin as `copied`, as `of` begins one with the same
 /// agent: asked before its tab opens, so that one that cannot is refused
-/// where it was asked (`{"do":"fork-check"}`, 0.29).
-pub fn check(copied: &Copied, kind: Option<&str>) -> Result<(), String> {
+/// where it was asked (`{"do":"fork-check"}`, 0.29). `home` is where the
+/// agent keeps its records there, where that may be another account's.
+pub fn check(copied: &Copied, kind: Option<&str>, home: Option<&std::path::Path>) -> Result<(), String> {
     let agent = copied.head.str("agent").unwrap_or_default().to_owned();
     let name = copied.head.str("name").unwrap_or(&agent).to_owned();
-    fork_of(copied, kind.unwrap_or("fork"), &agent, &name).map(|_| ())
+    fork_of(copied, kind.unwrap_or("fork"), &agent, &name, home).map(|_| ())
 }
 
 /// Where `agent` goes on from for a copy of `copied` of kind `kind`: none
 /// for another agent, which gets a brief.
-fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str) -> Result<Option<Fork>, String> {
+fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str, home: Option<&std::path::Path>) -> Result<Option<Fork>, String> {
     let session = copied.head.str("session").unwrap_or_default().to_owned();
     match (kind, agent) {
         ("continue", _) => Ok(None),
-        (_, "claude") => claude_fork(copied, super::drive::back::claude_copy).map(Some),
+        (_, "claude") => claude_fork(copied, |head, sessions, next| super::drive::back::claude_copy(home, head, sessions, next)).map(Some),
         (_, "codex") => {
-            // After a going back, until the next message, the conversation
-            // its copy comes from: whole, with the answer's turn in it.
-            let from = match Fork::of(copied.head.get("fork")) {
-                Some(fork) if session.is_empty() => fork.from,
+            // The conversation the answer's turn was told in, which has it
+            // whatever began since. After a going back, until the next
+            // message, the one its copy comes from: whole, with that turn.
+            let from = match (&copied.within, Fork::of(copied.head.get("fork"))) {
+                (Some(within), _) => within.clone(),
+                (None, Some(fork)) if session.is_empty() => fork.from,
                 _ => session,
             };
             if from.is_empty() {
@@ -211,9 +218,10 @@ fn claude_fork(copied: &Copied, find: impl Fn(&J, &[String], Option<&str>) -> Re
     find(&copied.head, &copied.sessions, next.as_deref())
 }
 
-/// A workspace of its own for a fork of chat `from`: a work tree on a new
-/// branch at the commit of the end of its turn, with its files as the
-/// checkpoint kept them then. Its folder and branch.
+/// A workspace of its own for a fork of the conversation whose checkpoints
+/// are kept as `from`: a work tree on a new branch at the commit of the end
+/// of its turn, with its files as the checkpoint kept them then. Its folder
+/// and branch.
 fn own_workspace(from: &str, copied: &Copied, place: &str, chat: &str) -> Result<(String, String), String> {
     let repo = Repo::of(std::path::Path::new(place)).ok_or("That conversation's folder is not in a Git repository.")?;
     let turn = copied.items.iter().find(|i| i.str("id") == Some(copied.turn.as_str())).ok_or("That turn is not kept.")?;
@@ -331,7 +339,7 @@ mod tests {
             format!(r#"{{"fork":{{"from":"{thread}","at":"01a28d55-fa3d-7a10-b8f7-65d16407b2ae"}}}}"#),
         ];
         let copied = talk::copied(lines.join("\n").as_bytes(), "msg_1").unwrap();
-        assert_eq!(fork_of(&copied, "fork", "codex", "Codex"), Ok(Some(Fork { from: thread.into(), at: Some("01a28d55-fa3d-7a10-b8f7-65d16407b2ae".into()) })));
+        assert_eq!(fork_of(&copied, "fork", "codex", "Codex", None), Ok(Some(Fork { from: thread.into(), at: Some("01a28d55-fa3d-7a10-b8f7-65d16407b2ae".into()) })));
     }
 
     #[test]

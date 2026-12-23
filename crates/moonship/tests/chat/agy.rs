@@ -15,7 +15,7 @@ fn agy_terminal(ms: &Moonship) -> String {
 }
 
 /// One that said something already, and a client of its chat.
-fn joined(ms: &Moonship) -> (String, Client) {
+pub(super) fn joined(ms: &Moonship) -> (String, Client) {
     let id = agy_terminal(ms);
     say(ms, &id, "hello", "• You said: hello", 1);
     talks(ms, &id);

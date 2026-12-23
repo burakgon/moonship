@@ -2499,7 +2499,7 @@ fn told_mode(mode: &str) -> String {
     if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
 
-fn kept_in(home: &std::path::Path, session: &str) -> Option<PathBuf> {
+pub fn kept_in(home: &std::path::Path, session: &str) -> Option<PathBuf> {
     let name = format!("{session}.jsonl");
     std::fs::read_dir(home.join("projects")).ok()?.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file())
 }

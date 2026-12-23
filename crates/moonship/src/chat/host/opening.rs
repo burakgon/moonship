@@ -283,7 +283,7 @@ impl Host {
             Event::Copied(session) => self.copied_there(session),
             Event::Opened(result) => self.opened(result),
             // Another one, and nobody here asked for it: typed there.
-            Event::Session(session) if self.driver.opens() && self.opens.asked.is_none() && self.talk.head.str("session").is_some_and(|was| !was.is_empty() && was != session) => {
+            Event::Session(session) if self.driver.follows() && self.opens.asked.is_none() && self.talk.head.str("session").is_some_and(|was| !was.is_empty() && was != session) => {
                 self.talk.apply(Event::Session(session.clone()), self.driver.as_mut());
                 self.opens.went = None;
                 self.opens.look = true;

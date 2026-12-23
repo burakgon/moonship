@@ -803,7 +803,7 @@ fn follow(terminal: &str) -> Result<(), String> {
         Err(_) if UnixStream::connect(&path).is_ok() => return Ok(()),
         Err(why) => return Err(why),
     };
-    let session = told.session.clone();
+    let (pid, session) = (told.pid, told.session.clone());
     let (driver, folder): (Box<dyn drive::Driver>, String) = match agent.as_str() {
         crate::consult::HELPER => {
             let helper = drive::helper::Helper::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
@@ -834,7 +834,7 @@ fn follow(terminal: &str) -> Result<(), String> {
             (Box::new(follow), folder)
         }
     };
-    let chat = journal::new_id()?;
+    let chat = journal::there(terminal, pid).map_or_else(journal::new_id, Ok)?;
     let head = J::obj()
         .with("chat", chat.as_str())
         .with("agent", agent.as_str())
@@ -1075,6 +1075,18 @@ struct Line {
 /// computer, and reads its first part with the last `last` items.
 fn connect(id: &str, last: usize) -> Result<Line, String> {
     hello(stream(id)?, last)
+}
+
+/// Connects to chat `chat` of this computer, which may be a conversation
+/// that goes on in a Terminal: read there anew where the program that read
+/// it ended meanwhile.
+fn read_in(chat: &str) -> Result<Line, String> {
+    if let Ok(line) = connect(chat, 0) {
+        return Ok(line);
+    }
+    let gone = || format!("chat {chat} is not open here");
+    let line = hello(reach(journal::terminal_of(chat).ok_or_else(gone)?)?, 0)?;
+    if line.hello.str("chat") == Some(chat) { Ok(line) } else { Err(gone()) }
 }
 
 /// The stream to the chat in Terminal `id`, or to chat `id` of this

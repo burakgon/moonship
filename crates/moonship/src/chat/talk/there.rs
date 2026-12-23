@@ -98,7 +98,7 @@ impl Talk {
         let part = if timed { session.rsplit('-').next() } else { session.get(..8) };
         let id = format!("note-{}", part.unwrap_or(session));
         if !self.ids.contains_key(&id) {
-            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal."));
+            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", BEGAN));
         }
         self.settle_back();
         self.since = self.next_at;
@@ -153,10 +153,29 @@ impl Talk {
     }
 
     /// What a copy of this conversation up to the end of the turn of item
-    /// `at` begins with, as `up_to` reads one kept on the disk.
+    /// `at` begins with, as `up_to` reads one kept on the disk. The agent's
+    /// own program in the Terminal took what was sent from here as typed:
+    /// it knows none of it by the key it has here. What was chosen there is
+    /// told and not kept.
     pub fn copied(&self, at: &str) -> Result<Copied, String> {
+        self.whole(at)?;
         let bytes = self.journal.whole().map_err(|e| format!("That conversation could not be read ({e})."))?;
-        back::copied(&bytes, at)
+        let mut copied = back::copied(&bytes, at)?;
+        copied.next = None;
+        for option in self.told.arr("options") {
+            let (Some(id @ ("model" | "effort")), Some(value)) = (option.str("id"), option.str("value")) else { continue };
+            if !value.is_empty() && value != "default" {
+                copied.head.set(id, value);
+            }
+        }
+        Ok(copied)
+    }
+
+    /// Whether the turn of item `at` is over: what is still written of an
+    /// open one is not kept yet.
+    pub fn whole(&self, at: &str) -> Result<(), String> {
+        let of = self.ids.get(at).map(|&k| self.entries[k].turn.as_deref().unwrap_or(at));
+        if of.is_some() && of == self.running.as_deref() { Err(back::NOT_WHOLE.into()) } else { Ok(()) }
     }
 
     /// A part of that for the program of the chat that begins as it: the
