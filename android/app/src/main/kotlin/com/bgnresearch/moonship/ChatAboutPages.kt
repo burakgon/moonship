@@ -97,9 +97,7 @@ private fun agentRows(room: ChatRoom, told: Told, asks: Boolean, begun: () -> Un
     val left = own?.let { host.reading(it)?.shown?.left }
 
     val turned by remember(room) { derivedStateOf { room.items.any { it.kind == "turn" && it.json.has("end") } } }
-    val forks = turned && room.forks
-    // A side question ends beside its chat: that is the one to go on from.
-    val continues = turned && room.hello?.chat?.isNotEmpty() == true && room.hello?.side != true
+    val ways = if (turned) room.ways else emptyList()
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
         if (silent) row("silent") {
@@ -128,9 +126,9 @@ private fun agentRows(room: ChatRoom, told: Told, asks: Boolean, begun: () -> Un
         if (usage.isNotEmpty()) row("used") { FactRow(t(R.string.panel_used), usage) }
         if (left != null) row("plan") { FactRow(t(R.string.panel_plan_left), percent(left / 100.0, locale), "about-plan", tint = if (left < LITTLE) ink.warning else ink.muted) }
 
-        if (forks || continues) row("apart") { AboutApart() }
-        if (forks) row("fork") { WordRow(t(R.string.fork_conversation), "chat-fork", room.there) { host.goOnFrom(room, null, GoOn.Fork, begun = begun) } }
-        if (continues) row("continue") { WordRow(t(R.string.continue_with), "chat-continue", room.there, onClick = pick) }
+        if (ways.isNotEmpty()) row("apart") { AboutApart() }
+        if (GoOn.Fork in ways) row("fork") { WordRow(t(R.string.fork_conversation), "chat-fork", room.there) { host.goOnFrom(room, null, GoOn.Fork, begun = begun) } }
+        if (GoOn.Continue in ways) row("continue") { WordRow(t(R.string.continue_with), "chat-continue", room.there, onClick = pick) }
     }
 }
 

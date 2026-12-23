@@ -25,9 +25,9 @@ internal class TakebackTest {
     private lateinit var chat: ToldChat
 
     /** Draws the conversation of a chat that can do [can] and [tells] this, with the question that goes back in it. */
-    private fun draw(vararg can: String, from: JSONObject? = null, tells: ToldChat.() -> Unit) {
+    private fun draw(vararg can: String, from: JSONObject? = null, follows: Boolean = false, tells: ToldChat.() -> Unit) {
         val settings = Preferences(ui.activity)
-        ui.runOnUiThread { chat = ToldChat(ui.activity, *can, from = from).apply(tells) }
+        ui.runOnUiThread { chat = ToldChat(ui.activity, *can, from = from, follows = follows).apply(tells) }
         ui.setContent {
             MoonTheme(settings) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) { chat.Rows() }
@@ -118,6 +118,13 @@ internal class TakebackTest {
 
     @Test fun nothingGoesOnFromASideQuestion() {
         draw("fork", from = JSONObject().put("chat", "7a").put("as", "side")) { talked() }
+        seen("copy-x1")
+        assertFalse(there("answer-more-x1"))
+    }
+
+    /** The computer keeps no chat of it that a new one could go on from. */
+    @Test fun nothingGoesOnFromAnAgentInItsOwnProgramThatCannotBeCopied() {
+        draw("queue", follows = true) { talked() }
         seen("copy-x1")
         assertFalse(there("answer-more-x1"))
     }

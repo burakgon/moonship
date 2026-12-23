@@ -81,8 +81,18 @@ internal fun overlap(one: String, other: String): Boolean {
 internal fun ChatRoom.endsTurn(item: ChatItem): Boolean =
     item.turn?.let { id -> items.firstOrNull { it.id == id && it.kind == "turn" } }?.json?.has("end") == true && !copied(item)
 
-/** A new chat can be a copy of this one (Fork from Here): Claude Code and Codex; Antigravity forks nothing. */
-internal val ChatRoom.forks get() = state?.can?.contains("fork") == true && hello?.side != true && hello?.chat?.isNotEmpty() == true
+/** How a new chat can go on from this one, once a turn of it has ended. */
+internal val ChatRoom.ways: List<GoOn> get() = goingOn(hello?.chat, hello?.side == true, state?.can.orEmpty(), follows)
+
+/** How a new chat can go on from [chat]: as a copy of it (Claude Code and Codex; Antigravity forks nothing), and with another agent, which is told what was
+ * said. A [side] question ends beside its chat, and nothing goes on from there. A conversation in its agent's own program in a Terminal ([follows]) is no
+ * chat a computer keeps: a new one finds it only where it tells that it can be copied. */
+internal fun goingOn(chat: String?, side: Boolean, can: Collection<String>, follows: Boolean): List<GoOn> = when {
+    chat.isNullOrEmpty() || side -> emptyList()
+    "fork" in can -> listOf(GoOn.Fork, GoOn.Continue)
+    follows -> emptyList()
+    else -> listOf(GoOn.Continue)
+}
 
 /** Goes back to before a message, one at a time. What the chat was not there to hear it does not hear later: all that came since would go too. Where it
  * did hear it and only its answer was lost with the line, that message is out of the conversation and its words are nowhere: they are asked for once more
@@ -173,16 +183,17 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
 }
 
 /** Under an answer that ended a turn: Fork from Here and Continue with Another Agent, in a menu of their own. An agent that forks nothing leaves one way
- * on, and the button is that. Nothing goes on from a side question. */
+ * on, and the button is that. */
 @Composable
 internal fun AnswerTakeback(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color) {
-    if (!room.endsTurn(answer) || room.hello?.chat.isNullOrEmpty() || room.hello?.side == true) return
+    val ways = room.ways
+    if (ways.isEmpty() || !room.endsTurn(answer)) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
     val tag = Modifier.testTag("answer-more-${answer.id}")
     Box {
         // "Fork" in words (0.31): the branch's sign stands for this alone now.
-        if (room.forks) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag, tint) { open = true }
+        if (GoOn.Fork in ways) AnswerButton(G.GitBranch, t(R.string.chat_fork_word), t(R.string.takeback_more), tag, tint) { open = true }
         else AnswerButton(G.Bot, t(R.string.card_continue_with), t(R.string.continue_with), tag, tint) { picking = true }
         MenuPopup(open, { open = false }) {
             group {

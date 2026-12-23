@@ -63,10 +63,12 @@ import org.junit.Assert.assertTrue
  * names one. So each card can be looked at and pressed at a chat's own foot, in a window of any size. It is made and told on the main thread. */
 internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** The chat this one began as a copy of, and as what: a fork, a side question. */
-    from: JSONObject? = null) {
+    from: JSONObject? = null,
+    /** It goes on in its agent's own program in a Terminal. */
+    follows: Boolean = false) {
     val host = Computer(activity.application as MoonshipApp, Profile("told", Endpoint("192.0.2.1", "guest"), automatic = false)) { null }
     /** Each has a name of its own: what a chat was told and what was chosen in it stay on the phone, and are nothing of the next test's. */
-    val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID())
+    val room = ChatRoom(host, TERMINAL, "told-" + UUID.randomUUID(), follows)
     val session = Session(host, TERMINAL)
     val fleet = ViewModelProvider(activity)[Fleet::class.java]
     private val state = WorkspaceState(fleet, host)

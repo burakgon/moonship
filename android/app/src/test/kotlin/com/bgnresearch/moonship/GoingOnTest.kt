@@ -53,6 +53,17 @@ class GoingOnTest {
         assertNull("a newer one works on under a limit until that stops it", hindrance(limit(NOW + 60), "move"))
     }
 
+    /** What fails is not offered: a computer keeps no chat of an agent in its own program that a new one could read, unless it says so. */
+    @Test fun aNewChatGoesOnOnlyFromWhatItCanRead() {
+        val copied = listOf("queue", "fork", "side")
+        assertEquals(listOf(GoOn.Fork, GoOn.Continue), goingOn("9f", side = false, copied, follows = false))
+        assertEquals("Antigravity forks nothing", listOf(GoOn.Continue), goingOn("9f", side = false, listOf("queue"), follows = false))
+        assertEquals("in a Terminal", emptyList<GoOn>(), goingOn("9f", side = false, listOf("queue"), follows = true))
+        assertEquals("in a Terminal whose computer copies it", listOf(GoOn.Fork, GoOn.Continue), goingOn("9f", side = false, copied, follows = true))
+        assertEquals("a side question ends beside its chat", emptyList<GoOn>(), goingOn("9f", side = true, copied, follows = false))
+        assertEquals("an older one names no chat", emptyList<GoOn>(), goingOn("", side = false, copied, follows = false))
+    }
+
     private fun ways(case: PlanStop.Case, until: Long = NOW + 600, goes: Boolean = true, carries: Boolean = true) =
         goingWays(PlanStop(case, until, "5-hour limit"), NOW, goes, carries)
 
