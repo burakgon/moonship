@@ -15,9 +15,9 @@ the program that hears a person's words with a downloaded model by
 `moonship-draw`, a program of its own that can reach no file, connection or
 other program, draws the diagrams and formulas of a chat
 ([ADR-0054](adr/0054-diagrams-and-formulas-are-drawn-by-outside-code-that-can-reach-nothing.md)).
-The phones carry the same code as a library. It is built from `draw/`, a
-workspace apart with [a lock file of its own](../draw/Cargo.lock), and
-these crates:
+The iPhone's app carries the same code as a library, which is built for
+Android too. It comes from `draw/`, a workspace apart with [a lock file of
+its own](../draw/Cargo.lock), and these crates:
 
 | Crates | Locked version | What they do |
 | --- | --- | --- |
@@ -26,8 +26,8 @@ these crates:
 | ttf-parser | 0.25.1 | Reads the outlines of those letters |
 | serde_json | 1.0.157 | The lines of JSON between Moonship and the program |
 
-- **What it would add:** 10.4 MB to the Mac app, 15.6 MB to the Linux package before it is packed, 10.3 MB to the iPhone's app. Chromium and the terminal are untouched, and nothing of it runs until a chat has something to draw.
-- **What it pulls in:** 122 crates with those above. All but two may be used under MIT, Apache-2.0, Zlib, Unicode-3.0 or the Unlicense; cssparser 0.38.0 and dtoa-short 0.3.5 are under MPL-2.0, unchanged. The package carries [the notices](../draw/NOTICES.txt). `tools/draw-notices.py` writes them, and stops a build at a licence nobody has agreed to and at merman's ELK layout, which is EPL-2.0.
+- **What it would add:** 10.4 MB to the Mac app, 15.6 MB to the Linux package before it is packed, 10.3 MB to the iPhone's app; for Android it is 12.6 MB on ARM. Chromium and the terminal are untouched, and nothing of it runs until a chat has something to draw.
+- **What it pulls in:** 122 crates with those above, and 25 more in the lock file that only help to build them or are for other systems. All but two of the 122 may be used under MIT, Apache-2.0, Zlib, Unicode-3.0 or the Unlicense; cssparser 0.38.0 and dtoa-short 0.3.5 are under MPL-2.0, unchanged. The package carries [the notices](../draw/NOTICES.txt). `tools/draw-notices.py` writes them, and stops a build at a licence nobody has agreed to and at merman's ELK layout, which is EPL-2.0.
 - **Why we do not write it ourselves:** nine grammars, the layout of a graph, and the tables by which mathematics is set. Each is years of small cases that others have met.
 - **A new version** is looked at again: 57 diagrams and 42 formulas in `draw/tests` are held to what they were.
 

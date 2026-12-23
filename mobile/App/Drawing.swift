@@ -210,8 +210,9 @@ struct Drawing: @unchecked Sendable {
         return UIGraphicsImageRenderer(size: whole, format: format).image { renderer in
             let context = renderer.cgContext
             if let ground {
+                // Past its edges: its last pixels may be its own in part alone.
                 context.setFillColor(UIColor(rgb: ground).cgColor)
-                context.fill([CGRect(origin: .zero, size: whole)])
+                context.fill([CGRect(origin: .zero, size: whole).insetBy(dx: -1, dy: -1)])
             }
             context.scaleBy(x: by, y: by)
             context.translateBy(x: around, y: around)

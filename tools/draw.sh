@@ -7,9 +7,13 @@
 #   tools/draw.sh OUT linux-aarch64
 #   tools/draw.sh OUT ios             # libmoonship_draw.a, for the app
 #   tools/draw.sh OUT ios-simulator
+#   tools/draw.sh OUT android-aarch64 # libmoonship_draw.so, for the app,
+#   tools/draw.sh OUT android-x86_64  # with the NDK at ANDROID_NDK_HOME
 #
-# A phone lets an app start no program: there it is a library in the app,
-# beside the engine (mobile/Scripts/prepare.sh).
+# A phone's app starts no program: there it is a library in the app, beside
+# the engine (mobile/Scripts/prepare.sh) and never within it. The engine
+# brings a Rust of its own that ends the app at a panic, where this one
+# catches it, and a linker would take one for the other.
 #
 # The outside crates are pinned to one version each. Cargo fetches them
 # from crates.io once and takes none whose checksum is not the one in
@@ -17,10 +21,11 @@
 # workspace beside it, with its own lock file, knows nothing of them.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 1 ] || { echo 'usage: draw.sh <folder> [linux-x86_64|linux-aarch64|ios|ios-simulator]' >&2; exit 2; }
+[ $# -ge 1 ] || { echo 'usage: draw.sh <folder> [linux-x86_64|linux-aarch64|ios|ios-simulator|android-aarch64|android-x86_64]' >&2; exit 2; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 package=moonship-draw
+verb=build
 case ${2:-macos-arm64} in
 macos-arm64)
     [ "$(uname -sm)" = 'Darwin arm64' ] || { echo 'macos-arm64 is built on an Apple silicon Mac' >&2; exit 1; }
@@ -43,20 +48,31 @@ ios|ios-simulator)
     IPHONEOS_DEPLOYMENT_TARGET=$(sed -n 's/^    iOS: "\(.*\)"$/\1/p' "$root/mobile/project.yml")
     export IPHONEOS_DEPLOYMENT_TARGET
     ;;
-*) echo "No target $2: linux-x86_64, linux-aarch64, ios or ios-simulator, or none for a Mac's" >&2; exit 1 ;;
+android-aarch64|android-x86_64)
+    package=moonship-draw-phone
+    # Linked here, into a library that Android loads by its name.
+    verb='rustc --crate-type cdylib'
+    target=${2#android-}-linux-android
+    # The oldest Android the app itself runs on.
+    linker=$target$(sed -n 's/^ *minSdk = //p' "$root/android/app/build.gradle.kts")-clang
+    linker=$(ls "${ANDROID_NDK_HOME:?is to say where the NDK is}"/toolchains/llvm/prebuilt/*/bin/"$linker")
+    upper=$(echo "$target" | tr a-z- A-Z_)
+    export "CARGO_TARGET_${upper}_LINKER=$linker"
+    export "CARGO_TARGET_${upper}_RUSTFLAGS=-Clink-arg=-Wl,-soname,libmoonship_draw.so,-z,max-page-size=16384"
+    ;;
+*) echo "No target $2: linux-, ios or android-, as above, or none for a Mac's" >&2; exit 1 ;;
 esac
 build=${CARGO_TARGET_DIR:-$root/target/draw}
-cargo build --locked --release --manifest-path "$root/draw/Cargo.toml" -p "$package" --target "$target" --target-dir "$build" || {
+cargo $verb --locked --release --manifest-path "$root/draw/Cargo.toml" -p "$package" --target "$target" --target-dir "$build" || {
     echo "Is the target there? rustup target add $target" >&2
     exit 1
 }
 # Its notices, for the bundle's Resources and the Linux package: those of
 # the very crates it was built from.
 python3 -I "$root/tools/draw-notices.py" --check
-if [ "$package" = moonship-draw-phone ]; then
-    # One object where its two functions alone have names: the engine beside
-    # it brings a Rust of its own, that ends the app where this one catches
-    # a panic, and the linker would take one for the other.
+case $target in
+*-ios*)
+    # One object, where its two functions alone have names.
     stage=$(mktemp -d "$build/join.XXXXXXXX")
     trap 'rm -rf "$stage"' EXIT
     xcrun ld -r -arch arm64 -platform_version "$2" "$IPHONEOS_DEPLOYMENT_TARGET" "$IPHONEOS_DEPLOYMENT_TARGET" \
@@ -66,7 +82,13 @@ if [ "$package" = moonship-draw-phone ]; then
     mv "$stage/libmoonship_draw.a" "$out/libmoonship_draw.a"
     ls -l "$out/libmoonship_draw.a"
     exit 0
-fi
+    ;;
+*-android)
+    cp "$build/$target/release/libmoonship_draw_phone.so" "$out/libmoonship_draw.so"
+    ls -l "$out/libmoonship_draw.so"
+    exit 0
+    ;;
+esac
 cp "$build/$target/release/moonship-draw" "$out/moonship-draw"
 cp "$root/draw/NOTICES.txt" "$out/LICENSE-moonship-draw.txt"
 ls -l "$out/moonship-draw"

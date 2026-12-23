@@ -161,6 +161,14 @@ import UIKit
         }
     }
 
+    /// The last pixels of a picture on its ground, whose size is no whole number of them.
+    @Test func aPictureHasItsGroundToItsEdges() async throws {
+        let list = try #require(try await drawn(.diagram, Self.flow).drawn)
+        let by = 300.4 / (list.size.width + 32)
+        let picture = try #require(list.picture(by: by, scale: 1, ground: 0xff_ff_ff, around: 16).cgImage)
+        #expect(picture.width == 301 && ink(picture, 300..<301) == nil)
+    }
+
     @Test func aPageWithoutDrawingsShowsTheText() async throws {
         let blocks = ChatMarkdown.blocks("A \\(x\\) here\n\n" + fence(Self.flow) + "\n\n$$x$$")
         _ = try await drawn(.diagram, Self.flow)
