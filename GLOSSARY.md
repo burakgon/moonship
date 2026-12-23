@@ -287,8 +287,8 @@ A line of an Agent's settings that lets it do a thing unasked, makes it ask firs
 _Avoid_: permission (for the line), allowlist
 
 **Sub-agent**:
-An agent that Claude Code hands part of the work to, set up in a file of its own. Not a **Helper**, which is a Terminal of Moonship's.
-_Avoid_: child agent, helper
+An agent that the Agent hands part of the work to, of a type set up in a file of its own or built in. Where the Agent tells which work now, the **Chat** shows them. Not a **Helper**, which is a Terminal of Moonship's.
+_Avoid_: child agent, helper (as its name)
 
 ### Shipping the work
 

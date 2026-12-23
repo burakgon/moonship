@@ -202,7 +202,12 @@ and so on), each read in its own dialect (its command output, sign-in, limits, q
 variables go along, and its words, but OpenCode's. `moonship chat --agent NAME --resume ID` goes on with one of their
 conversations (`session/load`, or `session/resume` where the agent loads none). They are chats only when started as
 one: typed into a shell, each stays a Terminal, and they have no `form terminal`; signed out, a note says to sign in
-in a Terminal. `conversations` lists Pi's (its session files) and OpenCode's (its `opencode.db`, read only, through
+in a Terminal. Moonship says to them that it follows the protocol's sub-agents (`clientCapabilities.subagents`, 0.38):
+each `subagent_update` is a step in the background, everything told by a sub-agent's own session is inside that step, and
+what it asks is a card under its name. An agent that names none is not guessed about: a tool of its kind `think` is a
+step like any other. `usage_update` is its total, and its cost where that is in dollars.
+
+`conversations` lists Pi's (its session files) and OpenCode's (its `opencode.db`, read only, through
 `sqlite3`; OpenCode 2 keeps its own beside those of OpenCode 1 in `session_v2` and `session_message`, and both are
 read) with `"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `projects resume pi ID [chat]` and
 `projects resume opencode ID [chat]` open them as a chat or in a Terminal (`pi --session ID`, `opencode --session ID`).
@@ -351,10 +356,13 @@ STATE:
                                           chat holds could not be told
      "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
                                           "go-on" while `usedUp` has an `until` and nothing waits in `queue`
-     "background":3?,                     sub-agents still at work in the background; absent when none
+     "background":3?,                     sub-agents still at work in the background; absent when none: Claude Code's
+                                          and, since 0.38, Codex's, those of an Antigravity in a Terminal, and those an
+                                          agent over ACP names
      "usage":{"input":1200000,"cached":980000,"output":45000,"cost":4.12?}?,   the tokens the whole conversation
                                           used (0.29): read fresh, read from the cache, written; `cost` in US dollars
-                                          only as the agent counts it (Claude Code). Codex tells the tokens alone
+                                          only as the agent counts it (Claude Code, Pi, and since 0.38 an agent over
+                                          ACP that tells it in dollars, with no tokens). Codex tells the tokens alone
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
@@ -454,8 +462,17 @@ has no `turn`; a message sent into a running turn has it.
             sub-agent's `out` is its report alone, and none when the report is an item inside its step already. When
             the process goes, they end `stopped`. What such a step does and says may come after later turns, `at`
             and all: it belongs under its step (`in`), in the turn that started it.
+            One rule finds a sub-agent at work, for every agent: "verb":"agent", `doing`, `background`, and no `in`.
+            Codex and Antigravity end the step that began one at once and the sub-agent goes on in a conversation of
+            its own (0.38), so a step of theirs that was `done` is `doing` again, under the title "Asking a
+            sub-agent", for as long as the sub-agent works, and once more when it is given more: with Codex the step
+            that gave it that. It ends `done`, `stopped` or `failed` with its `ms`; with Codex `out` is what the
+            sub-agent said last or why it failed ("Codex’s server stopped in the middle of this turn."). Antigravity
+            tells one step for all that it began, done once each of them is. A sub-agent's own sub-agents are not told.
+            An agent over ACP that lost sight of one ends it `stopped`: "Kimi no longer knows whether it works."
             `"stop":true` (0.29) while such a step can be stopped by itself, the conversation going on:
-            {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then). Claude
+            {"do":"act","id":STEP,"action":"stop"} stops it (Claude Code, which knows it as a task by then; since 0.38 a
+            sub-agent of Codex's, and one over ACP that its agent lets be cancelled). Claude
             Code's command in the background tells its `out` as it grows, once a second, from the file it writes to.
             A step Codex did not run is `refused` and titled "Not run", "Not made" for an edit (0.29), never "Ran" or
             "Edited". One its own reviewer judged under Auto says so: "Refused by Codex’s reviewer" (`refused`), "Not
@@ -476,6 +493,10 @@ has no `turn`; a message sent into a running turn has it.
             `answered` by "Terminal", with the `choice` or `answers` where the agent tells them. Codex's and
             Antigravity's cards are answered at their own server, which takes the first answer from wherever it comes;
             a Codex sub-agent's only in its Terminal, but in a chat of Codex's own (0.23) in the chat while it shows.
+            What a sub-agent asks says so in the first line of `why`, "For a sub-agent: Test investigator", and has `in`,
+            the step it works on, while that is known (0.38). Such a card stays open when the turn is stopped, as the
+            sub-agent works on, and is answered as any other. It is `gone` once the agent takes the question back or the
+            sub-agent is stopped; Codex's and Antigravity's also as the sub-agent ends.
             Claude Code's are answered with the keys a person would
             press there, each only while the screen still asks the same: each Status report, a new question on the
             screen, or a plan written anew is a new ask, and what stands there next may not be readable. The `action`
@@ -521,7 +542,7 @@ has no `turn`; a message sent into a running turn has it.
     turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
-            is back): stopped, joined and waited for like any other.
+            is back; an agent over ACP once a sub-agent is): stopped, joined and waited for like any other.
             `"by":"plan"` (0.29) on one `failed`: its agent's plan ran out, which the chat shows as "Plan ran out" in the
             warning colour and never as a failure; a reader of before passes the field by and sees it failed.
             `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
@@ -802,14 +823,25 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      message after it (a message typed in the Terminal
                                                                      by `u-RECORD`)
 
-The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
-and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",
-"review" where the agent has them); an older program answers that it does not know the request, and a client leaves the
+The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory" and "rules"
+for Claude Code and Codex; "agents" for every agent that keeps its sub-agents in files, which are all but Pi and Cline,
+since 0.38, and for Claude Code alone before; "mcp", "context", "shell", "background", "thinking", "review" where the
+agent has them); an older program answers that it does not know the request, and a client leaves the
 panel out. These answers may come after others: by their key, once the agent or a look at its files has answered, within
 20 seconds, else "Claude Code did not answer. Try again." (the agent's name) or "The files did not answer in time. Try
 again." A look is read anew each time; a change counts once for its key. The window names the panels in a chat's "…",
 under Agent, and in its View menu: Status, Context, MCP Servers, Instructions ("memory"), Allowed Commands ("rules"),
-Sub-agents ("agents"), To-dos, Review…. Until the chat has said what it can, a line over the field says "Reading the
+Sub-agents ("agents"), To-dos, Review….
+
+What fills a conversation is told by Claude Code's chat alone, by kind: "context". An agent that tells how full it is and
+not what fills it has "room" (0.38) in place of it, never both: Codex, Pi, OpenCode, Gemini CLI, Qwen Code and Kimi in a
+chat, Codex and Antigravity in their Terminals, Pi in its Terminal while Moonship's extension is there, and any other
+once it told its total. A chat over ACP whose turn ended without one has the word no longer until it does. A client shows
+the total from the state (`context`, `usage`) and says what is not told, "Codex says how full it is, not what fills it.":
+no kind is made up. Without either word the panel is not offered. The word may come and go, so it is read from every
+state.
+
+Until the chat has said what it can, a line over the field says "Reading the
 conversation…", and a panel asked for meanwhile waits for it.
 
     {"key","do":"look","at":"status"}                                → {"re","agent","version"?,"email"?,"plan"?,"folder",
@@ -820,7 +852,10 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      "tokens","later"?}],"files"?:[{"path","shown",
                                                                      "tokens","link"?}]}: what fills it by kind, as
                                                                      Claude Code counts it; `later`: loaded when it is
-                                                                     used; `link`: below
+                                                                     used; `link`: below. With "room": {"re","used"?,
+                                                                     "of"?,"usage"?}, as the state has them now, no
+                                                                     `kinds` and nothing where none was told yet; the
+                                                                     agent is not asked and not started for it
     {"key","do":"look","at":"mcp"}                                   → {"re","servers":[{"name","state":"on|off|signin|
                                                                      starting|failed|ready","where"?,"why"?,"version"?,
                                                                      "tools":[{"name","about"}],"can":["toggle",
@@ -860,11 +895,19 @@ file of more than one name (`CLAUDE.md` and `AGENTS.md` as one, hard linked) is 
 one file; any other is written beside it and put in its place. What a change left beside a file
 (`.<name>.moonship-<pid>-<n>`) goes at the next change to it, once its program has ended or five minutes after.
     {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
-                                                                     "shown"?,"model"?,"tools"?,"link"?}]}: the
-                                                                     project's, the person's, then the agent's own
-                                                                     ("built-in")
-    {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in the
-                                                                     project's .claude/agents
+                                                                     "shown"?,"model"?,"tools"?,"link"?}],"folder",
+                                                                     "untold"?,"new"?}: the project's, the person's,
+                                                                     then the agent's own ("built-in", told by Claude
+                                                                     Code alone), as the agent's own folders have them
+                                                                     (0.38): what is in no file is not listed. `folder`
+                                                                     is where a new one goes. "untold":true: the agent
+                                                                     does not say which work now, so that none at work
+                                                                     is not that none works. "new":false: where a new
+                                                                     one would go is not sure (Antigravity), and a
+                                                                     client offers none
+    {"key","do":"new-agent"}                                         → the sub-agents with "made": a new file in that
+                                                                     folder, `.claude/agents` or `.codex/agents`, in
+                                                                     the form the agent reads
     {"key","do":"look","at":"review"}                                → {"re","git","on"?,"branches"?,"commits"?:[{"sha",
                                                                      "title"}],"changed"?}
     {"key","do":"review","target":"changes|branch|commit|custom","branch"?,"sha"?,"title"?,"instructions"?}
@@ -921,7 +964,8 @@ before 0.29 refuses the request; one whose repository no longer has a tree says 
 3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, and so does every
    card of a turn that did not end done. A card still open when the turn is done belongs to work in the background: it
    stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends. Steps in
-   the background and what is inside them go on past their turn: they end when the agent says how, or with its process.
+   the background and what is inside them go on past their turn, a card in one as well when the turn is stopped (0.38):
+   they end when the agent says how, or with its process.
 4. After a failed turn the queue is held, until a later turn ends well or a person sends what waits.
 5. An "always" answer is given only where the agent itself offers one, in its words, and for this conversation where it
    has that: never written to the person's settings files unless the choice says so.

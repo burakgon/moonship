@@ -50,8 +50,9 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | Go back to before something you said | Point at it and press **Edit from Here**: its words return to the field. **Undo**, in the line that says so, brings everything back until you send something |
 | Begin a new conversation in the same tab | **New Conversation** in the **…** of the chat's head, or `/clear` |
-| See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens Context |
+| See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens **Context**: what fills it with Claude Code, in its own terminal once it has Moonship’s mod, and with the others the total, how much is free and **Compact**, as they do not say what fills it |
 | See its to-dos, sub-agents and commands in the background | The line over the field while something goes on; a press opens the list |
+| See, stop or set up its sub-agents | **Sub-agents** in the **…** of the chat's head: those at work, and the types the agent may start, each with **Open** and **Use**, and **New Sub-agent**. A sub-agent at work is a step of the conversation as well, with **Stop** where the agent lets it be stopped alone |
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux |
