@@ -142,6 +142,12 @@ pub fn in_the_terminal() -> Refusal {
     Refusal::offering("Do it in the Terminal.", Offer::Terminal)
 }
 
+/// It did not take what was chosen: its model, how hard it thinks, or its
+/// mode.
+pub fn choose_there() -> Refusal {
+    Refusal::offering("Choose it in the Terminal.", Offer::Terminal)
+}
+
 /// The program is of before `version`, the first that can.
 pub fn older(agent: &str, version: &str) -> Refusal {
     Refusal::offering(format!("Going back here needs {agent} {version} or newer."), Offer::Terminal)

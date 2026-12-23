@@ -1,7 +1,10 @@
 //! What Claude Code's own program shows in a Terminal, read off its screen
 //! as Claude Code 2.1.350 draws it: the line a message is typed on, between
-//! two rules, and the numbered answers of what it asks.
+//! two rules, what stands beside it, and the numbered answers of what it asks.
+use super::alone::Stands;
 use vt::{Attrs, Screen};
+
+pub mod models;
 
 /// The line a message is typed on.
 #[derive(Debug, PartialEq)]
@@ -10,6 +13,8 @@ pub struct Prompt {
     pub draft: String,
     /// Words typed earlier are put aside already (Ctrl+S).
     pub stashed: bool,
+    /// An answer runs: the sign before the line is dim then.
+    pub works: bool,
 }
 
 /// What Claude Code asks, with its numbered answers.
@@ -162,19 +167,69 @@ pub(super) fn named(screen: &Screen, at: usize) -> bool {
     cols > 4 && shows(cols - 1) == Some("─") && shows(cols - 2).is_some_and(str::is_empty) && row(screen, at, 0).0.starts_with(['─', ' '])
 }
 
-/// The line a message is typed on, if the screen shows it: `❯` between two
-/// rules, at the bottom. A picker, a pager or a question has none.
-pub fn prompt(screen: &Screen) -> Option<Prompt> {
+/// The rules above and below the line a message is typed on.
+fn rules(screen: &Screen) -> Option<(usize, usize)> {
     let rows = screen.size().1 as usize;
     let below = (0..rows).rev().find(|&at| rule(screen, at))?;
     let above = (below.saturating_sub(24)..below).rev().find(|&at| rule(screen, at) || named(screen, at))?;
     // Older versions draw `>` where `❯` stands.
-    if above + 1 >= below || !row(screen, above + 1, 0).0.starts_with(['❯', '>']) {
-        return None;
-    }
+    (above + 1 < below && row(screen, above + 1, 0).0.starts_with(['❯', '>'])).then_some((above, below))
+}
+
+/// The line a message is typed on, if the screen shows it: `❯` between two
+/// rules, at the bottom. A picker, a pager or a question has none.
+pub fn prompt(screen: &Screen) -> Option<Prompt> {
+    let (above, below) = rules(screen)?;
     let draft: Vec<String> = (above + 1..below).map(|at| row(screen, at, 2).1.trim().to_owned()).filter(|t| !t.is_empty()).collect();
     let stashed = above > 0 && row(screen, above - 1, 0).0.contains("draft stashed");
-    Some(Prompt { draft: draft.join("\n"), stashed })
+    let works = !row(screen, above + 1, 0).1.starts_with(['❯', '>']) || under(screen, below).contains("esc to interrupt");
+    Some(Prompt { draft: draft.join("\n"), stashed, works })
+}
+
+/// What stands under the line, broken over rows in a narrow Terminal.
+fn under(screen: &Screen, below: usize) -> String {
+    let rows: Vec<String> = (below + 1..screen.size().1 as usize).map(|at| row(screen, at, 0).0).collect();
+    joined(rows.iter().map(String::as_str), screen.size().0 as usize)
+}
+
+/// What a command of Moonship's finds there. A paste is a paste only where
+/// the program asked for its marks.
+pub fn stands(screen: &Screen) -> Stands {
+    match prompt(screen).filter(|_| screen.modes().bracketed_paste) {
+        None => Stands::Other,
+        Some(prompt) if prompt.works => Stands::Works,
+        Some(prompt) if !prompt.draft.is_empty() => Stands::Words,
+        Some(_) => Stands::Empty,
+    }
+}
+
+/// What Claude Code may do unasked, as it names its modes under the line,
+/// and what it calls each of them (`--permission-mode`).
+const ACCESS: [(&str, &str); 6] = [
+    ("manual mode", "default"),
+    ("accept edits", "acceptEdits"),
+    ("plan mode", "plan"),
+    ("bypass permissions", "bypassPermissions"),
+    ("auto mode", "auto"),
+    ("don't ask", "dontAsk"),
+];
+
+/// The mode it is in, as it stands under the line a message is typed on;
+/// none where that is not shown.
+pub fn access(screen: &Screen) -> Option<&'static str> {
+    let said = under(screen, rules(screen)?.1).replace('’', "'");
+    let first = ACCESS.iter().filter_map(|(words, mode)| Some((said.find(&format!("{words} on"))?, *mode))).min();
+    // Versions before 2.1.353 said nothing of the mode they begin in.
+    first.map(|(_, mode)| mode).or_else(|| said.trim_start().starts_with("? for shortcuts").then_some("default"))
+}
+
+/// How hard it thinks now, as it stands over the line, `◐ medium · /effort`;
+/// none where a notice stands in its place.
+pub fn effort(screen: &Screen) -> Option<String> {
+    let above = rules(screen)?.0.checked_sub(1)?;
+    let (said, _) = row(screen, above, 0);
+    let level = said.split(" · /effort").next().filter(|before| before.len() < said.len())?;
+    models::level(level.rsplit([' ', '·']).next()?)
 }
 
 /// An answer's row: its number and the column its words begin at.
@@ -295,7 +350,7 @@ fn command(rows: &[String], cols: usize) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
-    fn screen(rows: &[&str]) -> Screen {
+    pub fn screen(rows: &[&str]) -> Screen {
         let mut screen = Screen::new(80, 24);
         let start = 24 - rows.len();
         for (k, line) in rows.iter().enumerate() {
@@ -310,17 +365,68 @@ mod tests {
     fn the_prompt_is_found_between_its_rules_its_dim_suggestion_is_no_draft() {
         let rule = format!("\x1b[37m{RULE}");
         let empty = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ \x1b[2mTry \"refactor <filepath>\"", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&empty), Some(Prompt { draft: String::new(), stashed: false }));
+        assert_eq!(prompt(&empty), Some(Prompt { draft: String::new(), stashed: false, works: false }));
         let draft = screen(&["\x1b[2m◐ medium · /effort", &rule, "❯ half a thought", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&draft), Some(Prompt { draft: "half a thought".into(), stashed: false }));
+        assert_eq!(prompt(&draft), Some(Prompt { draft: "half a thought".into(), stashed: false, works: false }));
         let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &rule, "❯ said again", &rule, "  ⏸ manual mode on"]);
-        assert_eq!(prompt(&stashed), Some(Prompt { draft: "said again".into(), stashed: true }));
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: "said again".into(), stashed: true, works: false }));
         // While it works the sign is dim; what is typed is not.
         let working = screen(&[&rule, "\x1b[2m❯\u{a0}\x1b[0m[Pasted text #1 +60 lines]", &rule]);
-        assert_eq!(prompt(&working).map(|p| p.draft), Some("[Pasted text #1 +60 lines]".into()));
+        assert_eq!(prompt(&working), Some(Prompt { draft: "[Pasted text #1 +60 lines]".into(), stashed: false, works: true }));
         // A picker has none.
         let picker = screen(&["  Select model", "    1.  Default (recommended)", "  ❯ 5.  Haiku 5.5 ✔", "  ↑/↓ to navigate · enter to save · esc to cancel"]);
         assert_eq!(prompt(&picker), None);
+    }
+
+    /// As Claude Code 2.1.350 and 2.1.357 draw it: idle, at work with and
+    /// without its hint, and with a list in place of its prompt.
+    #[test]
+    fn a_command_goes_in_only_where_the_prompt_is_in_front_empty_and_nothing_runs() {
+        let rule = format!("\x1b[37m{RULE}");
+        let there = |rows: &[&str]| {
+            let mut screen = screen(rows);
+            screen.feed(b"\x1b[?2004h");
+            stands(&screen)
+        };
+        assert_eq!(there(&[&rule, "\x1b[37m❯\u{a0}\x1b[0;2mTry \"refactor\"", &rule, "  ⏸ manual mode on · ? for shortcuts"]), Stands::Empty);
+        assert_eq!(there(&[&rule, "\x1b[37m❯\u{a0}\x1b[0mhalf a thought", &rule, "  ⏸ manual mode on"]), Stands::Words);
+        assert_eq!(there(&[&rule, "\x1b[2;37m❯\u{a0}", &rule, "  ⏸ manual mode on"]), Stands::Works);
+        assert_eq!(there(&[&rule, "\x1b[37m❯\u{a0}", &rule, "  ⏸ manual mode on\x1b[2m · esc to interrupt"]), Stands::Works);
+        assert_eq!(there(&["  Select model", "  ❯ 1.  Haiku 5.5 ✔"]), Stands::Other);
+        // One that did not ask for a paste's marks would take them as keys.
+        assert_eq!(stands(&screen(&[&rule, "❯ ", &rule])), Stands::Other);
+    }
+
+    #[test]
+    fn the_mode_it_is_in_and_how_hard_it_thinks_are_read_beside_the_prompt_and_nowhere_else() {
+        let rule = format!("\x1b[37m{RULE}");
+        let under = |said: &str| access(&screen(&["⏺ Press shift+tab until it says accept edits on", &rule, "❯ plan mode on", &rule, said]));
+        let shown = [
+            ("  \x1b[37m⏸ manual mode on\x1b[2m · ? for shortcuts · ← for agents", "default"),
+            ("  ⏵⏵ accept edits on\x1b[2m (shift+tab to cycle)", "acceptEdits"),
+            ("  ⏸ plan mode on (shift+tab to cycle)", "plan"),
+            ("  ⏵⏵ auto mode on (shift+tab to cycle)", "auto"),
+            ("  ⏵⏵ bypass permissions on (shift+tab to cycle)", "bypassPermissions"),
+            ("  ⏵⏵ don't ask on (shift+tab to cycle)", "dontAsk"),
+            ("  ? for shortcuts", "default"),
+        ];
+        for (said, mode) in shown {
+            assert_eq!(under(said), Some(mode), "{said}");
+        }
+        assert_eq!(under("  Press Ctrl-C again to exit"), None);
+        // Broken over rows where the Terminal is narrow.
+        let mut narrow = Screen::new(18, 24);
+        let short = "─".repeat(18);
+        for (k, row) in [short.as_str(), "❯ ", &short, "  ⏵⏵ accept edits", "  on (shift+tab to", "  cycle)"].iter().enumerate() {
+            narrow.feed(format!("\x1b[{};1H{row}\x1b[0m", k + 1).as_bytes());
+        }
+        assert_eq!(access(&narrow), Some("acceptEdits"));
+        // How hard it thinks: where no notice stands there.
+        let over = |said: &str| effort(&screen(&[said, &rule, "❯ ", &rule]));
+        assert_eq!(over("                                                            \x1b[2m◐ medium · /effort").as_deref(), Some("medium"));
+        assert_eq!(over("                                            \x1b[2m◉ xhigh · /effort · draft stashed").as_deref(), Some("xhigh"));
+        assert_eq!(over("    stop hook problem · ctrl+o to see"), None);
+        assert_eq!(over("◐ some · /effort"), None);
     }
 
     #[test]
@@ -331,10 +437,10 @@ mod tests {
         let long = format!(" \x1b[36m{}…\x1b[37m ─", "n".repeat(76));
         for upper in [named("Alpha", 5), named("Ay planı (Branch)", 17), named("日本語", 6), long] {
             let read = prompt(&screen(&[&upper, "❯ half a thought", "  and its rest", &below, "  ⏸ manual mode on"]));
-            assert_eq!(read, Some(Prompt { draft: "half a thought\nand its rest".into(), stashed: false }), "{upper}");
+            assert_eq!(read, Some(Prompt { draft: "half a thought\nand its rest".into(), stashed: false, works: false }), "{upper}");
         }
         let stashed = screen(&["\x1b[2m◐ medium · /effort · draft stashed", &named("Alpha", 5), "❯ ", &below]);
-        assert_eq!(prompt(&stashed), Some(Prompt { draft: String::new(), stashed: true }));
+        assert_eq!(prompt(&stashed), Some(Prompt { draft: String::new(), stashed: true, works: false }));
         // A row of an answer that only ends in such a sign is none of it.
         assert_eq!(prompt(&screen(&["── a note ─", "❯ quoted", &below])), None);
         let asks = [&below, " Bash command", "", " touch a.txt", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " \x1b[2mesc to cancel", &named("Alpha", 5)];

@@ -1,0 +1,524 @@
+//! What Moonship types into Claude Code's own program where nothing else has
+//! it do a thing: a command, a choice in its list of models, the key that
+//! goes on to the next mode. Each is an [`Errand`]: with the Terminal's gate
+//! shut, one key at a time, each once the screen shows what the one before
+//! it did. What the screen shows and is not known gets Esc, and nothing is
+//! chosen.
+//!
+//! A model or a level typed as a command (`/model NAME`) would become the
+//! person's default for every new conversation. In the list one key takes
+//! both for the conversation that is open alone.
+use super::pasted;
+use crate::chat::drive::alone::{Errand, Next, Stands};
+use crate::chat::drive::open;
+use crate::chat::drive::prompt::models::{self, LEVELS, List};
+use crate::chat::drive::prompt::{self, prompt};
+use vt::Screen;
+
+/// How many looks at the screen, 20 ms apart, a key has to show there.
+const LOOKS: u32 = 25;
+/// How many the list has to come up.
+const OPENS: u32 = 60;
+/// The most keys that go to a row or a level: a list longer than that is
+/// not gone through.
+const KEYS: u32 = 40;
+/// The longest line a command takes: Claude Code makes a longer paste a mark
+/// of its own (`[Pasted text #1]`), and that is no command.
+pub(super) const LINE: usize = 600;
+
+const ESC: &[u8] = b"\x1b";
+const RETURN: &[u8] = b"\r";
+const SHIFT_TAB: &[u8] = b"\x1b[Z";
+const UP: &[u8] = b"\x1b[A";
+const DOWN: &[u8] = b"\x1b[B";
+const RIGHT: &[u8] = b"\x1b[C";
+const LEFT: &[u8] = b"\x1b[D";
+
+/// A line on its way into the prompt, with its Return, in one write. Words
+/// that stand there are put aside first: Claude Code brings them back by
+/// itself once the command is over.
+#[derive(Debug)]
+struct Line {
+    line: String,
+    at: At,
+    looks: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum At {
+    /// Nothing went in yet.
+    Looks,
+    /// What stood there is being put aside.
+    Aside,
+    In,
+}
+
+impl Line {
+    fn new(line: String) -> Line {
+        Line { line, at: At::Looks, looks: 0 }
+    }
+
+    /// What goes in next; none once the line is in.
+    fn next(&mut self, screen: &Screen) -> Option<Next> {
+        self.looks += 1;
+        Some(match (self.at, prompt::stands(screen)) {
+            (At::In, _) => return None,
+            (_, Stands::Empty) => {
+                self.at = At::In;
+                Next::Type(format!("\x1b[200~{}\x1b[201~\r", self.line).into_bytes())
+            }
+            // It keeps one such line: a second would take its place.
+            (At::Looks, Stands::Words) if prompt(screen).is_some_and(|prompt| prompt.stashed) => Next::Never(open::unsent()),
+            (At::Looks, Stands::Words) => {
+                (self.at, self.looks) = (At::Aside, 0);
+                Next::Type(b"\x13".to_vec())
+            }
+            (At::Looks, stands) => Next::Later(stands.refusal().unwrap_or_else(open::asks)),
+            (At::Aside, _) if self.looks < LOOKS => Next::Wait,
+            (At::Aside, _) => Next::Never(open::unsent()),
+        })
+    }
+}
+
+/// A command whose sign comes from elsewhere: another conversation is open.
+#[derive(Debug)]
+pub(super) struct Command(Line);
+
+impl Command {
+    /// Opens the conversation `session`.
+    pub(super) fn resume(session: &str) -> Command {
+        Command(Line::new(format!("/resume {session}")))
+    }
+
+    /// Begins a new one.
+    pub(super) fn clear() -> Command {
+        Command(Line::new("/clear".to_owned()))
+    }
+}
+
+impl Errand for Command {
+    fn next(&mut self, screen: &Screen) -> Next {
+        self.0.next(screen).unwrap_or(Next::Wait)
+    }
+}
+
+/// `/compact`, with what the summary should keep: done once Claude Code took
+/// the line, and is at it or said why it is not.
+#[derive(Debug)]
+pub(super) struct Compact(Line);
+
+impl Compact {
+    /// None where what to keep is longer than a line it takes.
+    pub(super) fn new(about: &str) -> Option<Compact> {
+        let about = pasted(about).split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = format!("/compact {about}").trim_end().to_owned();
+        (line.chars().count() <= LINE).then(|| Compact(Line::new(line)))
+    }
+}
+
+impl Errand for Compact {
+    fn next(&mut self, screen: &Screen) -> Next {
+        if let Some(next) = self.0.next(screen) {
+            // Looks from here on are of what came of it.
+            if self.0.at == At::In {
+                self.0.looks = 0;
+            }
+            return next;
+        }
+        let here = prompt(screen).filter(|prompt| !prompt.draft.starts_with("/compact"));
+        match here {
+            Some(prompt) if prompt.works || self.0.looks >= LOOKS / 2 => Next::Done,
+            _ => Next::Wait,
+        }
+    }
+}
+
+/// What is asked of the program without a key: once nobody types, nothing
+/// runs and no list is open. What stands in the prompt stays there.
+#[derive(Debug, Default)]
+pub(super) struct Asked(bool);
+
+impl Errand for Asked {
+    fn next(&mut self, screen: &Screen) -> Next {
+        match prompt::stands(screen) {
+            _ if self.0 => Next::Wait,
+            Stands::Empty | Stands::Words => {
+                self.0 = true;
+                Next::Act
+            }
+            stands => Next::Later(stands.refusal().unwrap_or_else(open::asks)),
+        }
+    }
+}
+
+/// What is chosen in the list of models.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Pick {
+    /// The model, by the name on its row.
+    Model(String),
+    /// How hard the model in force thinks.
+    Effort(String),
+}
+
+/// A choice in the list of models, for this conversation alone.
+#[derive(Debug)]
+pub(super) struct Choice {
+    line: Line,
+    pick: Pick,
+    step: Chooses,
+    /// How often the screen was looked at since the last key, how many keys
+    /// went, and the list as the last of them found it.
+    looks: u32,
+    keys: u32,
+    was: Option<List>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Chooses {
+    Opens,
+    Moves,
+    /// Taken: the list goes, or Claude Code asks once more.
+    Takes,
+    Sure,
+    /// Esc went: nothing is chosen.
+    Leaves,
+}
+
+impl Choice {
+    pub(super) fn new(pick: Pick) -> Choice {
+        Choice { line: Line::new("/model".to_owned()), pick, step: Chooses::Opens, looks: 0, keys: 0, was: None }
+    }
+
+    fn press(&mut self, key: &[u8], step: Chooses) -> Next {
+        (self.step, self.looks) = (step, 0);
+        Next::Type(key.to_vec())
+    }
+
+    /// The next key in the list as it is: to its row or its level, and then
+    /// the one that takes it.
+    fn goes_on(&mut self, list: List) -> Next {
+        if self.was.as_ref() == Some(&list) {
+            // The last key does not show yet.
+            return if self.looks < LOOKS { Next::Wait } else { self.press(ESC, Chooses::Leaves) };
+        }
+        let key = match &self.pick {
+            Pick::Model(name) => match list.names.iter().position(|shown| plain(shown) == plain(name)) {
+                Some(to) if to == list.at => None,
+                Some(to) if to < list.at => Some(UP),
+                // A long list shows a part of it.
+                _ => Some(DOWN),
+            },
+            Pick::Effort(level) => {
+                let place = |level: &str| LEVELS.iter().position(|one| *one == level);
+                match (list.effort.as_deref().and_then(place), place(level)) {
+                    (Some(now), Some(to)) if now == to => None,
+                    (Some(now), Some(to)) => Some(if to < now { LEFT } else { RIGHT }),
+                    _ => return self.press(ESC, Chooses::Leaves),
+                }
+            }
+        };
+        match (key, list.once) {
+            (Some(key), _) if self.keys < KEYS => {
+                self.keys += 1;
+                self.was = Some(list);
+                self.press(key, Chooses::Moves)
+            }
+            (None, Some(once)) => self.press(once.to_string().as_bytes(), Chooses::Takes),
+            _ => self.press(ESC, Chooses::Leaves),
+        }
+    }
+}
+
+impl Errand for Choice {
+    fn next(&mut self, screen: &Screen) -> Next {
+        if let Some(next) = self.line.next(screen) {
+            return next;
+        }
+        self.looks += 1;
+        let back = prompt(screen).is_some();
+        match self.step {
+            Chooses::Opens | Chooses::Moves => match models::list(screen) {
+                Some(list) => self.goes_on(list),
+                None if self.looks < if self.step == Chooses::Opens { OPENS } else { LOOKS } => Next::Wait,
+                // It never came, and the prompt has nothing to leave.
+                None if back => Next::Never(open::choose_there()),
+                None => self.press(ESC, Chooses::Leaves),
+            },
+            Chooses::Takes | Chooses::Sure if back => {
+                if models::kept(screen) {
+                    Next::Never(open::choose_there())
+                } else {
+                    Next::Done
+                }
+            }
+            Chooses::Takes if models::asks_again(screen) => self.press(RETURN, Chooses::Sure),
+            Chooses::Takes | Chooses::Sure if self.looks < LOOKS => Next::Wait,
+            Chooses::Takes | Chooses::Sure => self.press(ESC, Chooses::Leaves),
+            Chooses::Leaves if back || self.looks >= LOOKS => Next::Never(open::choose_there()),
+            Chooses::Leaves => Next::Wait,
+        }
+    }
+}
+
+/// A name without what a screen or a list changes of it.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// On to a mode: Shift+Tab goes from one to the next, round and round, and
+/// each stands under the prompt. Words in the prompt stay where they are.
+/// Never while Claude Code asks: the same key allows what it asks for, for
+/// the rest of the conversation.
+#[derive(Debug)]
+pub(super) struct Round {
+    to: String,
+    seen: Vec<&'static str>,
+    looks: u32,
+    leaves: bool,
+}
+
+impl Round {
+    /// To the mode Claude Code calls `to`.
+    pub(super) fn new(to: &str) -> Round {
+        Round { to: to.to_owned(), seen: Vec::new(), looks: 0, leaves: false }
+    }
+}
+
+impl Errand for Round {
+    fn next(&mut self, screen: &Screen) -> Next {
+        self.looks += 1;
+        let never = || Next::Never(open::choose_there());
+        if self.leaves {
+            return if prompt(screen).is_some() || self.looks >= LOOKS { never() } else { Next::Wait };
+        }
+        if self.seen.is_empty()
+            && let stands @ (Stands::Works | Stands::Other) = prompt::stands(screen)
+        {
+            return Next::Later(stands.refusal().unwrap_or_else(open::asks));
+        }
+        match prompt::access(screen) {
+            Some(now) if now == self.to => Next::Done,
+            Some(now) if !self.seen.contains(&now) => {
+                self.seen.push(now);
+                self.looks = 0;
+                Next::Type(SHIFT_TAB.to_vec())
+            }
+            // The last key does not show yet.
+            now if self.looks < LOOKS && now == self.seen.last().copied().filter(|_| now.is_some()) => Next::Wait,
+            // Once round, and it was not among them.
+            Some(_) => never(),
+            None if self.seen.is_empty() => never(),
+            None if self.looks < LOOKS => Next::Wait,
+            None if prompt(screen).is_some() => never(),
+            // It asks something first, as before the first time in Auto.
+            None => {
+                (self.leaves, self.looks) = (true, 0);
+                Next::Type(ESC.to_vec())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::drive::open::Refusal;
+
+    const RULE: &str = "────────────────────────────────────────────────────────────────────────────────";
+
+    fn screen(rows: &[&str]) -> Screen {
+        let mut screen = Screen::new(80, 24);
+        screen.feed(b"\x1b[?2004h");
+        for (k, row) in rows.iter().enumerate() {
+            screen.feed(format!("\x1b[{};1H{row}\x1b[0m", 24 - rows.len() + k + 1).as_bytes());
+        }
+        screen
+    }
+
+    /// The prompt with `draft` in it, and `under` below.
+    fn there(draft: &str, under: &str) -> Screen {
+        screen(&[RULE, &format!("❯ {draft}"), RULE, under])
+    }
+
+    fn quiet() -> Screen {
+        there("", "  ⏸ manual mode on")
+    }
+
+    fn keys(next: Next) -> String {
+        match next {
+            Next::Type(bytes) => String::from_utf8(bytes).unwrap(),
+            other => panic!("not typed: {other:?}"),
+        }
+    }
+
+    /// The list with the cursor at row `at`, thinking `effort`.
+    fn models(at: usize, effort: &str) -> Screen {
+        let name = |k: usize, name: &str| format!("  {} \x1b[2m{}.  \x1b[0m{name:<22}\x1b[2mAbout it", if k == at { '❯' } else { ' ' }, k + 1);
+        let rows = ["Default (recommended)", "Opus 5.5", "Fable 5.2", "Haiku 5.5 ✔"].iter().enumerate().map(|(k, n)| name(k, n)).collect::<Vec<_>>();
+        let effort = format!("  ◐\x1b[2m {effort} effort ←/→ to adjust");
+        let mut all = vec!["  Select model", ""];
+        all.extend(rows.iter().map(String::as_str));
+        all.extend(["", &effort, "", "  \x1b[2m↑/↓ to navigate · s to use this session only · enter to save · esc to cancel"]);
+        screen(&all)
+    }
+
+    /// `next` for as many looks as a key has, but one: it waits.
+    fn waits(errand: &mut dyn Errand, screen: &Screen, looks: u32) {
+        for look in 0..looks {
+            assert_eq!(errand.next(screen), Next::Wait, "look {look}");
+        }
+    }
+
+    #[test]
+    fn a_command_goes_in_whole_with_its_return_and_words_that_stand_there_are_put_aside_first() {
+        let mut command = Command::resume("a-1");
+        assert_eq!(command.next(&there("", "  esc to interrupt")), Next::Later(open::works()));
+        assert_eq!(command.next(&screen(&["  Select model"])), Next::Later(open::asks()));
+        assert_eq!(keys(command.next(&quiet())), "\x1b[200~/resume a-1\x1b[201~\r");
+        waits(&mut command, &quiet(), 200);
+        // Words: Ctrl+S, and the command once they are gone.
+        let (mut command, words) = (Command::clear(), there("half a thought", "  ⏸ manual mode on"));
+        assert_eq!(keys(command.next(&words)), "\x13");
+        waits(&mut command, &words, 3);
+        assert_eq!(keys(command.next(&quiet())), "\x1b[200~/clear\x1b[201~\r");
+        // They stay: no command goes among them.
+        let mut command = Command::clear();
+        command.next(&words);
+        waits(&mut command, &words, LOOKS - 1);
+        assert_eq!(command.next(&words), Next::Never(open::unsent()));
+        // Others are put aside already: they would be lost.
+        let two = screen(&["\x1b[2m◐ medium · /effort · draft stashed", RULE, "❯ half a thought", RULE]);
+        assert_eq!(Command::clear().next(&two), Next::Never(open::unsent()));
+    }
+
+    #[test]
+    fn a_compacting_is_begun_once_the_prompt_let_the_command_go() {
+        let mut compact = Compact::new("the plan,\nand\tthe names").unwrap();
+        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact the plan, and the names\x1b[201~\r");
+        // Not drawn yet, still in the prompt, then at it.
+        assert_eq!(compact.next(&quiet()), Next::Wait);
+        assert_eq!(compact.next(&there("/compact the plan, and the names", "  ⏸ manual mode on")), Next::Wait);
+        assert_eq!(compact.next(&there("", "  ⏸ manual mode on · esc to interrupt")), Next::Done);
+        // It said at once why there is nothing to do: the prompt is back.
+        let mut compact = Compact::new(" ").unwrap();
+        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact\x1b[201~\r");
+        waits(&mut compact, &quiet(), LOOKS / 2 - 1);
+        assert_eq!(compact.next(&quiet()), Next::Done);
+        // A long line becomes a mark there, and no command.
+        assert!(Compact::new(&"word ".repeat(200)).is_none());
+    }
+
+    #[test]
+    fn what_is_asked_without_a_key_waits_for_the_same_and_leaves_words_where_they_are() {
+        let mut asked = Asked::default();
+        assert_eq!(asked.next(&there("", "  esc to interrupt")), Next::Later(open::works()));
+        assert_eq!((asked.next(&there("half a thought", "  ⏸ manual mode on")), asked.next(&quiet())), (Next::Act, Next::Wait));
+    }
+
+    #[test]
+    fn a_model_is_gone_to_a_row_at_a_time_and_taken_for_this_conversation_alone() {
+        let mut choice = Choice::new(Pick::Model("Opus 5.5".into()));
+        assert_eq!(keys(choice.next(&quiet())), "\x1b[200~/model\x1b[201~\r");
+        assert_eq!(choice.next(&quiet()), Next::Wait);
+        assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[A");
+        // The key before does not show yet: no second one.
+        assert_eq!(choice.next(&models(3, "Medium")), Next::Wait);
+        assert_eq!(keys(choice.next(&models(2, "Medium"))), "\x1b[A");
+        assert_eq!(keys(choice.next(&models(1, "Medium"))), "s");
+        assert_eq!(choice.next(&models(1, "Medium")), Next::Wait);
+        // It asks once more, and is told yes.
+        assert_eq!(keys(choice.next(&screen(&["  Switch model?", "  ❯ 1. Yes", "    2. No"]))), "\r");
+        assert_eq!(choice.next(&screen(&["  Switch model?", "  ❯ 1. Yes", "    2. No"])), Next::Wait);
+        assert_eq!(choice.next(&screen(&["❯ /model", "  ⎿  Set model to Opus 5.5", RULE, "❯ ", RULE])), Next::Done);
+    }
+
+    #[test]
+    fn a_level_is_gone_to_in_the_same_list_and_the_model_stays() {
+        let mut choice = Choice::new(Pick::Effort("xhigh".into()));
+        choice.next(&quiet());
+        assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[C");
+        assert_eq!(keys(choice.next(&models(3, "High"))), "\x1b[C");
+        assert_eq!(keys(choice.next(&models(3, "xHigh"))), "s");
+        assert_eq!(choice.next(&quiet()), Next::Done);
+        let mut choice = Choice::new(Pick::Effort("low".into()));
+        choice.next(&quiet());
+        assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[D");
+    }
+
+    /// Esc, and nothing chosen: for a list without that model, one whose key
+    /// is not known, a level it does not have, a key that does nothing and a
+    /// screen nobody knows.
+    #[test]
+    fn what_the_list_does_not_have_or_nobody_knows_is_left_with_esc() {
+        let leaves = |choice: &mut Choice, screen: &Screen| {
+            assert_eq!(keys(choice.next(screen)), "\x1b");
+            assert_eq!(choice.next(screen), Next::Wait);
+            assert_eq!(choice.next(&quiet()), Next::Never(open::choose_there()));
+        };
+        let begun = |pick: Pick| {
+            let mut choice = Choice::new(pick);
+            choice.next(&quiet());
+            choice
+        };
+        let mut nowhere = begun(Pick::Model("Opus 9".into()));
+        for key in 0..KEYS {
+            assert_eq!(keys(nowhere.next(&models(key as usize % 4, "Medium"))), "\x1b[B");
+        }
+        leaves(&mut nowhere, &models(0, "High"));
+        let without = |line: &str| screen(&["  Select model", "", "  ❯ \x1b[2m1.  \x1b[0mHaiku 5.5 ✔", "", line]);
+        leaves(&mut begun(Pick::Model("Haiku 5.5".into())), &without("  enter to save · esc to cancel"));
+        leaves(&mut begun(Pick::Effort("high".into())), &without("  s to use this session only · enter to save · esc to cancel"));
+        let mut stuck = begun(Pick::Effort("max".into()));
+        stuck.next(&models(3, "High"));
+        waits(&mut stuck, &models(3, "High"), LOOKS - 1);
+        leaves(&mut stuck, &models(3, "High"));
+        let (mut unknown, strange) = (begun(Pick::Model("Opus 5.5".into())), screen(&["  Sign in again to choose a model"]));
+        waits(&mut unknown, &strange, OPENS - 1);
+        leaves(&mut unknown, &strange);
+        // It never came: nothing to leave.
+        let mut never = begun(Pick::Model("Opus 5.5".into()));
+        waits(&mut never, &quiet(), OPENS - 1);
+        assert_eq!(never.next(&quiet()), Next::Never(open::choose_there()));
+        // Left with nothing taken, as one a key of the person's closed.
+        let mut kept = begun(Pick::Model("Haiku 5.5".into()));
+        assert_eq!(keys(kept.next(&models(3, "Medium"))), "s");
+        assert_eq!(kept.next(&screen(&["❯ /model", "  ⎿  Kept model as Haiku 5.5", RULE, "❯ ", RULE])), Next::Never(open::choose_there()));
+    }
+
+    #[test]
+    fn a_mode_is_gone_to_by_shift_tab_and_what_stands_under_the_prompt_tells_which_it_is() {
+        let shows = |mode: &str| there("half a thought", &format!("  {mode} on (shift+tab to cycle)"));
+        let mut round = Round::new("plan");
+        assert_eq!(keys(round.next(&shows("⏸ manual mode"))), "\x1b[Z");
+        assert_eq!(round.next(&shows("⏸ manual mode")), Next::Wait);
+        assert_eq!(keys(round.next(&shows("⏵⏵ accept edits"))), "\x1b[Z");
+        assert_eq!(round.next(&shows("⏸ plan mode")), Next::Done);
+        // It is in it already.
+        assert_eq!(Round::new("plan").next(&shows("⏸ plan mode")), Next::Done);
+        // Once round without it: where it began, and nothing chosen.
+        let mut round = Round::new("bypassPermissions");
+        for mode in ["⏸ manual mode", "⏵⏵ accept edits", "⏸ plan mode", "⏵⏵ auto mode"] {
+            assert_eq!(keys(round.next(&shows(mode))), "\x1b[Z", "{mode}");
+        }
+        assert_eq!(round.next(&shows("⏸ manual mode")), Next::Never(open::choose_there()));
+        // It asks something first: Esc, and never the key again.
+        let mut round = Round::new("auto");
+        round.next(&shows("⏸ plan mode"));
+        let asks = screen(&["  Use auto mode?", "  ❯ 1. Yes", "    2. No"]);
+        waits(&mut round, &asks, LOOKS - 1);
+        assert_eq!(keys(round.next(&asks)), "\x1b");
+        assert_eq!(round.next(&shows("⏸ plan mode")), Next::Never(open::choose_there()));
+    }
+
+    /// There the same key allows what is asked for the rest of the
+    /// conversation.
+    #[test]
+    fn shift_tab_is_never_pressed_while_claude_code_asks_or_works() {
+        let later = |screen: &Screen| match Round::new("plan").next(screen) {
+            Next::Later(Refusal { why, .. }) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(later(&screen(&[RULE, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " esc to cancel"])), open::asks().why);
+        assert_eq!(later(&there("", "  ⏸ manual mode on · esc to interrupt")), open::works().why);
+    }
+}

@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod asked;
+mod typed;
 
 /// Of a long conversation, how much of its end keeps the steps' outputs
 /// and diffs.
