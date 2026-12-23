@@ -100,6 +100,10 @@ impl Changes {
 
     pub fn input(&mut self, view: View, event: &Event, area: Rect, scale: f64, theme: &Theme) -> Outcome {
         let g = self.laid(area, scale);
+        // From here on the person says where the page is.
+        if matches!(event, Event::Key(_) | Event::Scroll(_) | Event::Mouse(Mouse { kind: MouseKind::Down, .. })) {
+            self.aimed = None;
+        }
         if self.picker.is_some() {
             return self.picker_input(view, event, &g);
         }

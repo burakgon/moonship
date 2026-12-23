@@ -314,10 +314,14 @@ impl Changes {
             {
                 self.top = self.layout.top_of(at) + into.max(0.);
             }
+            if self.reveal.is_none() {
+                self.reveal = self.aimed.as_ref().and_then(|(path, line)| Some((of(path)?, *line)));
+            }
             (self.dirty, self.laid) = (false, laid);
         }
         if let Some((at, line)) = self.reveal.take() {
             let page = g.page();
+            self.aimed = self.reading.as_ref().and(self.sections.get(at)).map(|section| (section.file.path.clone(), line));
             self.top = match line.and_then(|line| self.line_y(at, line)) {
                 Some(y) => (y - (page / 3.).floor()).max(self.layout.top_of(at)),
                 None => self.layout.top_of(at),

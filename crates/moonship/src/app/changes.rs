@@ -395,6 +395,10 @@ pub struct Changes {
     reveal: Option<(usize, Option<usize>)>,
     /// The file gone to last, in front until the page is scrolled.
     pinned: Option<usize>,
+    /// The same and the line in it, while the other files are still being
+    /// read: what comes in above it does not push it out of sight. Until
+    /// the person goes on in the page.
+    aimed: Option<(String, Option<usize>)>,
     /// The file at the top, and how far into it, to keep there once the
     /// page is laid out again.
     keep: Option<(String, f64)>,
@@ -475,6 +479,7 @@ impl Changes {
             goal: None,
             reveal: None,
             pinned: None,
+            aimed: None,
             keep: None,
             stands: None,
             room: None,
@@ -640,7 +645,7 @@ impl Changes {
         (self.list, self.seen) = (None, self.source.clone());
         self.sections.clear();
         self.clear_choice();
-        (self.goal, self.reveal, self.keep, self.stands, self.pinned) = (None, None, None, None, None);
+        (self.goal, self.reveal, self.keep, self.stands, self.pinned, self.aimed) = (None, None, None, None, None, None);
         self.unfolded.clear();
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
@@ -826,6 +831,9 @@ impl Changes {
             let g = self.geometry(area, scale);
             self.fit(&g);
         }
+        if self.reading.is_none() {
+            self.aimed = None;
+        }
         view.request_frame();
     }
 
@@ -934,8 +942,8 @@ impl Changes {
     /// read of them and their fold until they are read again.
     fn listed(&mut self, list: Arc<List>) {
         self.note_stands();
+        let front = self.front().and_then(|at| Some((self.sections.get(at)?.file.path.clone(), self.top - self.layout.top_of(at))));
         let mut before: Vec<Option<Section>> = std::mem::take(&mut self.sections).into_iter().map(Some).collect();
-        let front = self.front().and_then(|at| before.get(at)?.as_ref().map(|section| (section.file.path.clone(), self.top - self.layout.top_of(at))));
         let focused = before.get(self.at).and_then(|section| section.as_ref()).map(|section| section.file.path.clone());
         let open = self.default_open();
         self.sections = list
@@ -1148,6 +1156,7 @@ impl Changes {
     }
 
     pub fn take_offer(&mut self, view: View, offer: Offer) -> Outcome {
+        self.aimed = None;
         match offer {
             Offer::Pressed(at) => return self.take_pick(view, at),
             Offer::Copy => return self.activate(view, Action::Copy),

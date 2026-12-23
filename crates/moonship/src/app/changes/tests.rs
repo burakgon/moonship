@@ -254,6 +254,44 @@ fn a_file_that_comes_before_the_others_while_find_is_open_is_drawn() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// Of a few small files the one gone to is read first, while the page is
+/// still too short to scroll: the others come in above it, and it is in
+/// sight all the same.
+#[test]
+fn the_file_gone_to_stays_in_sight_as_the_files_above_it_come_in() {
+    let names = ["a.rs", "b.rs", "c.rs", "d.rs"];
+    let text = format!("@@ -1,16 +1,16 @@\n{}-old\n+new\n", " same\n".repeat(15));
+    let mut ui = empty();
+    ui.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files: names.map(file).into() }));
+    let ((_sent, rx), (want, _wanted)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+    ui.reading = Some(page::Loader { rx, want, renews: false });
+    ui.goal = Some(("d.rs".into(), None));
+    for at in [3, 0, 1, 2] {
+        ui.arrived(at, Ok(diff(names[at], 1, &text)), false);
+        let said = words(&mut ui);
+        let head = place_of(&said, "change head 3").unwrap_or_else(|| panic!("after {}: {said}", names[at]));
+        assert!(head.y + head.height < 800 && said.contains("+new"), "after {}: {said}", names[at]);
+    }
+}
+
+/// With its head at the page's top a file stays there when an agent writes
+/// one that stands before it.
+#[test]
+fn the_file_at_the_top_stays_there_as_another_comes_before_it() {
+    let text = format!("@@ -1,41 +1,41 @@\n{}-old\n+new\n", " same\n".repeat(40));
+    let mut ui = empty();
+    let list = |names: &[&str]| Arc::new(List { root: "/orbit".into(), branch: "work".into(), files: names.iter().map(|name| file(name)).collect() });
+    ui.listed(list(&["b.rs", "c.rs", "d.rs"]));
+    for (at, name) in ["b.rs", "c.rs", "d.rs"].into_iter().enumerate() {
+        ui.arrived(at, Ok(diff(name, 1, &text)), false);
+    }
+    lay_out(&mut ui, 1200, 800, 1.);
+    ui.top = ui.layout.top_of(1);
+    ui.listed(list(&["a.rs", "b.rs", "c.rs", "d.rs"]));
+    lay_out(&mut ui, 1200, 800, 1.);
+    assert_eq!(ui.front().map(|at| ui.sections[at].file.path.as_str()), Some("c.rs"));
+}
+
 /// Where a seam of the page is drawn, from what it says of itself.
 fn place_of(said: &str, seam: &str) -> Option<Rect> {
     let line = said.lines().find(|line| line.starts_with(&format!("{seam} ")))?;
