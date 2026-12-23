@@ -718,6 +718,12 @@ impl Theme {
         if self.is_dark() { (dark, [r, g, b, 0x2b]) } else { (light, [r, g, b, 0x22]) }
     }
 
+    /// The full colour of one of the `HUES`, for a dot of it.
+    pub fn dot(&self, hue: usize) -> Rgb {
+        let (_, [r, g, b, _]) = self.hue(hue);
+        [r, g, b]
+    }
+
     /// An agent's tile where it is chosen or managed, and its glyph on it:
     /// its maker's colour, faint over a card, under a lighter tone of it;
     /// in a light theme a pale tint under a dark one. Agents without a

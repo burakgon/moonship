@@ -27,7 +27,7 @@ pub(crate) mod bring;
 mod cleanup;
 mod cloning;
 mod making;
-mod order;
+pub(crate) mod order;
 pub(crate) mod settings;
 pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};

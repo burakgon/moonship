@@ -6,6 +6,9 @@
 //! Until something is moved there is none, and projects stand as they were
 //! added. From then on it holds every project of the catalog with its
 //! workspaces, each once: alone, or in one group.
+//!
+//! A window shows what a person moved before the Core answers, by the same
+//! rules: it makes an [`Order`] of the list it was told and changes that.
 use super::catalog::path_ok;
 use super::settings::COLORS;
 use crate::wire::{Reader, Writer};
@@ -22,9 +25,11 @@ const NAME_LONG: &str = "Enter a group name on one line, up to 512 bytes.";
 const NO_GROUP: &str = "This group is not in the list any more. Refresh Projects.";
 const NO_WORKSPACE: &str = "This workspace is no longer saved. Refresh Projects.";
 const OTHER_PROJECT: &str = "A workspace stays in its project.";
+/// What a group is called until a person names it.
+const NEW: &str = "New Group";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Order(Vec<Top>);
+pub(crate) struct Order(Vec<Top>);
 
 /// What stands in the list by itself.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,7 +59,7 @@ struct Group {
 
 /// A group as a list tells it: its projects by their folders.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Told {
+pub(crate) struct Told {
     pub id: String,
     pub name: String,
     pub color: String,
@@ -99,6 +104,29 @@ fn color_ok(color: &str) -> bool {
 }
 
 impl Order {
+    /// The order of a list as it was told: its workspaces, each with the
+    /// project it is of, and its groups.
+    pub fn of_list<'a>(rows: impl Iterator<Item = (&'a str, &'a str)>, groups: impl Iterator<Item = Told>) -> Self {
+        let mut alone = Self::default();
+        let mut at = BTreeMap::new();
+        for (id, root) in rows {
+            let at = *at.entry(root).or_insert(alone.0.len());
+            if at == alone.0.len() {
+                alone.0.push(Top::Project(Project { root: root.to_owned(), rows: Vec::new() }));
+            }
+            alone.0[at].projects_mut()[0].rows.push(id.to_owned());
+        }
+        // A group stands where the first of its projects does.
+        for told in groups {
+            let places: Vec<_> = told.projects.iter().filter_map(|root| at.get(root.as_str()).copied()).filter(|&at| matches!(&alone.0[at], Top::Project(_))).collect();
+            let Some(&first) = places.iter().min() else { continue };
+            let projects = places.iter().map(|&at| alone.lift((at, None))).collect();
+            alone.0[first] = Top::Group(Group { id: told.id, name: told.name, color: told.color, projects });
+        }
+        alone.settle();
+        alone
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.tag(VERSION).u32(self.0.len() as u32);
@@ -188,6 +216,20 @@ impl Order {
                 None => self.0.push(Top::Project(Project { root: root.clone(), rows: vec![id] })),
             }
         }
+    }
+
+    /// Changes it as the words of a command of this part say, `id` being a
+    /// new group's; none for words that are none of its commands.
+    pub fn change(&mut self, words: &[&str], id: &str) -> Option<Result<(), String>> {
+        Some(match words {
+            ["order", what, side @ ("before" | "after"), other] => self.place(what, *side == "after", other).map_err(Into::into),
+            ["groups", "new", name, projects @ ..] if !projects.is_empty() => self.make(id, name, projects).map_err(Into::into),
+            ["groups", "put", project, group] => self.put(project, (*group != "none").then_some(*group)).map_err(Into::into),
+            ["groups", "rename", group, name] => self.rename(group, name).map_err(Into::into),
+            ["groups", "color", group, color] => self.recolor(group, color),
+            ["groups", "apart", group] => self.apart(group).map_err(Into::into),
+            _ => return None,
+        })
     }
 
     /// What nothing is left of goes: a project without a workspace, a
@@ -287,6 +329,13 @@ impl Order {
             return Err(NAME_TAKEN);
         }
         Ok(name.to_owned())
+    }
+
+    /// The first of "New Group", "New Group 2" and so on that no group is
+    /// called.
+    pub fn free_name(&self) -> String {
+        let names = std::iter::once(NEW.to_owned()).chain((2..).map(|n| format!("{NEW} {n}")));
+        names.into_iter().find(|name| self.name_ok(name, "").is_ok()).unwrap_or_default()
     }
 
     /// A new group of these projects, in the order they are named, where
@@ -608,6 +657,49 @@ mod tests {
         assert_eq!(twice(&|order| order.0.push(Top::Project(Project { root: "/z".into(), rows: vec![id(1)] }))), None);
         assert_eq!(twice(&|order| order.0.push(Top::Project(Project { root: "relative".into(), rows: vec![id(8)] }))), None);
         assert_eq!(twice(&|order| order.0.push(Top::Project(Project { root: "/z".into(), rows: vec![] }))), None);
+    }
+
+    #[test]
+    fn the_order_of_a_list_as_it_was_told_changes_as_the_kept_one_does() {
+        let mut kept = of(5);
+        let told = |order: &Order| Order::of_list(order.rows(), order.told().into_iter());
+        assert_eq!(told(&kept), kept);
+        let ids = [id(90), id(91)];
+        for (words, new) in [
+            (vec!["groups", "new", "Work", "/b", "/d"], 0),
+            (vec!["order", "/a", "after", "/d"], 0),
+            (vec!["groups", "new", "Side", "/e"], 1),
+            (vec!["order", &ids[1], "before", &ids[0]], 0),
+            (vec!["groups", "put", "/b", "none"], 0),
+            (vec!["groups", "rename", &ids[0], "Trials"], 0),
+            (vec!["groups", "color", &ids[0], "none"], 0),
+        ] {
+            let mut shown = told(&kept);
+            assert_eq!(shown.change(&words, &ids[new]), Some(Ok(())), "{words:?}");
+            assert_eq!(kept.change(&words, &ids[new]), Some(Ok(())), "{words:?}");
+            assert_eq!(shown, kept, "{words:?}");
+            assert_eq!(told(&kept), kept, "{words:?}");
+        }
+        assert_eq!(says(&kept), "[Side e] [Trials d a] b c");
+        // A list of a computer that tells a group of projects that stand
+        // apart, or that are not there, still has each project once.
+        let apart = Told { id: id(92), name: "Odd".into(), color: String::new(), projects: vec!["/c".into(), "/gone".into(), "/a".into()] };
+        let twice = Told { id: id(93), name: "Twice".into(), color: String::new(), projects: vec!["/a".into()] };
+        let odd = Order::of_list([("1", "/a"), ("2", "/b"), ("3", "/c")].into_iter(), [apart, twice].into_iter());
+        assert_eq!(says(&odd), "[Odd c a] b");
+        assert_eq!(kept.change(&["order", "/a", "beside", "/b"], ""), None);
+        assert_eq!(kept.change(&["groups", "rename", &ids[0], " "], ""), Some(Err(NAMELESS.to_owned())));
+    }
+
+    #[test]
+    fn a_group_nobody_named_yet_has_a_name_no_other_has() {
+        let mut order = of(3);
+        assert_eq!(order.free_name(), "New Group");
+        order.make(&id(90), "new group", &["/a"]).unwrap();
+        assert_eq!(order.free_name(), "New Group 2");
+        order.make(&id(91), "New Group 2", &["/b"]).unwrap();
+        order.rename(&id(90), "Work").unwrap();
+        assert_eq!(order.free_name(), "New Group");
     }
 
     #[test]

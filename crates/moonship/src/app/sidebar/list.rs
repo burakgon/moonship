@@ -9,7 +9,12 @@ use crate::app::projects::{self, Workspace};
 use crate::rows::{Mark as Placed, Put, Row};
 use std::fmt::Write as _;
 
+mod bands;
+mod moving;
 mod temp;
+
+pub use bands::Banded;
+pub use moving::Thing;
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// user.
@@ -155,6 +160,14 @@ pub struct Entry {
     pub(super) own: bool,
     /// Its project is archived out of the list (0.31).
     pub(super) archived: bool,
+    /// The group its project stands under, by its place among those of its
+    /// computer: none for a project in no group, and for one on top of the
+    /// list for a pin.
+    pub(super) grouped: Option<usize>,
+    /// Why its project stands on top of the list, if it does; and whether a
+    /// Terminal of its own is pinned, which lifts it among its project's.
+    top: Option<moving::Top>,
+    pinned: bool,
     /// In the order of their tabs.
     pub(super) agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
@@ -242,11 +255,15 @@ pub struct Group {
     pub bare: bool,
     /// It opens temp projects: its "+" does with the modifier held.
     pub temps: bool,
+    /// The groups a person put its projects in, and whether it keeps them,
+    /// and the order they give its list.
+    pub bands: Vec<projects::ProjectGroup>,
+    pub arranges: bool,
 }
 
 impl Group {
     pub fn local() -> Self {
-        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false }
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false, bands: vec![], arranges: false }
     }
 
     pub fn title(&self) -> &str {
@@ -277,23 +294,39 @@ impl Group {
 
     /// All that goes on in a project, told as one.
     fn sum(&self, first: usize) -> Sum {
+        self.sum_of(first..first + self.block(first).len())
+    }
+
+    /// The same of any rows, by their places.
+    fn sum_of(&self, rows: impl Iterator<Item = usize>) -> Sum {
         let mut sum = Sum { agents: 0, state: State::Quiet, inferred: false, wants: None };
-        for (at, entry) in self.block(first).iter().enumerate() {
+        for (at, entry) in rows.filter_map(|at| Some((at, self.rows.get(at)?))) {
             sum.agents += entry.agents.len();
             let agents = entry.agents.iter().map(|agent| (agent.terminal, agent.state, agent.inferred));
             let helpers = entry.helpers.iter().map(|helper| (helper.terminal, helper.state, helper.inferred));
             for (terminal, state, inferred) in agents.chain(helpers) {
                 if state > sum.state {
                     (sum.state, sum.inferred) = (state, inferred);
-                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((first + at, Some(terminal)));
+                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((at, Some(terminal)));
                 }
             }
             if entry.agents.is_empty() && entry.state > sum.state {
                 (sum.state, sum.inferred) = (entry.state, entry.inferred);
-                sum.wants = (entry.start.is_some() && entry.state == State::Failed).then_some((first + at, None));
+                sum.wants = (entry.start.is_some() && entry.state == State::Failed).then_some((at, None));
             }
         }
         sum
+    }
+
+    /// Whom the sign of what is folded leads to, by the name its row has
+    /// where that is open, and what they say.
+    fn leads_to(&self, sum: &Sum) -> Option<String> {
+        let (row, terminal) = sum.wants?;
+        let entry = self.rows.get(row)?;
+        let agents = entry.agents.iter().map(|agent| (agent.terminal, if entry.spreads() { &agent.name } else { &entry.name }, &agent.line));
+        let helpers = entry.helpers.iter().map(|helper| (helper.terminal, &helper.name, &helper.line));
+        let (name, line) = agents.chain(helpers).find(|(id, ..)| Some(*id) == terminal).map_or((&entry.name, &entry.line), |(_, name, line)| (name, line));
+        Some(if line.is_empty() { format!("Go to {name}") } else { format!("Go to {name} · {line}") })
     }
 
     /// What stands beside the name of a computer that is not connected. The
@@ -322,7 +355,8 @@ pub enum Action {
     Open { computer: String, workspace: String, terminal: Option<u32> },
     /// The page for new work at the folder of a workspace.
     Work { computer: String, workspace: String },
-    /// Puts away what is under a project's heading, or shows it again.
+    /// Puts away what is under a project's heading, or shows it again; or
+    /// under a group's, by its id.
     Fold { computer: String, project: String },
     /// The page of a project, where new work is written.
     Add { computer: String, project: String },
@@ -428,6 +462,10 @@ pub(super) enum Kind {
     /// The sign at the end of a folded project, where it tells of one that
     /// wants the user: a press on it goes there.
     Sign(usize, usize),
+    /// The heading of a group of projects, by its place among those of its
+    /// computer, and the same sign there.
+    Band(usize, usize),
+    BandSign(usize, usize),
     /// A workspace made for a task.
     Entry(usize, usize),
     Agent(usize, usize, usize),
@@ -542,6 +580,9 @@ pub struct List {
     /// What is kept of temp projects: whether the "+" shows their sign, and
     /// when each was first seen.
     temps: temp::Temps,
+    /// The heading whose fold was changed last: by its computer, and by what
+    /// it is folded by.
+    turned: Option<(String, String)>,
 }
 
 impl Default for List {
@@ -562,6 +603,7 @@ impl Default for List {
             picked: Vec::new(),
             anchor: None,
             temps: Default::default(),
+            turned: None,
         }
     }
 }
@@ -636,6 +678,14 @@ impl List {
                 }
             }
             Kind::Gear(..) => Action::ProjectSettings(self.entry(kind)?.1.workspace.clone()),
+            Kind::Band(group, band) => Action::Fold { computer: name(group)?, project: self.groups.get(group)?.bands.get(band)?.id.clone() },
+            Kind::BandSign(at, band) => {
+                let group = self.groups.get(at)?;
+                match group.band_sum(band, self.archived.contains(&group.name)).wants? {
+                    (_, Some(terminal)) => Action::Agent { computer: group.name.clone(), terminal },
+                    (row, None) => Action::Starting(group.rows.get(row)?.start?),
+                }
+            }
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
                 if let Some(id) = row.start {
@@ -714,16 +764,16 @@ fn letters(name: &str) -> String {
 }
 
 /// A color for each project that stays with its name, the next free one
-/// where two would look the same.
-fn hues<'a>(roots: impl Iterator<Item = &'a Workspace>) -> HashMap<&'a str, usize> {
-    let mut taken = Vec::<usize>::new();
+/// where two would look the same: in the order they were added, so that one
+/// that is moved keeps its own, and so do the others.
+fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
+    let mut taken = [0usize; HUES];
     let mut found = HashMap::new();
-    for ws in roots {
+    for ws in projects.firsts() {
         let name = ws.project.bytes().fold(2166136261u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(16777619));
         let first = (name >> 8) as usize % HUES;
-        let uses = |hue: usize| taken.iter().filter(|&&used| used == hue).count();
-        let hue = (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| uses(hue)).unwrap_or(first);
-        taken.push(hue);
+        let hue = (0..HUES).map(|step| (first + step) % HUES).min_by_key(|&hue| taken[hue]).unwrap_or(first);
+        taken[hue] += 1;
         found.insert(ws.root.as_str(), hue);
     }
     found
@@ -932,7 +982,7 @@ impl Bar {
             });
             roots[index].1.push(ws);
         }
-        let mut hues = hues(roots.iter().map(|(_, all)| all[0]));
+        let mut hues = hues(&self.projects);
         // The colour a project chose, since 0.29.
         for (root, hue) in hues.iter_mut() {
             if let Some(chosen) = self.projects.marks.get(*root).and_then(|mark| mark.hue) {
@@ -949,17 +999,22 @@ impl Bar {
         }
         // A pinned project stands first (0.31), the rest as they were.
         roots.sort_by_key(|(root, _)| !self.projects.pinned(root));
+        let lifted = |ws: &Workspace| pinned(ws) != usize::MAX;
+        let tops: HashMap<&str, moving::Top> = roots.iter().filter_map(|(root, all)| Some((*root, self.top_of(root, all.iter().any(|ws| lifted(ws)))?))).collect();
+        let bands = self.bands_of(&tops);
         let rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let order: HashMap<_, _> = self.ids().into_iter().enumerate().map(|(at, id)| (id, at)).collect();
         let mut entries = Vec::with_capacity(rows.len());
         for ws in &rows {
             // One folder stands for its project: any other is a row under it.
             let own = own(ws) && entries.last().is_none_or(|before: &Entry| before.root != ws.root);
-            entries.push(self.entry(ws, hues[ws.root.as_str()], own, &order));
+            let root = ws.root.as_str();
+            entries.push(Entry { grouped: bands.get(root).copied(), top: tops.get(root).copied(), pinned: lifted(ws), ..self.entry(ws, hues[root], own, &order) });
         }
         // One on its way stands where it will be: last of its project.
         for start in &self.starting {
-            let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
+            let mut entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
+            (entry.grouped, entry.top) = (bands.get(start.root.as_str()).copied(), tops.get(start.root.as_str()).copied());
             let after = rows.iter().rposition(|ws| ws.root == start.root);
             let at = after.map_or(entries.len(), |at| {
                 let last = &rows[at].id;
@@ -995,6 +1050,9 @@ impl Bar {
             last: None,
             own: false,
             archived: false,
+            grouped: None,
+            top: None,
+            pinned: false,
             agents: vec![],
             helpers: vec![],
             waiting: 0,
@@ -1009,11 +1067,9 @@ impl Bar {
 
     /// The letters and the color a project goes by here.
     pub fn tile(&self, root: &str, project: &str) -> (String, usize) {
-        let mut seen = HashSet::new();
-        let roots = self.projects.saved().filter(|ws| seen.insert(ws.root.as_str()));
         let mark = self.projects.marks.get(root);
         let letters = mark.map(|mark| mark.letters.clone()).filter(|letters| !letters.is_empty()).unwrap_or_else(|| self.badge(root, project));
-        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(roots).get(root).copied().unwrap_or(0)))
+        (letters, mark.and_then(|mark| mark.hue).unwrap_or_else(|| hues(&self.projects).get(root).copied().unwrap_or(0)))
     }
 
     /// What a project is called here, wherever it is named: the folder a
@@ -1089,6 +1145,9 @@ impl Bar {
             last,
             own,
             archived: self.projects.archived(&ws.root),
+            grouped: None,
+            top: None,
+            pinned: false,
             agents,
             helpers,
             waiting,
@@ -1110,6 +1169,8 @@ impl Bar {
             rows: self.entries(),
             bare: self.projects.ready && !self.projects.saved().any(|ws| ws.git),
             temps: self.projects.ready && self.projects.temps,
+            bands: self.projects.groups.clone(),
+            arranges: self.projects.arranges,
         }
     }
 
@@ -1131,15 +1192,17 @@ impl Bar {
         true
     }
 
-    /// Folds a project, or shows what is under it again.
+    /// Folds a project or a group of them, by its id, or shows what is under
+    /// it again.
     pub fn fold_project(&mut self, computer: &str, project: &str) {
         let one = (computer.to_owned(), project.to_owned());
+        self.list.turned = Some(one.clone());
         if !self.list.away.remove(&one) {
             // Those that are gone are forgotten.
             let List { groups, away, .. } = &mut self.list;
             away.retain(|(computer, project)| {
                 let group = groups.iter().find(|group| &group.name == computer && group.connected() && !group.rows.is_empty());
-                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project))
+                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project) || group.bands.iter().any(|band| &band.id == project))
             });
             away.insert(one);
         }
@@ -1317,6 +1380,10 @@ impl Bar {
             let (mut hidden, mut shown_any) = (0, false);
             // Whether the block before left room under it.
             let mut spaced = false;
+            // Whether anything stands under the computer's heading yet; the
+            // group whose heading was put last, and whether that is what
+            // stands right above.
+            let (mut begun, mut told, mut headed) = (false, None, false);
             while row < group.rows.len() {
                 let block = group.block(row);
                 // An archived project is left out, unless they are shown
@@ -1330,13 +1397,12 @@ impl Bar {
                 }
                 // A task's runs have no rows of their own: the task's one
                 // row stands for them (0.31).
-                let seen: Vec<_> = block
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| !self.task_hides(at, entry))
-                    .flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight))
-                    .collect();
-                let tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
+                let rows = |seeing: tidy::Seeing| -> Vec<tidy::Seen> {
+                    let shown = block.iter().enumerate().filter(|(_, entry)| !self.task_hides(at, entry));
+                    shown.flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight, seeing)).collect()
+                };
+                let mut seen = rows(self.list.seeing);
+                let mut tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
                 // While the list shows less than all, a project with none of
                 // it shown has no heading either.
                 if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
@@ -1345,6 +1411,31 @@ impl Bar {
                     continue;
                 }
                 shown_any = true;
+                // The first of a group that shows has the group's heading
+                // over it: right under its computer's, else a bit apart.
+                if let Some(band) = block[0].grouped.filter(|&band| told != Some(band)) {
+                    y += px(if !begun { 0. } else if spaced { 1. } else { 7. });
+                    put(&mut y, 10., bands::HEIGHT, Kind::Band(at, band));
+                    (told, headed, spaced) = (Some(band), true, false);
+                }
+                begun = true;
+                // Folded, it shows no more than what needs the person, each
+                // row under its project.
+                if block[0].grouped.is_some_and(|band| self.list.away(&group.name, &group.bands[band].id)) {
+                    let asks = rows(tidy::Seeing { filter: tidy::Filter::NeedsYou, ..self.list.seeing });
+                    let passes = |kind: Kind| seen.iter().any(|one| one.kind == kind);
+                    seen = asks.into_iter().filter(|one| passes(one.kind)).collect();
+                    tasks.clear();
+                    if seen.is_empty() {
+                        row += block.len();
+                        continue;
+                    }
+                }
+                // One in no group is not taken for one of the folded group
+                // right above it.
+                if std::mem::take(&mut headed) && block[0].grouped.is_none() && !block[0].temp {
+                    y += px(7.);
+                }
                 // A temp project is a row of two lines: eight points under
                 // the projects, and four under the one before it.
                 let apart = block[0].temp;
@@ -1395,6 +1486,7 @@ impl Bar {
                 y += px(6.);
             }
             if archived > 0 && !archived_told {
+                y += px(if headed { 7. } else { 0. });
                 put(&mut y, 10., 26., Kind::Archived(at, archived));
             }
             if group.bare && group.connected() {
@@ -1462,6 +1554,7 @@ impl Bar {
             })
             .collect();
         places.extend(signs);
+        places.extend(self.band_signs(&places));
         places.extend(adds);
         places.extend(gears);
         let ends = self.temp_ends(&places);
@@ -1469,8 +1562,11 @@ impl Bar {
         let quick = self.quick_places(&places);
         places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
-        if std::mem::take(&mut self.list.reveal)
-            && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
+        // The row that is lit, or the heading of the folded group it is in.
+        let reveal = std::mem::take(&mut self.list.reveal);
+        let lit = |place: &&Place| self.in_front(place.kind);
+        if reveal
+            && let Some(row) = places.iter().filter(|place| !matches!(place.kind, Kind::Band(..))).find(lit).or_else(|| places.iter().find(lit))
         {
             let (start, end) = (row.rect.y - top, row.rect.y + row.rect.height + px(8.) - bottom);
             self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
@@ -1498,6 +1594,9 @@ impl Bar {
     /// a Helper stands for itself; its workspace's does for everything else
     /// there, as a page or a shell, and a folded project's for all of it.
     pub(super) fn in_front(&self, kind: Kind) -> bool {
+        if let Kind::Band(at, band) = kind {
+            return self.band_holds_front(at, band);
+        }
         if matches!(kind, Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
             return false;
         }
@@ -1608,14 +1707,9 @@ impl Bar {
                 Kind::Gear(..) => "Project Settings".into(),
                 Kind::Sign(_, first) => {
                     let (group, _) = self.list.entry(place.kind)?;
-                    let (row, terminal) = group.sum(first).wants?;
-                    let entry = &group.rows[row];
-                    // By the name its row has where the project is open.
-                    let agents = entry.agents.iter().map(|agent| (agent.terminal, if entry.spreads() { &agent.name } else { &entry.name }, &agent.line));
-                    let helpers = entry.helpers.iter().map(|helper| (helper.terminal, &helper.name, &helper.line));
-                    let (name, line) = agents.chain(helpers).find(|(id, ..)| Some(*id) == terminal).map_or((&entry.name, &entry.line), |(_, name, line)| (name, line));
-                    if line.is_empty() { format!("Go to {name}") } else { format!("Go to {name} · {line}") }
+                    group.leads_to(&group.sum(first))?
                 }
+                Kind::Band(..) | Kind::BandSign(..) => self.band_tip(place.kind)?,
                 Kind::Agent(_, _, at) => {
                     // The profile it runs in, where the row does not say it.
                     let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
@@ -1757,6 +1851,11 @@ impl Bar {
             }
             // Drawn with its heading.
             Kind::Fold(..) => {}
+            Kind::Band(at, band) => {
+                let over = over || hovered == Some(Kind::BandSign(at, band));
+                self.band_marks(at, band, r, over, theme, &mut p);
+            }
+            Kind::BandSign(at, band) => self.band_sign_marks(at, band, r, over, theme, &mut p),
             Kind::Add(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
                 if over {
                     p.fill(r, 8., c.hover);
@@ -2187,7 +2286,8 @@ impl Bar {
                 let style = if row.own { Style::Name } else { Style::Tab };
                 [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
             });
-            std::iter::once((Style::Section, group.title())).chain(names)
+            let bands = group.bands.iter().map(|band| (Style::Name, band.name.as_str()));
+            std::iter::once((Style::Section, group.title())).chain(bands).chain(names)
         }).chain(temp::TEXTS).chain(tidy::TEXTS)
     }
 
@@ -2197,6 +2297,9 @@ impl Bar {
         let (top, bottom) = (self.list_top(), self.list_bottom());
         let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
         let mut works = seen.filter_map(|place| {
+            if let Kind::Band(..) = place.kind {
+                return self.band_state(place.kind);
+            }
             let (group, entry) = self.list.entry(place.kind)?;
             match place.kind {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
@@ -2258,6 +2361,7 @@ impl Bar {
                     let _ = writeln!(out, "computer-new {} {rect}{temp}", self.list.groups[at].name);
                 }
                 Kind::Temp(..) => self.describe_temp(place, out),
+                Kind::Band(..) | Kind::BandSign(..) => self.describe_band(place, out),
                 Kind::TempMore(..) => {
                     let _ = writeln!(out, "temp-more {rect}");
                 }
@@ -2352,12 +2456,13 @@ pub enum Notice {
 mod tests {
     use super::*;
 
-    fn listing(rows: &[(&str, &str, &str, &str, &[u32])]) -> Bar {
+    pub(super) fn listing(rows: &[(&str, &str, &str, &str, &[u32])]) -> Bar {
         let mut bar = Bar::new(Default::default());
         for &(project, folder, name, branch, terminals) in rows {
             let own = format!("/code/{project}");
             bar.projects.workspaces.push(Workspace {
                 id: format!("id-{name}"),
+                added: bar.projects.workspaces.len(),
                 root: own.clone(),
                 project: project.into(),
                 shared_prefix: 0,
@@ -2441,14 +2546,14 @@ mod tests {
         assert_eq!((bar.called("/code/orbit", "orbit"), bar.tile("/code/orbit", "orbit").0), ("orbit".into(), letters("orbit")));
     }
 
-    fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {
+    pub(super) fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {
         let facts = Facts { id, status: status.into(), message: message.into(), app: "claude".into(), program: "claude".into(), ..Facts::default() };
         bar.facts.insert(id, facts);
     }
 
     /// What the list shows from its top down, as `describe` tells it: each
     /// row by its name, with its left edge, its height and the rest of it.
-    fn shown(bar: &mut Bar) -> Vec<(String, i32, i32, String)> {
+    pub(super) fn shown(bar: &mut Bar) -> Vec<(String, i32, i32, String)> {
         bar.lay_out((1280, 1200), 1.);
         bar.groups_changed("local", vec![Group::local()]);
         let row = |line: &str| -> Option<(String, i32, i32, String)> {
@@ -2462,12 +2567,12 @@ mod tests {
         bar.describe().lines().filter_map(row).collect()
     }
 
-    fn names(bar: &mut Bar) -> Vec<String> {
+    pub(super) fn names(bar: &mut Bar) -> Vec<String> {
         shown(bar).into_iter().map(|(name, ..)| name).collect()
     }
 
     /// The middle of a row, a tile or a "+".
-    fn middle(bar: &Bar, what: &str) -> Option<(f64, f64)> {
+    pub(super) fn middle(bar: &Bar, what: &str) -> Option<(f64, f64)> {
         let scene = bar.describe();
         let line = scene.lines().find(|line| line.starts_with(&format!("{what} ")))?;
         let at: Vec<f64> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
@@ -2475,7 +2580,7 @@ mod tests {
     }
 
     /// Where a press on one goes.
-    fn press(bar: &Bar, what: &str) -> Option<Action> {
+    pub(super) fn press(bar: &Bar, what: &str) -> Option<Action> {
         let (x, y) = middle(bar, what)?;
         bar.list_action_at(x, y)
     }
@@ -2780,6 +2885,7 @@ mod tests {
                     });
                     bar.projects.workspaces.push(Workspace {
                         id: id.into(),
+                        added: bar.projects.workspaces.len(),
                         folder: folder.clone(),
                         root,
                         project: project.into(),
@@ -2925,6 +3031,18 @@ mod tests {
         // Another project before it changes nothing unless they clash.
         let alone = listing(&[("atlas", "", "atlas", "main", &[])]).entries()[0].hue;
         assert!(rows[1].hue == alone || rows[0].hue == alone);
+        // Nor does another place in the list, for it or for the others.
+        let names = ["orbit", "atlas", "notes", "lumen", "kite", "tide", "cedar", "delta", "ember", "fjord"];
+        let mut bar = listing(&names.map(|name| (name, "", name, "main", &[] as &[u32])));
+        let hues = |bar: &Bar| {
+            let mut hues: Vec<_> = bar.entries().iter().map(|row| (row.name.clone(), row.hue, bar.tile(&row.root, &row.project).1)).collect();
+            hues.sort();
+            hues
+        };
+        let before = hues(&bar);
+        bar.projects.workspaces.reverse();
+        bar.projects.index();
+        assert_eq!((bar.entries()[0].name.as_str(), hues(&bar)), ("fjord", before));
     }
 
     #[test]
@@ -3029,7 +3147,7 @@ mod tests {
     fn every_computer_has_a_heading_and_the_rows_follow_it_wherever_the_list_is_scrolled() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
         let studio = listing(&[("ingest", "", "ingest", "main", &[1])]).group("studio", "online", "12 ms");
-        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), rows: vec![], bare: false, temps: false };
+        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), ..Group::local() };
         bar.lay_out((1280, 800), 1.);
         bar.groups_changed("local", vec![Group::local(), studio, offline]);
         let scene = bar.describe();

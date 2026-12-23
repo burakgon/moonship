@@ -41,7 +41,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, Heading, How, Notice, State};
+pub use list::{Action, Banded, Group, Heading, How, Notice, Thing, State};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
@@ -2093,7 +2093,9 @@ impl Bar {
         if changed {
             self.note_temps();
             self.number_matching_panes();
-            self.list.reveal = true;
+            // The row in front is brought into view among others than there
+            // were. Where one only moved, the list stays as it is scrolled.
+            self.list.reveal |= std::mem::take(&mut self.projects.others);
             self.lay_out(self.size, self.scale);
             view.request_frame();
         }
@@ -2509,6 +2511,7 @@ impl Bar {
         match what {
             Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
             Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
+            Named::Group { computer, id } => Some((self.band_name(computer, id)?, Style::Name)),
             Named::Tab(id) => {
                 // On a chat's head, where its name is.
                 if let Some(line) = self.chat_line(*id) {

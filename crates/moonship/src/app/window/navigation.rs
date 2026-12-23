@@ -229,7 +229,10 @@ impl Viewer {
         let temp = m.modifiers & all == Bar::temp_modifier() || m.kind == MouseKind::Up && matches!(self.held, Some(Held::List(Action::Temp(_))));
         let hit = bar.temp_press(m.x, m.y, temp && m.button == 0).map(Held::List).or(hit);
         // A second click on a temp project's name opens it in place.
-        let named = (m.kind == MouseKind::Up && m.button == 0 && m.clicks == 2).then(|| bar.temp_name_at(m.x, m.y)).flatten();
+        let twice = m.kind == MouseKind::Up && m.button == 0 && m.clicks == 2;
+        let named = twice.then(|| bar.temp_name_at(m.x, m.y)).flatten();
+        // And so does one on a group's.
+        let band = twice.then(|| bar.band_name_at(m.x, m.y)).flatten();
         let left = m.button == 0 && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0);
         match m.kind {
             MouseKind::Moved => {
@@ -287,6 +290,8 @@ impl Viewer {
                     }
                 } else if let Some(id) = named {
                     self.rename_workspace(view, id);
+                } else if let Some(band) = band {
+                    self.click_group_name(view, &band);
                 }
                 true
             }

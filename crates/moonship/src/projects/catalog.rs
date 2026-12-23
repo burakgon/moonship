@@ -836,9 +836,15 @@ impl Catalog {
         restore::write(&order_file(path), &bytes).map_err(|_| STORAGE.into())
     }
 
-    /// Arranges the list as `change` says. Which project each workspace is
+    /// Arranges the list as a command says. Which project each workspace is
     /// of is looked at again first, so that it is the list the person sees.
-    fn arrange<E: Into<String>>(&mut self, change: impl FnOnce(&mut Order) -> Result<(), E>) -> Result<(), String> {
+    fn arrange(&mut self, words: &[&str]) -> Result<(), String> {
+        let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+        // Words that are no command of it are answered before its file is
+        // minded.
+        if super::order::named(words).is_none() {
+            return Err(super::UNKNOWN.into());
+        }
         if self.order_unread {
             return Err(ORDER_UNREADABLE.into());
         }
@@ -846,7 +852,7 @@ impl Catalog {
         let mut order = self.order.clone().unwrap_or_default();
         order.follow(&rows);
         let before = order.clone();
-        change(&mut order).map_err(Into::into)?;
+        order.change(words, &id).ok_or(super::UNKNOWN)??;
         if order != before {
             self.write_order(&order)?;
             self.order = Some(order);
@@ -938,15 +944,7 @@ impl Catalog {
                 self.save(data)?;
             }
             ["keep", id] => self.keep(id)?,
-            ["order", what, side @ ("before" | "after"), other] => self.arrange(|order| order.place(what, *side == "after", other))?,
-            ["groups", "new", name, projects @ ..] if !projects.is_empty() => {
-                let id = crate::consult::receipt().map_err(|_| STORAGE)?;
-                self.arrange(|order| order.make(&id, name, projects))?;
-            }
-            ["groups", "put", project, group] => self.arrange(|order| order.put(project, (*group != "none").then_some(*group)))?,
-            ["groups", "rename", id, name] => self.arrange(|order| order.rename(id, name))?,
-            ["groups", "color", id, color] => self.arrange(|order| order.recolor(id, color))?,
-            ["groups", "apart", id] => self.arrange(|order| order.apart(id))?,
+            ["order" | "groups", ..] => self.arrange(args)?,
             _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.list(opened))

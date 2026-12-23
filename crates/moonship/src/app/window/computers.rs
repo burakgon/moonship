@@ -511,7 +511,7 @@ impl Fleet {
     pub(super) fn groups(&self, active: &Connection) -> Vec<Group> {
         let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| p.ready()) {
             Some(parked) => parked.bar.group(name, status, detail),
-            None => Group { name: name.into(), status: status.into(), detail: detail.into(), rows: vec![], bare: false, temps: false },
+            None => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
         };
         let local = Group::local();
         let mut groups = vec![group(&local.name, &local.status, &local.detail)];
@@ -528,14 +528,7 @@ impl Fleet {
             groups.push(group(&machine.name, status, &detail));
         }
         if active.remote() && !groups.iter().any(|g| g.name == active.name()) {
-            groups.push(Group {
-                name: active.name().into(),
-                status: "removed".into(),
-                detail: "Removed".into(),
-                rows: vec![],
-                bare: false,
-                temps: false,
-            });
+            groups.push(Group { name: active.name().into(), status: "removed".into(), detail: "Removed".into(), ..Group::local() });
         }
         groups
     }

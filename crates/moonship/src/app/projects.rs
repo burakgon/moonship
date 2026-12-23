@@ -7,9 +7,15 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
 
+mod arranged;
+pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
+
 #[derive(Clone)]
 pub struct Workspace {
     pub id: String,
+    /// Its place in the order they were added, whatever order the person
+    /// gave the list.
+    pub added: usize,
     pub root: String,
     pub project: String,
     /// End of the common prefix with the nearest other project name.
@@ -124,6 +130,8 @@ struct Directory {
     missing: HashSet<String>,
     pinned: HashSet<String>,
     archived: HashSet<String>,
+    arranges: bool,
+    groups: Vec<ProjectGroup>,
 }
 
 /// The colour and the letters a project chose for its tile, by its folder:
@@ -280,6 +288,7 @@ fn decode(body: &str) -> Option<Directory> {
             };
             Some(Workspace {
                 id,
+                added: v.get("added").and_then(|at| number(body, at)).map_or(usize::MAX, |at| at as usize),
                 terminals,
                 root,
                 project: text(v, "project")?,
@@ -304,13 +313,20 @@ fn decode(body: &str) -> Option<Directory> {
     for temp in &mut temps {
         temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
     }
-    // The Core lists what shares a folder after the folder's own.
-    let mut folders = HashSet::new();
-    let own: Vec<_> = workspaces.iter().map(|ws| folders.insert(ws.folder.as_str())).collect();
-    for (ws, own) in workspaces.iter_mut().zip(own) {
-        ws.own = own;
+    // Until something was moved they are listed as they were added.
+    for (at, ws) in workspaces.iter_mut().enumerate().filter(|(_, ws)| ws.added == usize::MAX) {
+        ws.added = at;
+    }
+    // Of what shares a folder, the first that was added is the folder's own.
+    let mut folders = HashMap::<_, usize>::new();
+    for ws in &workspaces {
+        folders.entry(ws.folder.clone()).and_modify(|first| *first = ws.added.min(*first)).or_insert(ws.added);
+    }
+    for ws in &mut workspaces {
+        ws.own = folders.get(&ws.folder) == Some(&ws.added);
     }
     distinguish_projects(&mut workspaces);
+    let groups = ProjectGroup::all(&root, &workspaces);
     workspaces.extend(temps);
     let names = |key: &str| {
         let name = |v: &Value| {
@@ -354,6 +370,8 @@ fn decode(body: &str) -> Option<Directory> {
         missing,
         pinned,
         archived,
+        arranges: says("projectOrder"),
+        groups,
     })
 }
 
@@ -362,9 +380,9 @@ fn decode(body: &str) -> Option<Directory> {
 pub fn add(computer: &Connection, path: &str) -> Result<Workspace, String> {
     let body = request(computer, &["add", path])?;
     let listed = decode(&body).map(|listing| listing.workspaces).unwrap_or_default();
-    // Those that share a folder come after the one it belongs to.
-    let owner = listed.into_iter().rev().filter(|ws| !ws.temp && std::path::Path::new(path).starts_with(&ws.folder));
-    owner.max_by_key(|ws| ws.folder.len()).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
+    // Of those that share a folder, the one it belongs to.
+    let owner = listed.into_iter().filter(|ws| !ws.temp && std::path::Path::new(path).starts_with(&ws.folder));
+    owner.max_by_key(|ws| (ws.folder.len(), ws.own)).ok_or_else(|| "Could not add this folder. Try again.".to_owned())
 }
 
 /// What a computer answers, in its own words. That an earlier Moonship does
@@ -468,6 +486,14 @@ pub struct Projects {
     /// [`Projects::pinned`] and [`Projects::archived`].
     pub pinned_roots: HashSet<String>,
     pub archived_roots: HashSet<String>,
+    /// The computer keeps the order a person gives its list, and groups of
+    /// its projects.
+    pub arranges: bool,
+    pub groups: Vec<ProjectGroup>,
+    /// What is changed of those here, until the computer has it.
+    changes: arranged::Changes,
+    /// A listing brought a workspace, or one is gone: until this is taken.
+    pub others: bool,
     requested: bool,
     pending: Option<mpsc::Receiver<Result<Directory, String>>>,
     /// The folder of each row that only stood for its Terminals, by the
@@ -526,6 +552,7 @@ impl Projects {
                     });
                 rows.push(Workspace {
                     id: format!("local-{root}"),
+                    added: rows.len(),
                     root: key,
                     project: name.clone(),
                     shared_prefix: 0,
@@ -562,16 +589,16 @@ impl Projects {
     }
 
     /// The workspace a folder is in: the innermost, and of those that share
-    /// a folder the one it belongs to, which comes first.
+    /// a folder the one it belongs to.
     fn holding(&self, folder: &str) -> Option<&Workspace> {
         let holds = |ws: &&Workspace| !ws.folder.is_empty() && std::path::Path::new(folder).starts_with(&ws.folder);
-        self.workspaces.iter().rev().filter(holds).max_by_key(|ws| ws.folder.len())
+        self.workspaces.iter().rev().filter(holds).max_by_key(|ws| (ws.folder.len(), ws.own))
     }
 
     /// The workspace that stands for a project: its own folder, or else the
-    /// first checkout Moonship knows of it.
+    /// first checkout Moonship knew of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
-        self.saved().filter(|ws| ws.root == root).min_by_key(|ws| !ws.main())
+        self.saved().filter(|ws| ws.root == root).min_by_key(|ws| (!ws.main(), ws.added))
     }
 
     /// The same for the project a folder is in: its own, a checkout's or one
@@ -770,15 +797,48 @@ impl Projects {
         !self.requested || self.pending.is_some()
     }
 
+    /// A computer told its list.
+    fn take_in(&mut self, rows: Directory) {
+        let ids = |all: &[Workspace]| all.iter().map(|ws| ws.id.clone()).collect::<HashSet<_>>();
+        self.others |= ids(&self.workspaces) != ids(&rows.workspaces);
+        self.generation = self.generation.wrapping_add(1);
+        self.agents = rows.agents;
+        self.task_agents = rows.task_agents;
+        self.chat_agents = rows.chat_agents;
+        self.setups = rows.setups;
+        self.uploads = rows.uploads;
+        self.conversations = rows.conversations;
+        self.profiles = rows.profiles;
+        self.versions = rows.versions;
+        self.pulls = rows.pulls;
+        self.temps = rows.temps;
+        self.last_start = rows.last_start;
+        self.actions = rows.actions;
+        self.agent_models = rows.agent_models;
+        self.tasks = rows.tasks;
+        self.named_workspaces = rows.named_workspaces;
+        self.marks = rows.marks;
+        self.missing = rows.missing;
+        (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
+        (self.arranges, self.groups) = (rows.arranges, rows.groups);
+        self.ready = true;
+        self.error = None;
+        self.workspaces = rows.workspaces;
+        self.index();
+        self.name_on();
+    }
+
     /// Only re-list when terminals appear or disappear, never on every
     /// prompt, status change, animation or change of working directory.
     pub fn sync(&mut self, computer: &Connection, view: View) -> bool {
-        if computer.stale() || computer.retired() {
+        let mut changed = self.tend_changes(computer, view);
+        // A listing asked for before a change would put back what the
+        // person moved: another is asked for after it.
+        if self.changing() || computer.stale() || computer.retired() {
             self.pending = None;
             self.refresh();
-            return false;
+            return changed;
         }
-        let mut changed = false;
         if let Some(job) = &self.pending {
             let result = match job.try_recv() {
                 Ok(result) => result,
@@ -790,31 +850,7 @@ impl Projects {
                 changed = true;
                 match result {
                     Err(message) => self.error = Some(message),
-                    Ok(rows) => {
-                        self.generation = self.generation.wrapping_add(1);
-                        self.agents = rows.agents;
-                        self.task_agents = rows.task_agents;
-                        self.chat_agents = rows.chat_agents;
-                        self.setups = rows.setups;
-                        self.uploads = rows.uploads;
-                        self.conversations = rows.conversations;
-                        self.profiles = rows.profiles;
-                        self.versions = rows.versions;
-                        self.pulls = rows.pulls;
-                        self.temps = rows.temps;
-                        self.last_start = rows.last_start;
-                        self.actions = rows.actions;
-                        self.agent_models = rows.agent_models;
-                        self.tasks = rows.tasks;
-                        self.named_workspaces = rows.named_workspaces;
-                        self.marks = rows.marks;
-                        self.missing = rows.missing;
-                        (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
-                        self.ready = true;
-                        self.error = None;
-                        self.workspaces = rows.workspaces;
-                        self.index();
-                    }
+                    Ok(rows) => self.take_in(rows),
                 }
             }
         }
@@ -851,8 +887,9 @@ mod tests {
     use super::*;
 
     fn listed(workspaces: &[(&str, &[u32])]) -> Vec<Workspace> {
-        let row = |&(id, terminals): &(&str, &[u32])| Workspace {
+        let row = |(added, &(id, terminals)): (usize, &(&str, &[u32]))| Workspace {
             id: id.into(),
+            added,
             root: format!("/code/{id}"),
             project: id.into(),
             shared_prefix: 0,
@@ -868,7 +905,7 @@ mod tests {
             keep_in: None,
             named: false,
         };
-        workspaces.iter().map(row).collect()
+        workspaces.iter().enumerate().map(row).collect()
     }
 
     /// A listing comes, which says these.

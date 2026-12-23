@@ -72,6 +72,8 @@ pub(super) struct Look {
     pub(super) icon: Option<Icon>,
     /// The tile of the project it stands for: its letters and its hue.
     pub(super) tile: Option<(String, usize)>,
+    /// The colour it stands for, or its group's: one of the hues, or none.
+    pub(super) dot: Option<Option<usize>>,
     pub(super) key: Option<String>,
     /// The command of the menu bar whose key that is.
     pub(super) command: Option<isize>,
@@ -127,6 +129,7 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
         lines.push(Line::Row(Row {
             icon: look.and_then(|look| look.icon),
             tile: look.and_then(|look| look.tile.clone()),
+            dot: look.and_then(|look| look.dot).map(|hue| hue.map(|hue| hue as u8)),
             tint: None,
             key: look.and_then(|look| look.key.clone()).unwrap_or(key),
             command: look.and_then(|look| look.command),

@@ -710,7 +710,14 @@ fn a_rows_menu_has_one_order_and_only_its_own_rows() {
         assert!(project.contains(&item.to_owned()), "no {item} in {project:?}");
     }
     assert!(at(&project, "Archive") < at(&project, FOLDER_WINDOW) && at(&project, FOLDER_WINDOW) < at(&project, "Project Settings…"), "{project:?}");
-    assert_eq!(project.last().map(String::as_str), Some("Remove from Moonship…"), "{project:?}");
+    // The menu's own rows alone, with those that open another by their
+    // titles: a project's group is chosen between what holds of the project
+    // and where it opens.
+    let scene = app.scene();
+    let own: Vec<&str> = scene.lines().filter(|line| line.starts_with("menu-row ")).collect();
+    let row = |title: &str| own.iter().position(|line| line.ends_with(title)).unwrap_or_else(|| panic!("no {title} in {own:?}"));
+    assert!(row(" Archive") < row(" sub Move to Group") && row(" sub Move to Group") < row(FOLDER_WINDOW), "{own:?}");
+    assert_eq!(row(" Remove from Moonship…"), own.len() - 1, "{own:?}");
     for gone in ["Mark as Done", "Snooze…", "Rename…", "Delete…"] {
         assert!(!project.contains(&gone.to_owned()), "{gone} in {project:?}");
     }

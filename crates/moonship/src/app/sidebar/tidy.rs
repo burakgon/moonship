@@ -162,11 +162,10 @@ pub(super) struct Seen {
 }
 
 impl Bar {
-    /// The rows a workspace has under its project's heading, as the list
-    /// shows them now: archived ones and those the filter leaves out are
-    /// not; those put away go to the shelf.
-    pub(super) fn rows_seen(&self, entry: &Entry, rows: Vec<(f64, f64, Kind)>, midnight: u64) -> Vec<Seen> {
-        let seeing = self.list.seeing;
+    /// The rows a workspace has under its project's heading, where the list
+    /// shows what `seeing` says: archived ones and those the filter leaves
+    /// out are not; those put away go to the shelf.
+    pub(super) fn rows_seen(&self, entry: &Entry, rows: Vec<(f64, f64, Kind)>, midnight: u64, seeing: Seeing) -> Vec<Seen> {
         let mut seen = Vec::new();
         // Of the row a Helper stands under: whether it shows, and where.
         let mut owner: Option<bool> = None;

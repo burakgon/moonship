@@ -191,6 +191,10 @@ pub enum Command {
     MuteWorkspace = 305,
     /// The page of what rings.
     NotificationSettings = 306,
+    /// The workspace, project or group whose row of the list is lit, moved
+    /// past the one over it or under it.
+    MoveUp = 307,
+    MoveDown = 308,
     /// The Welcome page: the first minutes, from agents to a first project.
     Welcome = 360,
     /// Talk instead of typing into the field or Terminal in front, or
@@ -240,7 +244,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 135] = [
+    const ALL: [Command; 137] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -352,6 +356,8 @@ impl Command {
         Command::Notifications,
         Command::ArchivedWorkspaces,
         Command::MuteWorkspace,
+        Command::MoveUp,
+        Command::MoveDown,
         Command::NotificationSettings,
         Command::Welcome,
         Command::Talk,
@@ -422,7 +428,7 @@ impl Command {
             GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
             AddNote => Reach::Document,
             WordWrap => Reach::Document,
-            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
+            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders | MoveUp | MoveDown => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
@@ -601,6 +607,12 @@ pub fn heading_over(tag: isize) -> Option<&'static str> {
     HEADINGS.iter().find(|(command, _)| *command as isize == tag).map(|(_, words)| *words)
 }
 
+/// The key of a step in the list, on a Mac: GNOME moves windows between
+/// workspaces with Ctrl, Alt and the arrows.
+const fn step_key(key: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { key } else { "" }
+}
+
 /// The App's menus, in the order of a day's work: start something, go to
 /// it, arrange it.
 pub const APP: [Menu; 7] = [
@@ -649,6 +661,8 @@ pub const APP: [Menu; 7] = [
             Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
             Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
             Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
+            Do("Move Up in Sidebar", Command::MoveUp as isize, step_key("\u{f700}"), CONTROL | OPTION | COMMAND),
+            Do("Move Down in Sidebar", Command::MoveDown as isize, step_key("\u{f701}"), CONTROL | OPTION | COMMAND),
             Separator,
             Do("New File…", Command::NewFile as isize, "", 0),
             Do("New Folder…", Command::NewFolder as isize, "", 0),

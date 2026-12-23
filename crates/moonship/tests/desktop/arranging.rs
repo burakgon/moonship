@@ -1,0 +1,224 @@
+//! The list in the person's own order, and their groups: moved, named,
+//! coloured and folded in the window, kept by the computer that has the
+//! projects and the same in every other window.
+use super::*;
+
+const RETURN: u16 = 0x24;
+const ESCAPE: u16 = 0x35;
+
+/// Projects of a computer's home, each with a Terminal, in this order.
+fn projects(host: &Client, names: &[&str]) {
+    for name in names {
+        terminal_in(host, name, name);
+    }
+    host.ok(&["focus", "1"]);
+}
+
+fn window(host: &Client, names: &[&str]) -> App {
+    projects(host, names);
+    let mut app = App::start(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    stands(&mut app, "local", &names.join(" "));
+    until(|| app.scene().contains("\npane 1 "));
+    app
+}
+
+/// The headings of a computer's list and the workspaces under them, from the
+/// top: a group's as `<Work blue open>`, a task's as `-Flaky`.
+fn listed(app: &mut App, computer: &str) -> String {
+    let scene = app.scene();
+    let Some(line) = scene.lines().find_map(|line| line.trim_start_matches("ok ").strip_prefix(&format!("computer {computer} "))) else { return String::new() };
+    // A computer's heading is 30 points high, a project's 32.
+    let heading = (line.split(' ').nth(3).unwrap().parse::<i32>().unwrap() * 32 / 30).to_string();
+    let row = |line: &str| {
+        let words: Vec<_> = line.split(' ').collect();
+        let name = words.get(1)?.strip_prefix(computer)?.strip_prefix('.')?;
+        match *words.first()? {
+            "list-group" => Some(format!("<{name} {}>", words[6..].join(" "))),
+            "workspace" if words[5] == heading => Some(name.to_owned()),
+            "workspace" => Some(format!("-{name}")),
+            _ => None,
+        }
+    };
+    scene.lines().filter_map(row).collect::<Vec<_>>().join(" ")
+}
+
+/// Waits until the list of a computer is that.
+#[track_caller]
+fn stands(app: &mut App, computer: &str, wanted: &str) {
+    let deadline = patience();
+    while listed(app, computer) != wanted {
+        assert!(std::time::Instant::now() < deadline, "{:?} is not {wanted:?}: {}", listed(app, computer), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The items of the menu open now that change where something stands, a
+/// sub-menu by its title.
+fn moves(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let items = scene.lines().filter(|line| line.starts_with("menu-row ")).filter_map(|line| line.find("Move ").map(|at| line[at..].split(" | ").next().unwrap().to_owned()));
+    items.collect()
+}
+
+fn writes(app: &mut App, name: &str) {
+    app.ask(&format!("commit {name}"));
+    send_key(app, RETURN, 0);
+}
+
+#[test]
+fn the_menus_put_projects_in_groups_and_in_order_and_every_window_has_it() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas", "Notes", "Lumen"]);
+    let mut other = App::start(&host, &["app", "--control"]);
+    stands(&mut other, "local", "Orbit Atlas Notes Lumen");
+    // A step is offered where there is something to go past.
+    for (name, wanted) in [("Orbit", &["Move to Group", "Move Down"][..]), ("Notes", &["Move to Group", "Move Up", "Move Down"]), ("Lumen", &["Move to Group", "Move Up"])] {
+        app.menu_of(&format!("workspace local.{name}"));
+        assert_eq!(moves(&mut app), wanted, "{name}: {}", app.scene());
+        send_key(&mut app, ESCAPE, 0);
+    }
+    app.menu_of("workspace local.Notes");
+    app.choose("Move Up");
+    assert_eq!(listed(&mut app, "local"), "Orbit Notes Atlas Lumen");
+    stands(&mut other, "local", "Orbit Notes Atlas Lumen");
+
+    // A new group is named in its heading, and there is none of it anywhere
+    // until it has its name.
+    app.menu_of("workspace local.Atlas");
+    app.choose("New Group…");
+    assert_eq!(listed(&mut app, "local"), "Orbit Notes <New_Group blue open> Atlas Lumen");
+    assert!(app.scene().lines().any(|line| line.starts_with("rename card ") && line.ends_with(" group local text New Group selected")), "{}", app.scene());
+    send_key(&mut app, ESCAPE, 0);
+    assert_eq!(listed(&mut app, "local"), "Orbit Notes Atlas Lumen");
+    assert!(host.ok(&["projects", "list"]).contains(r#""groups":[]"#));
+    app.menu_of("workspace local.Atlas");
+    app.choose("New Group…");
+    writes(&mut app, "Work");
+    stands(&mut other, "local", "Orbit Notes <Work blue open> Atlas Lumen");
+    assert_eq!(listed(&mut app, "local"), "Orbit Notes <Work blue open> Atlas Lumen");
+
+    // Put in and out by the names of the groups: the one it is in is ticked.
+    let menu = app.menu_of("workspace local.Orbit");
+    assert_eq!(menu[menu.len() - 3..], ["Work", "No Group", "New Group…"].map(str::to_owned), "{menu:?}");
+    app.choose("Work");
+    stands(&mut other, "local", "Notes <Work blue open> Atlas Orbit Lumen");
+    // In a group it moves among those of the group.
+    app.menu_of("workspace local.Orbit");
+    assert_eq!(moves(&mut app), ["Move to Group", "Move Up"]);
+    app.choose("Move Up");
+    stands(&mut other, "local", "Notes <Work blue open> Orbit Atlas Lumen");
+    app.menu_of("workspace local.Atlas");
+    app.choose("No Group");
+    stands(&mut other, "local", "Notes <Work blue open> Orbit Atlas Lumen");
+    until(|| !host.ok(&["projects", "list"]).contains("/Atlas\"]"));
+    // One past the group goes past all of it, and never into it.
+    app.menu_of("workspace local.Atlas");
+    app.choose("Move Up");
+    stands(&mut other, "local", "Notes Atlas <Work blue open> Orbit Lumen");
+
+    // The group's own menu.
+    let menu = app.menu_of("list-group local.Work");
+    let colours = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "Pink", "Yellow", "None"];
+    let own = ["Fold Group", "Move Up", "Move Down", "Rename Group…", "Take Group Apart"];
+    assert_eq!(menu.iter().map(String::as_str).collect::<Vec<_>>(), [&own[..], &colours[..]].concat());
+    app.choose("Green");
+    stands(&mut other, "local", "Notes Atlas <Work green open> Orbit Lumen");
+    app.menu_of("list-group local.Work");
+    app.choose("Move Up");
+    stands(&mut other, "local", "Notes <Work green open> Orbit Atlas Lumen");
+    // The order and the groups are those the computer has.
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(r#""name":"Work","color":"green","projects":["#), "{list}");
+    app.menu_of("list-group local.Work");
+    app.choose("Take Group Apart");
+    stands(&mut other, "local", "Notes Orbit Atlas Lumen");
+    // A window opened later has it as well.
+    drop(other);
+    let mut later = App::start(&host, &["app", "--control"]);
+    stands(&mut later, "local", "Notes Orbit Atlas Lumen");
+}
+
+#[test]
+fn a_groups_name_is_written_in_its_heading_and_one_that_cannot_be_says_why_there() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas", "Notes"]);
+    for (project, name) in [("Orbit", "Work"), ("Atlas", "Trials")] {
+        app.menu_of(&format!("workspace local.{project}"));
+        app.choose("New Group…");
+        writes(&mut app, name);
+    }
+    stands(&mut app, "local", "<Work blue open> Orbit <Trials orange open> Atlas Notes");
+    let wrong = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("rename wrong ")).map(str::to_owned);
+    app.menu_of("list-group local.Trials");
+    app.choose("Rename Group…");
+    writes(&mut app, "work");
+    assert_eq!(wrong(&mut app).as_deref(), Some("There is a group of that name."), "{}", app.scene());
+    // What is written next is another name.
+    app.ask("command 21");
+    send_key(&mut app, 0x33, 0);
+    assert_eq!(wrong(&mut app), None);
+    send_key(&mut app, RETURN, 0);
+    assert_eq!(wrong(&mut app).as_deref(), Some("A group needs a name."), "{}", app.scene());
+    writes(&mut app, "Side work");
+    stands(&mut app, "local", "<Work blue open> Orbit <Side_work orange open> Atlas Notes");
+    assert!(!app.scene().contains("\nrename "), "{}", app.scene());
+
+    // A press beside the field keeps the name, one that cannot be is told
+    // of once.
+    let [x, y, width, height] = app.place_of("list-group local.Side_work");
+    let twice = format!("{} {}", x + width / 3, y + height / 2);
+    for (clicks, kind) in [(1, "down"), (1, "up"), (2, "down"), (2, "up")] {
+        app.ask(&format!("mouse {kind} 0 {twice} {clicks}"));
+    }
+    let field = app.place_of("rename card");
+    assert!(field[0] > x + height && field[0] + field[2] <= x + width, "{field:?}");
+    assert_eq!(listed(&mut app, "local"), "<Work blue open> Orbit <Side_work orange open> Atlas Notes", "the first click folded it");
+    app.ask("commit WORK");
+    app.click("workspace local.Notes");
+    assert_eq!(wrong(&mut app).as_deref(), Some("There is a group of that name."));
+    app.click("workspace local.Notes");
+    assert!(!app.scene().contains("\nrename ") && page_of(&mut app).is_none(), "{}", app.scene());
+    stands(&mut app, "local", "<Work blue open> Orbit <Side_work orange open> Atlas Notes");
+    app.menu_of("list-group local.Side_work");
+    app.choose("Rename Group…");
+    app.ask("commit Trials");
+    app.click("workspace local.Notes");
+    stands(&mut app, "local", "<Work blue open> Orbit <Trials orange open> Atlas Notes");
+}
+
+#[test]
+fn a_press_on_a_groups_heading_folds_it_here_alone_and_the_numbers_count_its_rows_all_the_same() {
+    let host = Client::new();
+    let asks = agent_in(&host, "Atlas", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
+    projects(&host, &["Orbit", "Notes"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    stands(&mut app, "local", "Atlas Orbit Notes");
+    app.menu_of("workspace local.Atlas");
+    app.choose("New Group…");
+    writes(&mut app, "Work");
+    app.menu_of("workspace local.Notes");
+    app.choose("Work");
+    stands(&mut app, "local", "<Work blue open> Atlas Notes Orbit");
+    let mut other = App::start(&host, &["app", "--control"]);
+    stands(&mut other, "local", "<Work blue open> Atlas Notes Orbit");
+    app.click("list-group local.Work");
+    stands(&mut app, "local", "<Work blue folded 1 working> Orbit");
+    // ⌘3 is the third row still.
+    app.ask("command 29");
+    until(|| app.scene().contains("\npane 2 "));
+    app.ask("command 28");
+    until(|| app.scene().contains("\npane 3 "));
+    // The one that asks stands in sight, under its project, and the sign
+    // leads to it.
+    host.ok(&["write", &asks, "\r"]);
+    stands(&mut app, "local", "<Work blue folded 1 waiting> Atlas Orbit");
+    assert!(app.scene().contains("\nagent local.1 "), "{}", app.scene());
+    app.click("list-group-sign local.Work");
+    see(&mut app, "\npane 1 ");
+    assert_eq!(app.menu_of("list-group local.Work")[0], "Show Group");
+    app.choose("Show Group");
+    stands(&mut app, "local", "<Work blue open> Atlas Notes Orbit");
+    assert_eq!(listed(&mut other, "local"), "<Work blue open> Atlas Notes Orbit");
+}

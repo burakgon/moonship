@@ -2243,6 +2243,7 @@ mod tests {
     fn row(id: &str, folder: &str, branch: &str) -> Workspace {
         Workspace {
             id: id.into(),
+            added: 0,
             root: "/work/orbit".into(),
             project: "orbit".into(),
             shared_prefix: 0,

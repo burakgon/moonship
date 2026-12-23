@@ -11,7 +11,7 @@
 //! It knows how a menu is laid out, moved in and drawn, not what its rows
 //! do: a row chosen is told back as what it was made with.
 use super::{
-    card::Paint,
+    card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
     look::{self, Float},
@@ -41,6 +41,9 @@ pub struct Row {
     pub tint: Option<Rgb>,
     /// The tile of the project it stands for: its letters and its hue.
     pub tile: Option<(String, usize)>,
+    /// The dot of the colour it stands for, or of its group's: one of the
+    /// hues, or a quiet one for none.
+    pub dot: Option<Option<u8>>,
     pub title: String,
     /// What it does, under the name, for a choice that needs saying.
     pub line: String,
@@ -63,6 +66,14 @@ pub struct Row {
     /// A second thing the row does, written as a link at its right, as a
     /// note's "Resolve" in the list of notes (0.31).
     pub aside: Option<(String, What)>,
+}
+
+impl Row {
+    /// Whether its tick stands at its end: a tile or a dot has the place
+    /// before its words.
+    fn ticks_at_end(&self) -> bool {
+        self.tick && (self.tile.is_some() || self.dot.is_some())
+    }
 }
 
 /// A line of a menu.
@@ -153,8 +164,9 @@ const CAPTION_MOST: f64 = 272.;
 const PAD_X: f64 = 8.;
 const TICK: f64 = 14.;
 const TICK_GAP: f64 = 9.;
-/// The tile of a project, over that column.
+/// The tile of a project, over that column; and the dot of a colour.
 const TILE: f64 = 18.;
+const DOT: f64 = 10.;
 
 fn words_x(lead: bool) -> f64 {
     if lead { PAD_X + TICK + TICK_GAP } else { PAD_X }
@@ -228,7 +240,7 @@ fn wide(lines: &[Line], lead: bool, two_lines: bool, sub: bool, scale_: f64) -> 
                 let line = if row.line.is_empty() { 0 } else { text(under_style(row), &row.line).min(px(if two_lines { LINE_MOST } else { 420. }, scale_)) };
                 let value = if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(22., scale_) };
                 let end = value + if row.sub.is_empty() { 0 } else { px(22. + 12., scale_) };
-                let end = end + if row.tile.is_some() && row.tick { px(22. + TICK, scale_) } else { 0 };
+                let end = end + if row.ticks_at_end() { px(22. + TICK, scale_) } else { 0 };
                 let end = end + row.aside.as_ref().map_or(0, |(words, _)| text(Style::Message, words) + px(24., scale_));
                 title.max(line) + end + air + px(words_x(lead) + PAD_X, scale_) + 2 * px(scale::MENU_PAD, scale_)
             }
@@ -251,7 +263,7 @@ impl Popup {
     pub fn lay_out(&self, size: (usize, usize), scale_: f64) -> Layout {
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(8., scale_);
-        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tile.is_some() || row.tick));
+        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tile.is_some() || row.dot.is_some() || row.tick));
         let sub = matches!(self.anchor, Anchor::Beside(_) | Anchor::BesideStart(_));
         let width = wide(&self.lines, lead, self.two_lines, sub, scale_).min(w - 2 * margin).max(0);
         let pad = px(scale::MENU_PAD, scale_);
@@ -738,6 +750,11 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
             p.fill(tile, 5., under);
             p.text(tile, letters, Style::Chip, Align::Center, ink);
         }
+        _ if let Some(hue) = row.dot => {
+            let side = p.px(DOT);
+            let dot = Rect { x: lead_at.x + (lead_at.width - side) / 2, y: top.y + (top.height - side) / 2, width: side, height: side };
+            p.fill(dot, DOT / 2., tint(hue.map_or(c.secondary, |hue| theme.dot(hue.into())), 0xff));
+        }
         (Some(icon), _) => {
             let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
             p.sized(lead_at, icon, 15., icon_ink);
@@ -747,7 +764,7 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     }
     let x = r.x + p.px(words_x(lead));
     let mut end = r.x + r.width - p.px(PAD_X);
-    if row.tile.is_some() && row.tick {
+    if row.ticks_at_end() {
         p.sized(Rect { x: end - p.px(TICK), width: p.px(TICK), ..top }, Icon::Check, 13., look::link_ink(theme));
         end -= p.px(TICK + 10.);
     }

@@ -695,6 +695,7 @@ mod tests {
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
             bar.projects.workspaces.push(Workspace {
                 id: name.into(),
+                added: bar.projects.workspaces.len(),
                 root: format!("/code/{name}"),
                 project: name.into(),
                 shared_prefix: 0,

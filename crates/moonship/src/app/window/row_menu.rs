@@ -1,12 +1,13 @@
 //! The menus of the list's rows: a project's heading and a workspace's row.
 //! Each has its rows in one order: what the row does itself; what holds of
-//! it (pinned, done, snoozed, muted, archived); where else it opens; its
-//! settings; and last what takes it away. What only a project has is only
-//! in the project's menu, and no row is listed that can never be chosen.
+//! it (pinned, done, snoozed, muted, archived); where it stands in the list
+//! (its group, a step up or down); where else it opens; its settings; and
+//! last what takes it away. What only a project has is only in the
+//! project's menu, and no row is listed that can never be chosen.
 use super::menu::{Menu, Offer, REVEAL};
 use super::*;
 use crate::app::projects::{Projects, Workspace};
-use crate::app::sidebar::{Action, Heading};
+use crate::app::sidebar::{Action, Heading, Thing};
 
 impl Viewer {
     /// The menu of a project's heading: the project's, through its own
@@ -29,7 +30,7 @@ impl Viewer {
         if let Some(own) = own {
             menu.add("Open", Offer::List(Action::Open { computer: computer.clone(), workspace: own.clone(), terminal: None }));
         }
-        let projects = if here { Some(&bar.projects) } else { self.fleet.ready_bars().find(|(name, _)| name == computer).map(|(_, bar)| &bar.projects) };
+        let projects = self.projects_of(computer);
         let ready = projects.is_some_and(|projects| projects.ready);
         if ready {
             menu.add("New Work…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
@@ -39,6 +40,7 @@ impl Viewer {
             Self::flag_items(&mut menu, projects, computer, root);
         }
         self.fold_item(&mut menu, computer, root);
+        self.group_items(&mut menu, computer, root);
         // Its folder is still where its workspaces came from.
         if let Some(first) = projects.filter(|_| here).and_then(|projects| projects.main(root)) {
             menu.rule();
@@ -57,7 +59,8 @@ impl Viewer {
     }
 
     /// A project's menu: its own workspace's jobs, what holds of the
-    /// project, where it opens, its settings, and Remove last.
+    /// project, where it stands, where it opens, its settings, and Remove
+    /// last.
     pub(super) fn heading_project_menu(&self, ws: &Workspace, computer: &str) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
@@ -69,6 +72,7 @@ impl Viewer {
         menu.rule();
         Self::flag_items(&mut menu, &bar.projects, computer, &ws.root);
         self.fold_item(&mut menu, computer, &ws.root);
+        self.group_items(&mut menu, computer, &ws.root);
         menu.rule();
         self.where_items(&mut menu, &ws.folder);
         menu.rule();
@@ -100,8 +104,8 @@ impl Viewer {
         }
     }
 
-    /// A workspace's row: its jobs, what holds of it, where it opens, and
-    /// Delete last.
+    /// A workspace's row: its jobs, what holds of it, a step up or down
+    /// among its project's, where it opens, and Delete last.
     pub(super) fn workspace_menu(&self, ws: &Workspace, computer: &str) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
@@ -122,6 +126,8 @@ impl Viewer {
             open.first().map(|&first| ("Pin to Top", Offer::Pin(vec![first], true)))
         };
         self.tidy_items(&mut menu, computer, crate::rows::Row::Workspace(ws.id.clone()), pin);
+        menu.rule();
+        self.step_items(&mut menu, computer, &Thing::Workspace(ws.id.clone()));
         menu.rule();
         self.where_items(&mut menu, &ws.folder);
         self.remove_item(&mut menu, ws);
