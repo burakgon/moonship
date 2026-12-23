@@ -60,8 +60,14 @@ let model = MODELS[0];
 let level = "medium";
 let [running, compacting, holdsCompacting] = [false, false, undefined];
 let [signedOut, loops] = [false, false];
-const [typed, queued] = [[], []];
+const [typed, queued, ends] = [[], [], []];
 let bound;
+
+// Whether a turn goes on: what waited for its end goes on with it.
+function runs(on) {
+    running = on;
+    if (!on) for (const done of ends.splice(0)) done();
+}
 
 const wait = (time) => new Promise((done) => setTimeout(done, time));
 const show = (error) => print({ shown: error.message });
@@ -77,8 +83,8 @@ function bind() {
         if (round.over) throw new Error("This extension ctx is stale after session replacement or reload.");
     };
     const ctx = {
-        get mode() { return process.env.PI_MODE ?? "tui"; },
-        get cwd() { return process.cwd(); },
+        get mode() { alive(); return process.env.PI_MODE ?? "tui"; },
+        get cwd() { alive(); return process.cwd(); },
         get model() { alive(); return model; },
         get signal() { alive(); return running ? new AbortController().signal : undefined; },
         isIdle: () => { alive(); return !running && !compacting; },
@@ -154,7 +160,8 @@ function add(parts, into) {
 
 // As Pi's own `prompt`: once the extensions are done with a message it looks
 // whether a turn goes on, and throws away one without a way into that; in a
-// conversation that was left nobody sees it. Whether it began a turn.
+// conversation that was left it fails, and its stack stands in the next.
+// Whether it began a turn.
 async function prompt(content, options = {}) {
     const parts = typeof content === "string" ? [{ type: "text", text: content }] : content;
     const text = textOf(parts);
@@ -179,7 +186,7 @@ async function prompt(content, options = {}) {
         return false;
     }
     if (signedOut) throw new Error("No API key found for lab.");
-    running = true;
+    runs(true);
     await emit("agent_start");
     add(parts);
     for (const one of queued.splice(0)) add(one, "steer");
@@ -192,7 +199,7 @@ async function mainLoop() {
     if (loops) return;
     loops = true;
     while (typed.length) {
-        if (await prompt(typed.shift(), { source: "interactive" }).catch(show)) while (running) await wait(5);
+        if (await prompt(typed.shift(), { source: "interactive" }).catch(show)) while (running) await new Promise((done) => ends.push(done));
     }
     loops = false;
 }
@@ -214,8 +221,8 @@ async function navigate(id) {
 async function replace(reason, next = new Session()) {
     await emit("session_before_switch", { reason });
     if (running) {
-        running = false;
         await emit("agent_settled");
+        runs(false);
     }
     await emit("session_shutdown", { reason, targetSessionFile: next.file });
     bound.round.over = true;
@@ -245,7 +252,7 @@ const DOES = {
         const was = running;
         await prompt([{ type: "text", text }], { source: "interactive", deliverAs: "steer" });
         const user = session.leaf;
-        running = was;
+        runs(was);
         if (!open) {
             session.add({ type: "message", message: { role: "assistant", content: [{ type: "text", text: `${text}, done` }], stopReason: "stop", usage: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1, cost: { total: 0.25 } } } });
             await emit("turn_end");
@@ -279,7 +286,7 @@ const DOES = {
     // /compact and /new, typed there.
     async summary() { void compact().catch(show); },
     async leave() { void replace("new"); },
-    async run({ on }) { running = on; if (on) await emit("agent_start"); else await emit("agent_settled"); },
+    async run({ on }) { runs(on); if (on) await emit("agent_start"); else await emit("agent_settled"); },
     async tree({ id }) { await navigate(id); },
     async note({ text }) { return { id: session.add({ type: "custom_message", customType: "other", content: text, display: true }) }; },
     async compacted() { holdsCompacting(); },

@@ -634,6 +634,33 @@ mod tests {
         assert!(std::fs::read_to_string(pi.dir.join("sessions").join(file)).unwrap().contains(r#""five""#));
     }
 
+    /// A line typed while Pi holds the one before is taken up as the turn of
+    /// that one is over. Where that is because Pi leaves the conversation, it
+    /// is not said in the one that is left: Pi would fail with it there, and
+    /// its error would stand in the next.
+    #[test]
+    fn a_line_pi_takes_up_as_it_leaves_a_conversation_is_not_said_there() {
+        for (name, heard) in [("parts", true), ("alone", false)] {
+            let Some(mut pi) = Pi::holding(name, "0.2") else { return };
+            if heard {
+                pi.hello();
+            }
+            pi.does(r#"{"do":"enter","text":"one"}"#);
+            pi.holds(1);
+            pi.does(r#"{"do":"enter","text":"two"}"#);
+            assert_eq!(pi.went(1), [("one".to_owned(), None)]);
+            pi.does(r#"{"do":"leave"}"#);
+            pi.read("begins");
+            // Longer than it would be held.
+            std::thread::sleep(Duration::from_millis(600));
+            pi.does(r#"{"do":"look"}"#);
+            assert!(!pi.said.iter().any(|said| ["lost", "message", "shown"].iter().any(|key| said.get(key).is_some())), "{:?}", pi.said);
+            // The next conversation takes one as ever.
+            pi.does(r#"{"do":"enter","text":"three"}"#);
+            assert_eq!(pi.went(1), [("three".to_owned(), None)]);
+        }
+    }
+
     #[test]
     fn a_message_pi_refuses_keeps_the_next_for_a_moment_only() {
         let Some(mut pi) = Pi::begin("refuses", &[]) else { return };

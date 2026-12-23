@@ -119,7 +119,7 @@ sub begins {
     entry({ type => 'message', message => { role => 'user', content => $content } });
     report() if @{ [grep { written($_) } @rows] } == 1;
     ($does, $answers) = ('answers', join '', map { $_->{text} // '' } @$content);
-    $until = $answers =~ /^wait/ ? 9e99 : time + (-e "$home/pi-quick" ? 0.002 : 0.2);
+    $until = $answers =~ /^wait/ ? 9e99 : time + ($answers =~ /slowly/ ? 1.5 : -e "$home/pi-quick" ? 0.002 : 0.2);
     status('working');
 }
 # A turn that writes a file of its folder, at the times it does; while `holds` is in its home it goes on.

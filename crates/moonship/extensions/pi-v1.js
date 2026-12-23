@@ -33,7 +33,7 @@ export default function moonship(pi) {
     const name = `${terminal}.sock`;
     const asked = new Map();
     let ctx, why, line, coming, watcher, command, begins, goes;
-    let [over, moves, count] = [false, false, 0];
+    let [over, gone, moves, count] = [false, false, false, 0];
     // Messages held here, when the last of them went on to its turn, and the
     // end of the one before.
     let [held, left, before] = [0, 0, Promise.resolve()];
@@ -303,6 +303,9 @@ export default function moonship(pi) {
     // this is done with it, and throws it away where a turn has begun by then.
     // So one that comes meanwhile waits for that turn, and is given into it.
     pi.on("input", async (message, now) => {
+        // Taken up as Pi leaves the conversation: its turn in the one that is
+        // left would fail, for all to see in the next.
+        if (gone) return { action: "handled" };
         // Pi knows of the turn already, or another extension sent it.
         if (now.mode !== "tui" || message.streamingBehavior || (!now.isIdle() && message.source !== "interactive")) return;
         const mine = before;
@@ -328,6 +331,7 @@ export default function moonship(pi) {
             held -= 1;
             done();
         }
+        if (gone) return { action: "handled" };
     });
     // What was sent stays in its conversation: Pi leaves that once the turn
     // goes on.
@@ -337,7 +341,7 @@ export default function moonship(pi) {
         });
     }
     pi.on("session_shutdown", async (event) => {
-        over = true;
+        [over, gone] = [true, event.reason !== "reload"];
         watcher?.close();
         coming?.destroy();
         const to = line;

@@ -42,6 +42,9 @@ const SHOWS: Duration = Duration::from_secs(2);
 const LANDS: Duration = Duration::from_secs(20);
 /// How long the extension may take with a message, whose pictures it reads.
 const GIVEN: Duration = Duration::from_secs(10);
+/// The most the extension holds a message that begins a turn: a moment
+/// longer than Moonship may take to keep the files.
+const HOLDS: Duration = Duration::from_secs(7);
 /// How often it is given one again while Pi sums up its conversation.
 const SUMS_UP: Duration = Duration::from_millis(500);
 /// What Pi says in its Status while it does.
@@ -60,6 +63,10 @@ enum Step {
     Pastes,
     /// Return pressed: sent once the prompt is empty again.
     Lands,
+    /// Sent to a quiet Pi, whose extension holds it until the files are kept:
+    /// what is typed meanwhile Pi would read only after the turn it begins,
+    /// behind all that comes during that.
+    Begins,
     /// Given to the extension, which answers with this number.
     Given(u64),
 }
@@ -523,10 +530,10 @@ impl Follow {
             self.done(wish, Err(why.into()));
         }
         while let Some(out) = self.out.pop_front() {
-            if matches!(out.step, Step::Lands | Step::Given(_)) {
-                self.told_of(out.id, Event::Unsure);
-            } else {
-                self.failed(out, why);
+            match out.step {
+                Step::Lands | Step::Given(_) => self.told_of(out.id, Event::Unsure),
+                Step::Begins => {}
+                _ => self.failed(out, why),
             }
         }
         self.watch.let_go();
@@ -594,6 +601,13 @@ impl Follow {
             }
             return self.next_at(now);
         }
+        if step == Step::Begins {
+            if self.works() || now >= until {
+                return self.next_out(now);
+            }
+            self.out[0].at = now + STEP;
+            return;
+        }
         // It would have said so by itself.
         if matches!(step, Step::Given(_)) {
             return self.given(Err("late".to_owned()), now);
@@ -633,13 +647,20 @@ impl Follow {
         };
         let draft = editor(&screen);
         match step {
-            Step::Given(_) => {}
+            Step::Begins | Step::Given(_) => {}
             Step::Lands => {
                 // Taken once the prompt lets it go.
                 let id = self.out[0].id.clone();
                 if draft.as_deref().is_some_and(|d| d.trim().is_empty()) {
+                    // A command of Pi's begins no turn, nor does a line run.
+                    let begins = !id.is_empty() && !self.out[0].words.starts_with('/') && self.extension.line.here() && !self.works();
                     self.told_of(id, Event::Sent);
-                    self.next_out(now);
+                    if !begins {
+                        return self.next_out(now);
+                    }
+                    self.watch.let_go();
+                    let out = &mut self.out[0];
+                    (out.step, out.until, out.at) = (Step::Begins, now + HOLDS, now + STEP);
                 } else if now >= until {
                     self.told_of(id, Event::Unsure);
                     self.next_out(now);

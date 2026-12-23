@@ -654,6 +654,35 @@ fn what_follows_a_message_pi_still_holds_goes_into_the_turn_that_one_begins() {
     assert!(!page(&mut client).contains(r#""state":"failed""#));
 }
 
+/// Pi reads what the chat sends in the order it was sent, also what comes
+/// while it still holds the message that begins a turn: its main loop would
+/// keep that for the end of the turn, behind all that is sent after it.
+#[test]
+fn what_is_sent_while_pi_still_holds_a_message_is_read_before_what_comes_later() {
+    let ms = lab(true);
+    let id = pi(&ms, &["one"]);
+    let (mut client, _) = chat(&ms, &id);
+    holds(&ms, "0.8");
+    let says = |client: &mut Client, words: &str| client.say(&format!(r#"{{"key":"k-{}","do":"send","text":"{words}","when":"now"}}"#, words.replace(' ', "-")));
+    says(&mut client, "first slowly");
+    says(&mut client, "second");
+    until(|| noted(&ms, "pi-runs").contains("holds first slowly\n"));
+    until(|| page_state(&ms, &id).contains(r#""phase":"working""#));
+    says(&mut client, "third");
+    client.until(|l| l.contains(r#"You said: third""#));
+    let runs = noted(&ms, "pi-runs");
+    let went: Vec<&str> = runs.lines().filter(|line| !line.starts_with("holds") && !line.ends_with("one")).filter_map(|line| line.split_once(' ')).map(|(_, words)| words).collect();
+    assert_eq!(went, ["first slowly", "second", "third"], "{runs}");
+    // A command of Pi's begins no turn: nothing waits for one after it.
+    until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
+    holds(&ms, "0");
+    let began = Instant::now();
+    says(&mut client, "/name orbit");
+    says(&mut client, "fourth");
+    client.until(|l| l.contains(r#"You said: fourth""#));
+    assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+}
+
 /// A message the chat calls sent may still be held in Pi: until its turn
 /// begins nothing is done that would part it from its conversation, as while
 /// Pi works, and it is answered where it was written.

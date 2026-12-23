@@ -295,7 +295,7 @@ impl Follow {
         }
         match &mut wish.at {
             At::Waits => {
-                let goes_first = self.out.front().is_some_and(|out| out.step != Step::Waits);
+                let goes_first = self.out.front().is_some_and(|out| !matches!(out.step, Step::Waits | Step::Begins));
                 if !goes_first && !(self.extension.awaited(now) && self.without(now).is_none()) {
                     match self.begins(&wish.what, wish.until, now) {
                         Ok(at) => wish.at = at,
