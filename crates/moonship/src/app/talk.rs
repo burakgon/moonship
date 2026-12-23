@@ -781,6 +781,8 @@ impl Talks {
                         talk.field().select_all();
                     }
                 }
+                // Close Tab closes the chat's own small card alone.
+                Command::CloseTerminal if talk.reading.card_open() => talk.reading.close(),
                 Command::PageUp => talk.page_by(&frame, 1.),
                 Command::PageDown => talk.page_by(&frame, -1.),
                 Command::PreviousMessage => {

@@ -52,10 +52,11 @@ impl Viewer {
         let Some(awaking) = &mut self.awake_card else { return false };
         match event {
             Event::Key(_) | Event::Mouse(_) | Event::Left => {}
-            Event::Command(_) => {
+            // Close Tab closes the card alone, and no tab behind it.
+            Event::Command(number) => {
                 self.awake_card = None;
                 view.request_frame();
-                return false;
+                return Command::numbered(*number) == Some(Command::CloseTerminal);
             }
             _ => return false,
         }

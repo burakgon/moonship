@@ -9,6 +9,8 @@ mod agent_picker;
 mod attention;
 #[path = "carrying_on.rs"]
 mod carrying_on;
+#[path = "closing.rs"]
+mod closing;
 #[path = "computers.rs"]
 mod computers;
 #[path = "computers_card.rs"]

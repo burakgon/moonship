@@ -4707,6 +4707,24 @@ fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
     }
 }
 
+/// Close Tab with the card about the conversation open closes the card
+/// alone, and no chat behind it.
+#[test]
+fn close_tab_closes_the_card_about_the_conversation_and_not_the_chat() {
+    let host = Client::new();
+    play(&host, SHADES);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-card option-3 ");
+    app.ask("command 182");
+    see(&mut app, "\ntalk-about ");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\ntalk-about "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(scene.contains("\ntalk-card option-3 ") && !scene.contains("close card ") && host.ok(&["layout"]).contains("tab 1"), "{scene}");
+}
+
 /// A panel chosen while a question stands in its place says so on the
 /// question's card. It opened under it, unseen, and came up by itself with
 /// the keys once the question was answered.

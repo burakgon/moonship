@@ -55,10 +55,11 @@ impl Viewer {
         let Some(popover) = &mut self.usage_popover else { return false };
         match event {
             Event::Key(_) | Event::Mouse(_) | Event::Scroll(_) | Event::Left => {}
-            Event::Command(_) => {
+            // Close Tab closes the card alone, and no tab behind it.
+            Event::Command(number) => {
                 self.usage_popover = None;
                 view.request_frame();
-                return false;
+                return Command::numbered(*number) == Some(Command::CloseTerminal);
             }
             _ => return false,
         }

@@ -511,8 +511,8 @@ impl Viewer {
     }
 
     /// A command while one of tidy's cards is open. Close is of the card
-    /// over the dimmed window alone, never of the tab behind it, and Select
-    /// All of what is typed there; any other puts the card away, as every
+    /// alone, never of the tab behind it, and Select All of what is typed in
+    /// one over the dimmed window; any other puts the card away, as every
     /// card, and is done. Whether it was the card's.
     fn tidy_card_takes(&mut self, view: View, command: Command) -> bool {
         let sheet = self.tidying.sheet();
@@ -534,7 +534,7 @@ impl Viewer {
             }
         }
         view.request_frame();
-        sheet && matches!(command, Command::SelectAll | Command::ClearScrollback | Command::CloseTerminal)
+        command == Command::CloseTerminal || sheet && matches!(command, Command::SelectAll | Command::ClearScrollback)
     }
 
     /// Events for what tidy shows over the window, and the presses with ⌘

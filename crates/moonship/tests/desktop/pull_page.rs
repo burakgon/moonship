@@ -324,6 +324,26 @@ fn the_pull_requests_tab_gives_the_front_away_and_comes_back_as_it_was() {
     back(&mut app, "a new Terminal");
 }
 
+/// Close Tab on a pull request's tab closes it, as it does a file's: it only
+/// put the page behind its tab. What was written there is there again once
+/// the pull request opens. A command of a file's alone says so.
+#[test]
+fn close_tab_closes_a_pull_requests_tab_and_keeps_what_was_written_there() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1280 800");
+    app.ask("command 322");
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains(" Open a file first.")));
+    assert_eq!(reply(&mut app).0, "Half a thought");
+    app.ask("command 7");
+    until(|| !app.scene().contains("\npull-tab "));
+    until(|| app.scene().contains("\npane 1 "));
+    assert!(host.ok(&["layout"]).contains("tab 1") && !app.scene().contains("close card "), "{}", app.scene());
+    see(&mut app, "\nship pull ");
+    app.click("ship pull");
+    see(&mut app, "\npull-tab ");
+    until(|| app.scene().contains("\npr reply-0 ") && reply(&mut app).0 == "Half a thought");
+}
+
 /// Orbit with a file of its own, a Terminal and pull request #128 in front,
 /// a reply begun there; the computer can talk.
 fn a_reply_begun(host: &Client, size: &str) -> App {

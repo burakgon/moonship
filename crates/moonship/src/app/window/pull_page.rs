@@ -234,7 +234,12 @@ impl Viewer {
             Event::Command(number) => {
                 match Command::numbered(*number) {
                     Some(Command::SelectAll) if page.select_all() => {}
-                    Some(Command::CloseTerminal) => self.close_pull_page(view),
+                    // As a file's tab closes; what was written on the page
+                    // is kept, and there again when it opens.
+                    Some(Command::CloseTerminal) => match self.pull_in_front() {
+                        Some(key) => self.close_pull_tab(view, key),
+                        None => self.close_pull_page(view),
+                    },
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     // ⌘D and ⇧⌘D are the tab's moves, and the next tab and the

@@ -102,6 +102,21 @@ fn the_card_shows_another_computers_accounts_as_its_core_reads_them() {
     until(|| std::fs::read_to_string(pair.here.0.join("config/settings")).unwrap_or_default().contains("usage-shows = used"));
 }
 
+/// Close Tab with the card open closes it alone, and no tab behind it.
+#[test]
+fn close_tab_closes_the_card_and_no_tab_behind_it() {
+    let host = Client::new();
+    lab_in(&host, PROFILES);
+    std::fs::write(host.0.join("config/settings"), QUIET).unwrap();
+    let mut app = window(&host, (1280, 900));
+    open_card(&mut app);
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nusage popover "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    assert!(scene.contains("\npane 1 ") && !scene.contains("close card ") && host.ok(&["layout"]).contains("tab 1"), "{scene}");
+}
+
 /// Left or Used is one choice of the person's: made on the card, the
 /// Agents page says its limits so too, and made in the page's row, the bar
 /// and the card do.

@@ -1,7 +1,7 @@
 //! What floats over the window and belongs to no one screen: the one menu
 //! every menu is drawn as, the tooltip, the toasts, and the sheet of the
 //! look the seam's `look-sheet` word shows over everything.
-use super::{Event, MenuItem, MouseKind, Rect, View, Viewer, reply};
+use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, reply};
 use crate::app::{
     card::Paint,
     icons::Icon,
@@ -387,12 +387,13 @@ impl Viewer {
             // A command of the menu bar closes it and is done; its own
             // items' numbers are the menu's to take. The key a row shows is
             // that row's while the menu is open: it acts on what the menu
-            // is of, not on what is in front.
+            // is of, not on what is in front. Close Tab, where no row has
+            // it, closes the menu alone.
             Event::Command(number) => {
                 let own = menu.keyed(*number).map(|row| row.what.clone().filter(|_| !row.off));
                 self.floating.menu = None;
                 view.request_frame();
-                let Some(what) = own else { return false };
+                let Some(what) = own else { return Command::numbered(*number) == Some(Command::CloseTerminal) };
                 if let Some(What::Command(number)) = what {
                     self.handle(view, Event::Command(number));
                 }
