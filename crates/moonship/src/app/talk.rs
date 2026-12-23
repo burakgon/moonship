@@ -904,6 +904,8 @@ impl Talks {
                 talk.selection = None;
                 talk.end_selecting();
             }
+            // So have the lines of a plan that a press goes on to choose.
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && !k.composing && talk.choosing_lines() => talk.choose_no_lines(),
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
                 talk.selection = None;
                 talk.key(view, k, scale);

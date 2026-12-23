@@ -166,6 +166,31 @@ fn a_drag_beside_the_plan_is_one_note_on_all_its_lines_and_its_words_are_chosen_
     assert!(pressed && app.ask("links").contains("https://example.com/log") && !app.scene().contains("\nplan body "), "{}", app.scene());
 }
 
+/// Escape while lines are dragged over lets go of them alone: on the card it
+/// is a no, which the agent has at once.
+#[test]
+fn escape_in_a_drag_beside_the_plan_lets_go_of_its_lines_and_answers_nothing() {
+    let host = Client::new();
+    let (id, mut app) = asked(&host);
+    let middle = |app: &mut App, line: &str| {
+        let [x, y, w, h] = rect_of(&app.scene(), &format!("talk-plan-line {line} "));
+        (x + w / 2, y + h / 2)
+    };
+    let (from, to) = (middle(&mut app, "5-5"), middle(&mut app, "7-7"));
+    // As the plan and its card came as one, its keys wait a moment.
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    app.ask(&format!("mouse down 0 {} {}", from.0, from.1));
+    app.ask(&format!("mouse drag 0 {} {}", to.0, to.1));
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    app.ask(&format!("mouse drag 0 {} {}", from.0, from.1));
+    app.ask(&format!("mouse up 0 {} {}", from.0, from.1));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(answer_of(&host, &id, "i3").is_none() && !app.scene().contains("\nplan body "), "{}", app.scene());
+    // The next one is the card's again.
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| answer_of(&host, &id, "i3").is_some_and(|answer| answer.contains(r#""choice":"deny""#)));
+}
+
 /// Escape leaves it as Cancel does, with what was typed there again; a press
 /// beside keeps it; its buttons change and delete it, and the plan's menu
 /// brings it back.
