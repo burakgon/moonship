@@ -201,9 +201,10 @@ impl Talk {
                 _ => return true,
             },
             Event::Text(text) if text == " " => self.looking = None,
-            Event::Key(_) | Event::Text(_) | Event::Scroll(_) | Event::Copy | Event::Paste(_) | Event::Marked { .. } => return true,
-            // Files dropped go with the message.
-            Event::Drop { .. } => {
+            Event::Key(_) | Event::Scroll(_) | Event::Copy => return true,
+            // Words written over it go on in the field, the first letter
+            // with them, and files dropped go with the message.
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => {
                 self.looking = None;
                 view.request_frame();
                 return false;

@@ -3,7 +3,7 @@
 //! them, what is said of one that is not drawn, and a helper that is slow,
 //! hangs, ends or is not there. The helper is a script.
 use super::placing::program;
-use super::talking::{play, show_chat, typed, Followed};
+use super::talking::{composer, play, show_chat, typed, Followed};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -103,6 +103,32 @@ fn a_diagram_stands_where_its_fence_was_and_gives_its_text_again() {
     app.click("talk-look-button mark-up");
     see(&mut app, "says \"Drag a box");
     assert_eq!(asked(&host).len(), 1, "{:?}", asked(&host));
+}
+
+/// The first word written over a diagram shown large was lost, up to the
+/// space that closed it; the rest of them stood in the field.
+#[test]
+fn words_written_over_a_diagram_shown_large_go_in_the_field_whole() {
+    let host = Client::new();
+    play(&host, &answers(&["```mermaid\nflowchart LR\n  App --> Core\n```"]));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, " flowchart painted Core");
+    let large = |app: &mut App| {
+        app.click("talk-drawing-button x0/open-large");
+        see(app, "\ntalk-look x0/0 ");
+    };
+    large(&mut app);
+    for letter in ["W", "h", "y", " ", "a", " ", "C", "?"] {
+        app.ask(&format!("commit {letter}"));
+    }
+    until(|| !app.scene().contains("\ntalk-look "));
+    assert_eq!(composer(&mut app), "Why a C?");
+    // A space alone closes it, as Esc does, and is no word.
+    large(&mut app);
+    app.ask("commit  ");
+    until(|| !app.scene().contains("\ntalk-look "));
+    assert_eq!(composer(&mut app), "Why a C?");
 }
 
 /// It is as much larger as the text of the chat is, and nobody is asked for
