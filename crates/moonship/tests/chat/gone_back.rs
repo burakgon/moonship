@@ -1,0 +1,280 @@
+//! Edit from Here, its Undo and New Conversation in a conversation of Claude
+//! Code's that goes on in its Terminal: its own program there opens a copy
+//! up to before the message, and the conversation it was stays whole.
+use super::claude::log;
+use super::follow::{boxed, claude_terminal, logged_once, say, shows};
+use super::*;
+
+const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
+
+/// The chat of a Terminal whose Claude Code draws as the real one, with
+/// `more` said there after "begun in the terminal": the Terminal's id with
+/// it, and every line so far.
+fn said(ms: &Moonship, more: &[&str]) -> (String, Client, String) {
+    let id = claude_terminal(ms);
+    for (k, words) in more.iter().enumerate() {
+        say(ms, &id, words, "answered", k + 2);
+    }
+    boxed(ms, &id);
+    let (client, first) = Client::reach(ms, &id);
+    (id, client, first.join("\n"))
+}
+
+/// The id of the message that says `words`, as the last of `lines` has it.
+fn message(lines: &str, words: &str) -> String {
+    let at = lines.rfind(&format!(r#""text":"{words}","files":[]"#)).unwrap_or_else(|| panic!("no {words}: {lines}"));
+    field(&lines[lines[..at].rfind(r#"{"id":""#).unwrap()..], "id").unwrap()
+}
+
+fn back(client: &mut Client, id: &str) -> Vec<String> {
+    client.ask_lines(&format!(r#"{{"do":"rewind","id":"{id}"}}"#))
+}
+
+/// The conversations the stand-in went on in, as it logged them.
+fn sessions(ms: &Moonship) -> Vec<String> {
+    log(ms).lines().filter_map(|l| l.strip_prefix("session ")).map(str::to_owned).collect()
+}
+
+/// The transcript of `session`.
+fn transcript(ms: &Moonship, session: &str) -> std::path::PathBuf {
+    ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"))
+}
+
+fn transcripts(ms: &Moonship) -> usize {
+    std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().count()
+}
+
+/// The conversation the Terminal began with.
+fn began_with(ms: &Moonship) -> String {
+    log(ms).lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned()
+}
+
+#[test]
+fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+    let old = began_with(&ms);
+    let whole = std::fs::read(transcript(&ms, &old)).unwrap();
+    // What is written in the Terminal's prompt stays there.
+    ms.ok(&["write", &id, "half a thought"]);
+    shows(&ms, &id, "❯ half a thought");
+    let lines = back(&mut client, &message(&first, "the second"));
+    let answer = lines.last().unwrap();
+    let new = field(answer, "session").unwrap();
+    assert!(answer.contains(r#""ok":true,"text":"the second","files":[]"#) && new != old, "{answer}");
+    let all = lines.join("\n");
+    assert!(all.contains(r#""going":"back""#) && all.contains(r#""gone":["#), "{all}");
+    assert!(all.contains("Went back to before “the second”.") && all.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{all}");
+    // Nothing that stayed is told again, and nobody says a new one began.
+    assert!(!all.contains("begun in the terminal") && !all.contains("A new conversation began"), "{all}");
+    assert_eq!(sessions(&ms), [new.as_str()], "{}", log(&ms));
+    assert!(log(&ms).contains(&format!("resume {new}\n")), "{}", log(&ms));
+    shows(&ms, &id, "❯ half a thought");
+    // The one it was is as it was, and the copy ends before the message.
+    assert!(std::fs::read(transcript(&ms, &old)).unwrap() == whole, "the old conversation changed");
+    let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
+    assert!(copy.contains("Terminal answer to: begun in the terminal") && !copy.contains("the second") && !copy.contains(&old), "{copy}");
+    // Undo: what went stands there again, under the ids it had.
+    let undone = client.ask_lines(r#"{"do":"undo"}"#);
+    let answer = undone.last().unwrap();
+    assert!(answer.contains(&format!(r#""ok":true,"session":"{old}""#)), "{undone:#?}");
+    let undone = undone.join("\n");
+    assert_eq!(message(&undone, "the second"), message(&first, "the second"));
+    assert!(undone.contains("Terminal answer to: the third") && !undone.contains("begun in the terminal") && !undone.contains("A new conversation began"), "{undone}");
+    assert_eq!(sessions(&ms), [new.as_str(), old.as_str()]);
+    // Nothing was said in the copy: it is not left in Claude Code's list.
+    assert!(!transcript(&ms, &new).exists() && transcript(&ms, &old).exists());
+    assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo: a message went since."));
+    // It goes on there, and the Core knows which it is.
+    ms.ok(&["write", &id, "\x15"]);
+    client.ask(r#"{"do":"send","text":"and on"}"#);
+    client.until(|l| l.contains("Terminal answer to: and on"));
+    assert!(std::fs::read_to_string(transcript(&ms, &old)).unwrap().contains("and on"));
+    let (_, again) = Client::reach(&ms, &id);
+    let again = again.join("\n");
+    assert!(again.contains("the third") && again.contains("and on") && !again.contains("Went back"), "{again}");
+}
+
+/// A message makes a going back final, one typed in the Terminal too: Undo
+/// goes, and the note stays as words.
+#[test]
+fn a_message_after_a_going_back_goes_on_in_the_copy_and_undo_is_over() {
+    for typed in [false, true] {
+        let ms = agents();
+        let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+        let new = field(back(&mut client, &message(&first, "the third")).last().unwrap(), "session").unwrap();
+        if typed {
+            ms.ok(&["write", &id, "another third\r"]);
+        } else {
+            client.ask(&format!(r#"{{"do":"send","text":"another third","for":"{new}"}}"#));
+        }
+        client.until(|l| l.contains("Terminal answer to: another third"));
+        assert!(client.ask(r#"{"do":"undo"}"#).contains("There is nothing to undo: a message went since."), "typed: {typed}");
+        let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
+        assert!(copy.contains("the second") && !copy.contains("the third\"") && copy.contains("another third"), "{copy}");
+        // Whoever opens it next reads that one alone.
+        let (_, again) = Client::reach(&ms, &id);
+        let again = again.join("\n");
+        assert!(again.contains("another third") && !again.contains(r#""text":"the third""#) && !again.contains(r#""id":"undo""#), "{again}");
+    }
+}
+
+#[test]
+fn before_the_first_message_is_a_new_conversation_and_undo_opens_the_one_it_was() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    let old = began_with(&ms);
+    let lines = back(&mut client, &message(&first, "begun in the terminal"));
+    let answer = lines.last().unwrap();
+    assert!(answer.contains(r#""ok":true,"text":"begun in the terminal""#), "{answer}");
+    let new = field(answer, "session").unwrap();
+    assert!(!lines.join("\n").contains("A new conversation began"), "{lines:#?}");
+    assert_eq!((sessions(&ms), transcripts(&ms)), (vec![new.clone()], 1));
+    assert!(!log(&ms).contains("resume "), "{}", log(&ms));
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the second"), "{undone}");
+    shows(&ms, &id, PROMPT);
+}
+
+#[test]
+fn a_new_conversation_begins_in_the_terminal_and_what_was_said_stays_to_read() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    ms.ok(&["write", &id, "half a thought"]);
+    shows(&ms, &id, "❯ half a thought");
+    let lines = client.ask_lines(r#"{"do":"clear"}"#);
+    let all = lines.join("\n");
+    let new = field(lines.last().unwrap(), "session").unwrap();
+    assert_eq!(sessions(&ms), [new.as_str()], "{all}");
+    assert_eq!(all.matches("A new conversation began in the Terminal.").count(), 1, "{all}");
+    assert!(!all.contains(r#""gone":["#), "{all}");
+    shows(&ms, &id, "❯ half a thought");
+    // What came before it is not a part of it.
+    let refused = back(&mut client, &message(&first, "the second")).pop().unwrap();
+    assert!(refused.contains(r#""error":""#), "{refused}");
+    ms.ok(&["write", &id, "\x15"]);
+    client.ask(&format!(r#"{{"do":"send","text":"said anew","for":"{new}"}}"#));
+    let lines = client.until(|l| l.contains("Terminal answer to: said anew")).join("\n");
+    assert!(!lines.contains("A new conversation began"), "{lines}");
+    assert!(std::fs::read_to_string(transcript(&ms, &new)).unwrap().contains("said anew"));
+}
+
+/// The chat is closed and opened again: the note with its Undo is there, and
+/// works.
+#[test]
+fn undo_outlives_the_program_that_read_the_conversation() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    let old = began_with(&ms);
+    back(&mut client, &message(&first, "the second"));
+    let reader = Command::new("pgrep").args(["-f", &format!("{}/moonship chat follow {id}", ms.dir.display())]).output().unwrap();
+    for pid in String::from_utf8_lossy(&reader.stdout).lines() {
+        assert!(Command::new("kill").arg(pid).status().unwrap().success());
+    }
+    assert!(client.ends());
+    let (mut client, again) = Client::reach(&ms, &id);
+    let again = again.join("\n");
+    assert!(again.contains("Went back to before “the second”.") && again.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{again}");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the second"), "{undone}");
+}
+
+#[test]
+fn a_going_back_that_does_not_come_leaves_all_as_it_was() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    let old = began_with(&ms);
+    ms.ok(&["write", &id, "stuck\r"]);
+    logged_once(&ms, "told to stuck");
+    let lines = back(&mut client, &message(&first, "the second"));
+    let answer = lines.last().unwrap();
+    assert!(answer.contains(r#""error":"Claude Code did not go back. Nothing was changed.""#), "{answer}");
+    assert!(!lines.join("\n").contains(r#""gone":["#) && !lines.join("\n").contains("Went back"), "{lines:#?}");
+    assert_eq!((sessions(&ms).len(), transcripts(&ms)), (0, 1), "the copy that was not opened stays");
+    // It goes on in the one it is in.
+    client.ask(&format!(r#"{{"do":"send","text":"and on","for":"{old}"}}"#));
+    client.until(|l| l.contains("Terminal answer to: and on"));
+}
+
+/// A long conversation is a while in opening: it is waited for.
+#[test]
+fn a_conversation_that_opens_slowly_is_waited_for() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    ms.ok(&["write", &id, "heavy\r"]);
+    logged_once(&ms, "told to heavy");
+    let lines = back(&mut client, &message(&first, "the second"));
+    assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:#?}");
+    // A message sent meanwhile waits for it.
+    ms.ok(&["write", &id, "heavy\r"]);
+    let new = sessions(&ms).pop().unwrap();
+    client.say(r#"{"key":"u-1","do":"undo"}"#);
+    client.say(r#"{"key":"s-1","do":"send","text":"sent meanwhile"}"#);
+    let lines = client.until(|l| l.contains("Terminal answer to: sent meanwhile")).join("\n");
+    assert!(lines.contains(r#""re":"u-1","ok":true"#), "{lines}");
+    let old = std::fs::read_to_string(transcript(&ms, &began_with(&ms))).unwrap();
+    assert!(old.contains("sent meanwhile") && sessions(&ms).last() != Some(&new), "{old}");
+}
+
+/// What stands in the way is said before anything changes.
+#[test]
+fn nothing_goes_back_while_claude_code_works_asks_or_keeps_words_aside() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    let second = message(&first, "the second");
+    // Older words are put aside already: these would be lost under them.
+    ms.ok(&["write", &id, "older"]);
+    shows(&ms, &id, "❯ older");
+    ms.ok(&["write", &id, "\x13"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("draft stashed")));
+    ms.ok(&["write", &id, "newer"]);
+    shows(&ms, &id, "❯ newer");
+    let refused = back(&mut client, &second).pop().unwrap();
+    assert!(refused.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{refused}");
+    ms.ok(&["write", &id, "\x15"]);
+    shows(&ms, &id, PROMPT);
+    ms.ok(&["write", &id, "status working\r"]);
+    client.until(|l| l.contains(r#""phase":"working""#));
+    for request in [format!(r#"{{"do":"rewind","id":"{second}"}}"#), r#"{"do":"clear"}"#.to_owned()] {
+        let refused = client.ask(&request);
+        assert!(refused.contains(r#""error":"It works now: stop it first.""#), "{refused}");
+    }
+    ms.ok(&["write", &id, "\x15status idle\r"]);
+    client.until(|l| l.contains(r#""phase":"quiet""#));
+    ms.ok(&["write", &id, "\x15menu\r"]);
+    shows(&ms, &id, "   3. No");
+    let refused = back(&mut client, &second).pop().unwrap();
+    assert!(refused.contains(r#""error":"Answer what it asks first.""#), "{refused}");
+    assert!(sessions(&ms).is_empty() && transcripts(&ms) == 1, "{}", log(&ms));
+}
+
+/// Behind a summary too: the copy has what came before it.
+#[test]
+fn a_message_behind_a_summary_is_gone_back_to_before() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second", "the third"]);
+    assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
+    client.until(|l| l.contains("The conversation was compacted."));
+    ms.ok(&["write", &id, "after the summary\r"]);
+    client.until(|l| l.contains("Terminal answer to: after the summary"));
+    let lines = back(&mut client, &message(&first, "the third"));
+    let new = field(lines.last().unwrap(), "session").unwrap();
+    let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
+    assert!(copy.contains("Terminal answer to: the second") && !copy.contains("the third") && !copy.contains("compact_boundary"), "{copy}");
+    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    assert!(undone.contains("Terminal answer to: after the summary") && undone.contains("The conversation was compacted."), "{undone}");
+}
+
+/// One of before the first that opens a copy well is not asked for one; a
+/// new conversation it begins as ever.
+#[test]
+fn a_claude_code_too_old_goes_not_back_and_begins_anew() {
+    let ms = agents();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/old-version"), "2.1.335\n").unwrap();
+    let (_, mut client, first) = said(&ms, &["the second"]);
+    let refused = back(&mut client, &message(&first, "the second")).pop().unwrap();
+    assert!(refused.contains(r#""error":"Going back here needs Claude Code 2.1.336 or newer.","offer":"terminal""#), "{refused}");
+    assert!(sessions(&ms).is_empty(), "{}", log(&ms));
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+}

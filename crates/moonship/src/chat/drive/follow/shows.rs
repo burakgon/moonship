@@ -53,14 +53,17 @@ enum Goes {
     Opens,
 }
 
+/// A copy's file, and its length as it was made.
+pub(super) type Copied = (PathBuf, u64);
+
 /// The conversation that is to be shown.
 #[derive(Debug)]
 pub(super) struct Going {
     what: What,
     /// Its id: none for a new one, which Claude Code names.
     to: Option<String>,
-    /// The copy that was made for it.
-    copy: Option<PathBuf>,
+    /// The copy that was made for it, and how long it is.
+    copy: Option<Copied>,
     goes: Goes,
     at: Instant,
     until: Instant,
@@ -95,27 +98,52 @@ pub(super) struct Opened {
 
 impl Follow {
     /// Why Claude Code cannot be asked for `what` now, as far as that is
-    /// known at once.
+    /// known at once: by its version, its Status, its records and its screen.
     pub(super) fn may_show(&self, what: &Open) -> Result<(), Refusal> {
-        match (self.told.status.as_str(), self.older()) {
-            ("blocked", _) => Err(open::asks()),
-            ("working", _) => Err(open::works()),
-            _ if self.going.is_some() || !self.out.is_empty() => Err(open::works()),
-            (_, Some(older)) if *what != Open::New => Err(older),
+        if let Some(older) = self.older().filter(|_| *what != Open::New) {
+            return Err(older);
+        }
+        match self.told.status.as_str() {
+            "blocked" => return Err(open::asks()),
+            "working" => return Err(open::works()),
+            _ if self.going.is_some() || !self.out.is_empty() => return Err(open::works()),
+            _ => {}
+        }
+        match what {
+            Open::Before { message, .. } => self.record_and_file(message).map(|_| ())?,
+            Open::Again { session } if transcript_of(self.told.pid, session).is_none() => return Err(open::not_undone(NAME)),
+            _ => {}
+        }
+        let mut look = self.screen();
+        if look.as_ref().is_ok_and(|screen| prompt::prompt(screen).is_none()) {
+            // It may just be drawing its prompt.
+            std::thread::sleep(SEEN);
+            look = self.screen();
+        }
+        match look.as_ref().map(prompt::prompt) {
+            // It keeps one line that was put aside: this one would have no
+            // place.
+            Ok(Some(prompt)) if !prompt.draft.is_empty() && prompt.stashed => Err(open::unsent()),
+            Ok(Some(prompt)) if prompt.works => Err(open::works()),
+            Ok(None) => Err(open::asks()),
             _ => Ok(()),
         }
     }
 
+    /// The record Claude Code made of `message`, and the file it is in.
+    fn record_and_file(&self, message: &J) -> Result<(String, PathBuf), Refusal> {
+        let record = self.reader.record_of(message.str("id").unwrap_or_default());
+        let file = self.path.clone().or_else(|| transcript_of(self.told.pid, &self.told.session));
+        record.zip(file).ok_or_else(|| open::not_back(NAME))
+    }
+
     /// Has Claude Code show `what`: over with one `Event::Opened`.
     pub(super) fn show(&mut self, what: Open) -> Result<(), Refusal> {
-        self.may_show(&what)?;
         let now = Instant::now();
         let mut going = Going { what: What::New, to: None, copy: None, goes: Goes::Opens, at: now, until: now + SHOWS_IT };
         match what {
             Open::Before { message, .. } => {
-                let not = || open::not_back(NAME);
-                let record = self.reader.record_of(message.str("id").unwrap_or_default()).ok_or_else(not)?;
-                let file = self.path.clone().or_else(|| transcript_of(self.told.pid, &self.told.session)).ok_or_else(not)?;
+                let (record, file) = self.record_and_file(&message)?;
                 let new = uuid_of(&crate::chat::journal::new_id()?);
                 (going.what, going.to) = (What::Back, Some(new.clone()));
                 let (tell, told) = channel();
@@ -127,7 +155,7 @@ impl Follow {
                         let _ = std::fs::remove_file(copy);
                     }
                 };
-                std::thread::Builder::new().name("chat-copy".into()).spawn(copies).map_err(|_| not())?;
+                std::thread::Builder::new().name("chat-copy".into()).spawn(copies).map_err(|_| open::not_back(NAME))?;
                 going.goes = Goes::Copies(told);
             }
             Open::Again { session } => {
@@ -159,7 +187,7 @@ impl Follow {
                         Some(_) => self.events.push(Event::Copied(going.to.clone().unwrap_or_default())),
                         None => going.to = None,
                     }
-                    going.copy = copy;
+                    going.copy = copy.map(|file| (file.clone(), std::fs::metadata(file).map_or(0, |meta| meta.len())));
                     going.asks(now);
                 }
                 _ => return self.stays(going, not, false),
@@ -212,6 +240,13 @@ impl Follow {
         self.events.extend(read.into_iter().filter(back).map(Event::Set));
         self.events.push(Event::Session(session.clone()));
         self.events.push(Event::Opened(Ok(session)));
+        // The copy that was left is nobody's where nothing was said in it.
+        let left = std::mem::replace(&mut self.copied, going.copy);
+        if let Some((file, size)) = left.filter(|_| going.what == What::Undo)
+            && untouched(&file, size)
+        {
+            let _ = std::fs::remove_file(file);
+        }
         self.chosen.again();
         self.tell_state();
     }
@@ -223,7 +258,7 @@ impl Follow {
             alone.signed(&mut self.watch);
         }
         let idle = || self.screen().is_ok_and(|screen| prompt::stands(&screen) == Stands::Empty) && self.shown_now().is_none_or(|session| Some(&session) != going.to.as_ref());
-        if let Some(copy) = &going.copy
+        if let Some((copy, _)) = &going.copy
             && (!asked || idle())
         {
             let _ = std::fs::remove_file(copy);
@@ -272,4 +307,15 @@ impl Follow {
         let wrote = || self.reader.version.as_deref().filter(|_| self.reader.last * 1000.0 >= self.began as f64).and_then(crate::update::Version::parse);
         self.version.or_else(wrote).filter(|version| *version < first).map(|_| open::older(NAME, FIRST))
     }
+}
+
+/// Whether nothing was said in the conversation in `file` since it was
+/// `size` long: Claude Code writes down there what it is set to as well.
+fn untouched(file: &std::path::Path, size: u64) -> bool {
+    let Ok(mut file) = std::fs::File::open(file) else { return false };
+    let mut since = String::new();
+    if file.seek(SeekFrom::Start(size)).is_err() || file.read_to_string(&mut since).is_err() {
+        return false;
+    }
+    since.lines().all(|line| J::parse(line).is_some_and(|row| !matches!(row.str("type"), Some("user" | "assistant" | "attachment"))))
 }

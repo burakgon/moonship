@@ -140,6 +140,8 @@ pub struct Follow {
     going: Option<shows::Going>,
     opened: Option<shows::Opened>,
     quiet: Option<super::transcript::Ended>,
+    /// The copy that a going back from here opened last.
+    copied: Option<shows::Copied>,
     /// The version of this Claude Code, where it says, and when it began, in
     /// microseconds since 1970.
     version: Option<crate::update::Version>,
@@ -183,6 +185,7 @@ impl Follow {
             going: None,
             opened: None,
             quiet: None,
+            copied: None,
         }
     }
 
@@ -982,6 +985,10 @@ impl Driver for Follow {
 
     fn opens(&self) -> bool {
         true
+    }
+
+    fn may_open(&mut self, what: &super::open::Open) -> Result<(), super::open::Refusal> {
+        self.may_show(what)
     }
 
     fn open(&mut self, what: super::open::Open) -> Result<(), super::open::Refusal> {
