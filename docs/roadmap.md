@@ -15,8 +15,6 @@ order can change. Tell us in an
 - Moonship on Windows.
 - Pull requests beyond GitHub, such as GitLab.
 - Browser profiles on Linux.
-- An agent typed into a shell as a whole chat: going back, Fork, and the
-  model and access chips.
 - A card of the computer’s processor, memory and disk, what uses them and
   how to clean up, with Servers in it.
 - On the phones: notifications while the app is closed, talking, and the
@@ -57,6 +55,10 @@ order can change. Tell us in an
   **MCP Servers** panel of its chat.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat with
   **+**. Its chat takes no profile arguments.
+- An Antigravity typed into a shell goes back only there, by its own means:
+  its chat has **Continue with Another Agent…** alone.
+- A Codex conversation goes back to a message that began a turn, not to one
+  you added while it worked.
 - A Pi typed into a shell shows its model’s id on the chip, not its name.
 - Where Codex begins an answer again with no message sent into its turn,
   the chat says nothing of it.

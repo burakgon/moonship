@@ -42,6 +42,14 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   another program is in front, or "The Terminal shows something else now." where it tells of another conversation.
   A Core of 0.28 answers `Failed "malformed request"` and keeps the connection: the follower then looks at the
   agent's process itself, on the same computer, says the same where it is stopped, and otherwise types as 0.28 did.
+  Before it types into the agent's prompt it shuts the Terminal's **gate** (0.38, ADR-0055): `Gate { id, pid, shut }`,
+  tag 70, a person's alone and never over a Bridge. While a connection has it shut, only what that one writes goes in.
+  What anyone else writes there, a window, a phone, the console or `moonship write`, is answered as ever, kept in its
+  order, and passed on 15 ms apart once the gate is open. That is by the same request with `shut` 0, as the connection
+  ends, 1.5 seconds after the last thing written through it, 5 seconds after it was shut, at the Terminal's end, and
+  before the Core stops or hands over. A `WriteFor` of that connection after it opened by itself is refused. "Something
+  else is typed in the Terminal now." where another connection has it: the follower tries again. A Core of before
+  answers `Failed "malformed request"`: a message is typed as it was before, and a command that needs the gate is not.
   What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
   `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
   next one reads what is left.
@@ -50,7 +58,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and
   none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
   open, while it has written down where its own server is heard. A follower joins either's server as one more client
-  (ADR-0023): nothing is typed into the Terminal.
+  (ADR-0023): nothing is typed into the Terminal but, since 0.38, `/resume ID` and `/clear`, by which a Codex there shows
+  another conversation when its chat is asked to go back or to begin a new one.
   `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what a hold keeps waiting goes on, `{"do":"go"}`;
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
@@ -288,7 +297,9 @@ STATE:
           what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
           First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
-          agent's own and are shown as they are. A client before 0.29 shows every choice by its name
+          agent's own and are shown as they are. A client before 0.29 shows every choice by its name.
+          An option, or a single choice, may have "why":"Once it is quiet." (0.38): it cannot be chosen now, the
+          program refuses it with those words, and a client shows it so
      "asks":["i40"],                      items that wait for an answer, oldest first
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves,
                                           and `go` sends them at once, whatever it says. "The last turn failed."
@@ -330,7 +341,13 @@ STATE:
      "follows":true?,                     the conversation goes on in its Terminal's own program (0.19): what is said
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
-                                          works, never "hard"; an option that is `locked` is chosen there
+                                          works, never "hard"; an option that is `locked` is chosen there.
+                                          "back" in `can` (0.38), in place of "rewind": the agent's program there
+                                          can go back to before a message, also where it says why not just now
+     "back":{"why":WORDS,"offer":"terminal|set-up"?,"file"?}?,   why it goes back to no message of this conversation:
+                                          a client says it at the press, with what helps, and asks nothing (0.38)
+     "going":"back|undo|new"?,            the program there is asked to show another conversation (0.38), until it does
+                                          or does not: the queue and what is sent wait for that
      "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
                                           failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
                                           `turn` items neither `began` nor `ms`. Its options are "model", always
@@ -540,6 +557,17 @@ request changed is told before its answer.
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
+
+Since 0.38 such a conversation takes `rewind`, `undo` and `clear` as well, below, and the agent's own program does them
+(ADR-0055): it opens a copy of the conversation up to before the message, the one of before, or a new one. None is cut.
+The answer comes once it shows that one, within ten seconds, and names it: `"session":ID`. What a client keeps by the
+conversation, as the words in its field, goes along there. While `going` is told, a `send` is taken and goes to what is
+shown then; it is `failed`, "The conversation stayed as it was, so this was not sent.", where that does not come, and any
+other such request is refused, "A moment: the conversation changes now." What was not done is an `error`, with
+`"offer":"terminal"` where the agent's own Terminal is where to look, or `"set-up"`: a client has a button for it beside
+the words. A program inside a Terminal may ask none of this. The way back is kept past the follower, in
+`<state>/chats/back/AGENT-SESSION.json`, until a message goes, it is undone, or thirty days: the next follower has the
+note with `undo`, or a note `cut-…` "Going back was cut short. The conversation is as it was.", its files put back.
 
 A Helper's chat takes `send`, `stop`, `answer`, `option` with "mode", `drop`, `go`, `draft` and what reads. A message is
 words alone, at most 16 KB, and so is an answer: files and longer words are refused, and stay with the client. It goes to the
@@ -808,6 +836,11 @@ line with the files it changed, at most 48 KB, and the files as they are now); `
 effort chosen in that chat, unless its start says others; its mode is that of every new chat (rule 7), not that chat's.
 `--draft TEXT` puts words in its field, unsent; `--first TEXT` sends them. Its hello has
 `"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
+Since 0.38 CHAT may be the chat of a conversation that goes on in its Terminal, for each of these. Its id, in the hello,
+is one for as long as the agent's program there runs, whichever follower serves it. The new chat's program asks that one
+what was said, `{"key","do":"copy","at":ITEM,"from":N}` → `{"re","items":[…],"copy"?:{…}}`: the items from the `from`th on,
+at most about 1 MB of them, and with the last ones what the copy begins with. Nothing is typed in the Terminal, and the
+agent there may work on.
 Antigravity forks nothing: `--as continue` only. Its journal's `title` says where it comes from: "Fork of …",
 "Side question", "Continued: …". `moonship chat rewind ID MESSAGE [--files]`, `undo ID`, `turns ID` and `brief ID` do the
 same from a shell outside Moonship.

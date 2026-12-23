@@ -118,6 +118,13 @@ modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
 yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
 penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
+Son mesajınızın yanındaki kalem ya da basılı tuttuğunuz başka bir
+mesajınızdaki **Buradan Düzenle**, konuşmayı o mesajın öncesine döndürür ve
+sözlerini alana koyar. Yeni bir şey gönderene kadar sohbetteki **Geri Al**
+hepsini geri getirir. Kendi terminalinde çalışan bir ajan da bunu yapar ve
+terminalinde görünür. Yapamadığında alanın üstündeki satır nedenini söyler,
+yanında terminaline götüren bir düğme olur.
+
 Yeni iş, ajanını sohbet olarak başlatır. Terminalini isterseniz ajanın
 yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
 Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**

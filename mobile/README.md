@@ -109,6 +109,12 @@ the mode, the model and what it may do. What you write without a connection
 waits on the phone and is sent once. The computer, the desktop window and the
 phone show the same conversation, and the first answer counts.
 
+The pencil beside your last message, or **Edit from Here** where you hold any
+other, goes back to before it and puts its words into the field. **Undo** in
+the chat brings everything back until you send something. An agent in its own
+terminal does this too, and its terminal shows it. Where it cannot, a line
+over the field says why, with a button to its terminal.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button

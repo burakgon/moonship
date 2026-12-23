@@ -247,7 +247,7 @@ The files of a **Chat**'s folder as a turn began or ended, kept as a Git tree un
 _Avoid_: snapshot, savepoint, backup
 
 **Edit from Here**:
-Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent.
+Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent. Where the conversation goes on in its **Terminal**, the Agent's own program there opens a copy that ends before the message, and the one of before stays whole (ADR-0055).
 _Avoid_: rewind, revert, undo (for the whole)
 
 **Fork**:
@@ -471,6 +471,10 @@ _Avoid_: server, daemon, mux, backend
 **Keeper**:
 The smallest background program: it holds every Terminal open so that programs keep running even when the Core crashes. It parses nothing.
 _Avoid_: holder, supervisor, watchdog
+
+**Gate** (of a Terminal):
+The moment in which one command of Moonship's goes into an Agent's prompt alone: the **Core** keeps what anybody else types there, in its order, and passes it on once the Agent did what it was told, or after a second and a half (ADR-0055).
+_Avoid_: lock (for the whole), pause
 
 **App**:
 The desktop window. It is one client of the Core: closing, updating or restarting it leaves every Terminal untouched.
