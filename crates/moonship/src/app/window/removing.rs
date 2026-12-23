@@ -229,7 +229,8 @@ impl Viewer {
         if let Err(why) = talk::put_aside(&mut written)
             && !removal.lost
         {
-            return self.ask_of_lost(view, Matter::RemoveProject(Removal { lost: true, ..removal }), question, &written, why);
+            let route = removal.connection.clone();
+            return self.ask_of_lost(view, &route, Matter::RemoveProject(Removal { lost: true, ..removal }), question, &written, why);
         }
         let Removal { connection, root, name, .. } = removal;
         let row = |id: &String| self.bar_at(&connection)?.projects.find(id).map(|ws| (ws.id.clone(), ws.folder.clone()));

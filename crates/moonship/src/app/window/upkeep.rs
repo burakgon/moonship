@@ -304,7 +304,8 @@ impl Viewer {
         if let Err(why) = talk::put_aside(&mut written)
             && !deletion.lost
         {
-            return self.ask_of_lost(view, Matter::Delete(Deletion { lost: true, ..deletion }), question, &written, why);
+            let route = deletion.connection.clone();
+            return self.ask_of_lost(view, &route, Matter::Delete(Deletion { lost: true, ..deletion }), question, &written, why);
         }
         let Deletion { connection, id, name, folder, .. } = deletion;
         let answer = asked(view, &connection, args, |_| Some(()));
@@ -319,8 +320,8 @@ impl Viewer {
 
     /// The same question again where what was written in its chats cannot be
     /// put aside: a cost it did not name.
-    pub(super) fn ask_of_lost(&mut self, view: View, matter: Matter, mut question: Question, written: &[Written], why: String) {
-        let lost = self.bar.as_ref().and_then(|bar| unsent_words(bar, written, None));
+    pub(super) fn ask_of_lost(&mut self, view: View, route: &Connection, matter: Matter, mut question: Question, written: &[Written], why: String) {
+        let lost = self.bar_at(route).and_then(|bar| unsent_words(bar, written, None));
         question.lines = lost.into_iter().chain([(Tone::Plain, why)]).collect();
         question.settle();
         self.ask(view, matter, question);

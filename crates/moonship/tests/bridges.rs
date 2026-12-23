@@ -420,7 +420,7 @@ while (1) {
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
     elsif ($before31 && $data =~ /^.{4}\x82/s) { $data =~ s/(\x05\0\0\0)kinds/$1-inds/g }
-    # Before 0.37 no computer told what goes with a project it removes.
+    # An earlier computer does not tell what goes with a project it removes.
     elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
     elsif ($data =~ /^.{4}\x2d\0\0\0\0\x10/s) { substr($data, 9, 1) = "\x0f" }

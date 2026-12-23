@@ -30,7 +30,7 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["clone" | "new", _, _, ..]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
-            // The look at what goes, and its key: since 0.37.
+            // `--look` tells what goes, and the key of it then takes it out.
             | ["remove", _, _]
     )
 }
