@@ -1022,6 +1022,9 @@ impl Core {
 
     fn serve(mut self) -> io::Result<()> {
         let mut events = [Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
+        if let Some(restore) = &self.restore_path {
+            crate::projects::clear_removed(restore);
+        }
         crate::chat::sweep_daily(self.restore_path.clone());
         crate::tasks::clock::start(self.exe.clone());
         // A limit renewed and a banked reset about to end, told by the Core

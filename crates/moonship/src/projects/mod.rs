@@ -5,9 +5,6 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
-pub(crate) mod finding;
-pub(crate) mod pattern;
-mod replacing;
 mod github;
 pub(crate) mod issues;
 mod github_pull;
@@ -67,11 +64,13 @@ pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check 
 const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
 const ISSUES_REMOVED: &str = "The Issues page left Moonship in 0.37. A device that still shows it needs an update.";
+const FIND_REMOVED: &str = "Find in Files left Moonship in 0.36. A device that still shows it needs an update.";
 
 /// A device or a script from before still asks for what left since.
 pub(crate) fn check_removed(args: &[&str]) -> Result<(), String> {
     match args {
         ["move" | "link" | "github" | "github-state", ..] => Err(REMOVED.into()),
+        ["find" | "replace" | "replace-undo", ..] => Err(FIND_REMOVED.into()),
         [command, ..] if command.starts_with("bot-") => Err(REMOVED.into()),
         // A project's open pull requests are asked for by this word too, and
         // “#” on the page of new work asks for the open issues alone.
@@ -79,6 +78,21 @@ pub(crate) fn check_removed(args: &[&str]) -> Result<(), String> {
         ["issues", ..] => Err(ISSUES_REMOVED.into()),
         _ => Ok(()),
     }
+}
+
+/// Takes away what Replace in Find in Files kept for its Undo, beside the
+/// restore file at `restore`: a file for each, named by 24 hex digits, which
+/// nothing reads any more. Anything else in that folder is the person's and
+/// stays, the folder with it.
+pub(crate) fn clear_removed(restore: &std::path::Path) {
+    let kept = restore.with_file_name("replaced");
+    let Ok(entries) = std::fs::read_dir(&kept) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(|name| name.len() == 24 && name.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(&kept);
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -199,9 +213,6 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
                                         folder, or on the branch of KEY from bases
-  find ID WORDS [--case] [--word] [--files PATTERNS]
-                                        the lines of the project's files that hold
-                                        WORDS, by file; PATTERNS such as *.rs, !tests
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
@@ -504,15 +515,6 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     {
         return creation::files(stream, id, key.first().copied());
     }
-    if !remote && let ["find", id, query @ ..] = args {
-        return finding::find(stream, id, query);
-    }
-    if !remote && let ["replace", id, rest @ ..] = args {
-        return replacing::replace(stream, id, rest);
-    }
-    if !remote && let ["replace-undo", id, token] = args {
-        return replacing::undo(stream, id, token);
-    }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
     }
@@ -742,7 +744,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -756,10 +758,8 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
-        // Replace writes up to some hundred files there (0.31).
-        (true, ["replace" | "replace-undo", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };

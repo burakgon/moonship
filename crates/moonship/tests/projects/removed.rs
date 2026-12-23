@@ -5,6 +5,7 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 
 const LEFT: &str = "Bots, the Board and GitHub Tasks left Moonship in 0.17";
+const FIND_LEFT: &str = "Find in Files left Moonship in 0.36. A device that still shows it needs an update.";
 const ORBIT: &str = "0102030405060708090a0b0c0d0e0f10";
 const ATLAS: &str = "1112131415161718191a1b1c1d1e1f20";
 const READING: &str = "2122232425262728292a2b2c2d2e2f30";
@@ -330,4 +331,57 @@ fn a_command_that_left_says_so_to_every_device_and_changes_nothing() {
     until(|| waiting.try_wait().unwrap().is_some());
     drop(typing);
     assert!(String::from_utf8_lossy(&waiting.wait_with_output().unwrap().stderr).contains(LEFT));
+}
+
+/// A window of before has Find in Files still, and asks it of this computer.
+#[test]
+fn find_in_files_says_that_it_left_and_nothing_is_replaced() {
+    let (there, here) = (Host::new(), Host::new());
+    let (repo, id) = there.saved_repo();
+    let notes = repo.join("notes.txt");
+    std::fs::write(&notes, "the socket waits\n").unwrap();
+    here.bridge_to(&there);
+    let id = id.as_str();
+    // The digest its search would have told of the file as it is.
+    let digest = "177364657e0629aeaac609d026a0a48d0d87374b42368ace05acfb7b6a65f7fc";
+    for args in [
+        &["find", id, "socket"][..],
+        &["find", id, "sock.t", "--case", "--word", "--regex", "--files", "*.txt, !tests"],
+        &["find"],
+        &["replace", id, "socket", "--with", "conn", "--", "notes.txt", digest, ""],
+        &["replace-undo", id, "0123456789abcdef01234567"],
+    ] {
+        for reason in [there.fails(&[&["projects"], args].concat()), here.fails(&[&["--on", "studio", "projects"], args].concat())] {
+            assert!(reason.contains(FIND_LEFT), "{args:?} {reason}");
+        }
+        for reply in [here.frame(&request(args)).read(), there.core(args)] {
+            assert_eq!(reply, Frame::new(4).s(FIND_LEFT).0, "{args:?} {}", String::from_utf8_lossy(&reply));
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "the socket waits\n");
+}
+
+/// What a Replace kept of the files it changed, for its Undo, is of no use
+/// to anyone any more.
+#[test]
+fn what_a_replace_kept_for_its_undo_goes_and_no_other_file_beside_it() {
+    let host = Host::new();
+    let kept = host.0.join("state/replaced");
+    std::fs::create_dir_all(&kept).unwrap();
+    let undos = ["0123456789abcdef01234567", "fedcba9876543210fedcba98"].map(|token| kept.join(token));
+    for undo in &undos {
+        private(undo, b"what a file held");
+    }
+    host.ok(&["projects", "list"]);
+    until(|| !kept.exists());
+    assert!(host.0.join("state/restore").exists());
+    host.ok(&["shutdown"]);
+    // A folder with something of the person's in it stays, with that.
+    std::fs::create_dir(&kept).unwrap();
+    let own = kept.join("notes.txt");
+    private(&own, b"mine");
+    private(&undos[0], b"what a file held");
+    host.ok(&["projects", "list"]);
+    until(|| !undos[0].exists());
+    assert_eq!(std::fs::read(&own).unwrap(), b"mine");
 }
