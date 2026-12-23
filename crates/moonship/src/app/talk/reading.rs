@@ -424,7 +424,9 @@ impl Talk {
             (Some(model), Some(effort)) => Some(format!("{model} · {effort}")),
             (model, _) => model,
         };
-        if let Some(model) = model {
+        // A Helper opened with no model named tells its agent there.
+        let named = !self.helper() || state.arr("options").iter().any(|o| o.str("id") == Some("model") && o.str("value").is_some_and(|value| !value.is_empty()));
+        if let Some(model) = model.filter(|_| named) {
             lines.push(Line::Pair("Model", model));
         }
         if let Some(folder) = self.conv.hello.str("folder").filter(|f| !f.is_empty()) {

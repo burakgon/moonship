@@ -181,11 +181,11 @@ One of eight colours a **Profile** can be given: a mark before its name wherever
 _Avoid_: tag, label
 
 **Helper**:
-A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
+A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers. In a Tab of its own it is shown as a **Chat**; beside its opener its console shows, until the user chooses Chat (ADR-0053).
 _Avoid_: child, subprocess, background job
 
 **Consultation**:
-A conversation with an **Agent** in a **Helper**. Its opener and the user can take as many turns as they need. Each turn has a receipt for its answer. Ask requests advice. Task allows edits for that turn.
+A conversation with an **Agent** in a **Helper**. Its opener and the user can take as many turns as they need. Each turn has a receipt for its answer. Ask requests advice. Task allows edits for that turn, and is Edits allowed under the field.
 _Avoid_: keystroke, broadcast, job
 
 **Alert**:

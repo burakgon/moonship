@@ -63,7 +63,7 @@ An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` i
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
 - **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
-- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand at the end of the conversation, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand at the end of the conversation, to edit, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
 - **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it.
 - **The agent’s own panels.** Status, Context, MCP Servers, Instructions, Allowed Commands and Review… are under **Agent** in the chat’s **…** menu, as far as the agent has them, and /status, /mcp, /memory, /permissions and /agents open them too.
 - **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.

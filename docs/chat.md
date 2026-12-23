@@ -55,6 +55,15 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
+- Which Terminals hold a **Helper** whose conversation can be shown as a chat (ADR-0053): the last list of the `Sidebar`,
+  after the plans that are used up and the flag that the computer is kept awake, and only where there is any: a u32
+  count, then for each a u32 Terminal id and the name it is told by, as a string; then that flag once more, so that it
+  ends the answer still. It is not among `talks`: a window or a phone that shows Helpers in a view of its own would draw
+  both. The same program serves it, `moonship chat follow TERMINAL`, whichever agent the Helper runs. That agent starts
+  anew for every message and leaves its last words alone, so there is no agent to follow: the program reads the Helper's
+  record in the Core, which its console in the Terminal and `moonship ask`, `assign`, `reply` and `cancel` read and write,
+  too, and does there what a person does in the chat (`Consult`, tag 40, call 21: the Terminal, then what is said,
+  answered, stopped or resumed in it; a person's alone). A Core of before names no such Terminal, and its console shows.
 - Words a part of Moonship has for the agent of a Terminal (a pull request's news, a review to hand over) go only
   through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
   program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
@@ -206,7 +215,8 @@ Moonship has not restarted since it was updated. Quit and reopen Moonship, then 
 `{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
-4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
+4"`. In a Helper's chat it may only read: it sends with `moonship ask` or `assign` and stops with `moonship cancel`, which
+know whose Helper it is, and the refusal says so. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
 accident or by a simple trick; it is no wall against a program that runs as the same user and is out to deceive (one
 that strips its environment and starts a session of its own with `setsid` gets past it). `moonship chat connect ID`
 speaks the lines on standard input and output.
@@ -313,6 +323,15 @@ STATE:
                                           and chosen there comes here; `phase` is its Status's (working, asking,
                                           quiet) with or without a turn; "stop" is one Esc there, only while it
                                           works, never "hard"; an option that is `locked` is chosen there
+     "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
+                                          failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
+                                          `turn` items neither `began` nor `ms`. Its options are "model", always
+                                          `locked`, `shown` as its agent with the model it was opened with, and "mode",
+                                          with "ask" ("Ask") and "edits" ("Edits allowed"): what the next message may do,
+                                          and "ask" again once that went. `can` has "queue" and "draft", and "stop"
+                                          while a turn runs or asks. `held`: "The last turn failed.", "Paused since it
+                                          was stopped." or "Paused since it asked.", each until `go`; a person's next
+                                          message ends the second, where all that waits is the person's
      "form":"chat|terminal"}
 
 `turn.doing` is what the main agent does: while a step inside a sub-agent runs, it stays the sub-agent's own step
@@ -342,7 +361,10 @@ has no `turn`; a message sent into a running turn has it.
             "Scheduled task “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.",
             "A program outside Moonship sent this.", "Moonship sent this at the plan's reset." While it waits, the
             window's row in the queue and `moonship chat read` name the sender before its words ("Pull requests:
-            …"). A chat before 0.29 puts no note. What a part of Moonship gave (`chat::part_of`: "Pull requests"
+            …"). A chat before 0.29 puts no note. In a Helper's chat every message that may change files says so there,
+            "Terminal 2 sent this. Edits allowed.", a person's own "Edits allowed." alone; the message has
+            `"access":"edits"`, also while it waits, and the opener's says `why` it waits, "Waits for the turn before
+            it." What a part of Moonship gave (`chat::part_of`: "Pull requests"
             alone so far) a window of 0.30 draws as Moonship's, under "Moonship · Pull requests" and folded to its
             first lines, never as the person's, and draws no note over it. On a draft and on a card's answer, `by` is the client that wrote it, as its
             hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
@@ -432,6 +454,9 @@ has no `turn`; a message sent into a running turn has it.
             - A plan has the dialog's answers, and "Keep Planning", which takes as `words` what to change.
             What was answered in the Terminal is known once its dialog is over: the card's `answer` gets its `answers`
             then. Questions answered before anyone followed come as such cards, too.
+            A Helper asks one thing at a time, in words of its own: a `choose` card with one question `q1`, `own` and no
+            choices, and `"skip":"stop"`: an answer with nothing in it ends the turn that asked. Its opener may answer
+            it first; the card's `by` is that Terminal then.
     plan    {"steps":[{"text","state":"next|doing|done"}]}            one per turn, replaced as it goes
     note    {"tone":"plain|warn|bad","text","more"?,"action"?:{"id","name"},"actions"?:[{"id","name"}]}
             More than one thing to do about it: `actions`, at most three, the first of them in `action` too, for
@@ -505,6 +530,11 @@ request changed is told before its answer.
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
+
+A Helper's chat takes `send`, `stop`, `answer`, `option` with "mode", `drop`, `go`, `draft` and what reads. A message is
+words alone, at most 16 KB, and so is an answer: files and longer words are refused, and stay with the client. It goes to the
+Helper's record at once, whatever its `when`, and waits there while a turn runs, asks or is held. `edit`, `move` and `now`
+are refused: a client that lets a person change what waits takes it back with `drop` and sends it again, as the last.
 
     {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?}     now: read at the agent's next step; after: in the
                                                                      queue, at `place` there from 0 where given (0.29),

@@ -458,6 +458,11 @@ fn a_helper_beside_its_opener_shows_its_console_and_its_chat_once_that_is_chosen
     app.click("button show-chat");
     see(&mut app, "\ntalk-composer 2 ");
     see(&mut app, "Verified all 28 parsing fixtures.");
+    // What its head tells of it names no model, as none was asked for.
+    app.click("talk-head 2");
+    see(&mut app, "\ntalk-about-line 2 ");
+    let about: Vec<String> = app.scene().lines().filter(|line| line.starts_with("talk-about-line ")).map(str::to_owned).collect();
+    assert!(about.iter().any(|line| line.ends_with(" agent Codex")) && !about.iter().any(|line| line.contains("pair Model")), "{about:?}");
 }
 
 #[test]

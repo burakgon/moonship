@@ -38,7 +38,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 |---|---|
 | Send | Return. Shift+Return makes a new line |
 | Add to what it is doing | Return, or **Send Now**, while it works: it reads your words at its next step |
-| Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Change**, **Send Now** and **Don’t Send**. Settings › Chat lets Return do this instead |
+| Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Edit**, **Send Now** and **Don’t Send**. Settings › Chat lets Return do this instead |
 | Stop it | Esc, or the button |
 | Send pictures and files | **+**, or drop or paste them on the field |
 | Name a file or use a command | **@** or **/** |
@@ -204,7 +204,15 @@ moonship assign @7 "Add that one test in tests/orders.rs"
 
 `ask` is for advice. `assign` allows edits for that turn. The conversation opens in a tab beside the one that started it, and its line stands under the workspace in the list while it is at work. The number after `@` is that tab’s terminal.
 
-You can read along and write there yourself. Return sends, Shift+Return makes a new line. Choose **Ask** or **Edits allowed** under the field. A message you send while the agent is busy waits its turn. **Stop** ends the turn and keeps the conversation. It doesn’t take back edits that were made.
+You can read along and write there yourself. Beside the one that started it the conversation shows in the terminal; **Chat** at the top of the window shows it as every other chat. With `--tab` it is a chat from the start, and **Terminal** goes back.
+
+- Over a message stands which terminal sent it, and whether it may change files.
+- Choose **Ask** or **Edits allowed** under the field. It holds for one message, and goes back to **Ask**.
+- A message you send while the agent is busy waits its turn, with **Edit** and **Don’t Send**.
+- When the agent asks something, a card shows the question. Write your answer in the field, or press **Stop**. The agent that started it may answer too: the first answer counts.
+- **Stop** ends the turn and keeps the conversation. It doesn’t take back edits that were made.
+
+You see what was asked and answered, not each step in between.
 
 To go on working meanwhile:
 
