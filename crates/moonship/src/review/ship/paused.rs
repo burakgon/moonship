@@ -166,13 +166,15 @@ fn small(path: &Path) -> Option<String> {
     (!text.is_empty() && safe(&text)).then_some(text)
 }
 
-/// The name a commit has among the branches, or its short form.
+/// The name a commit has among the branches, or its short form. A remote's
+/// own HEAD, which Git's short name calls by the remote alone, is none.
 fn named(root: &str, commit: &str) -> String {
     if !oid(commit) {
         return String::new();
     }
-    let names = read(root, &["for-each-ref", "--points-at", commit, "--format=%(refname:short)", "refs/heads", "refs/remotes"]).unwrap_or_default();
-    names.lines().find(|name| safe(name) && !name.ends_with("/HEAD")).map_or_else(|| commit.chars().take(7).collect(), str::to_owned)
+    let names = read(root, &["for-each-ref", "--points-at", commit, "--format=%(refname)", "refs/heads", "refs/remotes"]).unwrap_or_default();
+    let branch = |name: &str| name.strip_prefix("refs/heads/").or_else(|| name.strip_prefix("refs/remotes/")).map(str::to_owned);
+    names.lines().filter_map(branch).find(|name| safe(name) && !name.ends_with("/HEAD")).unwrap_or_else(|| commit.chars().take(7).collect())
 }
 
 fn subject(root: &str, commit: &str) -> String {

@@ -1150,6 +1150,30 @@ fn a_file_git_takes_as_unchanged_that_changed_is_never_written_over_by_abort_or_
     });
 }
 
+/// A clone's `origin/HEAD` stands on the commit of `origin/main`: a rebase
+/// onto that says the branch, as the buttons that take a side do.
+#[test]
+fn a_rebase_says_the_branch_it_goes_onto_and_not_the_remote_alone() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["checkout", "-qb", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        repo.git(&["branch", "-qD", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        assert!(!typed(repo, &["rebase", "origin/main"]).status.success());
+        let stopped = paused(root);
+        assert_eq!((stopped.operation, stopped.onto.as_str()), (Some(Operation::Rebase), "origin/main"));
+    });
+}
+
 /// A folder reached through a link into a repository's subfolder gets the
 /// settings that turn the repository's programs off, as its real spelling
 /// does: Git takes the folder as the system resolves it.
