@@ -100,6 +100,24 @@ fn a_diagram_stands_where_its_fence_was_and_gives_its_text_again() {
     assert_eq!(asked(&host).len(), 1, "{:?}", asked(&host));
 }
 
+/// It is as much larger as the text of the chat is, and nobody is asked for
+/// it again.
+#[test]
+fn a_diagram_grows_with_the_text_of_the_chat() {
+    let host = Client::new();
+    play(&host, &answers(&[FLOW]));
+    let mut app = open(&host);
+    see(&mut app, " flowchart painted Core");
+    let wide = |app: &mut App| f64::from(rect_of(&app.scene(), "talk-drawing x0 ")[2]);
+    let usual = wide(&mut app);
+    for points in [18, 11] {
+        std::fs::create_dir_all(host.0.join("config")).unwrap();
+        std::fs::write(host.0.join("config/settings"), format!("chat-text-size = {points}\n")).unwrap();
+        until(|| (wide(&mut app) - usual * f64::from(points) / 14.).abs() <= 2.);
+    }
+    assert_eq!(asked(&host).len(), 1, "{:?}", asked(&host));
+}
+
 /// Its Copy is of its text; chosen with the words around it, it is copied
 /// as it was written.
 #[test]
