@@ -2,7 +2,8 @@
 //! what the drawing helper says: where they stand, what may be done with
 //! them, what is said of one that is not drawn, and a helper that is slow,
 //! hangs, ends or is not there. The helper is a script.
-use super::{placing::program, talking::play};
+use super::placing::program;
+use super::talking::{play, show_chat, typed, Followed};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -308,4 +309,34 @@ fn a_formula_is_drawn_among_its_words_and_a_price_stays_text() {
     // Its Copy shows once the pointer is over the answer, and gives its text.
     app.click("talk-drawing-button x0/copy-formula");
     until(|| app.ask("pasteboard").trim() == "ok z");
+}
+
+/// Drawn is what any agent says in a chat: a Helper in a tab of its own, and
+/// one in a Terminal once that is shown as a chat. The Terminal itself has
+/// the text.
+#[test]
+fn a_helpers_answer_is_drawn_and_that_of_an_agent_in_its_terminal_seen_as_a_chat() {
+    let host = Client::new();
+    let (bin, project) = (host.0.join(".local/bin"), host.0.join("Orbit"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    program(&bin.join("codex"), "cat >/dev/null; printf 'It goes so:\\n\\n```mermaid\\nflowchart LR\\n  App --> Core\\n```\\n'");
+    let parent = host.ok(&["open", "--", "cat"]);
+    let asking = host.command(&["ask", "--tab", "--async", "--parent", parent.trim(), "codex", "How does it go?"]).current_dir(project).output().unwrap();
+    assert!(asking.status.success(), "{}", String::from_utf8_lossy(&asking.stderr));
+    host.ok(&["focus", "2"]);
+    let _helper = Followed(host.0.join("r/chat/2.sock"));
+    let mut app = open(&host);
+    see(&mut app, " flowchart painted Core");
+    drop(app);
+
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("so \\(x^2\\) it is", "You said: so \\(x^2\\) it is");
+    let _followed = Followed(host.0.join(format!("r/chat/{id}.sock")));
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "\ntalk-drawing ");
+    assert!(asked(&host).iter().any(|line| line.contains(r#""what":"line","text":"x^2""#)), "{:?}", asked(&host));
 }
