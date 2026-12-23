@@ -39,12 +39,11 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Plane
 
-/** The five places of the window, each a word under its sign, in one order on every size of screen. */
+/** The four places of the window, each a word under its sign, in one order on every size of screen. */
 internal enum class HomeTab(val words: Int, val glyph: G, val tag: String) {
     Agents(R.string.tab_agents, G.Sparkle, "tab-agents"),
     Inbox(R.string.tab_inbox, G.Inbox, "tab-inbox"),
     Tasks(R.string.tab_tasks, G.Clock3, "tab-tasks"),
-    Issues(R.string.tab_issues, G.CircleDot, "tab-issues"),
     More(R.string.frame_more, G.LayoutGrid, "tab-more");
 
     /** The places whose rows open the work: it stands beside their list, or in its stead where the window has room for one. */
@@ -56,7 +55,7 @@ internal enum class HomeTab(val words: Int, val glyph: G, val tag: String) {
 /** A page shown as a tab: no arrow back, since nothing lies under it. */
 internal val LocalAsTab = compositionLocalOf { false }
 
-/** The five places under a place's list, where the window is too narrow for a rail. */
+/** The places under a place's list, where the window is too narrow for a rail. */
 @Composable
 internal fun PlacesBar(fleet: Fleet, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().background(ink.base).testTag("tab-bar")) {
@@ -75,7 +74,7 @@ internal fun PlacesBar(fleet: Fleet, modifier: Modifier = Modifier) {
     }
 }
 
-/** The five places at the start of a wide window. One that is too low for them lets them scroll. */
+/** The places at the start of a wide window. One that is too low for them lets them scroll. */
 @Composable
 internal fun PlacesRail(fleet: Fleet, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxHeight().testTag("tab-bar")) {
@@ -120,7 +119,7 @@ private fun Modifier.placeName(place: HomeTab, unread: Int): Modifier {
     return testTag(place.tag).semantics { contentDescription = name }
 }
 
-/** The words under the signs grow with the text size, but no more than their fifth of the narrowest screen has room for. */
+/** The words under the signs grow with the text size, but no more than their quarter of the narrowest screen has room for. */
 @Composable
 private fun Held(content: @Composable () -> Unit) {
     val density = LocalDensity.current

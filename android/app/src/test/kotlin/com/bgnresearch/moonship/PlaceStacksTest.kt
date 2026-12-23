@@ -24,17 +24,17 @@ class PlaceStacksTest {
 
     @Test fun everyPlaceKeepsWhatIsOpenInItAndAgentsAndInboxShareTheWork() {
         stacks.open(HomeTab.Agents, Page("changes"))
-        stacks.open(HomeTab.Issues, Page("issue 41"))
+        stacks.open(HomeTab.Tasks, Page("task 41"))
         stacks.open(HomeTab.More, Page("settings"))
         stacks.open(HomeTab.More, Page("keys"))
         assertEquals(listOf("changes"), open(HomeTab.Agents))
         assertEquals(listOf("changes"), open(HomeTab.Inbox))
-        assertEquals(listOf("issue 41"), open(HomeTab.Issues))
+        assertEquals(listOf("task 41"), open(HomeTab.Tasks))
         assertEquals(listOf("settings", "keys"), open(HomeTab.More))
-        assertTrue(open(HomeTab.Tasks).isEmpty())
         assertTrue(stacks.back(HomeTab.More))
         assertEquals(listOf("settings"), open(HomeTab.More))
         assertEquals(listOf("keys"), closed)
+        assertTrue(stacks.back(HomeTab.Tasks))
         assertFalse(stacks.back(HomeTab.Tasks))
     }
 
@@ -50,42 +50,42 @@ class PlaceStacksTest {
     }
 
     @Test fun aRowOpensItsPageInTheSteadOfWhatWasOpenBesideTheList() {
-        stacks.openRow(HomeTab.Issues, Page("41", subject = 41))
-        stacks.open(HomeTab.Issues, Page("form", lies = true))
-        stacks.openRow(HomeTab.Issues, Page("42", subject = 42))
-        assertEquals(listOf("42"), open(HomeTab.Issues))
+        stacks.openRow(HomeTab.Tasks, Page("41", subject = 41))
+        stacks.open(HomeTab.Tasks, Page("form", lies = true))
+        stacks.openRow(HomeTab.Tasks, Page("42", subject = 42))
+        assertEquals(listOf("42"), open(HomeTab.Tasks))
         assertEquals(listOf("form", "41"), closed)
     }
 
     @Test fun theRowOfThePageThatIsOpenBringsItToTheFrontAsItIs() {
         val first = Page("41", subject = 41)
-        stacks.openRow(HomeTab.Issues, first)
-        val key = stacks.page(HomeTab.Issues)?.key
-        stacks.open(HomeTab.Issues, Page("changes"))
-        assertSame(first, stacks.openRow(HomeTab.Issues, Page("41 again", subject = 41)))
-        assertEquals(listOf("41"), open(HomeTab.Issues))
-        assertEquals(key, stacks.page(HomeTab.Issues)?.key)
+        stacks.openRow(HomeTab.Tasks, first)
+        val key = stacks.page(HomeTab.Tasks)?.key
+        stacks.open(HomeTab.Tasks, Page("changes"))
+        assertSame(first, stacks.openRow(HomeTab.Tasks, Page("41 again", subject = 41)))
+        assertEquals(listOf("41"), open(HomeTab.Tasks))
+        assertEquals(key, stacks.page(HomeTab.Tasks)?.key)
         assertEquals(listOf("changes", "41 again"), closed)
     }
 
     @Test fun aPageLeftWithWordsInItIsThereAgainWithThem() {
         val page = Page("41", subject = 41).apply { typed = "Half a comment" }
-        stacks.openRow(HomeTab.Issues, page)
-        val key = stacks.page(HomeTab.Issues)?.key
-        stacks.openRow(HomeTab.Issues, Page("42", subject = 42))
+        stacks.openRow(HomeTab.Tasks, page)
+        val key = stacks.page(HomeTab.Tasks)?.key
+        stacks.openRow(HomeTab.Tasks, Page("42", subject = 42))
         assertTrue(closed.isEmpty())
         assertTrue(page in stacks.all)
         assertTrue(key in stacks.keys)
         assertEquals(0, page.read)
-        stacks.openRow(HomeTab.Issues, Page("41 again", subject = 41))
-        assertSame(page, stacks.front(HomeTab.Issues)?.page)
+        stacks.openRow(HomeTab.Tasks, Page("41 again", subject = 41))
+        assertSame(page, stacks.front(HomeTab.Tasks)?.page)
         assertEquals("Half a comment", page.typed)
-        assertEquals(key, stacks.front(HomeTab.Issues)?.key)
+        assertEquals(key, stacks.front(HomeTab.Tasks)?.key)
         assertEquals(1, page.read)
         assertEquals(setOf("41 again", "42"), closed.toSet())
         // What it was kept for is sent: it goes as every other.
         page.typed = ""
-        stacks.back(HomeTab.Issues)
+        stacks.back(HomeTab.Tasks)
         assertEquals("41", closed.last())
         assertFalse(page in stacks.all)
     }
@@ -98,8 +98,8 @@ class PlaceStacksTest {
 
     @Test fun onlySoManyAreKeptAside() {
         repeat(17) { at ->
-            stacks.open(HomeTab.Issues, Page("$at", subject = at).apply { typed = "words" })
-            stacks.back(HomeTab.Issues)
+            stacks.open(HomeTab.Tasks, Page("$at", subject = at).apply { typed = "words" })
+            stacks.back(HomeTab.Tasks)
         }
         assertEquals(listOf("0"), closed)
         assertEquals(16, stacks.all.size)
@@ -149,12 +149,12 @@ class PlaceStacksTest {
 
     @Test fun noKeyIsEverUsedTwice() {
         val page = Page("41", subject = 41)
-        stacks.open(HomeTab.Issues, page)
-        val first = checkNotNull(stacks.front(HomeTab.Issues)).key
+        stacks.open(HomeTab.Tasks, page)
+        val first = checkNotNull(stacks.front(HomeTab.Tasks)).key
         assertTrue(first > 100)
-        stacks.back(HomeTab.Issues)
-        stacks.open(HomeTab.Issues, page)
-        assertNotEquals(first, stacks.front(HomeTab.Issues)?.key)
-        assertEquals(setOf(stacks.front(HomeTab.Issues)?.key), stacks.keys)
+        stacks.back(HomeTab.Tasks)
+        stacks.open(HomeTab.Tasks, page)
+        assertNotEquals(first, stacks.front(HomeTab.Tasks)?.key)
+        assertEquals(setOf(stacks.front(HomeTab.Tasks)?.key), stacks.keys)
     }
 }

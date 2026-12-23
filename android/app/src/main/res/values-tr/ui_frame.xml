@@ -4,7 +4,6 @@
     <string name="frame_more">Diğer</string>
     <string name="frame_unread">%1$s, %2$d okunmamış</string>
     <string name="frame_choose_task">Bir görev seçin</string>
-    <string name="frame_choose_issue">Bir issue seçin</string>
     <string name="frame_choose_row">Bir satır seçin</string>
     <string name="frame_closing">“%1$s” kapatılıyor</string>
     <string name="frame_close_now">Şimdi Kapat</string>

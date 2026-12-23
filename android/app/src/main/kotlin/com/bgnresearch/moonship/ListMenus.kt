@@ -71,14 +71,13 @@ private fun MenuRows.muteRow(group: MenuGroup, host: Computer, row: ListRow) {
 }
 
 /** What begins in a workspace, and what it has on GitHub. */
-private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo, heading: Boolean) = group {
+private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo) = group {
     val fleet = page.fleet
     if (host.changes(ws)) {
         item(t(R.string.home_new_tab), G.Plus, "row-new-tab") { host.projects.open(fleet, ws) }
         item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newWorkspace(host, ws) }
     }
     host.board.pull(ws.id)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull") { fleet.open(PullPage(host, ws)) } }
-    if (heading && host.board.able && ws.git) item(t(R.string.issues_title), G.CircleDot, "row-issues") { fleet.open(IssuesPage(fleet, host, ws.root)) }
 }
 
 /** Taking a workspace away, which is asked first: a folder Moonship made goes, any other stays. */
@@ -95,7 +94,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     return {
         markRows(page, host, mark, row.put)
         keepRows(page, host, ws, mark)
-        startRows(page, host, ws, heading = false)
+        startRows(page, host, ws)
         leaveRows(page, host, ws)
     }
 }
@@ -106,10 +105,9 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
     val ws = row.entry.workspace
     return {
         if (row.entry.own) keepRows(page, host, ws, null)
-        if (row.entry.own) startRows(page, host, ws, heading = true)
+        if (row.entry.own) startRows(page, host, ws)
         else group {
             if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newWorkspace(host, ws) }
-            if (host.board.able && ws.git) item(t(R.string.issues_title), G.CircleDot, "row-issues") { page.fleet.open(IssuesPage(page.fleet, host, ws.root)) }
         }
         if (fold != null) group {
             item(t(if (row.sum != null) R.string.home_unfold else R.string.home_fold), if (row.sum != null) G.ChevronDown else G.ChevronRight, "row-fold", onClick = fold)

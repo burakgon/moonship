@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 internal interface StackPage {
     /** It lies over the page it was opened from, which stays in sight: a sheet. */
     val lies: Boolean get() = false
-    /** The one thing it shows, as a value that is equal for the same thing: issue 41 of this project. Opened again it is the same page.
+    /** The one thing it shows, as a value that is equal for the same thing: this task of this computer. Opened again it is the same page.
      * An id alone does not name a thing of a computer: with the computer itself in it, one that took its place is another. */
     val subject: Any? get() = null
     /** Something was typed in it and not sent. With a [subject] it is then kept aside when it is left, whichever way, and is there

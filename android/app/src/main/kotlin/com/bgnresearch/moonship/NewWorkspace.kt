@@ -95,15 +95,7 @@ internal fun firstLine(task: String): String {
 
 /** The sheet for a new workspace. What was typed lives in the fleet, so it is
  * there again after the sheet was closed or a start failed. */
-internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo, here: Boolean) : Panel, Overlay, java.io.Closeable {
-    /** What was written here before an issue's words filled the sheet: it comes back once this one is started or left. */
-    var aside: String? = null
-
-    override fun close() {
-        aside?.let { fleet.startWords.setTextAndPlaceCursorAtEnd(it) }
-        aside = null
-    }
-
+internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo, here: Boolean) : Panel, Overlay {
     var host by mutableStateOf(host)
         private set
     var source by mutableStateOf(source)
@@ -441,7 +433,7 @@ private fun Form(fleet: Fleet, form: StartForm) {
     if (profiles && form.chats) FormControl(t(R.string.new_tab_open_as), "new-form", form.chat, Modifier.padding(top = 14.dp), wide = true) {
         form.chosen = it
     }
-    val note = form.says?.let { it to true } ?: form.aside?.let { t(R.string.start_aside) to false }
+    val note = form.says?.let { it to true }
         ?: if (!host.interactive) t(R.string.start_offline, host.profile.name) to true
         else form.problem?.takeIf { form.place != Place.Folder }?.let { it to true }
         ?: if (!form.tasks && form.agent.isNotEmpty()) t(R.string.start_update, host.profile.name) to false else null

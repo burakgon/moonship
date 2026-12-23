@@ -275,8 +275,7 @@ internal class PhonesTwoTest : ProjectClient() {
     }
 
     /** 2b: the tour of 0.29, a plain Terminal with the keyboard up and its keys, a plan's stop in the list and the bell,
-     * Scheduled Tasks and a task's history, Issues as the lab's printing stand-in gh answers them, and a turn a message
-     * cut short. With turkish=yes, a task's page and an issue's page. */
+     * Scheduled Tasks and a task's history, and a turn a message cut short. With turkish=yes, a task's page. */
     @Test fun twoB() = shooting("twoB") {
         home()
         val host = ui.runOnUiThread { fleet.saved.first() }
@@ -294,18 +293,6 @@ internal class PhonesTwoTest : ProjectClient() {
             else waitFor("its history read", 30_000) { host.schedule.histories.containsKey(id) }
             Thread.sleep(1_200)
         }
-        fun issues(): IssueProject {
-            val atlas = row("atlas")!!
-            ui.runOnUiThread { fleet.open(IssuesPage(fleet, host, atlas.root)) }
-            waitFor("the issues", 40_000) { (fleet.panel as? IssuesPage)?.listing != null || (fleet.panel as? IssuesPage)?.words != null }
-            Thread.sleep(1_200)
-            return IssueProject(host, atlas)
-        }
-        fun issue(project: IssueProject, number: Long) {
-            ui.runOnUiThread { fleet.open(IssuePage(fleet, project, number)) }
-            waitFor("the issue", 40_000) { (fleet.panel as? IssuePage)?.issue != null || (fleet.panel as? IssuePage)?.words != null }
-            Thread.sleep(1_200)
-        }
         if (turkish) {
             tasks()
             shot("tr-tasks")
@@ -314,14 +301,9 @@ internal class PhonesTwoTest : ProjectClient() {
             node("task-facts").performScrollToNode(hasTestTag("run-${ui.runOnUiThread { host.schedule.histories.values.first { r -> r.size >= 6 }[3].optString("run") }}"))
             Thread.sleep(700)
             shot("tr-task-history")
-            ui.runOnUiThread { fleet.back() }
-            ui.runOnUiThread { fleet.back() }
-            val project = issues()
-            issue(project, 41)
-            shot("tr-issue-page")
             return@shooting
         }
-        // The tour: the list with its head, a chat, a workspace's Changes, the bell, Scheduled Tasks and Issues.
+        // The tour: the list with its head, a chat, a workspace's Changes, the bell and Scheduled Tasks.
         Thread.sleep(1_500)
         shot("tour-1-list")
         val room = chat("Measure the hidden panes")
@@ -339,9 +321,6 @@ internal class PhonesTwoTest : ProjectClient() {
         toList()
         tasks()
         shot("tour-5-tasks")
-        ui.runOnUiThread { fleet.back() }
-        issues()
-        shot("tour-6-issues")
         ui.runOnUiThread { fleet.back() }
         Thread.sleep(500)
         // A plain Terminal with the keyboard up: the bar above it keeps every key and the direction key in sight.
@@ -385,18 +364,6 @@ internal class PhonesTwoTest : ProjectClient() {
         shot("task-program")
         ui.runOnUiThread { fleet.back() }
         ui.runOnUiThread { fleet.back() }
-        // Issues: the list with a program's draft first, an issue's page, its comments.
-        val project = issues()
-        shot("issues")
-        issue(project, 41)
-        shot("issue-page")
-        node("issue-list").performScrollToNode(hasTestTag("issue-comment"))
-        Thread.sleep(600)
-        shot("issue-comments")
-        ui.runOnUiThread { fleet.back() }
-        ui.runOnUiThread { fleet.back() }
-        Thread.sleep(500)
-        toList()
         // A turn a message sent into it cut short.
         val cut = chat("Count the hidden frames")
         waitFor("its turns", 30_000) { cut.items.any { it.id == "i16" } }

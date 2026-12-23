@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Issues, Find, About, Browser, Screens, Full, AsChat, Side, Rename, Close,
+    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Side, Rename, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -27,7 +27,7 @@ internal class SessionOffers(
     val changed: String? = null, val files: Boolean = true,
     /** The pull request in a few words; none where there is none. */
     val pull: String? = null,
-    val issues: Boolean = false, val screens: Boolean = false,
+    val screens: Boolean = false,
     /** An agent whose computer can only put a chat in its Terminal's place. A conversation that has both forms changes them at the session's
      * foot, and the menu does not say it once more. */
     val asChat: Boolean = false,
@@ -45,7 +45,6 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.files) item(t(R.string.files), G.Folder, "workspace-files") { act(SessionAct.Files) }
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
     }
-    if (can.issues) group { item(t(R.string.issues_title), G.CircleDot, "workspace-issues") { act(SessionAct.Issues) } }
     group {
         if (!can.chat && !can.file) item(t(R.string.space_find), G.Search, "terminal-find") { act(SessionAct.Find) }
         if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
@@ -102,7 +101,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
         file = document != null, chat = document == null && room != null, named = !session.raw,
         changed = host.projects.active?.id?.let { host.ships.answers[it] }?.let { changedWords(it.paused?.unresolved?.size ?: 0, it.files, it.added, it.removed) },
         files = host.canUseFiles || !session.raw, pull = ws?.let { host.board.pulls[it.id] }?.let { pullWords(it) } ?: ws?.let { host.ships.answers[it.id]?.pr }?.let { "#${it.number}" },
-        issues = ws != null && ws.git, screens = host.canReadVideo,
+        screens = host.canReadVideo,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
@@ -149,7 +148,6 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Changes -> if (fleet.frame.third && fleet.panelOpen && fleet.panelOf == "changes" && !session.raw) fleet.panelOpen = false else openChanges()
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
         SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws) }
-        SessionAct.Issues -> if (ws != null) open { IssuesPage(fleet, host, ws.root) }
         SessionAct.Find -> target.session.openFind()
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
         SessionAct.Browser -> open { BrowserPage(host) }

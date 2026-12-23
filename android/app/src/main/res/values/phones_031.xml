@@ -4,7 +4,6 @@
     <string name="tab_agents">Agents</string>
     <string name="tab_inbox">Inbox</string>
     <string name="tab_tasks">Tasks</string>
-    <string name="tab_issues">Issues</string>
     <string name="list_all_computers">All Computers</string>
     <string name="add_computer_menu">Add a Computer…</string>
     <string name="list_new">New</string>

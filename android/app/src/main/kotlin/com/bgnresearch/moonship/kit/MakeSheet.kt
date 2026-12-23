@@ -39,7 +39,7 @@ import com.bgnresearch.moonship.shortWindow
 import com.bgnresearch.moonship.t
 import kotlinx.coroutines.launch
 
-/** A sheet as high as the window that makes something: a task, an issue, a comment. Its head has the way out, what it makes and the
+/** A sheet as high as the window that makes something: a tab, a commit, a pull request. Its head has the way out, what it makes and the
  * blue check that does it ([done] is what TalkBack calls that); only what is between the head and the [foot] scrolls, and the foot
  * stands on the keyboard. What stands in it brings its own margins, as on a page.
  *

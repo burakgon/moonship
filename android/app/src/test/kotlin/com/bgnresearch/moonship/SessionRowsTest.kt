@@ -28,10 +28,9 @@ class SessionRowsTest {
     private val bench: MenuRows.() -> Unit = { group { item("Bench", tag = "action-run-bench") { ran += "bench" } } }
 
     @Test fun aTerminalsMenuHasTheWorkspacesPlacesThenItsOwnThenItsNameAndItsEnd() {
-        val rows = session(SessionOffers(changed = "+4 −1", pull = "#12", issues = true, screens = true), bench)
+        val rows = session(SessionOffers(changed = "+4 −1", pull = "#12", screens = true), bench)
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
-            listOf("workspace-issues"),
             listOf("terminal-find", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
             listOf("tab-rename", "tab-close"),
         ), tags(rows))
@@ -45,10 +44,9 @@ class SessionRowsTest {
     /** What its agent tells of a conversation, how much of the work is shown and where it can go on are on the one page About; its other form
      * is at the session's foot. */
     @Test fun aChatsMenuHasAboutAndItsActionsAndNowhereFind() {
-        val rows = session(SessionOffers(chat = true, pull = "#12", issues = true, screens = true), bench)
+        val rows = session(SessionOffers(chat = true, pull = "#12", screens = true), bench)
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
-            listOf("workspace-issues"),
             listOf("chat-status", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
             listOf("tab-rename", "tab-close"),
         ), tags(rows))

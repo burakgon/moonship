@@ -30,7 +30,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -59,27 +58,6 @@ internal class FrameTest : Tour() {
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
     private fun dp(value: Int) = with(ui.density) { value * density }
     private fun chosen(tag: String) = node(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true
-
-    private fun atlas() = IssueProject(host, host.projects.listing.workspaces.first { it.folder.endsWith("/atlas") && it.folder == it.root })
-
-    private fun issues() {
-        tap(HomeTab.Issues.tag)
-        ui.waitForIdle()
-        main { (fleet.tabPage as IssuesPage).choose(atlas()) }
-        wait("issue-41")
-    }
-
-    /** Opens an issue from its row and waits until it was read. */
-    private fun issue(number: Long) {
-        tap("issue-$number")
-        waitFor("issue $number", 20_000) { (fleet.panel as? IssuePage)?.let { it.number == number && it.issue != null } == true }
-        ui.waitForIdle()
-    }
-
-    private fun comment() {
-        node("issue-list").performScrollToNode(hasTestTag("issue-comment"))
-        ui.waitForIdle()
-    }
 
     private fun task(): String {
         ui.waitUntil(12_000) { runCatching { tag("task-") }.isSuccess }
@@ -127,17 +105,12 @@ internal class FrameTest : Tour() {
         tap(HomeTab.Tasks.tag)
         tap(task())
         wait("task-page")
-        issues()
-        tap("issue-41")
-        wait("issue-list")
         tap(HomeTab.More.tag)
         tap("more-settings")
         wait("edit-key-bar")
         // And back through all of them.
         tap(HomeTab.Tasks.tag)
         wait("task-page")
-        tap(HomeTab.Issues.tag)
-        wait("issue-list")
         tap(HomeTab.Agents.tag)
         wait("terminal-${owner.id}")
         assertSame(owner, ui.runOnUiThread { session })
@@ -214,34 +187,42 @@ internal class FrameTest : Tour() {
     @Test fun aRowOpensItsPageBesideTheListAndWhatIsHalfWrittenInItWaits() {
         begin()
         unfold(951, 669)
-        issues()
-        issue(41)
-        assertTrue(chosen("issue-41"))
-        comment()
+        tap(HomeTab.Tasks.tag)
+        task()
+        val (first, second) = ui.runOnUiThread { host.schedule.tasks!!.take(2).map { "task-" + it.text("id") } }
+        val atlas = ui.runOnUiThread { host.projects.listing.workspaces.first { it.folder.endsWith("/atlas") && it.folder == it.root } }
+        /** A pull request as its row opens it, in the stead of what stands beside the list. */
+        fun pull(): PullPage {
+            main { fleet.openRow(PullPage(host, atlas, 128)) }
+            wait("pull-page")
+            return ui.runOnUiThread { fleet.panel as PullPage }
+        }
+        tap(first)
+        wait("task-page")
+        assertTrue(chosen(first))
+        val page = pull()
+        assertFalse(chosen(first))
         val words = "It also happens on the cover."
-        write("issue-comment")
-        node("issue-comment").performTextInput(words)
-        hide()
-        ui.waitForIdle()
+        main { page.comment = words }
         // The next row takes its stead, and the way back to the first one finds the comment.
-        issue(38)
-        assertTrue(chosen("issue-38"))
-        assertFalse(chosen("issue-41"))
+        tap(second)
+        wait("task-page")
+        assertTrue(chosen(second))
+        assertFalse(exists("pull-page"))
         assertFalse(ui.runOnUiThread { fleet.deep })
-        issue(41)
-        comment()
-        node("issue-comment").assertTextContains(words)
-        // Closed altogether and opened from its row again, on the folded device.
+        assertSame(page, pull())
+        assertEquals(words, ui.runOnUiThread { page.comment })
+        // Closed altogether and opened once more, on the folded device.
         folded()
         back()
-        wait("issue-38")
-        issue(41)
-        comment()
-        node("issue-comment").assertTextContains(words)
+        wait(first)
+        assertSame(page, pull())
+        assertEquals(words, ui.runOnUiThread { page.comment })
+        main { page.comment = "" }
     }
 
     /** Beside a list the head of a page has no arrow, since nothing lies under it. What a page shows over its own first level has its way
-     * back there too, and the one out of a form asks before the words go. */
+     * back there too. */
     @Test fun aSecondLevelInsideAPageHasItsWayBackBesideAListToo() {
         begin()
         unfold(951, 669)
@@ -257,25 +238,7 @@ internal class FrameTest : Tour() {
         shot("frame-second-level")
         ui.onNodeWithContentDescription(back).performClick()
         wait("theme-oled")
-        // The issues of a project, from its row's menu, with nothing else open.
-        main {
-            fleet.home()
-            fleet.open(IssuesPage(fleet, host, atlas().root))
-        }
-        wait("issues-new")
         ui.onAllNodesWithContentDescription(back).assertCountEquals(0)
-        tap("issues-new")
-        val words = "The list jumps"
-        write("issue-title")
-        node("issue-title").performTextInput(words)
-        hide()
-        ui.waitForIdle()
-        ui.onNodeWithContentDescription(back).performClick()
-        ui.waitForIdle()
-        node("issue-title").assertTextContains(words)
-        ui.onNodeWithContentDescription(back).performClick()
-        ui.waitForIdle()
-        assertFalse(exists("issue-title"))
         folded()
     }
 
@@ -321,6 +284,17 @@ internal class FrameTest : Tour() {
             assertNull(fresh.selected)
             assertEquals("", fresh.startWords.text.toString())
             third.clear()
+        }
+        // Nor does it where the place that was in front is one the app has no more.
+        val old = SavedStateHandle.createHandle(read, null)
+        for (key in old.keys()) old.get<Bundle>(key)?.takeIf { it.containsKey("place") }?.putString("place", "Issues")
+        val (fourth, later) = start(old)
+        waitFor("the computers of a later app", 10_000) { later.loaded }
+        main {
+            assertEquals(HomeTab.Agents, later.tab)
+            assertEquals(computer, later.selected?.id)
+            assertEquals("Fix the retry test", later.startWords.text.toString())
+            fourth.clear()
         }
     }
 

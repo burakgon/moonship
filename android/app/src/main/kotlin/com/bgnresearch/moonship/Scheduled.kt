@@ -433,7 +433,7 @@ internal fun everyMinutes(words: String): Long? {
 /** The days of a week a task runs on, Monday first, from its computer's mask (bit 0 Sunday … bit 6 Saturday). */
 internal fun weekDays(mask: Int): List<Int> = listOf(1, 2, 3, 4, 5, 6, 0).filter { mask and (1 shl it) != 0 }
 
-/** Who made a task or drafted an issue, in the phone's language: in Turkish by the table's maker rows, else as [madeBy];
+/** Who made a task, in the phone's language: in Turkish by the table's maker rows, else as [madeBy];
  * "a program" where the computer names no one. */
 @androidx.compose.runtime.Composable
 internal fun maker(by: String): String {

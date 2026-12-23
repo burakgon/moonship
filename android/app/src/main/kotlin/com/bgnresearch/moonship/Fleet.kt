@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
@@ -102,13 +101,12 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     val settings get() = app.settings
     val saved = mutableStateListOf<Computer>()
     private val stacks = PlaceStacks<Panel> { (it as? Closeable)?.close() }
-    /** The lists of Tasks and of Issues, made when their place is first chosen and kept from then on. */
-    private val roots = mutableStateMapOf<HomeTab, Panel>()
+    /** The list of Tasks, made when its place is first chosen and kept from then on. */
+    var taskList by mutableStateOf<TasksPage?>(null)
+        private set
     /** The place chosen in the bar or the rail. */
     var tab by mutableStateOf(HomeTab.Agents)
         private set
-    /** The page that is the list of this place, where the place has one of its own. */
-    val tabPage: Panel? get() = roots[tab]
     /** What is in front in this place: a page, or a sheet over it. */
     val panel: Panel? get() = stacks.front(tab)?.page
     /** The page under a sheet. */
@@ -296,13 +294,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
             stacks.pages(tab).forEach { (it as? PrivatePanel)?.hide() }
             selected?.selectedSession?.cancelInput()
         }
-        val list = roots[place]
-        when {
-            list is IssuesPage -> list.again(open = stacks.pages(place).isNotEmpty())
-            list != null -> Unit
-            place == HomeTab.Tasks -> roots[place] = TasksPage(this)
-            place == HomeTab.Issues -> roots[place] = IssuesPage(this)
-        }
+        if (place == HomeTab.Tasks && taskList == null) taskList = TasksPage(this)
         tab = place
         selected?.showWorkspace(place.holdsWork)
     }
@@ -511,7 +503,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         connectivity?.unregisterNetworkCallback(listener)
         app.unregisterReceiver(battery)
         stacks.drop { true }
-        roots.values.forEach { (it as? Closeable)?.close() }
+        (taskList as? Closeable)?.close()
         saved.forEach { it.close() }
     }
 

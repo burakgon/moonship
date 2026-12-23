@@ -99,7 +99,7 @@ internal abstract class ProjectClient : EmulatorClient() {
 
     private companion object {
         /** What only the session's "…" has. */
-        val MENU = setOf("workspace-changes", "workspace-files", "workspace-pull", "workspace-issues", "workspace-actions", "workspace-browser",
+        val MENU = setOf("workspace-changes", "workspace-files", "workspace-pull", "workspace-actions", "workspace-browser",
             "workspace-screens", "workspace-full", "terminal-find", "as-chat", "chat-status", "panel-toggle")
     }
 }

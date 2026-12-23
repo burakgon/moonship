@@ -23,7 +23,7 @@ internal class EngineWords(table: String) {
     private val placed = ArrayList<Placed>()
     /** The keys with a place that are more than one sentence: "%s was not started. Its folder is not trusted." */
     private val across = ArrayList<Placed>()
-    /** Who made a task or drafted an issue, in the computer's three forms: said only where a maker stands, as a place of
+    /** Who made a task, in the computer's three forms: said only where a maker stands, as a place of
      * another key or by [maker], never as a sentence of its own ("Codex in Terminal 3 is working. …" is not a maker). */
     private val makers = ArrayList<Placed>()
     private var anyTerminal: String? = null

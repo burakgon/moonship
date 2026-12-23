@@ -5,13 +5,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import org.junit.Assert.assertEquals
@@ -27,56 +22,6 @@ internal class FrameFaultsTest : Tour() {
         hide()
         ui.activityRule.scenario.recreate()
         ui.waitForIdle()
-    }
-
-    private val issues get() = fleet.tabPage as? IssuesPage
-
-    @Test fun theWordsOfANewIssueOutliveANewActivityBackAndAnotherPlace() {
-        begin()
-        tap(HomeTab.Issues.tag)
-        ui.waitForIdle()
-        main {
-            val atlas = host.projects.listing.workspaces.first { it.folder.endsWith("/atlas") && it.folder == it.root }
-            issues!!.choose(IssueProject(host, atlas))
-        }
-        waitFor("the issues", 20_000) { issues?.listing != null }
-        tap("issues-new")
-        val words = "Retry uploads after the phone wakes"
-        node("issue-title").performTextInput(words)
-        recreate()
-        node("issue-title").assertTextContains(words)
-        // Back asks what is to become of them, as it did before the activity was made anew, and leaves the page where it is.
-        back()
-        ui.waitForIdle()
-        assertEquals(HomeTab.Issues, ui.runOnUiThread { fleet.tab })
-        assertNotNull(ui.runOnUiThread { issues?.form })
-        node("issue-title").assertTextContains(words)
-        // Whoever looks something up in another place finds them again.
-        tap(HomeTab.Tasks.tag)
-        ui.waitForIdle()
-        tap(HomeTab.Issues.tag)
-        ui.waitForIdle()
-        node("issue-title").assertTextContains(words)
-    }
-
-    @Test fun theCrossOfANewIssueAsksBeforeItsWordsGo() {
-        begin()
-        tap(HomeTab.Issues.tag)
-        ui.waitUntil(20_000) { exists("issues-new") }
-        tap("issues-new")
-        val words = "Retry uploads after the phone wakes"
-        write("issue-title")
-        node("issue-title").performTextInput(words)
-        hide()
-        ui.waitForIdle()
-        val cross = context.getString(R.string.back)
-        ui.onNodeWithContentDescription(cross).performClick()
-        ui.waitForIdle()
-        node("issue-title").assertTextContains(words)
-        ui.onNodeWithText(context.getString(R.string.issue_leave)).assertIsDisplayed()
-        ui.onNodeWithContentDescription(cross).performClick()
-        ui.waitForIdle()
-        assertFalse(exists("issue-title"))
     }
 
     /** The rows of the list that are seen, by their tags, and where each begins. */

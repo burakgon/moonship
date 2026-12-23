@@ -1,7 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertEquals
@@ -10,23 +8,10 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The frame as it stands on a size of window: the five places, a list beside what is open, what is said in passing, Full Screen; and
+/** The frame as it stands on a size of window: the places, a list beside what is open, what is said in passing, Full Screen; and
  * the same on a device that is opened, folded and turned while something is written. Run with the sample work, `sample twob`. */
 internal class TourFrame : Tour() {
     private fun host() = ui.runOnUiThread { host }
-    private fun atlas(): IssueProject = ui.runOnUiThread {
-        IssueProject(host, host.projects.listing.workspaces.first { it.folder.endsWith("/atlas") && it.folder == it.root })
-    }
-
-    private fun issues() {
-        tap(HomeTab.Issues.tag)
-        ui.waitForIdle()
-        val project = atlas()
-        main { (fleet.tabPage as IssuesPage).choose(project) }
-        waitFor("the issues", 20_000) { (fleet.tabPage as? IssuesPage)?.listing?.optJSONArray("issues")?.length().let { it != null && it > 0 } }
-        ui.waitForIdle()
-    }
-
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
 
     /** Asks for the open tab to be closed, and says yes where it is asked back. */
@@ -37,7 +22,7 @@ internal class TourFrame : Tour() {
         part("places") {
             for (place in HomeTab.entries) {
                 tap(place.tag)
-                shot("frame-" + place.name.lowercase(), if (place == HomeTab.Issues) 1_900 else 700)
+                shot("frame-" + place.name.lowercase(), 700)
             }
         }
         part("beside") {
@@ -45,15 +30,6 @@ internal class TourFrame : Tour() {
             ui.waitUntil(8_000) { exists("tasks-list") && runCatching { tag("task-") }.isSuccess }
             tap(tag("task-").takeIf { it.removePrefix("task-").isNotEmpty() } ?: "tasks-list")
             shot("frame-task", 600)
-        }
-        part("issue") {
-            issues()
-            tap("issue-41")
-            shot("frame-issue", 1_500)
-            node("issue-list").performScrollToNode(hasTestTag("issue-comment"))
-            node("issue-comment").performTextInput("It also happens on the cover.")
-            write("issue-comment")
-            shot("frame-issue-written")
         }
         part("settings") {
             tap(HomeTab.More.tag)

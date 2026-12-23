@@ -102,12 +102,12 @@ internal class PhonesFourTest : ProjectClient() {
         return room
     }
 
-    /** Point 1: the list with its head and the five tabs, Inbox, Tasks, Issues and More. */
+    /** Point 1: the list with its head and the places, Inbox, Tasks and More. */
     @Test fun tabs() = shooting("tabs") {
         home()
         Thread.sleep(1_500)
         shot("tab-agents")
-        for (tab in listOf(HomeTab.Inbox, HomeTab.Tasks, HomeTab.Issues, HomeTab.More)) {
+        for (tab in listOf(HomeTab.Inbox, HomeTab.Tasks, HomeTab.More)) {
             tap(tab.tag)
             Thread.sleep(2_500)
             shot("tab-" + tab.name.lowercase())

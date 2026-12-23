@@ -298,7 +298,7 @@ private fun PlaceList(fleet: Fleet, beside: Boolean) {
     when (fleet.tab) {
         HomeTab.Agents -> Home(fleet, beside)
         HomeTab.Inbox -> InboxPage(fleet)
-        HomeTab.Tasks, HomeTab.Issues -> fleet.tabPage?.let { page -> CompositionLocalProvider(LocalAsTab provides true) { PageScreen(fleet, page) } }
+        HomeTab.Tasks -> fleet.taskList?.let { page -> CompositionLocalProvider(LocalAsTab provides true) { PageScreen(fleet, page) } }
         HomeTab.More -> MorePage(fleet, beside)
     }
 }
@@ -309,7 +309,6 @@ private fun NothingOpen(place: HomeTab) {
     val words = when (place) {
         HomeTab.Agents, HomeTab.Inbox -> R.string.wide_choose
         HomeTab.Tasks -> R.string.frame_choose_task
-        HomeTab.Issues -> R.string.frame_choose_issue
         HomeTab.More -> R.string.frame_choose_row
     }
     Column(Modifier.fillMaxSize().padding(32.dp).testTag("nothing-open"), horizontalAlignment = Alignment.CenterHorizontally,

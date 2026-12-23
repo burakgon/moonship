@@ -36,8 +36,6 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is PullPage -> PullScreen(fleet, page)
         is TasksPage -> TasksScreen(fleet, page)
         is TaskPage -> TaskScreen(fleet, page)
-        is IssuesPage -> IssuesScreen(fleet, page)
-        is IssuePage -> IssueScreen(fleet, page)
         is PullsPage -> PullsScreen(fleet, page)
         is ProjectsPage -> ProjectsScreen(fleet, page)
         is Overlay -> Unit
@@ -109,8 +107,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is MarkupPage -> destination.host
     is PullPage -> host
     is TaskPage -> host
-    is IssuePage -> project.host
-    is TasksPage, is IssuesPage, is PullsPage, is ProjectsPage -> null
+    is TasksPage, is PullsPage, is ProjectsPage -> null
     is NewTab -> host
     is StartForm -> host
     is TaskForm -> host

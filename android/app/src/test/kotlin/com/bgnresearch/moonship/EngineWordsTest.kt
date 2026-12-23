@@ -68,8 +68,7 @@ class EngineWordsTest {
         assertEquals("main içinden a.rs tutuldu.", odd.say("Kept a.rs from main."))
     }
 
-    /** Who made a task or drafted an issue, in the computer's three forms (`tasks::caller`), said in Turkish wherever a
-     * phone shows one, and nowhere else. */
+    /** Who made a task, in the computer's three forms (`tasks::caller`), said in Turkish wherever a phone shows one, and nowhere else. */
     @Test fun aMakerIsSaidWhereAMakerStands() {
         assertEquals("Terminal 24 içindeki bir program", words.maker("A program in Terminal 24"))
         assertEquals("Terminal 24 içindeki bir program", words.maker("a program in Terminal 24"))
@@ -80,13 +79,11 @@ class EngineWordsTest {
         for (other in listOf("Terminal 7", "Claude Code", "Codex in Terminal three", "It is on its way. Codex in Terminal 3", "")) {
             assertEquals(other, null, words.maker(other))
         }
-        // The list's row and a task's page, as the coordinator has them, and a draft's row.
+        // On a task's page.
         val tr = File("src/main/res/values-tr/tasks_029.xml").readText()
         fun string(name: String) = Regex("<string name=\"$name\">([^<]*)</string>").find(tr)!!.groupValues[1].replace("\\'", "'")
         assertEquals("Oluşturan: Terminal 24 içindeki bir program. Çalışabilmesi için açın.",
             String.format(string("task_made_waiting"), words.maker("A program in Terminal 24")))
-        assertEquals("Taslak: Terminal 24 içindeki bir program · gönderilmedi",
-            String.format(string("issue_draft_by"), words.maker("A program in Terminal 24")))
         // The bell's entry the computer titles, its maker said too.
         assertEquals("Oluşturan: Terminal 24 içindeki bir program", words.say("Made by a program in Terminal 24"))
         assertEquals("Oluşturan: Terminal 3 içindeki Codex", words.say("Made by Codex in Terminal 3"))
