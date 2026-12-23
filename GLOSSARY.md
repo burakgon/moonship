@@ -339,7 +339,7 @@ The folders Git ignores, such as `node_modules`, that a new **Workspace** of a P
 _Avoid_: shared folders, symlinked deps
 
 **Project variables**:
-`NAME=value` pairs a **Project** gives every Terminal, Agent, **Action** and **Setup** of its folder and its **Workspaces**. They are kept on its computer, and a **Profile**'s value of the same name wins (ADR-0036).
+`NAME=value` pairs a **Project** gives every Terminal, Agent, **Action** and **Setup** of its folder and its **Workspaces**. They are kept on its computer, and a **Profile**'s value of the same name wins (ADR-0036). Codex's commands have them in a **Chat**, but not in a **Terminal**, where they run in the one server of all projects.
 _Avoid_: env file, secrets
 
 **Ports of a workspace**:

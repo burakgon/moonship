@@ -125,7 +125,9 @@ impl ProjectsPage {
                 self.along_parts(form, told, about);
             }
             2 => {
-                Self::about_line(form, &format!("Given to every Terminal, agent and action of {}.", visible(name)));
+                let words = format!("Given to every Terminal, agent and action of {}. Codex’s commands have them in a chat, but not in a Terminal.", visible(name));
+                form.words(&words, Ink::Secondary, Style::Message, 3);
+                form.y += form.px(4.);
                 self.env_parts(form);
             }
             3 => self.action_parts(form, section, root, name),

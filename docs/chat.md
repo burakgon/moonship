@@ -78,14 +78,16 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   hears of after `until` it does not do.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
-  conversation begun as the title last said no name, or the only one that has the title's name in that project, and
-  none where two could be meant. So it does where a Codex takes back what it told (0.38), though it shows the same one
-  still: until the end of a turn that may do other things than the one before, and for as long as it may write
-  everywhere, as it is not to be brought back by that command then. An Antigravity is there with the conversation
-  whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own server is heard. A follower
-  joins either's server as one more client (ADR-0023): nothing is typed into the Terminal but, since 0.38, `/resume
-  ID` and `/clear`, by which a Codex there shows another conversation when its chat is asked to go back or to begin a
-  new one.
+  conversation begun as the title last said no name, or the only one that has the title's name in that project, and none
+  where two could be meant. So it does where a Codex takes back what it told (0.38), though it shows the same one still:
+  until the end of a turn that may do other things than the one before, and for as long as it may write everywhere, as
+  it is not to be brought back by that command then. And so it does where Moonship has it leave out another project's
+  variables (`--remote unix:// -c shell_environment_policy…`), which keeps it from telling: what is found is kept as if
+  it had told, so that it is resumed after a reboot and its chat knows what the Terminal showed last. An Antigravity is
+  there with the conversation whose lock (`presence/ID.lock`) it keeps open, while it has written down where its own
+  server is heard. A follower joins either's server as one more client (ADR-0023): nothing is typed into the Terminal
+  but, since 0.38, `/resume ID` and `/clear`, by which a Codex there shows another conversation when its chat is asked
+  to go back or to begin a new one.
   `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what a hold keeps waiting goes on, `{"do":"go"}`;
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
@@ -165,7 +167,10 @@ A chat of Codex's own (0.23) is held at the server every Codex of the person sha
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and
 begins its conversation there (`thread/start`, in the chat's folder) with the first message, which is the journal's
 `session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
-else is chosen for Codex: its own settings say how it may work. A turn of Plan First begins with `approvalPolicy`
+else is chosen for Codex: its own settings say how it may work. The conversation's `config` gives its commands the
+variables of its project and the ports of its workspace (`shell_environment_policy.set`), and leaves out by name what
+the server has of another project (`exclude`, or `filters` where the person uses those); a Codex that does not take that
+begins nothing where something of another project would stay. A turn of Plan First begins with `approvalPolicy`
 `never` and a `readOnly` sandbox whatever was chosen, since Codex's own Plan mode sets no sandbox, and once it ends the
 thread is told the access choice again unless a message waits to begin the next turn. A mode holds from the moment
 it is chosen: until Codex tells it back (`thread/settings/updated`), the next turn carries it as its
@@ -175,7 +180,8 @@ Codex no longer has (a thread without a turn is not kept) is a note, "Codex no l
 said stays here; the next message begins a new one.", and the next message does. `can` has "terminal": `form
 terminal` puts Codex's own program in the Terminal, in the conversation's folder (`codex resume THREAD`, before the first
 message `codex` with the model chosen, whose conversation, begun in the chat's folder as it starts, is the chat's once
-something is said in it), as one more client of the same server, without stopping a turn or asking;
+something is said in it), as one more client of the same server, without stopping a turn or asking; its command line
+has the names left out for what is begun there, and never a value;
 what is sent meanwhile goes on to the server, and the Terminal shows it, too. `form chat` ends that program, and the
 chat goes on, a turn and all. Its own sub-agents' questions are answered in the chat. When the server goes, it is
 started again and the conversation joined again, what came meanwhile told once; a turn it cut, which Codex keeps

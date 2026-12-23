@@ -2893,6 +2893,23 @@ mod tests {
     }
 
     #[test]
+    fn the_variables_say_who_has_them_and_that_codex_has_them_in_a_chat_alone_in_any_window() {
+        for name in ["orbit", "the shop and all of its many small services"] {
+            for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((1000, 740), 1.), ((560, 420), 1.), ((360, 600), 1.)] {
+                let mut page = page(Pick::Project("/code/orbit".into()));
+                page.sections[0].projects[0].name = name.into();
+                page.showing = 2;
+                page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, size, scale));
+                let parts = page.lay_out(size, scale).parts;
+                let lines: Vec<(&str, i32)> = parts.iter().filter_map(|(part, r)| if let Part::Words(words, _, Style::Message) = part { Some((words.as_str(), r.width)) } else { None }).collect();
+                let all = lines.iter().map(|(words, _)| *words).collect::<Vec<_>>().join(" ");
+                assert!(all.contains(&format!("Given to every Terminal, agent and action of {name}. Codex’s commands have them in a chat, but not in a Terminal.")), "{size:?}: {all}");
+                assert!(lines.iter().all(|(words, room)| wide(Style::Message, words, scale) <= *room), "{size:?}: cut: {lines:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_button_of_the_page_is_in_title_case() {
         let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
         let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));

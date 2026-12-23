@@ -162,8 +162,11 @@ The gear on a project's row, **Project Settings**, opens its page in
 Work**, **Setup**, **Variables**, **Actions**, **Git Hooks**, **Cleanup** and
 **Name and Mark**. **New Work** says what new work starts with, where it
 goes, how its branch is named and what it starts from, and where each of
-these comes from: “From all projects”, or “Set for orbit” with **Reset**. A
-variable can be ticked **Hidden**, and **Import .env…** takes a file. The
+these comes from: “From all projects”, or “Set for orbit” with **Reset**.
+Every terminal, agent and action of the project is given its variables;
+Codex’s commands have them in a chat, [but not in a
+terminal](#codex-its-ports-and-its-variables). A variable can be ticked
+**Hidden**, and **Import .env…** takes a file. The
 **…** menu holds **Show in Finder**, **Publish to GitHub…**, **Pin to Top**,
 **Archive**, **Clean Up Workspaces…** and **Remove from Moonship…**, as the
 project's menu in the list has it: it names the tabs that close, the rows that
@@ -273,13 +276,33 @@ project’s page, or take away the tick **Give each workspace ports of its own**
 there. A `PORT` of yours always wins, whether the project, an agent’s profile or
 your shell sets it.
 
-Codex in a terminal is told its ports in words, or the `PORT` you set, as the
-commands of all your Codex run in one server. In a chat it has them as every
-agent does. If you type `codex` yourself in a workspace’s shell while no other
-runs, that server starts with this workspace’s `PORT` and every other Codex
-finds it there, also in a project’s own folder; one you start from Moonship
-leaves it out. [Why it works this
-way](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md).
+### Codex, its ports and its variables
+
+The commands of all your Codex run in one server in the background, whichever
+project they are for. Moonship keeps the variables of one project out of the
+commands of another there:
+
+| Codex | The project’s variables | The workspace’s ports |
+|---|---|---|
+| In a chat | It has them | It has them |
+| In a terminal | It does not have them | It is told them in words, or the `PORT` you set |
+| In a terminal, by itself: `--no-daemon` among the arguments of its profile | It has them, and no chat beside it | It is told them in words, or the `PORT` you set |
+
+If you type `codex` yourself in a project’s shell while no other runs, the
+server starts with what that shell has, the project’s variables and the
+workspace’s `PORT`, and every other Codex you type yourself finds them there,
+also in another project. The commands of one that you start from Moonship go
+without them, and a server that it starts has none.
+
+Codex’s MCP servers, its hooks and its `notify` program have what that server
+has, whichever project they work for: no project’s variables where Moonship
+started it, those of that shell where you did by typing `codex`. Put a key that
+one of them needs under the variables of Codex’s [profile](agents.md#profiles),
+or into your shell’s files.
+
+Why it works this way: [the
+ports](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md), [the
+variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-value-wins.md).
 
 ## Work in it
 
