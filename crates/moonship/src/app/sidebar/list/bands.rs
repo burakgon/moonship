@@ -7,9 +7,14 @@ use super::*;
 
 /// How tall a group's heading is, in points, and where its name begins.
 pub(super) const HEIGHT: f64 = 30.;
-const NAME: f64 = 44.;
+pub(super) const NAME: f64 = 44.;
 /// How far from its ends what it shows stands.
 const PAD: f64 = 9.;
+
+/// The colour of a group's dot.
+pub(super) fn dot(hue: Option<usize>, theme: &Theme) -> Rgb {
+    hue.map_or(theme.chrome.secondary, |hue| theme.dot(hue))
+}
 
 /// A group's heading, as its menu is made from it: its computer, its id and
 /// what it is called.
@@ -142,11 +147,7 @@ impl Bar {
         let arrow = if sum.is_some() { Icon::Right } else { Icon::Down };
         p.sized(Rect { x: r.x + p.px(PAD), width: p.px(11.), ..r }, arrow, 11., c.secondary);
         let side = p.px(8.);
-        let dot = match told.hue {
-            Some(hue) => theme.dot(hue),
-            None => c.secondary,
-        };
-        p.fill(Rect { x: r.x + p.px(28.), y: r.y + (r.height - side) / 2, width: side, height: side }, 4., tint(dot, 0xff));
+        p.fill(Rect { x: r.x + p.px(28.), y: r.y + (r.height - side) / 2, width: side, height: side }, 4., tint(dot(told.hue, theme), 0xff));
         let mut end = r.x + r.width - p.px(PAD);
         if let Some(sum) = &sum {
             if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {

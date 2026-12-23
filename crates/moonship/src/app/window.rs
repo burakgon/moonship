@@ -1954,6 +1954,9 @@ impl Viewer {
     /// it was pressed in, wherever it goes: over the Sidebar and the panel
     /// what it chooses there goes on, and is let go there.
     fn held_there(&mut self, view: View, event: &Event) -> bool {
+        if self.puts_back(view, event) {
+            return true;
+        }
         let Event::Mouse(mouse) = event else { return false };
         match mouse.kind {
             MouseKind::Down => {
@@ -3889,6 +3892,7 @@ impl Viewer {
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
+        self.tend_dragged(view);
         // A selection held past its Terminal's edge goes on in the history.
         if let Some(Pressed::Pane(i)) = self.pressed && let Some(pane) = self.panes.get_mut(i) {
             pane.pull_on(view);
@@ -4100,6 +4104,7 @@ impl Viewer {
         if covers && !middle && self.renaming.is_none() && let Some(bar) = self.bar.as_ref().filter(|bar| bar.peeking()) {
             bar.list_over(&self.theme, &mut over);
             bar.frame_marks(&self.theme, &mut over);
+            bar.grip_marks(&self.theme, &mut over);
             framed = over.len();
         }
         if veiled && self.screen.is_none() && let Some(bar) = &self.bar {

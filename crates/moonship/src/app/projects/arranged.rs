@@ -145,11 +145,6 @@ impl Projects {
         Ok(order)
     }
 
-    /// Whether a change moves anything.
-    pub fn moves(&self, words: &[&str]) -> bool {
-        self.after(words, "").is_ok_and(|order| order != self.order())
-    }
-
     /// Changes the list in the words of the computer's own command: here at
     /// once, and there as soon as what was changed before it is answered.
     /// Of a group it makes, the id it goes by; or why it cannot be done,
@@ -351,7 +346,6 @@ mod tests {
         assert_eq!(projects.arrange(&["order", "/a", "after", "/b"]), Ok(None));
         assert_eq!(stands(&projects), "/c /b /a");
         // Where nothing would move, nothing is asked.
-        assert!(!projects.moves(&["order", "/a", "after", "/b"]) && projects.moves(&["order", "/a", "before", "/b"]));
         assert_eq!(projects.arrange(&["order", "/a", "after", "/b"]), Ok(None));
         assert_eq!(asked(&mut projects), ["order", "/c", "before", "/a"]);
         assert!(projects.next_change().is_none());

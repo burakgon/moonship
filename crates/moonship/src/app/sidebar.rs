@@ -41,7 +41,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Banded, Group, Heading, How, Notice, Thing, State};
+pub use list::{Action, Banded, Group, Heading, How, Landing, Notice, Thing, State};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
@@ -2587,6 +2587,7 @@ impl Bar {
             marks.push(filled(rect, 8., self.scale, tint(c.lifted, 255)));
             self.tab_face(&if drag.whole { self.split_of(drag.id) } else { vec![drag.id] }, rect, c.label, theme, &mut marks);
         }
+        self.grip_marks(theme, &mut marks);
         marks
     }
 

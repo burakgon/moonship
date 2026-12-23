@@ -35,7 +35,7 @@ pub(super) enum Top {
 impl Entry {
     /// Whether it is a row a person moves: one of its project's, where it
     /// was added, and not on its way, put away or lifted by a pin.
-    fn moves(&self) -> bool {
+    pub(super) fn moves(&self) -> bool {
         !self.own && !self.temp && !self.pinned && self.start.is_none() && self.put.is_none()
     }
 }
@@ -43,13 +43,13 @@ impl Entry {
 impl Group {
     /// The group a project is in, by its place among them, also where it
     /// stands on top of the list.
-    fn band_of(&self, root: &str) -> Option<usize> {
+    pub(super) fn band_of(&self, root: &str) -> Option<usize> {
         self.bands.iter().position(|band| band.projects.iter().any(|project| project == root))
     }
 
     /// The project whose heading is that of a row, where its computer has
     /// it: not one that is only on its way.
-    fn project(&self, first: usize) -> Option<&Entry> {
+    pub(super) fn project(&self, first: usize) -> Option<&Entry> {
         self.block(first).iter().any(|entry| entry.start.is_none() && !entry.temp).then(|| &self.rows[first])
     }
 }
@@ -61,7 +61,7 @@ impl Bar {
         self.list.seeing.filter == tidy::Filter::All
     }
 
-    fn in_folded_band(&self, group: &Group, entry: &Entry) -> bool {
+    pub(super) fn in_folded_band(&self, group: &Group, entry: &Entry) -> bool {
         entry.grouped.is_some_and(|band| self.list.away(&group.name, &group.bands[band].id))
     }
 
@@ -125,7 +125,12 @@ impl Bar {
     }
 
     /// Where the row or the heading of a thing stands.
-    fn thing_rect(&self, computer: &str, thing: &Thing) -> Option<Rect> {
+    pub(super) fn thing_rect(&self, computer: &str, thing: &Thing) -> Option<Rect> {
+        self.thing_place(computer, thing).map(|at| self.list.places[at].rect)
+    }
+
+    /// And which of the list's places that is.
+    pub(super) fn thing_place(&self, computer: &str, thing: &Thing) -> Option<usize> {
         let is = |place: &&Place| {
             let of = |at: usize| self.list.groups.get(at).filter(|group| group.name == computer);
             match (place.kind, thing) {
@@ -135,7 +140,7 @@ impl Bar {
                 _ => false,
             }
         };
-        self.list.places.iter().find(is).map(|place| place.rect)
+        self.list.places.iter().position(|place| is(&place))
     }
 
     /// Scrolls the list no further than it takes to see where a thing

@@ -381,6 +381,8 @@ if ($version eq "0.37") { @asks = (); @tells = () }
 # refused as any word it does not know: `kinds` is changed so.
 my $before31 = $version eq "0.30";
 if ($before31) { @asks = (); @tells = () }
+# Before 0.38 the list has no order of its own and no groups.
+push @asks, qw(order groups); push @tells, "projectOrder";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each

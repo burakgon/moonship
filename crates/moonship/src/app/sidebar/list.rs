@@ -10,10 +10,12 @@ use crate::rows::{Mark as Placed, Put, Row};
 use std::fmt::Write as _;
 
 mod bands;
+mod dragging;
 mod moving;
 mod temp;
 
 pub use bands::Banded;
+pub use dragging::Landing;
 pub use moving::Thing;
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
@@ -583,6 +585,8 @@ pub struct List {
     /// The heading whose fold was changed last: by its computer, and by what
     /// it is folded by.
     turned: Option<(String, String)>,
+    /// What a press on a heading or a row holds, dragged or not yet.
+    grip: Option<dragging::Grip>,
 }
 
 impl Default for List {
@@ -604,6 +608,7 @@ impl Default for List {
             anchor: None,
             temps: Default::default(),
             turned: None,
+            grip: None,
         }
     }
 }
@@ -1765,6 +1770,7 @@ impl Bar {
                 self.place_marks(place, hovered, theme, marks);
             }
         }
+        self.aim_marks(theme, marks);
         // Rows pass under the lines that stay, and end in the list's box:
         // what stands under it covers all of a row that reaches past it,
         // as no row is higher than it.
@@ -2441,6 +2447,7 @@ impl Bar {
             }
         }
         self.describe_tidy(out);
+        self.describe_grip(out);
     }
 }
 

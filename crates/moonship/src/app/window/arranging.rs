@@ -5,7 +5,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{NAMING, Projects, not_there, older_there};
-use crate::app::sidebar::{Action, Banded, Thing};
+use crate::app::sidebar::{Action, Banded, Landing, Thing};
 use crate::projects::settings::COLORS;
 
 /// What a menu changes in the list of a computer.
@@ -90,9 +90,78 @@ impl Viewer {
         view.waker().wake();
     }
 
+    /// Nothing of the list or the strip is held any more: what was dragged
+    /// in the list is where it was.
+    pub(super) fn hold_nothing(&mut self, view: View) {
+        self.held = None;
+        if self.bar.as_mut().is_some_and(Bar::put_back) {
+            view.request_frame();
+        }
+    }
+
+    /// The pointer went on with the button held on something of the list:
+    /// whether that is dragged by now.
+    pub(super) fn drags_on(&mut self, view: View, x: f64, y: f64) -> bool {
+        let far = DRAG * self.glyphs.scale;
+        if !self.bar.as_mut().is_some_and(|bar| bar.drag_on(x, y, far)) {
+            return false;
+        }
+        // Nothing it passes over is lit.
+        self.forget_pointer(view);
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+        true
+    }
+
+    /// What is dragged is let go of: it goes where the line or the ring is,
+    /// and stays where it was if there is none.
+    pub(super) fn drop_dragged(&mut self, view: View) {
+        view.request_frame();
+        let Some((computer, thing, landing)) = self.bar.as_mut().and_then(Bar::let_fall) else { return };
+        match landing {
+            Landing::Moved(words) => {
+                self.arrange(view, &computer, &words.iter().map(String::as_str).collect::<Vec<_>>());
+            }
+            // Two projects put together are a group from now on; what it is
+            // called is written next, and Esc leaves it with this name.
+            Landing::With(project) => {
+                let name = self.projects_of(&computer).map(Projects::free_name).unwrap_or_default();
+                if let Some(id) = self.arrange(view, &computer, &["groups", "new", &name, &project, thing.word()]) {
+                    self.write_group_name(view, &computer, &id);
+                }
+            }
+        }
+    }
+
+    /// Esc puts back what is dragged in the list, whatever is in front.
+    pub(super) fn puts_back(&mut self, view: View, event: &Event) -> bool {
+        matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing)
+            && self.bar.as_ref().is_some_and(|bar| bar.drags_in().is_some())
+            && self.let_go(view)
+    }
+
+    /// A frame of what is dragged: the list goes on under it at its ends,
+    /// and it is put back once nothing holds it.
+    pub(super) fn tend_dragged(&mut self, view: View) {
+        let held = self.held.is_some();
+        let Some(bar) = &mut self.bar else { return };
+        if !held {
+            bar.put_back();
+        } else if bar.scroll_under(Instant::now()) {
+            view.request_frame();
+        }
+    }
+
     /// Says why a computer did not change its list: it stands there again as
-    /// that computer has it.
+    /// that computer has it. And why what is dragged there goes nowhere,
+    /// once that computer is gone.
     pub(super) fn tend_arranging(&mut self, view: View) {
+        if let Some(computer) = self.bar.as_ref().and_then(Bar::drags_in).map(str::to_owned)
+            && let Err(why) = self.projects_to_arrange(&computer).map(drop)
+        {
+            self.let_go(view);
+            self.tell_failure(view, &why);
+        }
         let mut why = self.bar.as_mut().and_then(|bar| bar.projects.refusal());
         for route in self.fleet.routes() {
             why = why.or_else(|| self.fleet.bar_mut(&route)?.projects.refusal());
