@@ -43,6 +43,14 @@ fn orbit(host: &Client, names: &[&str]) -> Vec<Made> {
     }).collect()
 }
 
+/// One test with servers at a time, until its own are gone. Each test has a
+/// Core of its own, and two Cores that do not know of each other give their
+/// first workspaces the same ten.
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 struct Made {
     name: String,
     port: u16,
@@ -117,6 +125,7 @@ impl Drop for Holder {
 /// workspace beside it.
 #[test]
 fn a_servers_port_is_on_its_button_its_pages_tab_and_in_search_with_its_workspace() {
+    let _turn = turn();
     let host = Client::new();
     let made = orbit(&host, &["Retry", "Status"]);
     // No room for a page beside a Terminal: it is a tab after it.
@@ -153,6 +162,7 @@ fn a_servers_port_is_on_its_button_its_pages_tab_and_in_search_with_its_workspac
 /// gives the workspace another ten and starts the action again.
 #[test]
 fn a_port_another_program_has_is_named_and_other_ports_start_the_action_again() {
+    let _turn = turn();
     let host = Client::new();
     let made = orbit(&host, &["Retry"]).remove(0);
     let held = Holder::at(made.port);
@@ -190,6 +200,7 @@ fn a_port_another_program_has_is_named_and_other_ports_start_the_action_again() 
 /// line goes to that Terminal instead of moving the workspace.
 #[test]
 fn a_port_a_terminal_of_the_workspace_has_is_shown_there() {
+    let _turn = turn();
     let host = Client::new();
     let made = orbit(&host, &["Retry"]).remove(0);
     host.ok(&["write", &made.shell, "python3 -I -u serve.py\r"]);
@@ -209,6 +220,7 @@ fn a_port_a_terminal_of_the_workspace_has_is_shown_there() {
 /// workspaces, and gives each the same again.
 #[test]
 fn the_tick_under_the_variables_gives_a_projects_workspaces_ports_or_none() {
+    let _turn = turn();
     let host = Client::new();
     let made = orbit(&host, &["Retry"]).remove(0);
     let mut app = window(&host, "1400 1000");
