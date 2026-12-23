@@ -95,6 +95,8 @@ mod tabs;
 mod usage_card;
 #[path = "talking.rs"]
 mod talking;
+#[path = "telling.rs"]
+mod telling;
 #[path = "temp.rs"]
 mod temp;
 #[path = "text_size.rs"]

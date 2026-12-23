@@ -791,6 +791,15 @@ impl Panel for Sheet {
         if let Some((words, _)) = &self.notice {
             let _ = writeln!(out, "parity-notice {words}");
         }
+        for (n, line) in self.all().iter().enumerate() {
+            let (words, buttons) = match line {
+                Line::Heading(words) | Line::Meter(_, words, _) | Line::Choices(words, _) | Line::Field(words, _) => (words.clone(), &[][..]),
+                Line::Say(words, _, buttons) => (words.clone(), &buttons[..]),
+                Line::Row(row) => ([&row.title, &row.note, &row.under, &row.value].into_iter().filter(|words| !words.is_empty()).cloned().collect::<Vec<_>>().join(" | "), &row.buttons[..]),
+            };
+            let buttons: String = buttons.iter().map(|b| format!(" [{}]", b.label)).collect();
+            let _ = writeln!(out, "parity-line {n} {}{buttons}", words.replace('\n', " "));
+        }
         for (spot, b) in &self.hits {
             let name = match spot {
                 Spot::Name => "parity-name".to_owned(),

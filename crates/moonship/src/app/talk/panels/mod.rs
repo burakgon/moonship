@@ -372,3 +372,25 @@ pub fn read(talk: &mut Talk) {
     talk.panel = None;
     open(talk, of);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_is_offered_for_its_kinds_or_the_total_alone_and_only_where_the_chat_says_so() {
+        let facts = |can: &str| J::parse(&format!(r#"{{"can":[{can}],"context":{{"used":1,"of":2}}}}"#)).unwrap();
+        // A chat's program of before says neither word, whatever it tells of
+        // how full it is: the card about the conversation has that.
+        for (can, there) in [(r#""compact""#, false), (r#""room""#, true), (r#""context""#, true)] {
+            assert_eq!(offered(&Facts { agent: "codex", state: &facts(can) }, CONTEXT), there, "{can}");
+        }
+        // The agent's own command says more than the total alone does.
+        let own = [("/context".to_owned(), "Qwen Code’s own".to_owned(), String::new())];
+        for (can, first) in [(r#""room""#, "Qwen Code’s own"), (r#""context""#, PARITY[1].about)] {
+            let state = facts(can);
+            let listed = super::super::slash::offered(&own, &Facts { agent: "qwen", state: &state }, "context");
+            assert_eq!(listed.iter().map(|(_, about, _)| about.as_str()).collect::<Vec<_>>(), [first], "{can}");
+        }
+    }
+}
