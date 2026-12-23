@@ -251,8 +251,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         (@rows, '', $foot->('  ', $grey, '↑/↓ to navigate · ' . ($n == 1 ? '' : '←/→ to switch · ') . ($many ? 'space to toggle' : 'enter to select') . ' · esc to cancel'))
     };
     # The list of models, what stands over the prompt and what under it.
+    # What is said about them is gray and not dim, as in the theme that most
+    # people have.
     my $lists_models = sub {
-        my $grey = "\e[2m\e[37m";
+        my $grey = "\e[38;2;168;168;168m";
         my $row = sub { my ($k, $name, $about) = ($_[0], @{ $models[$_[0]] }); my $is = $k == $model;
             '  ' . ($picker->{at} == $k ? "\e[94m❯\e[0m" : ' ') . " $grey" . ($k + 1) . ".  \e[0m" . ($is ? "\e[92m$name ✔\e[0m" : $name) . (' ' x (23 - length($name) - ($is ? 2 : 0))) . "$grey$about\e[0m" };
         my $level = ucfirst $efforts[$picker->{effort}];

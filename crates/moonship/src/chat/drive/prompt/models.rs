@@ -1,4 +1,4 @@
-//! Claude Code's list of models (`/model`), read off its screen as 2.1.350
+//! Claude Code's list of models (`/model`), read off its screen as 2.1.357
 //! draws it: a row for each, with the one in force ticked, and under them
 //! how hard the one the cursor is on thinks. One key takes both for this
 //! conversation alone; Return would make them the person's default.
@@ -49,34 +49,42 @@ pub fn list(screen: &Screen) -> Option<List> {
         let mut key = key.chars();
         key.next().filter(|_| key.next().is_none())
     });
-    let (mut names, mut cursor, mut under): (Vec<String>, Option<usize>, Option<usize>) = (Vec::new(), None, None);
+    // The row above, and the column its name begins at.
+    let (mut names, mut cursor, mut under): (Vec<String>, Option<usize>, Option<(usize, usize)>) = (Vec::new(), None, None);
     for at in title + 1..keys {
-        let (text, bright) = row(screen, at, 0);
+        let text = row(screen, at, 0).0;
         let bare = text.trim_start();
-        let numbered = answer(&text);
-        if numbered.is_some() || bare.trim_start_matches(['❯', ' ']).starts_with('▸') {
+        let more = bare.trim_start_matches(['❯', ' ']).strip_prefix('▸').map(|name| text.chars().count() - name.trim_start().chars().count());
+        if let Some(column) = answer(&text).map(|(_, column)| column).or(more) {
             if bare.starts_with('❯') {
                 cursor = Some(names.len());
             }
-            // The words about it are dim, and its number.
-            let name: String = bright.chars().skip(numbered.map_or(0, |(_, column)| column)).collect();
-            names.push(name.trim_matches(['❯', '▸', '✔', ' ']).to_owned());
-            under = Some(at);
-        } else if under == Some(at.wrapping_sub(1)) && !bare.is_empty() {
+            names.push(name(&text, column));
+            under = Some((at, column));
+        } else if let Some((_, column)) = under.filter(|(above, _)| above + 1 == at && !bare.is_empty()) {
             // A name the Terminal has no room for goes on in the next row.
-            let more = bright.trim().trim_end_matches(['✔', ' ']);
+            let more = name(&text, column);
             if let Some(name) = names.last_mut().filter(|_| !more.is_empty()) {
                 *name = format!("{name} {more}");
             }
-            under = Some(at);
+            under = Some((at, column));
         }
     }
-    let about = said(under? + 1, keys - 1);
+    let about = said(under?.0 + 1, keys - 1);
     let effort = about.split(" effort").next().filter(|_| about.contains("to adjust")).and_then(|before| {
-        // Its sign comes before the word, which may be two.
-        before.split_once(' ').and_then(|(_, word)| level(word))
+        // The word comes after its sign, and may be two. What the model
+        // costs may stand before that.
+        before.rsplit(|c: char| !c.is_alphanumeric() && c != ' ').next().and_then(level)
     });
     Some(List { names, at: cursor?, effort, once })
+}
+
+/// What stands of a name in the row `text`, whose names begin at `column`.
+/// What is said about the model comes two columns after it or more: dim in
+/// some themes, and in others gray.
+fn name(text: &str, column: usize) -> String {
+    let from: String = text.chars().skip(column).collect();
+    from.split("  ").next().unwrap_or_default().trim_end_matches(['✔', ' ']).to_owned()
 }
 
 /// Whether Claude Code asks once more before it takes what was chosen: Yes
@@ -136,6 +144,27 @@ mod tests {
         assert_eq!(list(&screen(&LIST[..11])), None);
         assert_eq!(with(1, "  Select output style"), None);
         assert_eq!(with(8, "    5.  Haiku 5.5 ✔            Fastest for quick answers"), None);
+    }
+
+    /// As 2.1.357 draws it in the theme most people have, for an account that
+    /// pays by use: what is said about a model is gray and not dim, begins
+    /// with the model's name, and goes on in the next row.
+    #[test]
+    fn what_is_said_about_a_model_is_no_part_of_its_name_whatever_its_colour() {
+        let gray = "\x1b[38;2;168;168;168m";
+        let row = |sign: &str, n: u32, name: &str, about: &str| format!("  {sign} {gray}{n}. \x1b[39m{name:<25}\x1b[38;2;215;119;87m{about}{gray} · $4/$20 per Mtok");
+        let more = format!("                                {gray}($0.50/$2.50 for prompts over 100k)");
+        let foot = [format!("  \x1b[38;2;215;119;87m◐{gray} Medium effort (default) ←/→ to adjust"), format!("  {gray}↑/↓ to navigate · s to use this session only · enter to save · esc to cancel")];
+        let rows = [row(" ", 1, "Default (recommended) ✔", "Use the default model"), more.clone(), row(" ", 2, "Opus", "Opus 5.6"), row("❯", 3, "Haiku", "Haiku 5.5"), more];
+        let mut all = vec!["  Select model", ""];
+        all.extend(rows.iter().map(String::as_str));
+        all.extend(["", foot[0].as_str(), "", foot[1].as_str()]);
+        let read = List { names: ["Default (recommended)", "Opus", "Haiku"].map(str::to_owned).to_vec(), at: 2, effort: Some("medium".into()), once: Some('s') };
+        assert_eq!(list(&screen(&all)), Some(read.clone()));
+        // With no room beside the names the price stands under them all.
+        let costs = format!("  {gray}$0.10/$0.50 per Mtok");
+        let narrow = ["  Select model", "", "    1. Default           ✔  Use the default", "       (recommended)        model", "    2. Opus                 Opus 5.6", "  ❯ 3. Haiku                Haiku 5.5", "", &costs, "", &foot[0], "", &foot[1]];
+        assert_eq!(list(&screen(&narrow)), Some(read));
     }
 
     #[test]
