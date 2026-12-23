@@ -120,6 +120,13 @@ fn review_tab(changes: &Changes, active: bool) -> Document {
 }
 
 impl Viewer {
+    /// Whether a file or changes have a tab anywhere: that is the window's
+    /// alone, and goes with it.
+    pub(super) fn has_documents(&self) -> bool {
+        let mut files = self.files.iter().chain(&self.editors.parked);
+        self.changes.is_some() || !self.editors.reviews.is_empty() || files.any(|file| file.path().is_some())
+    }
+
     pub(super) fn active_document(&self) -> Option<u64> {
         self.changes
             .as_ref()

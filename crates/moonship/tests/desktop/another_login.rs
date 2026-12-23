@@ -206,12 +206,13 @@ fn started_again_every_tab_comes_back_in_its_folder_and_the_other_login_holds_no
     assert_eq!(home.ok(NOW, &["layout"]).matches("tab ").count(), 2);
 }
 
-/// Claude Code in a Terminal, as far as this window can tell: idle, its
-/// conversation known, and words on the line a message is typed on.
+/// Claude Code in a Terminal, as far as this window can tell: idle under the
+/// word it has for itself, its conversation known, and words on the line a
+/// message is typed on.
 const TYPED: &str = r#"#!/bin/sh
 b64() { printf %s "$1" | base64 | tr -d '\n'; }
 "$HOME/.local/bin/osc7577" $$ "$(date +%s)" "argv=$(b64 claude),$(b64 --resume),$(b64 "$2")"
-printf '\033]7501;state=idle:app=claude\033\\'
+printf '\033]7501;state=idle:app=claude-code\033\\'
 rule=$(printf '%*s' "$(stty size | cut -d' ' -f2)" '' | sed 's/ /─/g')
 printf '%s\r\n❯ half a thought\r\n%s\r\n' "$rule" "$rule"
 read line
@@ -229,20 +230,23 @@ fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_
     let typed = home.opened(&[bin.join("claude").to_str().unwrap(), "--resume", CONVERSATION]);
     until_written(&home.client, &typed, "half a thought");
     home.ok(BEFORE, &["rename", &typed, "Fix login"]);
-    home.opened(&["sh", "-c", r"printf '\033]7501;state=working:app=codex\033\\'; read line"]);
+    let works = home.opened(&["sh", "-c", r"printf '\033]7501;state=working:app=claude-code\033\\'; read line"]);
+    home.ok(BEFORE, &["rename", &works, "Rebase"]);
     let loose = home.client.0.join("Loose");
     std::fs::create_dir(&loose).unwrap();
     assert!(home.command(BEFORE, &["projects", "temp"]).current_dir(&loose).output().unwrap().status.success());
     home.ok(BEFORE, &["focus", &resting]);
     let mut app = home.window();
     see(&mut app, "\nagain card ");
-    // An agent that rests is no loss: it is there again.
+    // An agent that rests is no loss: it is there again. One that told no
+    // way back is a shell then.
     assert_eq!(said(&mut app), [
         WHERE,
-        "Busy Codex is still working.",
+        "Busy Claude Code is still working.",
         "Lost What you typed in “Fix login” and did not send is lost.",
         "Lost The tab of a temp project does not come back. Its folder stays.",
-        "Plain Your tabs and your agents’ conversations come back. The text in the Terminals does not.",
+        "Plain The conversation in “Rebase” does not come back by itself.",
+        "Plain Your other tabs and your other agents’ conversations come back. The text in the Terminals does not.",
     ]);
     app.click("again again");
     let words = given(&mut app);
@@ -254,6 +258,26 @@ fn agents_at_work_words_not_sent_and_a_temp_project_are_named_and_conversations_
     let tabs: Vec<String> = home.ok(NOW, &["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(|id| id.split(' ').next().unwrap().to_owned()).collect();
     until(|| tabs.iter().any(|id| rows_of(&home.client, id).contains(&format!("resumedcodex{CONVERSATION}"))));
     assert!(!offers(&mut app) && loose.is_dir());
+}
+
+#[test]
+fn what_runs_where_an_agent_has_finished_is_named_by_its_own_name() {
+    let home = Home::new();
+    let agent = home.client.lab().join("finishes");
+    write_lab_program(&agent, "#!/bin/sh\nprintf '\\033]7501;state=done:app=claude-code\\033\\\\'\nread line\n");
+    let id = home.opened(&["sh", "-i"]);
+    let lives = || home.ok(BEFORE, &["agents"]).contains(&format!("live\t{id}\t"));
+    home.ok(BEFORE, &["write", &id, &format!("'{}'\r", agent.display())]);
+    until(lives);
+    home.ok(BEFORE, &["write", &id, "\r"]);
+    until(|| !lives());
+    home.ok(BEFORE, &["write", &id, "sleep 600\r"]);
+    // What it finished is told of the Terminal still.
+    assert!(home.ok(BEFORE, &["status"]).contains("done"));
+    std::thread::sleep(Duration::from_millis(300));
+    let mut app = home.window();
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app), [WHERE, "Busy sleep is still running.", BACK]);
 }
 
 #[test]
@@ -307,7 +331,13 @@ fn edits_that_are_not_saved_are_saved_first_and_then_it_starts_again() {
     until(|| app.scene().contains("files-lines 1 1 1 false"));
     app.click("button notice");
     see(&mut app, "\nagain card ");
-    assert!(!said(&mut app).iter().any(|line| line == blocked), "{:?}", said(&mut app));
+    // An open file has a tab of the window's own, which ends with it.
+    assert_eq!(said(&mut app), [
+        WHERE,
+        "Busy cat is still running.",
+        "Plain Tabs with files or changes do not come back.",
+        "Plain Your other tabs come back. The text in the Terminals does not.",
+    ]);
     app.click("again again");
     assert!(!given(&mut app).is_empty());
 }

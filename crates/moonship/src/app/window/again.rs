@@ -118,12 +118,12 @@ impl Viewer {
 
     fn ask_again(&mut self, view: View, held: Held, pressed: bool) {
         let bar = self.local_bar().map(|(_, bar)| bar);
-        let named = |id: &u32| bar.map_or_else(|| format!("Terminal {id}"), |bar| upkeep::short(&bar.name(*id)));
-        let unsent: Vec<String> = held.unsent.iter().map(named).collect();
-        let pages = self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).map(|bar| bar.browsers.keys().count()).sum();
+        let named = |id: u32| bar.map_or_else(|| format!("Terminal {id}"), |bar| upkeep::short(&bar.name(id)));
+        let pages = self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).any(|bar| bar.browsers.keys().next().is_some());
+        let own = Own { documents: self.has_documents(), pages };
         let blocked = self.block_again();
         let words = Words { card: "again card", cancel: "later", accept: "again" };
-        let mut question = Question::new(words, "Start the Terminals again?".into(), lines(&held, &unsent, pages, blocked, self.again.failed), "Start Again").declining("Later");
+        let mut question = Question::new(words, "Start the Terminals again?".into(), lines(&held, named, own, blocked, self.again.failed), "Start Again").declining("Later");
         question.waits = blocked || !held.kept;
         if !pressed {
             question.unasked();
@@ -151,9 +151,18 @@ impl Viewer {
     }
 }
 
+/// The tabs that are the window's alone and go with it: any with a file or
+/// with changes, and any with a page of the browser.
+#[derive(Clone, Copy, Default)]
+struct Own {
+    documents: bool,
+    pages: bool,
+}
+
 /// What the question says: where the Terminals run, what is to be done
-/// before, what ends, what is lost, and what comes back.
-fn lines(held: &Held, unsent: &[String], pages: usize, blocked: bool, failed: Option<&str>) -> Vec<(Tone, String)> {
+/// before, what ends, what is lost, and what comes back. A Terminal is
+/// `named` as in the list.
+fn lines(held: &Held, named: impl Fn(u32) -> String, own: Own, blocked: bool, failed: Option<&str>) -> Vec<(Tone, String)> {
     let mut lines = vec![(Tone::Plain, "They run in an earlier login of this Mac. There ssh, the keychain and some sign-ins may not work.".to_owned())];
     lines.extend(failed.map(|why| (Tone::Failed, why.to_owned())));
     if blocked {
@@ -168,26 +177,40 @@ fn lines(held: &Held, unsent: &[String], pages: usize, blocked: bool, failed: Op
         many => lines.push((Tone::Busy, format!("{} agents are still working.", many.len()))),
     }
     lines.extend(page::names_that(&held.running, "is still running.", "are still running.").map(|running| (Tone::Busy, running)));
-    match unsent {
+    match held.unsent[..] {
         [] => {}
-        [one] => lines.push((Tone::Lost, format!("What you typed in “{one}” and did not send is lost."))),
-        many => lines.push((Tone::Lost, format!("What you typed in {} Terminals and did not send is lost.", many.len()))),
+        [one] => lines.push((Tone::Lost, format!("What you typed in “{}” and did not send is lost.", named(one)))),
+        ref many => lines.push((Tone::Lost, format!("What you typed in {} Terminals and did not send is lost.", many.len()))),
+    }
+    // Then nothing of any Terminal comes back, and it waits.
+    if !held.kept {
+        return lines;
     }
     match held.gone.len() {
-        // Then nothing of any comes back, and it waits.
-        _ if !held.kept => {}
         0 => {}
         1 => lines.push((Tone::Lost, "The tab of a temp project does not come back. Its folder stays.".into())),
         n => lines.push((Tone::Lost, format!("The {n} tabs of temp projects do not come back. Their folders stay."))),
     }
-    match pages {
-        0 => {}
-        1 => lines.push((Tone::Plain, "Your browser tab does not come back.".into())),
-        n => lines.push((Tone::Plain, format!("Your {n} browser tabs do not come back."))),
+    match held.apart[..] {
+        [] => {}
+        [one] => lines.push((Tone::Plain, format!("The conversation in “{}” does not come back by itself.", named(one)))),
+        ref many => lines.push((Tone::Plain, format!("The conversations in {} Terminals do not come back by themselves.", many.len()))),
     }
-    if held.kept && !held.back.is_empty() {
-        let back = if held.conversations { "Your tabs and your agents’ conversations come back." } else { "Your tabs come back." };
-        lines.push((Tone::Plain, format!("{back} The text in the Terminals does not.")));
+    let own = match (own.documents, own.pages) {
+        (false, false) => None,
+        (true, false) => Some("Tabs with files or changes do not come back."),
+        (false, true) => Some("Browser tabs do not come back."),
+        (true, true) => Some("Browser tabs and tabs with files or changes do not come back."),
+    };
+    lines.extend(own.map(|own| (Tone::Plain, own.to_owned())));
+    if !held.back.is_empty() {
+        let tabs = if held.gone.is_empty() && own.is_none() { "Your tabs" } else { "Your other tabs" };
+        let conversations = match (held.conversations, held.apart.is_empty()) {
+            (false, _) => "",
+            (true, true) => " and your agents’ conversations",
+            (true, false) => " and your other agents’ conversations",
+        };
+        lines.push((Tone::Plain, format!("{tabs}{conversations} come back. The text in the Terminals does not.")));
     }
     lines
 }
@@ -200,14 +223,18 @@ mod tests {
         Held { back: vec![1, 2], conversations: true, kept: true, ..Held::default() }
     }
 
+    fn named(id: u32) -> String {
+        ["", "Fix login", "Tests"][id as usize].into()
+    }
+
     /// What is said after where the Terminals run.
     fn said(held: &Held) -> Vec<String> {
-        lines(held, &[], 0, false, None).into_iter().skip(1).map(|(_, line)| line).collect()
+        lines(held, named, Own::default(), false, None).into_iter().skip(1).map(|(_, line)| line).collect()
     }
 
     #[test]
     fn with_nothing_at_work_the_question_says_where_they_run_and_what_comes_back() {
-        assert_eq!(lines(&quiet(), &[], 0, false, None), [
+        assert_eq!(lines(&quiet(), named, Own::default(), false, None), [
             (Tone::Plain, "They run in an earlier login of this Mac. There ssh, the keychain and some sign-ins may not work.".to_owned()),
             (Tone::Plain, "Your tabs and your agents’ conversations come back. The text in the Terminals does not.".to_owned()),
         ]);
@@ -233,11 +260,19 @@ mod tests {
         assert_eq!(temps(&[3, 4]), "The 2 tabs of temp projects do not come back. Their folders stay.");
         // Of temp projects alone, no tab is said to come back.
         assert_eq!(said(&Held { gone: vec![3], back: vec![], ..quiet() }).len(), 1);
-        let unsent = |names: &[&str]| lines(&quiet(), &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>(), 0, false, None).swap_remove(1);
-        assert_eq!(unsent(&["Fix login"]), (Tone::Lost, "What you typed in “Fix login” and did not send is lost.".to_owned()));
-        assert_eq!(unsent(&["Fix login", "Tests"]), (Tone::Lost, "What you typed in 2 Terminals and did not send is lost.".to_owned()));
-        let pages = |n| lines(&quiet(), &[], n, false, None).swap_remove(1).1;
-        assert_eq!((pages(1), pages(2)), ("Your browser tab does not come back.".to_owned(), "Your 2 browser tabs do not come back.".to_owned()));
+        let unsent = |ids: &[u32]| lines(&Held { unsent: ids.to_vec(), ..quiet() }, named, Own::default(), false, None).swap_remove(1);
+        assert_eq!(unsent(&[1]), (Tone::Lost, "What you typed in “Fix login” and did not send is lost.".to_owned()));
+        assert_eq!(unsent(&[1, 2]), (Tone::Lost, "What you typed in 2 Terminals and did not send is lost.".to_owned()));
+        // An agent that told no way back, alone and beside others.
+        let apart = |ids: &[u32], conversations| said(&Held { apart: ids.to_vec(), conversations, ..quiet() });
+        assert_eq!(apart(&[2], false), ["The conversation in “Tests” does not come back by itself.", "Your tabs come back. The text in the Terminals does not."]);
+        assert_eq!(apart(&[1, 2], true), ["The conversations in 2 Terminals do not come back by themselves.", "Your tabs and your other agents’ conversations come back. The text in the Terminals does not."]);
+        // The window's own tabs.
+        let own = |documents, pages| lines(&quiet(), named, Own { documents, pages }, false, None).into_iter().skip(1).map(|(_, line)| line).collect::<Vec<_>>();
+        let rest = "Your other tabs and your agents’ conversations come back. The text in the Terminals does not.";
+        assert_eq!(own(true, false), ["Tabs with files or changes do not come back.", rest]);
+        assert_eq!(own(false, true), ["Browser tabs do not come back.", rest]);
+        assert_eq!(own(true, true), ["Browser tabs and tabs with files or changes do not come back.", rest]);
         // A disk that took nothing: no tab is promised.
         let full = said(&Held { kept: false, gone: vec![1, 2], back: vec![], ..quiet() });
         assert_eq!(full, ["Your tabs could not be kept for the next start. Make room on the disk first."]);
@@ -245,7 +280,7 @@ mod tests {
 
     #[test]
     fn what_to_do_first_and_that_the_last_try_failed_stand_before_what_ends() {
-        let told = lines(&Held { running: vec!["npm".into()], ..quiet() }, &[], 0, true, Some("The last try failed."));
+        let told = lines(&Held { running: vec!["npm".into()], ..quiet() }, named, Own::default(), true, Some("The last try failed."));
         let first: Vec<&str> = told[1..4].iter().map(|(_, line)| line.as_str()).collect();
         assert_eq!(first, ["The last try failed.", "Save edits and finish drafts first.", "npm is still running."]);
     }

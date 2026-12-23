@@ -4,11 +4,12 @@
 //! leaves the tabs kept as before a reboot, and opens the App, which starts a
 //! Keeper of its own and brings them back.
 
+use crate::agents::Agent;
 use crate::bridge::Keeper;
 use crate::layout::Layout;
 use crate::runtime::Runtime;
 use crate::wire::{Reply, Request};
-use crate::{chat, cli, conversations, projects, restore, resume, sys};
+use crate::{chat, cli, projects, restore, resume, sys};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -58,6 +59,9 @@ pub struct Held {
     pub unsent: Vec<u32>,
     /// Those whose tabs come back.
     pub back: Vec<u32>,
+    /// Those of them where an agent did not tell how to open its
+    /// conversation again: a shell stands there then.
+    pub apart: Vec<u32>,
     /// Those whose tabs do not.
     pub gone: Vec<u32>,
     /// Whether an agent's conversation comes back in one of them.
@@ -74,6 +78,7 @@ impl Held {
         let working = |held: &Held| held.working.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         more(&working(self), &working(said))
             || more(&self.unsent, &said.unsent)
+            || more(&self.apart, &said.apart)
             || more(&self.gone, &said.gone)
             || self.running.iter().any(|name| !said.running.contains(name))
             || !self.kept
@@ -116,6 +121,7 @@ fn read(keeper: Keeper) -> io::Result<Held> {
     let odd = || io::Error::other("the Core answered oddly");
     let Reply::Sidebar(sidebar) = ask(&Request::Layout)? else { return Err(odd()) };
     let Reply::Agents { agents } = ask(&Request::Status)? else { return Err(odd()) };
+    let Reply::Directory(live) = ask(&Request::Directory)? else { return Err(odd()) };
     // The Core has written what comes back before it heard the first of
     // these.
     let (kept, temps) = (kept(keeper), projects::temps_now());
@@ -124,10 +130,23 @@ fn read(keeper: Keeper) -> io::Result<Held> {
     let mut roots = Vec::new();
     sidebar.rows.iter().for_each(|row| row.terminals(&mut roots));
     for id in sidebar.helpers.in_order(roots) {
+        // What an agent finished stays told of its Terminal, also once it is
+        // gone and another program runs there.
+        let agent = agents.iter().find(|agent| agent.id == id && live.iter().any(|one| one.terminal == id));
+        let app = agent.map(|agent| agent.app.as_str()).unwrap_or_default();
+        let known = Agent::offered(app);
+        let title = known.map_or(app, |agent| agent.title());
+        // One that is guessed does not tell its name. What reports as an
+        // agent under a name of its own has no conversation to open.
+        let converses = known.is_some() || agent.is_some() && app.is_empty();
         let resumes = match kept.as_ref().filter(|kept| kept.contains(id)) {
             Some(kept) => {
                 held.back.push(id);
-                kept.resumes(id).any(|told| told.uid == sys::uid() && resume::trusted(&told.argv).is_some())
+                let resumes = kept.resumes(id).any(|told| told.uid == sys::uid() && resume::trusted(&told.argv).is_some());
+                if converses && !resumes {
+                    held.apart.push(id);
+                }
+                resumes
             }
             None => {
                 held.gone.push(id);
@@ -136,16 +155,14 @@ fn read(keeper: Keeper) -> io::Result<Held> {
             }
         };
         held.conversations |= resumes;
-        let agent = agents.iter().find(|agent| agent.id == id);
-        let title = agent.map(|agent| conversations::title(&agent.app)).unwrap_or_default();
         if agent.is_some_and(|agent| matches!(agent.status.as_str(), "working" | "blocked")) {
             held.working.push((id, if title.is_empty() { "An agent" } else { title }.to_owned()));
-        } else if !resumes && let Reply::Foreground { name, busy: true } = ask(&Request::Foreground { id })? {
+        } else if !resumes && !converses && let Reply::Foreground { name, busy: true } = ask(&Request::Foreground { id })? {
             held.runs(if title.is_empty() { &name } else { title });
         }
         // What stands in a chat's field is kept, and is there again.
         let chat = sidebar.chats.iter().any(|(chat, _)| *chat == id);
-        if !chat && agent.is_some_and(|agent| agent.app == "claude") && chat::unsent_there(id) {
+        if !chat && converses && known.is_none_or(|agent| agent == Agent::Claude) && chat::unsent_there(id) {
             held.unsent.push(id);
         }
     }
@@ -206,7 +223,7 @@ mod tests {
 
     #[test]
     fn only_what_would_end_beyond_what_was_said_is_asked_about_anew() {
-        let said = Held { working: vec![(1, "Codex".into())], running: vec!["npm".into()], unsent: vec![2], back: vec![1, 2, 3], gone: vec![4], conversations: true, kept: true };
+        let said = Held { working: vec![(1, "Codex".into())], running: vec!["npm".into()], unsent: vec![2], back: vec![1, 2, 3], apart: vec![3], gone: vec![4], conversations: true, kept: true };
         // Less ends now, or comes back: nothing to say again.
         let less = Held { back: vec![1, 2, 3, 5], kept: true, ..Held::default() };
         assert!(!said.beyond(&said) && !less.beyond(&said));
@@ -215,6 +232,7 @@ mod tests {
             Held { running: vec!["npm".into(), "cargo".into()], ..said.clone() },
             Held { unsent: vec![2, 3], ..said.clone() },
             Held { gone: vec![5], ..said.clone() },
+            Held { apart: vec![2, 3], ..said.clone() },
             // The disk is full since.
             Held { kept: false, ..less },
         ] {
