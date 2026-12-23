@@ -1932,6 +1932,8 @@ mod tests {
         assert_eq!(plain(missing, "dev@box"), "Moonship is not installed on box. Install it there, then try again.");
         let odd = "studio unavailable. offline something new happened.";
         assert_eq!(plain(odd, "dev@studio"), "Something new happened. Try again.");
+        let left = "studio unavailable. offline the login it was connected in has ended";
+        assert_eq!(plain(left, "dev@studio"), "The login it was connected in has ended. Try again.");
         for raw in [refused, silent, missing, odd] {
             assert!(!plain(raw, "dev@studio").contains("unavailable"), "{raw}");
         }

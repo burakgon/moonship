@@ -257,6 +257,18 @@ pub fn computers() -> Result<Vec<Computer>, String> {
     Ok(computers)
 }
 
+/// Begins the links anew that another login of this Mac left behind, each on
+/// a thread of its own, as the App starts.
+pub fn renew() {
+    for host in profile::all().unwrap_or_default() {
+        let _ = std::thread::Builder::new().name("link-again".into()).spawn(move || {
+            if let Err(e) = Destination::renew(&host) {
+                eprintln!("moonship: the link to {} is not there again yet: {e}", host.name);
+            }
+        });
+    }
+}
+
 /// What is wrong with a name or a route, before anything is saved.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Wrong {
@@ -372,7 +384,8 @@ pub fn run(args: &[&str]) -> Result<(), String> {
             Ok(())
         }
         ["serve"] => worker::serve().map_err(|e| e.to_string()),
-        ["supervise", name] => worker::supervise(&Host::load(name)?).map_err(|e| e.to_string()),
+        ["supervise", name] => worker::supervise(&Host::load(name)?, false).map_err(|e| e.to_string()),
+        ["supervise", name, "again"] => worker::supervise(&Host::load(name)?, true).map_err(|e| e.to_string()),
         [op @ ("bench" | "ping"), name, tail @ ..] => {
             let count = match tail {
                 [] => {

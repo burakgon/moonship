@@ -185,6 +185,21 @@ impl Paths {
             Err(e) => Err(e),
         }
     }
+    /// Whether the link is one another login of this Mac left behind: it runs
+    /// there, where its ssh has no account or will have none once it has to
+    /// connect again; or it ended with that login, still wanted. One the
+    /// person disconnected is neither.
+    fn left_behind(&self) -> bool {
+        let holder = || {
+            let socket = UnixDatagram::unbound().ok()?;
+            socket.connect(self.file("stop")).ok()?;
+            sys::peer_pid(socket.as_raw_fd())
+        };
+        holder().is_some_and(|pid| crate::login::another(pid as sys::Pid)) || self.ended_with_its_login()
+    }
+    fn ended_with_its_login(&self) -> bool {
+        matches!(self.status(), Status::Offline(why) if why == LOGIN_ENDED)
+    }
     fn publish(&self, s: &str) -> io::Result<()> {
         let tmp = self.file("tmp");
         fs::write(&tmp, s)?;
@@ -239,6 +254,10 @@ impl Paths {
                 return Err(io::Error::other("bridge did not stop"));
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+        // Stopped by the person, it is not begun anew.
+        if self.ended_with_its_login() {
+            self.publish("offline")?;
         }
         Ok(())
     }
@@ -302,6 +321,15 @@ pub struct Destination {
 }
 
 impl Destination {
+    /// Begins the link of a computer anew in this login of the Mac, where
+    /// another login left it behind. Nothing runs in one: what a person has
+    /// there runs on that computer, and goes on.
+    pub(super) fn renew(host: &Host) -> io::Result<()> {
+        if Paths::for_host(host)?.left_behind() {
+            Self::connect(host)?;
+        }
+        Ok(())
+    }
     // Listing a computer must never start or restart its transport.
     pub(super) fn online(host: &Host) -> io::Result<Option<Self>> {
         let paths = Paths::for_host(host)?;
@@ -328,11 +356,16 @@ impl Destination {
     }
     pub fn connect(host: &Host) -> io::Result<Self> {
         let paths = Paths::for_host(host)?;
+        let again = paths.left_behind();
+        if again {
+            paths.stop()?;
+        }
         let mut child = None;
         if !paths.running()? {
             let mut command = Command::new(std::env::current_exe()?);
             command
                 .args(["bridge", "supervise", &host.name])
+                .args(again.then_some("again"))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -569,7 +602,14 @@ fn attempt(host: &Host, paths: &Paths, stop: &UnixDatagram, ever: &mut bool) -> 
     })
 }
 
-pub fn supervise(host: &Host) -> io::Result<()> {
+/// Why a link ended whose login has: no account is known there any more, so
+/// ssh would fail for ever. The next window begins it anew.
+const LOGIN_ENDED: &str = "the login it was connected in has ended";
+
+/// Keeps the link to `host` until it is stopped. One begun `again`, after
+/// another login's, was there before: it goes on trying where the first try
+/// fails, as right after a log-in no network may be there yet.
+pub fn supervise(host: &Host, again: bool) -> io::Result<()> {
     let paths = Paths::for_host(host)?;
     let lock = paths.lock()?;
     if !sys::try_lock(&lock)? {
@@ -579,11 +619,16 @@ pub fn supervise(host: &Host) -> io::Result<()> {
     let _ = fs::remove_file(&stop_path);
     paths.publish("connecting")?;
     let stop = UnixDatagram::bind(&stop_path)?;
-    let mut ever = false;
+    let mut ever = again;
     let mut delay = Duration::from_millis(100);
     loop {
         let start = Instant::now();
-        let reason = match attempt(host, &paths, &stop, &mut ever) {
+        let result = attempt(host, &paths, &stop, &mut ever);
+        if !matches!(result, Ok(true)) && crate::login::ended() {
+            paths.publish(&format!("offline {LOGIN_ENDED}"))?;
+            return Err(io::Error::other(LOGIN_ENDED));
+        }
+        let reason = match result {
             Ok(true) => break,
             Err(e) if !ever || e.kind() == io::ErrorKind::PermissionDenied => {
                 paths.publish(&format!("offline {e}"))?;

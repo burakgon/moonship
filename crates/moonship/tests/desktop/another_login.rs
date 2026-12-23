@@ -2,6 +2,7 @@
 //! says so as it starts, and begins it anew at one press (ADR-0052). A test
 //! says of which login a process is by a variable, on Linux too.
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -302,6 +303,8 @@ fn edits_that_are_not_saved_are_saved_first_and_then_it_starts_again() {
     app.click("again later");
     app.click("file save");
     until(|| std::fs::read_to_string(folder.join("notes.txt")).unwrap() == "Ready");
+    // The window knows it too: a file being saved keeps every press.
+    until(|| app.scene().contains("files-lines 1 1 1 false"));
     app.click("button notice");
     see(&mut app, "\nagain card ");
     assert!(!said(&mut app).iter().any(|line| line == blocked), "{:?}", said(&mut app));
@@ -387,4 +390,117 @@ fn no_core_begins_in_a_login_that_has_ended() {
     // One that runs still answers there.
     home.opened(&["sleep", "600"]);
     assert!(home.ok(&ended, &["layout"]).contains("tab "));
+}
+
+/// A command of the computer here, of the login `login`, with the stand-in
+/// for ssh on its PATH.
+fn here(pair: &Pair, login: &str, args: &[&str]) -> Command {
+    let mut command = pair.here.command(args);
+    command.env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("ORIGIN", "client").env("MOONSHIP_TEST_LOGIN", login);
+    command
+}
+
+fn state(pair: &Pair) -> String {
+    pair.here.ok(&["bridge", "status", "studio"])
+}
+
+/// The processes ssh ran as, each a try to connect.
+fn tries(pair: &Pair) -> Vec<u32> {
+    std::fs::read_to_string(pair.here.0.join("connections")).unwrap_or_default().lines().map(|pid| pid.parse().unwrap()).collect()
+}
+
+/// A link of the login `login`: the pair's own, begun anew there.
+fn linked(login: &str) -> Pair {
+    let pair = Pair::new();
+    pair.run(&["bridge", "disconnect", "studio"]);
+    assert!(here(&pair, login, &["bridge", "connect", "studio"]).output().unwrap().status.success());
+    pair
+}
+
+/// Ends the connection of a link whose login has ended, and waits until the
+/// link has ended too, and says why.
+#[track_caller]
+fn left_behind(pair: &Pair) -> usize {
+    signal(*tries(pair).last().unwrap(), "-KILL");
+    until(|| state(pair).contains("offline") && state(pair).contains("the login it was connected in has ended"));
+    let tried = tries(pair).len();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(tries(pair).len(), tried, "it goes on trying in a login that has ended");
+    tried
+}
+
+#[test]
+fn a_link_ends_with_the_login_it_was_connected_in_and_the_next_window_connects_it_again() {
+    let ended = format!("{BEFORE} ended");
+    let pair = linked(&ended);
+    // What is connected stays so for as long as it lasts.
+    assert!(state(&pair).contains("online"));
+    let tried = left_behind(&pair);
+    let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
+    until(|| state(&pair).contains("online"));
+    assert_eq!(tries(&pair).len(), tried + 1);
+    until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+    drop(app);
+    // Another window finds it there, and one the person disconnected stays
+    // so, though its login has ended since.
+    let app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(tries(&pair).len(), tried + 1);
+    drop(app);
+    pair.run(&["bridge", "disconnect", "studio"]);
+    assert!(here(&pair, &ended, &["bridge", "connect", "studio"]).output().unwrap().status.success());
+    let tried = left_behind(&pair);
+    pair.run(&["bridge", "disconnect", "studio"]);
+    let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
+    until(|| app.scene().contains("computer studio "));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(tries(&pair).len(), tried);
+    assert!(state(&pair).contains("offline"));
+}
+
+#[test]
+fn a_link_connected_again_goes_on_trying_until_the_network_of_the_new_login_is_there() {
+    let pair = linked(&format!("{BEFORE} ended"));
+    left_behind(&pair);
+    let ssh = pair.here.0.join("ssh");
+    let works = std::fs::read(&ssh).unwrap();
+    let put = |script: &[u8]| {
+        let new = pair.here.0.join("ssh.new");
+        std::fs::write(&new, script).unwrap();
+        crate::stand_ins::ready_to_run(&new);
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::rename(&new, &ssh).unwrap();
+    };
+    put(b"#!/bin/sh\necho 'ssh: Could not resolve hostname studio' >&2\nexit 255\n");
+    let _app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
+    until(|| state(&pair).contains("retrying"));
+    put(&works);
+    until(|| state(&pair).contains("online"));
+}
+
+/// Who holds a link is told by the system on a Mac alone, where alone a
+/// login's end takes a program's account away.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_that_runs_in_another_login_is_begun_anew_in_the_windows() {
+    let pair = linked(BEFORE);
+    let first = *tries(&pair).last().unwrap();
+    let tried = tries(&pair).len();
+    // A window of its own login leaves it be, and so does a command.
+    let app = App::launch(&mut here(&pair, BEFORE, &["app", "--control"]));
+    std::thread::sleep(Duration::from_millis(600));
+    drop(app);
+    assert_eq!(tries(&pair).len(), tried);
+    let mut app = App::launch(&mut here(&pair, NOW, &["app", "--control"]));
+    until(|| tries(&pair).len() == tried + 1 && state(&pair).contains("online"));
+    until(|| !runs(first));
+    until(|| app.scene().lines().any(|line| line.starts_with("computer studio ") && line.contains(" online")));
+    drop(app);
+    // Connected by a command of this login too, not waited for in vain.
+    pair.run(&["bridge", "disconnect", "studio"]);
+    assert!(here(&pair, BEFORE, &["bridge", "connect", "studio"]).output().unwrap().status.success());
+    let second = *tries(&pair).last().unwrap();
+    assert!(here(&pair, NOW, &["bridge", "connect", "studio"]).output().unwrap().status.success());
+    until(|| !runs(second));
+    assert_eq!(tries(&pair).len(), tried + 3);
 }

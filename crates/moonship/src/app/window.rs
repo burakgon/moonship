@@ -338,6 +338,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     if !remote {
         let (argv, cwd, env) = cli::new_shell(&settings::current());
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
+        crate::bridge::renew();
     }
     let told = sidebar::Shared::default();
     let mut bar = Bar::new(told.clone());
