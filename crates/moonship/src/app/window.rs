@@ -553,7 +553,6 @@ fn open(
         awake_card: None,
         desk: Default::default(),
         tidying: Default::default(),
-        started_last: HashMap::new(),
         carry: Default::default(),
         linked: None,
         secure_previews: false,
@@ -1241,7 +1240,6 @@ struct Viewer {
     desk: actions::Desk,
     /// What is done to keep the list tidy, and the bell's list.
     tidying: tidying::Tidying,
-    started_last: HashMap<String, String>,
     /// What the window says of starts that went to a fallback.
     carry: carry_on::Carry,
     linked: Option<previews::Link>,
@@ -3401,11 +3399,9 @@ impl Viewer {
     }
 
     /// Opens a profile in a tab of its own, in the workspace given or the
-    /// one in front, as a chat or in a Terminal, with the model and effort
-    /// of `choice` where it names one; the one started last once its
-    /// computer said yes.
-    /// `(model, effort)` as `start_words` takes them: the profile's own to
-    /// start it as it is set up.
+    /// one in front, as a chat or in a Terminal. `(model, effort)` as
+    /// `start_words` takes them: the profile's own to start it as it is set
+    /// up.
     pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned());
@@ -3413,7 +3409,7 @@ impl Viewer {
         let argv = super::new_tab::start_words(profile, chat, model, effort);
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.set_aside();
-        let answer = self.begin_opening_profile(view, profile.title.clone(), profile.id.clone());
+        let answer = self.begin_opening(view, profile.title.clone(), false);
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

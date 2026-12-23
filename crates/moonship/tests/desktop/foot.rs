@@ -100,6 +100,40 @@ fn tip_of(app: &mut App, [x, y, w, h]: [i32; 4]) -> String {
 }
 
 #[test]
+fn with_no_agent_in_front_the_bar_names_the_account_new_work_and_plus_open_on_and_never_the_one_used_last() {
+    let host = Client::new();
+    computer(&host, &four(&host));
+    // Low was started last, in this project too; All Projects' default is
+    // Work.
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
+    started(&host, "claude@low");
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, true);
+    until(|| account(&mut app).is_some());
+    let bar = |app: &mut App| account(app).map(|(id, _, words)| (id, words));
+    let named = |id: &str, words: &str| Some((id.to_owned(), words.to_owned()));
+    until(|| app.scene().lines().any(|line| line.starts_with("foot-account ") && line.contains(" new-work ")));
+    assert_eq!(bar(&mut app), named("local.claude@work", "new-work Work"), "{}", app.scene());
+    app.new_tab();
+    assert!(app.picks().iter().any(|row| row.starts_with("*Claude Code · Work ")), "{:?}", app.picks());
+    send_key(&mut app, 0x35, 0);
+    app.click("button new-workspace");
+    see(&mut app, "\nnew-workspace page ");
+    assert!(app.scene().lines().any(|line| line.starts_with("chip agent ") && line.contains("Claude Code · Work")), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    // Another in Settings is another here at once; the project's own comes
+    // before it; a Terminal only is no account's.
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@out\n").unwrap();
+    until(|| bar(&mut app) == named("local.claude@out", "new-work Out"));
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    host.ok(&["profiles", "always", orbit.to_str().unwrap(), "profile", "claude@low"]);
+    until(|| bar(&mut app) == named("local.claude@low", "new-work Low"));
+    host.ok(&["profiles", "always", orbit.to_str().unwrap(), "profile", "none"]);
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = terminal\n").unwrap();
+    until(|| account(&mut app).is_none());
+}
+
+#[test]
 fn the_bar_shows_the_account_of_the_session_in_front_and_a_press_opens_the_card_lit_on_it() {
     let host = Client::new();
     computer(&host, &four(&host));

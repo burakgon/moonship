@@ -76,7 +76,7 @@ impl Source {
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
-            started: last.and_then(|last| last.of_project(&ws.root)),
+            started: last.and_then(|last| last.opens_on(&ws.root, &offered(bar).unwrap_or_default())),
             in_folder: last.and_then(|last| last.in_folder(&ws.root)),
             always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
@@ -379,13 +379,20 @@ pub fn agent_title(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The profiles the page offers: those whose agent takes first words on
+/// that computer. None where it has none to tell of.
+fn offered(bar: &Bar) -> Option<Vec<Profile>> {
+    let takes = |profile: &&Profile| bar.projects.task_agents.iter().any(|name| name == profile.agent.name());
+    Some(bar.projects.profiles.as_ref()?.iter().filter(takes).cloned().collect())
+}
+
 /// A project's id and the key of a branch of it, or "" for its folder.
 type Naming = (String, String);
 
 impl NewWorkspace {
     pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, (words, files): (String, Vec<String>)) -> Self {
         let agents = bar.projects.task_agents.clone();
-        let profiles: Option<Vec<Profile>> = bar.projects.profiles.as_ref().map(|all| all.iter().filter(|profile| agents.iter().any(|name| name == profile.agent.name())).cloned().collect());
+        let profiles = offered(bar);
         let agent = connection
             .last_program()
             .filter(|name| name.is_empty() || agents.contains(name))
@@ -395,18 +402,15 @@ impl NewWorkspace {
         let profile = profiles
             .as_ref()
             .and_then(|profiles| {
-                let known = |id: &String| id.is_empty() || profiles.iter().any(|profile| profile.id == *id);
-                let first = || profiles.first().map(|profile| profile.id.clone());
                 match started {
-                    // The one the project was last started with, else the
-                    // one the computer was, where they are there still;
-                    // else the first.
-                    // The project's default, else All Projects' (Settings ›
-                    // New Work), else the first: never the one used last.
-                    Some(_) => source.as_ref().and_then(|source| source.profile(profiles)).or_else(|| crate::app::new_tab::defaults().0.filter(known)).or_else(first),
+                    // What new work in the project opens on.
+                    Some(last) => last.opens_on(source.as_ref().map_or("", |source| &source.root), profiles),
                     // A computer that tells none of it: the one chosen on
                     // this page last, else the first.
-                    None => connection.last_program().filter(known).or_else(first),
+                    None => {
+                        let known = |id: &String| id.is_empty() || profiles.iter().any(|profile| profile.id == *id);
+                        connection.last_program().filter(known).or_else(|| profiles.first().map(|profile| profile.id.clone()))
+                    }
                 }
             })
             .unwrap_or_default();

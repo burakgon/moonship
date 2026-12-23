@@ -31,15 +31,10 @@ impl Viewer {
                 return Some((reading_of(&profile), false));
             }
         }
-        // No agent in front: the account new work starts with, for the
-        // project in front, else for the computer.
-        let start = bar.projects.last_start.as_ref();
-        let root = bar.workspace_in_front().map(|ws| ws.root.clone());
-        let profile = root
-            .and_then(|root| start.and_then(|start| start.always(&root)).map(str::to_owned))
-            .or_else(|| start.and_then(|start| start.computer.clone()))
-            .or_else(|| profiles.first().map(|profile| profile.id.clone()))?;
-        Some((reading_of(&profile), true))
+        // No agent in front: the account new work in the project in front
+        // opens on; none where that is a Terminal only.
+        let profile = bar.projects.opens_on(bar.workspace_in_front())?;
+        (!profile.is_empty()).then(|| (reading_of(&profile), true))
     }
 
     /// Tells the bar the account in front, at once as the front tab

@@ -133,18 +133,10 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
     Some(listed.iter().filter_map(profile).take(64).collect())
 }
 
-/// What a computer says its starts were last made with, since 0.27: the
-/// profile of each project's last start, by the project's root, and of
-/// its last start at all. A computer of before says none of it.
+/// What a computer says new work there starts with. One of before 0.27
+/// says none of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LastStart {
-    pub computer: Option<String>,
-    /// By the root of each project that says one: empty where its last
-    /// new workspace was a Terminal only.
-    pub projects: Vec<(String, String)>,
-    /// By the root of each project that says it: whether its last new
-    /// workspace worked in the project's folder, or on a branch of its own.
-    pub places: Vec<(String, bool)>,
     /// Since 0.29, by the root of each project that says one: the profile
     /// it always starts with, and whether its work always goes to its own
     /// folder, until a person takes either off.
@@ -152,29 +144,18 @@ pub struct LastStart {
     pub always_places: Vec<(String, bool)>,
     /// Its computer keeps what a project always starts with: since 0.29.
     pub carries: bool,
+    /// The profile it starts with in every project that says none of its
+    /// own, as its computer's settings have it: empty for a Terminal only.
+    /// A computer that tells it uses a model and an effort chosen for a
+    /// start for that start alone; one that does not writes them into the
+    /// profile.
+    pub usual: Option<String>,
 }
 
 impl LastStart {
     /// From `projects list`'s answer: none where it has no `lastStart`.
     pub fn read(root: &Value) -> Option<Self> {
         let computer = root.get("lastStart")?;
-        let projects = array(root, "workspaces")
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "profile")?)))
-            .collect();
-        let places = array(root, "workspaces")
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|row| {
-                let folder = match text(row.get("lastStart")?, "place")?.as_str() {
-                    "folder" => true,
-                    "branch" => false,
-                    _ => return None,
-                };
-                Some((text(row, "root")?, folder))
-            })
-            .collect();
         let rows = array(root, "workspaces").unwrap_or_default();
         let always = rows.iter().filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "always").filter(|id| !id.is_empty())?))).collect();
         let always_places = rows
@@ -190,7 +171,7 @@ impl LastStart {
             .collect();
         // A literal true, as a flag of the answer is.
         let carries = root.get(crate::profiles::CARRY).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && flag.end - flag.start == 4);
-        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places, always, always_places, carries })
+        Some(Self { always, always_places, carries, usual: text(computer, "always") })
     }
 
     /// The profile the project at `root` always starts with, where a
@@ -205,8 +186,8 @@ impl LastStart {
         self.always_places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder)
     }
 
-    /// The project at `root` always starts with `profile` from now, or with
-    /// the one used last again: as this window asked, before a listing says.
+    /// The project at `root` always starts with `profile` from now, or as
+    /// every project does again: as this window asked, before a listing says.
     pub fn set_always(&mut self, root: &str, profile: Option<&str>) {
         self.always.retain(|(at, _)| at != root);
         if let Some(profile) = profile {
@@ -222,47 +203,21 @@ impl LastStart {
         }
     }
 
-    /// The project at `root` was started with `profile` from this window,
-    /// and so the computer: what a start opens on from now.
-    pub fn started(&mut self, root: &str, profile: &str) {
-        if profile.is_empty() {
-            return;
-        }
-        self.computer = Some(profile.to_owned());
-        // One that always starts with another goes on opening on that one.
-        if root.is_empty() || self.always(root).is_some() {
-            return;
-        }
-        let mut known = false;
-        for (_, id) in self.projects.iter_mut().filter(|(at, _)| at == root) {
-            *id = profile.to_owned();
-            known = true;
-        }
-        if !known {
-            self.projects.push((root.to_owned(), profile.to_owned()));
-        }
-    }
-
-    /// What new work in the project at `root` starts with, as Settings ›
-    /// New Work sets it (0.30): the project's own, else All Projects'
-    /// (empty for a Terminal only). Never the one used last.
-    pub fn of_project(&self, root: &str) -> Option<String> {
-        self.always(root).map(str::to_owned).or_else(|| defaults().0)
+    /// The profile new work in the project at `root` opens on, wherever it
+    /// is begun: the project's own; else All Projects', as this window's
+    /// Settings have it, or its computer's where they name none; else the
+    /// first of `profiles`. Never one that is gone or that pickers hide, nor
+    /// the one used last. Empty for a Terminal only.
+    pub fn opens_on(&self, root: &str, profiles: &[Profile]) -> Option<String> {
+        let shown = |id: &str| profiles.iter().any(|profile| profile.id == id && !profile.hidden);
+        let all = [defaults().0, self.usual.clone()].into_iter().flatten().find(|id| id.is_empty() || shown(id));
+        self.always(root).filter(|id| shown(id)).map(str::to_owned).or(all).or_else(|| Some(profiles.iter().find(|profile| !profile.hidden)?.id.clone()))
     }
 
     /// Whether new work in the project at `root` goes to its own folder,
     /// as set for it or for All Projects; none where neither says.
     pub fn in_folder(&self, root: &str) -> Option<bool> {
         self.always_in_folder(root).or_else(|| defaults().1)
-    }
-
-    /// The profile a start in the project at `root` opens on: the
-    /// project's own, else All Projects', where `profiles` lists it; else
-    /// none, and the start opens on the first.
-    pub fn profile(&self, root: &str, profiles: &[Profile]) -> Option<String> {
-        // Never one hidden from pickers.
-        let listed = |id: &String| profiles.iter().any(|profile| profile.id == *id && !profile.hidden);
-        self.always(root).map(str::to_owned).filter(listed).or_else(|| defaults().0.filter(listed))
     }
 }
 
@@ -281,9 +236,6 @@ pub fn set_defaults(profile: Option<String>, folder: Option<bool>) {
     if let Ok(mut said) = DEFAULTS.write() {
         *said = (profile, folder);
     }
-}
-
-impl LastStart {
 }
 
 /// Whether the plan `told` is used up at `now`, in seconds since 1970:
@@ -532,21 +484,37 @@ mod tests {
     }
 
     #[test]
-    fn a_start_opens_on_its_projects_default_else_all_projects_and_never_on_the_one_used_last() {
-        let profiles = [profile("claude", "Claude Code", "", ""), profile("claude@work", "Claude Code · Work", "", ""), profile("codex", "Codex", "", "")];
-        let body = r#"{"version":1,"workspaces":[{"id":"a","root":"/orbit","folder":"/orbit","lastStart":{"profile":"claude@work","place":"branch","always":"codex","alwaysPlace":"folder"}},{"id":"c","root":"/moon","folder":"/moon","lastStart":{"profile":"claude","place":"folder"}}],"profiles":[],"lastStart":{"profile":"claude@work"}}"#;
-        let last = LastStart::read(&crate::json::parse(body).unwrap()).unwrap();
+    fn new_work_opens_on_its_projects_account_else_all_projects_and_never_on_the_one_used_last() {
+        let mut profiles = vec![profile("claude", "Claude Code", "", ""), profile("claude@work", "Claude Code · Work", "", ""), profile("codex", "Codex", "", "")];
+        let body = r#"{"version":1,"workspaces":[{"id":"a","root":"/orbit","folder":"/orbit","lastStart":{"profile":"claude@work","place":"branch","always":"codex","alwaysPlace":"folder"}},{"id":"c","root":"/moon","folder":"/moon","lastStart":{"profile":"claude@work","place":"folder"}}],"profiles":[],"lastStart":{"profile":"claude@work"}}"#;
+        let told = |computer: &str| LastStart::read(&crate::json::parse(&body.replace(r#""lastStart":{"profile":"claude@work"}}"#, &format!(r#""lastStart":{{"profile":"claude@work"{computer}}}}}"#))).unwrap()).unwrap();
+        let on = |last: &LastStart, root: &str, profiles: &[Profile]| last.opens_on(root, profiles).unwrap_or_else(|| "none".into());
+        let last = told("");
         // The project's own, whatever All Projects says.
         set_defaults(Some("claude".into()), Some(false));
-        assert_eq!((last.profile("/orbit", &profiles).as_deref(), last.in_folder("/orbit")), (Some("codex"), Some(true)));
-        // All Projects', not the one the project or the computer used last.
-        assert_eq!((last.profile("/moon", &profiles).as_deref(), last.in_folder("/moon")), (Some("claude"), Some(false)));
-        // Neither said: none, and the start opens on the first; nor one no
-        // longer listed.
+        assert_eq!((on(&last, "/orbit", &profiles).as_str(), last.in_folder("/orbit")), ("codex", Some(true)));
+        // All Projects', not the one the project or the computer used last;
+        // so where no project is in front.
+        assert_eq!((on(&last, "/moon", &profiles).as_str(), last.in_folder("/moon")), ("claude", Some(false)));
+        assert_eq!(on(&last, "", &profiles), "claude");
+        // This window's Settings come before its computer's, which stand
+        // where those name none; a Terminal only is the one of either.
+        assert_eq!(on(&told(r#","always":"codex""#), "/moon", &profiles), "claude");
         set_defaults(None, None);
-        assert_eq!((last.profile("/moon", &profiles), last.in_folder("/moon")), (None, None));
+        assert_eq!(on(&told(r#","always":"codex""#), "/moon", &profiles), "codex");
+        assert_eq!(on(&told(r#","always":"""#), "/moon", &profiles), "");
+        set_defaults(Some(String::new()), None);
+        assert_eq!((on(&last, "/moon", &profiles), on(&last, "/orbit", &profiles)), (String::new(), "codex".into()));
+        // Neither said, or one no longer listed: the first.
+        set_defaults(None, None);
+        assert_eq!((on(&last, "/moon", &profiles).as_str(), last.in_folder("/moon")), ("claude", None));
         set_defaults(Some("claude@old".into()), None);
-        assert_eq!(last.profile("/moon", &profiles), None);
+        assert_eq!(on(&last, "/moon", &profiles), "claude");
+        // Never one that pickers hide, whoever names it.
+        (profiles[0].hidden, profiles[2].hidden) = (true, true);
+        set_defaults(Some("claude".into()), None);
+        assert_eq!((on(&last, "/moon", &profiles).as_str(), on(&last, "/orbit", &profiles).as_str()), ("claude@work", "claude@work"));
+        assert_eq!(on(&last, "/moon", &[]), "none");
         set_defaults(None, None);
         assert_eq!(LastStart::read(&crate::json::parse(r#"{"version":1,"workspaces":[]}"#).unwrap()), None);
     }

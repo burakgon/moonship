@@ -42,8 +42,7 @@ impl Viewer {
     }
 
     /// Opens the picker of "+" under it, on the computer in front and the
-    /// profile the project in front was last started with, as its computer
-    /// tells; else the one started last from this window. Or puts it away
+    /// profile new work in the project in front opens on. Or puts it away
     /// where it shows already.
     pub(super) fn open_agent_picker(&mut self, view: View) {
         view.request_frame();
@@ -56,14 +55,9 @@ impl Viewer {
         let under = bar.place_of(Button::Add).unwrap_or(Rect { x: self.size.0 as i32 / 3, y: (60. * self.glyphs.scale) as i32, width: 0, height: 0 });
         let connection = self.connection.clone();
         let offers = self.offers_of(&connection);
-        let told = bar.projects.last_start.as_ref().and_then(|last| {
-            let root = bar.workspace_in_front().map_or("", |workspace| workspace.root.as_str());
-            last.profile(root, bar.projects.profiles.as_deref().unwrap_or_default())
-        });
-        // The default where it is set (Settings › New Work), else the first.
-        let last = told;
+        let on = bar.projects.opens_on(bar.workspace_in_front());
         self.finding = None;
-        self.agent_picker = Some(AgentPicker::open(view, connection, offers, under, last.as_deref(), self.settings.chat));
+        self.agent_picker = Some(AgentPicker::open(view, connection, offers, under, on.as_deref(), self.settings.chat));
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -279,7 +273,7 @@ impl Viewer {
         let Some(request) = self.agent_request(workspace, start.argv, folder, env) else { return };
         self.close_agent_picker(view);
         self.set_aside();
-        let answer = self.begin_opening_profile(view, start.title, start.profile);
+        let answer = self.begin_opening(view, start.title, false);
         self.opening_for(&request);
         if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
             self.opening_failed(view, "Could not open terminal.");

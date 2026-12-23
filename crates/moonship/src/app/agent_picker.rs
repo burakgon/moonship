@@ -17,7 +17,7 @@
 //!   by Return, Esc or a press outside; nothing chosen is lost by that.
 //! - **open**, from the "+" of a workspace's tab strip and New Tab…:
 //!   `Viewer::open_agent_picker(view)` opens it slim under the "+", on the
-//!   account started last, with what else a tab can be first. A press on an
+//!   account new work starts with, with what else a tab can be first. A press on an
 //!   account opens it as it starts; the › every account's row has, or →,
 //!   widens it with the model and effort columns, where Return or Open
 //!   opens it with what they say. The arrows on a row that is no profile
@@ -754,12 +754,12 @@ impl AgentPicker {
     }
 
     /// Opens in *open*, slim, under the "+" at `under`, on the account
-    /// started last, else the first; agents open as chats where `chat`.
-    pub fn open(view: View, connection: Connection, offers: Offers, under: Rect, last: Option<&str>, chat: bool) -> Self {
+    /// `on`, else the first; agents open as chats where `chat`.
+    pub fn open(view: View, connection: Connection, offers: Offers, under: Rect, on: Option<&str>, chat: bool) -> Self {
         let mut this = Self::new(connection, offers, Use::Open { wide: false }, under);
         this.chat = chat;
         let first = this.accounts().first().copied().unwrap_or(Row::Shell);
-        this.at = last.and_then(|id| this.row_of(id)).unwrap_or(first);
+        this.at = on.and_then(|id| this.row_of(id)).unwrap_or(first);
         this.opened_on = this.account(this.at).map(|profile| profile.id.clone());
         this.at_set_up();
         this.ask_profiles(view);

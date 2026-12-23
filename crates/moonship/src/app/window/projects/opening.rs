@@ -68,9 +68,6 @@ pub(in super::super) struct Opening {
     /// of its own, as a Codex typed in its shell, takes them once its
     /// program is known in front with bracketed paste (0.29).
     running: bool,
-    /// The profile it starts, which is the one started last once its
-    /// computer said yes.
-    profile: Option<String>,
     /// It updates agents: what its name says after "Update ", for the
     /// window to follow it by its number to its end.
     update: Option<String>,
@@ -237,7 +234,6 @@ impl Viewer {
             bytes: 0,
             words: Vec::new(),
             running: false,
-            profile: None,
             update: None,
             chat: false,
             into: None,
@@ -271,16 +267,6 @@ impl Viewer {
     pub(in super::super) fn begin_opening(&mut self, view: View, label: String, selects: bool) -> mpsc::Sender<Result<u32, String>> {
         let (tx, result) = mpsc::channel();
         self.track_opening(view, label, Launch::Sent { result, selects });
-        tx
-    }
-
-    /// The same for a profile, which counts as the one started last from
-    /// this window once its computer opened it.
-    pub(in super::super) fn begin_opening_profile(&mut self, view: View, label: String, profile: String) -> mpsc::Sender<Result<u32, String>> {
-        let tx = self.begin_opening(view, label, false);
-        if let Some(job) = &mut self.project_actions.opening {
-            job.profile = Some(profile);
-        }
         tx
     }
 
@@ -665,24 +651,11 @@ impl Viewer {
                     if let Some(updates) = job.update.take() {
                         self.updates.follow(job.route.name(), id, updates, Instant::now());
                     }
-                    let started = job.profile.take();
-                    if let Some(profile) = &started {
-                        self.started_last.insert(job.route.name().to_owned(), profile.clone());
-                    }
                     if let Some((workspace, _)) = job.into.take()
                         && let Some(bar) = &mut self.bar
                     {
                         bar.opened(id, &workspace);
                         view.request_frame();
-                    }
-                    // Its project was last started with it from now on, also
-                    // before a listing says so: "+" opens on it at once.
-                    if let Some(profile) = started
-                        && job.route.name() == self.connection.name()
-                        && let Some(bar) = &mut self.bar
-                        && let Some(root) = bar.workspace_of(id).or_else(|| bar.workspace_in_front()).map(|workspace| workspace.root.clone())
-                    {
-                        bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
                     self.fall_opened(&job.route, id);
