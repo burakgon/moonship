@@ -63,6 +63,18 @@ impl std::fmt::Debug for Check {
     }
 }
 
+/// Told the checkpoint of the files as they are, before any of them is
+/// written: none is where it refuses.
+pub struct Kept(pub Box<Keeper>);
+
+type Keeper = dyn FnOnce(&str) -> Result<(), String> + Send;
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Kept")
+    }
+}
+
 /// What the thread is asked.
 #[derive(Debug)]
 enum Job {
@@ -75,7 +87,7 @@ enum Job {
     Began { turn: String, start: Start, seen: std::time::SystemTime },
     Ended { turn: String, checkpoint: J, began: f64 },
     /// Files back to tree `to`, for the request `key`.
-    Restore { key: String, to: String, what: String, check: Option<Check> },
+    Restore { key: String, to: String, what: String, check: Option<Check>, kept: Option<Kept> },
     /// A going back from tree `back` to tree `to` undone, for the request
     /// `key`: only what it changed, where it is still as it left it.
     Undo { key: String, back: String, to: String, what: String, check: Option<Check> },
@@ -270,9 +282,9 @@ impl Turns {
                         }
                         Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly })
                     }
-                    Job::Restore { key, to, what, check } => {
+                    Job::Restore { key, to, what, check, kept } => {
                         let result = match &repo {
-                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore(&conversation, &to, &what)),
+                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore_kept(&conversation, &to, &what, |before| kept.map_or(Ok(()), |kept| (kept.0)(before)))),
                             None => Err(none(&found, unread.as_deref())),
                         };
                         Some(Done::Restored { key, result })
@@ -348,7 +360,13 @@ impl Turns {
     /// Takes the files back to tree `to`, once `check` holds; told as
     /// `Done::Restored` with `key`.
     pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
-        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
+        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check, kept: None });
+    }
+
+    /// As `restore`, once `kept` was told which checkpoint has the files as
+    /// they are.
+    pub fn restore_kept(&mut self, key: &str, to: &str, what: &str, check: Option<Check>, kept: Kept) {
+        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check, kept: Some(kept) });
     }
 
     /// Undoes a going back that took the files from tree `back` to tree

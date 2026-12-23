@@ -6,6 +6,7 @@
 //! makes the going back final, and the files as they were are a checkpoint.
 
 use super::*;
+use crate::chat::drive::open::{self, Refusal};
 
 /// What a turn's checkpoints are told by in its item, and what a driver's
 /// own `set` of the item must not take away.
@@ -61,9 +62,9 @@ pub struct Back {
     /// The checkpoint of the turn it opened: what the files go back to.
     pub before: Option<String>,
     /// The turn before it, if one was.
-    previous: Option<String>,
+    pub previous: Option<String>,
     /// It and all that came after it.
-    gone: Vec<String>,
+    pub gone: Vec<String>,
 }
 
 impl Talk {
@@ -109,16 +110,25 @@ impl Talk {
 
     /// The going back to before message `id` is, if it can be: only while
     /// nothing runs, nothing asks and the chat has the conversation, and
-    /// only to a message that began a turn.
-    pub fn back_to(&self, id: &str, driver: &dyn Driver) -> Result<Back, String> {
-        if !driver.can_go_back() {
+    /// only to a message that began a turn. In a conversation that goes on
+    /// in its Terminal, also to one typed there.
+    pub fn back_to(&self, id: &str, driver: &dyn Driver) -> Result<Back, Refusal> {
+        let there = driver.follows();
+        if there && !driver.opens() || !there && !driver.can_go_back() {
             return Err("This agent cannot go back in a conversation.".into());
         }
+        if there {
+            // Known before any message is pressed, and so for every one.
+            if let Some(refusal) = self.told.get(open::BACK).and_then(Refusal::told) {
+                return Err(refusal);
+            }
+            self.at_rest()?;
+        }
         if self.running.is_some() || driver.busy() {
-            return Err("It works now: stop it first.".into());
+            return Err(open::works());
         }
         if !self.asks().is_empty() {
-            return Err("Answer what it asks first.".into());
+            return Err(open::asks());
         }
         if self.in_terminal() {
             return Err("It goes on in the Terminal now: bring the chat back first.".into());
@@ -127,12 +137,17 @@ impl Talk {
         if message.get("turn").is_some() {
             return Err("Go back to the message that began that turn.".into());
         }
-        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() {
+        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() && !there {
             return Err("That message did not go to the agent.".into());
         }
         let at = message.num("at").unwrap_or(f64::MAX);
-        let waiting = |e: &Entry| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting");
-        let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !waiting(e)).map(|e| e.id.clone()).collect();
+        if at < self.since {
+            return Err("That message is in the conversation before this one.".into());
+        }
+        // One that waits stays; so does one that was not sent, where nothing
+        // but the agent's own record brings back what goes.
+        let stays = |e: &Entry| e.kind == "user" && self.item(&e.id).is_some_and(|item| item.str("state") == Some("waiting") || there && item.str("state") == Some("failed"));
+        let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !stays(e)).map(|e| e.id.clone()).collect();
         // The turn it began: the first after it.
         let before = self
             .entries
@@ -140,7 +155,7 @@ impl Talk {
             .find(|e| e.at > at && e.kind == "turn")
             .and_then(|e| self.item(&e.id))
             .and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
-        let previous = self.entries.iter().rev().find(|e| e.at < at && e.kind == "turn").map(|e| e.id.clone());
+        let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
         Ok(Back { message, before, previous, gone })
     }
 
@@ -171,59 +186,26 @@ impl Talk {
             }
         }
         self.remove(&back.gone);
-        let first = super::super::show::sentence(back.message.str("text").unwrap_or_default());
-        // Cut as the question cuts it: "…" where it was, no space before.
-        let quoted = match first.char_indices().nth(60) {
-            _ if first.is_empty() => "your message".to_owned(),
-            Some((cut, _)) => format!("“{}…”", first[..cut].trim_end()),
-            None => format!("“{first}”"),
-        };
-        let mut text = format!("Went back to before {quoted}.");
-        match &files {
-            Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
-            Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(files.stayed.len(), "file"), list(&files.stayed))),
-            None => text.push_str(" The files stay as they are."),
-        }
-        if files.as_ref().is_some_and(|f| f.new_left) {
-            text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
-        }
-        if let Some(files) = &files {
-            // Folders of a repository of their own (`x/`), and files.
-            let (own, single): (Vec<String>, Vec<String>) = files.left_out.iter().filter(|p| !files.gone.contains(p)).cloned().partition(|p| p.ends_with('/'));
-            if !single.is_empty() {
-                let one = single.len() == 1;
-                text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
-            }
-            if !own.is_empty() {
-                let one = own.len() == 1;
-                text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
-            }
-            if !files.gone.is_empty() {
-                let one = files.gone.len() == 1;
-                text.push_str(&format!(" {} inside this folder at that checkpoint, {}, {} no longer there: files made since were kept, as some may be {}.", if one { "A repository" } else { "Repositories" }, list(&files.gone), if one { "is" } else { "are" }, if one { "its own" } else { "theirs" }));
-            }
-        }
-        if let Some(files) = files.as_ref().filter(|f| !f.unnamed.is_empty()) {
-            let one = files.unnamed.len() == 1;
-            text.push_str(&format!(" {} the checkpoint did not hold {} as {}, as it left out more files than it could name: {}.", capital(&count(files.unnamed.len(), "file")), if one { "stays" } else { "stay" }, if one { "it is" } else { "they are" }, list(&files.unnamed)));
-        }
-        if let Some(files) = files.as_ref().filter(|f| !f.failed.is_empty()) {
-            let one = files.failed.len() == 1;
-            text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(files.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&files.failed)));
-        }
-        let note = format!("back-{}", self.new_id());
-        self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", text.as_str()).with("action", J::obj().with("id", "undo").with("name", "Undo")));
-        let mut record = J::obj()
-            .with("message", back.message.str("id").unwrap_or_default())
-            .with("note", note)
+        let record = self
+            .back_note(&back.message, files.as_ref())
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
             .with("was", was);
-        if let Some(files) = &files {
+        self.set_head("rewound", record);
+        Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
+    }
+
+    /// Puts the note of a going back to before `message`, with Undo, and what
+    /// is kept of it for that.
+    pub(super) fn back_note(&mut self, message: &J, files: Option<&Files>) -> J {
+        let note = format!("back-{}", self.new_id());
+        let undo = J::obj().with("id", "undo").with("name", "Undo");
+        self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", went_text(message, files)).with("action", undo));
+        let mut record = J::obj().with("message", message.str("id").unwrap_or_default()).with("note", note);
+        if let Some(files) = files {
             record.set("files", files.before.as_str());
             record.set("to", files.to.as_str());
         }
-        self.set_head("rewound", record);
-        Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
+        record
     }
 
     /// The going back that waits for the next message, if one does: its
@@ -265,26 +247,30 @@ impl Talk {
             self.put(item);
         }
         self.set_head("rewound", J::Null);
-        if let Some(files) = files {
-            let since = &files.changed_since;
-            let other: Vec<String> = files.kept_as_they_are.iter().chain(&files.failed).filter(|p| !since.contains(p)).cloned().collect();
-            let mut text = String::new();
-            if !since.is_empty() {
-                text.push_str(&format!(" {} changed since {} as {} {}: {}.", capital(&count(since.len(), "file")), if since.len() == 1 { "stays" } else { "stay" }, they(since.len()), if since.len() == 1 { "is" } else { "are" }, list(since)));
-            }
-            if !other.is_empty() {
-                text.push_str(&format!(" {} could not be put back and {} as {} {}: {}.", capital(&count(other.len(), "file")), if other.len() == 1 { "stays" } else { "stay" }, they(other.len()), if other.len() == 1 { "is" } else { "are" }, list(&other)));
-            }
-            if files.new_left {
-                text.push_str(&format!(" New files were not put back: {NEW_LEFT}."));
-            }
-            if !text.is_empty() {
-                let id = format!("undone-{}", self.new_id());
-                let text = format!("The going back was undone.{text}");
-                self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
-            }
-        }
+        self.undone(files);
         Ok(())
+    }
+
+    /// Says what an undo left of the files as it is, if it left any.
+    pub(super) fn undone(&mut self, files: Option<&crate::chat::checkpoint::Restored>) {
+        let Some(files) = files else { return };
+        let since = &files.changed_since;
+        let other: Vec<String> = files.kept_as_they_are.iter().chain(&files.failed).filter(|p| !since.contains(p)).cloned().collect();
+        let mut text = String::new();
+        if !since.is_empty() {
+            text.push_str(&format!(" {} changed since {} as {} {}: {}.", capital(&count(since.len(), "file")), if since.len() == 1 { "stays" } else { "stay" }, they(since.len()), if since.len() == 1 { "is" } else { "are" }, list(since)));
+        }
+        if !other.is_empty() {
+            text.push_str(&format!(" {} could not be put back and {} as {} {}: {}.", capital(&count(other.len(), "file")), if other.len() == 1 { "stays" } else { "stay" }, they(other.len()), if other.len() == 1 { "is" } else { "are" }, list(&other)));
+        }
+        if files.new_left {
+            text.push_str(&format!(" New files were not put back: {NEW_LEFT}."));
+        }
+        if !text.is_empty() {
+            let id = format!("undone-{}", self.new_id());
+            let text = format!("The going back was undone.{text}");
+            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        }
     }
 
     /// Says, after turn `turn`, that its new files were not kept: going
@@ -334,7 +320,7 @@ impl Talk {
 
     /// A message goes after a going back: it is final, and its note says
     /// so without an undo.
-    pub(super) fn settle_back(&mut self) {
+    pub fn settle_back(&mut self) {
         let Some(record) = self.rewound().cloned() else { return };
         if let Some(mut note) = record.str("note").and_then(|id| self.item(id)) {
             note.remove("action");
@@ -400,6 +386,57 @@ impl Talk {
     }
 }
 
+/// Whether `message` went to the agent, or may have.
+pub(super) fn sent(message: &J) -> bool {
+    matches!(message.str("state"), Some("sent" | "unsure" | "sending"))
+}
+
+/// What the note of a going back to before `message` says, and of the files
+/// what taking them back did, where it was asked.
+fn went_text(message: &J, files: Option<&Files>) -> String {
+    let first = super::super::show::sentence(message.str("text").unwrap_or_default());
+    // Cut as the question cuts it: "…" where it was, no space before.
+    let quoted = match first.char_indices().nth(60) {
+        _ if first.is_empty() => "your message".to_owned(),
+        Some((cut, _)) => format!("“{}…”", first[..cut].trim_end()),
+        None => format!("“{first}”"),
+    };
+    let mut text = format!("Went back to before {quoted}.");
+    match files {
+        Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
+        Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(files.stayed.len(), "file"), list(&files.stayed))),
+        None => text.push_str(" The files stay as they are."),
+    }
+    if files.is_some_and(|f| f.new_left) {
+        text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
+    }
+    if let Some(files) = files {
+        // Folders of a repository of their own (`x/`), and files.
+        let (own, single): (Vec<String>, Vec<String>) = files.left_out.iter().filter(|p| !files.gone.contains(p)).cloned().partition(|p| p.ends_with('/'));
+        if !single.is_empty() {
+            let one = single.len() == 1;
+            text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
+        }
+        if !own.is_empty() {
+            let one = own.len() == 1;
+            text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
+        }
+        if !files.gone.is_empty() {
+            let one = files.gone.len() == 1;
+            text.push_str(&format!(" {} inside this folder at that checkpoint, {}, {} no longer there: files made since were kept, as some may be {}.", if one { "A repository" } else { "Repositories" }, list(&files.gone), if one { "is" } else { "are" }, if one { "its own" } else { "theirs" }));
+        }
+    }
+    if let Some(files) = files.filter(|f| !f.unnamed.is_empty()) {
+        let one = files.unnamed.len() == 1;
+        text.push_str(&format!(" {} the checkpoint did not hold {} as {}, as it left out more files than it could name: {}.", capital(&count(files.unnamed.len(), "file")), if one { "stays" } else { "stay" }, if one { "it is" } else { "they are" }, list(&files.unnamed)));
+    }
+    if let Some(files) = files.filter(|f| !f.failed.is_empty()) {
+        let one = files.failed.len() == 1;
+        text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(files.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&files.failed)));
+    }
+    text
+}
+
 /// The first line of chat `chat`'s journal: its head as it was made.
 fn head_of(chat: &str) -> Option<J> {
     use std::io::{BufRead, Read};
@@ -424,7 +461,7 @@ fn they(n: usize) -> &'static str {
 }
 
 /// The first few of `names`, and how many more.
-fn list(names: &[String]) -> String {
+pub(super) fn list(names: &[String]) -> String {
     let shown: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
     match names.len().saturating_sub(3) {
         0 => shown.join(", "),
@@ -435,6 +472,7 @@ fn list(names: &[String]) -> String {
 /// What a copy of a conversation begins with: its head, its items up to
 /// the end of a turn, and the key of the message that began the turn after
 /// it, if one did.
+#[derive(Debug)]
 pub struct Copied {
     pub head: J,
     pub items: Vec<J>,
@@ -448,6 +486,25 @@ pub struct Copied {
     /// Every conversation of the agent's the journal named, in the order
     /// it named them: the chat's, and each a going back copied.
     pub sessions: Vec<String>,
+}
+
+impl Copied {
+    /// All of it but its items, as the program that reads it tells another.
+    pub(super) fn rest(&self) -> J {
+        let mut rest = J::obj().with("head", self.head.clone()).with("turn", self.turn.as_str()).with("sessions", J::Arr(self.sessions.iter().map(|s| J::from(s.as_str())).collect()));
+        for (key, value) in [("next", &self.next), ("after", &self.after)] {
+            if let Some(value) = value {
+                rest.set(key, value.as_str());
+            }
+        }
+        rest
+    }
+
+    /// What `rest` and its `items` were told of.
+    pub fn of(rest: &J, items: Vec<J>) -> Option<Copied> {
+        let word = |key: &str| rest.str(key).map(str::to_owned);
+        Some(Copied { head: rest.get("head")?.clone(), items, turn: word("turn")?, next: word("next"), after: word("after"), sessions: rest.arr("sessions").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect() })
+    }
 }
 
 /// The items of conversation `chat` of this computer up to the end of the

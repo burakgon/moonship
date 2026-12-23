@@ -1,0 +1,185 @@
+//! A conversation that goes on in its Terminal, as the agent's own program
+//! there is asked to show another one (`host::opening`): gone back to before
+//! a message, that undone, or a new one. Nothing of it is kept here: what
+//! comes back is read anew from the agent's own record, by the driver. Here
+//! is what the chat shows of it, and what becomes of a message sent
+//! meanwhile.
+
+use super::back::{Back, Files, sent};
+use super::*;
+use crate::chat::checkpoint::Restored;
+use crate::chat::drive::open::{self, Refusal};
+
+/// Why a message sent while the conversation was to change did not go: it
+/// was meant for what was to come, not for what stayed.
+const STAYED: &str = "The conversation stayed as it was, so this was not sent.";
+
+impl Talk {
+    /// Whether the Terminal's program can be asked for another conversation
+    /// now: nothing asks, runs or is on its way to it.
+    pub fn at_rest(&self) -> Result<(), Refusal> {
+        let phase = self.told.str("phase");
+        if !self.asks().is_empty() || phase == Some("asking") {
+            return Err(open::asks());
+        }
+        let on_its_way = |e: &Entry| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("sending");
+        if self.running.is_some() || matches!(phase, Some("working" | "compacting")) || self.entries.iter().any(on_its_way) {
+            return Err(open::works());
+        }
+        Ok(())
+    }
+
+    /// It is asked for another conversation: a message sent from now on
+    /// waits as one on its way, for the conversation that comes.
+    pub fn changes(&mut self) {
+        self.changing = true;
+        self.gate = true;
+    }
+
+    /// It is over. A message sent meanwhile goes to the conversation that
+    /// came, whose going back it makes final; one that did not come was not
+    /// what it was meant for, and it is not sent. Whether one is to go.
+    pub fn changed(&mut self, came: bool) -> bool {
+        self.changing = false;
+        self.gate = false;
+        let waiting: Vec<String> = self.gated.iter().filter_map(|item| item.str("id")).map(str::to_owned).chain(self.queue()).collect();
+        if !came {
+            self.gated = None;
+            for id in &waiting {
+                self.user_state(id, "failed", Some(STAYED));
+            }
+            return false;
+        }
+        if !waiting.is_empty() {
+            self.settle_back();
+        }
+        !waiting.is_empty()
+    }
+
+    /// The program ends with a message still waiting for it.
+    pub fn not_changed(&mut self) {
+        if self.changing {
+            self.changed(false);
+        }
+    }
+
+    /// It went back to before the message of `back`: that and what came
+    /// since goes, as far as the driver did not say so already, and a note
+    /// has Undo. The answer: the words and files of the message, for the
+    /// field of conversation `session`, which the Terminal shows now.
+    pub fn went_there(&mut self, back: &Back, files: Option<&Files>, session: &str) -> J {
+        self.remove(&back.gone);
+        self.note_of_back(&back.message, files);
+        J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())).with("session", session)
+    }
+
+    /// The note of a going back to before `message` that Undo undoes, and
+    /// what is kept of it until a message goes.
+    pub fn note_of_back(&mut self, message: &J, files: Option<&Files>) {
+        let record = self.back_note(message, files);
+        self.set_head("rewound", record);
+    }
+
+    /// The going back was undone there: its note goes, and what the files'
+    /// part of it left is said.
+    pub fn undid_there(&mut self, files: Option<&Restored>) {
+        if let Some(note) = self.rewound().and_then(|r| r.str("note")).map(str::to_owned) {
+            self.remove(&[note]);
+        }
+        self.set_head("rewound", J::Null);
+        self.undone(files);
+    }
+
+    /// The Terminal shows conversation `session` from here on, which is not
+    /// a part of what stands before it: a message there is not gone back to.
+    pub fn another_began(&mut self, session: &str) {
+        let id = format!("note-{}", session.get(..8).unwrap_or(session));
+        if !self.ids.contains_key(&id) {
+            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal."));
+        }
+        self.settle_back();
+        self.since = self.next_at;
+    }
+
+    /// Whether a message went after the note of the going back that waits,
+    /// from here or typed in the Terminal: nothing is undone any more.
+    pub fn followed(&self) -> bool {
+        let note = self.rewound().and_then(|r| self.ids.get(r.str("note")?)).map(|&k| self.entries[k].at);
+        note.is_some_and(|at| self.entries.iter().rev().take_while(|e| e.at > at).any(|e| self.went(e)))
+    }
+
+    /// Whether anything was said after turn `previous`, the last of the
+    /// conversation as it was gone back in (none: before its first
+    /// message). Not known where that turn is not here: taken as no.
+    pub fn followed_by_more(&self, previous: Option<&str>) -> bool {
+        let at = match previous {
+            None => f64::NEG_INFINITY,
+            Some(turn) => match self.ids.get(turn) {
+                Some(&k) => self.entries[k].at,
+                None => return false,
+            },
+        };
+        self.entries.iter().rev().take_while(|e| e.at > at).any(|e| previous.is_none_or(|turn| e.turn.as_deref() != Some(turn)) && self.went(e))
+    }
+
+    /// Whether `entry` is a turn, or a message that went.
+    fn went(&self, entry: &Entry) -> bool {
+        entry.kind == "turn" || entry.kind == "user" && self.item(&entry.id).is_some_and(|item| sent(&item))
+    }
+
+    /// Says that a going back in this conversation was cut short, and what
+    /// became of its files where they had gone back: `files` is what
+    /// putting them back did, or why it could not.
+    pub fn cut_short(&mut self, files: Option<Result<&Restored, &str>>) {
+        let whole = open::CUT_SHORT.trim_end_matches('.');
+        let text = match files {
+            None => open::CUT_SHORT.to_owned(),
+            Some(Err(why)) => format!("{whole}. Its files stay as the going back left them: {why}"),
+            Some(Ok(restored)) => {
+                let stayed: std::collections::BTreeSet<String> = restored.changed_since.iter().chain(&restored.kept_as_they_are).chain(&restored.failed).cloned().collect();
+                let stayed: Vec<String> = stayed.into_iter().collect();
+                match stayed.len() {
+                    0 => format!("{whole}, and so are its files."),
+                    1 => format!("{whole}, and so are its files, but for 1 that stays as it is: {}.", back::list(&stayed)),
+                    n => format!("{whole}, and so are its files, but for {n} that stay as they are: {}.", back::list(&stayed)),
+                }
+            }
+        };
+        let id = format!("cut-{}", self.new_id());
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+    }
+
+    /// What a copy of this conversation up to the end of the turn of item
+    /// `at` begins with, as `up_to` reads one kept on the disk.
+    pub fn copied(&self, at: &str) -> Result<Copied, String> {
+        let bytes = self.journal.whole().map_err(|e| format!("That conversation could not be read ({e})."))?;
+        back::copied(&bytes, at)
+    }
+
+    /// A part of that for the program of the chat that begins as it: the
+    /// items from number `from` on, about a megabyte of them, and with the
+    /// last what else a copy is (`Copied::rest`).
+    pub fn copy_part(&mut self, at: &str, from: usize) -> Result<J, String> {
+        let copied = match self.copying.take().filter(|(of, _)| from > 0 && of == at) {
+            Some((_, copied)) => copied,
+            None => self.copied(at)?,
+        };
+        let (mut items, mut bytes) = (Vec::new(), 0);
+        for item in copied.items.iter().skip(from) {
+            let item = bounded(item.clone(), ITEM_BYTES);
+            let size = item.text().len();
+            if !items.is_empty() && bytes + size > PAGE_BYTES {
+                break;
+            }
+            bytes += size;
+            items.push(item);
+        }
+        let whole = from + items.len() >= copied.items.len();
+        let part = J::obj().with("items", J::Arr(items));
+        if whole {
+            return Ok(part.with("copy", copied.rest()));
+        }
+        self.copying = Some((at.to_owned(), copied));
+        Ok(part)
+    }
+}

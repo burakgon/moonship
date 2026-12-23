@@ -16,6 +16,7 @@ pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
 #[cfg(test)]
 pub(crate) use back::copied;
 mod going_on;
+mod there;
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
@@ -246,6 +247,15 @@ pub struct Talk {
     /// begin one is written as sending, and goes to the agent once they are.
     pub gate: bool,
     gated: Option<J>,
+    /// The agent's own program in the Terminal is asked for another
+    /// conversation, and what is sent waits for that (`there`).
+    changing: bool,
+    /// The place from which on the conversation is the one the Terminal
+    /// shows: what stands before was said in another.
+    since: f64,
+    /// What a new chat that goes on from an answer of it is told in parts,
+    /// until the last: the item it asked for, and the copy up to there.
+    copying: Option<(String, Copied)>,
     /// Whether the files are kept before a waiting message goes by itself
     /// (0.29): the program sends it then (`send_next`), once they are, and
     /// never while it takes in what the agent tells.
@@ -402,6 +412,9 @@ impl Talk {
             carrying: None,
             gate: false,
             gated: None,
+            changing: false,
+            since: f64::NEG_INFINITY,
+            copying: None,
             keeps_first: false,
             going: going_on::GoingOn::default(),
             sent_count: 0,
@@ -1810,8 +1823,11 @@ impl Talk {
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
         }
-        // A message after a going back makes it final.
-        self.settle_back();
+        // A message after a going back makes it final; one sent while it, or
+        // its undo, is under way does once that is over.
+        if !self.changing {
+            self.settle_back();
+        }
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {

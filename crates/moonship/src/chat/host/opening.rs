@@ -1,0 +1,367 @@
+//! What a client asks of a conversation that goes on in its Terminal, and
+//! the agent's own program there does ([`Driver::open`]): back to before a
+//! message, that undone, a new conversation.
+//!
+//! In the order of a chat with a program of its own: the files first, then
+//! the conversation; where that does not come, the files are put back.
+//! Before anything changes, the way back is on the disk (`went`): this
+//! program may end at any step, and the next one that reads the
+//! conversation says where it stopped. The answer goes to whoever asked, if
+//! it is still there; a phone that left finds the note.
+
+use super::takeback::{Later, Pending};
+use super::*;
+use crate::chat::checkpoint::Restored;
+use crate::chat::drive::Event;
+use crate::chat::drive::open::{self, Open, Refusal};
+use crate::chat::talk::{Back, Files};
+use crate::chat::turns::Kept;
+use crate::chat::went::{self, Found, Went};
+
+/// How much longer it is waited for than the driver's own limit: that says
+/// by itself what became of it.
+const LONGER: Duration = Duration::from_secs(2);
+
+#[derive(Debug)]
+pub(super) enum What {
+    /// Before a message, with what taking the files back did, where it was
+    /// asked.
+    Back(Back, Option<Files>),
+    /// The conversation before, with what bringing the files back did.
+    Undo(Option<Restored>),
+    New,
+}
+
+#[derive(Debug)]
+struct Asked {
+    fd: RawFd,
+    key: String,
+    what: What,
+    until: Instant,
+}
+
+/// What the program keeps of it.
+#[derive(Debug, Default)]
+pub(super) struct Opens {
+    /// What the agent's program is asked to show.
+    asked: Option<Asked>,
+    /// The going back under way, or the one that Undo undoes.
+    went: Option<Went>,
+    /// While one is under way: the one before it, which Undo undoes again
+    /// if this does not come to be.
+    first: Option<Option<Went>>,
+    /// The Terminal shows another conversation, at nobody's word here: what
+    /// is kept of that one is looked for.
+    look: bool,
+}
+
+impl Opens {
+    pub(super) fn wake(&self) -> Option<Instant> {
+        self.asked.as_ref().map(|asked| asked.until)
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Whether what goes on was asked with `key`: whoever asks with it now is
+    /// answered once it is over.
+    pub(super) fn again(&mut self, key: &str, fd: RawFd) -> bool {
+        self.asked.as_mut().filter(|asked| asked.key == key).map(|asked| asked.fd = fd).is_some()
+    }
+
+    /// The client at `fd` is gone, and its number may be another's next.
+    pub(super) fn left(&mut self, fd: RawFd) {
+        if let Some(asked) = self.asked.as_mut().filter(|asked| asked.fd == fd) {
+            asked.fd = -1;
+        }
+    }
+}
+
+impl Host {
+    /// The agent, as what is kept of it is named, and as a person reads it.
+    fn agent(&self) -> (String, String) {
+        let of = |key: &str| self.talk.head.str(key).unwrap_or_default().to_owned();
+        (of("agent"), of("name"))
+    }
+
+    /// Back to before message `id`, the files too where `files`.
+    pub(super) fn back_there(&mut self, fd: RawFd, key: &str, id: &str, files: bool) -> Result<(), Refusal> {
+        let back = self.talk.back_to(id, self.driver.as_ref())?;
+        let to = files.then(|| back.before.clone().ok_or("This turn has no checkpoint of its files.")).transpose()?;
+        if to.is_some() && !self.taking.keeps() {
+            return Err("This conversation keeps no checkpoints.".into());
+        }
+        self.driver.may_open(&before(&back))?;
+        let from = self.driver.conversation().ok_or(crate::chat::drive::ELSEWHERE)?;
+        let went = Went { from, to: None, message: back.message.clone(), previous: back.previous.clone(), files: None };
+        let agent = self.agent().0;
+        went.begins(&agent).map_err(|why| format!("The way back could not be kept, so nothing was changed ({why})."))?;
+        self.opens.first = Some(self.opens.went.replace(went.clone()));
+        self.changes("back");
+        let Some(to) = to else {
+            self.open_there(fd, key, What::Back(back, None));
+            return Ok(());
+        };
+        // Which checkpoint has the files as they are is kept before one of
+        // them changes: whoever finds this cut short puts them back.
+        let tree = to.clone();
+        let kept = Kept(Box::new(move |before| Went { files: Some((before.to_owned(), tree)), ..went }.begins(&agent)));
+        let check = self.no_other_agent();
+        if let Some(turns) = self.taking.turns() {
+            turns.restore_kept(key, &to, &format!("files as they were before going back to {id}"), check, kept);
+        }
+        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
+        Ok(())
+    }
+
+    /// The going back undone: the files first, where they had gone back.
+    pub(super) fn undo_there(&mut self, fd: RawFd, key: &str) -> Result<(), Refusal> {
+        let went = self.opens.went.clone().filter(|_| self.talk.rewound().is_some()).ok_or(open::TOO_LATE)?;
+        self.talk.at_rest()?;
+        if went.files.is_some() && !self.taking.keeps() {
+            return Err("This conversation keeps no checkpoints.".into());
+        }
+        self.driver.may_open(&Open::Again { session: went.from.clone() })?;
+        self.changes("undo");
+        let Some((before, to)) = went.files else {
+            self.open_there(fd, key, What::Undo(None));
+            return Ok(());
+        };
+        let check = self.no_other_agent();
+        if let Some(turns) = self.taking.turns() {
+            turns.undo(key, &before, &to, "files as they were before an undo", check);
+        }
+        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
+        Ok(())
+    }
+
+    /// A new conversation.
+    pub(super) fn new_there(&mut self, fd: RawFd, key: &str) -> Result<(), Refusal> {
+        self.talk.at_rest()?;
+        self.driver.may_open(&Open::New)?;
+        self.changes("new");
+        self.open_there(fd, key, What::New);
+        Ok(())
+    }
+
+    /// Something else is to be shown there: a message sent from now on waits
+    /// for it, and every client is told what goes on.
+    fn changes(&mut self, going: &str) {
+        self.talk.changes();
+        self.talk.apply(Event::State(J::obj().with("going", going)), self.driver.as_mut());
+    }
+
+    /// Asks the agent's program for it, the files done: over with `opened`.
+    pub(super) fn open_there(&mut self, fd: RawFd, key: &str, what: What) {
+        let open = match &what {
+            What::Back(back, _) => before(back),
+            What::Undo(_) => Open::Again { session: self.opens.went.as_ref().map(|went| went.from.clone()).unwrap_or_default() },
+            What::New => Open::New,
+        };
+        self.opens.asked = Some(Asked { fd, key: key.to_owned(), what, until: Instant::now() + open::MOST + LONGER });
+        if let Err(refusal) = self.driver.open(open) {
+            self.opened(Err(refusal));
+        }
+    }
+
+    /// The copy of a going back is made: kept under its name too, before the
+    /// agent's program is asked to open it.
+    fn copied_there(&mut self, session: String) {
+        let agent = self.agent().0;
+        if matches!(self.opens.asked, Some(Asked { what: What::Back(..), .. }))
+            && let Some(went) = self.opens.went.as_mut()
+        {
+            went.to = Some(session);
+            // Not kept: a reader of the copy would not know of it, and this
+            // one does.
+            let _ = went.copied(&agent);
+        }
+    }
+
+    /// The agent's program shows what was asked, or what it showed before.
+    fn opened(&mut self, result: Result<String, Refusal>) {
+        let Some(asked) = self.opens.asked.take() else { return };
+        let session = match result {
+            Ok(session) => session,
+            Err(refusal) => return self.stays(asked, refusal),
+        };
+        let agent = self.agent().0;
+        if self.talk.head.str("session") != Some(&session) {
+            self.talk.apply(Event::Session(session.clone()), self.driver.as_mut());
+        }
+        let answer = match asked.what {
+            What::Back(back, files) => {
+                if let Some(went) = self.opens.went.as_mut() {
+                    went.to = Some(session.clone());
+                    went.files = files.as_ref().map(|files| (files.before.clone(), files.to.clone()));
+                    let _ = went.there(&agent);
+                }
+                self.talk.went_there(&back, files.as_ref(), &session)
+            }
+            What::Undo(files) => {
+                if let Some(went) = self.opens.went.take() {
+                    went.over(&agent);
+                }
+                self.talk.undid_there(files.as_ref());
+                J::obj().with("session", session)
+            }
+            What::New => {
+                self.opens.went = None;
+                self.talk.another_began(&session);
+                J::obj().with("session", session)
+            }
+        };
+        self.opens.first = None;
+        self.changed(true);
+        self.answer_there(asked.fd, &asked.key, Ok(answer));
+    }
+
+    /// It shows what it showed before, for `refusal`: the files are put back
+    /// first where they had changed, each where it still is as that left it,
+    /// then it is said.
+    fn stays(&mut self, asked: Asked, refusal: Refusal) {
+        let changed = match &asked.what {
+            What::Back(_, Some(files)) => Some((files.before.clone(), files.to.clone(), "going back")),
+            What::Undo(Some(restored)) => self.opens.went.as_ref().and_then(|went| went.files.clone()).map(|(before, _)| (restored.before.tree.clone(), before, "undo")),
+            _ => None,
+        };
+        if let Some((back, to, by)) = changed
+            && let Some(turns) = self.taking.turns()
+        {
+            let mend = format!("{}-mend", asked.key);
+            turns.undo(&mend, &back, &to, "files put back as the conversation stayed as it was", None);
+            self.taking.later = Some(Later { fd: asked.fd, key: mend, what: Pending::Mend { key: asked.key, why: refusal, by } });
+            return;
+        }
+        self.stayed();
+        self.answer_there(asked.fd, &asked.key, Err(refusal));
+    }
+
+    /// Nothing changed in the end: what was kept for it goes, and what Undo
+    /// undid before it, it undoes again.
+    pub(super) fn stayed(&mut self) {
+        if let Some(first) = self.opens.first.take() {
+            let agent = self.agent().0;
+            if let Some(went) = std::mem::replace(&mut self.opens.went, first) {
+                went.over(&agent);
+            }
+            if let Some(went) = &self.opens.went {
+                let _ = went.there(&agent);
+            }
+        }
+        self.changed(false);
+    }
+
+    /// It is over: what was sent meanwhile goes, once its files are kept as
+    /// before any message, or is not sent where the conversation it was
+    /// meant for did not come.
+    fn changed(&mut self, came: bool) {
+        self.talk.apply(Event::State(J::obj().with("going", J::Null)), self.driver.as_mut());
+        if self.talk.changed(came) {
+            self.taking.ahead(&mut self.talk);
+            if !self.talk.gate {
+                self.talk.open_gate(self.driver.as_mut());
+            }
+        }
+    }
+
+    pub(super) fn answer_there(&mut self, fd: RawFd, key: &str, result: Result<J, Refusal>) {
+        let line = self.answered(key, result);
+        self.taking.due.push((fd, line));
+    }
+
+    /// What the driver told, of which the conversation its Terminal shows is
+    /// this program's to follow, the rest the conversation's.
+    pub(super) fn hear(&mut self, event: Event) {
+        match event {
+            Event::Copied(session) => self.copied_there(session),
+            Event::Opened(result) => self.opened(result),
+            // Another one, and nobody here asked for it: typed there.
+            Event::Session(session) if self.driver.opens() && self.opens.asked.is_none() && self.talk.head.str("session").is_some_and(|was| !was.is_empty() && was != session) => {
+                self.talk.apply(Event::Session(session.clone()), self.driver.as_mut());
+                self.opens.went = None;
+                self.opens.look = true;
+                self.talk.another_began(&session);
+            }
+            event => self.talk.apply(event, self.driver.as_mut()),
+        }
+    }
+
+    /// After what the driver told was taken in: a message that went makes a
+    /// going back final, typed in the Terminal too.
+    pub(super) fn heard(&mut self) {
+        if std::mem::take(&mut self.opens.look) {
+            self.look_there();
+        }
+        if self.opens.asked.is_none() && !self.taking.busy() && self.opens.went.is_some() && (self.talk.rewound().is_none() || self.talk.followed()) {
+            self.talk.settle_back();
+            if let Some(went) = self.opens.went.take() {
+                went.over(&self.agent().0);
+            }
+        }
+    }
+
+    /// The driver said nothing of it in all this time.
+    pub(super) fn late_there(&mut self, now: Instant) {
+        let Some(asked) = self.opens.asked.as_ref().filter(|asked| now >= asked.until) else { return };
+        let name = self.agent().1;
+        let refusal = match asked.what {
+            What::Back(..) => open::not_back(&name),
+            What::Undo(_) => open::not_undone(&name),
+            What::New => open::in_the_terminal(),
+        };
+        self.opened(Err(refusal));
+    }
+
+    /// What is kept of the conversation the Terminal shows, as it begins to
+    /// be read here: gone back in, with Undo, or cut short in that.
+    pub(super) fn look_there(&mut self) {
+        if !self.driver.opens() || self.opens.asked.is_some() || self.taking.busy() {
+            return;
+        }
+        let Some(session) = self.driver.conversation() else { return };
+        let agent = self.agent().0;
+        match went::found(&agent, &session, self.driver.went_back()) {
+            None => {}
+            // Something was typed there while nobody read it.
+            Some(Found::There(went)) if self.talk.followed_by_more(went.previous.as_deref()) => went.over(&agent),
+            Some(Found::There(went)) => {
+                let files = went.files.as_ref().map(|(before, to)| Files { before: before.clone(), to: to.clone(), ..Files::default() });
+                self.talk.note_of_back(&went.message, files.as_ref());
+                self.opens.went = Some(went);
+            }
+            Some(Found::Cut(went)) => {
+                let check = self.no_other_agent();
+                let Some((before, to)) = went.files.clone() else {
+                    went.over(&agent);
+                    return self.talk.cut_short(None);
+                };
+                let Some(turns) = self.taking.turns() else {
+                    went.over(&agent);
+                    return self.talk.cut_short(Some(Err("their checkpoints are not kept here.")));
+                };
+                // Each where it is still as the going back left it.
+                let key = format!("cut-{session}");
+                turns.undo(&key, &before, &to, "files as a going back cut short left them", check);
+                self.taking.later = Some(Later { fd: -1, key, what: Pending::Cut(went) });
+                self.talk.changes();
+            }
+        }
+    }
+
+    /// The files of a going back cut short are put back, or not, for why.
+    pub(super) fn put_right(&mut self, went: &Went, result: &Result<Restored, String>) {
+        went.over(&self.agent().0);
+        self.talk.cut_short(Some(result.as_ref().map_err(String::as_str)));
+        self.changed(true);
+    }
+}
+
+/// What the agent's program is asked for a going back.
+fn before(back: &Back) -> Open {
+    Open::Before { message: back.message.clone(), previous: back.previous.clone() }
+}
+
+#[cfg(test)]
+mod tests;

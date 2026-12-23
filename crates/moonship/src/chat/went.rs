@@ -26,6 +26,9 @@ pub struct Went {
     pub to: Option<String>,
     /// The message gone back to, as its item was.
     pub message: J,
+    /// The turn before it, the last of what was gone back to: none where it
+    /// was the first message.
+    pub previous: Option<String>,
     /// Where the files went back too: the checkpoint of them right before,
     /// and the one they went back to.
     pub files: Option<(String, String)>,
@@ -46,6 +49,9 @@ impl Went {
         let mut told = J::obj().with("from", self.from.as_str()).with("message", self.message.clone()).with("pid", f64::from(std::process::id())).with("there", there);
         if let Some(to) = &self.to {
             told.set("to", to.as_str());
+        }
+        if let Some(previous) = &self.previous {
+            told.set("previous", previous.as_str());
         }
         if let Some((before, back)) = &self.files {
             told.set("files", J::obj().with("before", before.as_str()).with("back", back.as_str()));
@@ -102,7 +108,7 @@ pub fn found(agent: &str, session: &str, stands: Option<bool>) -> Option<Found> 
     let text = std::fs::read_to_string(unsent::place("back", agent, session)?).ok()?;
     let told = J::parse(&text)?;
     let files = told.get("files").and_then(|files| Some((files.str("before")?.to_owned(), files.str("back")?.to_owned())));
-    let went = Went { from: told.str("from")?.to_owned(), to: told.str("to").map(str::to_owned), message: told.get("message")?.clone(), files };
+    let went = Went { from: told.str("from")?.to_owned(), to: told.str("to").map(str::to_owned), message: told.get("message")?.clone(), previous: told.str("previous").map(str::to_owned), files };
     if told.flag("there") && stands.is_none() {
         return Some(Found::There(went));
     }
@@ -134,7 +140,7 @@ mod tests {
     fn what_a_going_back_left_is_told_to_the_next_reader_wherever_it_stopped() {
         let (old, new) = (format!("old-{}", std::process::id()), format!("new-{}", std::process::id()));
         let message = J::obj().with("id", "u-1").with("kind", "user").with("text", "fix the tests");
-        let mut went = Went { from: old.clone(), to: None, message, files: Some(("aa".into(), "bb".into())) };
+        let mut went = Went { from: old.clone(), to: None, message, previous: Some("t-1".into()), files: Some(("aa".into(), "bb".into())) };
         assert_eq!(found("codex", &old, None), None);
         // Stopped before the copy, or before the agent opened it: the old
         // one is what it shows, and the files are known.
@@ -160,7 +166,7 @@ mod tests {
     #[test]
     fn a_going_back_within_one_conversation_keeps_its_way_back_and_goes_by_the_agents_own_record() {
         let one = format!("one-{}", std::process::id());
-        let mut went = Went { from: one.clone(), to: None, message: J::obj().with("id", "u-1").with("text", "fix the tests"), files: None };
+        let mut went = Went { from: one.clone(), to: None, message: J::obj().with("id", "u-1").with("text", "fix the tests"), previous: None, files: None };
         let there = Went { to: Some(one.clone()), ..went.clone() };
         // Stopped as it had gone back, before that was kept.
         went.begins("pi").unwrap();
@@ -184,7 +190,7 @@ mod tests {
     #[test]
     fn a_going_back_under_way_elsewhere_is_not_told_as_cut_short() {
         let old = format!("busy-{}", std::process::id());
-        let went = Went { from: old.clone(), to: None, message: J::obj().with("id", "u-1"), files: None };
+        let went = Went { from: old.clone(), to: None, message: J::obj().with("id", "u-1"), previous: None, files: None };
         went.begins("codex").unwrap();
         let path = unsent::place("back", "codex", &old).unwrap();
         let by = |pid: i64| {

@@ -3,8 +3,11 @@
 //! next message goes. Files are taken back on the checkpoints' thread: the
 //! answer comes once they are, after what it changed.
 
+use super::opening::What;
 use super::*;
+use crate::chat::drive::open::{self, Refusal};
 use crate::chat::talk::{Back, Files, Mark};
+use crate::chat::went::Went;
 use crate::chat::turns::{Check, Done, Start, Turns};
 use std::collections::VecDeque;
 
@@ -12,20 +15,24 @@ use std::collections::VecDeque;
 const ANSWERS: usize = 64;
 
 #[derive(Debug)]
-enum Pending {
+pub(super) enum Pending {
     /// With the checkpoint the files go back to.
     Back(Back, String),
     Undo,
-    /// The files are put back as they were after a going back failed for
-    /// `why`: the answer to request `key` once they are.
-    Mend { key: String, why: String },
+    /// The files are put back as they were, as the conversation did not
+    /// follow a going back or its undo (`by`) for `why`: the answer to
+    /// request `key` once they are.
+    Mend { key: String, why: Refusal, by: &'static str },
+    /// Those of a going back cut short, found by the next program that
+    /// reads the conversation.
+    Cut(Went),
 }
 
 #[derive(Debug)]
-struct Later {
-    fd: RawFd,
-    key: String,
-    what: Pending,
+pub(super) struct Later {
+    pub(super) fd: RawFd,
+    pub(super) key: String,
+    pub(super) what: Pending,
 }
 
 /// What the program keeps of taking back.
@@ -34,9 +41,9 @@ pub(super) struct Taking {
     /// None where the conversation is followed in its Terminal, or played:
     /// the Core keeps a Terminal's checkpoints.
     turns: Option<Turns>,
-    later: Option<Later>,
+    pub(super) later: Option<Later>,
     /// Answers to send once what they changed was told.
-    due: Vec<(RawFd, String)>,
+    pub(super) due: Vec<(RawFd, String)>,
     answers: VecDeque<(String, String)>,
     /// A message waits for the files to be kept until then, at most.
     gate: Option<Instant>,
@@ -97,9 +104,32 @@ impl Taking {
         self.turns.is_some()
     }
 
+    pub(super) fn turns(&mut self) -> Option<&mut Turns> {
+        self.turns.as_mut()
+    }
+
+    #[cfg(test)]
+    pub(super) fn keep(&mut self, turns: Turns) {
+        self.turns = Some(turns);
+    }
+
+    /// Whether what goes on was asked with `key`: whoever asks with it now is
+    /// answered once it is over.
+    fn again(&mut self, key: &str, fd: RawFd) -> bool {
+        let asked = |later: &Later| later.key == key || matches!(&later.what, Pending::Mend { key: first, .. } if first == key);
+        self.later.as_mut().filter(|later| asked(later)).map(|later| later.fd = fd).is_some()
+    }
+
+    /// The client at `fd` is gone, and its number may be another's next.
+    pub(super) fn left(&mut self, fd: RawFd) {
+        if let Some(later) = self.later.as_mut().filter(|later| later.fd == fd) {
+            later.fd = -1;
+        }
+    }
+
     /// Before a message goes that begins a turn: the files are kept first,
     /// and the message waits for them, `AHEAD_MOST` at most.
-    fn ahead(&mut self, talk: &mut Talk) {
+    pub(super) fn ahead(&mut self, talk: &mut Talk) {
         if talk.working() {
             return;
         }
@@ -168,15 +198,25 @@ impl Host {
         // opens (0.29): as the copy's own program will find it.
         if what == "fork-check" {
             let key = value.str("key").unwrap_or_default();
-            let line = match crate::chat::copy::check(&self.talk.chat, value.str("at").unwrap_or_default(), value.str("as")) {
+            let line = match self.fork_check(value.str("at").unwrap_or_default(), value.str("as")) {
                 Ok(()) => J::obj().with("re", key).with("ok", true),
                 Err(why) => J::obj().with("re", key).with("error", why),
             };
             return Some(Some(line.text()));
         }
+        // What a new chat that goes on from here begins with, for its
+        // program, where this one alone can tell (`copy::of`).
+        if what == "copy" {
+            let from = value.num("from").unwrap_or(0.0).max(0.0) as usize;
+            let part = self.talk.copy_part(value.str("at").unwrap_or_default(), from);
+            return Some(Some(crate::chat::asked::line(value.str("key").unwrap_or_default(), part.map_err(Refusal::from))));
+        }
+        let there = self.driver.follows();
         let undo_note = what == "act" && value.str("action") == Some("undo") && value.str("id").is_some_and(|id| self.talk.is_back_note(id));
-        let send = what == "send" && self.taking.busy();
-        if !matches!(what, "rewind" | "undo") && !undo_note && !send {
+        // In a Terminal a message waits for what the conversation becomes;
+        // a choice is made in it once that is there.
+        let waits = self.busy() && matches!((what, there), ("send", false) | ("option" | "compact", true));
+        if !matches!(what, "rewind" | "undo") && !undo_note && !waits && !(what == "clear" && self.driver.opens()) {
             return None;
         }
         let key = value.str("key").unwrap_or_default().to_owned();
@@ -187,13 +227,27 @@ impl Host {
         if let Some((_, answer)) = self.taking.answers.iter().find(|(k, _)| *k == key) {
             return Some(Some(answer.clone()));
         }
-        if self.taking.busy() {
-            return error("A moment: the files are being taken back.");
+        // Asked again by a client that lost its line meanwhile: the one
+        // answer goes to where it asks now.
+        if self.taking.again(&key, fd) || self.opens.again(&key, fd) {
+            return Some(None);
+        }
+        if self.busy() {
+            return error(if there { open::CHANGES } else { "A moment: the files are being taken back." });
         }
         if who.inside {
             return error("Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone.");
         }
-        let result = if what == "rewind" { self.rewind(fd, &key, value) } else { self.undo(fd, &key) };
+        if there && value.str("for").is_some_and(|session| !self.driver.serves(session)) {
+            return error(crate::chat::drive::ELSEWHERE);
+        }
+        let result = match (what, there) {
+            ("rewind", true) => self.back_there(fd, &key, value.str("id").unwrap_or_default(), value.flag("files")).map(|()| None),
+            ("clear", _) => self.new_there(fd, &key).map(|()| None),
+            (_, true) => self.undo_there(fd, &key).map(|()| None),
+            ("rewind", false) => self.rewind(fd, &key, value),
+            (_, false) => self.undo(fd, &key).map_err(Refusal::from),
+        };
         match result {
             Ok(Some(answer)) => Some(Some(self.answered(&key, Ok(answer)))),
             Ok(None) => Some(None),
@@ -201,10 +255,24 @@ impl Host {
         }
     }
 
+    /// Whether the files are being taken back, or the agent's own program is
+    /// asked for another conversation.
+    fn busy(&self) -> bool {
+        self.taking.busy() || self.opens.busy()
+    }
+
+    /// Whether a copy of this conversation can begin after item `at`.
+    fn fork_check(&self, at: &str, kind: Option<&str>) -> Result<(), String> {
+        if self.driver.follows() {
+            return crate::chat::copy::check(&self.talk.copied(at)?, kind);
+        }
+        crate::chat::copy::check(&crate::chat::talk::up_to(&self.talk.chat, at)?, kind)
+    }
+
     /// `{"do":"rewind","id":MESSAGE,"files":true}`: back to before the
     /// message, and the files back to the checkpoint of its turn as well,
     /// unless another agent works in the folder now.
-    fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, String> {
+    fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, Refusal> {
         let id = value.str("id").unwrap_or_default();
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
@@ -215,14 +283,14 @@ impl Host {
             self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
             return Ok(None);
         }
-        self.talk.go_back(back, None, self.driver.as_mut()).map(Some)
+        Ok(self.talk.go_back(back, None, self.driver.as_mut()).map(Some)?)
     }
 
     /// `{"do":"undo"}`, or the note's Undo: the conversation as it was
     /// before the going back, and the files it took back, each where it is
     /// still as the going back left it.
     fn undo(&mut self, fd: RawFd, key: &str) -> Result<Option<J>, String> {
-        let record = self.talk.rewound().cloned().ok_or("There is nothing to undo: a message went since.")?;
+        let record = self.talk.rewound().cloned().ok_or(open::TOO_LATE)?;
         if self.talk.working() || self.driver.busy() {
             return Err("It works now: stop it first.".into());
         }
@@ -241,26 +309,26 @@ impl Host {
     /// conversation's works in its folder now, in a Terminal of this
     /// computer's Moonship, whether it is a chat or an agent typed into a
     /// shell. Asked of this computer's Core on the checkpoints' thread.
-    fn no_other_agent(&self) -> Option<Check> {
+    /// The program that follows a conversation is in no Terminal itself:
+    /// its socket has the number of the one it follows.
+    pub(super) fn no_other_agent(&self) -> Option<Check> {
+        // A test of this program's parts has no Core to ask.
+        if cfg!(test) {
+            return None;
+        }
         let folder = self.talk.head.str("folder").map(str::to_owned);
-        let own = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok());
+        let own = if self.driver.follows() { self.path.file_stem().and_then(|name| name.to_str()?.parse().ok()) } else { std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok()) };
         Some(other_agent_check(folder, own, || crate::cli::local_connection(false).ok().flatten()))
     }
 
+    #[cfg(test)]
+    pub(super) fn answer_of(&self, key: &str) -> Option<J> {
+        self.taking.answers.iter().find(|(k, _)| k == key).and_then(|(_, line)| J::parse(line))
+    }
+
     /// The answer line of request `key`, kept for the same request again.
-    fn answered(&mut self, key: &str, result: Result<J, String>) -> String {
-        let line = match result {
-            Ok(J::Obj(members)) => {
-                let mut answer = J::obj().with("re", key).with("ok", true);
-                if let J::Obj(all) = &mut answer {
-                    all.extend(members);
-                }
-                answer
-            }
-            Ok(_) => J::obj().with("re", key).with("ok", true),
-            Err(why) => J::obj().with("re", key).with("error", why),
-        }
-        .text();
+    pub(super) fn answered(&mut self, key: &str, result: Result<J, Refusal>) -> String {
+        let line = crate::chat::asked::line(key, result);
         self.taking.answers.push_back((key.to_owned(), line.clone()));
         if self.taking.answers.len() > ANSWERS {
             self.taking.answers.pop_front();
@@ -360,34 +428,30 @@ impl Host {
     /// Files were taken back for a request that waited: the conversation
     /// follows, and the answer goes once what it changed was told.
     fn finish(&mut self, later: Later, result: Result<crate::chat::checkpoint::Restored, String>) {
+        let there = self.driver.follows();
         let answer = match (later.what, result) {
-            // The going back failed and the files are put back: its answer
-            // says how that went.
-            (Pending::Mend { key, why }, result) => {
-                let text = match result {
-                    Ok(mended) => {
-                        let mut stayed = mended.kept_as_they_are;
-                        stayed.extend(mended.failed);
-                        let mut names = stayed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-                        if stayed.len() > 3 {
-                            names.push_str(&format!(" and {} more", stayed.len() - 3));
-                        }
-                        match stayed.len() {
-                            0 => format!("{why} The files are put back as they were."),
-                            1 => format!("{why} The files are put back as they were, but for 1 that stays as the going back left it: {names}."),
-                            n => format!("{why} The files are put back as they were, but for {n} that stay as the going back left them: {names}."),
-                        }
-                    }
-                    Err(failed) => format!("{why} The files could not be put back as they were ({failed}): they stay as the going back left them."),
-                };
-                let line = self.answered(&key, Err(text));
-                self.taking.due.push((later.fd, line));
-                return;
+            // The conversation did not follow and the files are put back:
+            // its answer says how that went.
+            (Pending::Mend { key, why, by }, result) => {
+                let refusal = mended(why, by, result, there);
+                if there {
+                    self.stayed();
+                }
+                return self.answer_there(later.fd, &key, Err(refusal));
             }
-            (_, Err(why)) => Err(why),
+            (Pending::Cut(went), result) => return self.put_right(&went, &result),
+            (_, Err(why)) => {
+                if there {
+                    self.stayed();
+                }
+                Err(why.into())
+            }
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
                 let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed, gone: restored.gone };
+                if there {
+                    return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
+                }
                 match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
                     Ok(answer) => Ok(answer),
                     Err(why) => {
@@ -395,21 +459,19 @@ impl Host {
                         // put back as they were, too, and the answer waits
                         // for that.
                         let Some(turns) = self.taking.turns.as_mut() else {
-                            let line = self.answered(&later.key, Err(format!("{why} The files stay as the going back left them.")));
-                            self.taking.due.push((later.fd, line));
-                            return;
+                            return self.answer_there(later.fd, &later.key, Err(format!("{why} The files stay as the going back left them.").into()));
                         };
                         let mend = format!("{}-mend", later.key);
                         turns.restore(&mend, &kept, "files put back after a going back failed", None);
-                        self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why } });
+                        self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why: why.into(), by: "going back" } });
                         return;
                     }
                 }
             }
-            (Pending::Undo, Ok(restored)) => self.talk.undo_back(self.driver.as_mut(), Some(&restored)).map(|()| J::obj()),
+            (Pending::Undo, Ok(restored)) if there => return self.open_there(later.fd, &later.key, What::Undo(Some(restored))),
+            (Pending::Undo, Ok(restored)) => self.talk.undo_back(self.driver.as_mut(), Some(&restored)).map(|()| J::obj()).map_err(Refusal::from),
         };
-        let line = self.answered(&later.key, answer);
-        self.taking.due.push((later.fd, line));
+        self.answer_there(later.fd, &later.key, answer);
     }
 
     /// Sends the answers that waited for what they changed.
@@ -422,6 +484,35 @@ impl Host {
             self.flush(fd);
         }
     }
+}
+
+/// `why` the conversation did not follow the files, with how putting them
+/// back went after it. In a Terminal (`there`) nothing is said of files that
+/// are all as they were: nothing changed.
+fn mended(why: Refusal, by: &str, result: Result<crate::chat::checkpoint::Restored, String>, there: bool) -> Refusal {
+    let mut stayed = Vec::new();
+    let said = match result {
+        Ok(restored) => {
+            stayed.extend(restored.changed_since);
+            stayed.extend(restored.kept_as_they_are);
+            stayed.extend(restored.failed);
+            stayed.sort();
+            stayed.dedup();
+            let mut names = stayed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            if stayed.len() > 3 {
+                names.push_str(&format!(" and {} more", stayed.len() - 3));
+            }
+            match stayed.len() {
+                0 if there => return why,
+                0 => " The files are put back as they were.".to_owned(),
+                1 => format!(" The files are put back as they were, but for 1 that stays as the {by} left it: {names}."),
+                n => format!(" The files are put back as they were, but for {n} that stay as the {by} left them: {names}."),
+            }
+        }
+        Err(failed) => format!(" The files could not be put back as they were ({failed}): they stay as the {by} left them."),
+    };
+    let words = why.why.strip_suffix(open::NOTHING).unwrap_or(&why.why);
+    Refusal { why: format!("{words}{said}"), offer: why.offer }
 }
 
 /// What a take-back with files is refused with where Moonship cannot tell

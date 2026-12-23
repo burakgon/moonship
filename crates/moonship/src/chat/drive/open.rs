@@ -83,6 +83,18 @@ impl Refusal {
     }
 }
 
+impl Refusal {
+    /// What `json` made, as a state has it.
+    pub fn told(value: &J) -> Option<Refusal> {
+        let offer = match value.str("offer") {
+            Some("terminal") => Some(Offer::Terminal),
+            Some("set-up") => Some(Offer::SetUp),
+            _ => None,
+        };
+        Some(Refusal { why: value.str("why")?.to_owned(), offer })
+    }
+}
+
 impl From<String> for Refusal {
     fn from(why: String) -> Refusal {
         Refusal::new(why)
@@ -110,15 +122,18 @@ pub fn unsent() -> Refusal {
     Refusal::offering("There is unsent text in the Terminal's own prompt.", Offer::Terminal)
 }
 
+/// The end of the words where all is as it was.
+pub const NOTHING: &str = " Nothing was changed.";
+
 /// It was asked to go back and did not: the conversation, and the files, are
 /// as they were.
 pub fn not_back(agent: &str) -> Refusal {
-    Refusal::new(format!("{agent} did not go back. Nothing was changed."))
+    Refusal::new(format!("{agent} did not go back.{NOTHING}"))
 }
 
 /// It was asked to undo a going back and did not.
 pub fn not_undone(agent: &str) -> Refusal {
-    Refusal::new(format!("{agent} did not undo it. Nothing was changed."))
+    Refusal::new(format!("{agent} did not undo it.{NOTHING}"))
 }
 
 /// It did not take a command that a person can give there: New Conversation
@@ -153,6 +168,10 @@ pub fn kept_out(agent: &str, command: &str) -> Refusal {
 pub fn needs_extension(agent: &str) -> Refusal {
     Refusal::offering(format!("Going back in {agent} needs Moonship's extension."), Offer::SetUp)
 }
+
+/// Something else is asked of the conversation while the program is to show
+/// another.
+pub const CHANGES: &str = "A moment: the conversation changes now.";
 
 /// Undo after a message went.
 pub const TOO_LATE: &str = "There is nothing to undo: a message went since.";

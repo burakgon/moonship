@@ -892,8 +892,9 @@ fn gave_way(path: &std::path::Path) -> bool {
 
 /// Whether a chat holds nothing of its own beside its agent's record, as its
 /// last `state` and its `items` tell: no turn runs, no card is open, no
-/// message waits its turn or is on its way. A follower's record comes back
-/// whole from the agent's own; these would not (0.31.1).
+/// message waits its turn or is on its way, and its Terminal is not asked
+/// for another conversation. A follower's record comes back whole from the
+/// agent's own; these would not (0.31.1).
 pub fn quiet<'a>(state: &J, items: impl IntoIterator<Item = &'a J>) -> bool {
     let held = |name: &str| !state.arr(name).is_empty();
     let busy = items.into_iter().any(|item| match item.str("kind") {
@@ -902,7 +903,7 @@ pub fn quiet<'a>(state: &J, items: impl IntoIterator<Item = &'a J>) -> bool {
         Some("turn") => item.get("end").is_none(),
         _ => false,
     });
-    !busy && !held("asks") && !held("queue") && !matches!(state.str("phase"), Some("working" | "asking"))
+    !busy && !held("asks") && !held("queue") && state.get("going").is_none() && !matches!(state.str("phase"), Some("working" | "asking"))
 }
 
 /// Tells whoever came to `listener`, at `path`, for a chat `why` there is

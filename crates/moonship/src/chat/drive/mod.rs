@@ -500,16 +500,19 @@ pub trait Driver {
     /// follows in a Terminal, show another one: a copy up to before a
     /// message, the one before again, a new one. The state's `can` then has
     /// `open::BACK` for the first two and `clear` for the last.
-    #[allow(dead_code)]
     fn opens(&self) -> bool {
         false
+    }
+    /// Whether the agent's own program can be asked to show `what` now, as
+    /// far as that is known at once: asked before any file is taken back.
+    fn may_open(&mut self, _what: &open::Open) -> Result<(), open::Refusal> {
+        Ok(())
     }
     /// Has the agent's own program show `what`, begun here and over with one
     /// `Event::Opened`, `open::MOST` later at most. What it cannot do now is
     /// said at once, with nothing changed. Nothing else is asked of the
     /// driver meanwhile: the program keeps the messages that are sent, and
     /// gives them on once it is over.
-    #[allow(dead_code)]
     fn open(&mut self, _what: open::Open) -> Result<(), open::Refusal> {
         Err("This agent cannot go back in a conversation.".into())
     }
@@ -517,14 +520,12 @@ pub trait Driver {
     /// a going back that nothing followed: asked by a reader that begins,
     /// where one was kept (`went::found`). None where the record does not
     /// say, as where going back is another conversation.
-    #[allow(dead_code)]
     fn went_back(&self) -> Option<bool> {
         None
     }
     /// Whether `what` (`option` or `compact`) goes through the agent's own
     /// program in its Terminal, which takes a moment: asked by `asks` then,
     /// with its request, and answered once it is done.
-    #[allow(dead_code)]
     fn takes_a_moment(&self, _what: &str) -> bool {
         false
     }

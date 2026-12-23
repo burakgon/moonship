@@ -1,0 +1,516 @@
+use super::*;
+use crate::chat::checkpoint::tests::Lab;
+use crate::chat::drive::Message;
+use crate::chat::show::Show;
+use crate::chat::talk::Talk;
+use crate::chat::turns::{Done, Turns};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// An agent's own program in a Terminal as its driver tells of it: it shows
+/// another conversation once the test says so.
+#[derive(Debug, Default)]
+struct Program {
+    session: String,
+    events: Vec<Event>,
+    asked: Vec<Open>,
+    sent: Vec<String>,
+    /// Why it cannot be asked now, known at once.
+    refuses: Option<Refusal>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct There(Rc<RefCell<Program>>);
+
+impl Driver for There {
+    fn follows(&self) -> bool {
+        true
+    }
+    fn opens(&self) -> bool {
+        true
+    }
+    fn conversation(&self) -> Option<String> {
+        Some(self.0.borrow().session.clone())
+    }
+    fn may_open(&mut self, _what: &Open) -> Result<(), Refusal> {
+        self.0.borrow().refuses.clone().map_or(Ok(()), Err)
+    }
+    fn open(&mut self, what: Open) -> Result<(), Refusal> {
+        self.0.borrow_mut().asked.push(what);
+        Ok(())
+    }
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.0.borrow_mut().events)
+    }
+    fn send(&mut self, message: &Message) -> Result<bool, String> {
+        self.0.borrow_mut().sent.push(message.text.to_owned());
+        Ok(false)
+    }
+    fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn stop(&mut self, _hard: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
+        Ok(())
+    }
+    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The program that reads a conversation in Terminal 7, with nobody at it.
+struct Read {
+    host: Host,
+    there: There,
+    keys: u32,
+    /// What was answered at once, by its key.
+    said: HashMap<String, J>,
+}
+
+/// Three turns, the second typed in the Terminal: such a message has no key.
+const SAID: [&str; 9] = [
+    r#"{"id":"i1","kind":"user","text":"One","state":"sent","key":"k1"}"#,
+    r#"{"id":"t-1","kind":"turn","began":1,"end":"done"}"#,
+    r#"{"id":"r1","kind":"text","text":"First.","turn":"t-1"}"#,
+    r#"{"id":"u-2","kind":"user","text":"fix the tests","state":"sent","by":"Terminal"}"#,
+    r#"{"id":"t-2","kind":"turn","began":2,"end":"done"}"#,
+    r#"{"id":"r2","kind":"text","text":"Second.","turn":"t-2"}"#,
+    r#"{"id":"u-3","kind":"user","text":"Three","state":"sent","by":"Terminal"}"#,
+    r#"{"id":"t-3","kind":"turn","began":3,"end":"done"}"#,
+    r#"{"id":"r3","kind":"text","text":"Third.","turn":"t-3"}"#,
+];
+
+fn read(session: &str, folder: &str, said: &[&str]) -> Read {
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("ms-there-{}-{}", std::process::id(), LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("7.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let head = J::obj().with("agent", "codex").with("name", "Codex").with("folder", folder).with("session", session);
+    let talk = Talk::fleeting("0123456789abcdef0123456789abcdef", head, &dir.join("follow.jsonl")).unwrap();
+    let there = There(Rc::new(RefCell::new(Program { session: session.to_owned(), ..Program::default() })));
+    there.0.borrow_mut().events.extend(said.iter().map(|item| Event::Set(J::parse(item).unwrap())));
+    let mut show = Show::new("codex", false);
+    show.pause(true);
+    let mut host = Host::new(talk, Box::new(there.clone()), show, listener, path, None).unwrap();
+    host.settle();
+    host.look_there();
+    host.settle();
+    Read { host, there, keys: 0, said: HashMap::new() }
+}
+
+impl Read {
+    /// A request of a person's: its key, for its answer.
+    fn ask(&mut self, request: J) -> String {
+        self.keys += 1;
+        let key = format!("k-{}", self.keys);
+        self.ask_as(&key, request);
+        key
+    }
+
+    fn ask_as(&mut self, key: &str, request: J) {
+        let person = Who { inside: false, by: "Ada".into() };
+        let request = request.with("key", key);
+        let answer = match self.host.takeback(-1, &request, &person) {
+            Some(answer) => answer,
+            None => Some(self.host.talk.request(&person, &request, self.host.driver.as_mut())),
+        };
+        if let Some(answer) = answer.as_deref().and_then(J::parse) {
+            self.said.insert(key.to_owned(), answer);
+        }
+        self.host.settle();
+    }
+
+    fn answer(&self, key: &str) -> Option<J> {
+        self.said.get(key).cloned().or_else(|| self.host.answer_of(key))
+    }
+
+    /// The program in the Terminal tells `events`.
+    fn tells(&mut self, events: Vec<Event>) {
+        self.there.0.borrow_mut().events.extend(events);
+        self.host.settle();
+    }
+
+    /// It shows `session` now.
+    fn shows(&mut self, session: &str) {
+        session.clone_into(&mut self.there.0.borrow_mut().session);
+        self.tells(vec![Event::Session(session.into()), Event::Opened(Ok(session.into()))]);
+    }
+
+    fn ids(&self) -> Vec<String> {
+        SAID.iter().map(|item| J::parse(item).unwrap().str("id").unwrap().to_owned()).filter(|id| self.host.talk.item(id).is_some()).collect()
+    }
+
+    /// The last item, as it stands under everything.
+    fn last(&self) -> J {
+        self.host.talk.recent(1).pop().unwrap()
+    }
+
+    fn going(&self) -> Option<String> {
+        self.host.talk.state().str("going").map(str::to_owned)
+    }
+
+    /// Until nothing is under way with the files.
+    fn files_done(&mut self) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while self.host.taking.owed() {
+            assert!(Instant::now() < until, "the files are never done");
+            std::thread::sleep(Duration::from_millis(5));
+            self.host.settle();
+        }
+    }
+}
+
+fn rewind(message: &str) -> J {
+    J::obj().with("do", "rewind").with("id", message)
+}
+
+fn undo() -> J {
+    J::obj().with("do", "undo")
+}
+
+fn send(text: &str) -> J {
+    J::obj().with("do", "send").with("text", text)
+}
+
+fn name(what: &str) -> String {
+    format!("{what}-{}", std::process::id())
+}
+
+const WENT: &str = "Went back to before “fix the tests”. The files stay as they are.";
+
+/// Edit from Here on a message typed in the Terminal, and Undo: the program
+/// is asked for a copy, what went leaves the chat once it shows it, and the
+/// words are answered with the conversation whose field they belong into.
+#[test]
+fn a_message_typed_in_the_terminal_is_gone_back_to_and_undo_shows_the_conversation_before_again() {
+    let (old, new) = (name("back-old"), name("back-new"));
+    let mut read = read(&old, "", &SAID);
+    let key = read.ask(rewind("u-2"));
+    assert_eq!((read.answer(&key), read.going().as_deref(), read.ids().len()), (None, Some("back"), 9), "nothing goes before the Terminal shows it");
+    assert!(matches!(&read.there.0.borrow().asked[..], [Open::Before { message, previous: Some(turn) }] if message.str("id") == Some("u-2") && turn == "t-1"));
+    assert!(matches!(went::found("codex", &old, None), Some(Found::Cut(_))), "kept before anything changed");
+    read.tells(vec![Event::Copied(new.clone())]);
+    assert!(matches!(went::found("codex", &new, None), Some(Found::There(_))));
+    read.shows(&new);
+    let answer = read.answer(&key).unwrap();
+    assert_eq!((answer.str("text"), answer.str("session"), answer.flag("ok")), (Some("fix the tests"), Some(new.as_str()), true));
+    assert_eq!((read.ids(), read.going()), (vec!["i1".to_owned(), "t-1".into(), "r1".into()], None));
+    let note = read.last();
+    assert_eq!((note.str("text"), note.get("action").and_then(|a| a.str("id"))), (Some(WENT), Some("undo")));
+    assert_eq!(went::found("codex", &old, None), None);
+
+    let key = read.ask(J::obj().with("do", "act").with("action", "undo").with("id", note.str("id").unwrap()));
+    assert_eq!((read.answer(&key), read.going().as_deref()), (None, Some("undo")));
+    assert_eq!(read.there.0.borrow().asked.last(), Some(&Open::Again { session: old.clone() }));
+    // What went is told again from the agent's own record.
+    read.tells(SAID[3..].iter().map(|item| Event::Set(J::parse(item).unwrap())).collect());
+    read.shows(&old);
+    assert_eq!(read.answer(&key).unwrap().str("session"), Some(old.as_str()));
+    assert_eq!((read.ids().len(), read.last().str("id"), went::found("codex", &new, None)), (9, Some("r3"), None));
+    let key = read.ask(undo());
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some(open::TOO_LATE));
+}
+
+/// A message sent while it goes stands as one on its way, goes to the
+/// conversation that comes, and makes the going back final; so does one
+/// typed in the Terminal later.
+#[test]
+fn a_message_sent_while_it_goes_back_goes_after_it_and_makes_it_final() {
+    let (old, new, third) = (name("while-old"), name("while-new"), name("while-third"));
+    let mut read = read(&old, "", &SAID);
+    read.ask(rewind("u-3"));
+    let sent = read.ask(send("Three, better"));
+    let second = read.ask(send("and four"));
+    let of = |read: &Read, key: &str| {
+        let answer = read.host.talk.recent(20).into_iter().find(|item| item.str("key") == Some(key)).unwrap();
+        answer.str("state").unwrap().to_owned()
+    };
+    assert_eq!((of(&read, &sent).as_str(), of(&read, &second).as_str(), read.there.0.borrow().sent.len()), ("sending", "waiting", 0));
+    // Nothing else is chosen or gone back to meanwhile.
+    for request in [rewind("i1"), undo(), J::obj().with("do", "clear"), J::obj().with("do", "option").with("id", "model").with("value", "x"), J::obj().with("do", "compact")] {
+        let key = read.ask(request);
+        assert_eq!(read.answer(&key).and_then(|a| a.str("error").map(str::to_owned)).as_deref(), Some(open::CHANGES));
+    }
+    read.shows(&new);
+    assert_eq!(read.there.0.borrow().sent, ["Three, better", "and four"], "each once, in order");
+    let note = read.host.talk.recent(20).into_iter().find(|item| item.str("kind") == Some("note")).unwrap();
+    assert_eq!((note.str("text"), note.get("action")), (Some("Went back to before “Three”. The files stay as they are."), None));
+    assert_eq!(went::found("codex", &new, None), None);
+
+    // Without one, the note waits until something is typed in the Terminal.
+    read.tells(vec![Event::Set(J::parse(r#"{"id":"t-4","kind":"turn","began":4,"end":"done"}"#).unwrap())]);
+    for item in read.host.talk.recent(20).into_iter().filter(|item| item.str("kind") == Some("user") && item.str("state") != Some("sent")) {
+        read.tells(vec![Event::Sent(item.str("id").unwrap().into())]);
+    }
+    read.ask(rewind("u-2"));
+    read.shows(&third);
+    assert!(read.last().get("action").is_some());
+    read.tells(vec![Event::Set(J::parse(r#"{"id":"u-9","kind":"user","text":"Typed there","state":"sent","by":"Terminal"}"#).unwrap())]);
+    assert_eq!(went::found("codex", &third, None), None);
+    let key = read.ask(undo());
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some(open::TOO_LATE));
+}
+
+/// The program shows what it showed: nothing is gone, the message sent for
+/// what was to come is not sent to what stayed, and what Undo could undo
+/// before, it still can.
+#[test]
+fn where_it_does_not_go_back_all_is_as_it_was_and_the_undo_before_it_still_is_there() {
+    let (old, new) = (name("not-old"), name("not-new"));
+    let mut read = read(&old, "", &SAID);
+    read.ask(rewind("u-3"));
+    read.shows(&new);
+    let ids = read.ids();
+    // Known at once: nothing begins, and the button goes with it.
+    read.there.0.borrow_mut().refuses = Some(open::unsent());
+    let key = read.ask(rewind("u-2"));
+    let answer = read.answer(&key).unwrap();
+    assert_eq!((answer.str("error"), answer.str("offer")), (open::unsent().why.as_str().into(), Some("terminal")));
+    assert_eq!((read.there.0.borrow().asked.len(), read.going()), (1, None));
+    read.there.0.borrow_mut().refuses = None;
+    // Asked, and it did not.
+    let key = read.ask(rewind("u-2"));
+    let sent = read.ask(send("for what was to come"));
+    read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some("Codex did not go back. Nothing was changed."));
+    let message = read.host.talk.recent(20).into_iter().find(|item| item.str("key") == Some(&sent)).unwrap();
+    assert_eq!((message.str("state"), message.str("text"), read.there.0.borrow().sent.len()), (Some("failed"), Some("for what was to come"), 0));
+    assert_eq!((read.ids(), read.going()), (ids, None));
+    assert!(matches!(went::found("codex", &new, None), Some(Found::There(went)) if went.from == old), "the first going back can be undone still");
+    // Nor did it say anything at all.
+    let key = read.ask(undo());
+    read.host.late_there(Instant::now() + open::MOST + LONGER);
+    read.host.settle();
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some("Codex did not undo it. Nothing was changed."));
+    let key = read.ask(undo());
+    read.shows(&old);
+    assert_eq!(read.answer(&key).unwrap().str("session"), Some(old.as_str()));
+}
+
+/// Moonship, or the computer, stops at each step: the next program that
+/// reads the conversation the Terminal shows says the truth of it.
+#[test]
+fn wherever_it_stops_the_next_reader_says_what_became_of_it() {
+    let (old, new) = (name("stop-old"), name("stop-new"));
+    let cut = |session: &str, said: &[&str]| {
+        let read = read(session, "", said);
+        let last = read.last();
+        (last.str("text").unwrap_or_default().to_owned(), last.get("action").is_some())
+    };
+    // Before the copy, and before the program was asked to open it.
+    for copied in [false, true] {
+        let mut read = read(&old, "", &SAID);
+        read.ask(rewind("u-2"));
+        if copied {
+            read.tells(vec![Event::Copied(new.clone())]);
+        }
+        drop(read);
+        assert_eq!(cut(&old, &SAID), (open::CUT_SHORT.to_owned(), false), "copied: {copied}");
+        assert_eq!(cut(&old, &SAID).0, "Third.", "said once");
+        // The copy nobody opened is no conversation anyone is at.
+        if let Some(Found::There(went)) = went::found("codex", &new, None) {
+            went.over("codex");
+        }
+    }
+    // As the program had opened it, and after that.
+    for told in [false, true] {
+        let mut read = read(&old, "", &SAID);
+        read.ask(rewind("u-2"));
+        read.tells(vec![Event::Copied(new.clone())]);
+        if told {
+            read.shows(&new);
+        }
+        drop(read);
+        assert_eq!(cut(&new, &SAID[..3]), (WENT.to_owned(), true), "told: {told}");
+    }
+    // Undo works from there too.
+    let mut again = read(&new, "", &SAID[..3]);
+    let key = again.ask(undo());
+    assert_eq!(again.there.0.borrow().asked, [Open::Again { session: old.clone() }]);
+    // Stopped in the undo: it can be asked once more.
+    drop(again);
+    assert_eq!(cut(&new, &SAID[..3]), (WENT.to_owned(), true));
+    let _ = key;
+    // Something was typed there while nobody read it: nothing to undo.
+    let typed = r#"{"id":"u-7","kind":"user","text":"Typed there","state":"sent","by":"Terminal"}"#;
+    let more: Vec<&str> = SAID[..3].iter().copied().chain([typed]).collect();
+    assert_eq!(cut(&new, &more), ("Typed there".to_owned(), false));
+    assert_eq!(cut(&new, &SAID[..3]).0, "First.");
+}
+
+/// A client that lost its line asks again with the same key: it is answered
+/// once it is over, and what was asked happens once.
+#[test]
+fn whoever_asks_again_with_the_same_key_gets_the_one_answer() {
+    let (old, new) = (name("key-old"), name("key-new"));
+    let mut read = read(&old, "", &SAID);
+    let key = read.ask(rewind("u-2"));
+    read.host.opens.left(-1);
+    read.ask_as(&key, rewind("u-2"));
+    assert_eq!((read.answer(&key), read.there.0.borrow().asked.len()), (None, 1));
+    read.shows(&new);
+    let answer = read.answer(&key).unwrap();
+    read.ask_as(&key, rewind("u-2"));
+    assert_eq!((read.answer(&key), read.there.0.borrow().asked.len()), (Some(answer), 1));
+}
+
+/// New Conversation: a note, and what was said before it stands above and is
+/// not gone back to, as it is another conversation's.
+#[test]
+fn a_new_conversation_leaves_the_one_before_whole_and_not_to_be_gone_back_to() {
+    let (old, new) = (name("new-old"), name("new-new"));
+    let mut read = read(&old, "", &SAID);
+    let key = read.ask(J::obj().with("do", "clear"));
+    assert_eq!((read.there.0.borrow().asked.last(), read.going().as_deref()), (Some(&Open::New), Some("new")));
+    read.shows(&new);
+    assert_eq!(read.answer(&key).unwrap().str("session"), Some(new.as_str()));
+    assert_eq!((read.last().str("text"), read.ids().len()), (Some("A new conversation began in the Terminal."), 9));
+    let key = read.ask(rewind("u-2"));
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some("That message is in the conversation before this one."));
+    // Its own first message has nothing before it.
+    read.tells(vec![Event::Set(J::parse(r#"{"id":"u-4","kind":"user","text":"Anew","state":"sent","by":"Terminal"}"#).unwrap()), Event::Set(J::parse(r#"{"id":"t-4","kind":"turn","began":4,"end":"done"}"#).unwrap())]);
+    read.ask(rewind("u-4"));
+    assert!(matches!(read.there.0.borrow().asked.last(), Some(Open::Before { previous: None, .. })));
+}
+
+/// What forbids it is said in its own words, and nothing is asked of the
+/// program.
+#[test]
+fn what_forbids_going_back_is_said_and_nothing_is_begun() {
+    let old = name("no-old");
+    let mut read = read(&old, "", &SAID);
+    let refused = |read: &mut Read, state: J, request: J| {
+        read.tells(vec![Event::State(state)]);
+        let key = read.ask(request);
+        let answer = read.answer(&key).unwrap();
+        (answer.str("error").unwrap_or_default().to_owned(), answer.str("offer").map(str::to_owned))
+    };
+    let quiet = || J::obj().with("follows", true).with("phase", J::Null).with("back", J::Null);
+    assert_eq!(refused(&mut read, quiet().with("phase", "working"), rewind("u-2")).0, "It works now: stop it first.");
+    assert_eq!(refused(&mut read, quiet().with("phase", "asking"), rewind("u-2")).0, "Answer what it asks first.");
+    assert_eq!(refused(&mut read, quiet().with("phase", "working"), J::obj().with("do", "clear")).0, "It works now: stop it first.");
+    let older = open::older("Claude Code", "2.1.336");
+    assert_eq!(refused(&mut read, quiet().with("back", older.json()), rewind("u-2")), (older.why.clone(), Some("terminal".into())));
+    assert_eq!(refused(&mut read, quiet(), rewind("r2")).0, "There is no such message.");
+    let steered = J::parse(r#"{"id":"u-5","kind":"user","text":"Into it","state":"sent","turn":"t-3"}"#).unwrap();
+    read.tells(vec![Event::Set(steered)]);
+    assert_eq!(refused(&mut read, quiet(), rewind("u-5")).0, "Go back to the message that began that turn.");
+    assert_eq!(refused(&mut read, quiet(), rewind("u-2").with("files", true)).0, "This turn has no checkpoint of its files.");
+    assert_eq!((read.there.0.borrow().asked.len(), went::found("codex", &old, None)), (0, None));
+}
+
+/// A chat that goes on from an answer here reads its beginning from this
+/// program, in parts.
+#[test]
+fn a_copy_up_to_an_answer_is_told_in_parts() {
+    let mut read = read(&name("copy"), "", &SAID);
+    let long = "x".repeat(700 << 10);
+    read.tells(vec![Event::Set(J::obj().with("id", "r1").with("kind", "text").with("text", long.as_str()).with("turn", "t-1")), Event::Set(J::obj().with("id", "r2").with("kind", "text").with("text", long.as_str()).with("turn", "t-2"))]);
+    let (mut items, mut parts) = (Vec::new(), 0);
+    let copied = loop {
+        parts += 1;
+        let part = read.host.talk.copy_part("r2", items.len()).unwrap();
+        items.extend(part.arr("items").iter().cloned());
+        if let Some(rest) = part.get("copy") {
+            break crate::chat::talk::Copied::of(rest, items).unwrap();
+        }
+    };
+    let ids: Vec<&str> = copied.items.iter().filter_map(|item| item.str("id")).collect();
+    assert_eq!((parts, ids), (2, vec!["i1", "t-1", "r1", "u-2", "t-2", "r2"]));
+    assert_eq!((copied.turn.as_str(), copied.after.as_deref(), copied.head.str("agent")), ("t-2", Some("u-3"), Some("codex")));
+    assert!(read.host.talk.copy_part("r9", 0).is_err());
+}
+
+/// A repository whose second turn changed a file, and the program that
+/// reads the conversation with the checkpoints of its turns.
+fn with_files(lab: &Lab, session: &str) -> Read {
+    let folder = lab.dir.to_str().unwrap().to_owned();
+    let mut turns = Turns::new(session, &folder);
+    turns.began_as_kept("t-2");
+    let until = Instant::now() + Duration::from_secs(30);
+    let before = loop {
+        assert!(Instant::now() < until);
+        if let Some(Done::Turn { checkpoint, .. }) = turns.take().into_iter().find(|done| matches!(done, Done::Turn { .. })) {
+            break checkpoint.str("before").unwrap().to_owned();
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    lab.write("src/a.rs", "fn a() { by the turn }\n");
+    let mut read = read(session, &folder, &SAID);
+    read.host.taking.keep(turns);
+    read.host.talk.checkpointed("t-2", J::obj().with("before", before), None);
+    read.host.settle();
+    read
+}
+
+/// The files go back before the conversation is asked for, are put back
+/// where that does not come, and come again with Undo.
+#[test]
+fn the_files_go_back_first_and_are_put_back_where_the_conversation_does_not_follow() {
+    let lab = Lab::new("there-files");
+    let (old, new) = (name("files-old"), name("files-new"));
+    let mut read = with_files(&lab, &old);
+    let turned = "fn a() { by the turn }\n";
+    let back = rewind("u-2").with("files", true);
+    let key = read.ask(back.clone());
+    assert_eq!((read.going().as_deref(), read.there.0.borrow().asked.len()), (Some("back"), 0));
+    read.files_done();
+    assert_eq!((lab.read("src/a.rs").as_deref(), read.there.0.borrow().asked.len()), (Some("fn a() {}\n"), 1), "the files first, then the conversation");
+    assert!(matches!(went::found("codex", &old, None), Some(Found::Cut(went)) if went.files.is_some()), "kept before a file changed");
+    // Saved by the person in those seconds: it stays.
+    lab.write("src/person.rs", "mine\n");
+    read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+    read.files_done();
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some("Codex did not go back. Nothing was changed."));
+    assert_eq!((lab.read("src/a.rs").as_deref(), lab.read("src/person.rs").as_deref(), went::found("codex", &old, None)), (Some(turned), Some("mine\n"), None));
+
+    let key = read.ask(back);
+    read.files_done();
+    read.shows(&new);
+    assert_eq!(read.answer(&key).unwrap().str("session"), Some(new.as_str()));
+    assert_eq!(read.last().str("text"), Some("Went back to before “fix the tests”. The files were taken back too."));
+    // Undo that the program does not follow leaves both gone back.
+    let key = read.ask(undo());
+    read.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some(turned));
+    read.tells(vec![Event::Opened(Err(open::not_undone("Codex")))]);
+    read.files_done();
+    assert_eq!((read.answer(&key).unwrap().str("error"), lab.read("src/a.rs").as_deref()), (Some("Codex did not undo it. Nothing was changed."), Some("fn a() {}\n")));
+    let key = read.ask(undo());
+    read.files_done();
+    read.shows(&old);
+    assert_eq!((read.answer(&key).unwrap().str("session"), lab.read("src/a.rs").as_deref()), (Some(old.as_str()), Some(turned)));
+}
+
+/// Stopped once the files had gone back: the next reader puts them back.
+#[test]
+fn files_gone_back_with_no_conversation_after_them_are_put_back_by_the_next_reader() {
+    let lab = Lab::new("there-cut");
+    let old = name("cut-old");
+    let mut first = with_files(&lab, &old);
+    first.ask(rewind("u-2").with("files", true));
+    first.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    drop(first);
+    let folder = lab.dir.to_str().unwrap().to_owned();
+    let mut next = read("another", &folder, &SAID);
+    next.host.taking.keep(Turns::new(&old, &folder));
+    old.clone_into(&mut next.there.0.borrow_mut().session);
+    next.host.look_there();
+    // A message meanwhile waits for the files.
+    next.ask(send("go on"));
+    assert_eq!(next.there.0.borrow().sent.len(), 0);
+    next.files_done();
+    let note = next.host.talk.recent(20).into_iter().find(|item| item.str("kind") == Some("note")).unwrap();
+    assert_eq!(note.str("text"), Some("Going back was cut short. The conversation is as it was, and so are its files."));
+    assert_eq!((lab.read("src/a.rs").as_deref(), went::found("codex", &old, None)), (Some("fn a() { by the turn }\n"), None));
+    next.files_done();
+    assert_eq!(next.there.0.borrow().sent, ["go on"]);
+}

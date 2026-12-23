@@ -226,6 +226,13 @@ impl Journal {
         Ok(place)
     }
 
+    /// All of it, as it is now.
+    pub fn whole(&self) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; usize::try_from(self.end).map_err(io::Error::other)?];
+        self.file.read_exact_at(&mut bytes, 0)?;
+        Ok(bytes)
+    }
+
     /// The item whose line is at `place`.
     pub fn read(&self, place: (u64, u32)) -> Option<J> {
         let mut bytes = vec![0; place.1 as usize];

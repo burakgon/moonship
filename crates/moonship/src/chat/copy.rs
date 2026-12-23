@@ -95,7 +95,12 @@ fn tell_continued(from: String, chat: String) {
 /// as: `chat` is the new chat's id. A fork into a workspace of its own makes
 /// the workspace and moves `folder` there.
 pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, folder: &mut String) -> Result<Option<Copy>, String> {
-    let copied = talk::up_to(from, at)?;
+    let copied = match talk::up_to(from, at) {
+        // One that goes on in a Terminal is kept by its agent alone: the
+        // program that reads it there tells what it was.
+        Err(why) => read_there(from, at).unwrap_or(Err(why))?,
+        kept => kept?,
+    };
     let theirs = copied.head.str("agent").unwrap_or_default().to_owned();
     let name = copied.head.str("name").unwrap_or(&theirs).to_owned();
     let kind = kind.unwrap_or("fork");
@@ -130,15 +135,39 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None, title }))
 }
 
-/// Whether a chat can begin as a copy of chat `from` of this computer
-/// after item `at`, as `of` begins one with the same agent: asked before
-/// its tab opens, so that one that cannot is refused where it was asked
-/// (`{"do":"fork-check"}`, 0.29).
-pub fn check(from: &str, at: &str, kind: Option<&str>) -> Result<(), String> {
-    let copied = talk::up_to(from, at)?;
+/// The copy of chat `from` up to item `at` where that chat is a conversation
+/// that goes on in a Terminal, told by the program that reads it there now,
+/// in parts (`{"do":"copy"}`): none where no such program runs, or one of
+/// before that cannot.
+fn read_there(from: &str, at: &str) -> Option<Result<Copied, String>> {
+    if cfg!(test) {
+        return None;
+    }
+    let mut line = super::connect(from, 0).ok().filter(|line| line.state.flag("follows"))?;
+    let mut items = Vec::new();
+    loop {
+        match line.ask(J::obj().with("do", "copy").with("at", at).with("from", items.len() as f64)) {
+            Ok(part) => {
+                items.extend(part.arr("items").iter().cloned());
+                match part.get("copy") {
+                    Some(rest) => return Some(Copied::of(rest, items).ok_or_else(|| "That conversation could not be read.".to_owned())),
+                    None if part.arr("items").is_empty() => return Some(Err("That conversation could not be read.".into())),
+                    None => {}
+                }
+            }
+            Err(why) if why.contains("does not know") => return None,
+            Err(why) => return Some(Err(why)),
+        }
+    }
+}
+
+/// Whether a chat can begin as `copied`, as `of` begins one with the same
+/// agent: asked before its tab opens, so that one that cannot is refused
+/// where it was asked (`{"do":"fork-check"}`, 0.29).
+pub fn check(copied: &Copied, kind: Option<&str>) -> Result<(), String> {
     let agent = copied.head.str("agent").unwrap_or_default().to_owned();
     let name = copied.head.str("name").unwrap_or(&agent).to_owned();
-    fork_of(&copied, kind.unwrap_or("fork"), &agent, &name).map(|_| ())
+    fork_of(copied, kind.unwrap_or("fork"), &agent, &name).map(|_| ())
 }
 
 /// Where `agent` goes on from for a copy of `copied` of kind `kind`: none

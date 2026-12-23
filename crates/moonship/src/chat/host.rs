@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod takeback;
+mod opening;
 mod held;
 mod front;
 
@@ -268,6 +269,9 @@ pub struct Host {
     closing: io::PipeReader,
     /// The checkpoints of its turns, and what is asked of taking back.
     taking: takeback::Taking,
+    /// What the agent's own program in the Terminal it follows is asked to
+    /// show.
+    opens: opening::Opens,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
     idle: u32,
@@ -299,6 +303,7 @@ impl Host {
         talk.helper = driver.helper();
         Ok(Host {
             taking,
+            opens: opening::Opens::default(),
             talk,
             driver,
             show,
@@ -341,6 +346,8 @@ impl Host {
         let mut events = [EMPTY; 64];
         held::probe();
         self.settle();
+        // Whether it was gone back in before this program read it.
+        self.look_there();
         // What a chat that followed this conversation in a Terminal could
         // not type there, after what was said: one that gave way to this
         // one has kept it by now.
@@ -360,7 +367,7 @@ impl Host {
             // its thread asks, and the conversation to go on in while the
             // turn before still runs: it may end with nothing else to come.
             let later = self.late.as_ref().filter(|late| late.asks() || late.waits()).map(|_| Instant::now() + Duration::from_millis(250));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("soon", soon), ("later", later)];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("soon", soon), ("later", later)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -414,6 +421,7 @@ impl Host {
             super::drive::process::reap(now);
             self.driver.tick(now);
             self.talk.tick(now);
+            self.late_there(now);
             self.forms(now);
             self.settle();
             if self.yielded || self.driver.over() {
@@ -687,9 +695,10 @@ impl Host {
             }
             self.stirred = true;
             for event in events {
-                self.talk.apply(event, self.driver.as_mut());
+                self.hear(event);
             }
         }
+        self.heard();
         // The turns that began and ended in what it told go to the
         // checkpoints' thread first, each with what was kept for it.
         self.checkpoints();
@@ -804,6 +813,8 @@ impl Host {
 
     fn drop_client(&mut self, fd: RawFd) {
         if let Some(client) = self.clients.remove(&fd) {
+            self.taking.left(fd);
+            self.opens.left(fd);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
         }
@@ -1011,6 +1022,7 @@ impl Drop for Host {
             for event in self.driver.events() {
                 self.talk.apply(event, self.driver.as_mut());
             }
+            self.talk.not_changed();
             let session = self.driver.conversation().or_else(|| self.talk.head.str("session").map(str::to_owned)).unwrap_or_default();
             match self.talk.keep_unsent(&session) {
                 Ok(()) => self.talk.let_go_unsent(),
