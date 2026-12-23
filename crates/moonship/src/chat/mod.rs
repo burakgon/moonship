@@ -905,9 +905,9 @@ fn follow(terminal: &str) -> Result<(), String> {
 /// alone, a message waiting its turn or a card open, would go with it
 /// (0.31.1). That would serve for as long as a client stays, and an update
 /// would bring nothing to a conversation that is open: a window asks again
-/// once it is quiet. A newer one is left alone, so that two versions on a
-/// computer never take turns; a chat's own program takes up the update by
-/// itself.
+/// once it is quiet (`Talk::renew`). A newer one is left alone, so that two
+/// versions on a computer never take turns; a chat's own program takes up
+/// the update by itself.
 fn gave_way(path: &std::path::Path) -> bool {
     let older = || {
         let mut stream = UnixStream::connect(path).ok()?;

@@ -375,6 +375,8 @@ impl Talks {
             }
         }
         if !wake {
+            // What a person had open there may be closed now.
+            talks.iter_mut().for_each(|talk| talk.renew(view));
             return redraw;
         }
         // A closed tab's chat goes, and all it held with it: what was
@@ -468,6 +470,7 @@ impl Talks {
                     view.waker().wake_after(next.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
                 }
             }
+            talk.renew(view);
             if !visible && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
             }

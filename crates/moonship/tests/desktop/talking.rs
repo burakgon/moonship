@@ -6160,7 +6160,9 @@ fn told_version(sock: &std::path::Path) -> Option<String> {
 
 /// A follower an older Moonship started that holds a card open as a window
 /// of this one connects keeps it, and the card stays in the window: it is
-/// asked to give way only while it holds nothing (0.31.1).
+/// asked to give way only while it holds nothing (0.31.1). It is once that
+/// has been so for a moment, not only after the chat has been out of sight:
+/// what an update mends would not reach a chat that stays in front.
 #[test]
 fn a_followed_chat_of_before_with_a_card_open_keeps_it_as_a_window_of_this_version_connects() {
     let host = Client::new();
@@ -6183,6 +6185,14 @@ fn a_followed_chat_of_before_with_a_card_open_keeps_it_as_a_window_of_this_versi
     until(|| host.ok(&["read", &id]).contains("Answers: "));
     say("after the answer", "You said: after the answer");
     see(&mut app, "after the answer");
-    old.kill().unwrap();
-    old.wait().unwrap();
+    app.ask("commit half a thought");
+    // It holds nothing any more: the window has this version's in its place
+    // without having been left, and goes on with the whole conversation and
+    // with the words in its field.
+    until(|| old.try_wait().unwrap().is_some());
+    until(|| told_version(&sock).as_deref() == Some(env!("CARGO_PKG_VERSION")));
+    say("told to the newer one", "You said: told to the newer one");
+    see(&mut app, "You said: told to the newer one");
+    see(&mut app, "You said: begun in a terminal");
+    assert_eq!(written(&app.scene()).as_deref(), Some("half a thought"));
 }

@@ -244,8 +244,9 @@ fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_wit
     // Open, what Return does, with its key; Agents… stays the last row of
     // the list, under New Profile….
     assert!(line(&mut app, "button picker-open ").ends_with(" Open ⏎"), "{}", app.scene());
-    let (add, agents) = (rect_after(&mut app, "button picker-add "), rect_after(&mut app, "button picker-agents "));
-    assert!(agents[0] == add[0] && agents[1] > add[1], "{}", app.scene());
+    let scene = app.scene();
+    let (add, agents) = (rect_after(&scene, "button picker-add "), rect_after(&scene, "button picker-agents "));
+    assert!(agents[0] == add[0] && agents[1] > add[1], "{scene}");
     // 682 points wide, or as wide as the main area less eight points of
     // air on each side where that is narrower: never over the panel beside
     // it.
@@ -309,10 +310,12 @@ fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nob
     maybe_save_frame(&mut app, &host.0, "plus-readings");
 }
 
-/// The rectangle a line of the scene that begins so tells first.
-fn rect_after(app: &mut App, start: &str) -> [i32; 4] {
-    let line = line(app, start);
-    let mut numbers = line[start.len()..].split(' ').map(|n| n.parse().unwrap_or_else(|_| panic!("{line}")));
+/// The rectangle a line of `scene` that begins so tells first. What is held
+/// against one another is of one drawing: the list hangs at "+", which moves
+/// a little once the title of a new tab has been measured.
+fn rect_after(scene: &str, start: &str) -> [i32; 4] {
+    let line = scene.lines().find_map(|line| line.strip_prefix(start)).unwrap_or_else(|| panic!("no {start:?} in\n{scene}"));
+    let mut numbers = line.split(' ').map(|n| n.parse().unwrap_or_else(|_| panic!("{line}")));
     std::array::from_fn(|_| numbers.next().unwrap())
 }
 
@@ -327,11 +330,11 @@ fn a_computer_without_an_agent_says_so_under_the_rows_while_nothing_is_typed() {
     let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     see(&mut app, &format!(" No agent was found on {here}\n"));
     // Under the rows, as tall as one; Agents… stays, the list's last row.
-    let last = app.picks().len() - 1;
-    let [x, y, width, height] = rect_after(&mut app, &format!("pick {last} "));
-    let note = rect_after(&mut app, "picker-note ");
-    assert!(note[0] == x && note[2] == width && note[3] == height && note[1] > y, "{note:?}");
-    assert!(app.scene().contains("\nbutton picker-agents "), "{}", app.scene());
+    let (last, scene) = (app.picks().len() - 1, app.scene());
+    let [x, y, width, height] = rect_after(&scene, &format!("pick {last} "));
+    let note = rect_after(&scene, "picker-note ");
+    assert!(note[0] == x && note[2] == width && note[3] == height && note[1] > y, "{scene}");
+    assert!(scene.contains("\nbutton picker-agents "), "{scene}");
     // Typed, the row it finds is all.
     app.ask("commit term");
     until(|| rows(&mut app) == ["*Terminal"]);

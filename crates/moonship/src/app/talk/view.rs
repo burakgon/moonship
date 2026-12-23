@@ -19,7 +19,11 @@ use crate::app::{
 use crate::chat::js::J;
 use desktop::window::View;
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long an older program behind a chat holds nothing before it is asked
+/// to give way: a person who writes on at once has it at work again.
+const RESTS: Duration = Duration::from_secs(2);
 
 /// The column's widest by default, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
@@ -217,6 +221,11 @@ pub struct Talk {
     pub terminal: u32,
     /// Whether the conversation goes on in the Terminal's own program.
     pub followed: bool,
+    /// Whether an older program behind it was asked to give way to a newer
+    /// one and stays; and since when one that is to be asked holds nothing
+    /// (`renews`).
+    stays: bool,
+    rests: Option<Instant>,
     /// The session of one that is followed, as its computer tells of it now:
     /// what is asked is meant for it, and for none shown there later.
     pub session: Option<String>,
@@ -448,6 +457,8 @@ impl Talk {
         Talk {
             terminal,
             followed,
+            stays: false,
+            rests: None,
             session: name.filter(|_| followed).map(str::to_owned),
             route: route.clone(),
             line: None,
@@ -556,7 +567,50 @@ impl Talk {
 
     /// Lets the line go; what is held stays.
     pub fn rest(&mut self) {
-        self.line = None;
+        (self.line, self.rests) = (None, None);
+    }
+
+    /// Opens the line anew where a newer program can be behind it. The one
+    /// that follows a conversation goes on over an update as it was, and
+    /// gives way to the installed one where a line is opened while it holds
+    /// nothing of its own (`chat::reach`). A window that goes on with an older
+    /// one asks again once that rests.
+    pub(super) fn renew(&mut self, view: View) {
+        if self.line.is_some() && self.renews() {
+            self.rest();
+            self.wake(view);
+        }
+    }
+
+    /// Whether an older program behind it is asked now: once it has held
+    /// nothing for a moment. One at work again as it is asked is let be, and
+    /// asked at its next rest; one that stays though it holds nothing is asked
+    /// no more, for its computer may have none that is newer. None is under a
+    /// person who reads further up or has something open here, for the new one
+    /// tells the whole anew, or while something is on its way or a file lies
+    /// with the words: the older one has that.
+    fn renews(&mut self) -> bool {
+        use crate::update::Version;
+        let older = || self.conv.hello.str("version").and_then(Version::parse).is_some_and(|version| version < Version::current());
+        let open = || !self.follow || self.opened.any() || self.selection.is_some() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.panel.is_some();
+        let waits = || !self.asked.is_empty() || self.planning.is_some() || self.lingering.is_some() || self.composer.editing.is_some() || self.composer.files.iter().any(|file| !file.there);
+        if !self.followed || self.stays || !self.conv.ready || self.lost.is_some() || !older() || open() || waits() || !self.holds_nothing() {
+            self.rests = None;
+            return false;
+        }
+        // Nothing else may move in the window until then.
+        let waker = &self.waker;
+        let since = self.rests.get_or_insert_with(|| {
+            waker.wake_after(RESTS + Duration::from_millis(5));
+            Instant::now()
+        });
+        self.stays = since.elapsed() >= RESTS;
+        self.stays
+    }
+
+    /// Whether the program behind it holds nothing that would go with it.
+    fn holds_nothing(&self) -> bool {
+        crate::chat::quiet(&self.conv.state, self.conv.items.iter().map(|item| &item.j))
     }
 
     /// Whether an Agent opened it as its Helper: it takes words alone, and
@@ -673,6 +727,10 @@ impl Talk {
                             self.composer.synced_before = had.or(self.composer.synced_before.take());
                         }
                         let c = self.conv.apply(&value);
+                        // At work again as it was asked to give way.
+                        if value.flag("ready") && !self.holds_nothing() {
+                            self.stays = false;
+                        }
                         changed.items |= c.items;
                         changed.state |= c.state;
                         changed.epoch |= c.epoch;
@@ -687,7 +745,7 @@ impl Talk {
             super::panels::read(self);
         }
         if changed.epoch {
-            self.opened = feed::Opened::default();
+            self.opened = feed::Opened { shows: self.opened.shows, ..Default::default() };
             self.selection = None;
             self.follow = true;
             self.asked.retain(|(_, request)| request.str("do") != Some("picture"));
@@ -2620,6 +2678,104 @@ mod tests {
         }
         assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
+
+    /// How a line to a program of version `version` begins, one in `phase`.
+    #[cfg(target_os = "linux")]
+    fn begins(talk: &mut Talk, epoch: &str, version: &str, phase: &str) {
+        let hello = format!(r#"{{"hello":1,"epoch":"{epoch}","chat":"c","version":"{version}"}}"#);
+        super::super::asking::tests::heard::hears(talk, &[hello, tells(phase), r#"{"ready":true}"#.into()]);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tells(phase: &str) -> String {
+        format!(r#"{{"state":{{"phase":"{phase}"}}}}"#)
+    }
+
+    /// The program an older version left behind is asked to give way once it
+    /// has held nothing for a moment, not between two messages; at its next
+    /// rest again where it was at work by then; and no more where it stays.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_older_program_is_asked_to_go_once_it_rests_and_again_only_where_it_was_at_work() {
+        use super::super::asking::tests::heard::hears;
+        // Whether it is, once nothing happened for that long: the line is let
+        // go then, and opened anew.
+        let asked = |talk: &mut Talk| {
+            assert!(!talk.renews(), "at once");
+            if let Some(since) = &mut talk.rests {
+                *since -= RESTS;
+            }
+            let asked = talk.renews();
+            if asked {
+                talk.rest();
+            }
+            asked
+        };
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+        begins(&mut talk, "e1", "0.0.1", "working");
+        assert!(!asked(&mut talk));
+        for _ in 0..2 {
+            hears(&mut talk, &[tells("quiet")]);
+            assert!(!talk.renews());
+            hears(&mut talk, &[tells("working")]);
+            assert!(!asked(&mut talk), "written to again at once");
+            hears(&mut talk, &[tells("quiet")]);
+            assert!(asked(&mut talk));
+            // At work by the time it was asked.
+            begins(&mut talk, "e1", "0.0.1", "working");
+        }
+        hears(&mut talk, &[tells("quiet")]);
+        assert!(asked(&mut talk));
+        // One that ended meanwhile, with another of its version in its place,
+        // is not asked for ever either.
+        for epoch in ["e1", "e2"] {
+            begins(&mut talk, epoch, "0.0.1", "quiet");
+            for phase in ["quiet", "working", "quiet"] {
+                hears(&mut talk, &[tells(phase)]);
+                assert!(!asked(&mut talk), "it stays");
+            }
+        }
+        // One that held nothing as the line was opened may only have been slow
+        // to answer then. This version's never is.
+        for (version, is) in [("0.0.1", true), (env!("CARGO_PKG_VERSION"), false)] {
+            let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+            begins(&mut talk, "e1", version, "quiet");
+            assert_eq!(asked(&mut talk), is);
+        }
+    }
+
+    /// The new one tells the conversation anew: it waits for a person who
+    /// reads further up or has something open there, and for what is on its
+    /// way. How much of the work a chat shows is as the settings say after it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_older_program_stays_while_something_is_open_that_another_would_close() {
+        use super::super::asking::tests::heard::hears;
+        type Does = fn(&mut Talk);
+        let held: [(&str, Does, Does); 6] = [
+            ("reads further up", |talk| talk.follow = false, |talk| talk.follow = true),
+            ("a step unfolded", |talk| talk.press(&Hit::Act(Act::Step("s".into()))), |talk| talk.press(&Hit::Act(Act::Step("s".into())))),
+            ("text selected", |talk| talk.selection = Some((Point { row: 0, line: 0, char: 0 }, Point { row: 0, line: 0, char: 1 })), |talk| talk.selection = None),
+            ("a request on its way", |talk| drop(talk.ask(J::obj().with("do", "page"))), |talk| talk.asked.clear()),
+            ("a file with the words", |talk| talk.composer.files.extend(super::super::composer::File::of(&std::env::current_exe().unwrap().to_string_lossy())), |talk| talk.composer.files.clear()),
+            ("a question that went a moment ago", |talk| talk.lingering = super::super::model::Item::of(J::obj().with("id", "a").with("kind", "ask"), 1).map(|item| (item, Instant::now() + RESTS)), |talk| talk.lingering = None),
+        ];
+        for (what, opens, closes) in held {
+            let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+            begins(&mut talk, "e1", "0.0.1", "working");
+            hears(&mut talk, &[tells("quiet")]);
+            assert!(!talk.renews() && talk.rests.is_some(), "{what}");
+            opens(&mut talk);
+            assert!(!talk.renews() && talk.rests.is_none(), "{what}");
+            closes(&mut talk);
+            assert!(!talk.renews() && talk.rests.is_some(), "{what}");
+        }
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+        begins(&mut talk, "e1", "0.0.1", "quiet");
+        talk.set_shows(crate::settings::Steps::Messages);
+        begins(&mut talk, "e2", env!("CARGO_PKG_VERSION"), "quiet");
+        assert_eq!(talk.opened.shows, crate::settings::Steps::Messages);
     }
 
     /// Lines of a diff stand right under one another at every size of the

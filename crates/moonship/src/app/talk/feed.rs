@@ -494,6 +494,11 @@ impl Opened {
         self.texts.get(id).unwrap_or(&NONE)
     }
 
+    /// Whether anything stands otherwise than it does by itself.
+    pub fn any(&self) -> bool {
+        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || self.texts.values().any(|texts| !texts.is_empty())
+    }
+
     pub fn toggle(&mut self, act: &Act) -> bool {
         let (set, id) = match act {
             Act::Turn(id) => (&mut self.turns, id),
