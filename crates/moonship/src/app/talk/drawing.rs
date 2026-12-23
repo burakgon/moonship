@@ -1017,7 +1017,9 @@ impl Helper {
                 self.proven |= said.is_some();
                 said.ok_or(Why::Gone)
             }
-            Err(RecvTimeoutError::Timeout) => Err(Why::Large),
+            // It gives up sooner by itself, and says so: one that never said
+            // anything is slow to start, whatever it was asked.
+            Err(RecvTimeoutError::Timeout) => Err(if self.proven { Why::Large } else { Why::Gone }),
             Err(RecvTimeoutError::Disconnected) => Err(Why::Gone),
         }
     }

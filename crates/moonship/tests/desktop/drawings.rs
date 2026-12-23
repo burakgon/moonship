@@ -276,6 +276,22 @@ fn try_again_draws_what_was_left_while_the_helper_was_away() {
     assert!(lines(&mut app, "talk-drawing-not ").is_empty());
 }
 
+/// A helper that starts too slowly says nothing of the diagram: it can be
+/// tried again.
+#[test]
+fn a_helper_that_is_not_there_in_time_does_not_make_a_diagram_too_large() {
+    let host = Client::new();
+    play(&host, &answers(&[FLOW]));
+    std::fs::write(host.0.join("hold"), "").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-drawing-not x0 ");
+    let said = lines(&mut app, "talk-drawing-not x0 ");
+    assert!(said.len() == 1 && said[0].ends_with(" Not drawn."), "{said:?}");
+    std::fs::remove_file(host.0.join("hold")).unwrap();
+    app.click("talk-drawing-button x0/try-again");
+    see(&mut app, " flowchart painted Core");
+}
+
 /// In another theme it is drawn anew, and what was drawn stays until then.
 #[test]
 fn a_new_theme_draws_it_anew_and_the_old_picture_stays_until_then() {
