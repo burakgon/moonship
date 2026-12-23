@@ -65,7 +65,8 @@ fn told(dark: &Value, light: &Value) -> String {
             let ([x, y, w, h], count) = around(steps);
             let _ = write!(out, "shape {} {} {} {} of {count}{}{}", x.round() + 0.0, y.round() + 0.0, w.round(), h.round(), color("f"), color("s"));
             let dash = if item["dash"].is_array() { " dashed" } else { "" };
-            let _ = writeln!(out, "{dash}{}", item["holes"].as_array().map(|holes| format!(" but {}", holes.len())).unwrap_or_default());
+            let holes = item["holes"].as_array().into_iter().flatten().map(|hole| format!(" but {}", [0, 1, 2, 3].map(|n| hole[n].as_f64().unwrap().round().to_string()).join(" ")));
+            let _ = writeln!(out, "{dash}{}", holes.collect::<String>());
         } else {
             let style: String = [("b", " bold"), ("i", " italic"), ("turn", " turned")].iter().filter(|(name, _)| !item[name].is_null()).map(|(_, word)| *word).collect();
             let _ = writeln!(out, "word {} {} {} at {}{}{style} {}", number(item, "x"), number(item, "y"), number(item, "z"), item["a"], color("f"), item["t"]);

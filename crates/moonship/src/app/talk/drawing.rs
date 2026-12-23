@@ -1309,4 +1309,54 @@ pub(super) mod tests {
         assert_eq!(kept, [0, 0, 1, 1]);
         assert_eq!(desk(|desk| (desk.ones.len(), desk.ids.len())), (4, 4));
     }
+
+    /// The samples of `draw/tests/samples.md` as this computer paints them,
+    /// a sheet for each kind in a dark theme and in a light one.
+    #[test]
+    #[ignore = "pictures, made by hand: MOONSHIP_DRAW=<helper> MOONSHIP_DRAWINGS=<folder> cargo test --bin moonship -- --ignored pictures_of_the_samples"]
+    fn pictures_of_the_samples() {
+        const WIDE: usize = 2400;
+        const GAP: usize = 40;
+        let Some(folder) = std::env::var_os("MOONSHIP_DRAWINGS").map(PathBuf::from) else { return };
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut helper, mut letters) = (None, Letters::default());
+        let all = include_str!("../../../../../draw/tests/samples.md");
+        let looks = [("dark", [0x0b, 0x0b, 0x0c], [0xe8, 0xe8, 0xed], [0x4f, 0x7d, 0xff]), ("light", [0xf3, 0xf3, 0xf4], [0x1d, 0x1d, 0x1f], [0x2f, 0x62, 0xf0])];
+        for (look, paper, ink, accent) in looks {
+            let colors = Colors { dark: look == "dark", paper, ink, accent };
+            // A sheet: how high its rows are so far, and where each picture is.
+            type Sheet = (usize, usize, usize, Vec<(usize, usize, usize, Vec<u8>)>);
+            let mut sheets: HashMap<String, Sheet> = HashMap::new();
+            for (id, part) in (1..).zip(all.split("\n## ").skip(1)) {
+                let (name, rest) = part.split_once('\n').unwrap();
+                let (kind, text) = rest.split_once("```").unwrap().1.split_once('\n').unwrap();
+                let what = if kind == "mermaid" { What::Diagram } else { What::Block };
+                let said = answer(&mut helper, id, &asking(id, what, text.split_once("\n```").unwrap().0, colors, &mut letters)).unwrap();
+                let Some(list) = List::read(&said) else {
+                    println!("{name}: {}", Why::read(&said).words());
+                    continue;
+                };
+                let width = (list.width * 1.5).min((WIDE - 2 * GAP) as f64) as usize;
+                let (width, height, pixels) = list.paint(width, Some((u32::from_be_bytes([paper[0], paper[1], paper[2], 0xff]), 0.))).unwrap();
+                let (x, y, high, pictures) = sheets.entry(format!("{look}-{}", list.kind)).or_insert((GAP, GAP, 0, vec![]));
+                if *x + width + GAP > WIDE {
+                    (*x, *y, *high) = (GAP, *y + *high + GAP, 0);
+                }
+                pictures.push((*x, *y, width, pixels));
+                (*x, *high) = (*x + width + GAP, height.max(*high));
+            }
+            for (name, (_, y, high, pictures)) in sheets {
+                let height = y + high + GAP;
+                let mut sheet = [paper[2], paper[1], paper[0], 0xff].repeat(WIDE * height);
+                for (x, y, width, pixels) in pictures {
+                    for (row, line) in pixels.chunks_exact(width * 4).enumerate() {
+                        for (to, from) in sheet[((y + row) * WIDE + x) * 4..].as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0) {
+                            *to = [from[2], from[1], from[0], from[3]];
+                        }
+                    }
+                }
+                desktop::png::write(&folder.join(format!("{name}.png")), WIDE, height, &sheet).unwrap();
+            }
+        }
+    }
 }

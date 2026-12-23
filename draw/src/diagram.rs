@@ -1116,12 +1116,16 @@ impl Making<'_> {
             }
             DrawItem::Path(path) => self.path(path, Vec::new(), place),
             DrawItem::WindowedPath { path, window } => {
+                // A little lower than a line of words is: a label that only
+                // touches a line leaves the line whole.
                 let holes = window
                     .cutouts
                     .iter()
                     .map(|c| {
                         let (a, b) = (place.of(c.min), place.of(c.max));
-                        Rect { x: a.0.min(b.0), y: a.1.min(b.1), width: (a.0 - b.0).abs(), height: (a.1 - b.1).abs() }
+                        let height = (a.1 - b.1).abs();
+                        let less = 1.5f64.min(height / 4.0);
+                        Rect { x: a.0.min(b.0), y: a.1.min(b.1) + less, width: (a.0 - b.0).abs(), height: height - 2.0 * less }
                     })
                     .collect();
                 self.path(path, holes, place);
