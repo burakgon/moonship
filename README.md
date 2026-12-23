@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Moonship. At the left a list of two computers: under each project its agents, each with the name of its conversation, what it last said and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the files it changed and a button that says Commit 4 files.">
+  <img src="docs/images/hero-light.png" alt="Moonship. At the left a list of two computers: under each project its agents, each with the name of its conversation, what it last said and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the four files it changed, under the words for a commit.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.
@@ -45,7 +45,7 @@ Write “Fix #41” to start from one of the project’s GitHub issues: the agen
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
-  <img src="docs/images/start-light.png" alt="The page for new work: the project’s name, orbit, over a card with the task typed. In the card Claude Code with its account and model, Chat or Terminal, and Start. Under a line the two places the work can go, Project Folder and New Branch, each with what happens to the files.">
+  <img src="docs/images/start-light.png" alt="The page for new work: the project’s name, orbit, over a card with the task typed. In the card Claude Code with what its plan has left, Chat or Terminal, and Start. Under a line the two places the work can go, Project Folder and New Branch, each with what happens to the files.">
 </picture>
 
 Under the words stand both places the work can go, and what each does to your files. **Project Folder** says how many files you haven’t committed, and who is at work there already. **New Branch** gives the work a branch and a folder of its own, from the latest commit on your Git server, and your files stay as they are. Its name, what it starts from and what runs first open under it. A folder without Git works too.
@@ -77,7 +77,7 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
-  <img src="docs/images/agents-light.png" alt="The list under the plus beside the tabs. A terminal and Resume a conversation, then Claude Code with 12% of its week left in amber, Claude Code · Work with 81% and Codex with 59%. Under them New profile, and at the foot a choice between Chat and Terminal, and Agents.">
+  <img src="docs/images/agents-light.png" alt="The list under the plus beside the tabs. A terminal and Resume a conversation, then Claude Code with 12% of its week left in amber, Claude Code · Work with 81% and Codex with 59%. Under them New Profile and Agents, and at the foot a choice between Chat and Terminal.">
 </picture>
 
 - **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
