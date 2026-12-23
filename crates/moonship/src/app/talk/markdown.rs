@@ -7,6 +7,9 @@
 //! Every span knows where its text lies in what the agent wrote, so that a
 //! selection is copied as it was written.
 
+use super::drawing::Drawn;
+use std::rc::Rc;
+
 /// A block of a message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
@@ -14,8 +17,12 @@ pub enum Block {
     Heading(u8, Vec<Span>),
     /// Fenced code: the first word after the fence, its lines, and where
     /// each line starts in the source.
-    /// `name` is the file the agent said it is of, where it said one.
-    Code { lang: String, text: String, lines: Vec<usize>, name: String },
+    /// `name` is the file the agent said it is of, where it said one, and
+    /// `open` whether its fence is still to close, in a text that streams.
+    Code { lang: String, text: String, lines: Vec<usize>, name: String, open: bool },
+    /// A formula on lines of its own, between `$$` and `$$` or `\[` and
+    /// `\]`: what stands between the signs, and all of it as written.
+    Formula { text: String, written: Vec<Span> },
     Quote(Vec<Block>),
     List { ordered: bool, start: u32, items: Vec<Item> },
     Rule,
@@ -50,6 +57,8 @@ pub struct Span {
     pub src: usize,
     /// Where the source of its last character ends.
     pub end: usize,
+    /// The formula it is, where it is drawn: set as it is laid out.
+    pub drawn: Option<Rc<Drawn>>,
 }
 
 impl Span {
@@ -65,6 +74,15 @@ pub const STRIKE: u8 = 4;
 pub const CODE: u8 = 8;
 /// Beside the words that count: no Markdown writes it.
 pub const ASIDE: u8 = 16;
+/// A formula in a line, its signs with it: as it is written, where nothing
+/// draws it.
+pub const FORMULA: u8 = 32;
+
+/// What a formula in a line says, without its signs.
+pub fn formula(written: &str) -> &str {
+    let signs = if written.starts_with("$$") || written.starts_with('\\') { 2 } else { 1 };
+    written.get(signs..written.len().saturating_sub(signs)).unwrap_or_default().trim()
+}
 
 /// How deep quotes and lists nest, and spans: a mark deeper is text.
 pub const DEPTH: usize = 8;
@@ -374,8 +392,66 @@ fn table(lines: &[Line], i: usize, open: bool) -> Option<(Vec<Align>, bool)> {
     (open && last && line.trim_start().starts_with('|')).then(|| (vec![Align::None; width], false))
 }
 
+/// The signs round a formula on lines of its own.
+const SIGNS: [(&str, &str); 2] = [("$$", "$$"), ("\\[", "\\]")];
+
+/// The formula on lines of its own that begins at `lines[i]`, and the line
+/// after it: nothing stands beside its signs, no line in it is blank, and it
+/// does close. `none` is, for each pair of signs, the line before which
+/// none that begins closes on another.
+fn formula_at(lines: &[Line], i: usize, none: &mut [usize; 2]) -> Option<(Block, usize)> {
+    let line = &lines[i];
+    let (s, _) = trimmed(line);
+    let k = SIGNS.iter().position(|(sign, _)| s.starts_with(sign)).filter(|_| indent(&line.text) < 4)?;
+    let close = SIGNS[k].1;
+    // Where the sign that closes stands in a line: at its end, or it is not
+    // one of these.
+    let closes = |s: &str| s.find(close).map(|at| at + close.len() == s.len());
+    let mut last = i;
+    let mut inner = &s[2..];
+    let mut text = String::new();
+    loop {
+        match closes(inner) {
+            Some(true) => break,
+            Some(false) => return None,
+            None => {}
+        }
+        text.push_str(inner);
+        text.push('\n');
+        last += 1;
+        if last < none[k] || last >= lines.len() {
+            none[k] = none[k].max(last);
+            return None;
+        }
+        inner = trimmed(&lines[last]).0;
+        if inner.is_empty() || closes(inner) == Some(false) {
+            none[k] = last;
+            return None;
+        }
+    }
+    text.push_str(&inner[..inner.len() - close.len()]);
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return None;
+    }
+    let mut written = Mapped::default();
+    let mut end = 0;
+    for line in &lines[i..=last] {
+        let (s, at) = trimmed(line);
+        if !written.text.is_empty() {
+            written.push('\n', end);
+        }
+        for (k, c) in s.char_indices() {
+            written.push(c, at + k);
+        }
+        end = at + s.len();
+    }
+    Some((Block::Formula { text, written: bare(&written.end(end)) }, last + 1))
+}
+
 fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
     let mut out = vec![];
+    let mut none = [0; 2];
     let mut i = 0;
     let n = lines.len();
     // Whether what ends at `to` runs to the end of a text that streams.
@@ -394,8 +470,12 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
                 text.push(kept.text);
                 i += 1;
             }
+            let unclosed = last(i);
             i += 1;
-            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts, name: f.name });
+            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts, name: f.name, open: unclosed });
+        } else if let Some((formula, next)) = formula_at(lines, i, &mut none) {
+            i = next;
+            out.push(formula);
         } else if let Some((level, from, to)) = heading(l) {
             i += 1;
             let mut text = Mapped::default();
@@ -454,7 +534,7 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
                 }
                 end = at + s.len();
                 i += 1;
-                if i >= n || blank(&lines[i]) || interrupts(&lines[i].text, depth) || table(lines, i, open).is_some() {
+                if i >= n || blank(&lines[i]) || interrupts(&lines[i].text, depth) || table(lines, i, open).is_some() || formula_at(lines, i, &mut none).is_some() {
                     break;
                 }
             }
@@ -469,6 +549,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, o
     let n = lines.len();
     let (ordered, start) = (m.ordered, m.number);
     let mut items = vec![];
+    let mut none = [0; 2];
     loop {
         let first = &lines[i];
         let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest };
@@ -499,7 +580,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, o
                 content.push(dedent(l, m.content));
             } else if inner.is_some() {
                 content.push(dedent(l, at));
-            } else if !after_blank && !interrupts(&l.text, depth) {
+            } else if !after_blank && !interrupts(&l.text, depth) && formula_at(lines, i, &mut none).is_none() {
                 let (s, from) = trimmed(l);
                 content.push(Line { text: s.to_owned(), at: from });
             } else {
@@ -532,9 +613,102 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, o
 fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c), ends: None, out: &mut out };
+    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c), formulas: formulas(&c, &text.at), ends: None, out: &mut out };
     reader.spans(0, c.len(), 0, None, open, depth);
     out
+}
+
+/// The text as it is, none of its marks read.
+fn bare(text: &Mapped) -> Vec<Span> {
+    let c: Vec<char> = text.text.chars().collect();
+    let mut out = vec![];
+    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], ends: None, out: &mut out }.push_all(0, c.len(), 0, None);
+    out
+}
+
+/// Where the formula in a line that begins at each place ends, 0 where none
+/// begins; empty for a text without any. `\(…\)`; and `$…$` or `$$…$$` with
+/// no space inside its signs, and nothing beside them that makes one the
+/// sign of a price or of a shell's variable.
+fn formulas(c: &[char], at: &[usize]) -> Vec<usize> {
+    if !c.contains(&'$') && !c.windows(2).any(|two| two == ['\\', '(']) {
+        return vec![];
+    }
+    let mut ends = vec![0; c.len()];
+    let mut code = Code::default();
+    // Up to where no `\)` and no `$` comes any more on the line.
+    let mut none = [0; 2];
+    let mut i = 0;
+    while i < c.len() {
+        let end = match c[i] {
+            '`' => {
+                let n = run_of(c, i, c.len());
+                i = code.end(c, i, n, c.len()).map_or(i + n, |e| e + n);
+                continue;
+            }
+            '\\' if c.get(i + 1) == Some(&'(') => bracketed(c, i, &mut none[0]),
+            '\\' => {
+                i += 2;
+                continue;
+            }
+            '$' => signed(c, i, &mut none[1]),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        match end {
+            // One whose source has more than it says, as a `|` in a table
+            // has, is no formula.
+            Some(end) if (i..end - 1).all(|k| at[k + 1] == at[k] + c[k].len_utf8()) => {
+                ends[i] = end;
+                i = end;
+            }
+            _ => i += if c[i] == '$' { run_of(c, i, c.len()) } else { 2 },
+        }
+    }
+    ends
+}
+
+/// Where the formula that `\(` at `i` begins ends.
+fn bracketed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
+    if i < *none {
+        return None;
+    }
+    let mut j = i + 2;
+    while j < c.len() && c[j] != '\n' {
+        if c[j] == '\\' {
+            if c.get(j + 1) == Some(&')') {
+                return c[i + 2..j].iter().any(|x| !x.is_whitespace()).then_some(j + 2);
+            }
+            j += 1;
+        }
+        j += 1;
+    }
+    *none = j;
+    None
+}
+
+/// Where the formula that the one or two `$` at `i` begin ends: at the very
+/// next of these signs, or it is none.
+fn signed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
+    let n = run_of(c, i, c.len());
+    if i < *none || n > 2 || (i > 0 && c[i - 1].is_ascii_alphanumeric()) || c.get(i + n).is_none_or(|x| x.is_whitespace()) {
+        return None;
+    }
+    let mut j = i + n;
+    while j < c.len() && !matches!(c[j], '$' | '`' | '\n') {
+        j += if c[j] == '\\' && c.get(j + 1).is_some_and(|x| *x != '\n') { 2 } else { 1 };
+    }
+    if j >= c.len() || c[j] != '$' {
+        *none = j.min(c.len());
+        return None;
+    }
+    let end = j + n;
+    // "$5-$10", "$HOME/bin:$PATH", "${a}${b}"; but the "$n$th" of many.
+    let word: String = c[end.min(c.len())..].iter().take(3).take_while(|x| x.is_ascii_alphanumeric()).collect();
+    let follows = matches!(word.as_str(), "" | "th" | "st" | "nd" | "rd" | "s") && !c.get(end).is_some_and(|x| "_{(".contains(*x));
+    (run_of(c, j, c.len()) == n && !c[j - 1].is_whitespace() && follows).then_some(end)
 }
 
 /// Where each `[` closes, its code spans and escapes skipped.
@@ -610,6 +784,7 @@ struct Reader<'a> {
     c: &'a [char],
     at: &'a [usize],
     brackets: Vec<usize>,
+    formulas: Vec<usize>,
     ends: Option<Ends>,
     out: &'a mut Vec<Span>,
 }
@@ -708,7 +883,7 @@ impl Reader<'_> {
                 last.text.push(ch);
                 last.end = end;
             }
-            _ => self.out.push(Span { text: ch.to_string(), style, link: link.map(str::to_owned), src, end }),
+            _ => self.out.push(Span { text: ch.to_string(), style, link: link.map(str::to_owned), src, end, drawn: None }),
         }
     }
 
@@ -736,6 +911,7 @@ impl Reader<'_> {
             let mut j = at + n;
             while j < to {
                 match c[j] {
+                    '\\' | '$' if self.formula(j, to).is_some() => j = self.formula(j, to).unwrap(),
                     '\\' => j += 2,
                     '`' => {
                         let m = run_of(c, j, to);
@@ -857,6 +1033,11 @@ impl Reader<'_> {
         fits.then_some(end)
     }
 
+    /// Where the formula at `at` ends.
+    fn formula(&self, at: usize, to: usize) -> Option<usize> {
+        self.formulas.get(at).copied().filter(|end| *end > 0 && *end <= to)
+    }
+
     /// `<scheme:…>`, and where it ends.
     fn autolink(&self, at: usize, to: usize) -> Option<usize> {
         let c = self.c;
@@ -885,6 +1066,13 @@ impl Reader<'_> {
         while i < to {
             let x = c[i];
             match x {
+                '\\' | '$' if !deep && link.is_none() && self.formula(i, to).is_some() => {
+                    let end = self.formula(i, to).unwrap();
+                    // One of its own, also right after another.
+                    let text = c[i..end].iter().collect();
+                    self.out.push(Span { text, style: style | FORMULA, src: self.at[i], end: self.at[end - 1] + 1, ..Span::default() });
+                    i = end;
+                }
                 '\\' if i + 1 < to && (c[i + 1].is_ascii_punctuation() || c[i + 1] == '\n') => {
                     self.push(i + 1, style, link);
                     i += 2;
@@ -912,7 +1100,7 @@ impl Reader<'_> {
                                             last.text.push(' ');
                                             last.end = end;
                                         }
-                                        _ => self.out.push(Span { text: " ".into(), style: style | CODE, link: link.map(str::to_owned), src: at, end }),
+                                        _ => self.out.push(Span { text: " ".into(), style: style | CODE, link: link.map(str::to_owned), src: at, end, drawn: None }),
                                     }
                                 } else {
                                     self.push(k, style | CODE, link);
@@ -940,7 +1128,7 @@ impl Reader<'_> {
                             } else {
                                 // The target itself stands for a picture without words.
                                 let src = self.at[close + 2];
-                                self.out.push(Span { text: target.clone(), style, link: Some(target.clone()), src, end: self.at[end - 1] });
+                                self.out.push(Span { text: target.clone(), style, link: Some(target.clone()), src, end: self.at[end - 1], drawn: None });
                             }
                         } else {
                             self.spans(at + 1, close, style, Some(&target), false, depth + 1);
@@ -1029,13 +1217,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// Neighbours of one style and link are one span in the shared cases,
-    /// wherever their source lies.
+    /// wherever their source lies. A formula is always one of its own.
     fn spans(s: &[Span]) -> J {
         let mut merged: Vec<&Span> = vec![];
         let mut texts: Vec<String> = vec![];
         for span in s {
             match merged.last() {
-                Some(last) if last.style == span.style && last.link == span.link => texts.last_mut().unwrap().push_str(&span.text),
+                Some(last) if last.style == span.style && last.link == span.link && span.style & FORMULA == 0 => texts.last_mut().unwrap().push_str(&span.text),
                 _ => {
                     merged.push(span);
                     texts.push(span.text.clone());
@@ -1053,6 +1241,9 @@ mod tests {
                             j.set(name, true);
                         }
                     }
+                    if s.style & FORMULA != 0 {
+                        j.set("formula", formula(&s.text));
+                    }
                     if let Some(link) = &s.link {
                         j.set("link", link.as_str());
                     }
@@ -1068,9 +1259,11 @@ mod tests {
             Block::Heading(level, s) => {
                 J::obj().with("kind", "heading").with("level", f64::from(*level)).with("spans", spans(s))
             }
-            Block::Code { lang, text, .. } => {
-                J::obj().with("kind", "code").with("lang", lang.as_str()).with("text", text.as_str())
+            Block::Code { lang, text, open, .. } => {
+                let j = J::obj().with("kind", "code").with("lang", lang.as_str()).with("text", text.as_str());
+                if *open { j.with("open", true) } else { j }
             }
+            Block::Formula { text, .. } => J::obj().with("kind", "formula").with("text", text.as_str()),
             Block::Quote(inner) => J::obj().with("kind", "quote").with("blocks", J::Arr(inner.iter().map(block).collect())),
             Block::List { ordered, start, items } => {
                 let mut j = J::obj().with("kind", "list").with("ordered", *ordered);
@@ -1114,15 +1307,18 @@ mod tests {
     fn every_shared_case_gives_its_blocks() {
         let cases = cases();
         let mut failed = vec![];
-        for case in cases.arr("cases") {
+        for (list, case) in ["cases", "drawn"].into_iter().flat_map(|list| cases.arr(list).iter().map(move |case| (list, case))) {
             let name = case.str("name").unwrap();
-            let got = J::Arr(parse(case.str("md").unwrap(), case.flag("open")).iter().map(block).collect());
-            let want = case.get("blocks").unwrap();
+            let mut got: Vec<J> = parse(case.str("md").unwrap(), case.flag("open")).iter().map(block).collect();
+            if list == "cases" {
+                got.iter_mut().for_each(|b| drop(b.remove("open")));
+            }
+            let (got, want) = (J::Arr(got), case.get("blocks").unwrap());
             if &got != want {
                 failed.push(format!("{name}\n  want {}\n  got  {}", want.text(), got.text()));
             }
         }
-        assert!(cases.arr("cases").len() > 90);
+        assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30);
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
@@ -1144,7 +1340,7 @@ mod tests {
         };
         for b in blocks {
             match b {
-                Block::Paragraph(s) | Block::Heading(_, s) => check(s),
+                Block::Paragraph(s) | Block::Heading(_, s) | Block::Formula { written: s, .. } => check(s),
                 Block::Quote(inner) => sourced(inner, source),
                 Block::List { items, .. } => items.iter().for_each(|i| sourced(&i.blocks, source)),
                 Block::Table { head, rows, .. } => {
@@ -1163,7 +1359,8 @@ mod tests {
 
     #[test]
     fn every_span_knows_where_it_was_written() {
-        for case in cases().arr("cases") {
+        let cases = cases();
+        for case in cases.arr("cases").iter().chain(cases.arr("drawn")) {
             let md = case.str("md").unwrap();
             sourced(&parse(md, case.flag("open")), md);
         }
@@ -1173,7 +1370,8 @@ mod tests {
     /// so is every text of the long script.
     #[test]
     fn every_beginning_of_a_text_reads() {
-        let mut texts: Vec<String> = cases().arr("cases").iter().map(|c| c.str("md").unwrap().to_owned()).collect();
+        let cases = cases();
+        let mut texts: Vec<String> = cases.arr("cases").iter().chain(cases.arr("drawn")).map(|c| c.str("md").unwrap().to_owned()).collect();
         for line in include_str!("../../../tests/chat/play/long.jsonl").lines() {
             let line = J::parse(line).unwrap();
             for item in line.arr("set") {
@@ -1213,6 +1411,14 @@ mod tests {
             "| a ".repeat(20_000) + "\n" + &"|---".repeat(20_000),
             "  - x\n".repeat(20_000),
             "> - > - > - x\n".repeat(5_000),
+            "$a ".repeat(40_000),
+            "$a$ $".repeat(30_000),
+            "\\(a ".repeat(40_000),
+            "$$x\n".repeat(30_000),
+            "\\[x\n".repeat(30_000),
+            format!("- x\n{}", "\\[x\n".repeat(30_000)),
+            format!("{}$$", "$$\n".repeat(30_001)),
+            "*$a* ".repeat(20_000),
         ];
         for text in &texts {
             for open in [false, true] {

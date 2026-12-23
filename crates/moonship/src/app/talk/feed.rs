@@ -4,6 +4,7 @@
 //! to the column's width, and kept until either changes.
 
 use super::asking::of_trust;
+use super::drawing;
 use super::under::{self, Action, Under};
 use crate::chat::diff;
 use crate::settings::Steps;
@@ -384,8 +385,9 @@ pub enum Lay {
     By(f64),
 }
 
-/// An item's words laid out as a row shows them.
-pub fn lay(item: &Item, how: Lay) -> Laid {
+/// An item's words laid out as a row shows them, but the diagrams written
+/// at `texts`, which show as text.
+pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
     match how {
         Lay::Said(most) => {
             let mut lines = vec![];
@@ -393,7 +395,7 @@ pub fn lay(item: &Item, how: Lay) -> Laid {
             let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
             Laid { lines, height, widest, ..Laid::default() }
         }
-        Lay::Markdown(room) => text::markdown(item.str("text"), item.open(), room, Ink::Label),
+        Lay::Markdown(room) => drawing::markdown(item.str("text"), item.open(), room, Ink::Label, texts),
         Lay::Thought(room) => {
             let mut lines = vec![];
             let height = text::paragraph(&text::plain(item.str("text")), text::THOUGHT, room, 0., 0., &mut lines);
@@ -461,11 +463,20 @@ pub struct Opened {
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
     pub whole: HashSet<String>,
+    /// The diagrams of each item that show as text, by where each was
+    /// written in it.
+    pub texts: HashMap<String, HashSet<usize>>,
     pub shows: Steps,
     pub rev: u64,
 }
 
 impl Opened {
+    /// Which diagrams of an item show as text.
+    fn texts_of(&self, id: &str) -> &HashSet<usize> {
+        static NONE: std::sync::LazyLock<HashSet<usize>> = std::sync::LazyLock::new(HashSet::new);
+        self.texts.get(id).unwrap_or(&NONE)
+    }
+
     pub fn toggle(&mut self, act: &Act) -> bool {
         let (set, id) = match act {
             Act::Turn(id) => (&mut self.turns, id),
@@ -497,23 +508,24 @@ pub struct Cache {
 }
 
 impl Cache {
-    fn get(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
+    fn get(&mut self, item: &Item, part: u8, how: Lay, opened: &Opened) -> Rc<Laid> {
         let key = (item.id.clone(), part);
-        let w = laid_for(how);
+        let (w, texts) = (laid_for(how), opened.texts_of(&item.id));
         if let Some((rev, at, laid)) = self.laid.get(&key)
             && *rev == item.rev
             && *at == w
+            && laid.drawings.stands(texts)
         {
             return laid.clone();
         }
-        let laid = Rc::new(lay(item, how));
+        let laid = Rc::new(lay(item, how, texts));
         self.laid.insert(key, (item.rev, w, laid.clone()));
         laid
     }
 
     /// What is laid out for a row near the view: its words again, if they
     /// were let go.
-    pub fn near(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
+    pub fn near(&mut self, item: &Item, part: u8, how: Lay, opened: &Opened) -> Rc<Laid> {
         let key = (item.id.clone(), part);
         if let Some((rev, at, laid)) = self.laid.get(&key)
             && (laid.stub || *rev != item.rev || *at != laid_for(how))
@@ -521,7 +533,7 @@ impl Cache {
             let _ = (rev, at);
             self.laid.remove(&key);
         }
-        self.get(item, part, how)
+        self.get(item, part, how, opened)
     }
 
     /// Lets go of a row's words, keeping how high and wide they are.
@@ -530,7 +542,7 @@ impl Cache {
         if laid.stub {
             return None;
         }
-        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, ..Laid::default() });
+        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), ..Laid::default() });
         Some(laid.clone())
     }
 
@@ -701,7 +713,7 @@ impl<'a> Builder<'a> {
 
     fn laid(&mut self, item: &Item, part: u8, how: Lay) -> Rc<Laid> {
         self.used.insert((item.id.clone(), part));
-        self.cache.get(item, part, how)
+        self.cache.get(item, part, how, self.opened)
     }
 
     /// The pictures of steps under a line that folds them away, small.
@@ -955,7 +967,7 @@ impl<'a> Builder<'a> {
                     self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, what: String::new(), right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false }, None);
                     let room = width - indent - 22.;
                     let laid = self.laid(item, 1, Lay::Markdown(room));
-                    let long = laid.height > CARD_LONG;
+                    let long = laid.folds(CARD_LONG, CARD_FOLDED);
                     let whole = self.opened.whole.contains(&item.id);
                     let height = if long && !whole { CARD_FOLDED } else { laid.height };
                     self.push(item, 1, Kind::Text, height, indent + 22., room, Body::Text { laid }, None);
@@ -1073,7 +1085,7 @@ impl<'a> Builder<'a> {
                 let room = width - indent;
                 let laid = self.laid(item, 0, Lay::Markdown(room));
                 // A long answer before the newest folds, with Show All.
-                let long = depth == 0 && !item.open() && laid.height > LONG_TEXT && self.newest != Some(item.id.as_str());
+                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str());
                 let whole = self.opened.whole.contains(&item.id);
                 let height = if long && !whole { FOLDED_TEXT } else { laid.height };
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);

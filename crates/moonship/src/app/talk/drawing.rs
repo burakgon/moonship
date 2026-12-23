@@ -1,0 +1,1098 @@
+//! The diagrams and the formulas of a chat's answers, drawn (ADR-0054). A
+//! program of its own, `moonship-draw`, reads the text and answers with
+//! shapes and words (`draw/`); a thread asks it, one text at a time, and
+//! paints what it said, never in a frame. Until a picture is there, and
+//! where there is none, the text stands as it was written.
+
+use super::drawn::{Letters, List};
+use super::feed::Row;
+use super::looking::Which;
+use super::markdown::{self, FORMULA, Span};
+use super::text::{self, Deco, Ink, Laid, Line, Look, Run, wide};
+use super::view::{Frame, Talk, laid_of, text_top};
+use crate::app::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    renderer::{self, Align, Mark},
+    sidebar::Rect,
+    theme::{Rgb, Theme},
+};
+use crate::chat::js::J;
+use desktop::window::Waker;
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The longest texts that are drawn, in bytes.
+const LONGEST_DIAGRAM: usize = 64 << 10;
+const LONGEST_FORMULA: usize = 8 << 10;
+/// How long the helper has for one, how much it may answer with, and how
+/// long it rests before it is let go.
+const PATIENCE: Duration = Duration::from_secs(2);
+const HEAVIEST: u64 = 9 << 20;
+const REST: Duration = Duration::from_secs(60);
+/// How often the window is woken while more is on its way.
+const OFTEN: Duration = Duration::from_millis(40);
+/// How much is kept of what was painted, past what is in sight.
+const PAINTED_MOST: usize = 64 << 20;
+/// The size of the words that the helper draws for, and how high a picture
+/// is at most among the words of a chat, both in points.
+const POINTS: f64 = 14.;
+const HIGHEST: f64 = 2400.;
+/// The head of a diagram's box, as a block of code has it, the room over
+/// and under its picture, and that between the words of its head.
+const HEAD: f64 = 30.;
+const OVER: f64 = 22.;
+const UNDER: f64 = 11.;
+const APART: f64 = 24.;
+/// The room at each side of a formula on lines of its own, for its Copy.
+const BESIDE: f64 = 24.;
+/// The widest a formula in a table is.
+const CELL: f64 = 420.;
+/// How many pixels each point of one has, made for the system to open; how
+/// wide and high it is then at most, and of how many pixels; and the ground
+/// left around it.
+const LARGER: f64 = 3.;
+const LARGEST_SIDE: f64 = 8000.;
+const LARGEST: f64 = 10e6;
+const AROUND: f64 = 16.;
+
+/// What is drawn: a diagram, a formula on lines of its own, or in one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum What {
+    Diagram,
+    Block,
+    Line,
+}
+
+/// The colors one is drawn in, and whether they are dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
+    dark: bool,
+    paper: Rgb,
+    ink: Rgb,
+    accent: Rgb,
+}
+
+impl Colors {
+    /// Those of a theme, for one among quieter words or not. It lies on the
+    /// box a block of code has.
+    fn of(t: &Theme, quiet: bool) -> Colors {
+        let ink = if quiet { t.chrome.secondary } else { t.chrome.label };
+        Colors { dark: t.is_dark(), paper: super::view::blend(t.background, t.chrome.label, 0x0d), ink, accent: t.accent() }
+    }
+}
+
+/// Why one is not drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// It could not be read, at this line where that is known.
+    Line(Option<usize>),
+    Kind,
+    Large,
+    Formula,
+    /// The helper is not there, or ended.
+    Gone,
+}
+
+impl Why {
+    fn read(said: &J) -> Why {
+        match said.str("no") {
+            Some("line") => Why::Line(said.num("line").map(|line| line as usize).filter(|line| *line > 0)),
+            Some("kind") => Why::Kind,
+            Some("large") => Why::Large,
+            Some("formula") => Why::Formula,
+            _ => Why::Gone,
+        }
+    }
+
+    pub fn words(self) -> String {
+        match self {
+            Why::Line(Some(line)) => format!("Not drawn: line {line} could not be read."),
+            Why::Line(None) => "Not drawn: this diagram could not be read.".into(),
+            Why::Kind => "Not drawn: Moonship cannot draw this kind yet.".into(),
+            Why::Large => "Not drawn: it is too large.".into(),
+            Why::Formula => "Not drawn: this formula could not be read.".into(),
+            Why::Gone => "Not drawn.".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum State {
+    /// Not drawn yet.
+    New,
+    Drawn(Arc<List>),
+    Not(Why),
+}
+
+/// A picture of one: its key for the renderer, what it is of, and when it
+/// was last in sight.
+#[derive(Debug)]
+struct Painted {
+    key: u64,
+    of: Arc<List>,
+    width: usize,
+    height: usize,
+    /// None while it is being painted.
+    ready: Option<bool>,
+    seen: Instant,
+}
+
+/// A diagram or a formula, wherever it stands in this window's chats.
+#[derive(Debug)]
+pub struct One {
+    id: u64,
+    what: What,
+    text: String,
+    quiet: bool,
+    state: RefCell<State>,
+    /// Counted up as what stands in a text for it changes.
+    turn: Cell<u32>,
+    /// The colors it is drawn in, and those it was asked for in.
+    colors: Cell<Option<Colors>>,
+    asked: Cell<Option<Colors>>,
+    painted: RefCell<Vec<Painted>>,
+}
+
+impl PartialEq for One {
+    fn eq(&self, other: &One) -> bool {
+        self.id == other.id
+    }
+}
+
+impl One {
+    /// What it is drawn from, where it is.
+    pub fn list(&self) -> Option<Arc<List>> {
+        if let State::Drawn(list) = &*self.state.borrow() { Some(list.clone()) } else { None }
+    }
+
+    /// Draws it over a rectangle: as it was painted last, until it is
+    /// painted so large and in its last colors.
+    pub fn paint(&self, p: &mut Paint<'_, '_>, r: Rect) {
+        let Some(list) = self.list() else { return };
+        let width = r.width.max(1) as usize;
+        let mut painted = self.painted.borrow_mut();
+        let fits = |one: &Painted| Arc::ptr_eq(&one.of, &list) && one.width.abs_diff(width) <= 1;
+        if !painted.iter().any(fits) {
+            // Those before the last ones shown are of no more use.
+            while painted.len() > 3 {
+                let key = painted.remove(0).key;
+                renderer::forget_pictures(&[key]);
+            }
+            let key = desk(|desk| desk.paint(self.id, &list, width));
+            painted.push(Painted { key, of: list.clone(), width, height: 0, ready: None, seen: Instant::now() });
+        }
+        let near = |one: &&mut Painted| (!Arc::ptr_eq(&one.of, &list), one.width.abs_diff(width));
+        let Some(best) = painted.iter_mut().filter(|one| one.ready == Some(true)).min_by_key(near) else { return };
+        best.seen = Instant::now();
+        let (width, height) = if fits(best) { (best.width as i32, best.height as i32) } else { (r.width, r.height) };
+        p.marks.push(Mark::Picture { key: best.key, x: r.x, y: r.y, width: width.max(1) as u16, height: height.max(1) as u16 });
+    }
+
+    /// Whether a picture of it is painted, in its last colors.
+    fn shown(&self) -> bool {
+        self.list().is_some_and(|list| self.painted.borrow().iter().any(|one| one.ready == Some(true) && Arc::ptr_eq(&one.of, &list)))
+    }
+
+    /// Has it drawn, where it is not yet or was in other colors: for words
+    /// so large, with so much room, both in points.
+    fn ask(&self, waker: &Waker, t: &Theme, points: f64, room: f64, scale: f64) {
+        let colors = Colors::of(t, self.quiet);
+        let wanted = match &*self.state.borrow() {
+            State::New => true,
+            State::Drawn(_) => self.colors.get() != Some(colors),
+            State::Not(_) => false,
+        };
+        if !wanted || self.asked.get() == Some(colors) {
+            return;
+        }
+        self.asked.set(Some(colors));
+        desk(|desk| {
+            desk.start(waker);
+            let key = desk.key();
+            desk.tell(Job::Ask { id: self.id, what: self.what, text: self.text.clone(), colors, points, room, scale, key });
+        });
+    }
+
+    /// Draws it alone, large, over a rectangle as wide for its height as
+    /// `large` says.
+    pub fn paint_large(&self, p: &mut Paint<'_, '_>, t: &Theme, waker: &Waker, r: Rect) {
+        self.ask(waker, t, POINTS, f64::INFINITY, p.scale);
+        let Some(list) = self.list() else { return };
+        let paper = self.colors.get().map_or(t.background, |colors| colors.paper);
+        p.fill(r, super::feed::THUMB_RADIUS, tint(paper, 0xff));
+        let around = (AROUND * f64::from(r.width) / (list.width + 2. * AROUND)).round() as i32;
+        self.paint(p, Rect { x: r.x + around, y: r.y + around, width: r.width - 2 * around, height: r.height - 2 * around });
+    }
+
+    /// Has a picture of it made for the system to open, as `file` gives it
+    /// once it is.
+    pub fn make_file(&self) {
+        let (Some(list), Some(colors)) = (self.list(), self.colors.get()) else { return };
+        desk(|desk| {
+            desk.files.retain(|(id, _)| *id != self.id);
+            desk.tell(Job::File { id: self.id, list, ground: colors.paper });
+        });
+    }
+
+    /// The bytes of that picture, once.
+    pub fn file(&self) -> Option<Arc<Vec<u8>>> {
+        desk(|desk| {
+            let at = desk.files.iter().position(|(id, _)| *id == self.id)?;
+            Some(desk.files.remove(at).1)
+        })
+    }
+}
+
+/// One as it stands among words: how large, in points, and where its text
+/// ends in what was written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    pub one: Rc<One>,
+    pub width: f64,
+    pub height: f64,
+    /// How far down it the line lies that its words stand on, in a line of
+    /// words; none on lines of its own.
+    base: Option<f64>,
+    pub end: usize,
+}
+
+/// How far down a line of words their own line lies.
+fn stands(style: Style, line: f64) -> f64 {
+    line / 2. + style.font().0 * 0.34
+}
+
+impl Drawn {
+    fn new(one: &Rc<One>, list: &List, points: f64, room: f64, end: usize) -> Drawn {
+        let by = fit(list, points, room);
+        let base = (one.what == What::Line).then(|| list.base.unwrap_or(list.height) * by);
+        Drawn { one: one.clone(), width: list.width * by, height: list.height * by, base, end }
+    }
+
+    /// How far it reaches over and under a line of words so high.
+    pub fn beyond(&self, style: Style, line: f64) -> (f64, f64) {
+        let Some(base) = self.base else { return (0., self.height - line) };
+        let stands = stands(style, line);
+        ((base + 1. - stands).max(0.), (self.height - base + 1. - (line - stands)).max(0.))
+    }
+
+    /// Draws it in the line whose words are `high` pixels high from `y` on.
+    pub fn paint(&self, p: &mut Paint<'_, '_>, x: i32, y: i32, high: i32, style: Style) {
+        let px = |v: f64| (v * p.scale).round() as i32;
+        let top = self.base.map_or(y, |base| y + high / 2 + px(style.font().0 * 0.34) - px(base));
+        let r = Rect { x, y: top, width: px(self.width), height: px(self.height) };
+        self.one.paint(p, r);
+    }
+}
+
+/// How much larger or smaller a picture is among words `points` large: no
+/// wider than its room, and no higher than any is.
+fn fit(list: &List, points: f64, room: f64) -> f64 {
+    (points / POINTS).min(room.max(1.) / list.width).min(HIGHEST / list.height)
+}
+
+/// How large a picture for the system is, in pixels.
+pub fn large(list: &List) -> (f64, f64) {
+    let (width, height) = (list.width + 2. * AROUND, list.height + 2. * AROUND);
+    let by = LARGER.min(LARGEST_SIDE / width.max(height)).min((LARGEST / (width * height)).sqrt());
+    ((width * by).round().max(1.), (height * by).round().max(1.))
+}
+
+/// What a diagram is, by its kind.
+pub fn name(list: &List) -> &'static str {
+    match list.kind.as_str() {
+        "flowchart" => "Flowchart",
+        "sequence" => "Sequence diagram",
+        "class" => "Class diagram",
+        "state" => "State diagram",
+        "er" => "Entity diagram",
+        "gantt" => "Gantt chart",
+        "pie" => "Pie chart",
+        "gitGraph" => "Git graph",
+        "mindmap" => "Mindmap",
+        _ => "Diagram",
+    }
+}
+
+/// The same as it stands over one, small as the language over code is.
+fn small_name(list: &List) -> String {
+    let name = name(list);
+    // What is somebody's name keeps its capital.
+    if matches!(list.kind.as_str(), "gantt" | "gitGraph") { name.to_owned() } else { name.to_lowercase() }
+}
+
+/// What the thread is asked for.
+enum Job {
+    Ask { id: u64, what: What, text: String, colors: Colors, points: f64, room: f64, scale: f64, key: u64 },
+    Paint { id: u64, list: Arc<List>, width: usize, key: u64 },
+    /// A picture of it as a file has it, over the ground it has here.
+    File { id: u64, list: Arc<List>, ground: Rgb },
+}
+
+/// What came of it.
+enum News {
+    Asked { id: u64, colors: Colors, said: Result<(Arc<List>, usize, usize), Why>, key: u64 },
+    Painted { id: u64, key: u64, height: Option<usize> },
+    File { id: u64, bytes: Option<Arc<Vec<u8>>> },
+}
+
+/// Every diagram and formula of this window's chats, and the thread that
+/// has them drawn.
+#[derive(Default)]
+struct Desk {
+    ids: HashMap<(What, bool, String), u64>,
+    ones: HashMap<u64, Rc<One>>,
+    last: u64,
+    jobs: Option<mpsc::Sender<Job>>,
+    news: Option<mpsc::Receiver<News>>,
+    /// Counted up as anything is to be drawn anew, and as texts are to be
+    /// laid out anew.
+    changed: u64,
+    turned: u64,
+    /// Pictures for the system that came, by whose they are.
+    files: Vec<(u64, Arc<Vec<u8>>)>,
+}
+
+thread_local! {
+    static DESK: RefCell<Desk> = RefCell::default();
+}
+
+fn desk<R>(then: impl FnOnce(&mut Desk) -> R) -> R {
+    DESK.with_borrow_mut(then)
+}
+
+/// The diagram or the formula of a text, as it is known or new.
+fn one(what: What, quiet: bool, text: &str) -> Rc<One> {
+    desk(|desk| {
+        let key = (what, quiet, text.to_owned());
+        if let Some(one) = desk.ids.get(&key).and_then(|id| desk.ones.get(id)) {
+            return one.clone();
+        }
+        desk.last += 1;
+        let id = desk.last;
+        let most = if what == What::Diagram { LONGEST_DIAGRAM } else { LONGEST_FORMULA };
+        let state = RefCell::new(if text.len() > most { State::Not(Why::Large) } else { State::New });
+        let one = Rc::new(One { id, what, text: key.2.clone(), quiet, state, turn: Cell::new(0), colors: Cell::new(None), asked: Cell::new(None), painted: RefCell::default() });
+        desk.ids.insert(key, id);
+        desk.ones.insert(id, one.clone());
+        one
+    })
+}
+
+impl Desk {
+    fn tell(&mut self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+
+    /// Starts the thread, for the first that is to be drawn.
+    fn start(&mut self, waker: &Waker) {
+        if self.jobs.is_some() {
+            return;
+        }
+        let ((jobs, asked), (tell, news)) = (mpsc::channel(), mpsc::channel());
+        let waker = waker.clone();
+        if std::thread::Builder::new().name("moonship-draw".into()).spawn(move || work(&asked, &tell, &waker)).is_ok() {
+            (self.jobs, self.news) = (Some(jobs), Some(news));
+        }
+    }
+
+    /// Has one painted so many pixels wide: the key it will have.
+    fn paint(&mut self, id: u64, list: &Arc<List>, width: usize) -> u64 {
+        let key = self.key();
+        self.tell(Job::Paint { id, list: list.clone(), width, key });
+        key
+    }
+
+    /// A key that no picture of the chats has: theirs are of 64 bits that
+    /// are as good as drawn by lot.
+    fn key(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// Takes in what the thread did.
+    fn hear(&mut self) {
+        let Some(news) = &self.news else { return };
+        let news: Vec<News> = news.try_iter().collect();
+        if news.is_empty() {
+            return;
+        }
+        for one in news {
+            self.changed += 1;
+            match one {
+                News::Asked { id, colors, said, key } => {
+                    let Some(one) = self.ones.get(&id) else {
+                        renderer::forget_pictures(&[key]);
+                        continue;
+                    };
+                    if one.asked.get() == Some(colors) {
+                        one.asked.set(None);
+                    }
+                    // Whatever it said, in these colors it said it.
+                    one.colors.set(Some(colors));
+                    let before = one.list();
+                    let state = match said {
+                        Ok((list, width, height)) => {
+                            one.painted.borrow_mut().push(Painted { key, of: list.clone(), width, height, ready: Some(true), seen: Instant::now() });
+                            State::Drawn(list)
+                        }
+                        // What was drawn stays.
+                        Err(_) if before.is_some() => continue,
+                        Err(why) => State::Not(why),
+                    };
+                    let same = matches!((&before, &state), (Some(was), State::Drawn(now)) if (was.width, was.height, was.base) == (now.width, now.height, now.base));
+                    *one.state.borrow_mut() = state;
+                    if !same {
+                        one.turn.set(one.turn.get() + 1);
+                        self.turned += 1;
+                    }
+                }
+                News::Painted { id, key, height } => {
+                    let Some(one) = self.ones.get(&id) else {
+                        renderer::forget_pictures(&[key]);
+                        continue;
+                    };
+                    match one.painted.borrow_mut().iter_mut().find(|one| one.key == key) {
+                        Some(painted) => (painted.ready, painted.height) = (Some(height.is_some()), height.unwrap_or(0)),
+                        None => renderer::forget_pictures(&[key]),
+                    }
+                }
+                News::File { id, bytes } => self.files.extend(bytes.map(|bytes| (id, bytes))),
+            }
+        }
+        self.sweep();
+    }
+
+    /// Lets go of what stands in no text any more, and of the pictures
+    /// longest out of sight past what is kept.
+    fn sweep(&mut self) {
+        let gone: Vec<u64> = self.ones.iter().filter(|(_, one)| Rc::strong_count(one) == 1).map(|(id, _)| *id).collect();
+        for id in gone {
+            if let Some(one) = self.ones.remove(&id) {
+                self.ids.remove(&(one.what, one.quiet, one.text.clone()));
+                self.files.retain(|(of, _)| *of != id);
+                renderer::forget_pictures(&one.painted.borrow().iter().map(|one| one.key).collect::<Vec<_>>());
+            }
+        }
+        let size = |one: &Painted| one.width * one.height * 4;
+        let mut held: usize = self.ones.values().flat_map(|one| one.painted.borrow().iter().map(size).collect::<Vec<_>>()).sum();
+        if held <= PAINTED_MOST {
+            return;
+        }
+        let mut old: Vec<(Instant, u64, u64)> = self
+            .ones
+            .values()
+            .flat_map(|one| one.painted.borrow().iter().map(|painted| (painted.seen, one.id, painted.key)).collect::<Vec<_>>())
+            .filter(|(seen, ..)| seen.elapsed() > PATIENCE)
+            .collect();
+        old.sort_unstable();
+        for (_, id, key) in old {
+            if held <= PAINTED_MOST {
+                break;
+            }
+            let Some(one) = self.ones.get(&id) else { continue };
+            let mut painted = one.painted.borrow_mut();
+            if let Some(at) = painted.iter().position(|one| one.key == key) {
+                held -= size(&painted.remove(at));
+                renderer::forget_pictures(&[key]);
+            }
+        }
+    }
+}
+
+/// How often texts were to be laid out anew.
+pub fn turned() -> u64 {
+    desk(|desk| desk.turned)
+}
+
+/// What a chat has seen of the drawings; what stands in it alone goes with
+/// it.
+#[derive(Debug, Default)]
+pub struct Seen(u64);
+
+impl Seen {
+    /// Whether there is something new to draw.
+    pub fn poll(&mut self) -> bool {
+        let changed = desk(|desk| {
+            desk.hear();
+            desk.changed
+        });
+        std::mem::replace(&mut self.0, changed) != changed
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        let _ = DESK.try_with(|desk| desk.try_borrow_mut().map(|mut desk| desk.sweep()));
+    }
+}
+
+/// The diagrams and formulas of a text that is laid out.
+#[derive(Debug, Clone, Default)]
+pub struct Set {
+    /// Where they are drawn: those to be seen as text, by where that was
+    /// written.
+    texts: Option<HashSet<usize>>,
+    ones: Vec<Used>,
+    /// How much higher the text is than with nothing drawn.
+    pub taller: f64,
+    /// The Copy of each formula on lines of its own, seen as the pointer is
+    /// over the text: its left, top, width and height, and what it copies.
+    pub copies: Vec<([f64; 4], String)>,
+}
+
+/// One in a text: which turn it had taken, how large the words around it
+/// are, and its room.
+#[derive(Debug, Clone)]
+struct Used {
+    one: Rc<One>,
+    turn: u32,
+    points: f64,
+    room: f64,
+}
+
+impl Set {
+    /// Whether the text would be laid out the same now, with those written
+    /// at `texts` to be seen as text.
+    pub fn stands(&self, texts: &HashSet<usize>) -> bool {
+        self.texts.as_ref().is_none_or(|before| before == texts) && self.ones.iter().all(|used| used.one.turn.get() == used.turn)
+    }
+
+    /// What is left of it far from the view: enough to tell that.
+    pub fn far(&self) -> Set {
+        Set { copies: vec![], ..self.clone() }
+    }
+
+    fn use_one(&mut self, what: What, ink: Ink, text: &str, points: f64, room: f64) -> Rc<One> {
+        let one = one(what, ink != Ink::Label, text);
+        self.ones.push(Used { one: one.clone(), turn: one.turn.get(), points, room });
+        one
+    }
+
+    /// What a fence is drawn as: nothing before it is closed.
+    pub fn fence(&self, lang: &str, open: bool) -> Option<What> {
+        self.texts.as_ref().filter(|_| !open)?;
+        match lang {
+            _ if lang.eq_ignore_ascii_case("mermaid") => Some(What::Diagram),
+            _ if lang.eq_ignore_ascii_case("math") => Some(What::Block),
+            _ => None,
+        }
+    }
+
+    /// Spans with the formulas among them drawn, where they are.
+    pub fn spans<'s>(&mut self, spans: &'s [Span], look: Look, room: f64) -> Cow<'s, [Span]> {
+        if self.texts.is_none() || !spans.iter().any(|span| span.style & FORMULA != 0) {
+            return Cow::Borrowed(spans);
+        }
+        let points = look.style.font().0;
+        let mut out = spans.to_vec();
+        for span in out.iter_mut().filter(|span| span.style & FORMULA != 0) {
+            let one = self.use_one(What::Line, look.ink, markdown::formula(&span.text), points, room);
+            span.drawn = one.list().map(|list| Rc::new(Drawn::new(&one, &list, points, room, span.end)));
+        }
+        Cow::Owned(out)
+    }
+
+    /// The same for a table's cells; none where they have no formula.
+    #[allow(clippy::type_complexity)]
+    pub fn cells(&mut self, head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], look: Look, room: f64) -> Option<(Vec<Vec<Span>>, Vec<Vec<Vec<Span>>>)> {
+        self.texts.as_ref()?;
+        if !head.iter().chain(rows.iter().flatten()).flatten().any(|span| span.style & FORMULA != 0) {
+            return None;
+        }
+        let mut set = |cells: &[Vec<Span>]| cells.iter().map(|cell| self.spans(cell, look, room.min(CELL)).into_owned()).collect::<Vec<_>>();
+        Some((set(head), rows.iter().map(|row| set(row)).collect()))
+    }
+
+    /// Has those drawn that are not yet, or not in these colors.
+    fn ask(&self, waker: &Waker, t: &Theme, scale: f64) {
+        for Used { one, points, room, .. } in &self.ones {
+            one.ask(waker, t, *points, *room, scale);
+        }
+    }
+
+    /// The Copy of a formula at a place in the text.
+    pub fn copy_at(&self, x: f64, y: f64) -> Option<&String> {
+        let within = |[left, top, width, height]: &[f64; 4]| (*left..=left + width).contains(&x) && (*top..=top + height).contains(&y);
+        self.copies.iter().find(|(at, _)| within(at)).map(|(_, text)| text)
+    }
+
+    /// Draws the Copy of each formula, the pointer being over the text. Of
+    /// what they copy, `copying` is what the pointer is over the copying of,
+    /// and what was just copied.
+    pub fn paint_copies(&self, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, copying: (Option<&str>, Option<&str>)) {
+        let scale = p.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        for ([left, top, width, height], text) in &self.copies {
+            let r = Rect { x: x + px(*left), y: y + px(*top), width: px(*width), height: px(*height) };
+            let done = copying.1 == Some(text.as_str());
+            let ink = if done || copying.0 == Some(text.as_str()) { t.chrome.label } else { t.chrome.secondary };
+            button(p, r, if done { Icon::Check } else { Icon::Copy }, if done { "Copied" } else { "Copy" }, ink);
+        }
+    }
+}
+
+/// An icon and its word, or the icon alone where there is no room for both.
+fn button(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, word: &str, ink: Rgb) {
+    let (side, after) = (p.px(16.), p.px(20.));
+    p.sized(Rect { width: side, ..r }, icon, 14., ink);
+    p.text(Rect { x: r.x + after, width: r.width - after, ..r }, word, Style::Note, Align::Start, ink);
+}
+
+/// What a word over or under a drawing does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    ShowText,
+    ShowDiagram,
+    OpenLarge,
+    TryAgain,
+}
+
+impl Does {
+    pub fn word(self) -> &'static str {
+        match self {
+            Does::ShowText => "Show Text",
+            Does::ShowDiagram => "Show Diagram",
+            Does::OpenLarge => "Open Large",
+            Does::TryAgain => "Try Again",
+        }
+    }
+}
+
+/// A press on such a word: what it does, to which one, and where that was
+/// written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Press {
+    pub does: Does,
+    pub one: Rc<One>,
+    pub at: usize,
+    /// It alone, among all that a pointer can be over.
+    pub mark: String,
+}
+
+impl Press {
+    fn new(does: Does, one: &Rc<One>, at: usize) -> Press {
+        Press { does, one: one.clone(), at, mark: format!("\u{1}{does:?} {} {at}", one.id) }
+    }
+
+    pub fn paint(&self, p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool) {
+        let icon = match self.does {
+            Does::ShowText => Icon::File,
+            Does::ShowDiagram => Icon::Picture,
+            Does::OpenLarge => Icon::OpenOut,
+            Does::TryAgain => {
+                return p.text(r, self.does.word(), Style::Section, Align::Start, if lit { t.accent() } else { t.chrome.label });
+            }
+        };
+        button(p, r, icon, self.does.word(), if lit { t.chrome.label } else { t.chrome.secondary });
+    }
+}
+
+/// An answer laid out `room` points wide, its diagrams and formulas drawn
+/// where they are, but those written at `texts`.
+pub fn markdown(source: &str, open: bool, room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
+    let blocks = markdown::parse(source, open);
+    let mut laid = text::with(&blocks, room, ink, Set { texts: Some(texts.clone()), ..Set::default() });
+    if laid.drawings.ones.iter().any(|used| used.one.list().is_some()) {
+        laid.drawings.taller = laid.height - text::blocks(&blocks, room, ink).height;
+    }
+    laid
+}
+
+/// A line that one takes alone, about the middle of its room.
+fn alone(drawn: Drawn, text: String, src: usize, ink: Ink, (room, x): (f64, f64), y: f64) -> Line {
+    let (width, height) = (drawn.width, drawn.height);
+    let run = Run { x: 0., width, text, style: Style::Diff, ink, code: false, strike: false, link: None, src, drawn: Some(Rc::new(drawn)) };
+    Line { x: x + (room - width) / 2., y, height, runs: vec![run], ..Line::default() }
+}
+
+/// A fence that is drawn: a diagram in the box a block of code has, a
+/// formula without one. `code` lays out its text, with so much room left
+/// beside its Copy.
+pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid, code: &dyn Fn(f64, &mut f64, &mut Laid)) {
+    let at = starts.first().copied().unwrap_or(0);
+    let end = text.rsplit('\n').next().map_or(at, |last| starts.last().map_or(at, |start| start + last.len()));
+    let points = Style::Body.font().0;
+    let inner = if what == What::Diagram { room - 28. } else { room - 2. * BESIDE };
+    let one = laid.drawings.use_one(what, ink, text, points, inner);
+    // As its lines are shown: the same words are found and chosen in both.
+    let words = || text.replace('\t', "    ");
+    let state = one.state.borrow().clone();
+    match state {
+        State::New => code(0., y, laid),
+        State::Not(why) => {
+            code(0., y, laid);
+            refused(why, &one, at, (room - 28., x + 14.), y, laid);
+        }
+        State::Drawn(list) if what == What::Block => own_lines(&one, &list, (text, words(), at, end), (room, x, ink), y, laid),
+        State::Drawn(_) if laid.drawings.texts.as_ref().is_some_and(|texts| texts.contains(&at)) => {
+            let (top, press) = (*y, Press::new(Does::ShowDiagram, &one, at));
+            let named = 22. + wide(Style::Note, press.does.word());
+            let width = if named + 180. <= room { named } else { 16. };
+            code(width + APART, y, laid);
+            laid.decos.push(Deco::Does { x: x + room - 70. - APART - width, y: top, width, height: HEAD, press });
+        }
+        State::Drawn(list) => {
+            let top = *y;
+            let presses = [Does::ShowText, Does::OpenLarge].map(|does| Press::new(does, &one, at));
+            // Its kind at the left; at the right what may be done, by name
+            // where there is room.
+            let kind = small_name(&list);
+            let names = ["Copy", Does::ShowText.word(), Does::OpenLarge.word()].map(|word| 22. + wide(Style::Note, word));
+            let named = 14. + wide(Style::Note, &kind) + APART + names.iter().sum::<f64>() + 2. * APART + 25. <= room;
+            let [copy, show, large] = if named { names } else { [16.; 3] };
+            let (apart, last) = if named { (APART, 25.) } else { (12., 14.) };
+            let mut right = x + room - last;
+            for (press, width) in presses.into_iter().zip([show, large]).rev() {
+                laid.decos.push(Deco::Does { x: right - width, y: top, width, height: HEAD, press });
+                right -= width + apart;
+            }
+            // Room for "Copied" too, which goes a little beyond.
+            let copied = if named { 22. + wide(Style::Note, "Copied") } else { copy };
+            laid.decos.push(Deco::Copy { x: right - copy, y: top, width: copied, height: HEAD, text: text.to_owned() });
+            right -= copy + apart;
+            laid.decos.push(Deco::Word { x: x + 14., y: top, width: (right - x - 14.).max(0.), height: HEAD, text: kind, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+            *y += HEAD + OVER;
+            let line = alone(Drawn::new(&one, &list, points, inner, end), words(), at, ink, (room, x), *y);
+            *y += line.height + UNDER;
+            laid.lines.push(line);
+            laid.decos.push(Deco::Fill { x, y: top, width: room, height: *y - top, radius: 12., alpha: 0x0d, ink: Ink::Label, pan: 0 });
+        }
+    }
+}
+
+/// A formula on lines of its own, as it was written until it is drawn.
+pub fn formula(text: &str, written: &[Span], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
+    let look = Look { ink, ..text::BODY };
+    let (at, end) = (written.first().map_or(0, |span| span.src), written.last().map_or(0, |span| span.end));
+    let one = laid.drawings.texts.is_some().then(|| laid.drawings.use_one(What::Block, ink, text, look.style.font().0, room - 2. * BESIDE));
+    let state = one.as_ref().map_or(State::New, |one| one.state.borrow().clone());
+    match (state, one) {
+        (State::Drawn(list), Some(one)) => {
+            let words = written.iter().map(|span| span.text.as_str()).collect();
+            own_lines(&one, &list, (text, words, at, end), (room, x, ink), y, laid);
+        }
+        (state, one) => {
+            *y += text::paragraph(written, look, room, x, *y, &mut laid.lines);
+            if let (State::Not(why), Some(one)) = (state, one) {
+                refused(why, &one, at, (room, x), y, laid);
+            }
+        }
+    }
+}
+
+/// A formula drawn on lines of its own: about their middle, and the Copy of
+/// its text at their end.
+fn own_lines(one: &Rc<One>, list: &List, (text, words, at, end): (&str, String, usize, usize), (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
+    let drawn = Drawn::new(one, list, Style::Body.font().0, room - 2. * BESIDE, end);
+    let line = alone(drawn, words, at, ink, (room, x), *y);
+    // Its word too, where the formula leaves room for it.
+    let named = 22. + wide(Style::Note, "Copied");
+    let width = if line.x - x >= named + 8. { named } else { 16. };
+    let high = 20f64;
+    laid.drawings.copies.push(([x + room - width, *y + (line.height - high) / 2., width, high], text.to_owned()));
+    *y += line.height;
+    laid.lines.push(line);
+}
+
+/// Why it is not drawn, under its text; and where that was the helper's
+/// fault, Try Again.
+fn refused(why: Why, one: &Rc<One>, at: usize, (room, x): (f64, f64), y: &mut f64, laid: &mut Laid) {
+    const HIGH: f64 = 18.;
+    let words = why.words();
+    *y += 6.;
+    if why == Why::Gone {
+        let press = Press::new(Does::TryAgain, one, at);
+        laid.decos.push(Deco::Does { x: x + wide(Style::Note, &words) + 10., y: *y, width: wide(Style::Section, press.does.word()) + 2., height: HIGH, press });
+    }
+    for text in text::wrap_words(&words, Style::Note, room) {
+        laid.decos.push(Deco::Word { x, y: *y, width: room, height: HIGH, text, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+        *y += HIGH;
+    }
+}
+
+impl Talk {
+    /// Has drawn what stands near the view and is not yet, or was in other
+    /// colors: what is in sight first.
+    pub(super) fn draw_near(&self, frame: &Frame, t: &Theme) {
+        let Some((_, built)) = &self.built else { return };
+        let (top, room) = (self.top, frame.height());
+        let within = |from: f64, to: f64| built.rows.iter().filter(move |row| row.y + row.height >= from && row.y <= to).filter_map(laid_of);
+        for laid in within(top, top + room).chain(within(top - 2. * room, top + 3. * room)) {
+            laid.drawings.ask(&self.waker, t, frame.scale);
+        }
+    }
+
+    /// Does what a word over or under a drawing of item `id` says.
+    pub(super) fn drawing_pressed(&mut self, id: &str, press: &Press) {
+        match press.does {
+            Does::ShowText | Does::ShowDiagram => {
+                let texts = self.opened.texts.entry(id.to_owned()).or_default();
+                if press.does == Does::ShowText { texts.insert(press.at) } else { texts.remove(&press.at) };
+                self.opened.rev += 1;
+            }
+            Does::OpenLarge => return self.show_large(Which::Drawing(id.to_owned(), press.one.clone())),
+            Does::TryAgain => {
+                *press.one.state.borrow_mut() = State::New;
+                press.one.turn.set(press.one.turn.get() + 1);
+            }
+        }
+        desk(|desk| desk.turned += 1);
+    }
+
+    /// Where a drawing took the place of its text, or its text that of the
+    /// drawing, the first line in sight that is there before and after stays
+    /// where it is: `before` are the rows as they were, `top` where the view
+    /// began.
+    pub(super) fn keep_in_sight(&mut self, top: f64, before: &[Row]) {
+        let Some((_, built)) = &self.built else { return };
+        let first = before.partition_point(|row| row.y + row.height <= top);
+        for was in &before[first..] {
+            let Some(now) = built.rows.iter().find(|now| now.id == was.id && now.part == was.part) else { continue };
+            let (Some(then), Some(laid)) = (laid_of(was), laid_of(now)) else {
+                self.top = top + now.y - was.y;
+                return;
+            };
+            let begins = |row: &Row, line: &Line| row.y + text_top(row) + line.y;
+            for line in then.lines.iter().filter(|line| begins(was, line) + line.height > top) {
+                let Some(src) = line.runs.first().map(|run| run.src) else { continue };
+                if let Some(same) = laid.lines.iter().find(|line| line.runs.first().is_some_and(|run| run.src == src)) {
+                    self.top = top + (begins(now, same) - under(same)) - (begins(was, line) - under(line));
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// How far under the top of its box the first line of a diagram lies, drawn
+/// or as text.
+fn under(line: &Line) -> f64 {
+    match line.runs.first() {
+        Some(Run { drawn: Some(drawn), .. }) if drawn.one.what == What::Diagram => HEAD + OVER,
+        Some(Run { drawn: None, style: Style::Diff, .. }) => HEAD,
+        _ => 0.,
+    }
+}
+
+/// The drawings of a text and the words that go with them, for the control
+/// channel: where each lies, the text being at (`x`, `y`).
+pub fn describe(laid: &Laid, x: i32, y: i32, scale: f64, out: &mut String) {
+    use std::fmt::Write as _;
+    let px = |v: f64| (v * scale).round() as i32;
+    let mut say = |name: &str, [left, top, width, height]: [f64; 4], what: &str| {
+        let _ = writeln!(out, "talk-{name} {} {} {} {} {what}", x + px(left), y + px(top), px(width), px(height));
+    };
+    for line in &laid.lines {
+        for (run, drawn) in line.runs.iter().filter_map(|run| Some((run, run.drawn.as_ref()?))) {
+            let list = drawn.one.list().unwrap_or_default();
+            let state = if drawn.one.shown() { "painted" } else { "being painted" };
+            let words: String = list.words().chars().take(120).collect();
+            say("drawing", [line.x + run.x, line.y, drawn.width, line.height], format!("{} {state} {words}", list.kind).trim_end());
+        }
+    }
+    for deco in &laid.decos {
+        if let Deco::Does { x, y, width, height, press } = deco {
+            say("drawing-button", [*x, *y, *width, *height], press.does.word());
+        }
+    }
+    for (at, _) in &laid.drawings.copies {
+        say("drawing-button", *at, "Copy Formula");
+    }
+    let waiting = laid.drawings.ones.iter().filter(|used| matches!(&*used.one.state.borrow(), State::New)).count();
+    if waiting > 0 {
+        say("drawing-waits", [0.; 4], &waiting.to_string());
+    }
+}
+
+/// The helper shipped with this Moonship: in a Mac's bundle,
+/// `Contents/Helpers`; on Linux, beside the program. None where this build
+/// has none.
+fn helper() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("MOONSHIP_DRAW").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()) {
+        return Some(path);
+    }
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = exe.parent()?;
+    [dir.join("../Helpers/moonship-draw"), dir.join("moonship-draw")].into_iter().find(|path| path.is_file())
+}
+
+/// The helper as it runs. What it is told is written, and what it says
+/// read, on threads of their own: one that hangs holds up neither.
+struct Helper {
+    child: Child,
+    ask: mpsc::Sender<String>,
+    lines: mpsc::Receiver<Vec<u8>>,
+    /// Whether it answered before.
+    proven: bool,
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Helper {
+    fn start() -> Option<Helper> {
+        // Nothing of this process: neither its environment nor its folder.
+        let mut child = Command::new(helper()?).env_clear().current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let (input, output) = (child.stdin.take(), child.stdout.take());
+        let ((ask, asked), (say, lines)) = (mpsc::channel::<String>(), mpsc::channel());
+        let helper = Helper { child, ask, lines, proven: false };
+        let (mut input, mut output) = (input?, BufReader::new(output?));
+        let named = |name: &str| std::thread::Builder::new().name(name.into());
+        named("moonship-draw-ask").spawn(move || {
+            for line in asked {
+                if input.write_all(line.as_bytes()).and_then(|()| input.flush()).is_err() {
+                    return;
+                }
+            }
+        }).ok()?;
+        named("moonship-draw-hear").spawn(move || {
+            loop {
+                let mut line = Vec::new();
+                let read = output.by_ref().take(HEAVIEST).read_until(b'\n', &mut line);
+                if read.is_err() || line.last() != Some(&b'\n') || say.send(line).is_err() {
+                    return;
+                }
+            }
+        }).ok()?;
+        Some(helper)
+    }
+
+    /// Its answer to one asking, which has `id`.
+    fn answer(&mut self, id: u64, asking: &J) -> Result<J, Why> {
+        self.ask.send(asking.text() + "\n").map_err(|_| Why::Gone)?;
+        match self.lines.recv_timeout(PATIENCE) {
+            Ok(line) => {
+                let said = String::from_utf8(line).ok().and_then(|line| J::parse(&line)).filter(|said| said.num("id") == Some(id as f64));
+                self.proven |= said.is_some();
+                said.ok_or(Why::Gone)
+            }
+            Err(RecvTimeoutError::Timeout) => Err(Why::Large),
+            Err(RecvTimeoutError::Disconnected) => Err(Why::Gone),
+        }
+    }
+}
+
+/// What the helper says to `asking`. One that did not answer is let go;
+/// where it had answered before, another is asked once more: it may have
+/// ended at rest.
+fn answer(helper: &mut Option<Helper>, id: u64, asking: &J) -> Result<J, Why> {
+    loop {
+        if helper.is_none() {
+            *helper = Helper::start();
+        }
+        let Some(held) = helper else { return Err(Why::Gone) };
+        let proven = held.proven;
+        match held.answer(id, asking) {
+            Ok(said) => return Ok(said),
+            Err(why) => {
+                *helper = None;
+                if why != Why::Gone || !proven {
+                    return Err(why);
+                }
+            }
+        }
+    }
+}
+
+/// The thread's work, until the window goes.
+fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker) {
+    let (mut helper, mut letters) = (None, Letters::default());
+    let (mut next, mut woke) = (None, Instant::now());
+    loop {
+        let job = match next.take() {
+            Some(job) => job,
+            None => match jobs.recv_timeout(REST) {
+                Ok(job) => job,
+                Err(RecvTimeoutError::Timeout) => {
+                    helper = None;
+                    // Nothing to let go of any more: until there is a job.
+                    let Ok(job) = jobs.recv() else { return };
+                    job
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+        };
+        let told = match job {
+            Job::Ask { id, what, text, colors, points, room, scale, key } => {
+                let said = answer(&mut helper, id, &asking(id, what, &text, colors, &mut letters));
+                let said = said.and_then(|said| {
+                    let list = if said.get("no").is_some() { return Err(Why::read(&said)) } else { List::read(&said).ok_or(Why::Gone)? };
+                    let width = (list.width * fit(&list, points, room) * scale).round().max(1.) as usize;
+                    let (width, height, pixels) = list.paint(width, None).ok_or(Why::Gone)?;
+                    renderer::give_picture(key, width, height, pixels);
+                    Ok((Arc::new(list), width, height))
+                });
+                News::Asked { id, colors, said, key }
+            }
+            Job::Paint { id, list, width, key } => {
+                let height = list.paint(width, None).map(|(width, height, pixels)| {
+                    renderer::give_picture(key, width, height, pixels);
+                    height
+                });
+                News::Painted { id, key, height }
+            }
+            Job::File { id, list, ground } => News::File { id, bytes: file(&list, ground).map(Arc::new) },
+        };
+        if news.send(told).is_err() {
+            return;
+        }
+        next = jobs.try_recv().ok();
+        if next.is_none() || woke.elapsed() >= OFTEN {
+            waker.wake();
+            woke = Instant::now();
+        }
+    }
+}
+
+/// The line that asks for one, as `draw/src/lib.rs` reads it.
+fn asking(id: u64, what: What, text: &str, colors: Colors, letters: &mut Letters) -> J {
+    let hex = |[r, g, b]: Rgb| format!("{r:02x}{g:02x}{b:02x}");
+    let what = match what {
+        What::Diagram => "diagram",
+        What::Block => "block",
+        What::Line => "line",
+    };
+    // The clock on the wall: a plan with dates says which day is today.
+    let now = crate::chat::js::now_ms();
+    let now = now + 1000. * crate::sys::utc_offset((now / 1000.) as u64) as f64;
+    J::obj()
+        .with("id", id)
+        .with("what", what)
+        .with("text", text)
+        .with("dark", colors.dark)
+        .with("paper", hex(colors.paper))
+        .with("ink", hex(colors.ink))
+        .with("accent", hex(colors.accent))
+        .with("now", now)
+        .with("widths", letters.widths(text))
+}
+
+/// One as the bytes of a PNG, over its ground.
+fn file(list: &List, ground: Rgb) -> Option<Vec<u8>> {
+    let [r, g, b] = ground;
+    let (width, height, mut pixels) = list.paint(large(list).0 as usize, Some((u32::from_be_bytes([r, g, b, 0xff]), AROUND)))?;
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let path = super::pictures::folder().ok()?.join(format!("drawing-{}.png", std::process::id()));
+    let made = desktop::png::write(&path, width, height, &pixels).map_err(|why| eprintln!("moonship: cannot keep a drawing: {why}")).ok();
+    let bytes = made.and_then(|()| std::fs::read(&path).ok());
+    let _ = std::fs::remove_file(&path);
+    bytes
+}

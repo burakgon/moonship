@@ -183,6 +183,7 @@ fn shown(blocks: &[Block], out: &mut String) {
                 out.push_str(text);
                 out.push('\n');
             }
+            Block::Formula { written, .. } => spans(written, out),
             Block::Quote(inner) => shown(inner, out),
             Block::List { items, .. } => items.iter().for_each(|item| shown(&item.blocks, out)),
             Block::Rule => {}

@@ -241,13 +241,20 @@ fn asking((id, n): &Which, from: usize) -> J {
     J::obj().with("do", "picture").with("id", id.as_str()).with("n", *n).with("from", from)
 }
 
+/// The folder of pictures kept as files for a while: this person's alone.
+pub fn folder() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = crate::runtime::Runtime::locate().dir.join("pictures");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+    Ok(folder)
+}
+
 /// Keeps a picture as a file the system can open, named as it is called and
 /// as what it is; those of before yesterday go.
 pub fn kept(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let folder = crate::runtime::Runtime::locate().dir.join("pictures");
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let folder = folder()?;
     for old in std::fs::read_dir(&folder)?.flatten() {
         if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(86_400))) {
             let _ = std::fs::remove_file(old.path());

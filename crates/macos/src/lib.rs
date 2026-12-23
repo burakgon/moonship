@@ -12,6 +12,7 @@ pub mod appkit;
 pub mod audio;
 pub mod block;
 pub mod browser;
+pub mod canvas;
 pub mod cf;
 pub mod color;
 pub mod direct;

@@ -1,7 +1,8 @@
 //! A picture of the conversation, large, in the chat's place, under the
 //! head every page has: the one pressed, and those before and after it a
-//! key away.
+//! key away. A diagram too, alone.
 
+use super::drawing::{self, One};
 use super::feed::{self, Picture};
 use super::pictures::Source;
 use super::view::{Frame, Talk, Want};
@@ -16,6 +17,7 @@ use crate::app::{
 };
 use desktop::window::{Event, KeyKind, MouseKind, Pointer, View};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 const ESCAPE: u16 = 0x35;
 const SPACE: u16 = 0x31;
@@ -28,6 +30,14 @@ const UNDER_HEAD: f64 = 12.;
 const OFFERS: [(&str, &str, &str); 2] = [("open", "Open", "look:open"), ("mark-up", "Mark Up", "look:mark")];
 /// A pane narrower than this has the arrows below the picture, not beside it.
 const NARROW: f64 = 560.;
+
+/// What is shown large: a picture of an item, by its number there, or a
+/// diagram of one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Which {
+    Picture(String, usize),
+    Drawing(String, Rc<One>),
+}
 
 /// What the pointer finds there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +100,11 @@ impl Talk {
 
     /// Shows picture `n` of item `id` large.
     pub fn look(&mut self, id: &str, n: usize) {
-        self.looking = Some((id.to_owned(), n));
+        self.show_large(Which::Picture(id.to_owned(), n));
+    }
+
+    pub(super) fn show_large(&mut self, which: Which) {
+        self.looking = Some(which);
         (self.look_hover, self.look_asked) = (None, None);
     }
 
@@ -107,7 +121,15 @@ impl Talk {
 
     /// The picture shown large, which of them it is, and how many there are.
     fn looked(&self) -> Option<(Picture, usize, usize)> {
-        let (id, n) = self.looking.as_ref()?;
+        let (id, n) = match self.looking.as_ref()? {
+            Which::Picture(id, n) => (id, n),
+            Which::Drawing(id, one) => {
+                self.conv.get(id)?;
+                let list = one.list()?;
+                let (width, height) = drawing::large(&list);
+                return Some((Picture { id: id.clone(), n: 0, name: drawing::name(&list).to_owned(), width, height }, 0, 1));
+            }
+        };
         let album = self.album();
         let at = album.iter().position(|p| p.id == *id && p.n == *n)?;
         Some((album[at].clone(), at, album.len()))
@@ -213,6 +235,9 @@ impl Talk {
     pub(super) fn look_offer(&mut self, key: &str) {
         let Some((.., key)) = OFFERS.iter().find(|(.., of)| *of == key) else { return };
         self.look_asked = Some(key);
+        if let Some(Which::Drawing(_, one)) = &self.looking {
+            one.make_file();
+        }
         self.look_came();
     }
 
@@ -220,7 +245,11 @@ impl Talk {
     pub(super) fn look_came(&mut self) {
         let Some(key) = self.look_asked else { return };
         let Some((one, ..)) = self.looked() else { return };
-        let Some(bytes) = self.pictures.bytes(&one.id, one.n) else { return };
+        let bytes = match &self.looking {
+            Some(Which::Drawing(_, one)) => one.file(),
+            _ => self.pictures.bytes(&one.id, one.n),
+        };
+        let Some(bytes) = bytes else { return };
         self.look_asked = None;
         if key == "look:mark" {
             self.looking = None;
@@ -236,8 +265,14 @@ impl Talk {
         let source = Source::Item(one.id.clone(), one.n);
         let r = places.picture;
         let (width, height) = (r.width.max(0) as usize, r.height.max(0) as usize);
-        let shown = self.pictures.want(&self.waker, &source, width, height, feed::THUMB_RADIUS * frame.scale);
+        let drawing = if let Some(Which::Drawing(_, one)) = &self.looking { Some(one.clone()) } else { None };
+        if let Some(one) = &drawing {
+            feed::edge(p, r, c.label);
+            one.paint_large(p, t, &self.waker, r);
+        }
+        let shown = if drawing.is_some() { None } else { self.pictures.want(&self.waker, &source, width, height, feed::THUMB_RADIUS * frame.scale) };
         match shown {
+            None if drawing.is_some() => {}
             Some(key) => {
                 feed::edge(p, r, c.label);
                 p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 });

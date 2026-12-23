@@ -137,7 +137,7 @@ impl Frame {
         f64::from(self.column.width) / self.scale
     }
 
-    fn height(&self) -> f64 {
+    pub(super) fn height(&self) -> f64 {
         f64::from(self.feed.height) / self.scale
     }
 
@@ -197,6 +197,8 @@ pub enum Hit {
     Copy(String),
     /// A picture of an item, by its number there.
     Picture(String, usize),
+    /// A word over or under a drawing in an item.
+    Drawing(String, super::drawing::Press),
     Jump,
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
@@ -205,9 +207,9 @@ pub enum Hit {
 }
 
 /// What the rows laid out are of: the conversation as it was, what stood
-/// open in it, the column's width, the text's size, and the second while a
-/// turn runs.
-type BuiltFor = (u64, u64, i64, Size, u64);
+/// open in it, the column's width, the text's size, the second while a turn
+/// runs, and how often drawings changed what a text is laid out as.
+type BuiltFor = (u64, u64, i64, Size, u64, u64);
 
 pub struct Talk {
     pub terminal: u32,
@@ -335,9 +337,11 @@ pub struct Talk {
     /// Pictures sent and to be sent, as thumbnails; and how a thread that
     /// made one wakes the window.
     pub(super) pictures: super::pictures::Pictures,
-    /// The picture shown large in the chat's place, by its item and its
-    /// number there, and what of it the pointer is over and pressed.
-    pub(super) looking: Option<(String, usize)>,
+    /// What it has seen of its diagrams and formulas.
+    drawings: super::drawing::Seen,
+    /// The picture shown large in the chat's place, and what of it the
+    /// pointer is over and pressed.
+    pub(super) looking: Option<super::looking::Which>,
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     /// What was asked of it before its bytes were here, done as they come.
@@ -500,6 +504,7 @@ impl Talk {
             find: None,
             found_drawn: 0,
             pictures: Default::default(),
+            drawings: Default::default(),
             looking: None,
             look_hover: None,
             look_pressed: None,
@@ -587,7 +592,11 @@ impl Talk {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
-        let made = self.pictures.poll() | self.marking_poll() || again;
+        let drawn = self.drawings.poll();
+        if drawn {
+            self.look_came();
+        }
+        let made = self.pictures.poll() | self.marking_poll() || again || drawn;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() { made } else { self.hear(heard) }
@@ -692,8 +701,9 @@ impl Talk {
         let now = crate::chat::js::now_ms();
         let ticking = self.conv.running().is_some();
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
-        let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick);
+        let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
+            let top = self.top;
             // Keep the row at the top of the view where it is.
             if !self.follow
                 && let Some((_, built)) = &self.built
@@ -711,7 +721,11 @@ impl Talk {
                 self.top = row.y + offset;
             }
             self.reading.marks = super::reading::marks(&self.conv, &built);
-            if let Some((_, before)) = self.built.replace((key, built)) {
+            if let Some((was, before)) = self.built.replace((key, built)) {
+                // One drawn may lie over what is read, in the same row.
+                if !self.follow && was.5 != key.5 {
+                    self.keep_in_sight(top, &before.rows);
+                }
                 self.carry_chosen(before.rows);
             }
         }
@@ -736,8 +750,8 @@ impl Talk {
             if same {
                 return Some(Point { row, ..point });
             }
-            Self::ready_row(was, true, &self.conv, &mut self.cache);
-            Self::ready_row(now, true, &self.conv, &mut self.cache);
+            Self::ready_row(was, true, &self.conv, &mut self.cache, &self.opened);
+            Self::ready_row(now, true, &self.conv, &mut self.cache, &self.opened);
             let (line, char) = place_after(laid_of(now)?, chars_before(laid_of(was)?, point.line, point.char));
             Some(Point { row, line, char })
         };
@@ -784,18 +798,18 @@ impl Talk {
         let Some((_, built)) = &mut self.built else { return };
         for row in &mut built.rows {
             let close = row.y + row.height >= from && row.y <= to;
-            Self::ready_row(row, close, &self.conv, &mut self.cache);
+            Self::ready_row(row, close, &self.conv, &mut self.cache, &self.opened);
         }
     }
 
-    fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache) {
+    fn ready_row(row: &mut Row, close: bool, conv: &Conversation, cache: &mut feed::Cache, opened: &feed::Opened) {
         let Some(how) = row.lay else { return };
         let _size = super::size::held();
         let (id, part) = (row.id.clone(), row.part);
         let Some(slot) = feed::laid_slot(&mut row.body) else { return };
         if close && slot.stub {
             if let Some(item) = conv.get(&id) {
-                *slot = cache.near(item, part, how);
+                *slot = cache.near(item, part, how, opened);
             }
         } else if !close && !slot.stub
             && let Some(stub) = cache.far(&id, part)
@@ -809,7 +823,7 @@ impl Talk {
         if let Some((_, built)) = &mut self.built
             && let Some(row) = built.rows.get_mut(k)
         {
-            Self::ready_row(row, true, &self.conv, &mut self.cache);
+            Self::ready_row(row, true, &self.conv, &mut self.cache, &self.opened);
         }
     }
 
@@ -1125,6 +1139,7 @@ impl Talk {
             }
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
+            Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
             Hit::Text(_) => {}
@@ -1237,9 +1252,9 @@ impl Talk {
             return nothing;
         }
         let (from, to) = if grain == Grain::Word { word_at(&text, at) } else { (0, text.len()) };
-        let point = |(line, char): (usize, usize)| Point { row: point.row, line, char };
+        let point = |(line, char): (usize, usize), end: bool| Point { row: point.row, line, char: text::whole(&laid.lines[line], char, end) };
         let (start, (line, char)) = (places[from.min(places.len() - 1)], places[to.max(1) - 1]);
-        (point(start), point((line, char + 1)))
+        (point(start, false), point((line, char + 1), true))
     }
 
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
@@ -1344,7 +1359,8 @@ impl Talk {
                 chosen.extend(feed::line_text(line).chars().skip(from).take(to.saturating_sub(from)));
             }
         }
-        let chosen = chosen.trim();
+        // Of one that is drawn, the first line as it was written.
+        let chosen = chosen.trim().split('\n').next()?.trim_end();
         (!chosen.is_empty()).then(|| chosen.to_owned())
     }
 
@@ -1377,6 +1393,7 @@ impl Talk {
             return;
         }
         let (height, end) = self.settle(frame);
+        self.draw_near(frame, t);
         let origin = self.origin(frame, height);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
@@ -1423,6 +1440,7 @@ impl Talk {
                 code: match &hover {
                     Some(Hit::Copy(text)) => Some(text),
                     Some(Hit::Read(super::reading::Spot::Table(copies))) => Some(&copies[0]),
+                    Some(Hit::Drawing(_, press)) => Some(&press.mark),
                     _ => None,
                 },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
@@ -1599,6 +1617,7 @@ impl Talk {
                         let _ = writeln!(out, "talk-table-copy {} {} {} {} {}", row.id, x + px(text_left(row) + dx), y + px(text_top(row) + dy), px(*width), px(*height));
                     }
                 }
+                super::drawing::describe(laid, x + px(text_left(row)), y + px(text_top(row)), scale, out);
             }
         }
     }
@@ -1672,7 +1691,7 @@ pub fn composer_face(t: &Theme) -> [u8; 3] {
     }
 }
 
-fn laid_of(row: &Row) -> Option<&text::Laid> {
+pub(super) fn laid_of(row: &Row) -> Option<&text::Laid> {
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
         _ => None,
@@ -1689,7 +1708,7 @@ fn text_left(row: &Row) -> f64 {
     }
 }
 
-fn text_top(row: &Row) -> f64 {
+pub(super) fn text_top(row: &Row) -> f64 {
     match &row.body {
         Body::Bubble { .. } => 9.,
         Body::Note { .. } | Body::Given { .. } => 4.,
@@ -1755,6 +1774,7 @@ fn place_after(laid: &text::Laid, mut chars: usize) -> (usize, usize) {
 /// more than they, or a part of them, is chosen.
 fn src_from(laid: &text::Laid, (line, char): (usize, usize), to: Option<(usize, usize)>, source: &str) -> usize {
     let Some(l) = laid.lines.get(line) else { return source.len() };
+    let char = text::whole(l, char, false);
     if l.runs.is_empty() {
         // From a line with nothing in it on: from the next with words.
         return laid.lines.iter().skip(line).find_map(|l| l.runs.first()).map_or(source.len(), |run| written(run, 0, source));
@@ -1774,7 +1794,7 @@ fn src_from(laid: &text::Laid, (line, char): (usize, usize), to: Option<(usize, 
 /// or where the words before it end.
 fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
     let Some(l) = laid.lines.get(line) else { return source.len() };
-    let mut left = char;
+    let mut left = text::whole(l, char, true);
     for run in &l.runs {
         let count = run.text.chars().count();
         if left <= count {
@@ -1789,9 +1809,14 @@ fn src_at(laid: &text::Laid, line: usize, char: usize, source: &str) -> usize {
 
 /// The byte of `source` where the `count`th character of a run was written.
 fn written(run: &text::Run, count: usize, source: &str) -> usize {
-    let mut at = run.src.min(source.len());
+    // One that is drawn is written from there to its end.
+    let from = run.drawn.as_ref().filter(|_| count > 0).map_or(run.src, |drawn| drawn.end);
+    let mut at = from.min(source.len());
     while !source.is_char_boundary(at) {
         at += 1;
+    }
+    if run.drawn.is_some() {
+        return at;
     }
     let mut shown = run.text.chars().take(count);
     while let Some(c) = shown.next() {
@@ -1965,6 +1990,14 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             {
                 return Some(Hit::Read(super::reading::Spot::Table(copies.clone())));
             }
+            if let text::Deco::Does { x: dx, y: dy, width, height, press } = deco
+                && tx >= dx - 6.
+                && tx <= dx + width + 6.
+                && ty >= *dy
+                && ty <= dy + height
+            {
+                return Some(Hit::Drawing(row.id.clone(), press.clone()));
+            }
             // The file a code block is of opens.
             if let text::Deco::Named { x: dx, y: dy, width, height, path } = deco
                 && tx >= *dx
@@ -1975,6 +2008,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             {
                 return Some(Hit::File(path, line));
             }
+        }
+        if let Some(formula) = laid.drawings.copy_at(tx, ty) {
+            return Some(Hit::Copy(formula.clone()));
         }
         if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
             && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)
@@ -2124,6 +2160,9 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, inner, pans);
             text::paint(laid, p, t, x, y, inner, hover, pans);
+            if near.over {
+                laid.drawings.paint_copies(p, t, x, y, hover);
+            }
             p.marks.push(Mark::Clip(Some(clip)));
             fade(p, Rect { x: x - px(4.), y: y + h - px(72.), width: w + px(8.), height: px(72.) }, t.background, 0.);
         }
@@ -2131,6 +2170,9 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, clip, pans);
             text::paint(laid, p, t, x, y, clip, hover, pans);
+            if near.over {
+                laid.drawings.paint_copies(p, t, x, y, hover);
+            }
         }
         Body::Fold { label, open, warn } => {
             let r = Rect { x, y, width: w, height: h };
@@ -2395,7 +2437,7 @@ fn fade(p: &mut Paint<'_, '_>, band: Rect, ground: [u8; 3], radius: f64) {
 }
 
 /// `over` laid over `ground` at `alpha`, as one colour.
-fn blend(ground: [u8; 3], over: [u8; 3], alpha: u8) -> [u8; 3] {
+pub(super) fn blend(ground: [u8; 3], over: [u8; 3], alpha: u8) -> [u8; 3] {
     let a = u32::from(alpha);
     let mix = |g: u8, o: u8| ((u32::from(g) * (255 - a) + u32::from(o) * a) / 255) as u8;
     [mix(ground[0], over[0]), mix(ground[1], over[1]), mix(ground[2], over[2])]
@@ -2439,7 +2481,7 @@ fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Pai
         };
         for (n, part) in lines {
             let line = &laid.lines[*n];
-            let (from, to) = (x_at(line, part.start), x_at(line, part.end));
+            let (from, to) = (x_at(line, text::whole(line, part.start, false)), x_at(line, text::whole(line, part.end, true)));
             let at = Rect { x: x + px(line.x + from - 1. - shift(line, pans)), y: y + px(line.y + 1.), width: px(to - from + 2.).max(1), height: px(line.height - 2.) };
             // In a table that moves sideways, none beyond its room.
             let table = usize::from(line.pan).checked_sub(1).and_then(|pan| laid.pans.get(pan)).map(|pan| Rect { x: x + px(pan.x), width: px(pan.room), ..at });
@@ -2468,8 +2510,8 @@ fn selected(laid: &text::Laid, k: usize, selection: Option<&(Point, Point)>, p: 
             continue;
         }
         let chars = feed::line_text(line).chars().count();
-        let from = if k == a.row && n == a.line { a.char } else { 0 };
-        let to = if k == b.row && n == b.line { b.char.min(chars) } else { chars };
+        let from = if k == a.row && n == a.line { text::whole(line, a.char, false) } else { 0 };
+        let to = if k == b.row && n == b.line { text::whole(line, b.char.min(chars), true) } else { chars };
         if to <= from && !(to == from && chars == 0 && (k != b.row || n != b.line)) {
             continue;
         }

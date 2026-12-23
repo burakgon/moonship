@@ -10,6 +10,8 @@ mod asking;
 pub(crate) mod chips;
 mod closing;
 pub(crate) mod composer;
+mod drawing;
+mod drawn;
 mod feed;
 mod find;
 mod forms;
@@ -641,7 +643,7 @@ impl Talks {
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card))) => Pointer::Arrow,
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Jump | Hit::Read(_))) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Jump | Hit::Read(_))) => Pointer::Link,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
@@ -664,6 +666,8 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
+                            // Its icon alone, where the Pane is narrow.
+                            (_, Some(Hit::Drawing(_, press))) => Some(press.does.word().to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),

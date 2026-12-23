@@ -363,6 +363,20 @@ impl Line {
         }
     }
 
+    /// Draws it with its pen where `context` has its origin, in the color
+    /// things are filled with there.
+    ///
+    /// # Safety
+    /// `context` must be a live context of CoreGraphics.
+    pub(crate) unsafe fn ink(&self, context: CFTypeRef) {
+        let os = os_unchecked();
+        // SAFETY: the caller's context, and a live line.
+        unsafe {
+            (os.cg.CGContextSetTextPosition)(context, 0., 0.);
+            (os.ct.CTLineDraw)(self.line.as_ptr(), context);
+        }
+    }
+
     /// Draws it into a bitmap `width` by `height` pixels, `scale` pixels to
     /// a point, with its pen `pen` pixels right of the bitmap's left edge and
     /// above its bottom edge. What falls outside the bitmap is cut off.

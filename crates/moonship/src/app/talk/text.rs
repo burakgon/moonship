@@ -3,6 +3,7 @@
 //! is laid out keeps, for each run of a line, where it was written, so that
 //! a selection is copied as it was written.
 
+use super::drawing::{self, Drawn, Press};
 use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, ITALIC, STRIKE, Span};
 use crate::app::{
     card::{Paint, tint},
@@ -14,6 +15,7 @@ use crate::app::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A color, named as the drawings name it, read from the theme when drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,9 @@ pub struct Run {
     pub strike: bool,
     pub link: Option<String>,
     pub src: usize,
+    /// The diagram or the formula drawn in place of its words, all of them
+    /// or none: whatever is found or chosen in it is the whole.
+    pub drawn: Option<Rc<Drawn>>,
 }
 
 /// A line of text: its top and height, in points from its block's top.
@@ -66,6 +71,10 @@ pub struct Line {
     pub x: f64,
     pub y: f64,
     pub height: f64,
+    /// How much of its height is over the words and under them, for a
+    /// formula higher than they are.
+    pub over: f64,
+    pub under: f64,
     pub runs: Vec<Run>,
     /// The table it is in that moves sideways, counted from 1; 0 if none.
     pub pan: u8,
@@ -87,6 +96,9 @@ pub enum Deco {
     Copy { x: f64, y: f64, width: f64, height: f64, text: String },
     /// The file a code block is of, which opens it.
     Named { x: f64, y: f64, width: f64, height: f64, path: String },
+    /// What a word over or under a drawing does. Its icon alone where it is
+    /// no wider than that.
+    Does { x: f64, y: f64, width: f64, height: f64, press: Press },
     /// The Copy under a table, which offers it as Markdown, as CSV and as
     /// tab-separated text for a spreadsheet, in that order.
     Table { x: f64, y: f64, width: f64, height: f64, copies: std::rc::Rc<[String; 3]> },
@@ -121,6 +133,17 @@ pub struct Laid {
     pub widest: f64,
     /// Only its size: its words were let go far from the view.
     pub stub: bool,
+    /// Its diagrams and formulas, where they are drawn.
+    pub drawings: drawing::Set,
+}
+
+impl Laid {
+    /// Whether a text is so long that it folds: as it is written, for one
+    /// must not fold as it is read, because a diagram in it was drawn; and
+    /// where it is still higher than when it is folded.
+    pub fn folds(&self, long: f64, folded: f64) -> bool {
+        self.height - self.drawings.taller > long && self.height > folded
+    }
 }
 
 /// How wide words are, by style and size.
@@ -384,11 +407,20 @@ struct Atom<'a> {
     breaks: bool,
 }
 
+/// How wide a part of a span is: a formula drawn is as wide as it is drawn.
+fn wide_of(span: &Span, text: &str, style: Style) -> f64 {
+    span.drawn.as_ref().map_or_else(|| wide(style, text), |drawn| drawn.width)
+}
+
 fn atoms<'a>(spans: &'a [Span], base: Style) -> Vec<Atom<'a>> {
     let mut out = vec![];
     for span in spans {
         let style = style_of(span.style, base);
         let text = span.text.as_str();
+        if span.drawn.is_some() {
+            out.push(Atom { text, span, from: 0, style, breaks: false });
+            continue;
+        }
         let mut start = 0;
         let mut chars = text.char_indices().peekable();
         while let Some((i, c)) = chars.next() {
@@ -444,18 +476,22 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
                 last.width -= gone;
             }
         }
+        *y += line.height;
         out.push(std::mem::take(line));
-        *y += look.line;
         blanks
     };
-    for atom in atoms(spans, look.style) {
+    let atoms = atoms(spans, look.style);
+    for (k, atom) in atoms.iter().enumerate() {
         let code = atom.span.style & CODE != 0;
         // A code span keeps its room each side from the words around it.
         let pad = if code != was_code && (code || at > 0.) { CODE_PAD } else { 0. };
         let bare = atom.text.trim_end();
-        let mut width = wide(atom.style, atom.text);
-        let mut needs = pad + wide(atom.style, bare) + if code { CODE_PAD } else { 0. };
-        if at > 0. && at + needs > room {
+        let mut width = wide_of(atom.span, atom.text, atom.style);
+        let mut needs = pad + wide_of(atom.span, bare, atom.style) + if code { CODE_PAD } else { 0. };
+        // A stop right after a formula goes on the next line with it.
+        let stop = atoms.get(k + 1).filter(|next| atom.span.drawn.is_some() && next.span.drawn.is_none()).map_or("", |next| next.text.trim_end());
+        let after = if stop.chars().next().is_some_and(|c| c.is_ascii_punctuation()) { wide(look.style, stop) } else { 0. };
+        if at > 0. && at + needs + after > room {
             let blanks = finish(&mut line, out, &mut y);
             line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
@@ -464,7 +500,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         let mut from = atom.from;
         let mut first_pad = if at == 0. && code { CODE_PAD } else { pad };
         // A word longer than a whole line is broken where it must be.
-        while needs > room && !text.is_empty() {
+        while needs > room && !text.is_empty() && atom.span.drawn.is_none() {
             let fits = cut(text, atom.style, room - first_pad - if code { CODE_PAD } else { 0. });
             add(&mut line, &mut at, atom.span, &text[..fits], from, atom.style, look, first_pad);
             let blanks = finish(&mut line, out, &mut y);
@@ -511,16 +547,21 @@ fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, styl
         None => look.ink,
     };
     *at += pad;
-    let width = wide(style, text);
+    let width = wide_of(span, text, style);
     let src = span.src + from;
+    if let Some(drawn) = &span.drawn {
+        let (over, under) = drawn.beyond(look.style, look.line);
+        (line.over, line.under) = (line.over.max(over), line.under.max(under));
+        line.height = look.line + line.over + line.under;
+    }
     match line.runs.last_mut() {
         Some(last)
-            if last.style == style && last.code == code && last.strike == strike && last.link == span.link && last.ink == ink && pad == 0. && last.src + last.text.len() == src =>
+            if span.drawn.is_none() && last.drawn.is_none() && last.style == style && last.code == code && last.strike == strike && last.link == span.link && last.ink == ink && pad == 0. && last.src + last.text.len() == src =>
         {
             last.text.push_str(text);
             last.width += width;
         }
-        _ => line.runs.push(Run { x: *at, width, text: text.to_owned(), style, ink, code, strike, link: span.link.clone(), src }),
+        _ => line.runs.push(Run { x: *at, width, text: text.to_owned(), style, ink, code, strike, link: span.link.clone(), src, drawn: span.drawn.clone() }),
     }
     *at += width;
 }
@@ -530,22 +571,28 @@ pub fn plain(text: &str) -> Vec<Span> {
     if text.is_empty() {
         return vec![];
     }
-    vec![Span { text: text.to_owned(), style: 0, link: None, src: 0, end: text.len() }]
+    vec![Span { text: text.to_owned(), end: text.len(), ..Span::default() }]
 }
 
 /// Space above a block, after another.
 fn gap(block: &Block) -> f64 {
     match block {
         Block::Heading(..) => 16.,
-        Block::Code { .. } | Block::Table { .. } | Block::Quote(..) => 10.,
+        Block::Code { .. } | Block::Formula { .. } | Block::Table { .. } | Block::Quote(..) => 10.,
         Block::Rule => 12.,
         _ => 10.,
     }
 }
 
-/// A message's Markdown, laid out `room` points wide.
+/// A message's Markdown, laid out `room` points wide, its diagrams and
+/// formulas as text.
 pub fn blocks(blocks: &[Block], room: f64, ink: Ink) -> Laid {
-    let mut laid = Laid::default();
+    with(blocks, room, ink, drawing::Set::default())
+}
+
+/// The same, its diagrams and formulas drawn as `drawings` says.
+pub fn with(blocks: &[Block], room: f64, ink: Ink, drawings: drawing::Set) -> Laid {
+    let mut laid = Laid { drawings, ..Laid::default() };
     let mut y = 0.;
     put(blocks, room, 0., &mut y, ink, &mut laid);
     laid.height = y;
@@ -560,16 +607,24 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
         }
         let body = Look { ink, ..BODY };
         match block {
-            Block::Paragraph(spans) => *y += paragraph(spans, body, room, x, *y, &mut laid.lines),
+            Block::Paragraph(spans) => *y += paragraph(&laid.drawings.spans(spans, body, room), body, room, x, *y, &mut laid.lines),
             Block::Heading(level, spans) => {
                 let (style, line) = match level {
                     1 => (Style::Dialog, 24.),
                     2 => (Style::Headline, 22.),
                     _ => (Style::Strong, 22.),
                 };
-                *y += paragraph(spans, Look { style, line, ink }, room, x, *y, &mut laid.lines);
+                let look = Look { style, line, ink };
+                *y += paragraph(&laid.drawings.spans(spans, look, room), look, room, x, *y, &mut laid.lines);
             }
-            Block::Code { lang, text, lines, name } => code(lang, name, text, lines, room, x, y, laid),
+            Block::Code { lang, text, lines, name, open } => {
+                let code = |beside: f64, y: &mut f64, laid: &mut Laid| code(lang, name, text, lines, beside, room, x, y, laid);
+                match laid.drawings.fence(lang, *open) {
+                    Some(what) => drawing::fence(what, text, lines, (room, x, ink), y, laid, &code),
+                    None => code(0., y, laid),
+                }
+            }
+            Block::Formula { text, written } => drawing::formula(text, written, (room, x, ink), y, laid),
             Block::Quote(inner) => {
                 let top = *y;
                 put(inner, room - 15.5, x + 15.5, y, Ink::Secondary, laid);
@@ -609,9 +664,9 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
 }
 
 /// A fenced block: its language and Copy over its lines, which break where
-/// the box ends.
+/// the box ends. `beside` is what else its head has before its Copy.
 #[allow(clippy::too_many_arguments)]
-fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
+fn code(lang: &str, name: &str, text: &str, starts: &[usize], beside: f64, room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
     let top = *y;
     let head = 30.;
     let inner = room - 28.;
@@ -620,12 +675,12 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
     let lang = if name.is_empty() || (!lang.is_empty() && !lang.contains([':', '/', '.', '='])) { lang } else { name.rsplit_once('.').map_or("", |(_, ext)| ext) };
     let language = language_name(lang);
     if name.is_empty() {
-        laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60., height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
+        laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60. - beside, height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
     } else {
-        let wide = (wide(Style::Note, name) + 2.).min(inner - 90.);
+        let wide = (wide(Style::Note, name) + 2.).min(inner - 90. - beside);
         laid.decos.push(Deco::Named { x: x + 14., y: top, width: wide, height: head, path: name.to_owned() });
         if !lang.is_empty() {
-            laid.decos.push(Deco::Word { x: x + 14. + wide + 8., y: top, width: (inner - 60. - wide - 8.).max(0.), height: head, text: language, style: Style::Note, ink: Ink::Tertiary, align: Align::Start });
+            laid.decos.push(Deco::Word { x: x + 14. + wide + 8., y: top, width: (inner - 60. - wide - 8. - beside).max(0.), height: head, text: language, style: Style::Note, ink: Ink::Tertiary, align: Align::Start });
         }
     }
     laid.decos.push(Deco::Copy { x: x + room - 70., y: top, width: 62., height: head, text: text.to_owned() });
@@ -657,7 +712,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                 let room = inner - at;
                 let width = measure(word);
                 if width <= room {
-                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset) });
+                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset), drawn: None });
                     at += width;
                     break;
                 }
@@ -675,7 +730,7 @@ fn code(lang: &str, name: &str, text: &str, starts: &[usize], room: f64, x: f64,
                 if fits > 0 {
                     let piece = &word[..fits];
                     let w = measure(piece);
-                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset) });
+                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset), drawn: None });
                     offset += fits;
                     word = &word[fits..];
                 }
@@ -740,20 +795,26 @@ const WORD_MOST: f64 = 220.;
 fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {
     let columns = head.len().max(1);
     let gap = 18.;
+    let look = Look { style: Style::Cell, line: 20., ink };
+    let set = laid.drawings.cells(head, rows, look, room);
+    let (head, rows) = set.as_ref().map_or((head, rows), |(head, rows)| (&head[..], &rows[..]));
     let cells = |c: usize| std::iter::once((head.get(c), true)).chain(rows.iter().map(move |r| (r.get(c), false))).filter_map(|(cell, h)| Some((cell?, h)));
     let style = |s: &Span, head: bool| style_of(s.style | if head { BOLD } else { 0 }, Style::Cell);
     // A word of code has its own room on both sides.
     let room_of = |s: &Span| if s.style & CODE != 0 { 2. * CODE_PAD } else { 0. };
     let natural: Vec<f64> = (0..columns)
-        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide(style(s, h), &s.text) + room_of(s)).sum::<f64>()).fold(24., f64::max))
+        .map(|c| cells(c).map(|(cell, h)| cell.iter().map(|s| wide_of(s, &s.text, style(s, h)) + room_of(s)).sum::<f64>()).fold(24., f64::max))
         .collect();
     let words: Vec<f64> = (0..columns)
         .map(|c| {
             cells(c)
-                .flat_map(|(cell, h)| cell.iter().flat_map(move |s| s.text.split_whitespace().map(move |w| wide(style(s, h), w) + room_of(s))))
+                .flat_map(|(cell, h)| cell.iter().filter(|s| s.drawn.is_none()).flat_map(move |s| s.text.split_whitespace().map(move |w| wide(style(s, h), w) + room_of(s))))
                 .fold(24., f64::max)
                 .min(WORD_MOST)
         })
+        // A formula is as wide as it is.
+        .zip((0..columns).map(|c| cells(c).flat_map(|(cell, _)| cell).filter_map(|s| s.drawn.as_ref()).map(|drawn| drawn.width).fold(0., f64::max)))
+        .map(|(word, formula): (f64, f64)| word.max(formula))
         .collect();
     let gaps = gap * (columns - 1) as f64;
     let free = room - gaps;
@@ -793,7 +854,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
                 })
                 .collect();
             let start = laid.lines.len();
-            let height = paragraph(&spans, Look { style: Style::Cell, line: 20., ink }, width + 0.5, at, top + 6., &mut laid.lines);
+            let height = paragraph(&spans, look, width + 0.5, at, top + 6., &mut laid.lines);
             let used = laid.lines[start..].iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
             let shift = match align.get(c) {
                 Some(Column::Right) => *width - used,
@@ -944,18 +1005,29 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                     p.sized(Rect { width: px(16.), ..r }, icon, 14., ink);
                     p.text(Rect { x: r.x + px(20.), width: r.width - px(20.), ..r }, word, Style::Note, Align::Start, ink);
                 }
+                Deco::Does { x: dx, y: dy, width, height, press } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if visible(r.y, r.height) {
+                        press.paint(p, t, r, copying.0 == Some(press.mark.as_str()));
+                    }
+                }
                 _ => {}
             }
         }
         for line in laid.lines.iter().filter(|l| l.pan == pan) {
             let ly = y + px(line.y);
-            let h = px(line.height);
-            if !visible(ly, h) {
+            if !visible(ly, px(line.height)) {
                 continue;
             }
+            // The words' own height, without what a formula takes beyond it.
+            let (ly, h) = (ly + px(line.over), px(line.height - line.over - line.under));
             for run in &line.runs {
                 let rx = x + px(line.x + run.x) - dx;
                 let w = px(run.width);
+                if let Some(drawn) = &run.drawn {
+                    drawn.paint(p, rx, ly, h, run.style);
+                    continue;
+                }
                 if run.code {
                     let pad = px(CODE_PAD);
                     let inset = px(((line.height - 19.) / 2.).max(1.));
@@ -1031,6 +1103,9 @@ pub fn char_at(run: &Run, x: f64) -> usize {
     if x <= 0. {
         return 0;
     }
+    if run.drawn.is_some() {
+        return if x * 2. > run.width { run.text.chars().count() } else { 0 };
+    }
     let ends: Vec<usize> = run.text.char_indices().skip(1).map(|(i, _)| i).chain([run.text.len()]).collect();
     let k = ends.partition_point(|&end| wide(run.style, &run.text[..end]) <= x);
     let before = if k == 0 { 0. } else { wide(run.style, &run.text[..ends[k - 1]]) };
@@ -1038,8 +1113,25 @@ pub fn char_at(run: &Run, x: f64) -> usize {
     if after.is_some_and(|a| x * 2. > before + a) { k + 1 } else { k }
 }
 
+/// The `char`th place of a line; within the words of one that is drawn,
+/// the start of it, or its `end`.
+pub fn whole(line: &Line, char: usize, end: bool) -> usize {
+    let mut from = 0;
+    for run in &line.runs {
+        let to = from + run.text.chars().count();
+        if run.drawn.is_some() && from < char && char < to {
+            return if end { to } else { from };
+        }
+        from = to;
+    }
+    char
+}
+
 /// Where the `n`th character of a run starts, in points from its start.
 pub fn x_of(run: &Run, n: usize) -> f64 {
+    if run.drawn.is_some() {
+        return if n > 0 { run.width } else { 0. };
+    }
     let end = run.text.char_indices().nth(n).map_or(run.text.len(), |(i, _)| i);
     wide(run.style, &run.text[..end])
 }

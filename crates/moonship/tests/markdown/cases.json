@@ -16,6 +16,9 @@
     "Spans: \\ before ASCII punctuation is that character; \\ before a line break goes. Code: a run of n ` up to the next run of exactly n; its line breaks become spaces, one space at each end goes when both are there and it is not all spaces, nothing inside is read; unclosed, the run is text.",
     "Emphasis: a run of 1, 2 or 3 * or _ (italic, bold, both), or exactly 2 ~ (struck; one ~ is text). It opens when the next character is no space (for _, also when the one before is no letter or digit), and closes at the first later run of as many that follows no space (for _, and is followed by no letter or digit), else at the first longer such run, whose last marks it takes. Code spans are skipped while looking; the inside is read again. Else the marks are text.",
     "Links: [label](target) or (<target>); a title in quotes after it goes; the label is read again, with no links inside. ![alt](src) is a link to src with its alt text, or src when it has none. <scheme:...> without spaces is a link. A bare http:// or https:// address not inside a word is a link up to a space or <, without a last . , : ; ! ? ' \" * _ ~ and without a ) it did not open. Raw HTML, entities and references stay as written.",
+    "`cases` are read by every client. `drawn` are read by those that draw diagrams and formulas, and hold two members more: a code block that is `open`, its fence not closed while it streams, and formulas.",
+    "Formula on lines of its own, {kind: formula, text: what is between its signs, each line trimmed, joined by \\n}: a line that starts with $$ or \\[, and it or a later line that ends with $$ or \\], with the closing sign nowhere before that end and no blank line between. It interrupts a paragraph and ends a list, as a fence does. Not closed, the lines are text.",
+    "Formula in a line, {text: as written, its signs with it, formula: what is between them, trimmed}, always a span of its own: \\(...\\); or $...$ or $$...$$ up to the very next such sign of the line, with no space inside the signs, no ` between them, no letter or digit of ASCII before the first, and after the last none either (but th, st, nd, rd and s are words of their own there) and no _ { or (. Nothing in it is read as marks. Code spans go before formulas, and the label of a link has none.",
     "While it streams (open): a last line of only one or two of ` ~ - * _ + = is not drawn. Only the end of the last block is open: an emphasis or code span that opened and has not closed runs to the end, marks at the very end are not drawn, and a [ not inside a word whose link has not ended is a link of \"\" with its label so far. A last line that starts with |, with or without a last line of only | - : under it, is the head of a table with no rows yet."
   ],
   "cases": [
@@ -357,6 +360,139 @@
     ]},
     {"name": "finished: a head without dashes is a paragraph", "md": "| Build | CPU |", "blocks": [
       {"kind": "paragraph", "spans": [{"text": "| Build | CPU |"}]}
+    ]},
+    {"name": "prices are no formula", "md": "$5 and $10, $5-$10, or from $1M/year to $2M", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$5 and $10, $5-$10, or from $1M/year to $2M"}]}
+    ]},
+    {"name": "prices with the sign after them", "md": "10$ and 20$ (US$30)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "10$ and 20$ (US$30)"}]}
+    ]},
+    {"name": "a shell's variables are no formula", "md": "$HOME/bin:$PATH, ${a}${b} and $USER@$HOST", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$HOME/bin:$PATH, ${a}${b} and $USER@$HOST"}]}
+    ]},
+    {"name": "a shell's own number is no formula", "md": "kill $$ and echo $$; then $ x $", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "kill $$ and echo $$; then $ x $"}]}
+    ]}
+  ],
+  "drawn": [
+    {"name": "a formula in a line", "md": "The wait before try $n$ is", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "The wait before try "}, {"text": "$n$", "formula": "n"}, {"text": " is"}]}
+    ]},
+    {"name": "a formula in a line, by the other signs", "md": "Both \\(a + b\\) and $c+d$.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Both "}, {"text": "\\(a + b\\)", "formula": "a + b"}, {"text": " and "}, {"text": "$c+d$", "formula": "c+d"}, {"text": "."}]}
+    ]},
+    {"name": "two signs in a line", "md": "So $$x^2$$ holds", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "So "}, {"text": "$$x^2$$", "formula": "x^2"}, {"text": " holds"}]}
+    ]},
+    {"name": "marks in a formula are its own", "md": "$a_1 * b_1$ and *c*, $x_{**}$ and **d**", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$a_1 * b_1$", "formula": "a_1 * b_1"}, {"text": " and "}, {"text": "c", "italic": true}, {"text": ", "}, {"text": "$x_{**}$", "formula": "x_{**}"}, {"text": " and "}, {"text": "d", "bold": true}]}
+    ]},
+    {"name": "a formula in emphasis", "md": "**the $n$th** try", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "the ", "bold": true}, {"text": "$n$", "bold": true, "formula": "n"}, {"text": "th", "bold": true}, {"text": " try"}]}
+    ]},
+    {"name": "a formula beside letters without spaces", "md": "当$n$是偶数", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "当"}, {"text": "$n$", "formula": "n"}, {"text": "是偶数"}]}
+    ]},
+    {"name": "a formula in brackets and quotes", "md": "($x$), \"$y$\", $z$-axis", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "("}, {"text": "$x$", "formula": "x"}, {"text": "), \""}, {"text": "$y$", "formula": "y"}, {"text": "\", "}, {"text": "$z$", "formula": "z"}, {"text": "-axis"}]}
+    ]},
+    {"name": "prices beside a formula", "md": "$5 and $10 for $n$ of them", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$5 and $10 for "}, {"text": "$n$", "formula": "n"}, {"text": " of them"}]}
+    ]},
+    {"name": "a sign after a letter begins none", "md": "a$x$ and US$5", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a$x$ and US$5"}]}
+    ]},
+    {"name": "a space inside the signs is no formula", "md": "$ x$ and $x $ and \\( \\)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$ x$ and $x $ and ( )"}]}
+    ]},
+    {"name": "an escaped sign", "md": "\\$x$ and $y\\$z$", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$x$ and "}, {"text": "$y\\$z$", "formula": "y\\$z"}]}
+    ]},
+    {"name": "no formula goes over a line's end", "md": "$a\nb$ and \\(c\nd\\)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$a\nb$ and (c\nd)"}]}
+    ]},
+    {"name": "a formula in code is code", "md": "`$x$` and $y$", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$x$", "code": true}, {"text": " and "}, {"text": "$y$", "formula": "y"}]}
+    ]},
+    {"name": "code between two signs", "md": "$a`b$` c", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$a"}, {"text": "b$", "code": true}, {"text": " c"}]}
+    ]},
+    {"name": "a link's words hold no formula", "md": "[the $n$th](https://x.com)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "the $n$th", "link": "https://x.com"}]}
+    ]},
+    {"name": "formulas in a heading", "md": "## Why $O(n)$", "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "Why "}, {"text": "$O(n)$", "formula": "O(n)"}]}
+    ]},
+    {"name": "formulas in a table", "md": "| a | b |\n|---|---|\n| $x$ | $5 |", "blocks": [
+      {"kind": "table", "align": ["none", "none"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "$x$", "formula": "x"}], [{"text": "$5"}]]]}
+    ]},
+    {"name": "a formula on a line of its own", "md": "$$w_n = \\min(b \\cdot 2^{n}, 30)$$", "blocks": [
+      {"kind": "formula", "text": "w_n = \\min(b \\cdot 2^{n}, 30)"}
+    ]},
+    {"name": "a formula on lines of its own", "md": "$$\n  a\n  + b\n$$", "blocks": [
+      {"kind": "formula", "text": "a\n+ b"}
+    ]},
+    {"name": "a formula on lines of its own, by the other signs", "md": "\\[ x = 1 \\]\n\n\\[\ny \\\\\nz\n\\]", "blocks": [
+      {"kind": "formula", "text": "x = 1"},
+      {"kind": "formula", "text": "y \\\\\nz"}
+    ]},
+    {"name": "a formula that begins beside its sign", "md": "$$a +\nb$$", "blocks": [
+      {"kind": "formula", "text": "a +\nb"}
+    ]},
+    {"name": "a formula between a paragraph's lines", "md": "is\n$$x$$\nso it", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "is"}]},
+      {"kind": "formula", "text": "x"},
+      {"kind": "paragraph", "spans": [{"text": "so it"}]}
+    ]},
+    {"name": "words beside a formula's signs keep it in the line", "md": "$$x$$ is two\n$$ y $$ is not", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$$x$$", "formula": "x"}, {"text": " is two\n$$ y $$ is not"}]}
+    ]},
+    {"name": "a formula that does not close is text", "md": "is\n$$\nx = 1", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "is\n$$\nx = 1"}]}
+    ]},
+    {"name": "a blank line inside is no formula", "md": "$$\nx\n\ny\n$$", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$$\nx"}]},
+      {"kind": "paragraph", "spans": [{"text": "y\n$$"}]}
+    ]},
+    {"name": "signs with nothing between them", "md": "$$\n$$\n\n\\[\\]", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$$\n$$"}]},
+      {"kind": "paragraph", "spans": [{"text": "[]"}]}
+    ]},
+    {"name": "a formula in a list and in a quote", "md": "1. So:\n   $$x$$\n2. $y$\n\n> \\[z\\]", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "So:"}]}, {"kind": "formula", "text": "x"}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "$y$", "formula": "y"}]}]}]},
+      {"kind": "quote", "blocks": [{"kind": "formula", "text": "z"}]}
+    ]},
+    {"name": "a formula ends a list", "md": "- one\n$$x$$", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}]}]},
+      {"kind": "formula", "text": "x"}
+    ]},
+    {"name": "four spaces before a formula's signs", "md": "    $$x$$", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$$x$$", "formula": "x"}]}
+    ]},
+    {"name": "a fence of math", "md": "```math\n\\frac{1}{2}\n```", "blocks": [
+      {"kind": "code", "lang": "math", "text": "\\frac{1}{2}"}
+    ]},
+    {"name": "a diagram", "md": "```mermaid\nflowchart LR\n  App --> Core\n```", "blocks": [
+      {"kind": "code", "lang": "mermaid", "text": "flowchart LR\n  App --> Core"}
+    ]},
+    {"name": "streaming: a diagram being written", "md": "```mermaid\nflowchart LR", "open": true, "blocks": [
+      {"kind": "code", "lang": "mermaid", "text": "flowchart LR", "open": true}
+    ]},
+    {"name": "streaming: a diagram whose fence has closed", "md": "```mermaid\nflowchart LR\n```\nIt", "open": true, "blocks": [
+      {"kind": "code", "lang": "mermaid", "text": "flowchart LR"},
+      {"kind": "paragraph", "spans": [{"text": "It"}]}
+    ]},
+    {"name": "streaming: a diagram in a list being written", "md": "- a\n  ```mermaid\n  pie", "open": true, "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}, {"kind": "code", "lang": "mermaid", "text": "pie", "open": true}]}]}
+    ]},
+    {"name": "finished: a diagram whose fence never closed", "md": "```mermaid\nflowchart LR", "blocks": [
+      {"kind": "code", "lang": "mermaid", "text": "flowchart LR"}
+    ]},
+    {"name": "streaming: a formula being written is text", "md": "so $x^2", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "so $x^2"}]}
+    ]},
+    {"name": "streaming: a formula on its own lines being written is text", "md": "$$\nx = 1", "open": true, "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "$$\nx = 1"}]}
     ]}
   ]
 }

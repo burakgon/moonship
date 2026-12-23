@@ -51,7 +51,7 @@ library!(c"libpangocairo-1.0.so.0",
 /// it decides that without the lock of whoever is reading the file, so two
 /// threads that measure text at once can crash in it. The App measures on
 /// one thread, its tests on many.
-struct Alone {
+pub(super) struct Alone {
     _held: Option<std::sync::MutexGuard<'static, ()>>,
 }
 
@@ -59,7 +59,7 @@ thread_local! {
     static INSIDE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-fn alone() -> Alone {
+pub(super) fn alone() -> Alone {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // Whoever is inside already goes on: a font measures as it is made.
     let first = INSIDE.try_with(|inside| inside.replace(inside.get() + 1) == 0).unwrap_or(true);
@@ -342,6 +342,17 @@ impl Line {
     }
     pub fn has_color_glyphs(&self) -> bool {
         self.color
+    }
+    /// Draws it with its pen where `cr` has its origin, in the color set
+    /// there.
+    pub(super) fn ink(&self, cr: Ptr) {
+        let _alone = alone();
+        let baseline = self.bounds().1;
+        // SAFETY: a live layout, and the caller's live Cairo context.
+        unsafe {
+            cairo_move_to(cr, 0., -baseline);
+            pango_cairo_show_layout(cr, self.layout);
+        }
     }
     pub fn draw(&self, width: usize, height: usize, scale: f64, pen: (f64, f64), color: bool) -> Bitmap {
         self.raster(width, height, scale, pen, color, [1.; 3])
