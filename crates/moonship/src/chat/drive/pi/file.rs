@@ -1039,5 +1039,10 @@ mod tests {
         let given = change("edit", &args, "/tmp/orbit", Some("one\n")).unwrap();
         assert!(given.contains("-two") && given.contains("+deux"), "{given}");
         assert!(change("edit", &J::parse(r#"{"path":"a","edits":[]}"#).unwrap(), "/", None).is_none());
+        // A line that looks like one that names a file counts, too.
+        let args = J::parse(r#"{"path":"/tmp/orbit/q.sql","edits":[{"oldText":"-- so","newText":"++i;"}]}"#).unwrap();
+        let mut item = J::obj();
+        counted(&mut item, &change("edit", &args, "/tmp/orbit", Some("-- so\n")).unwrap());
+        assert_eq!((item.num("add"), item.num("del")), (Some(1.0), Some(1.0)));
     }
 }

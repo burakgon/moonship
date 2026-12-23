@@ -224,7 +224,7 @@ impl Approval {
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        Approval { title, beside, under, goes, code, cut: ask.j.flag("cut"), partial, diff, why, rows, tall }
+        Approval { title, beside, under, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
     }
 
     /// How many rows of the command are in sight, with room for at most

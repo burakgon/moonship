@@ -197,9 +197,9 @@ fn changed(step: &J, folder: &str) -> J {
     let mut item = made(step, "edit", titles, &what);
     if item.str("state") == Some("done") {
         let diff = diff_of(step, &what);
-        let count = |sign: char, name: &str| diff.lines().filter(|line| line.starts_with(sign) && !line.starts_with(name)).count();
-        item.set("add", count('+', "+++"));
-        item.set("del", count('-', "---"));
+        let (add, del) = crate::chat::diff::counts(&diff);
+        item.set("add", add);
+        item.set("del", del);
         item.set("diff", diff);
     }
     item
@@ -637,6 +637,8 @@ mod tests {
         let item = edit("file:///w/orbit/notes.txt", &lines, "");
         assert_eq!((item.str("title"), item.num("add"), item.num("del"), item.num("ms")), (Some("Edited"), Some(1.0), Some(1.0), Some(2250.0)));
         assert_eq!(item.str("diff"), Some("--- a/notes.txt\n+++ b/notes.txt\n@@ -3,7 +3,7 @@\n line 3\n line 4\n line 5\n-line 6\n+line six\n line 7\n line 8\n line 9\n"));
+        let item = edit("file:///w/orbit/q.sql", &[line("DELETE", "-- DROP TABLE x;"), line("INSERT", "++i;")], "");
+        assert_eq!((item.num("add"), item.num("del")), (Some(1.0), Some(1.0)));
         let item = edit("file:///home/me/.gemini/brain/1/plan.md", &[line("INSERT", "1. Do it"), line("INSERT", "")], r#""createFile":{}"#);
         assert_eq!((item.str("title"), item.str("what"), item.str("diff")), (Some("Wrote"), Some("plan.md"), Some("--- /dev/null\n+++ b/plan.md\n@@ -0,0 +1,1 @@\n+1. Do it\n")));
     }

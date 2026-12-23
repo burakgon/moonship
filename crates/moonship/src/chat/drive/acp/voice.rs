@@ -109,9 +109,9 @@ impl Voice {
             match part.str("type") {
                 Some("diff") => {
                     let (path, diff) = diff(part, folder);
-                    let counted = |mark: char| diff.lines().filter(|l| l.starts_with(mark) && !l.starts_with("+++") && !l.starts_with("---")).count();
-                    step.set("add", counted('+'));
-                    step.set("del", counted('-'));
+                    let (add, del) = crate::chat::diff::counts(&diff);
+                    step.set("add", add);
+                    step.set("del", del);
                     step.set("diff", diff);
                     step.set("what", path);
                 }
