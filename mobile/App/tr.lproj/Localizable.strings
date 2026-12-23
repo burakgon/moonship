@@ -1952,6 +1952,7 @@
 "Its settings here go." = "Buradaki ayarları silinir.";
 "Its settings here go: %@." = "Buradaki ayarları silinir: %@.";
 "New Work" = "Yeni İş";
+"Copied Files" = "Kopyalanan Dosyalar";
 "1 variable" = "1 değişken";
 "%lld variables" = "%lld değişken";
 "Cleanup" = "Temizlik";

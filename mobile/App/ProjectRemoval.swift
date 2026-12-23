@@ -57,10 +57,11 @@ struct ProjectRemoval: Equatable {
         } else {
             lines.append(String(localized: "Its row leaves the list."))
         }
-        if key == nil {
+        let pages = pages
+        if !pages.isEmpty {
+            lines.append(String(localized: "Its settings here go: \(pages.joined(separator: ", "))."))
+        } else if key == nil || !settings.isEmpty {
             lines.append(String(localized: "Its settings here go."))
-        } else if !settings.isEmpty {
-            lines.append(String(localized: "Its settings here go: \(pages)."))
         }
         lines.append(
             rows.count > 1
@@ -69,19 +70,20 @@ struct ProjectRemoval: Equatable {
         return lines
     }
 
-    /// The pages of its settings on which something was set.
-    private var pages: String {
-        settings.map { page in
+    /// What was set for it, by the names its settings have there. One that
+    /// only a newer Moonship knows is left out.
+    private var pages: [String] {
+        settings.compactMap { page in
             switch page {
             case "new-work": String(localized: "New Work")
+            case "copied": String(localized: "Copied Files")
             case "variables" where variables == 1: String(localized: "1 variable")
             case "variables": String(localized: "\(variables) variables")
             case "cleanup": String(localized: "Cleanup")
             case "name-and-mark": String(localized: "Name and Mark")
-            // One that a newer computer has.
-            default: page.replacing("-", with: " ")
+            default: nil
             }
-        }.joined(separator: ", ")
+        }
     }
 
     /// "zsh, Fix login and npm run dev": four names at most, then how many

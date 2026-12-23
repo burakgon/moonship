@@ -1221,6 +1221,7 @@ That folder is a project in Moonship already. Remove it from Moonship first, if 
 The workspace at %s stands in the way: that folder’s Git keeps a workspace of the same name for another folder, so it is not the repository the project moved to.	Şuradaki çalışma alanı engel oluyor: %s. O klasörün Git’i aynı adlı bir çalışma alanını başka bir klasör için tutuyor, yani projenin taşındığı depo o değil.
 Close the project’s Terminal first: 1 is open.	Önce projenin Terminal’ini kapatın: 1 tane açık.
 Close the project’s Terminals first: %s are open.	Önce projenin Terminallerini kapatın: %s tane açık.
+This project is not in Moonship. Refresh Projects.	Bu proje Moonship’te değil. Projeler’i yenileyin.
 Git could not join every workspace to the new folder: run git worktree repair in it.	Git bütün çalışma alanlarını yeni klasöre bağlayamadı: orada git worktree repair çalıştırın.
 Paste a repository’s address, or type owner/name.	Bir deponun adresini yapıştırın ya da sahip/ad yazın.
 An address is one line.	Adres tek satır olmalı.

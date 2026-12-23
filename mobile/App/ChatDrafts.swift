@@ -241,7 +241,7 @@ extension ChatValue {
 
 /// What waits to be sent, at the conversation's end where it will stand once
 /// sent: each message in outline, what it waits for, Send Now where it can
-/// go before its turn, and in its menu Edit, Move Up, Move Down and Remove.
+/// go before its turn, and in its menu Edit, Move Up, Move Down, Don’t Send.
 /// What was written without a connection waits here too, on this phone, until
 /// it goes.
 struct ChatQueue: View {

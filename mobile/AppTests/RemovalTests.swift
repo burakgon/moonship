@@ -46,14 +46,14 @@ import XCTest
             said(
                 ProjectRemoval(
                     root: "/orbit", key: "k", rows: ["o", "f"], tabs: [1, 2, 3],
-                    settings: ["new-work", "variables", "cleanup", "name-and-mark"], variables: 3), on: host)
+                    settings: ["new-work", "copied", "variables", "cleanup", "name-and-mark"], variables: 3), on: host)
                 == [
                     String(
                         localized: "\(3) tabs close: \(String(localized: "\("zsh, Fix login") and \("npm run dev")"))."),
                     String(localized: "\(2) rows leave the list: \(two)."),
                     String(
                         localized:
-                            "Its settings here go: \([String(localized: "New Work"), String(localized: "\(3) variables"), String(localized: "Cleanup"), String(localized: "Name and Mark")].joined(separator: ", "))."
+                            "Its settings here go: \([String(localized: "New Work"), String(localized: "Copied Files"), String(localized: "\(3) variables"), String(localized: "Cleanup"), String(localized: "Name and Mark")].joined(separator: ", "))."
                     ),
                     String(localized: "Its folders and everything in them stay where they are."),
                 ].joined(separator: "\n"))
@@ -65,6 +65,9 @@ import XCTest
         let one = said(
             ProjectRemoval(root: "/orbit", key: "k", rows: ["o"], settings: ["variables"], variables: 1), on: host)
         #expect(one.contains(String(localized: "Its settings here go: \(String(localized: "1 variable")).")))
+        // What only a newer computer knows is no word for a person.
+        let newer = said(ProjectRemoval(root: "/orbit", key: "k", rows: ["o"], settings: ["fleet-rules"]), on: host)
+        #expect(newer.contains(String(localized: "Its settings here go.")) && !newer.contains("fleet"))
     }
 
     @Test func whoStillWorksAndWhatWasNotSentStandFirst() throws {
