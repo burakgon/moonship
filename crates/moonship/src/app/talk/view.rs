@@ -1795,14 +1795,9 @@ pub(super) fn text_top(row: &Row) -> f64 {
 
 /// The place in laid out text nearest a point, in points from its top left.
 fn place(laid: &text::Laid, row: usize, x: f64, y: f64, pans: &[f64]) -> Point {
-    if laid.lines.is_empty() {
-        return Point { row, line: 0, char: 0 };
-    }
-    let line = laid.lines.partition_point(|l| l.y + l.height <= y).min(laid.lines.len() - 1);
-    let l = &laid.lines[line];
+    let Some((line, x)) = laid.line_at(x, y, pans) else { return Point { row, line: 0, char: 0 } };
     let mut char = 0;
-    let x = x - l.x + shift(l, pans);
-    for run in &l.runs {
+    for run in &laid.lines[line].runs {
         let count = run.text.chars().count();
         if x < run.x {
             break;
@@ -1914,7 +1909,7 @@ fn written(run: &text::Run, count: usize, source: &str) -> usize {
 
 /// How far a line's table was moved sideways.
 fn shift(line: &text::Line, pans: &[f64]) -> f64 {
-    if line.pan == 0 { 0. } else { pans.get(usize::from(line.pan) - 1).copied().unwrap_or(0.) }
+    text::moved_by(line.pan, pans)
 }
 
 /// The room between a note's buttons.
@@ -2089,9 +2084,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         if let Some(formula) = laid.drawings.copy_at(tx, ty) {
             return Some(Hit::Copy(formula.clone()));
         }
-        if let Some(line) = laid.lines.iter().find(|l| ty >= l.y && ty < l.y + l.height)
-            && let Some(run) = line.runs.iter().find(|r| tx + shift(line, pans) >= line.x + r.x && tx + shift(line, pans) <= line.x + r.x + r.width)
-        {
+        if let Some(run) = laid.run_at(tx, ty, pans) {
             if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
                 return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
             }
@@ -2780,6 +2773,85 @@ mod tests {
         ] {
             assert_eq!(to(target), wanted, "{target}");
         }
+    }
+
+    /// The words a point in laid out text is in, by the line they stand on.
+    fn words_at(laid: &text::Laid, x: f64, y: f64, pans: &[f64]) -> (String, usize) {
+        let point = place(laid, 0, x, y, pans);
+        (feed::line_text(&laid.lines[point.line]), point.char)
+    }
+
+    #[test]
+    fn a_press_in_a_table_is_in_the_cell_it_is_on() {
+        let md = "Before.\n\n| Step | Time | State |\n| --- | ---: | --- |\n| Parse | 12 ms | done |\n| Draw | | later |\n\nAfter.";
+        let laid = text::markdown(md, false, 600., text::Ink::Label);
+        // Each word where it stands: at its start, its end and beside it.
+        for line in &laid.lines {
+            let (said, count) = (feed::line_text(line), feed::line_text(line).chars().count());
+            let (y, end) = (line.y + line.height / 2., line.runs.last().map_or(0., |run| run.x + run.width));
+            for (x, char) in [(line.x + 0.5, 0), (line.x + end - 0.5, count), (line.x + end + 4., count)] {
+                assert_eq!(words_at(&laid, x, y, &[]), (said.clone(), char), "{x} {y}");
+            }
+        }
+        // Past the last cell it is at that one's end, and on an empty one at
+        // the end of the one before.
+        let row = |words: &str| laid.lines.iter().find(|line| feed::line_text(line) == words).map(|line| (line.x, line.y + 4.)).unwrap();
+        assert_eq!(words_at(&laid, 580., row("Parse").1, &[]), ("done".to_owned(), 4));
+        assert_eq!(words_at(&laid, row("12 ms").0, row("Draw").1, &[]), ("Draw".to_owned(), 4));
+        assert_eq!(words_at(&laid, 0., row("After.").1, &[]), ("After.".to_owned(), 0));
+    }
+
+    #[test]
+    fn a_press_in_a_cell_of_several_lines_and_in_a_table_moved_sideways_is_in_that_cell() {
+        let md = "| Step | What it does |\n| --- | --- |\n| Parse the whole file again | It reads the rows it was told of, one after the other, and keeps those that did not change since the last frame |\n| Draw | done |";
+        let laid = text::markdown(md, false, 260., text::Ink::Label);
+        let of = |cell: usize| laid.rows[1].cells[cell].clone();
+        let ((left, first), (right, second)) = (of(0), of(1));
+        assert!(first.len() > 1 && second.len() > first.len(), "{first:?} {second:?}");
+        for (x, lines) in [(left, &first), (right, &second)] {
+            for line in lines.clone() {
+                assert_eq!(place(&laid, 0, x + 1., laid.lines[line].y + 10., &[]).line, line);
+            }
+        }
+        // Under the last line of the shorter one it stays in it.
+        let last = laid.lines[second.end - 1].y + 10.;
+        assert_eq!(place(&laid, 0, left + 1., last, &[]).line, first.end - 1);
+        // A table wider than its room, moved by so much.
+        let cells = ["averyveryverylongwordthatisnotbroken"; 4];
+        let wide = format!("| {} |\n|{}\n| one | two | three | four |", cells.join(" | "), " --- |".repeat(4));
+        let laid = text::markdown(&wide, false, 300., text::Ink::Label);
+        assert_eq!(laid.pans.len(), 1);
+        let four = laid.lines.iter().find(|line| feed::line_text(line) == "four").unwrap();
+        let by = four.x - 40.;
+        assert_eq!(words_at(&laid, 40.5, four.y + 4., &[by]), ("four".to_owned(), 0));
+        assert_eq!(words_at(&laid, 0.5, four.y + 4., &[0.]), ("one".to_owned(), 0));
+    }
+
+    #[test]
+    fn a_link_in_a_table_is_pressed_in_whichever_column_it_stands() {
+        let md = "| Step | Where | Notes |\n| --- | --- | --- |\n| [Parse](https://a.test/1) | [it reads](https://a.test/2) | [first](https://a.test/3) |\n| Draw | `src/draw.rs` | [second](https://a.test/4) |";
+        let link = |laid: &text::Laid, x: f64, y: f64, pans: &[f64]| laid.run_at(x, y, pans).and_then(|run| run.link.clone());
+        let laid = text::markdown(md, false, 600., text::Ink::Label);
+        let mut found = 0;
+        for line in &laid.lines {
+            for run in &line.runs {
+                let (x, y) = (line.x + run.x + run.width / 2., line.y + line.height / 2.);
+                assert_eq!(laid.run_at(x, y, &[]).map(|run| run.text.as_str()), Some(run.text.as_str()));
+                assert_eq!(link(&laid, x, y, &[]), run.link);
+                found += usize::from(run.link.is_some());
+            }
+        }
+        assert_eq!(found, 4);
+        // One a wide table hides past its edge is no link there, and is one
+        // where it stands once the table is moved that far.
+        let word = "averyveryverylongwordthatisnotbroken";
+        let wide = format!("| {word} | {word} | [last](https://a.test/5) |\n| --- | --- | --- |\n| one | two | three |");
+        let laid = text::markdown(&wide, false, 260., text::Ink::Label);
+        let last = laid.lines.iter().find(|line| feed::line_text(line) == "last").unwrap();
+        let (x, y, most) = (last.x + 4., last.y + 4., laid.pans[0].most());
+        assert!(x > 260., "{x}");
+        assert_eq!(link(&laid, x, y, &[]), None);
+        assert_eq!(link(&laid, x - most, y, &[most]).as_deref(), Some("https://a.test/5"));
     }
 
     #[test]

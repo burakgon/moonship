@@ -202,9 +202,7 @@ impl Preview {
     pub fn link_at(&self, x: f64, y: f64, b: Bounds) -> Option<&str> {
         let (left, top) = self.origin(b);
         let (px, py) = ((x - f64::from(left)) / b.scale, (y - f64::from(top)) / b.scale);
-        let line = self.laid.lines.iter().find(|l| l.pan == 0 && py >= l.y && py < l.y + l.height)?;
-        let run = line.runs.iter().find(|r| px >= line.x + r.x && px < line.x + r.x + r.width)?;
-        run.link.as_deref()
+        self.laid.run_at(px, py, &[])?.link.as_deref()
     }
 
     /// The text of the code block whose Copy is under the pointer.

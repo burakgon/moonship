@@ -121,10 +121,39 @@ impl Pan {
     }
 }
 
+/// How far the table counted `pan` was moved sideways; what is in none is not.
+pub fn moved_by(pan: u8, moved: &[f64]) -> f64 {
+    usize::from(pan).checked_sub(1).and_then(|table| moved.get(table)).copied().unwrap_or(0.)
+}
+
+/// A row of a table: its cells stand beside each other, each with lines of
+/// its own.
+#[derive(Debug, Clone)]
+pub struct Beside {
+    pub y: f64,
+    pub height: f64,
+    /// As of its lines.
+    pub pan: u8,
+    /// Where each cell begins, and which lines are its.
+    pub cells: Vec<(f64, std::ops::Range<usize>)>,
+}
+
+impl Beside {
+    /// The lines of the cell at a width: of the last with words that begins
+    /// before it, up to the middle of the room between two.
+    fn lines_at(&self, x: f64) -> Option<std::ops::Range<usize>> {
+        let mut cells = self.cells.iter().filter(|(_, lines)| !lines.is_empty());
+        let first = cells.next()?;
+        Some(cells.take_while(|(left, _)| x >= left - TABLE_GAP / 2.).last().unwrap_or(first).1.clone())
+    }
+}
+
 /// Text laid out to a width.
 #[derive(Debug, Clone, Default)]
 pub struct Laid {
     pub lines: Vec<Line>,
+    /// The rows of its tables, from the top.
+    pub rows: Vec<Beside>,
     pub decos: Vec<Deco>,
     /// The tables wider than their room, which move sideways.
     pub pans: Vec<Pan>,
@@ -141,6 +170,39 @@ pub struct Laid {
 }
 
 impl Laid {
+    /// The line a point is on, or the nearest to it, and how far along that
+    /// line the point is. Over a table's row one height is of a line in every
+    /// cell: it is a line of the cell the point is in. `moved` tells of each
+    /// table how far it was moved sideways.
+    pub fn line_at(&self, x: f64, y: f64, moved: &[f64]) -> Option<(usize, f64)> {
+        let row = self.rows.get(self.rows.partition_point(|row| row.y + row.height <= y)).filter(|row| row.y <= y);
+        let lines = row.and_then(|row| row.lines_at(self.within(row.pan, x, moved))).unwrap_or(0..self.lines.len());
+        let at = lines.start + self.lines[lines.clone()].partition_point(|line| line.y + line.height <= y).min(lines.len().checked_sub(1)?);
+        let line = &self.lines[at];
+        Some((at, self.within(line.pan, x, moved) - line.x))
+    }
+
+    /// The words a point is on, if it is on any.
+    pub fn run_at(&self, x: f64, y: f64, moved: &[f64]) -> Option<&Run> {
+        let (at, along) = self.line_at(x, y, moved)?;
+        let line = &self.lines[at];
+        if y < line.y || y >= line.y + line.height || self.table(line.pan).is_some_and(|table| x < table.x || x > table.x + table.room) {
+            return None;
+        }
+        line.runs.iter().find(|run| along >= run.x && along <= run.x + run.width)
+    }
+
+    /// Where a point across the text is in the table counted `pan`, never
+    /// beyond what of that is in sight; in none it is where it is.
+    fn within(&self, pan: u8, x: f64, moved: &[f64]) -> f64 {
+        self.table(pan).map_or(x, |table| x.clamp(table.x, table.x + table.room) + moved_by(pan, moved))
+    }
+
+    /// The table wider than its room that a line or a row counts as its own.
+    fn table(&self, pan: u8) -> Option<&Pan> {
+        self.pans.get(usize::from(pan).checked_sub(1)?)
+    }
+
     /// Whether a text is so long that it folds: as it is written, for one
     /// must not fold as it is read, because a diagram in it was drawn; and
     /// where it is still higher than when it is folded.
@@ -797,7 +859,7 @@ const WORD_MOST: f64 = 220.;
 #[allow(clippy::too_many_arguments)]
 fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {
     let columns = head.len().max(1);
-    let gap = 18.;
+    let gap = TABLE_GAP;
     let look = Look { style: Style::Cell, line: 20., ink };
     let set = laid.drawings.cells(head, rows, look, room);
     let (head, rows) = set.as_ref().map_or((head, rows), |(head, rows)| (&head[..], &rows[..]));
@@ -842,6 +904,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     let row_of = |cells: &[Vec<Span>], strong: bool, y: &mut f64, laid: &mut Laid| {
         let top = *y;
         let mut placed = vec![];
+        let mut beside = vec![];
         let mut at = x;
         for (c, width) in widths.iter().enumerate() {
             let spans: Vec<Span> = cells
@@ -869,6 +932,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
                 line.pan = pan;
             }
             placed.push((start..laid.lines.len(), height));
+            beside.push((at, start..laid.lines.len()));
             at += width + gap;
         }
         // The words of a row stand on one line, beside a formula higher than
@@ -882,6 +946,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
             bottom = f64::max(bottom, top + 6. + down + height + 6.);
         }
         laid.decos.push(Deco::Fill { x, y: bottom - 1., width: at - gap - x, height: 1., radius: 0., alpha: 0xff, ink: Ink::Tertiary, pan });
+        laid.rows.push(Beside { y: top, height: bottom - top, pan, cells: beside });
         *y = bottom;
     };
     let top = *y;
@@ -898,6 +963,9 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     laid.decos.push(Deco::Table { x: (right - TABLE_COPY).max(x), y: *y + 2., width: TABLE_COPY, height: 20., copies });
     *y += 24.;
 }
+
+/// The room between two columns of a table, in points.
+const TABLE_GAP: f64 = 18.;
 
 /// How wide the Copy under a table is, in points.
 const TABLE_COPY: f64 = 66.;
@@ -943,7 +1011,7 @@ fn table_copies(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>]) -
 pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, copying: (Option<&str>, Option<&str>), pans: &[f64]) {
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let shift = |pan: u8| if pan == 0 { 0 } else { px(pans.get(usize::from(pan) - 1).copied().unwrap_or(0.)) };
+    let shift = |pan: u8| px(moved_by(pan, pans));
     let visible = |top: i32, height: i32| top + height >= clip.y && top <= clip.y + clip.height;
     for pan in 0..=laid.pans.len() as u8 {
         let region = if pan == 0 {

@@ -219,12 +219,33 @@ fn the_list_of_pull_requests_opens_github_in_the_persons_own_browser_and_with_sh
     until(|| !app.scene().contains("\npulls page "));
 }
 
-/// A link in a Markdown file's preview is a link as any other.
+/// A table's cells stand at one height: a press on it is one on the cell
+/// that is there.
+#[test]
+fn a_link_of_a_table_opens_in_whichever_column_it_stands() {
+    let host = Client::new();
+    let table = format!(r"| n | Where |\n| --- | --- |\n| 1 | [The notes about it]({NOTES}) |\n| 2 | [The server it is on]({SERVER}) |");
+    let said = SAID.lines().take(2).collect::<Vec<_>>().join("\n");
+    play(&host, &format!("{said}\n{{\"after\":0,\"set\":[{{\"id\":\"i2\",\"kind\":\"text\",\"text\":\"{table}\"}}]}}\n"));
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("page on");
+    see(&mut app, "\ntalk-text i2 ");
+    let [x, y, ..] = rect_of(&app.scene(), "talk-text i2 ");
+    // The first column is as wide as its one letter, and each row 32 points
+    // high, of two pixels each.
+    app.ask(&format!("click {} {} 0", x + 160, y + 96));
+    opened(&mut app, &[], &[NOTES]);
+    app.ask(&format!("click {} {} 0", x + 160, y + 160));
+    opened(&mut app, &[SERVER], &[NOTES]);
+}
+
+/// A link in a Markdown file's preview is a link as any other, in a table too.
 #[test]
 fn a_link_of_a_markdown_file_opens_where_every_other_does() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Shell");
-    std::fs::write(host.0.join("Orbit/README.md"), format!("[Notes]({NOTES})\n\n[Server]({SERVER})\n")).unwrap();
+    std::fs::write(host.0.join("Orbit/README.md"), format!("[Notes]({NOTES})\n\n| Step | Where |\n| --- | --- |\n| Serve | [Server]({SERVER}) |\n")).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1600 900");
     app.ask("page on");
