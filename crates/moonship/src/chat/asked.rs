@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 /// How long an agent may take to answer before the panel is told it did not.
 const LATE: Duration = Duration::from_secs(20);
 
+const SLOW: &str = "The files did not answer in time. Try again.";
+
 /// What the panels ask by `do`: those the agent answers (`Driver::asks`),
 /// and those read from or written to its files here.
 pub const ASKED: [&str; 10] = ["look", "mcp", "shell", "remember", "forget", "new-agent", "review", "background", "thinking", "init"];
@@ -33,9 +35,18 @@ pub fn of_the_agent(request: &J) -> bool {
     !matches!((request.str("do").unwrap_or_default(), at), ("look", "memory" | "rules" | "agents" | "review" | "status") | ("remember" | "forget" | "new-agent", _))
 }
 
-/// A look at files under way: its key, whether its answer is kept, what it
-/// will answer, and when it is given up.
-type Job = (String, bool, Receiver<Result<J, String>>, Instant);
+/// A look at files under way.
+#[derive(Debug)]
+struct Job {
+    /// What it looks at, and for which request.
+    what: &'static str,
+    key: String,
+    /// Whether its answer is kept.
+    keep: bool,
+    heard: Receiver<Result<J, String>>,
+    /// When it is given up.
+    until: Instant,
+}
 
 /// Requests under way, and their answers once they came.
 #[derive(Debug, Default)]
@@ -45,6 +56,9 @@ pub struct Later {
     waiting: Vec<(String, bool, Instant)>,
     /// Looks at files under way, each on a thread of its own.
     jobs: Vec<Job>,
+    /// Those that were given up and are at it still, as on a disk that
+    /// hangs: the same is not begun beside one.
+    stuck: Vec<Job>,
     /// Answered: the key, its line, and whether it is kept.
     done: Vec<(String, String, bool)>,
 }
@@ -52,7 +66,7 @@ pub struct Later {
 impl Later {
     /// Whether the request with `key` is under way.
     pub fn waits(&self, key: &str) -> bool {
-        self.waiting.iter().any(|(k, ..)| k == key) || self.jobs.iter().any(|(k, ..)| k == key)
+        self.waiting.iter().any(|(k, ..)| k == key) || self.jobs.iter().any(|job| job.key == key)
     }
 
     /// The request with `key` was given to the agent, which answers it later.
@@ -60,14 +74,20 @@ impl Later {
         self.waiting.push((key.to_owned(), keep, Instant::now() + LATE));
     }
 
-    /// Runs `look` off the program's loop; its result answers `key`.
-    fn job(&mut self, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
+    /// Runs `look`, at `what`, off the program's loop; its result answers
+    /// `key`.
+    fn job(&mut self, what: &'static str, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
+        self.stuck.retain(|job| job.heard.try_recv() == Err(mpsc::TryRecvError::Empty));
+        if self.stuck.iter().any(|job| job.what == what) {
+            self.done.push((key.to_owned(), line(key, Err(SLOW.into())), false));
+            return;
+        }
         let (tell, heard) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("chat-look".into()).spawn(move || {
             let _ = tell.send(look());
         });
         match spawned {
-            Ok(_) => self.jobs.push((key.to_owned(), keep, heard, Instant::now() + LATE)),
+            Ok(_) => self.jobs.push(Job { what, key: key.to_owned(), keep, heard, until: Instant::now() + LATE }),
             Err(_) => self.done.push((key.to_owned(), line(key, Err("Moonship could not look now. Try again.".into())), false)),
         }
     }
@@ -83,24 +103,23 @@ impl Later {
     }
 
     pub fn tick(&mut self, now: Instant, agent: &str) {
-        let mut jobs = std::mem::take(&mut self.jobs);
-        jobs.retain(|(key, keep, heard, until)| match heard.try_recv() {
-            Ok(result) => {
-                self.done.push((key.clone(), line(key, result.map_err(Refusal::from)), *keep));
-                false
-            }
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.done.push((key.clone(), line(key, Err("Moonship could not look now. Try again.".into())), false));
-                false
-            }
-            // A disk that hangs: told, and the thread left to end by itself.
-            Err(mpsc::TryRecvError::Empty) if now >= *until => {
-                self.done.push((key.clone(), line(key, Err("The files did not answer in time. Try again.".into())), false));
-                false
-            }
-            Err(mpsc::TryRecvError::Empty) => true,
-        });
-        self.jobs = jobs;
+        for job in std::mem::take(&mut self.jobs) {
+            let (result, keep) = match job.heard.try_recv() {
+                Ok(result) => (result.map_err(Refusal::from), job.keep),
+                Err(mpsc::TryRecvError::Disconnected) => (Err("Moonship could not look now. Try again.".into()), false),
+                Err(mpsc::TryRecvError::Empty) if now < job.until => {
+                    self.jobs.push(job);
+                    continue;
+                }
+                // A disk that hangs: told, and the thread left to end by itself.
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.done.push((job.key.clone(), line(&job.key, Err(SLOW.into())), false));
+                    self.stuck.push(job);
+                    continue;
+                }
+            };
+            self.done.push((job.key.clone(), line(&job.key, result), keep));
+        }
         let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, _, until)| now >= *until);
         self.waiting = waiting;
         for (key, _, _) in late {
@@ -151,16 +170,16 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
     // Looks are read anew each time; a change counts once for its key.
     let keep = what != "look";
     match (what, request.str("at").unwrap_or_default()) {
-        ("look", "memory") => later.job(key, false, move || holds::memory(&agent, &folder, &Homes::here())),
-        ("look", "rules") => later.job(key, false, move || holds::rules(&agent, &folder, &Homes::here())),
+        ("look", "memory") => later.job("memory", key, false, move || holds::memory(&agent, &folder, &Homes::here())),
+        ("look", "rules") => later.job("rules", key, false, move || holds::rules(&agent, &folder, &Homes::here())),
         ("look", "agents") => {
             let told = listed(key, request, driver);
-            later.job(key, false, move || types::list(&agent, &folder, &leads(&agent), &told));
+            later.job("agents", key, false, move || types::list(&agent, &folder, &leads(&agent), &told));
         }
         ("remember", _) => {
             let (path, text) = (request.str("file").unwrap_or_default().to_owned(), request.str("text").unwrap_or_default().to_owned());
             // Its answer is the list as it is after.
-            later.job(key, true, move || {
+            later.job("remember", key, true, move || {
                 let homes = Homes::here();
                 let added = holds::remember(&agent, &folder, &homes, &path, &text)?;
                 Ok(holds::memory(&agent, &folder, &homes)?.with("added", added))
@@ -168,7 +187,7 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
         }
         ("forget", _) => {
             let (file, list, rule) = (request.str("file").unwrap_or_default().to_owned(), request.str("list").unwrap_or_default().to_owned(), request.str("rule").unwrap_or_default().to_owned());
-            later.job(key, true, move || {
+            later.job("forget", key, true, move || {
                 let homes = Homes::here();
                 holds::forget(&agent, &folder, &homes, &file, &list, &rule)?;
                 holds::rules(&agent, &folder, &homes)
@@ -176,12 +195,12 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
         }
         ("new-agent", _) => {
             let told = listed(key, request, driver);
-            later.job(key, true, move || {
+            later.job("new-agent", key, true, move || {
                 let made = types::make(&agent, &folder)?;
                 Ok(types::list(&agent, &folder, &leads(&agent), &told)?.with("made", made))
             });
         }
-        ("look", "review") => later.job(key, false, move || holds::review_targets(&folder)),
+        ("look", "review") => later.job("review", key, false, move || holds::review_targets(&folder)),
         // What the chat knows of itself, and what its agent adds.
         ("look", "status") => {
             let mut status = match driver.asks(key, what, request) {
@@ -199,7 +218,7 @@ pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn
                 status.set("place", place);
             }
             // The branch is asked of git, away from the loop.
-            later.job(key, false, move || {
+            later.job("status", key, false, move || {
                 if let Some(branch) = super::holds::branch(&folder) {
                     status.set("branch", branch);
                 }
@@ -269,7 +288,7 @@ pub fn commands(later: &mut Later, head: &J, follows: bool, key: &str, told: J) 
         return Some(Ok(J::obj().with("commands", told)));
     }
     let folder = head.str("folder").unwrap_or_default().to_owned();
-    later.job(key, false, move || {
+    later.job("commands", key, false, move || {
         let mut all = if let J::Arr(list) = told { list } else { Vec::new() };
         let mut add = |c: J| {
             if !all.iter().any(|a| a.str("name") == c.str("name")) {
@@ -291,3 +310,54 @@ pub fn commands(later: &mut Later, head: &J, follows: bool, key: &str, told: J) 
 
 /// What a driver's `asks` says of a request it does not know.
 pub const NOT_HERE: &str = "This agent cannot do that from a chat.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_that_hangs_is_not_begun_a_second_time_beside_itself() {
+        let mut later = Later::default();
+        let (hold, held) = mpsc::channel::<()>();
+        let done = |later: &mut Later| later.take().into_iter().map(|(key, line, _)| format!("{key} {}", line.contains(SLOW))).collect::<Vec<_>>();
+        later.job("agents", "one", false, move || {
+            let _ = held.recv();
+            Ok(J::obj())
+        });
+        later.tick(Instant::now(), "Claude Code");
+        assert!(later.waits("one") && later.take().is_empty());
+        later.tick(Instant::now() + LATE, "Claude Code");
+        assert_eq!(done(&mut later), ["one true"]);
+        // Each is told at once, and nothing begins; another look does.
+        for key in ["two", "three"] {
+            later.job("agents", key, false, || panic!("begun beside the one that hangs"));
+            assert_eq!(done(&mut later), [format!("{key} true")]);
+        }
+        let answers = |later: &mut Later| {
+            let ends = Instant::now() + Duration::from_secs(5);
+            loop {
+                later.tick(Instant::now(), "Claude Code");
+                match done(later) {
+                    told if told.is_empty() => assert!(Instant::now() < ends),
+                    told => return told,
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        later.job("rules", "four", false, || Ok(J::obj()));
+        assert_eq!(answers(&mut later), ["four false"]);
+        // Once that has ended it is looked at again.
+        drop(hold);
+        let ends = Instant::now() + Duration::from_secs(5);
+        loop {
+            later.job("agents", "five", false, || Ok(J::obj()));
+            if later.waits("five") {
+                break;
+            }
+            assert_eq!(done(&mut later), ["five true"]);
+            assert!(Instant::now() < ends);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(answers(&mut later), ["five false"]);
+    }
+}

@@ -14,6 +14,9 @@ pub mod types;
 const MOST: u64 = 2 << 20;
 /// How many files a list holds at most.
 const FILES: usize = 200;
+/// How much is read of one thing a file says of itself, in bytes: a list
+/// shows less of it.
+const LONG: usize = 4 << 10;
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
@@ -413,12 +416,11 @@ fn front(text: &str) -> (Vec<(String, String)>, &str) {
                 Some(item) if !words => plain(item),
                 // Names under a name are neither.
                 None if !words && under.split_once(':').is_some_and(|(name, _)| !name.contains(' ')) => continue,
-                _ => under.trim_end().to_owned(),
+                _ => under.trim_end(),
             };
-            if !more.is_empty() {
-                let apart = if value.is_empty() { "" } else if item.is_some() && !words { ", " } else { " " };
-                // A quote that ends on this line is the value's.
-                *value = plain(&format!("{value}{apart}{more}"));
+            if !more.is_empty() && value.len() < LONG {
+                value.push_str(if value.is_empty() { "" } else if item.is_some() && !words { ", " } else { " " });
+                value.push_str(more);
             }
             continue;
         }
@@ -429,17 +431,21 @@ fn front(text: &str) -> (Vec<(String, String)>, &str) {
             Some(list) => list.split(',').map(plain).filter(|one| !one.is_empty()).collect::<Vec<_>>().join(", "),
             // How the words below are to be broken.
             None if value.starts_with(['|', '>']) => String::new(),
-            None => plain(value),
+            None => value.to_owned(),
         };
         fields.push((name.trim().to_owned(), value));
+    }
+    // Quotes stand around the whole of a value, on whichever lines it is.
+    for (_, value) in &mut fields {
+        *value = plain(&value[..value.floor_char_boundary(LONG)]).to_owned();
     }
     let body = rest.get(end + 4..).unwrap_or_default();
     (fields, body.trim_start_matches(['-', '\r', '\n']))
 }
 
 /// A value without the quotes around it.
-fn plain(value: &str) -> String {
-    value.trim().trim_matches('"').trim_matches('\'').to_owned()
+fn plain(value: &str) -> &str {
+    value.trim().trim_matches('"').trim_matches('\'').trim()
 }
 
 fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -831,6 +837,17 @@ mod tests {
         assert!(forget("codex", "/tmp", &homes, &file.display().to_string(), "unread", row.str("rule").unwrap()).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), two);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Who wrote the file says how long that is.
+    #[test]
+    fn a_value_that_goes_on_over_very_many_lines_is_read_as_far_as_a_list_shows_it() {
+        let text = format!("---\nname: long\ndescription: \"Begins\n{}  and ends\"\ntools:\n{}model: opus\n---\nYou are.\n", "  and goes on\n".repeat(20_000), "  - 'Read'\n".repeat(20_000));
+        let (fields, body) = front(&text);
+        let of = |name: &str| field(&fields, name).unwrap();
+        assert!(of("description").starts_with("Begins and goes on and goes on ") && of("tools").starts_with("Read, Read, "));
+        assert!(of("description").len() < 10_000 && of("tools").len() < 10_000, "{} {}", of("description").len(), of("tools").len());
+        assert_eq!((of("name"), of("model"), body), ("long", "opus", "You are.\n"));
     }
 
     #[test]
