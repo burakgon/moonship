@@ -154,6 +154,12 @@ def retry(fn, seconds=10):
     return value
 
 
+def closed(fn):
+    """A page closed in the window can be brought back for eight seconds:
+    until then it is out of sight, and not gone."""
+    return retry(fn, 20)
+
+
 def check_cover(path, share):
     """Read the PNG an agent actually received, including the boundary pixels."""
     with path.open("rb") as file:
@@ -620,7 +626,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
                     assert run("eval", str(opened), "document.readyState") == "complete"
                 assert url in ms("read", tid)
                 ask("command 7")
-                retry(lambda: state()["pages"] == 1)
+                closed(lambda: state()["pages"] == 1)
             print("Chromium's own menu opens its pages as tabs", flush=True)
 
         def front_page(number):
@@ -766,7 +772,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
             retry(lambda: front_tab() != key(typed))
             front_page(typed)
             assert state("click-key-close")["clicked"]
-            retry(lambda: state()["pages"] == 1)
+            closed(lambda: state()["pages"] == 1)
             front_page(first["page"])
             assert state("click-key-browser")["clicked"]
             retry(lambda: "browser-focus " not in scene())
@@ -780,7 +786,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert where(new_page) == "tab" and front_tab() == key(new_page)
         assert state("click-location")["clicked"]
         ask("command 7")
-        retry(lambda: state()["pages"] == 1)
+        closed(lambda: state()["pages"] == 1)
         # ⇧⌘B: the page used last, and from it back to the Terminal.
         ask("command 55")
         retry(lambda: f"browser-focus {first['page']}\n" in scene())
@@ -794,8 +800,13 @@ def exercise(home, cli, httpd, listener, window_input=False):
         retry(lambda: state()["pages"] == 2 and state()["address"] == url + "next")
         reopened = state()["page"]
         assert where(reopened) == "tab" and front_tab() == key(reopened)
+        # Closed by mistake, the same page is there again, not another.
         ask("command 7")
-        retry(lambda: state()["pages"] == 1 and reopened not in [p["page"] for p in run("list")])
+        retry(lambda: f"browser-focus {first['page']}\n" in scene() or "browser-focus " not in scene())
+        ask("command 60")
+        retry(lambda: f"browser-focus {reopened}\n" in scene() and state()["pages"] == 2)
+        ask("command 7")
+        closed(lambda: state()["pages"] == 1 and reopened not in [p["page"] for p in run("list")])
         assert run("list")[0]["page"] == first["page"]
         assert run("eval", str(first["page"]), "1") == 1
         # The page's tab menu closes it.
@@ -803,7 +814,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         ask(f"click {x} {y} 1")
         assert "Move Back to Tabs" in scene()
         ask("context-choose Close")
-        retry(lambda: not state()["pages"])
+        closed(lambda: not state()["pages"])
         assert "page " not in scene() and url in ms("read", tid)
         retry(lambda: width() == original)
         proc.stdin.close()
@@ -1094,7 +1105,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("record", tab, "stop", str(hidden_clip))
         check_video(hidden_clip)
         ask("command 7")
-        retry(lambda: state()["pages"] == 1)
+        closed(lambda: state()["pages"] == 1)
         front_page(tab)
         run("viewport", tab, "390", "740")
         retry(lambda: run("eval", tab, "innerWidth") == 390)
@@ -1240,7 +1251,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         assert run("eval", tab, field) == "Arka planda 🌙"
         assert state()["page"] != int(tab)
         ask("command 7")
-        retry(lambda: len(run("list")) == 3)
+        closed(lambda: len(run("list")) == 3)
         other("show", tab)
         retry(lambda: state()["page"] == int(tab) and state()["attached"])
         other("fill", tab, "#name", "Başka terminal")
