@@ -20,7 +20,7 @@ The card that lists the other computers saved here and those connected to this o
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
 
 **Workspace**
-A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Temp project**
 A shell in a folder as it is, as a project of its own that is never saved: it has a row at the end of its computer's list for as long as it has a Terminal, and none after. It has what a workspace has: tabs, splits, agents, chats, Files and Changes. Nothing of it is in the saved lists, and its folder is never touched. **Keep as Project** saves it with its Terminals; where its folder is in a saved project, **Keep as Workspace** saves it as a workspace of that project.
@@ -31,7 +31,7 @@ What the user asks of an agent when starting a workspace. It is the agent’s fi
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
-The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the New Work page, and only as they saved it.
+The one command that a new workspace of a project runs first, where its agent will be, such as installing its packages. Moonship proposes it from the project's own folder; it runs only once the user ticked it on the **Project page**, and only as they saved it, never in the project's own folder.
 _Avoid_: setup script, bootstrap, init, hook
 
 **Next step**
@@ -153,11 +153,11 @@ An **Agent** as its user set it up on one computer: a name and, where they diffe
 _Avoid_: account (for the whole), instance, preset, configuration; profile (for a shell’s startup files)
 
 **Agent picker**:
-The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. A model and an effort chosen in it are for one start, until its tick, Make This the Default, makes them the **Profile**'s own (ADR-0051). It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip in the field of the **New Work page**, and above the model chip of a **Chat** that runs (ADR-0029).
+The one list a start is chosen from: every **Profile** of the computer in front with what its plan has left, and beside the one that is lit its models and efforts and what it starts with. A model and an effort chosen in it are for one start, until its tick, Make This the Default, makes them the **Profile**'s own (ADR-0051). It opens under the "+" of a **Workspace**, where a Terminal, Resume and the browser come first, from the chip on the card of the **New Work page**, and above the model chip of a **Chat** that runs (ADR-0029).
 _Avoid_: start card, new-tab card, launcher, model picker
 
 **New Work page**:
-The **Main area** while new work is started: the **Project** in its headline, the chat's own field for the **Task**, the place of the work under it and the project's recent conversations. A project's name in the list opens it, and starts nothing. It stands too wherever the window has nothing else to show.
+The **Main area** while new work is started: the **Project** in its headline, one card with the chat's own field for the **Task**, the agent and the place of the work, and under it the project's recent conversations. It belongs to its Project, whose row is lit and whose tabs stay beside its own. A project's name in the list opens it, and starts nothing. It stands too wherever the window has nothing else to show.
 _Avoid_: New Workspace page, New Workspace card, start page, home
 
 **Agents page**:
@@ -173,7 +173,7 @@ A **Chat** stopped by its plan sending "continue" once when the plan starts anew
 _Avoid_: auto-resume, retry
 
 **New Work**:
-The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last. The **New workspace page**, the "+", a workspace started from a pull request, a new scheduled task's form and the **Bar at the bottom** all go by it.
+The **Profile** that new work starts with, and its place, Project Folder unless New Branch was chosen (ADR-0050): set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last. The **New Work page**, the "+", a workspace started from a pull request, a new scheduled task's form and the **Bar at the bottom** all go by it.
 _Avoid_: default agent, the one used last, always
 
 **Hidden profile**:

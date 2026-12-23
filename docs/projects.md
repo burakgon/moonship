@@ -2,8 +2,8 @@
 
 A project is a folder on one computer, with or without Git. A workspace is a
 place to work in it: a task’s name, its folder and its terminals. In a Git
-repository each new workspace usually has a branch and a folder of its own,
-so several agents can work on one project without getting in each other’s way.
+repository a workspace can have a branch and a folder of its own, so that
+several agents work on one project without getting in each other’s way.
 
 ## Add a project
 
@@ -62,16 +62,23 @@ moonship projects keep ID
 Choose a project in the list: its name opens its page for new work. **⌘N** on
 Mac or **Ctrl+Shift+N** on Linux, or **New Work** in the list, opens the page of
 the project you are in. A project of a computer that is not connected connects
-to it first. The page stands in place of the workspace, with the project’s name,
-a field as a chat has, and under it the last conversations you had in the
-project. Press one to go on with it. **All Conversations** (⌘Y) lists them all.
+to it first. The page has a tab of its own, **New Work**, and belongs to its
+project: the project is lit in the list, its tabs stay beside the page’s, and a
+new terminal opens in it. The panel at the right is closed at first; its button
+or **⌥⌘G** shows what changed in the project and its files, beside the words you
+write. On the page stand the project’s name, one card, and under it the last
+conversations you had in the project. Press one to go on with it. **All
+Conversations** (⌘Y) lists them all.
+
+The card asks three things: what is to be done, who does it, and where.
 
 - **The task.** Write what the agent should do and press Return. It is the
   agent’s first message, and the workspace takes its name from the first line.
   Shift+Return makes a new line. Leave the field empty to open the agent and
-  talk to it there.
+  talk to it there. An issue is written by its number: “Fix #41” names the
+  branch `ms/fix-41`, and the agent reads the issue itself.
 - **Pictures and files.** Drop them anywhere on the page, choose them
-  with the **+** in the field, or paste a picture with ⌘V (Ctrl+Shift+V
+  with the **+** in the card, or paste a picture with ⌘V (Ctrl+Shift+V
   on Linux). They stand over
   the field as in a chat, each with an × to take it off. A chat gets them
   with its first message. An agent in a terminal gets their paths after
@@ -79,54 +86,66 @@ project. Press one to go on with it. **All Conversations** (⌘Y) lists them all
   computer they go over first, and the agent gets their paths there. One
   with Moonship before 0.19 takes them with a chat only.
 - **@ for a file.** Type @ and a part of a name: the menu names the
-  project’s files as they are on the branch the workspace starts from, or
-  in the folder when you work there. Return or Tab writes the one chosen,
-  Esc closes the menu.
-- **# for an issue.** Type # and a number or a part of a title: the menu has
-  the project’s open issues and pull requests. The one chosen stands as a
-  chip over the field. An issue names the branch, such as `ms/issue-41-…`,
-  and work on a pull request starts on its branch.
-- **The project.** It is the one you are working in. Its chip in the heading
-  chooses another one, also on another computer, opens a folder or adds a
-  project.
+  project’s files as they are in the folder the work goes in, or on the branch
+  a new one starts from. Return or Tab writes the one chosen, Esc closes the
+  menu.
+- **The project.** It is the one you are working in. Press its name over the
+  card to choose another, also on another computer, to open a folder or to add
+  a project. What you wrote goes along.
 - **The agent.** It is the one this project starts new work with: its own,
   else that of **Defaults for All Projects**, else the first agent, as **New
   Work** on the project’s page in **Settings › Projects** sets it, never the
-  one used last. The chip in the field opens the agent picker: each account of
+  one used last. The chip in the card opens the agent picker: each account of
   each agent with what its plan has left, the models of the one chosen and the
   levels of effort of its model. Choose **Terminal only** for a shell. Then
   the field is the name. Where the agent can also be a chat, **Chat** and
-  **Terminal** above the page choose how it opens. The chip says the model and
+  **Terminal** beside it choose how it opens. The chip says the model and
   effort chosen, such as “Opus 5.5 · High”: those the account is set up with,
   until you choose others. What you choose is for this start alone; **Make
   This the Default for Work** under it makes it the account’s own. **Default**
-  leaves it to the agent’s own settings. The account’s own arguments stand
-  under the field: a new workspace starts with those and adds none of its own.
-- **Where it goes.** The chip beside the agent’s says it, such as “New branch
-  from main”, and opens a card. **Goes In** is a folder of its own with a new
-  branch, or the project’s own folder, which uses the files as they are,
-  without a branch. That is the only choice without Git. A new branch starts
+  leaves it to the agent’s own settings. With the pointer on the chip you read
+  the account’s own arguments: new work starts with those and adds none of its
+  own. Where the plan is nearly used up the chip says what is left, such as
+  “19% left”. Where it is used up, the card says until when, and who starts
+  instead.
+- **Where it goes.** The two places stand at the foot of the card, each with
+  what happens to your files. **Project Folder** is the project’s own folder,
+  with your files as they are: “On main, with your 3 uncommitted files”. Work
+  goes there until you choose otherwise. If an agent is at work there already,
+  or waits for you there, the line says so. **New Branch** gives the work a
+  branch and a folder of its own, and your files stay as they are. It starts
   from the latest commit of the project’s main branch on your Git server. If
   the server doesn’t answer within three seconds, it starts from the copy on
-  this computer. **Start From** chooses another branch, an open pull request,
-  a recent commit or a hash typed in. **Branch Name** and **Name** take names
-  of your own, and **Setup** says [what runs first](#set-it-up-first). **Make
-  This the Default for orbit** sends its new work there from now on. A
-  computer with an older Moonship says to update it to start from a commit.
+  this computer. Without Git, before the first commit and in a temp project
+  there is only the project’s folder, and the line says why.
+- **A new branch’s details.** Once New Branch is chosen, press the branch’s
+  name in its line, or **⌘E** (**Ctrl+Shift+E** on Linux). **Branch Name** and
+  **Name** take names of your own. **Start From** chooses another branch, an
+  open pull request, a recent commit or a hash typed in. **Setup** says [what
+  runs first](#set-it-up-first). **Make This the Default for orbit** puts its
+  new work on a branch from now on. A computer with an older Moonship says to
+  update it to start from a commit.
+- **Work that is there already.** Press the name of work in the list that has
+  no tab open: the page has its folder chosen, and what you start goes on
+  there, on its branch. The **×** beside it brings the two places back.
 
 The page goes at once, and the list says **Starting…** until the workspace
 is there. Start another one or go on with something else: you are taken to
 the new one only if you stayed. What you type meanwhile goes to it. If it
 can’t be made, the row says why. Choose it to get the page back with
-everything you wrote. Escape, or choosing anything in the list, leaves the
-page and keeps the words for next time, and the pictures and files until the
-window closes.
+everything you wrote. Escape goes back to where you were. The page keeps the
+words of each project for next time, also once the window is closed, and the
+pictures and files until then.
+
+Started with words, the work has a row of its own in the list, also in the
+project’s own folder. Without words it is a tab of the folder’s row. A temp
+project has one row until it is kept: what starts in it is a tab of it.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
 
-Moonship makes the branch, such as `ms/improve-search`, and a folder under
-`~/Moonship Workspaces` on that computer. Files you haven’t committed stay
-where they are. Ignored files named `.env`, `.env.*` or `.dev.vars` come
+For a new branch Moonship makes the branch, such as `ms/improve-search`, and a
+folder under `~/Moonship Workspaces` on that computer. Files you haven’t
+committed stay where they are. Ignored files named `.env`, `.env.*` or `.dev.vars` come
 along, at any depth, but never from inside an ignored folder such as
 `node_modules`. `.envrc` stays: direnv would stop at it in every new folder.
 To choose others, list them in `.worktreeinclude` at the root of the project,
@@ -168,10 +187,10 @@ command line or your phone starts. Take the tick away to stop. You can change
 the command or write your own. Empty the field to go back to what the project
 proposes.
 
-The page says it too, such as “pnpm install runs first”.
-**⌘E** (**Ctrl+Shift+E** on Linux) opens it there, and **Edit in orbit’s
-Settings…** leads to the field. In the project’s own folder nothing new is
-made, and nothing runs.
+A new branch’s details on the page for new work say it too, such as “pnpm
+install runs first”: **⌘E** (**Ctrl+Shift+E** on Linux) opens them, and **Edit
+in orbit’s Settings…** leads to the field. In the project’s own folder nothing
+new is made, and nothing runs.
 
 Moonship proposes the command from the project’s own folder, never from a
 branch, and from the first of these that says one: `.conductor/settings.toml`
@@ -361,7 +380,9 @@ moonship projects remove FOLDER [--look | KEY]
   one with `"detail":"Default branch"`; where it is the one checked out, it is
   the first of the list. The reply has the commit in `head`, and `baseStatus`
   says whether the server answered (`fetched`), the copy here was used
-  (`cached`) or no server was needed (`local`).
+  (`cached`) or no server was needed (`local`). `bases` says in `changed` how
+  many files of the project’s own folder are not committed, unless Git takes
+  more than two seconds over it.
 - `--task` is the first message of an agent from `taskAgents`, up to 16,384
   bytes. The agent gets it in its command line, so keep secrets out of it.
   Moonship never sends it twice. With `""` as the name, the computer makes one
@@ -429,9 +450,10 @@ moonship projects remove FOLDER [--look | KEY]
   profile’s id (`""` for a Terminal only) and, for a new workspace, `branch`
   or `folder`, each once it is known. Where a person set what the project
   always starts with, the row has that too, as `always` and `alwaysPlace`.
-  Once for the computer it says the profile last started there, and in
-  `always` the one new work starts with in every project that says none of its
-  own: `""` for a Terminal only, never one that is hidden or gone. A computer
+  Once for the computer it says the profile last started there, in `place`
+  where new work goes in every project that says nothing of its own, `folder`
+  unless `branch` was set there, and in `always` the profile it starts with:
+  `""` for a Terminal only, never one that is hidden or gone. A computer
   that says no `always` there writes the model and effort of a start into its
   profile. A new workspace notes both, a tab with an agent its profile alone;
   restoring Terminals, resuming a conversation, a Helper, a shell and the run

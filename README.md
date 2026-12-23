@@ -39,16 +39,16 @@
 
 ## Say what you want done
 
-Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
+Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts in the project’s own folder, on your files as they are, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
 
 Write “Fix #41” to start from one of the project’s GitHub issues: the agent reads it itself, and the pull request you open later says “Closes #41”. You can say the task instead of typing it, on a Mac or on Linux, and choose who hears it: a Whisper model on your own computer, another computer of yours, a service with your key, or your own server.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
-  <img src="docs/images/start-light.png" alt="The page for new work. What’s next in orbit, over a field with the task typed. In the field Claude Code, the profile it starts with, and what its plan has left. Under it the branch the work begins on.">
+  <img src="docs/images/start-light.png" alt="The page for new work: the project’s name, orbit, over a card with the task typed. In the card Claude Code with its account and model, Chat or Terminal, and Start. Under a line the two places the work can go, Project Folder and New Branch, each with what happens to the files.">
 </picture>
 
-The branch starts from the latest commit on your Git server. Files you haven’t committed stay where they are. If you would rather work in the project’s own folder, or go on from another branch, choose that beside the agent. A folder without Git works too.
+Under the words stand both places the work can go, and what each does to your files. **Project Folder** says how many files you haven’t committed, and who is at work there already. **New Branch** gives the work a branch and a folder of its own, from the latest commit on your Git server, and your files stay as they are. Its name, what it starts from and what runs first open under it. A folder without Git works too.
 
 ## As a chat or in a terminal
 
