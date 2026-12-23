@@ -6349,15 +6349,6 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// Waits until an element's name holds these words, or is them.
-    @discardableResult private func labelled(
-        _ element: XCUIElement, _ words: String, exactly: Bool = false, timeout: TimeInterval = 20
-    ) -> Bool {
-        let predicate = NSPredicate(format: exactly ? "label == %@" : "label CONTAINS %@", words)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout)
-            == .completed
-    }
-
     /// Who answers names the profile a chat runs in; its menu changes the
     /// model, and the chat says the new one. "/model" opens the model with
     /// its effort and what the plan has left (MS_TEST_PROFILES=2).
@@ -7636,9 +7627,8 @@ final class Flows: XCTestCase {
     /// marks, its filters and its notifications; a chat at work, its panels, its queue, what
     /// it may do, going back; a plan that ran out; a project's actions.
     /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
-    /// parts; those of 2b are tasks (MS_TEST_TASKS=1), issues and pull
-    /// (MS_TEST_GH=lab), cut, remote and behind. MS_TEST_TURKISH=1 shows them in
-    /// Turkish.
+    /// parts; those of 2b are tasks (MS_TEST_TASKS=1), pull (MS_TEST_GH=lab),
+    /// cut, remote and behind. MS_TEST_TURKISH=1 shows them in Turkish.
     func testThePhonesOf029InPictures() throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_CHAT_PLAY"] == "round" else {
@@ -7662,7 +7652,6 @@ final class Flows: XCTestCase {
         if parts.contains("git") { gitPictures() }
         if parts.contains("w2") { wave2Pictures(turkish ? ", Turkish" : "") }
         if parts.contains("ipad") { iPadPictures() }
-        if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
         if parts.contains("cut") { cutPictures() }
         if parts.contains("remote") { remotelessPictures() }
@@ -7682,32 +7671,32 @@ final class Flows: XCTestCase {
         app.launch()
     }
 
-    /// From the session to another place and back: on a narrow screen it
-    /// stands alone again, with its keys where they stood.
+    /// From another place back to the session: on a narrow screen it stands
+    /// alone again, with its keys where they stood.
     func testTheSessionStandsAloneAfterAnotherPlace() throws {
         try start()
-        let (keys, issues) = (app.buttons["keyboard"].firstMatch, place("issues"))
+        let (keys, tasks) = (app.buttons["keyboard"].firstMatch, place("tasks"))
         XCTAssertTrue(keys.waitForExistence(timeout: 6), app.debugDescription)
-        let (foot, beside) = (keys.frame, issues.exists && issues.isHittable)
-        for _ in 0..<3 {
-            sessionMenu().tap()
-            menuButton("Issues").tap()
-            XCTAssertTrue(element("issues-page").waitForExistence(timeout: 6), app.debugDescription)
-            place("agents").tap()
-            XCTAssertTrue(keys.waitForExistence(timeout: 6), app.debugDescription)
-            for _ in 0..<16 where (issues.exists && issues.isHittable) != beside || keys.frame != foot {
-                RunLoop.current.run(until: Date() + 0.25)
-            }
-            XCTAssertEqual(issues.exists && issues.isHittable, beside, app.debugDescription)
-            XCTAssertEqual(keys.frame, foot)
-            alive()
+        let (foot, beside) = (keys.frame, tasks.exists && tasks.isHittable)
+        /// Another place is in front, and the session as it was left.
+        func leave() {
+            app.terminate()
+            startAt("terminal,place:tasks")
+            XCTAssertTrue(element("tasks-page").waitForExistence(timeout: 20), app.debugDescription)
         }
+        leave()
+        place("agents").tap()
+        XCTAssertTrue(keys.waitForExistence(timeout: 6), app.debugDescription)
+        for _ in 0..<16 where (tasks.exists && tasks.isHittable) != beside || keys.frame != foot {
+            RunLoop.current.run(until: Date() + 0.25)
+        }
+        XCTAssertEqual(tasks.exists && tasks.isHittable, beside, app.debugDescription)
+        XCTAssertEqual(keys.frame, foot)
+        alive()
         capture("The session after another place", fold: false)
         // Another place that opens the work shows its own list first; the
         // session is where it was left.
-        sessionMenu().tap()
-        menuButton("Issues").tap()
-        XCTAssertTrue(element("issues-page").waitForExistence(timeout: 6), app.debugDescription)
+        leave()
         place("inbox").tap()
         XCTAssertTrue(element("inbox-page").waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertEqual(sessionInFront(within: 1), beside, app.debugDescription)
@@ -7728,34 +7717,6 @@ final class Flows: XCTestCase {
             XCTAssertTrue(
                 turn ? board.waitForExistence(timeout: 6) : board.waitForNonExistence(timeout: 6),
                 "The keyboard \(turn ? "comes" : "goes")", file: file, line: line)
-        }
-    }
-
-    /// A session opened from another place is as one opened from the list:
-    /// on a narrow screen it stands alone, the second time too (the issues'
-    /// lab, MS_TEST_ISSUES=1).
-    func testAnIssueLeadsToItsSession() throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_ISSUES"] == "1" else {
-            throw XCTSkip(
-                "Use MS_TEST_ISSUES=1 MS_TEST_GH=lab MS_TEST_STAND_INS=1 MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
-        }
-        try start(list: true)
-        let (row, open, issues) = (app.buttons["issue-33"].firstMatch, element("issue-open"), place("issues"))
-        for turn in ["First", "Again"] {
-            homeTab("issues")
-            // The issue's page stands where it was left.
-            for _ in 0..<60 where !open.exists && !(row.exists && row.isHittable) {
-                RunLoop.current.run(until: Date() + 0.5)
-            }
-            if !open.exists { row.tap() }
-            XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
-            open.tap()
-            XCTAssertTrue(sessionInFront(within: 10), app.debugDescription)
-            for _ in 0..<16 where (issues.exists && issues.isHittable) != listStandsHere() {
-                RunLoop.current.run(until: Date() + 0.25)
-            }
-            XCTAssertEqual(issues.exists && issues.isHittable, listStandsHere(), "\(turn): \(app.debugDescription)")
-            capture("A session from an issue, " + turn.lowercased(), fold: false)
         }
     }
 
@@ -7887,7 +7848,7 @@ final class Flows: XCTestCase {
             startAt("net:offline," + route)
             let connect = button("place-connect")
             capture("A place, offline, " + route, fold: false)
-            for name in ["agents", "inbox", "tasks", "issues", "more"] {
+            for name in ["agents", "inbox", "tasks", "more"] {
                 let other = place(name)
                 XCTAssertTrue(other.exists && other.isHittable, name)
                 XCTAssertFalse(
@@ -8071,7 +8032,7 @@ final class Flows: XCTestCase {
         XCTAssertEqual(Array(order().prefix(3)), ["Escape", "Tab", "Shift Tab"])
     }
 
-    // MARK: Notifications, Tasks and Issues
+    // MARK: Notifications and Tasks
 
     /// The "…" of the page in front: where a list has its page beside it, the
     /// page's, which is the one nearer the end, or the list's own.
@@ -8187,100 +8148,6 @@ final class Flows: XCTestCase {
         questionButton("task-delete", "Delete").tap()
         XCTAssertTrue(made.waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(placeRow("task-", "Nightly tests").waitForExistence(timeout: 10), app.debugDescription)
-    }
-
-    /// Issues (MS_TEST_SCENE=list, MS_TEST_CHAT_PLAY=round,
-    /// MS_TEST_STAND_INS=1, MS_TEST_GH=lab, MS_TEST_ISSUES=1): an agent at work
-    /// on one shows in its row, a comment and a new issue keep their words
-    /// while their sheets are away and go out once, and a closed issue
-    /// leaves the open ones. GitHub is the lab's stand-in.
-    func testAnIssueIsCommentedOnMadeAndClosed() throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_ISSUES"] == "1" else {
-            throw XCTSkip(
-                "Use MS_TEST_ISSUES=1 MS_TEST_GH=lab MS_TEST_STAND_INS=1 MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
-        }
-        try start(list: true)
-        homeTab("issues")
-        let first = app.buttons["issue-41"].firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertTrue(element("issue-draft").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(
-            labelled(app.buttons["issue-33"].firstMatch, "Claude Code is working", timeout: 5), app.debugDescription)
-
-        first.tap()
-        XCTAssertTrue(element("issue-page").waitForExistence(timeout: 10), app.debugDescription)
-        marked(first)
-        let comment = element("issue-comment-words")
-        func say() {
-            pageMenu().tap()
-            menuButton("Write a Comment…").tap()
-            XCTAssertTrue(comment.waitForExistence(timeout: 10), app.debugDescription)
-        }
-        openEmpty(
-            comment, prompt: "Write a comment", cancel: "issue-comment-cancel", discard: "issue-comment-discard", say)
-        comment.tap()
-        comment.typeText("I can repeat it.")
-        putAway(above: comment, until: comment)
-        say()
-        XCTAssertEqual(comment.value as? String, "I can repeat it.", "Its words are back.")
-        button("issue-comment").tap()
-        XCTAssertTrue(comment.waitForNonExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(said("I can repeat it.").waitForExistence(timeout: 10), app.debugDescription)
-
-        homeTab("issues")
-        let title = element("issue-title")
-        func write() {
-            button("issue-new").tap()
-            XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
-        }
-        openEmpty(title, prompt: "Title", cancel: "issue-cancel", discard: "issue-cancel-discard", write)
-        title.tap()
-        title.typeText("The total is wrong")
-        putAway(above: title, until: title)
-        write()
-        XCTAssertEqual(title.value as? String, "The total is wrong", "Its words are back.")
-        button("issue-make").tap()
-        XCTAssertTrue(title.waitForNonExistence(timeout: 15), app.debugDescription)
-        let made = app.buttons["issue-142"].firstMatch
-        XCTAssertTrue(made.waitForExistence(timeout: 10), app.debugDescription)
-        made.tap()
-        XCTAssertTrue(element("issue-page").waitForExistence(timeout: 10), app.debugDescription)
-        pageMenu().tap()
-        menuButton("Close as Done").tap()
-        homeTab("issues")
-        XCTAssertTrue(made.waitForNonExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(first.exists, app.debugDescription)
-    }
-
-    /// An issue begins new work in its own project (the fixture of the flow
-    /// above): its words stand in the field, the way back leads to the issue,
-    /// and what was being written before is in the field the next time.
-    func testAnIssueBeginsNewWorkAndTheWayBackIsTheIssue() throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_ISSUES"] == "1" else {
-            throw XCTSkip(
-                "Use MS_TEST_ISSUES=1 MS_TEST_GH=lab MS_TEST_STAND_INS=1 MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round.")
-        }
-        try start(list: true)
-        newWork().typeText("Words of my own")
-        // On an open Duo the keyboard lies over the places.
-        keyboardDown()
-        showList()
-        homeTab("issues")
-        let issue = app.buttons["issue-41"].firstMatch
-        XCTAssertTrue(issue.waitForExistence(timeout: 30), app.debugDescription)
-        issue.tap()
-        XCTAssertTrue(element("issue-start").waitForExistence(timeout: 10), app.debugDescription)
-        element("issue-start").tap()
-        let field = element("new-workspace-task")
-        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(holds(field, "#41"), app.debugDescription)
-        capture("New work from an issue", fold: false)
-        // A narrow screen goes back to it; beside a list its place does.
-        let back = app.buttons["new-workspace-back"].firstMatch
-        if back.exists { back.tap() } else { homeTab("issues") }
-        XCTAssertTrue(element("issue-page").waitForExistence(timeout: 10), app.debugDescription)
-        homeTab("agents")
-        XCTAssertTrue(holds(newWork(), "Words of my own"), app.debugDescription)
     }
 
     /// Scheduled Tasks (2b): every task of the computer with its next run
@@ -8537,7 +8404,7 @@ final class Flows: XCTestCase {
         capture("iPad, a chat at work", fold: false)
     }
 
-    /// One of the window's five places (0.32), back from what was pushed
+    /// One of the window's four places (0.32), back from what was pushed
     /// over it first: a narrow screen hides the places under the work.
     private func homeTab(_ name: String) {
         let tab = place(name)
@@ -8556,7 +8423,6 @@ final class Flows: XCTestCase {
         let places: [String: ([String], String)] = [
             "agents": (["Agents", "Ajanlar"], "sparkle"), "inbox": (["Notifications", "Bildirimler"], "bell"),
             "tasks": (["Tasks", "Görevler"], "clock"),
-            "issues": (["Issues", "Issue’lar"], "smallcircle.filled.circle"),
             "more": (["More", "Diğer"], "square.grid.2x2"),
         ]
         let (words, symbol) = places[name] ?? ([name], name)
@@ -8571,9 +8437,7 @@ final class Flows: XCTestCase {
         backToList()
         sleep(1)
         capture("Tabs, the list" + said, fold: false)
-        for (tab, name) in [
-            ("more", "More"), ("inbox", "Notifications"), ("tasks", "Tasks"), ("issues", "Issues"),
-        ] {
+        for (tab, name) in [("more", "More"), ("inbox", "Notifications"), ("tasks", "Tasks")] {
             let button = place(tab)
             if button.waitForExistence(timeout: 5) {
                 button.tap()
@@ -8632,34 +8496,6 @@ final class Flows: XCTestCase {
             capture("What the keys' Add offers" + said, fold: false)
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
         }
-    }
-
-    /// Issues (2b), of shop: its list, and an issue's page with its words,
-    /// its comments and Start a Workspace. GitHub is the lab's stand-in.
-    private func issuePictures() {
-        backToList()
-        // Its row is far down, and the list loads those in sight.
-        let list = app.collectionViews.containing(NSPredicate(format: "identifier BEGINSWITH 'workspace-row-'"))
-            .firstMatch
-        let shop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
-            .containing(NSPredicate(format: "label == 'Draw less'")).firstMatch
-        for _ in 0..<4 where !shop.waitForExistence(timeout: 1) { list.swipeUp() }
-        openPlayed("Draw less", chat: false)
-        guard let issues = menuItem("workspace-issues", "Issues") else { return XCTFail(app.debugDescription) }
-        issues.tap()
-        let row = app.descendants(matching: .any)["issue-41"].firstMatch
-        guard row.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
-        sleep(2)
-        capture("Issues", fold: false)
-        row.tap()
-        let page = element("issue-page")
-        XCTAssertTrue(page.waitForExistence(timeout: 15), app.debugDescription)
-        sleep(3)
-        capture("An issue", fold: false)
-        for _ in 0..<2 { page.swipeUp() }
-        sleep(1)
-        capture("An issue, its comments", fold: false)
-        homeTab("agents")
     }
 
     /// The pull request of shop's branch from its Changes: a check that

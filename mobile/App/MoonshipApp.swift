@@ -109,7 +109,7 @@ struct WindowRoot: View {
         return Space(count: node.ids.count, book: book, preview: false)
     }
 
-    /// One frame everywhere (0.32): the system's tab view of the five
+    /// One frame everywhere (0.32): the system's tab view of the four
     /// places, which it draws in a Duo's side column and along an iPhone's
     /// foot. Each place is a split view of its list and what a row opens.
     private var workspace: some View {
@@ -141,8 +141,6 @@ struct WindowRoot: View {
             work(in: .inbox) { InboxPage() }
         case .tasks:
             TasksPage(hinge: listToHinge)
-        case .issues:
-            IssuesPage(hinge: listToHinge)
         case .more:
             MorePage(hinge: listToHinge)
         }

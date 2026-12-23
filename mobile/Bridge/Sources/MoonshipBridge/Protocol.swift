@@ -779,6 +779,6 @@ extension Request {
     static let longVerbs: Set<String> = [
         "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
         "write-stop", "replace", "replace-undo", "ship", "pr", "pr-choices", "bases", "commits", "upload-part",
-        "conversations", "resume", "find", "tasks", "issues",
+        "conversations", "resume", "find", "tasks",
     ]
 }

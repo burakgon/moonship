@@ -202,7 +202,7 @@
         /// STEP[,STEP…]` sets the window's own navigation once the computer
         /// has listed its Terminals, one step after the other.
         ///
-        /// - `list`, `place:agents|inbox|tasks|issues|more`: the list column,
+        /// - `list`, `place:agents|inbox|tasks|more`: the list column,
         ///   the place in front.
         /// - `chat[:NAME]`, `terminal[:NAME]`: that Terminal in front as its
         ///   chat or as its Terminal. NAME is part of its title, any case;
@@ -236,11 +236,10 @@
         /// - `offline`: the computer in front is no longer reached.
         /// - `none`: no tab of it is in front, as where none is open; how it
         ///   stands then: a `net:` after it.
-        /// - `task[:NAME]`, `issue[:NUMBER]`: that one's page, NAME part of the
-        ///   task's; none: the first. After `place:` and a `wait`: they are
-        ///   among those their place has read.
-        /// - `sheet:new-task|edit-task|new-issue|comment`: the form of a task or
-        ///   an issue; the task and the issue whose page is open.
+        /// - `task[:NAME]`: its page, NAME part of its name; none: the first.
+        ///   After `place:` and a `wait`: it is among those its place has read.
+        /// - `sheet:new-task|edit-task`: the form of a task; the one whose page
+        ///   is open.
         /// - `wait:MS`: a pause between two steps.
         ///
         /// A step that cannot be taken writes why to the app's tmp/MoonshipRoute.txt.
@@ -419,12 +418,6 @@
                         return "no task is open"
                     }
                     editTask(task, on: host)
-                case "new-issue":
-                    guard let project = issuesPlace.project else { return "no project" }
-                    issuesPlace.writing.begin(in: project)
-                case "comment":
-                    guard let issue = issuesPlace.chosen else { return "no issue is open" }
-                    issuesPlace.writing.openComment(on: issue)
                 default: return openAdding(value)
                 }
             case "task":
@@ -433,13 +426,6 @@
                     let task = tasks.first(where: { value.isEmpty || $0.name.localizedCaseInsensitiveContains(value) })
                 else { return "no task \(value)" }
                 openTask(task.id, on: host)
-            case "issue":
-                guard let project = issuesPlace.project else { return "no project" }
-                let issues = issuesPlace.book(project).listing?.issues ?? []
-                guard let issue = issues.first(where: { value.isEmpty || String($0.number) == value }) else {
-                    return "no issue \(value)"
-                }
-                openIssue(IssueAt(project: project, number: issue.number))
             case "find":
                 // Find with its words, at the foot of what is in front.
                 guard let terminal = host.selectedTerminal else { return "no Terminal in front" }

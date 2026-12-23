@@ -114,7 +114,6 @@ final class Fleet {
     let taskDraft = TaskDraft()
     /// What the Tasks place has open.
     let tasksPlace = TasksPlace()
-    let issuesPlace = IssuesPlace()
     let morePlace = MorePlace()
     /// What is being written in the window's sheets and questions.
     let forms = FormWords()
@@ -328,6 +327,7 @@ final class Fleet {
             windows.attach(self)
             registered = true
             started = true
+            forgetIssues()
             restoreNewWork()
             let last = UserDefaults.standard.string(forKey: "last-computer")
             let requested = computers.first { target?.resolves($0.profile) == true }

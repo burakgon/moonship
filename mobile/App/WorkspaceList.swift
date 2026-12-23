@@ -998,10 +998,10 @@ struct WorkspaceList: View {
             .accessibilityIdentifier("workspace-row-" + entry.project)
             .accessibilityActions {
                 if folds { Button(foldWord, action: fold) }
-                if acts { actions(entry, host, heading: true) }
+                if acts { actions(entry, host) }
             }
             .contextMenu {
-                if acts { actions(entry, host, heading: true) }
+                if acts { actions(entry, host) }
                 if folds {
                     Section {
                         Button(
@@ -1313,10 +1313,9 @@ struct WorkspaceList: View {
     }
 
     /// What a workspace's row offers past its marks: the row itself, what
-    /// starts from it, and taking it away. A project's heading also offers
-    /// its issues.
+    /// starts from it, and taking it away.
     @ViewBuilder private func actions(
-        _ entry: ListEntry, _ host: Computer, heading: Bool = false, mute: MarkedRow? = nil
+        _ entry: ListEntry, _ host: Computer, mute: MarkedRow? = nil
     ) -> some View {
         let row = entry.row
         if let item = row.workspace {
@@ -1342,11 +1341,6 @@ struct WorkspaceList: View {
                 if host.projects.canStart(in: item) {
                     Button("New Workspace from Here…", systemImage: "arrow.triangle.branch") {
                         fleet.startWork(on: host, in: item)
-                    }
-                }
-                if heading, host.doesWork, item.isGit {
-                    Button("Issues", systemImage: "smallcircle.filled.circle") {
-                        fleet.openIssues(of: item.root, on: host)
                     }
                 }
             }

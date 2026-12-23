@@ -344,7 +344,7 @@ struct ShipWatch: Equatable {
 }
 
 /// The session's "…" (0.33), one system menu: the workspace's three places,
-/// its issues, what the tab in front has, then renaming and closing it.
+/// what the tab in front has, then renaming and closing it.
 /// Kept apart from changes around it, as `PaneOptions` is: an open submenu
 /// closes when its menu is built anew.
 struct SessionMenu: View, Equatable {
@@ -371,12 +371,6 @@ struct SessionMenu: View, Equatable {
                     fleet.open(.pull, of: terminal.id, on: host)
                 }
                     .accessibilityIdentifier("workspace-pull")
-            }
-        }
-        if let root = item?.root, host.doesWork {
-            Section {
-                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.openIssues(of: root, on: host) }
-                    .accessibilityIdentifier("workspace-issues")
             }
         }
         Section {

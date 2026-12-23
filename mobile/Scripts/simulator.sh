@@ -275,8 +275,8 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
         done
         # MS_TEST_GH=lab (2b): shop, a project at GitHub whose branch topic
         # has pull request #128, with a failed check and a reviewer's
-        # question; its three issues. GitHub is the lab's printing stand-in
-        # (lab-gh), first in the Core's PATH: no network, nothing written.
+        # question. GitHub is the lab's printing stand-in (lab-gh), first in
+        # the Core's PATH: no network, nothing written.
         if [[ "${MS_TEST_GH:-}" == lab && "${MS_TEST_STAND_INS:-}" == 1 ]]; then
             install -m 700 "$lab_gh" "$MS_TEST_DIR/stand-ins/gh"
             echo "gh -> $(command -v gh) (the lab's: it prints fixed answers)"
@@ -347,22 +347,6 @@ PULL
             # once, as where a person opens its page, and lists it from then on.
             fixture projects pull-page "$(listed folder "$shop" id)" >/dev/null ||
                 echo "The lab could not read its pull request." >&2
-            # MS_TEST_ISSUES=1: an agent at work on issue #33 in a workspace
-            # made for it, and an issue an agent wrote in a Terminal, which
-            # waits for the person to send it.
-            if [[ "${MS_TEST_ISSUES:-}" == 1 ]]; then
-                fixture projects create "$(listed folder "$shop" id)" "Issue #33: Idle panes redraw every frame" >/dev/null
-                talk "$(listed name "Issue #33: Idle panes redraw every frame" folder)" claude-code working \
-                    "Idle panes redraw every frame" "Reading pane.rs" "" "" >/dev/null
-                drafted=$(cd "$shop" && "$MS_TEST_BIN" open --tab -- /bin/sh -c \
-                    'printf "\033]7501;state=working:app=codex\007"; sleep 1; MOONSHIP_RESTORE=$1 "$0" issues new "Cover list jumps when the keyboard closes" --body "Close the keyboard on the cover: the list jumps by its height."; exec sleep 9' \
-                    "$MS_TEST_BIN" "$MOONSHIP_RESTORE")
-                for _ in {1..80}; do
-                    if grep -rqs "Cover list jumps" "${MOONSHIP_RESTORE%/*}/issue-drafts"; then break; fi
-                    sleep .1
-                done
-                fixture close "$drafted"
-            fi
         fi
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")

@@ -47,9 +47,8 @@ Settings › Computers and Phones on the Mac. Screens need Direct.
 **Agents** holds every computer's workspaces and agents under their
 projects. With several computers each has a heading with a green dot, or
 **Offline** and **Connect**. Beside it are **Notifications**, with who waits
-for you and what happened; **Tasks**, the scheduled ones; **Issues**, a
-project's on GitHub; and **More**, with pull requests, projects, computers,
-Usage and Settings.
+for you and what happened; **Tasks**, the scheduled ones; and **More**, with
+pull requests, projects, computers, Usage and Settings.
 
 A row has the agent's mark, its name and what it last said. At the right: a
 ring while it works, amber when it waits for you, a green check when it is
@@ -83,13 +82,13 @@ its plan. A profile is made and changed in **Agents**, on a computer.
 project's first, with a search over it: a tap goes on with one, as a chat
 where its agent can be one, and a long press opens it in a terminal.
 
-**…** holds Changes, Files, Pull Request, Issues and Find, then Browser,
-Screens and Full Screen, or a chat's Actions and About, then Rename Tab… and
-Close Tab. Closing asks only when something would be lost: a program at work,
-its helpers, which close with it unless you keep them, or words you did not
-send. **Undo** then stands for a few seconds, over the list too. Going on to
-something else, or to another app, closes the tab at once; when the connection
-is lost first, the phone says that it was not closed.
+**…** holds Changes, Files, Pull Request and Find, then Browser, Screens and
+Full Screen, or a chat's Actions and About, then Rename Tab… and Close Tab.
+Closing asks only when something would be lost: a program at work, its
+helpers, which close with it unless you keep them, or words you did not send.
+**Undo** then stands for a few seconds, over the list too. Going on to
+something else, or to another app, closes the tab at once; when the
+connection is lost first, the phone says that it was not closed.
 
 ## Chat
 
@@ -239,7 +238,7 @@ cargo +1.100.1 test --locked --release -p moonship-mobile
 The unit tests hold the list, names and settings to the desktop's rules
 and to settings saved by earlier versions. The flows open a workspace, go
 back with the edge swipe, start a workspace, commit from Changes and
-visit Notifications, Tasks, Issues and a wide screen. `MS_TEST_BIN` picks
-the Moonship serving the test computer; Changes and New Workspace need one
+visit Notifications, Tasks and a wide screen. `MS_TEST_BIN` picks the
+Moonship serving the test computer; Changes and New Workspace need one
 that knows `projects ship`. `verify.sh` checks a signed build, its
 Turkish strings and its licenses.

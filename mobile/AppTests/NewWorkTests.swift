@@ -62,7 +62,7 @@ import Testing
 
     // MARK: Words are never lost
 
-    @Test func whatWasBeingWrittenWaitsWholeWhileAnIssuesWordsAreInTheField() throws {
+    @Test func whatWasBeingWrittenWaitsWholeWhileTheWordsOfAStartAreInTheField() throws {
         let (fleet, host) = try window()
         let draft = fleet.startDraft
         let picture = Attachment(bytes: Data([1]), name: "a.png")
@@ -73,27 +73,29 @@ import Testing
         draft.chat = false
         draft.place = .from("topic")
 
-        fleet.startWork(
-            on: host, in: try item("notes", on: host), with: "Issue #4",
-            files: [Attachment(bytes: Data(), name: "b.png")])
-        #expect(draft.words == "Issue #4" && draft.files.map(\.name) == ["b.png"])
+        let notes = try item("notes", on: host)
+        let failed = start(
+            StartAsk(
+                words: "Write it down", files: [Attachment(bytes: Data(), name: "b.png")], computer: host.id,
+                source: notes), on: host, in: notes)
+        failed.failure = "No room."
+        host.projects.starts = [failed]
+        fleet.open(failed)
+        #expect(draft.words == "Write it down" && draft.files.map(\.name) == ["b.png"])
         #expect(draft.source?.id.word == "notes" && draft.agent == nil && draft.place == nil)
-        // The keyboard stays down: the words were not written here.
+        // The keyboard stays down: they are read first.
         #expect(!draft.typing && fleet.newWork)
 
-        // Left as it was given: the person's own come back, all of it.
+        // Left: what was being written comes back, all of it.
         fleet.leaveNewWork()
         #expect(draft.words == "Fix the flicker" && draft.files.map(\.id) == [picture.id])
         #expect(draft.source?.id.word == "orbit" && draft.agent == "codex" && draft.chat == false)
         #expect(draft.place == .from("topic"))
 
-        // Something was written to them: they are the person's, and stay.
-        fleet.startWork(on: host, in: try item("notes", on: host), with: "Issue #4", files: [])
+        // Written anew and sent: it does so too.
+        fleet.open(failed)
         draft.words += " on the cover too"
-        fleet.leaveNewWork()
-        #expect(draft.words == "Issue #4 on the cover too")
-        // Sent, the ones before them come back.
-        draft.went(start(draft.ask, on: host, in: try item("notes", on: host)), noted: false)
+        draft.went(start(draft.ask, on: host, in: notes), noted: false)
         #expect(draft.words == "Fix the flicker" && draft.agent == "codex")
     }
 
@@ -267,16 +269,11 @@ import Testing
             back.hold(StartNow(again))
             #expect(StartNow(again).source == (try item("retry", on: same)) && back.place == .from("topic"))
 
-            // An issue's words are not the person's: they are not kept.
-            again.startWork(on: same, in: try item("notes", on: same), with: "Issue #4", files: [])
-            let (third, there) = reopened(host, after: again)
-            #expect(third.startDraft.words == "Half a thought")
             // Two of them: the last written first, then the one before it.
-            there.projects.take(try rows(), on: there)
-            third.startWork(on: there, in: try item("notes", on: there), with: "Issue #4", files: [])
-            third.startDraft.words = "Issue #4, first"
-            let last = reopened(host, after: third).0.startDraft
-            #expect(last.words == "Issue #4, first" && last.source?.project == "notes" && last.place == nil)
+            again.startWork(on: same, in: try item("notes", on: same))
+            again.startDraft.words = "Write it down"
+            let last = reopened(host, after: again).0.startDraft
+            #expect(last.words == "Write it down" && last.source?.project == "notes" && last.place == nil)
             let sent = start(last.ask, on: same, in: try item("notes", on: same))
             last.went(sent, noted: true)
             #expect(last.words == "Half a thought" && last.agent == "claude@work" && last.place == .from("topic"))
@@ -734,7 +731,8 @@ import Testing
         draft.chat = false
         draft.model = ModelSelection(id: "claude-haiku-5-5")
         draft.place = .from("topic")
-        fleet.startWork(on: host, in: try item("notes", on: host), with: "Issue #4", files: [])
+        fleet.startWork(on: host, in: try item("notes", on: host))
+        draft.words = "Write it down"
         // Its computer notes what it started: that is for an empty field.
         draft.went(start(draft.ask, on: host, in: try item("notes", on: host)), noted: true)
         #expect(draft.words == "Fix the flicker" && draft.agent == "claude@work" && draft.chat == false)
@@ -765,8 +763,8 @@ import Testing
             }
         ])
         #expect(draft.reading == 1 && !StartNow(fleet).ready && !draft.empty)
-        // Others' words come: the picture is not theirs.
-        fleet.startWork(on: host, in: try item("notes", on: host), with: "Issue #4", files: [])
+        // The words of another project come: the picture is not theirs.
+        fleet.startWork(on: host, in: try item("notes", on: host))
         #expect(draft.reading == 0)
         finish.yield()
         for _ in 0..<200 where !read { try await Task.sleep(for: .milliseconds(5)) }
@@ -1748,7 +1746,10 @@ import Testing
         // The words keep it while the page is left, and while others' stand
         // in the field: those begin as the project was last started by then.
         fleet.leaveNewWork()
-        fleet.startWork(on: host, in: try item("orbit", on: host), with: "Close #7", files: [])
+        let orbit = try item("orbit", on: host)
+        let failed = start(StartAsk(words: "Close it", computer: host.id, source: orbit), on: host, in: orbit)
+        failed.failure = "No room."
+        fleet.open(failed)
         draft.hold(StartNow(fleet))
         #expect(StartNow(fleet).agent == "claude@work")
         fleet.leaveNewWork()
@@ -1861,12 +1862,12 @@ import Testing
 
     @Test func thePageStandsWhereTheSessionDoesAndGoesBackToWhereItWasOpened() async throws {
         let (fleet, host) = try window()
-        fleet.homeTab = .issues
+        fleet.homeTab = .tasks
         fleet.compactColumn = .detail
-        fleet.startWork(on: host, in: try item("orbit", on: host), with: "Issue #4", files: [])
+        fleet.startWork(on: host, in: try item("orbit", on: host))
         #expect(fleet.newWork && fleet.homeTab == .agents && fleet.compactColumn == .detail && !fleet.showsDetail)
         fleet.backFromNewWork()
-        #expect(!fleet.newWork && fleet.homeTab == .issues)
+        #expect(!fleet.newWork && fleet.homeTab == .tasks)
 
         // Over a session on a narrow screen: back to it, never to the list.
         fleet.homeTab = .agents
@@ -1983,7 +1984,7 @@ import Testing
     @Test func backToAnotherPlaceLeavesTheAgentsPlaceAsItWas() throws {
         let (fleet, host) = try window()
         let orbit = try item("orbit", on: host)
-        for place in [HomeTab.issues, .more] {
+        for place in [HomeTab.tasks, .more] {
             for column in [NavigationSplitViewColumn.sidebar, .detail] {
                 fleet.go(to: .agents)
                 fleet.compactColumn = column

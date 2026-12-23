@@ -52,8 +52,8 @@ Direct ister.
 projelerinin altında gösterir. Birden çok bilgisayarınız varsa her birinin
 başlığında yeşil bir nokta ya da **Çevrimdışı** ve **Bağlan** durur.
 Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
-zamanlanmış işlerle **Görevler**, bir projenin GitHub’daki **Issue’lar**’ı ve
-pull request’ler, projeler, bilgisayarlar, kullanım ve ayarlarla **Diğer**.
+zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
+kullanım ve ayarlarla **Diğer**.
 
 Bir satırda ajanın işareti, adı ve son söylediği yer alır. Sağda: çalışırken
 bir halka, sizi beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir
@@ -89,14 +89,14 @@ sınırları. Profiller bir bilgisayarda, **Agents**’ta eklenir ve değiştiri
 bu projeninkileri, üstünde bir aramayla listeler: dokununca konuşma, ajanı
 yapabiliyorsa sohbet olarak sürer; uzun basınca bir terminalde açılır.
 
-**…** içinde Değişiklikler, Dosyalar, Pull Request, Issue’lar ve Bul, sonra
-Tarayıcı, Ekranlar ve Tam Ekran, bir sohbette bunların yerine Eylemler ve
-Hakkında, en sonda da Yeniden Adlandır… ve Sekmeyi Kapat bulunur. Kapatmak
-yalnızca bir şey kaybolacaksa sorar: çalışan bir program, siz alıkoymazsanız
-onunla birlikte kapanan yardımcıları ya da göndermediğiniz sözler. Sonra
-birkaç saniye, listenin üstünde de, **Geri Al** durur. Başka bir işe ya da
-başka bir uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı koparsa
-telefon sekmenin kapatılmadığını söyler.
+**…** içinde Değişiklikler, Dosyalar, Pull Request ve Bul, sonra Tarayıcı,
+Ekranlar ve Tam Ekran, bir sohbette bunların yerine Eylemler ve Hakkında, en
+sonda da Yeniden Adlandır… ve Sekmeyi Kapat bulunur. Kapatmak yalnızca bir şey
+kaybolacaksa sorar: çalışan bir program, siz alıkoymazsanız onunla birlikte
+kapanan yardımcıları ya da göndermediğiniz sözler. Sonra birkaç saniye,
+listenin üstünde de, **Geri Al** durur. Başka bir işe ya da başka bir
+uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı koparsa telefon
+sekmenin kapatılmadığını söyler.
 
 ## Sohbet
 
@@ -237,4 +237,4 @@ Komutlar [İngilizce rehberde](README.md#verification). Birim testleri
 listeyi, adları ve ayarları masaüstünün kurallarına ve önceki sürümlerin
 kaydettiği ayarlara göre denetler. Akışlar bir çalışma alanını açar,
 kenardan kaydırarak geri döner, yeni iş başlatır, Değişiklikler’den commit
-eder; Bildirimler’i, Görevler’i, Issue’lar’ı ve geniş bir ekranı ziyaret eder.
+eder; Bildirimler’i, Görevler’i ve geniş bir ekranı ziyaret eder.

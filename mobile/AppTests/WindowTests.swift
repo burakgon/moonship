@@ -489,19 +489,19 @@ final class WindowTests: XCTestCase {
         }
         try await settled("As it begins")
         for turn in 1...2 {
-            for place in [HomeTab.issues, .more, .tasks, .inbox] {
+            for place in [HomeTab.more, .tasks, .inbox] {
                 try await leave(for: place)
                 fleet.go(to: .agents)
                 try await settled("Back from \(place), \(turn)")
             }
         }
         // Opened from another place, with a session left in its own.
-        try await leave(for: .issues)
+        try await leave(for: .more)
         fleet.go(to: .inbox)
-        try await settled("The Inbox after Issues", session: false)
-        try await leave(for: .issues)
+        try await settled("The Inbox after More", session: false)
+        try await leave(for: .more)
         fleet.select(host, 1)
-        try await settled("Opened from Issues")
+        try await settled("Opened from More")
         // Search asks for the list as its place comes back.
         try await leave(for: .tasks)
         fleet.homeTab = .agents

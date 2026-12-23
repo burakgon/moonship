@@ -127,13 +127,13 @@ import UIKit
         defer { fleet.shutdown() }
         fleet.show(hosts[0])
         #expect(fleet.homeTab == .agents && fleet.showsDetail)
-        for other in [HomeTab.issues, .tasks, .more] {
+        for other in [HomeTab.tasks, .more] {
             fleet.go(to: other)
             #expect(!fleet.showsDetail && fleet.column(of: .agents) == .detail, "Nothing changes out of sight")
             fleet.go(to: .agents)
             #expect(fleet.showsDetail && hosts[0].showing)
         }
-        fleet.go(to: .issues)
+        fleet.go(to: .tasks)
         fleet.go(to: .inbox)
         #expect(!fleet.showsDetail && fleet.column(of: .inbox) == .sidebar && fleet.column(of: .agents) == .detail)
         fleet.go(to: .agents)
@@ -150,6 +150,19 @@ import UIKit
         #expect(fleet.showsDetail)
         fleet.resize(false)
         #expect(fleet.homeTab == .inbox && fleet.showsDetail)
+    }
+
+    /// The window has four places, and what the one of issues kept on the
+    /// phone goes with it.
+    @Test func nothingOfThePlaceOfIssuesStays() {
+        let (fleet, _) = window("Studio")
+        defer { fleet.shutdown() }
+        let store = UserDefaults.standard
+        store.set(Data([1]), forKey: "issue-words")
+        store.set(Data([2]), forKey: "issues-project")
+        fleet.forgetIssues()
+        #expect(store.object(forKey: "issue-words") == nil && store.object(forKey: "issues-project") == nil)
+        #expect(HomeTab.allCases == [.agents, .inbox, .tasks, .more])
     }
 
     /// Of a computer that is not reached one Connect is in sight: the page

@@ -901,8 +901,7 @@
 "Filter" = "Filtrele";
 "Snoozed" = "Ertelenenler";
 
-/* 0.29 (2b): scheduled tasks, issues, a repository with no remote */
-"Issues" = "Issue’lar";
+/* 0.29 (2b): scheduled tasks, a repository with no remote */
 "More" = "Diğer";
 "Running now" = "Şimdi çalışıyor";
 "No more runs" = "Başka çalıştırma yok";
@@ -948,57 +947,13 @@
 "Caught up" = "Telafi edildi";
 "After the last" = "Öncekinden sonra";
 "Its words wait in the conversation’s queue." = "Sözleri konuşmanın kuyruğunda bekliyor.";
-"Open a folder of a project on GitHub first: its issues show here." = "Önce GitHub’daki bir projenin klasörünü açın: issue’ları burada görünür.";
-"Update Moonship on that computer to see its issues here." = "Issue’larını burada görmek için o bilgisayardaki Moonship’i güncelleyin.";
-"issue.open" = "Açık";
-"Open and Closed" = "Açık ve Kapalı";
-"Whose" = "Kimin";
-"Everyone’s" = "Herkesin";
-"Opened by Me" = "Benim Açtıklarım";
-"Assigned to Me" = "Bana Atananlar";
-"Label" = "Etiket";
-"Any Label" = "Tüm Etiketler";
-"No issues here" = "Burada issue yok";
-"No issue fits these filters" = "Bu süzgeçlere uyan issue yok";
-"1 comment" = "1 yorum";
-"%lld comments" = "%lld yorum";
-"New Issue" = "Yeni Issue";
 "Reading…" = "Okunuyor…";
-"Closed as not planned" = "Planlanmadığı için kapatıldı";
-"Assigned to %@" = "Atanan: %@";
-"Milestone: %@" = "Kilometre taşı: %@";
-"Worked on in %@" = "Üzerinde çalışılan yer: %@";
-"Open Its Workspace" = "Çalışma Alanını Aç";
-"Start Another" = "Bir Tane Daha Başlat";
-"Start a Workspace" = "Bu Issue ile Başlat";
-"Close as Done" = "Tamamlandı Olarak Kapat";
-"Close as Not Planned" = "Planlanmadı Olarak Kapat";
 "Reopen" = "Yeniden Aç";
-"Assign to Me" = "Bana Ata";
-"Unassign Me" = "Atamamı Kaldır";
 "Closing…" = "Kapatılıyor…";
-"Reopening…" = "Yeniden açılıyor…";
-"Assigning it to you…" = "Size atanıyor…";
-"Taking you off it…" = "Atamanız kaldırılıyor…";
-"Changing its labels…" = "Etiketleri değiştiriliyor…";
 "Commenting…" = "Yorum gönderiliyor…";
 "Commented." = "Yorum gönderildi.";
-"Closed." = "Kapatıldı.";
-"Reopened." = "Yeniden açıldı.";
-"Assigned to you." = "Size atandı.";
-"No longer assigned to you." = "Artık size atanmış değil.";
-"Labels changed." = "Etiketler değiştirildi.";
-"No description." = "Açıklama yok.";
-"Its pictures show on GitHub." = "Resimleri GitHub’da görünür.";
-"1 earlier comment is on GitHub." = "Önceki 1 yorum GitHub’da.";
-"%lld earlier comments are on GitHub." = "Önceki %lld yorum GitHub’da.";
-"Write a comment" = "Yorum yazın";
 "Comment" = "Yorum Yap";
 "Description" = "Açıklama";
-"Steps to see it, and what you expected" = "Ne oluyor, ne olmalı, nasıl görülür";
-"Make Issue" = "Issue Oluştur";
-"An issue needs a title." = "Issue’nun bir başlığı olmalı.";
-"Drafted by %@. Nothing goes to GitHub until you press Make Issue." = "Taslağı yazan: %@. Issue Oluştur’a basana kadar GitHub’a hiçbir şey gitmez.";
 "Discard Draft" = "Taslağı Sil";
 "Cut short after %@" = "%@ sonra yarıda kesildi";
 "Cut short" = "Yarıda kesildi";
@@ -1063,8 +1018,7 @@
 "Update Moonship there to schedule tasks on it." = "Orada görev zamanlamak için oradaki Moonship’i güncelleyin.";
 "Repeat This…" = "Bunu Tekrarla…";
 
-/* 0.30: an issue's pictures go with a workspace started from it */
-"Getting Its Pictures…" = "Resimleri Alınıyor…";
+/* 0.30: files go with the words of new work */
 "Choose an agent for the files to go to." = "Dosyaların gideceği bir ajan seçin.";
 "That is too long for a first message. Shorten it." = "Bu, ilk mesaj için çok uzun. Kısaltın.";
 "That is too long for a first message. Shorten it, or start it as a chat." = "Bu, ilk mesaj için çok uzun. Kısaltın ya da sohbet olarak başlatın.";
@@ -1154,7 +1108,6 @@
 "Close Tab" = "Sekmeyi Kapat";
 /* The frame: what a place shows beside its list before a row is chosen. */
 "Choose a task" = "Bir görev seçin";
-"Choose an issue" = "Bir issue seçin";
 "Choose a row" = "Bir satır seçin";
 /* Carried from build 128: leaving the edit of a waiting message. */
 "Cancel Edit" = "Düzenlemekten Vazgeç";
@@ -1453,7 +1406,7 @@
 "in %@" = "%@ içinde";
 "That line is no longer in the diff. Press the line you mean now." = "O satır artık farkta yok. Şimdi hangi satırsa ona basın.";
 
-/* Notifications, Tasks and Issues as places of their own, with their pages and forms */
+/* Notifications and Tasks as places of their own, with their pages and forms */
 "inbox.waiting" = "Sizi bekleyenler";
 "What happened" = "Olup bitenler";
 "Muted" = "Susturuldu";
@@ -1493,25 +1446,6 @@
 "Check First is a command run in the project’s folder: the run goes only where it succeeds." = "Önce Denetle, projenin klasöründe çalışan bir komuttur: çalıştırma yalnızca o başarılı olursa gider.";
 "No run of it is ahead: it would go only when you press Run Now." = "Önünde bir çalıştırma yok: yalnızca Şimdi Çalıştır’a basınca çalışır.";
 "Discard what you wrote?" = "Yazdıklarınız silinsin mi?";
-"issues.show" = "Göster";
-"%@ ago" = "%@ önce";
-"%@ is working" = "%@ çalışıyor";
-"%@ waits for you" = "%@ sizi bekliyor";
-"%@ stopped with an error" = "%@ bir hatayla durdu";
-"has a workspace" = "çalışma alanı var";
-"An agent wrote it; it waits for you to send it" = "Bir ajan yazdı; göndermenizi bekliyor";
-"A program wrote it; it waits for you to send it" = "Bir program yazdı; göndermenizi bekliyor";
-"Give to an Agent" = "Ajana Ver";
-"No open issues" = "Açık issue yok";
-"No project on GitHub" = "GitHub’da proje yok";
-"%@ is not on GitHub" = "%@ GitHub’da değil";
-"Comments · %lld" = "Yorumlar · %lld";
-"Comment on #%@" = "#%@ için yorum";
-"Labels" = "Etiketler";
-"Issue #%@ was made." = "#%@ numaralı issue oluşturuldu.";
-"Discard Draft…" = "Taslağı Sil…";
-"Discard the draft “%@”?" = "“%@” taslağı silinsin mi?";
-"It arrived as you first wrote it. Press again to send this too." = "İlk yazdığınız hâliyle ulaşmış. Bunu da göndermek için yeniden basın.";
 /* Files: a folder and what is found in its project, files on their way to and from the computer, and a file open to read and to change, with its draft. */
 "files.home" = "Ev";
 "files.show.hidden" = "Gizli Dosyaları Göster";

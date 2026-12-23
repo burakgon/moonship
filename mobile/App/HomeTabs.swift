@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The five places of the window (0.32), each said in a word: the agents'
-/// list, notifications, scheduled tasks, issues, and the rest. The system
-/// draws them: in a Duo's side column, along an iPhone's foot.
+/// The four places of the window (0.32), each said in a word: the agents'
+/// list, notifications, scheduled tasks, and the rest. The system draws
+/// them: in a Duo's side column, along an iPhone's foot.
 enum HomeTab: String, CaseIterable, Identifiable {
-    case agents, inbox, tasks, issues, more
+    case agents, inbox, tasks, more
     var id: Self { self }
 
     var title: LocalizedStringKey {
@@ -12,7 +12,6 @@ enum HomeTab: String, CaseIterable, Identifiable {
         case .agents: "Agents"
         case .inbox: "Notifications"
         case .tasks: "Tasks"
-        case .issues: "Issues"
         case .more: "More"
         }
     }
@@ -22,7 +21,6 @@ enum HomeTab: String, CaseIterable, Identifiable {
         case .agents: "sparkle"
         case .inbox: "bell"
         case .tasks: "clock"
-        case .issues: "smallcircle.filled.circle"
         case .more: "square.grid.2x2"
         }
     }
@@ -30,6 +28,13 @@ enum HomeTab: String, CaseIterable, Identifiable {
     /// The places whose rows open the work: it stands beside their list, or
     /// over it on a narrow screen.
     var holdsWork: Bool { self == .agents || self == .inbox }
+}
+
+extension Fleet {
+    /// The place of issues is gone: nothing it kept on the phone stays.
+    func forgetIssues() {
+        for key in ["issue-words", "issues-project"] { UserDefaults.standard.removeObject(forKey: key) }
+    }
 }
 
 /// A place (0.32): its list, and what a row opens. Where the window is

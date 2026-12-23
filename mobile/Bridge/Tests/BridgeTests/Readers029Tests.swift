@@ -481,78 +481,6 @@ private func line(_ json: String) -> [String: ChatValue] {
         // A plan's stop is no failure; a person's is no plan's.
         #expect(runs[0].byPlan && !runs[1].byPlan && runs[2].count == 12 && runs[2].terminal == 7 && runs[2].session == "abc")
     }
-
-    @Test func aProjectsIssuesAndAnIssueReadAreReadMemberByMember() throws {
-        let listing = try #require(IssueListing(.object(line(#"""
-            {"version":1,"repo":"dana/orbit","viewer":"dana","count":2,"issues":[
-              {"number":41,"title":"Crash on start","state":"open","url":"https://github.com/dana/orbit/issues/41","author":"lee",
-               "created":1796900000,"labels":[{"name":"bug","color":"d73a4a"},{"name":"odd","color":"zz"},{"color":"fff"}],"assignees":["dana",3],"comments":4},
-              {"number":0,"title":"No number"},{"number":7}],
-             "labels":[{"name":"bug","color":"d73a4a"}],"milestones":["1.0"]}
-            """#))))
-        #expect(listing.issues.map(\.number) == [41] && listing.count == 2 && listing.milestones == ["1.0"])
-        let row = listing.issues[0]
-        #expect(row.open && row.commentCount == 4 && row.labels.map(\.color) == ["d73a4a", ""] && row.assignees == ["dana"])
-
-        let view = try #require(IssueView(.object(line(#"""
-            {"version":1,"repo":"dana/orbit","viewer":"dana","issue":{"number":41,"title":"Crash on start","state":"closed","reason":"not_planned",
-              "url":"https://github.com/dana/orbit/issues/41","body":"It crashes.\n","pictures":["https://x/1.png"],"earlier":2,
-              "comments":[{"author":"lee","created":1796900100,"body":"Same here.","pictures":[]}]}}
-            """#))))
-        #expect(!view.issue.open && view.issue.reason == "not_planned" && view.issue.commentCount == 2 && view.issue.pictures == 1)
-        #expect(view.issue.comments.map(\.body) == ["Same here."])
-        // The first words of a workspace started from it, as the window's.
-        #expect(
-            view.issue.firstWords
-                == "Issue #41: Crash on start\n\nIt crashes.\n\nhttps://github.com/dana/orbit/issues/41\n\nCloses #41")
-        // A workspace works on it by its branch or its name.
-        #expect(IssueOfWorkspace.number(name: "Fix", branch: "moon/issue-41-crash") == 41)
-        #expect(IssueOfWorkspace.number(name: "Issue #41: Crash", branch: "main") == 41)
-        #expect(IssueOfWorkspace.number(name: "Issue #x", branch: "issue-0-x") == nil)
-
-        let drafts = IssueDraft.list(.object(line(#"""
-            {"version":1,"drafts":[{"id":"0123456789abcdef0123456789abcdef","root":"/w","title":"Flaky test","body":"b","by":"Claude Code in Terminal 3"},
-              {"id":"../x","root":"/w","title":"t"},{"id":"abc","title":"no root"}]}
-            """#)))
-        #expect(drafts.map(\.title) == ["Flaky test"])
-    }
-
-    /// Pages of a long list make one, with no issue twice; read anew, the
-    /// first page keeps what was loaded after it.
-    @Test func thePagesOfAListMakeOne() throws {
-        func page(_ numbers: [Int], count: Int, cursor: String = "") throws -> IssueListing {
-            let issues = numbers.map { #"{"number":\#($0),"title":"t"}"# }.joined(separator: ",")
-            return try #require(
-                IssueListing(
-                    .object(line(#"{"version":1,"count":\#(count),"cursor":"\#(cursor)","issues":[\#(issues)]}"#))))
-        }
-        var list = try page([9, 8, 7], count: 7, cursor: "a")
-        list.add(try page([7, 6, 5], count: 7, cursor: "b"))
-        #expect(list.issues.map(\.number) == [9, 8, 7, 6, 5] && list.cursor == "b" && list.count == 7)
-        var anew = try page([10, 9, 7], count: 7, cursor: "a")
-        anew.keep(after: list)
-        #expect(anew.issues.map(\.number) == [10, 9, 7, 6, 5] && anew.cursor == "b")
-        // Nothing of it is known: it stands alone.
-        var other = try page([20, 19], count: 30, cursor: "c")
-        other.keep(after: list)
-        #expect(other.issues.map(\.number) == [20, 19] && other.cursor == "c")
-        // The last page, and one from a computer that knows no pages.
-        list.add(try page([4, 3], count: 7))
-        #expect(list.cursor == nil && list.issues.count == 7)
-        // A computer that gives the same page again does not go round.
-        var stuck = try page([2, 1], count: 9, cursor: "a")
-        stuck.add(try page([2, 1], count: 9, cursor: "a"))
-        #expect(stuck.cursor == nil)
-
-        list.drop(9)
-        #expect(list.issues.first?.number == 8 && list.count == 6)
-        list.drop(99)
-        #expect(list.count == 6)
-        let made = try page([11], count: 1).issues[0]
-        list.put(made)
-        list.put(made)
-        #expect(list.issues.map(\.number) == [11, 8, 7, 6, 5, 4, 3] && list.count == 7)
-    }
 }
 
 /// The words of 0.29 the phones say alike: one clock, the count of a
@@ -591,7 +519,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         }
     }
 
-    /// Who made a task or drafted an issue, in the computer's three forms,
+    /// Who made a task, in the computer's three forms,
     /// said in Turkish wherever a phone shows one, and nowhere else.
     @Test func aMakerIsSaidWhereAMakerStands() throws {
         let words = try turkish

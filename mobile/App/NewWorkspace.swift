@@ -152,18 +152,6 @@ final class StartDraft {
         let place: StartPlace?
     }
 
-    /// Words the page was given, an issue's or those of a start that failed.
-    private struct Given: Equatable {
-        let words: String
-        let files: [UUID]
-        init(_ ask: StartAsk) {
-            words = ask.words
-            files = ask.files.map(\.id)
-        }
-    }
-    private var given: Given?
-    /// The words are still as they were given.
-    private var untouched: Bool { reading == 0 && given == Given(ask) }
     /// What was being written when others' words came, whole; the last is
     /// the next to come back.
     private var aside = [StartAsk]() { didSet { keep() } }
@@ -345,31 +333,27 @@ final class StartDraft {
         self.agent = agent
     }
 
-    /// Puts words in the field that the person did not write there: an
-    /// issue's, or with `start` those of one that failed. What was being
-    /// written goes aside whole, and comes back once these are started or left.
-    func put(_ ask: StartAsk, of start: Starting? = nil) {
+    /// Puts the words of a start that failed in the field, to be written
+    /// anew. What was being written goes aside whole, and comes back once
+    /// these are started or left.
+    func put(_ start: Starting) {
         settle()
-        if !empty { aside.append(self.ask) }
-        self.ask = ask
-        given = Given(ask)
+        if !empty { aside.append(ask) }
+        ask = start.ask
         again = start
-        problem = start?.failure
+        problem = start.failure
         keep()
     }
 
-    /// The page is left. Words it was given go again, unless something was
-    /// written to them since: then they are the person's own. A start that
-    /// failed keeps what was written for it.
+    /// The page is left. A start that failed keeps what was written for it.
     func settle() {
         if let again {
             again.ask = ask
             self.again = nil
             next()
-        } else if empty || untouched {
+        } else if empty {
             next()
         }
-        given = nil
         problem = nil
         awaitsFolder = false
         keep()
@@ -380,7 +364,6 @@ final class StartDraft {
     /// empty one opens with what was last started, here or anywhere else.
     func went(_ start: Starting, noted: Bool) {
         again = nil
-        given = nil
         if !next() {
             model = nil
             chat = nil
@@ -416,7 +399,6 @@ final class StartDraft {
         }
         let same = reading == 0 && ask.same(as: went)
         again = nil
-        given = nil
         problem = nil
         if same { next() }
         return same
@@ -452,10 +434,7 @@ final class StartDraft {
     /// kept no longer. Given up while they are written anew, they stay in the field.
     func done(_ start: Starting) {
         unsent.removeAll { $0 === start }
-        if again === start {
-            again = nil
-            given = nil
-        }
+        if again === start { again = nil }
         keep()
     }
 
@@ -540,7 +519,7 @@ final class StartDraft {
         guard keeps else { return }
         var asks: [(ask: StartAsk, start: Starting?)] = unsent.map { ($0 === again ? ask : $0.ask, $0) }
         asks += aside.map { ($0, nil) }
-        if again == nil, !untouched { asks.append((ask, nil)) }
+        if again == nil { asks.append((ask, nil)) }
         asks.removeAll {
             $0.ask.files.isEmpty && $0.ask.missing.isEmpty
                 && $0.ask.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1180,12 +1159,6 @@ extension Fleet {
         openNewWork()
     }
 
-    /// New work with words of its own, an issue's: what was being written waits.
-    func startWork(on host: Computer, in item: ProjectWorkspace, with words: String, files: [Attachment]) {
-        startDraft.put(StartAsk(words: words, files: files, computer: host.id, source: item))
-        openNewWork(keyboard: false)
-    }
-
     /// Goes on with one of the project's conversations instead. Where the
     /// person writes or chooses something after all, it opens behind the page.
     func resumeFromNewWork(
@@ -1199,8 +1172,8 @@ extension Fleet {
     /// what comes in front next.
     private var opensSession: Bool { computers.contains { $0.workspaceOpening != nil && !$0.opensBehind } }
 
-    /// The page in front. Words it was given are read first: the keyboard
-    /// stays down for them.
+    /// The page in front. The words of a start that failed are read first:
+    /// the keyboard stays down for them.
     private func openNewWork(keyboard: Bool = true) {
         let draft = startDraft
         if !newWorkInSight {
@@ -1318,7 +1291,7 @@ extension Fleet {
                 // Where its page still waits, the words are in the field again, with why.
                 if newWork, draft.sent === start {
                     draft.sent = nil
-                    draft.put(start.ask, of: start)
+                    draft.put(start)
                 }
                 host.projects.refresh(on: host)
                 if !computers.contains(where: { $0 === host }) { keepWords(of: host) }
@@ -1467,7 +1440,7 @@ extension Fleet {
     /// and send again; else the page that waits for it.
     func open(_ start: Starting) {
         if start.failure != nil {
-            if startDraft.again !== start { startDraft.put(start.ask, of: start) }
+            if startDraft.again !== start { startDraft.put(start) }
             openNewWork(keyboard: false)
         } else if let made = start.made, let host = computers.first(where: { $0.id == start.order.computer }) {
             host.selectOpened(made)

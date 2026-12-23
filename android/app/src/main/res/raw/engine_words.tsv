@@ -907,7 +907,6 @@ The %1$s stopped at conflicts in %2$s files.	%1$s, %2$s dosyadaki çakışmalard
 %1$s could not start: %2$s	%1$s başlayamadı: %2$s
 %1$s and %2$s more failed.	%1$s ve %2$s tane daha başarısız oldu.
 Update Moonship on that computer to use Scheduled Tasks there.	Zamanlanmış Görevleri orada kullanmak için o bilgisayardaki Moonship’i güncelleyin.
-Update Moonship on that computer to see its issues here.	Issue’larını burada görmek için o bilgisayardaki Moonship’i güncelleyin.
 This computer's Moonship is still an earlier version: restart it to use scheduled tasks.	Bu bilgisayardaki Moonship hâlâ eski bir sürüm: zamanlanmış görevleri kullanmak için yeniden başlatın.
 This computer's Moonship does not run scheduled tasks: its clock has not started. Restart Moonship to run them.	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: saati başlamadı. Çalıştırmak için Moonship’i yeniden başlatın.
 This computer's Moonship does not run scheduled tasks: %s	Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: %s
@@ -1001,16 +1000,6 @@ The tasks file of this computer could not be read, so it is kept as it is: %s. M
 %s did not start	%s başlamadı
 This profile starts its agent with %1$s, which Moonship cannot vouch for in %2$s: choose Full Access or another profile.	Bu profil ajanını şununla başlatıyor: %1$s. Moonship buna şurada kefil olamaz: %2$s. Tam Erişim’i ya da başka bir profili seçin.
 This profile gives its agent %1$s, which Moonship cannot vouch for in %2$s: choose Full Access or another profile.	Bu profil ajanına şunu veriyor: %1$s. Moonship buna şurada kefil olamaz: %2$s. Tam Erişim’i ya da başka bir profili seçin.
-This project has no GitHub repository among its remotes.	Bu projenin uzak depoları arasında bir GitHub deposu yok.
-A comment needs words, at most 65,536 characters of them.	Bir yorumun sözleri olmalı, en fazla 65.536 karakter.
-An issue needs a title of at most 256 characters, and words of at most 65,536.	Bir issue’nun en fazla 256 karakterlik bir başlığı ve en fazla 65.536 karakterlik sözleri olmalı.
-%s is not a folder on this computer.	%s bu bilgisayarda bir klasör değil.
-%s is not a draft.	%s bir taslak değil.
-%s is not an issue's number.	%s bir issue numarası değil.
-%s is not a filter of issues.	%s bir issue süzgeci değil.
-GitHub did not answer about its issues. Check this computer's connection and try again.	GitHub issue’ları hakkında yanıt vermedi. Bu bilgisayarın bağlantısını denetleyin ve tekrar deneyin.
-GitHub gave an answer about its issues that could not be read.	GitHub issue’ları hakkında okunamayan bir yanıt verdi.
-%1$s has no issue #%2$s.	%1$s içinde #%2$s numaralı issue yok.
 %1$s has no label %2$s.	%1$s içinde %2$s adlı etiket yok.
 GitHub is busy on this computer, so wait a moment and refresh.	GitHub bu bilgisayarda meşgul; biraz bekleyin ve yenileyin.
 Choose a project folder on this computer.	Bu bilgisayarda bir proje klasörü seçin.
