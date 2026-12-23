@@ -55,6 +55,10 @@ Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
 zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
 kullanım ve ayarlarla **Diğer**.
 
+Bir projenin adına dokununca sayfası açılır; orada yeni iş başlatır ya da
+kaldığınız yerden sürdürürsünüz. Dokunmak hiçbir şey başlatmaz. Sağındaki ok
+projeyi katlar. Katlanmış bir projenin işareti sizi bekleyen ajana götürür.
+
 Bir satırda ajanın işareti, adı ve son söylediği yer alır. Sağda: çalışırken
 bir halka, sizi beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir
 onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı onun
@@ -111,9 +115,9 @@ modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
 yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
 penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
-Yeni bir çalışma alanı ajanını sohbet olarak başlatır. Terminalini
-isterseniz oradaki ajan menüsünden **Terminal**’i seçin, telefon bunu
-hatırlar. Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**
+Yeni iş, ajanını sohbet olarak başlatır. Terminalini isterseniz ajanın
+yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
+Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**
 içindedir. Alanın ya da tuşların yanındaki yuvarlak düğme, katlanır bir
 telefonda yanındaki **Sohbet** ve **Terminal**, aynı konuşmayı diğer
 biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
@@ -121,18 +125,29 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 
 ## Yeni iş başlatma
 
-Listedeki **+** henüz başlamamış bir konuşma açar. Başlığı projedir:
-dokununca başka birini seçer veya bir klasör açarsınız. Ne yapılacağını yazın
-ve gönderin. Alanın üstünde ajan (profilleri, modeli ve çabasıyla, sohbet veya
-terminal olarak) ve nerede başlayacağı durur: main’den yeni bir dal, başka
-bir daldan yeni bir dal veya projenin klasörü. Bu projede son başlatılan ajan
-seçili gelir. Üstte projenin son konuşmaları vardır; yeni iş yerine birini
-sürdürebilirsiniz. Gönderdiğiniz, çalışma alanı hazır olana kadar orada
-durur, sonra uygulama içine geçer; sayfadan çıkarsanız listedeki satırı
-Başlatılıyor… der. Başlamayan bir iş, yazdığınız her şeyi nedeniyle birlikte
-geri verir; satırına dokunmak da öyle. Göndermediğiniz, yazıldığı projede
-sizi bekler; başlıktan başka bir proje seçerseniz onunla gider. Görev desteği
-olmayan bir bilgisayarda alan, çalışma alanının adını alır.
+Listede bir projenin adı onun sayfasını açar; **+** da içinde olduğunuz
+projeninkini. Sayfanın başlığı projedir: dokununca başka birini seçer veya bir
+klasör açarsınız. **Açık**, projenin klasöründe açık olan ve listede satırı
+bulunmayan terminalleri, **Sürdür** son konuşmaları gösterir. Birine dokunup
+sürdürün ya da ne yapılacağını yazıp gönderin.
+
+Alanın üstünde işin nereye gideceği görünür. **Proje Klasörü** oradaki
+dosyalarda çalışır: satırı dalı, kaç dosyayı değiştirdiğinizi ve şu an orada
+kimin çalıştığını söyler. **Yeni Dal** kendi klasöründe başlar ve adını
+yazdığınızdan alır; başka bir daldan başlamak için ona bir kez daha dokunun.
+Profilleri, modeli ve çabayı menüsünde tutan ajanın yanında **Sohbet** ve
+**Terminal** durur. Sayfa projenin varsayılan ajanı ve yeriyle, yoksa
+bilgisayarınkilerle, o da yoksa klasörde açılır; bunlar bilgisayarda
+Settings › Projects’tedir. Bir plan dolmuşsa sayfa yerine hangi hesabın
+başlayacağını söyler ve o başlar. Yalnızca Terminal seçiliyse söz gerekmez:
+klasörde bir sekme açılır.
+
+Gönderdiğiniz, iş hazır olana kadar orada durur, sonra uygulama içine geçer;
+sayfadan çıkarsanız listedeki satırı Başlatılıyor… der. Başlamayan bir iş,
+yazdığınız her şeyi nedeniyle birlikte geri verir; satırına dokunmak da öyle.
+Göndermediğiniz, yazıldığı projede sizi bekler; başlıktan başka bir proje
+seçerseniz onunla gider. Görev desteği olmayan bir bilgisayarda alan, işin
+adını alır.
 
 ## İnceleme ve gönderme
 
@@ -197,7 +212,7 @@ iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
 terminal tek bir kartta durur. Yer olduğunda **Değişiklikler**, **Pull
 Request**, **Hakkında** ve **Dosyalar** sağda durur; olmadığında terminalin
 yerine açılır. Kitap duruşunda her yarı menteşenin kendi tarafında kalır.
-Klavyeyle: ⌘N yeni çalışma alanı, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara,
+Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara,
 ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌥⌘G
 Değişiklikler, ⇧⌘C kopyalama modu. Bir sohbette ⌘Return gönderir, Return yeni
 satır açar.

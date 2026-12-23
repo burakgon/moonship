@@ -1901,7 +1901,7 @@
 "In a folder of its own" = "Kendi klasöründe";
 "Named after your task, from %@" = "Adını işinizden alır, %@ başlar";
 "Named after your task" = "Adını işinizden alır";
-"branch.from" = "%@";
+"branch.from %@" = "%@";
 "On %@, in the folder it already has" = "%@, zaten olan klasöründe";
 "In the folder it already has" = "Zaten olan klasöründe";
 "Works in %@ itself." = "%@ klasörünün kendisinde çalışır.";

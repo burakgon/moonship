@@ -50,6 +50,10 @@ projects. With several computers each has a heading with a green dot, or
 for you and what happened; **Tasks**, the scheduled ones; and **More**, with
 pull requests, projects, computers, Usage and Settings.
 
+Tap a project's name for its page, to start or go on there; nothing starts
+by the tap. The arrow at its right folds the project. The sign of a folded
+one goes to the agent that waits for you.
+
 A row has the agent's mark, its name and what it last said. At the right: a
 ring while it works, amber when it waits for you, a green check when it is
 done and unread, red when it failed. A Helper an agent opened hangs under
@@ -103,28 +107,38 @@ the mode, the model and what it may do. What you write without a connection
 waits on the phone and is sent once. The computer, the desktop window and the
 phone show the same conversation, and the first answer counts.
 
-A new workspace starts its agent as a chat; choose **Terminal** in the
-agent's menu there if you want that, and the phone remembers it. Behind the
+New work starts its agent as a chat; choose **Terminal** beside the agent
+if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button
 beside the field or the keys, on a foldable **Chat** and **Terminal** at its
-side, goes on with the same conversation in its other form, also for one typed
-in a shell. It asks first while the agent works.
+side, goes on with the same conversation in its other form, also for one
+typed in a shell. It asks first while the agent works.
 
 ## Start something
 
-The list's **+** opens a conversation that has not begun. Its title is the
-project: tap it for another one, or to open a folder. Write what should be
-done and send it. Over the field stand the agent, with its profiles, its
-model and effort, and Chat or Terminal, and where it starts: a new branch
-from main, one from another branch, or the project's folder. The agent this
-project was started with last is already chosen. The project's last
-conversations stand above, to go on with one of them instead. What you sent
-stays in sight until the workspace is ready, then the app goes into it; leave
-the page, and its row in the list says Starting… A start that fails gives
-back everything you wrote, with the reason, and so does a tap on its row.
-What you have not sent yet waits in the project it was written for; choose
-another one in the title and it goes along. On a computer without tasks the
-field names the workspace.
+A project's name in the list opens its page, and so does **+** for the
+project you are in. The page's title is the project: tap it for another one,
+or to open a folder. **Open** holds the terminals open in the project's
+folder that have no row in the list, **Resume** its last conversations. Tap
+one to go on there, or write what should be done and send it.
+
+Over the field you see where the work goes. **Project Folder** works on the
+files that are there: its line says the branch, how many files you have
+changed, and who is at work in it now. **New Branch** has a folder of its
+own and takes its name from your words; tap it once more to start from
+another branch. Beside the agent, whose menu holds its profiles, the model
+and the effort, stand **Chat** and **Terminal**. The page opens with the
+project's default agent and place, else the computer's, else in the folder;
+the computer has them in Settings › Projects. Where a plan is used up, the
+page says which account starts instead, and that one does. With Terminal
+Only you need no words: a tab opens in the folder.
+
+What you sent stays in sight until the work is ready, then the app goes into
+it; leave the page, and its row in the list says Starting… A start that
+fails gives back everything you wrote, with the reason, and so does a tap on
+its row. What you have not sent yet waits in the project it was written for;
+choose another one in the title and it goes along. On a computer without
+tasks the field names the work.
 
 ## Review and ship
 
@@ -189,7 +203,7 @@ On an iPad or an open foldable, the list stays at the left, and tabs and
 terminal sit in one card. Where there is room, **Changes**, **Pull
 Request**, **About** and **Files** stand at the right; elsewhere they open in
 the terminal's place. In book posture each half keeps to its side of the
-fold. With a keyboard: ⌘N new workspace, ⌘T new tab, ⌘W close tab, ⌘P
+fold. With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P
 search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G
 Changes, ⇧⌘C copy mode. In a chat ⌘Return sends, and Return begins a new
 line.
@@ -237,8 +251,8 @@ cargo +1.100.1 test --locked --release -p moonship-mobile
 
 The unit tests hold the list, names and settings to the desktop's rules
 and to settings saved by earlier versions. The flows open a workspace, go
-back with the edge swipe, start a workspace, commit from Changes and
-visit Notifications, Tasks and a wide screen. `MS_TEST_BIN` picks the
-Moonship serving the test computer; Changes and New Workspace need one
+back with the edge swipe, start new work, commit from Changes and visit
+Notifications, Tasks and a wide screen. `MS_TEST_BIN` picks the Moonship
+serving the test computer; Changes and New Work need one
 that knows `projects ship`. `verify.sh` checks a signed build, its
 Turkish strings and its licenses.

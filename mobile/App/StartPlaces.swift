@@ -93,7 +93,7 @@ enum PlaceWords {
     /// What the branch starts from, beside its name.
     static func beside(_ base: String, bundle: Bundle = .main) -> String {
         String(
-            localized: "branch.from", defaultValue: "from \(BranchWords.from(short(base, to: 16), bundle: bundle))",
+            localized: "branch.from %@", defaultValue: "from \(BranchWords.from(short(base, to: 16), bundle: bundle))",
             bundle: bundle)
     }
 
