@@ -168,6 +168,64 @@ fn what_is_kept_is_read_again_as_it_was_and_is_no_more_than_two_hundred_stretche
 }
 
 #[test]
+fn what_no_agent_worked_in_for_thirty_days_goes_with_its_checkpoints_and_nothing_else_does() {
+    let lab = crate::chat::checkpoint::tests::Lab::new("kept-swept");
+    let (repo, files) = (Repo::of(&lab.dir).unwrap(), lab.dir.with_extension("files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let worked = |session: &str, days: u64| {
+        let taken = repo.take(&name("codex", session).unwrap(), "before").unwrap();
+        let stretch = Stretch { folder: lab.dir.to_str().unwrap().into(), before: Some(taken.tree), ..stretch(10.0, 20.0, 'a', 'b') };
+        let path = files.join(format!("codex-{session}.json"));
+        std::fs::write(&path, Record { stretches: vec![stretch], ..Record::default() }.text()).unwrap();
+        aged(&path, days);
+    };
+    let aged_mark = |days: u64| aged(&files.join(".swept"), days);
+    let kept = || {
+        let chains = lab.git(&["for-each-ref", "--format=%(refname:lstrip=3)", "refs/moonship/checkpoints/"]);
+        let mut records: Vec<String> = std::fs::read_dir(&files).unwrap().flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| !name.starts_with('.')).collect();
+        records.sort();
+        (chains, records.join(" "))
+    };
+    worked("left", 31);
+    worked("lately", 29);
+    // The files themselves, what the person committed, and another program's
+    // chain are no business of it.
+    lab.write("src/a.rs", "fn a() { mine }\n");
+    lab.git(&["update-ref", "refs/moonship/checkpoints/77", "HEAD"]);
+    sweep_in(&files);
+    assert_eq!(kept(), ("77\ncodex-lately".into(), "codex-lately.json".into()));
+    assert_eq!((lab.read("src/a.rs").as_deref(), lab.git(&["log", "--format=%s"])), (Some("fn a() { mine }\n"), "first".into()));
+    // Looked for once a day.
+    worked("left", 31);
+    sweep_in(&files);
+    assert_eq!(kept().1, "codex-lately.json codex-left.json");
+    aged_mark(2);
+    sweep_in(&files);
+    assert_eq!(kept(), ("77\ncodex-lately".into(), "codex-lately.json".into()));
+    // What cannot be read goes too, and no other conversation's checkpoints
+    // with it; a repository that is gone is no reason to keep its record.
+    std::fs::write(files.join("codex-torn.json"), "{\"stretches\":[{\"folder\"").unwrap();
+    aged(&files.join("codex-torn.json"), 40);
+    let gone = Stretch { folder: lab.dir.with_extension("gone").to_str().unwrap().into(), ..stretch(10.0, 20.0, 'a', 'b') };
+    std::fs::write(files.join("codex-moved.json"), Record { stretches: vec![gone], ..Record::default() }.text()).unwrap();
+    aged(&files.join("codex-moved.json"), 40);
+    aged_mark(2);
+    sweep_in(&files);
+    assert_eq!(kept(), ("77\ncodex-lately".into(), "codex-lately.json".into()));
+    // Where nothing was ever kept there is nothing to look for, and no
+    // folder is made for it.
+    let none = lab.dir.with_extension("none");
+    sweep_in(&none);
+    assert!(!none.exists());
+}
+
+/// File `path` was last written `days` days ago.
+fn aged(path: &Path, days: u64) {
+    let then = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(then).unwrap();
+}
+
+#[test]
 fn a_copy_goes_on_with_what_the_turns_that_stay_changed() {
     let (old, new) = (format!("copied-{}", std::process::id()), format!("copy-{}", std::process::id()));
     // The second turn began in the stretch of the first, and goes.

@@ -233,13 +233,20 @@ pub fn put(agent: &str, session: &str, stretches: Vec<Stretch>) {
 /// Lets go of what is kept of conversations no agent worked in for thirty
 /// days, with their checkpoints, once a day.
 fn sweep() {
-    let Some(folder) = path("claude", "any").and_then(|path| path.parent().map(PathBuf::from)) else { return };
+    if let Some(any) = path("claude", "any")
+        && let Some(folder) = any.parent()
+    {
+        sweep_in(folder);
+    }
+}
+
+fn sweep_in(folder: &Path) {
     let mark = folder.join(".swept");
     let age = |path: &Path| std::fs::symlink_metadata(path).and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
     if age(&mark).is_some_and(|age| age < Duration::from_secs(24 * 60 * 60)) || !folder.is_dir() || std::fs::write(&mark, "").is_err() {
         return;
     }
-    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()).filter(|name| !name.starts_with('.')) else { continue };
         if age(&path).is_none_or(|age| age <= KEPT) {
