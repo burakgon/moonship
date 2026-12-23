@@ -49,12 +49,19 @@ fn said(app: &mut App, words: &str) -> String {
     line.split(' ').nth(1).unwrap().to_owned()
 }
 
-/// Presses the pencil beside the message that says `words`.
+/// The pointer over the message that says `words`: its id.
 #[track_caller]
-fn edit(app: &mut App, words: &str) {
+fn point(app: &mut App, words: &str) -> String {
     let id = said(app, words);
     let [x, y, w, h] = rect_of(&app.scene(), &format!("talk-said {id} "));
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    id
+}
+
+/// Presses the pencil beside the message that says `words`.
+#[track_caller]
+fn edit(app: &mut App, words: &str) {
+    let id = point(app, words);
     app.click(&format!("talk-under {id}/edit"));
 }
 
@@ -67,11 +74,37 @@ fn stays_a_chat_until(app: &mut App, what: &str, meanwhile: &str) -> bool {
     loop {
         let scene = app.scene();
         assert!(scene.contains("\ntalk-composer "), "the chat went away: {scene}");
-        had |= scene.contains(meanwhile);
+        if !had && scene.contains(meanwhile) {
+            had = true;
+            if let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") {
+                app.ask(&format!("frame {folder}/meanwhile-{}.png", meanwhile.split([' ', '…']).nth(3).unwrap_or_default()));
+            }
+        }
         if scene.contains(what) {
             return had;
         }
         assert!(std::time::Instant::now() < deadline, "no {what}: {scene}");
+    }
+}
+
+/// Pictures of what stands there, for one who asks for them: in a wide and in
+/// a narrow window, dark and light. `again` puts back what goes with the size,
+/// such as the pointer over a message.
+fn pictures(app: &mut App, name: &str, mut again: impl FnMut(&mut App)) {
+    let Ok(folder) = std::env::var("MOONSHIP_PAGE_PICTURES") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (size, width) in [("narrow", "760 820"), ("wide", "1360 850")] {
+        app.ask(&format!("resize {width}"));
+        for theme in ["light", "dark"] {
+            app.ask(&format!("appearance {theme}"));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            app.ask(&format!("theme {theme}"));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            again(app);
+            let path = std::path::Path::new(&folder).join(format!("{name}-{size}-{theme}"));
+            app.ask(&format!("frame {}.png", path.display()));
+            std::fs::write(path.with_extension("txt"), app.scene()).unwrap();
+        }
     }
 }
 
@@ -91,8 +124,10 @@ fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
     let mut there = codex(&host, &["one", "two", "three"]);
     std::fs::write(host.0.join("codex-swap"), "0.7").unwrap();
     there.app.ask("commit half a thought");
+    pictures(&mut there.app, "pencil", |app| _ = point(app, "two"));
     edit(&mut there.app, "two");
     see(&mut there.app, "\ntakeback edit ");
+    pictures(&mut there.app, "question", |_| {});
     let asked = there.app.scene();
     assert!(asked.contains("\ntakeback-says Plain “two” returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back.\n"), "{asked}");
     assert!(asked.contains("\ntakeback-says Plain The files cannot be taken back: ") && !asked.contains("\ntakeback helpers-"), "{asked}");
@@ -107,6 +142,7 @@ fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
     until(|| over(&mut there.app).is_none());
     assert!(!there.app.scene().contains("You said: two") && !there.app.scene().contains("You said: three"), "{}", there.app.scene());
     assert!(there.shows("› one") && !there.screen().contains("three"), "{}", there.screen());
+    pictures(&mut there.app, "back", |_| {});
     // Changed in the field, it is there in the next window: the
     // conversation has another name now, and the field is kept by it.
     there.app.ask("commit , better");
@@ -169,7 +205,13 @@ fn a_new_conversation_from_the_chat_keeps_what_stands_in_the_field() {
     let mut there = codex(&host, &["one"]);
     std::fs::write(host.0.join("codex-swap"), "0.7").unwrap();
     there.app.ask("commit first of the new one");
-    let rows = there.app.menu_from(&format!("talk-more {}", there.id));
+    // The button is told of before it was drawn once, and takes a press only
+    // then: it is pressed again.
+    until(|| {
+        there.app.click(&format!("talk-more {}", there.id));
+        there.app.scene().contains("\nmenu-from ")
+    });
+    let rows = there.app.menu();
     assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
     there.app.choose("New Conversation");
     assert!(stays_a_chat_until(&mut there.app, "A new conversation began in the Terminal.", " changing | Beginning a new conversation…\n"), "never said that it begins");
@@ -198,6 +240,7 @@ fn unsent_words_in_the_terminal_are_said_over_the_field_with_the_way_there() {
     assert!(there.app.scene().contains("You said: two") && there.screen().contains("› still writing"), "{}\n{}", there.app.scene(), there.screen());
     let button = there.app.scene().lines().find(|l| l.starts_with("talk-dock offer ")).unwrap_or_default().to_owned();
     assert!(button.ends_with(" Show Terminal"), "{button}");
+    pictures(&mut there.app, "unsent", |_| {});
     there.app.click("talk-dock offer");
     until(|| !there.app.scene().contains("\ntalk-composer "));
     show_chat(&mut there.app, "You said: two");
@@ -238,13 +281,14 @@ fn an_agent_that_needs_an_extension_first_says_so_and_asks_with_the_file_named()
     assert!(!app.scene().contains("\ntakeback "), "{}", app.scene());
     let button = app.scene().lines().find(|l| l.starts_with("talk-dock offer ")).unwrap_or_default().to_owned();
     assert!(button.ends_with(" Set Up…"), "{button}");
+    pictures(&mut app, "needs", |_| {});
     app.click("talk-dock offer");
     see(&mut app, "\nextension card ");
+    pictures(&mut app, "set-up", |_| {});
     let scene = app.scene();
     assert!(scene.contains(" Set up Pi?") && scene.contains("\nextension-says Plain Moonship adds its extension to Pi:\n"), "{scene}");
     app.click("extension cancel");
-    until(|| !app.scene().contains("\nextension card "));
-    assert!(over(&mut app).is_none(), "{:?}", over(&mut app));
+    until(|| !app.scene().contains("\nextension card ") && over(&mut app).is_none());
 }
 
 /// What cannot be chosen now is shown and not pressed: a chip says why in
