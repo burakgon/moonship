@@ -3,7 +3,7 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::page::Tone;
-use crate::app::tasks_page::{Outcome, Repeat, S, Section, TasksPage};
+use crate::app::tasks_page::{Offered, Outcome, Repeat, S, Section, TasksPage};
 
 impl Viewer {
     /// Opens the page, a section for each computer the window reaches: the
@@ -122,8 +122,8 @@ impl Viewer {
             let others = self.fleet.ready_bars().filter(|(name, _)| *name != self.connection.name()).filter_map(|(name, bar)| chosen_from(bar).map(|found| (name.to_owned(), found)));
             let found: Vec<_> = local.into_iter().chain(others).collect();
             if let Some(page) = &mut self.tasks_page {
-                for (computer, (profiles, projects)) in found {
-                    page.found(&computer, profiles, projects);
+                for (computer, offered) in found {
+                    page.found(&computer, offered);
                 }
             }
         }
@@ -300,14 +300,10 @@ impl Viewer {
 fn section(connection: &Connection, bar: Option<&Bar>) -> Section {
     let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
     let title = if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() };
-    let (profiles, projects) = bar.and_then(chosen_from).unwrap_or_default();
-    Section::new(connection.name().to_owned(), title, connection.clone(), profiles, projects)
+    Section::new(connection.name().to_owned(), title, connection.clone(), bar.and_then(chosen_from).unwrap_or_default())
 }
 
-/// What a computer's bar offers a task once it is in: its profiles that
-/// start as a chat, and its projects (main folder, name).
-type Offered = (Vec<crate::app::new_tab::Profile>, Vec<(String, String, bool)>);
-
+/// What a computer's bar offers a task, once it is in.
 fn chosen_from(bar: &Bar) -> Option<Offered> {
     if !bar.projects.ready {
         return None;
@@ -320,5 +316,5 @@ fn chosen_from(bar: &Bar) -> Option<Offered> {
             projects.push((ws.root.clone(), ws.project.clone(), ws.git));
         }
     }
-    Some((profiles, projects))
+    Some((profiles, projects, bar.projects.last_start.clone().unwrap_or_default()))
 }

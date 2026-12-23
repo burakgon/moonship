@@ -2,6 +2,7 @@
 //! in front it reads, the Sidebar's count, and the page of one it opens.
 use super::*;
 use super::menu::{Menu, Offer};
+use crate::app::new_tab::start_word;
 use crate::app::pulls_page::{Begin, Outcome, Project, PullsPage, Row};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -12,6 +13,9 @@ pub(super) struct Begun {
     /// The computer it is made on.
     route: Connection,
     begin: Begin,
+    /// What it says once it is there, where a used-up account's fallback
+    /// starts in it.
+    fall: Option<String>,
 }
 
 impl Viewer {
@@ -210,9 +214,9 @@ impl Viewer {
                 }
             }
             Outcome::Start(row) => {
-                let agents = self.bar.as_ref().map(|bar| bar.projects.agents.clone()).unwrap_or_default();
+                let (accounts, usual) = self.start_accounts(&row.root);
                 if let Some(page) = &mut self.pulls_page {
-                    page.open_start(*row, agents);
+                    page.open_start(*row, accounts, usual);
                 }
             }
             Outcome::Begin(begin) => self.begin_pull_workspace(view, *begin),
@@ -260,12 +264,29 @@ impl Viewer {
         self.start_terminal(view, Request::Open { argv, cwd: root.to_owned(), env }, None);
     }
 
+    /// The accounts a start on a pull request's branch is offered in the
+    /// project at `root`, each by the word that starts it and its title:
+    /// those pickers show. And the word of the one new work opens on there,
+    /// empty for a Terminal only. A computer that tells no profiles offers
+    /// its agents.
+    fn start_accounts(&self, root: &str) -> (Vec<(String, String)>, String) {
+        let Some(projects) = self.bar.as_ref().map(|bar| &bar.projects) else { return Default::default() };
+        let Some(profiles) = &projects.profiles else {
+            let title = |name: &str| crate::agents::Agent::offered(name).map_or(name, |agent| agent.title()).to_owned();
+            return (projects.agents.iter().map(|name| (name.clone(), title(name))).collect(), projects.agents.first().cloned().unwrap_or_default());
+        };
+        let shown = || profiles.iter().filter(|profile| !profile.hidden && projects.agents.iter().any(|name| name == profile.agent.name()));
+        let usual = projects.opens_on(projects.saved().find(|ws| ws.root == root));
+        let chosen = shown().find(|profile| usual.as_ref().is_some_and(|id| *id == profile.id)).map(|profile| start_word(profile, false));
+        (shown().map(|profile| (start_word(profile, false), profile.title.clone())).collect(), chosen.unwrap_or_default())
+    }
+
     /// Makes the workspace the sheet asked for, off the window's thread:
     /// its project's branches read anew from GitHub, the pull request's
     /// branch found among them, a workspace of its own from it with its
     /// agent; then the pull request goes into the agent's field where the
     /// sheet says so.
-    fn begin_pull_workspace(&mut self, view: View, begin: Begin) {
+    fn begin_pull_workspace(&mut self, view: View, mut begin: Begin) {
         let Some(project) = self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == begin.row.root)) else {
             if let Some(page) = &mut self.pulls_page {
                 page.start_failed(&begin.row, "This project is not on this computer any more.");
@@ -275,6 +296,11 @@ impl Viewer {
         let (tx, rx) = std::sync::mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
         let route = connection.clone();
+        let chosen = self.listed_profiles(&route).into_iter().find(|profile| start_word(profile, false) == begin.agent);
+        let fall = chosen.and_then(|profile| self.falls(&route, &profile.id)).map(|(to, words)| {
+            begin.agent = start_word(&to, false);
+            words
+        });
         let branch = begin.row.branch.clone();
         let (name, agent) = (begin.name.clone(), begin.agent.clone());
         // The pull request as the agent's first message, where asked.
@@ -310,7 +336,7 @@ impl Viewer {
                 waker.wake();
             }
         });
-        self.pulls_begun.push(Begun { made: rx, route, begin });
+        self.pulls_begun.push(Begun { made: rx, route, begin, fall });
     }
 
     /// What came of the workspaces started on pull requests' branches. The
@@ -320,16 +346,19 @@ impl Viewer {
     /// is said wherever they are.
     pub(super) fn tend_pull_begun(&mut self, view: View) {
         let mut ended = Vec::new();
-        self.pulls_begun.retain(|Begun { made, route, begin }| {
+        self.pulls_begun.retain_mut(|Begun { made, route, begin, fall }| {
             let made = match made.try_recv() {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => Err("It stopped before it was answered.".into()),
                 Ok(made) => made,
             };
-            ended.push((made, route.clone(), begin.row.clone(), begin.name.clone()));
+            ended.push((made, route.clone(), begin.row.clone(), begin.name.clone(), fall.take()));
             false
         });
-        for (made, route, row, name) in ended {
+        for (made, route, row, name, fall) in ended {
+            if let (Ok(terminal), Some(words)) = (&made, fall) {
+                self.say_fall(&route, *terminal, words);
+            }
             let here = self.connection.same(&route);
             let page = self.pulls_page.as_mut().filter(|_| here);
             match made {

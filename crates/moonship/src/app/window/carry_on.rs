@@ -64,10 +64,17 @@ impl Viewer {
     /// where its plan is used up, its fallback, which the start says once
     /// its Terminal is there.
     pub(super) fn goes_to(&mut self, connection: &Connection, from: Profile) -> Profile {
-        let profiles = self.listed_profiles(connection);
-        let Some((fall, to)) = self.fall_of(connection, &profiles, &from.id) else { return from };
-        self.carry.pending = Some((fall.words(&profiles, new_tab::now()), Instant::now()));
+        let Some((to, words)) = self.falls(connection, &from.id) else { return from };
+        self.carry.pending = Some((words, Instant::now()));
         to
+    }
+
+    /// Where a start of `id` goes instead, and what it then has to say, for
+    /// one that waits for its Terminal itself (`say_fall`).
+    pub(super) fn falls(&self, connection: &Connection, id: &str) -> Option<(Profile, String)> {
+        let profiles = self.listed_profiles(connection);
+        let (fall, to) = self.fall_of(connection, &profiles, id)?;
+        Some((to, fall.words(&profiles, new_tab::now())))
     }
 
     /// The same for a start of the picker's: the fallback has the model and
@@ -167,9 +174,14 @@ impl Viewer {
         if let Some((words, since)) = self.carry.pending.take()
             && since.elapsed() < WAIT
         {
-            self.carry.said.retain(|said| !said.of(connection, id));
-            self.carry.said.push(Said { computer: connection.name().to_owned(), id, words, listed: false });
+            self.say_fall(connection, id, words);
         }
+    }
+
+    /// Has `words` said over the Terminal `id`, until they are put away.
+    pub(super) fn say_fall(&mut self, connection: &Connection, id: u32, words: String) {
+        self.carry.said.retain(|said| !said.of(connection, id));
+        self.carry.said.push(Said { computer: connection.name().to_owned(), id, words, listed: false });
     }
 
     /// The start that was to say so opened nothing: no other says it.

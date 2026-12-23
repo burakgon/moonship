@@ -1604,7 +1604,7 @@ fn what_a_rows_menu_opens_comes_in_front_of_the_page_that_was_open() {
 }
 
 /// The Pull Requests page with Orbit's two open pull requests read.
-fn pulls_of_orbit(host: &Client) -> App {
+pub(super) fn pulls_of_orbit(host: &Client) -> App {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(host.0.join(".gitconfig"), "[user]\nname = Alex\nemail = alex@example.invalid\n[init]\ndefaultBranch = main\n").unwrap();
@@ -1867,7 +1867,7 @@ fn a_press_in_a_name_on_the_pull_requests_page_puts_the_caret_there() {
 }
 
 /// Puts Orbit's GitHub in a folder, where it has both branches.
-fn with_its_branch(host: &Client) {
+pub(super) fn with_its_branch(host: &Client) {
     let folder = host.0.join("Orbit");
     let there = host.0.join("team/Orbit.git");
     git(&folder, &host.0, &["commit", "-q", "--allow-empty", "-m", "Start"]);

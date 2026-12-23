@@ -169,7 +169,7 @@ A **Chat** stopped by its plan sending "continue" once when the plan starts anew
 _Avoid_: auto-resume, retry
 
 **New Work**:
-The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last. The **New workspace page**, the "+" and the **Bar at the bottom** all go by it.
+The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last. The **New workspace page**, the "+", a workspace started from a pull request, a new scheduled task's form and the **Bar at the bottom** all go by it.
 _Avoid_: default agent, the one used last, always
 
 **Hidden profile**:

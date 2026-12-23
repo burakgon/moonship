@@ -10,7 +10,7 @@ use super::glyphs::Style;
 use super::icons::Icon;
 use super::look::{self as the, State as Face_};
 use super::multiline::Editor;
-use super::new_tab::Profile;
+use super::new_tab::{LastStart, Profile};
 use super::page::{self, Bit, Button, Head, HeadLaid, Lit, Main, Notice, NoticeLaid, Question, Row, RowLaid, Search, Tab, Tone};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
@@ -74,11 +74,17 @@ pub struct Section {
     /// name) and the conversations that can go on as a chat there.
     pub profiles: Vec<Profile>,
     pub projects: Vec<(String, String, bool)>,
+    /// What new work there opens on, which a new task does as well.
+    pub last_start: LastStart,
     pub conversations: Vec<J>,
     /// Why its tasks do not run there, as its computer says: no clock, or
     /// a tasks file it cannot read.
     pub warning: Option<String>,
 }
+
+/// What a computer's list gives a section: its profiles that start as a
+/// chat, its projects, and what new work there opens on.
+pub type Offered = (Vec<Profile>, Vec<(String, String, bool)>, LastStart);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -89,8 +95,8 @@ pub enum State {
 }
 
 impl Section {
-    pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, projects: Vec<(String, String, bool)>) -> Section {
-        Section { computer, title, connection, state: State::Asking, tasks: Vec::new(), zone: 0, profiles, projects, conversations: Vec::new(), warning: None }
+    pub fn new(computer: String, title: String, connection: Connection, (profiles, projects, last_start): Offered) -> Section {
+        Section { computer, title, connection, state: State::Asking, tasks: Vec::new(), zone: 0, profiles, projects, last_start, conversations: Vec::new(), warning: None }
     }
 
     fn task(&self, id: &str) -> Option<&J> {
@@ -239,7 +245,10 @@ pub struct Form {
     /// those added here, by their paths on this one.
     kept: Vec<String>,
     added: Vec<String>,
+    /// The one it runs with, and whether it was chosen: until then it is
+    /// the one new work opens on in its project.
     profile: String,
+    chosen: bool,
     model: String,
     effort: String,
     new_workspace: bool,
@@ -305,6 +314,7 @@ impl Form {
             kept: Vec::new(),
             added: Vec::new(),
             profile: "claude".into(),
+            chosen: false,
             model: String::new(),
             effort: String::new(),
             new_workspace: true,
@@ -1299,17 +1309,21 @@ impl TasksPage {
     /// A computer's profiles and projects as its window knows them now: its
     /// form offers them, each kept by its name and folder, never its place,
     /// and a new task's form without a project takes the first.
-    pub fn found(&mut self, computer: &str, profiles: Vec<Profile>, projects: Vec<(String, String, bool)>) {
+    pub fn found(&mut self, computer: &str, (profiles, projects, last_start): Offered) {
         let Some(at) = self.sections.iter().position(|s| s.computer == computer) else { return };
         let Some(section) = self.sections.get_mut(at) else { return };
-        section.profiles = profiles;
-        section.projects = projects;
+        let unread = section.profiles.is_empty();
+        (section.profiles, section.projects, section.last_start) = (profiles, projects, last_start);
         if let Some(form) = &mut self.form
             && form.section == at
             && form.editing.is_none()
             && form.project.is_empty()
         {
             form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
+        }
+        // What stands in a form a person is at stays as it is.
+        if unread {
+            self.usual_profile();
         }
     }
 
@@ -1381,7 +1395,7 @@ impl TasksPage {
         if let Some(from) = words {
             form.words = Editor::chat(from.words);
             if !from.profile.is_empty() {
-                form.profile = from.profile;
+                (form.profile, form.chosen) = (from.profile, true);
             }
             if from.terminal != 0 {
                 form.new_workspace = false;
@@ -1389,9 +1403,22 @@ impl TasksPage {
             }
         }
         self.form = Some(form);
+        self.usual_profile();
         self.focus = Some(Spot::Field(F::Name));
         self.deleting = None;
         self.ask_conversations(at, waker);
+    }
+
+    /// A new task runs with the profile new work opens on in its project,
+    /// until another is chosen for it: the first there is where that one is
+    /// a Terminal only, or has no chat on that computer.
+    fn usual_profile(&mut self) {
+        let Some(form) = self.form.as_mut().filter(|form| form.editing.is_none() && !form.chosen) else { return };
+        let Some(section) = self.sections.get(form.section) else { return };
+        let usual = section.last_start.opens_on(&form.project, &section.profiles).filter(|id| !id.is_empty());
+        if let Some(id) = usual.or_else(|| section.profiles.iter().find(|profile| !profile.hidden).map(|profile| profile.id.clone())) {
+            form.profile = id;
+        }
     }
 
     fn ask_conversations(&self, at: usize, waker: &Waker) {
@@ -1557,21 +1584,28 @@ impl TasksPage {
                     form.conversation = None;
                     form.preview = None;
                     form.asked_preview = 0;
+                    // One chosen that this computer does not have is none.
+                    form.chosen &= self.sections[at].profiles.iter().any(|profile| profile.id == form.profile);
+                    self.usual_profile();
                     self.ask_conversations(at, waker);
                 }
             }
             S::Agent => {
-                form.profile = value.to_owned();
+                (form.profile, form.chosen) = (value.to_owned(), true);
                 form.model.clear();
                 form.effort.clear();
             }
+            // A model is one of the profile it was chosen beside.
             S::Model => {
-                form.model = value.to_owned();
+                (form.model, form.chosen) = (value.to_owned(), true);
                 form.effort.clear();
             }
-            S::Effort => form.effort = value.to_owned(),
+            S::Effort => (form.effort, form.chosen) = (value.to_owned(), true),
             S::Where => form.new_workspace = value == "new",
-            S::Project => form.project = value.to_owned(),
+            S::Project => {
+                form.project = value.to_owned();
+                self.usual_profile();
+            }
             S::Conversation => {
                 let found = self.sections.get(form.section).and_then(|s| s.conversations.iter().find(|c| c.str("id") == Some(value)));
                 if let Some(found) = found {
@@ -3070,6 +3104,7 @@ impl TasksPage {
                     form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
                 }
                 self.form = Some(form);
+                self.usual_profile();
                 self.focus = Some(Spot::Field(F::Name));
                 self.deleting = None;
                 self.ask_conversations(at, &waker);
@@ -3562,7 +3597,7 @@ mod tests {
     }
 
     fn page(tasks: &str) -> TasksPage {
-        let mut section = Section::new("local".into(), "This Mac".into(), Connection::new(None, false), Vec::new(), vec![("/p/orbit".into(), "orbit".into(), true), ("/p/atlas".into(), "atlas".into(), true)]);
+        let mut section = Section::new("local".into(), "This Mac".into(), Connection::new(None, false), (Vec::new(), vec![("/p/orbit".into(), "orbit".into(), true), ("/p/atlas".into(), "atlas".into(), true)], LastStart::default()));
         section.state = State::Ready;
         section.tasks = J::parse(tasks).unwrap().arr("tasks").to_vec();
         let mut page = TasksPage::new(vec![section]);
@@ -3833,6 +3868,43 @@ mod tests {
         page.form = Some(Form::new(0, "2026-12-21"));
         page.form.as_mut().unwrap().refused = Some("A task needs a name.".into());
         assert!(page.describe(room(), SCALE).contains("tasks notice Bad "));
+    }
+
+    #[test]
+    fn a_new_tasks_form_is_on_the_account_new_work_opens_on_until_another_is_chosen() {
+        let named = |id: &str, hidden: bool| Profile { id: id.into(), hidden, ..Profile::default() };
+        let told = |always: &str| {
+            let list = format!(r#"{{"workspaces":[{{"root":"/p/atlas","folder":"/p/atlas","lastStart":{{"always":"codex"}}}}],"lastStart":{{"profile":"claude@home","always":"{always}"}}}}"#);
+            LastStart::read(&crate::json::parse(&list).unwrap()).unwrap()
+        };
+        let mut page = page(TASKS);
+        let projects = page.sections[0].projects.clone();
+        let mut form = Form::new(0, "2026-12-22");
+        form.project = "/p/orbit".into();
+        page.form = Some(form);
+        let on = |page: &TasksPage| page.form.as_ref().unwrap().profile.clone();
+        // Its computer told after the form opened: All Projects' there, not
+        // the first and not the one used last.
+        page.found("local", (vec![named("claude", true), named("claude@home", false), named("claude@work", false), named("codex", false)], projects.clone(), told("claude@work")));
+        assert_eq!(on(&page), "claude@work");
+        // Another project comes with its own.
+        page.form.as_mut().unwrap().project = "/p/atlas".into();
+        page.usual_profile();
+        assert_eq!(on(&page), "codex");
+        // One chosen stays, whatever is chosen after it and told later.
+        let form = page.form.as_mut().unwrap();
+        (form.profile, form.chosen, form.project) = ("claude@home".into(), true, "/p/orbit".into());
+        page.usual_profile();
+        assert_eq!(on(&page), "claude@home");
+        // A Terminal only is no agent for a task: the first that shows.
+        page.form.as_mut().unwrap().chosen = false;
+        page.sections[0].last_start = told("");
+        page.usual_profile();
+        assert_eq!(on(&page), "claude@home");
+        // A task that is there keeps its own.
+        page.form = Some(Form { editing: Some("t1".into()), ..Form::new(0, "2026-12-22") });
+        page.usual_profile();
+        assert_eq!(on(&page), "claude");
     }
 
     /// A form whose save is on its way, and where its answer goes.

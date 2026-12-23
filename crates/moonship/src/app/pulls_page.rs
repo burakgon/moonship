@@ -304,12 +304,6 @@ fn write_views(views: &[(String, Scope)]) -> Result<(), String> {
     crate::restore::write(&path, text.as_bytes()).map_err(|_| "The view could not be kept on this computer.".to_owned())
 }
 
-/// An agent's name as a person reads it: "Claude Code" for `claude`.
-fn agent_title(agent: &str) -> String {
-    let program = agent.strip_prefix("chat:").unwrap_or(agent);
-    crate::agents::Agent::offered(program.split('@').next().unwrap_or(program)).map_or_else(|| program.to_owned(), |known| known.title().to_owned())
-}
-
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -635,9 +629,10 @@ pub enum Spot {
 pub struct Start {
     pub row: Row,
     pub name: TextField,
-    /// The agents its project offers, and the one chosen; empty for a
-    /// Terminal alone.
-    pub agents: Vec<String>,
+    /// The accounts it can start with, each by the word that starts it and
+    /// its title, and the word of the one chosen; empty for a Terminal
+    /// alone.
+    pub agents: Vec<(String, String)>,
     pub agent: String,
     pub tell: bool,
     pub working: bool,
@@ -845,10 +840,10 @@ impl PullsPage {
         }
     }
 
-    /// Opens the sheet of "Start a workspace on this branch".
-    pub fn open_start(&mut self, row: Row, agents: Vec<String>) {
+    /// Opens the sheet of "Start a workspace on this branch", with the
+    /// accounts it offers and the one it opens on.
+    pub fn open_start(&mut self, row: Row, agents: Vec<(String, String)>, agent: String) {
         let name = if row.mine { row.title.clone() } else { format!("Review: {}", row.title) };
-        let agent = agents.first().cloned().unwrap_or_default();
         // A fork's branch is not among the project's own on GitHub.
         let failed = row.fork.then(|| format!("This branch is on {}'s fork, which Moonship does not fetch. Open it on GitHub instead.", if row.owner.is_empty() { "another" } else { &row.owner }));
         self.start = Some(Start { row, name: TextField::new(name.chars().take(80).collect(), false), agents, agent, tell: true, working: false, failed });
@@ -903,7 +898,7 @@ impl PullsPage {
     /// The agents offered for the start, as a menu.
     fn agent_menu(&self) -> Vec<Option<(String, bool, String)>> {
         let Some(start) = &self.start else { return Vec::new() };
-        let mut items: Vec<Option<(String, bool, String)>> = start.agents.iter().map(|agent| Some((agent_title(agent), start.agent == *agent, format!("start-agent:{agent}")))).collect();
+        let mut items: Vec<Option<(String, bool, String)>> = start.agents.iter().map(|(word, title)| Some((title.clone(), start.agent == *word, format!("start-agent:{word}")))).collect();
         items.push(None);
         items.push(Some(("A Terminal alone".to_owned(), start.agent.is_empty(), "start-agent:".to_owned())));
         items
@@ -1041,8 +1036,8 @@ impl PullsPage {
         p.sized(Rect { width: p.px(16.), ..line }, Icon::Branch, 13., c.secondary);
         p.text(Rect { x: line.x + p.px(24.), width: inner - p.px(24.), ..line }, &format!("{} into {}", start.row.branch, start.row.base), Style::Code, Align::Start, c.label);
         caption(p, agent.y - p.px(24.), "Agent", "");
-        let shown = if start.agent.is_empty() { "A Terminal alone".to_owned() } else { agent_title(&start.agent) };
-        the::select(p, agent, &shown, State::hover(lit(&Spot::StartAgent)), theme);
+        let shown = start.agents.iter().find(|(word, _)| *word == start.agent).map_or("A Terminal alone", |(_, title)| title);
+        the::select(p, agent, shown, State::hover(lit(&Spot::StartAgent)), theme);
         let boxed = Rect { x: tell.x, y: tell.y + p.px(3.), width: p.px(16.), height: p.px(16.) };
         the::check(p, boxed, start.tell, State::hover(lit(&Spot::StartTell)), theme);
         p.text(Rect { x: tell.x + p.px(26.), y: tell.y, width: inner - p.px(26.), height: p.px(22.) }, "Start with the pull request in the message", Style::Quiet, Align::Start, c.label);

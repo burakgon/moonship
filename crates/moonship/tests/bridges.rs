@@ -572,12 +572,13 @@ fn what_a_plan_has_left_on_another_computer_is_asked_there_of_the_agents_own_pro
     assert!(gone.contains(r#""problem":"failed","why":"There is no profile called claude@gone on this computer.""#), "{gone}");
     // A start in Moonship's words from here goes through that computer's
     // profile: its home, the agent's own words for the model and effort,
-    // the arguments of the start; and what it chose is the profile's there.
+    // the arguments of the start; and what it chose is that start's alone.
     pair.run(&["--on", "studio", "open", "--", "agent:claude@work", "--model", "fable", "--effort", "high", "--", "--add-dir", "/a b"]);
     until(|| std::fs::read_to_string(pair.there.0.join("claude.args")).is_ok_and(|args| args == "--add-dir /a b --model fable --effort high\n"));
     until(|| homes(&pair.there).len() == 3);
     assert_eq!(homes(&pair.there)[..2], [format!("{}/.claude-work", pair.there.0.display()), format!("{}/.claude-work", pair.there.0.display())]);
-    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""model":"fable","effort":"high""#));
+    let kept = pair.run(&["--on", "studio", "profiles", "--json"]);
+    assert!(kept.contains(r#""id":"claude@work""#) && !kept.contains("fable"), "{kept}");
     assert!(homes(&pair.here).is_empty());
     drop(pair);
 

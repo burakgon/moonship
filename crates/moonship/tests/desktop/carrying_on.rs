@@ -1,29 +1,63 @@
 //! A start whose account's plan is used up goes to that account's fallback
 //! and says so over its Terminal, wherever it is made: from "+", from
-//! Search and on the new-work page. Stand-ins tell what each plan has left.
+//! Search, on the new-work page and on a pull request's branch. Stand-ins
+//! tell what each plan has left.
 use super::foot::{computer, plan, started, window};
 use super::new_tab::{column_is, press_value, widen_on};
+use super::pull_page::{pulls_of_orbit, with_its_branch};
 use super::*;
 
 const RETURN: u16 = 0x24;
 
 /// Work, whose plan is used up and whose fallback is Personal, which has
-/// most of its own left; a window with a session of Work in front, once it
-/// knows both plans.
-fn used_up(host: &Client) -> App {
+/// most of its own left.
+fn two(host: &Client) {
     let work = plan(host, "work", "Work", 100);
     computer(host, &(work.trim_end().to_owned() + "\nfallback = claude@personal\n\n" + &plan(host, "personal", "Personal", 10)));
+}
+
+/// The two, and a window with a session of Work in front, once it knows
+/// both plans.
+fn used_up(host: &Client) -> App {
+    two(host);
     started(host, "claude@work");
     let mut app = window(host, true);
     until(|| app.scene().contains("\nfoot-can-work local.claude@personal "));
     app
 }
 
-/// What the stand-ins were started with since, each with how much of its
-/// plan is used: 100 for Work, 10 for Personal.
+/// What the stand-ins were started with, each with how much of its plan is
+/// used: 100 for Work, 10 for Personal.
 fn starts(host: &Client) -> Vec<String> {
     let all = std::fs::read_to_string(host.0.join("plans-started")).unwrap_or_default();
-    all.lines().skip(1).map(|line| line.trim().to_owned()).collect()
+    all.lines().map(|line| line.trim().to_owned()).collect()
+}
+
+/// A workspace on a pull request's branch opens on the account new work
+/// does, with the others a press away.
+#[test]
+fn a_workspace_on_a_pull_requests_branch_starts_the_default_accounts_fallback_and_says_so() {
+    let host = Client::new();
+    two(&host);
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
+    let mut app = pulls_of_orbit(&host);
+    with_its_branch(&host);
+    until(|| app.scene().contains("\nfoot-can-work local.claude@personal "));
+    app.click("pulls row #119");
+    app.click("pulls action Start a Workspace on This Branch");
+    see(&mut app, "\npulls start-go ");
+    let chosen = |app: &mut App| app.scene().lines().find_map(|line| line.strip_prefix("pulls start-agent ")).and_then(|line| line.rsplit(' ').next()).unwrap_or_default().to_owned();
+    assert_eq!(chosen(&mut app), "agent:claude@work");
+    let offered = app.menu_from("pulls start-agent");
+    assert!(offered.contains(&"Claude Code · Personal".to_owned()) && offered.contains(&"A Terminal alone".to_owned()), "{offered:?}");
+    app.choose("Claude Code · Work");
+    assert_eq!(chosen(&mut app), "agent:claude@work");
+    app.click("pulls start-go");
+    until(|| app.row("local.Review:_Bump_the_renderer").is_some_and(|row| row.front));
+    until(|| !starts(&host).is_empty());
+    let all = starts(&host);
+    assert!(all.len() == 1 && all[0].starts_with("10 ") && all[0].contains("Look at pull request #119 of Orbit"), "{all:?}");
+    says(&mut app);
 }
 
 /// Waits for what the window says over the Terminal in front.
@@ -44,8 +78,8 @@ fn an_account_found_by_search_whose_plan_is_used_up_starts_its_fallback_and_says
     app.ask("commit work in a terminal");
     until(|| app.picks().iter().any(|row| row.starts_with("*Claude Code · Work in a Terminal")));
     send_key(&mut app, RETURN, 0);
-    until(|| !starts(&host).is_empty());
-    assert_eq!(starts(&host), ["10"]);
+    until(|| starts(&host).len() > 1);
+    assert_eq!(starts(&host)[1..], ["10"]);
     says(&mut app);
 }
 
@@ -58,7 +92,7 @@ fn from_plus_the_fallback_starts_with_the_model_chosen_for_that_start() {
     column_is(&mut app, "model", &["*Default", "Haiku 5.5"]);
     press_value(&mut app, "model", "Haiku 5.5");
     send_key(&mut app, RETURN, 0);
-    until(|| !starts(&host).is_empty());
-    assert_eq!(starts(&host), ["10 --model claude-haiku-5-5"]);
+    until(|| starts(&host).len() > 1);
+    assert_eq!(starts(&host)[1..], ["10 --model claude-haiku-5-5"]);
     says(&mut app);
 }

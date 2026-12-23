@@ -222,6 +222,28 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     assert_eq!(scene.lines().filter(|line| line.starts_with("menu-line ")).count(), 5, "{scene}");
 }
 
+/// A new task runs with the account new work opens on, as its form says,
+/// and is kept with it.
+#[test]
+fn a_new_tasks_form_opens_on_the_default_account() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[claude@work]\nname = Work\n").unwrap();
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
+    orbit(&host);
+    let mut app = window(&host);
+    new_form(&mut app);
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code · Work")));
+    app.ask("commit Nightly review");
+    app.click("tasks field Words");
+    app.ask("commit Review the commits since yesterday.");
+    see(&mut app, "Review the commits since yesterday.");
+    app.click("tasks button Save");
+    until(|| host.ok(&["tasks", "list"]).contains(r#""name":"Nightly review""#));
+    assert!(host.ok(&["tasks", "list"]).contains(r#""profile":"claude@work""#), "{}", host.ok(&["tasks", "list"]));
+}
+
 /// A task made by a person on the command line, in Orbit: its id.
 fn task(host: &Client, name: &str, when: &str) -> String {
     let folder = host.0.join("Orbit").canonicalize().unwrap();
