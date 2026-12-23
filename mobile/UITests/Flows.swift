@@ -3622,6 +3622,15 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(branch, "mend-the-lock") || branch.label.contains("mend-the-lock"), branch.debugDescription)
         inSight()
         capture("New work over the keyboard", fold: false)
+        // One account is signed out and one used up, which is said over them.
+        let agent = element("new-workspace-agent")
+        for account in ["Claude Code · Work", "Codex", "Claude Code"] {
+            agent.tap()
+            menuButton(account).tap()
+            XCTAssertTrue(holds(agent, account), app.debugDescription)
+            capture("New work over the keyboard, " + account, fold: false)
+            inSight()
+        }
         folder.tap()
         XCTAssertTrue(folder.isSelected && !branch.isSelected, app.debugDescription)
         // Chosen first, asked only then.
@@ -6524,7 +6533,11 @@ final class Flows: XCTestCase {
         showList()
         XCTAssertFalse(element("usage-rings").exists, app.debugDescription)
         capture(name + ", list", fold: false)
-        // New work: its page, and the menus of who does it and where.
+        lookAtNewWork(name, turkish: turkish)
+    }
+
+    /// New work's page, and the menus of who does it and where.
+    private func lookAtNewWork(_ name: String, turkish: Bool = false) {
         let field = newWork()
         field.typeText(
             turkish ? "Yeni sekme açılınca sekmeler yanıp sönmesin" : "Stop the tabs blinking when a new one opens")
@@ -6543,6 +6556,15 @@ final class Flows: XCTestCase {
     func testThePickersLook() throws { try lookAtThePickers("Pickers") }
 
     func testThePickersAtTheLargestType() throws { try lookAtThePickers("Pickers, largest type", large: true) }
+
+    /// The keyboard goes as the agents' menu opens in the largest type, and
+    /// the places have room for what they say: the button the menu comes out
+    /// of stays the same (MS_TEST_PROFILES=2 MS_TEST_PROJECTS=1).
+    func testNewWorkAtTheLargestType() throws {
+        try startProfiles(large: true, plans: "2")
+        showList()
+        lookAtNewWork("Largest type")
+    }
 
     func testThePickersInTurkish() throws { try lookAtThePickers("Pickers in Turkish", turkish: true) }
 
