@@ -1,5 +1,117 @@
 # Moonship release notes
 
+## 0.37.0 · 2026-12-23
+
+- New work starts in the project’s own folder, on the branch it is on. It started on a new branch in a folder of its own. New Branch is one press away, and if you chose it in Settings or for a project, it stays.
+- The page for new work asks its three questions on one card: what is to be done, who does it, and where. Project Folder and New Branch are both always in sight, each with a line that says what happens to your files, as “On main, with your 3 uncommitted files”.
+- A project’s name in the list opens its page for new work and starts nothing. It went to the agent that waited, to the tab you used last, or started a terminal. To go back to its last tab, press ⌘1 to ⌘9 (Ctrl+Shift+1 to 9 on Linux) or choose the project in Search. While a project is folded, the sign at the end of its line goes to the agent that waits for you.
+- A tab you close can come back for eight seconds. Undo in the window’s corner, or ⇧⌘T, puts it where it was, in its split and with its helpers, and its program goes on until then. It ended at once, and nothing brought it back. A page of the browser comes back as it stood, with what you typed in it.
+- A model and an effort you choose for one start are for that start. They became the account’s own, so one hard job made every later start slower and dearer, a scheduled task’s at night too. To keep them, press “Make This the Default for Work” under them.
+- An agent that another agent opened with moonship ask or assign is seen in the same chat as every agent, with its question as a card to answer. It had a smaller view of its own.
+- The Issues page is gone, with “#” in the field of new work, Make an Issue of This… and the command moonship issues. An agent reads an issue of GitHub itself: “Fix #41” is enough, and the pull request you open afterwards still says “Closes #41”. Drafts you did not open on GitHub stay as files in ~/.local/state/moonship/issue-drafts.
+- Pull Requests and Scheduled Tasks stand under the list once you use them, for who updates too. Until then both are in Go and in Search.
+- A program or an agent in a Terminal cannot answer for you what Codex or Antigravity asks in its own Terminal. Through the chat that shows such a conversation it could, and it could choose what the agent may do unasked. Someone had to do this on purpose.
+
+### The list and new work
+
+- Project Folder says who is at work there now, or waits for you there. It never keeps you from starting.
+- The heading of the page is the project. Its arrow changes the project, and what you wrote goes along. Each project keeps its own words, also after you quit; there was one draft for all of them.
+- The agent’s button says in words that little is left of its plan, or that it is used up and until when, and a line under the card says who starts instead. A dot stood for both. Chat or Terminal stands beside the agent, no longer at the window’s top right.
+- A press on the new branch’s name, or ⌘E (Ctrl+Shift+E on Linux), opens its name, where it starts and what runs first. The tick there makes New Branch the project’s default.
+- The page belongs to its project: the project is lit in the list, its tabs stay beside a New Work tab, ⌘T opens a terminal in it, and Escape goes back to where you were. The panel shows the project’s changes and files beside it; it was empty until the work had started, and is closed at first now.
+- A temp project has this page too: what you write there starts as a tab of it, in its own folder.
+- The first message of new work that does not reach its chat waits in the chat’s field, with its pictures and files. Only a line in the corner told of it, and what you wrote was gone.
+- Where no tab of a workspace is open, its row, news of a tab you closed there and Open in its menu open the page for new work with that folder chosen, and × gives the two places back. Each started a new terminal.
+- The + beside a computer’s name adds a project to that computer. Beside every computer but the one in front it started new work.
+- A folder opened with ⌘O, from the Finder, the Dock or a file manager joins the list, and its page opens. A terminal started in it at once.
+- New workspace is called New Work, in the list, the menus, Search and Settings, where the two places are The Project’s Own Folder and A New Branch. The keys you gave it stay.
+- In a narrow window the list opens over a project’s page, a file, a diff and a pull request too. It opened behind them.
+- Remove from Moonship… is one question, in the list and on the project’s page. It names the tabs that close, the rows and the settings that go, and then does it. From the list only that one row went and the settings stayed; the page refused while a tab was open. Files stay, as before.
+
+### Accounts
+
+- The bar at the bottom names the account that new work and + open on. It named the one used last, while they opened on another.
+- An account whose plan is used up starts its fallback from Search, from a pull request and from your notes too, and says so. A scheduled task does the same. Its night was lost before. A model you chose goes along to a fallback of the same agent.
+- Start a Workspace on This Branch, a new scheduled task and a new agent for your notes open on the account new work starts with. They took each agent’s own account.
+- A scheduled task, and moonship projects create without a branch named, start from the branch the project’s page names, else from the default branch. They started from whatever was checked out in the project’s folder.
+- Chat or Terminal, under + and on the page of new work, is kept once something started so. A press on it changed how every agent opens.
+
+### Chats
+
+- What you wrote in a chat and did not send goes into the project’s drafts as its tab closes, and the line in the corner says so: also what stands under an approval or a question, and what you wrote to a helper. It was gone with the tab. Deleting a workspace, alone or under Clean Up Workspaces, puts such words there too.
+- A project you give another name keeps its drafts, and ↑ what you wrote there before. Both were out of sight under the new name.
+- The text of a chat is as large as you like: Text size in Settings › Chat goes from 11 to 20 and is kept. ⌘+, ⌘− and ⌘0 (with Ctrl on Linux) change it where you write in a chat, and the terminals’ where you type in a terminal. The column grows along, so a line keeps its number of words.
+- Send with, in Settings › Chat, chooses the key that sends: Return as before, or ⌘Return (Ctrl+Return on Linux), and Return is then a new line. Over an approval ⌘Return then sends what you wrote with your Don’t Allow, and allows only while the field is empty.
+- Under the field of an agent that another one opened, you choose Ask or Edits allowed for your next message. It goes back to Ask by itself after each one.
+- A fork of a chat and a side question go on with the model and the effort that chat has. They began with those of the account.
+- A conversation continued with Pi has what was said in it. Pi began with nothing of it.
+- In the list of models and efforts ↑ and ↓ only show another: Return takes it, and Esc leaves the chat as it was. Every one on the way was chosen at once.
+- ⌥↑ in the empty field takes the last waiting message up to be edited, and there moves it up the queue. ↑ brings back only what you wrote yourself, not what a program or another agent sent.
+- In a narrow pane or a low window nothing of a chat is cut off, at the largest text too: a long question or approval moves inside its card, and the buttons under a message that waits go on under each other. A long question ran over its buttons and into the field.
+
+### Changes and pull requests
+
+- A file in conflict opens itself, at the first of Git’s markers, with your side’s lines in blue and the other side’s in green. Take the markers out and save, and its row says Resolved. The tab that went through a conflict block by block is gone, and Take Both with it. One side for a whole file stands in its row, as before.
+- Undo is there for a file you resolved by hand, too. It asks first, since what you wrote to resolve the conflict is lost.
+- A file opens at every stop of a rebase, and after another branch was checked out while one was open. Every press ended in “The project or terminal changed”.
+- A stopped rebase names the branch it goes onto, as “origin/main”. In a cloned project it said “origin”.
+- A press on a changed file goes to that file and stays there. With a few small files the ones above it came in after it and pushed it out of sight.
+- A workspace’s pull request opens in its own tab from the card under a chat’s name, the bell and the system’s notification too, and in front of a file that is open. They led to GitHub in a browser, or no further than the terminal.
+- A file in the card under a chat’s name, as “draw.rs +12 −3”, opens what changed in it. Once that is committed it opens the file.
+- Review Changes, the line under what an agent changed, /diff and Search show the changes, also where the panel stands open at them already. They put it away then.
+- The copies of your files that Replace All in Find in Files kept for its Undo are deleted from your computer. Find in Files left in 0.36.
+
+### Links and keys
+
+- A link opens in the same browser wherever you press it: a page of this computer, as localhost:3000, in Moonship, and every other in your own browser, where you are signed in. With ⇧ held it opens in the other of the two.
+- A notification about another computer opens what it tells of on that computer.
+- ⌘W with a small card open closes that card alone: what the plans have left, Keep Awake, the bell’s list, a menu, the card under a chat’s name. The tab behind it closed with it. On a pull request’s tab it closes the tab, and what you wrote there is there again when it opens.
+- A command that nothing in front is for says what it needs, such as “Open a file first.” or “No agent waits.” It did nothing, without a word.
+- ⌘F on Pull Requests and Scheduled Tasks goes to the page’s own search, and Back closes the page and no more.
+- What had two names has one: Hide What Worked, Tell the Agent, Check First, and System, Light or Dark for the theme.
+
+### Settings
+
+- Settings › Voice shows five rows: Talk instead of typing, Heard by, Talk key, Language and Microphone. The rest is under Advanced and nothing of it is gone; Search in Settings opens it at the row you look for.
+- Heard by is one menu of everyone who can hear you: this computer, another computer of yours, a service with your key, or your own server. Beside each stands what it needs first, as Add Key…, and the row says what is in the way, or how much of a model has come.
+- What Settings, the tips and Keyboard Shortcuts say of the talk key is what it does: the key Start Talking has, and whether you hold it or press it. They said to hold ⇧⌘Space also where it only starts and stops. Keyboard Shortcuts lists the keys for talking on Linux too.
+- Settings and the guides say what is so: a computer kept awake still sleeps with its lid closed, marking a row done archives and deletes nothing, and an agent in its own program hears of its pull request too.
+
+### On the iPhone
+
+- A project’s name in the list opens the project’s page for new work and starts nothing. It went to the agent that waited or to the tab you used last. The arrow at its right folds the project, and while it is folded the sign beside the arrow goes to the agent that waits for you.
+- Project Folder and New Branch stand side by side over the field, always in sight, and each says what it means: the branch you have there with how many files are not committed, or what the new branch will be called and which one it starts from. They were rows of a menu. A second press on New Branch chooses another branch to start from. Project Folder also names an agent that is at work there, or waits for you.
+- The project’s open Terminals stand first on its page, then the conversations you can go on with.
+- New work and + open on your defaults, as in the window: the agent the project has as its own, else the computer’s, and for new work the place too. They opened on what was used last. Chat and Terminal stand beside the agent, one choice for both.
+- Where the plan of an account is used up, the account named in its place starts, and that is said. It was named, and the one with nothing left started.
+- What you open with + stands under the row in front, also where that work shares the project’s folder. It went under the project’s own row. New work sent without a word is one more Terminal there; it made a workspace called “Workspace 1”.
+- Issues is gone, with its place at the foot. An agent reads an issue of GitHub itself when you tell it its number. What you had begun to write there and did not send is deleted.
+- A press on a row that asks, failed or is done opens that very agent. In a workspace with several tabs it opened the one you had used last, whatever the row said.
+- A tab you close is closed once you go on, and Undo alone calls it off. A sheet, a page or another app called the close off without a word, and its program ran on. Where the connection was lost meanwhile it says that the tab was not closed.
+- A tab’s Helpers close with it, and Keep Its Helpers keeps them. The question before it also names words you wrote there and did not send.
+- Close Tab on a row of the list closes that agent’s tab. It closed the file you had open in front of it.
+- While an agent works, Send Now leads and Queue stands beside it, as in the window. ⌘Return sends from a keyboard.
+- A press on a file in conflict opens it, with what both sides wrote there. Nothing happened. Once its marks are gone the row says Resolved.
+- Remove from Moonship… takes a project out with one question. It names the tabs that close, the rows and the settings that go, and says that its files stay. You had to close every tab first, or were left with its settings.
+- What had a second name here has the window’s: New Work, Notifications, Ask Before Edits, Don’t Send, Jump to Latest, Rerun Failed, All Steps, Pin to Top, Mark as Done, Open on GitHub, Resolve, and Hand to with the agent’s name.
+
+### On Android
+
+- The app is drawn anew, as the iPhone’s was. Agents, Inbox, Tasks and More stand in a bar at the foot, on a wide window in a rail at the left, and each keeps the page you left open in it. On an open foldable and a tablet a list stays beside what you open from it. New work, a file, a diff, a pull request and what stands under More keep the look they had for now.
+- Issues is gone, with its place and its rows in the menus. An agent reads an issue of GitHub itself when you tell it its number.
+- The list names each agent by its conversation and its own last words, with how it goes and since when at the end of the row. What you put away is folded under its project. A swipe is Done one way, Snooze and Archive the other, and stays under your finger until you let go.
+- A session has one row at its top: its tabs, + and one menu. A tab where nothing runs closes at once, and Undo brings it back from everywhere. + opens an agent with one touch, or a conversation to resume, and says what each account’s plan has left or until when it is used up.
+- A chat has one row at its foot: the way to its Terminal, the field with +, who answers, and Send or Stop. What an agent asks stands over it with its answers always in sight. No card, fold, camera or lost connection takes a word you typed. What waits to be sent stands at the end of the conversation, where you can change, move, send or remove it.
+- A photo you take from a chat’s + arrives with your words. The app did not let the camera hand it over, and it was lost.
+- When an agent’s plan is used up, one line says when it renews, with the two ways on beside each other: go on by itself then, or continue with another agent. Go On Now goes once for each stop. It went as often as you pressed it.
+- A Terminal has one row at its foot, with its keys and the keyboard’s always in sight, and keeps its height as the keyboard comes. A longer command, or several lines you paste, are written there with the Terminal in sight, and nothing runs before you have read it. Find stands in the same row and stays where it came to. It jumped to the Terminal’s end.
+- Inbox shows what waits for you first, then what happened: each tab, pull request and task once, with its newest words, and a row leads to where it can be answered. Tasks says of each when it runs, that it goes or that it waits for you, and has a page with its runs. A list that could not be read says so. It said No tasks.
+- What you write in the form of a task stays until its computer has it or you discard it. It was gone after a swipe, and one that was left while it was saved was made twice.
+- Changes is one page: the branch, its pull request, the files, the commits, and one button for the next step. A conflict is settled there, one side of each file, with Undo. What you discard is kept in Git’s stash, and Undo brings it back.
+- A question counts a press only once it has stood in its place for a moment. The second of two presses could close a tab or throw words away. Before a workspace is deleted, the question says that messages you wrote there and did not send go with it.
+- A link in somebody’s words opens a page or a letter, and no other app. An address of another kind in a comment or a notification was handed to whatever app takes it.
+- A message is not back in the field after it was sent. Where the app was ended just then, its words stood there again to be sent twice.
+
 ## 0.36.1 · 2026-12-22
 
 - What you sent as the connection to a chat was lost is not gone with the window. A message, a line to run or what you wrote with a Don’t Allow stands in the field again when the chat opens, as not sent. It never goes a second time by itself.
