@@ -10,6 +10,8 @@ use crate::app::agent_picker::Start;
 use crate::app::card::{self, Paint};
 use crate::app::icons::Icon;
 use crate::app::new_tab::{self, Fall, Profile};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// How long a fall waits for its Terminal's number.
 const WAIT: Duration = Duration::from_secs(120);
@@ -24,9 +26,22 @@ pub(super) struct Carry {
     said: Vec<Said>,
     /// Its close button, where it was drawn last.
     close: std::cell::Cell<Option<Rect>>,
-    /// Why a computer did not keep what a project always starts with,
-    /// said over the Terminal in front until it is put away.
-    refused: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// What its computers are told of their profiles from here.
+    telling: Arc<Mutex<Telling>>,
+}
+
+/// What computers are told of profiles and of what projects start with, off
+/// the window's thread: one thing after the other as it was pressed, so
+/// that a second press is never overtaken by the first.
+#[derive(Default)]
+struct Telling {
+    words: VecDeque<(Connection, Vec<String>)>,
+    busy: bool,
+    /// Why one did not keep it, said over what is in front until it is put
+    /// away; and the computer whose list is read anew then, which shows what
+    /// holds there.
+    refused: Option<String>,
+    anew: Option<Connection>,
 }
 
 /// What is said of the Terminal `id` of a computer, by that one's name,
@@ -165,25 +180,26 @@ impl Viewer {
     /// What is said over the Terminal in front, where something is: a
     /// refusal first.
     fn fall_in_front(&self) -> Option<(u32, String)> {
-        let id = self.bar.as_ref().and_then(Bar::selection)?;
-        if let Some(why) = self.carry.refused.lock().ok().and_then(|refused| refused.clone()) {
-            return Some((id, why));
+        let id = self.bar.as_ref()?.selection();
+        if let Some(why) = self.carry.telling.lock().ok().and_then(|telling| telling.refused.clone()) {
+            return Some((id.unwrap_or_default(), why));
         }
+        let id = id?;
         self.carry.said.iter().find(|said| said.of(&self.connection, id)).map(|said| (id, said.words.clone()))
     }
 
     /// The project at `root` on `connection` always starts with `profile`,
-    /// or with the one used last again where none: the window shows it at
+    /// or as every project does again where none: the window shows it at
     /// once, and its computer keeps it.
     pub(super) fn set_always(&mut self, view: View, connection: &Connection, root: &str, profile: Option<&str>) {
         if let Some(last) = self.bar_of(connection).and_then(|bar| bar.projects.last_start.as_mut()) {
             last.set_always(root, profile);
         }
-        self.send_always(view, connection, root, "profile", profile.unwrap_or("none"));
+        self.tell_profiles(view, connection, vec![["always", root, "profile", profile.unwrap_or("none")].map(str::to_owned).to_vec()]);
     }
 
     /// The same of where its work goes: its own folder, a folder of its
-    /// own, or where it went last again.
+    /// own, or where every project's does again.
     pub(super) fn set_always_place(&mut self, view: View, connection: &Connection, root: &str, place: &str) {
         let folder = match place {
             "folder" => Some(true),
@@ -193,27 +209,79 @@ impl Viewer {
         if let Some(last) = self.bar_of(connection).and_then(|bar| bar.projects.last_start.as_mut()) {
             last.set_always_place(root, folder);
         }
-        self.send_always(view, connection, root, "place", place);
+        self.tell_profiles(view, connection, vec![["always", root, "place", place].map(str::to_owned).to_vec()]);
     }
 
-    /// Tells the computer, off the window's thread; a refusal is said.
-    fn send_always(&mut self, view: View, connection: &Connection, root: &str, key: &str, value: &str) {
-        let words = vec!["always".to_owned(), root.to_owned(), key.to_owned(), value.to_owned()];
-        let (connection, refused, waker) = (connection.clone(), self.carry.refused.clone(), view.waker());
-        if let Ok(mut said) = refused.lock() {
-            *said = None;
+    /// "Make This the Default for Work" in the picker: the profile `id` of
+    /// its computer starts with `model` at `effort` from now, wherever a
+    /// start chooses neither. The window shows it at once, and the computer
+    /// keeps it. What is chosen for the start under way stays as it is.
+    pub(super) fn set_default_choice(&mut self, view: View, id: &str, model: &str, effort: &str) {
+        let Some(connection) = self.agent_picker.as_ref().map(|picker| picker.connection.clone()) else { return };
+        let listed = self.bar_of(&connection).and_then(|bar| bar.projects.profiles.as_mut()?.iter_mut().find(|profile| profile.id == id));
+        let Some(profile) = listed else { return };
+        let mut words = vec![];
+        for (key, own, value) in [("model", &mut profile.model, model), ("effort", &mut profile.effort, effort)] {
+            if own != value {
+                value.clone_into(own);
+                words.push(["set", id, key, value].map(str::to_owned).to_vec());
+            }
         }
-        let _ = std::thread::Builder::new().name("project-always".into()).spawn(move || {
-            if let Err(why) = connection.profiles(&words) {
-                if let Ok(mut said) = refused.lock() {
-                    *said = Some(why);
+        profile.just_set = true;
+        self.page_holds(id);
+        self.tell_profiles(view, &connection, words);
+        self.agent_picker_listed(view);
+    }
+
+    /// Tells the computer each of `words`, after what is still being told;
+    /// a refusal is said, and what was to follow it is left.
+    fn tell_profiles(&mut self, view: View, connection: &Connection, words: Vec<Vec<String>>) {
+        view.request_frame();
+        let telling = self.carry.telling.clone();
+        let Ok(mut to_tell) = telling.lock() else { return };
+        to_tell.refused = None;
+        to_tell.words.extend(words.into_iter().map(|words| (connection.clone(), words)));
+        if to_tell.busy || to_tell.words.is_empty() {
+            return;
+        }
+        to_tell.busy = true;
+        drop(to_tell);
+        let waker = view.waker();
+        let told = telling.clone();
+        let started = std::thread::Builder::new().name("profiles-set".into()).spawn(move || {
+            loop {
+                let Ok(mut to_tell) = told.lock() else { return };
+                let Some((connection, words)) = to_tell.words.pop_front() else {
+                    to_tell.busy = false;
+                    return;
+                };
+                drop(to_tell);
+                if let Err(why) = connection.profiles(&words)
+                    && let Ok(mut to_tell) = told.lock()
+                {
+                    to_tell.words.retain(|(to, _)| !to.same(&connection));
+                    (to_tell.refused, to_tell.anew) = (Some(why), Some(connection));
+                    drop(to_tell);
+                    waker.wake();
                 }
-                waker.wake();
             }
         });
-        view.request_frame();
+        if started.is_err()
+            && let Ok(mut to_tell) = telling.lock()
+        {
+            to_tell.words.clear();
+            (to_tell.busy, to_tell.refused, to_tell.anew) = (false, Some("This computer has no room for another task right now.".into()), Some(connection.clone()));
+        }
     }
 
+    /// Reads the list of a computer anew that did not keep what it was told
+    /// of its profiles: the window showed it as kept.
+    pub(super) fn tend_refused(&mut self) {
+        let Some(connection) = self.carry.telling.lock().ok().and_then(|mut telling| telling.anew.take()) else { return };
+        if let Some(bar) = self.bar_of(&connection) {
+            bar.projects.refresh();
+        }
+    }
 
     /// Where it is drawn: as the notice of a Terminal on its way is, over
     /// the bottom of the main area, as wide as its words.
@@ -265,7 +333,7 @@ impl Viewer {
         }
         let Some(close) = self.carry.close.get().filter(|close| close.contains(mouse.x, mouse.y)) else { return false };
         let _ = close;
-        let refused = self.carry.refused.lock().ok().and_then(|mut refused| refused.take());
+        let refused = self.carry.telling.lock().ok().and_then(|mut telling| telling.refused.take());
         if refused.is_none()
             && let Some((id, _)) = self.fall_in_front()
         {

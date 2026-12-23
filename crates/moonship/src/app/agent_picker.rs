@@ -42,11 +42,18 @@
 //! highlighted (`Outcome::Agents`). Where no profile is lit under the
 //! composer the right side is one empty pane, with no foot under it. The
 //! arrows reach each: ↓ past the last row is "New Profile…", under "+"
-//! "Agents…" after it, and past the last model or effort "Edit Profile…";
-//! Return goes through, ↑ comes back. Under the composer they are its only
-//! doors to the Agents page, so it has no "Agents…". Where the model chosen
-//! offers no efforts, the effort column holds the one "Default" sent, not
-//! to be pressed.
+//! "Agents…" after it, and past the last model or effort the tick, where
+//! it stands, then "Edit Profile…"; Return goes through, ↑ comes back.
+//! Under the composer they are its only doors to the Agents page, so it has
+//! no "Agents…". Where the model chosen offers no efforts, the effort
+//! column holds the one "Default" sent, not to be pressed.
+//!
+//! A model and an effort chosen in it are for that start alone. The tick
+//! under their columns, "Make This the Default for Work", makes them the
+//! profile's own, and taken off gives back what that had before
+//! (`Outcome::Default`, which the window tells the computer); it stands on
+//! while the profile's own are what is chosen. A computer that writes a
+//! start's choice into the profile by itself has no tick.
 //!
 //! In every use it lies inside the window: on its side of what opened it,
 //! whole where it fits there, else as high as there is room with its
@@ -101,6 +108,9 @@ pub struct Offers {
     /// It finds the agents' conversations, and the window has a browser.
     pub resume: bool,
     pub browser: bool,
+    /// It uses a model and an effort chosen for a start for that start
+    /// alone: a tick makes them the profile's own.
+    pub defaults: bool,
 }
 
 impl Offers {
@@ -295,6 +305,9 @@ pub enum Outcome {
     /// The Agents page on the profile highlighted, the caret in its
     /// Arguments field: "Edit Profile…".
     Arguments,
+    /// The profile starts with that model and effort from now, wherever a
+    /// start names neither: the tick.
+    Default { profile: String, model: String, effort: String },
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
@@ -304,9 +317,8 @@ pub enum Outcome {
 }
 
 /// What it chooses in place of a start, since 0.29: the fallback of a
-/// profile, by its id; what a project always starts with, by its root and
-/// name; or the profile a chat its plan stopped goes on with now, by the
-/// profile it ran in and the words it hands over.
+/// profile, by its id; or the profile a chat its plan stopped goes on with
+/// now, by the profile it ran in and the words it hands over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Fallback(String),
@@ -336,11 +348,13 @@ enum Found {
 
 /// Where the arrows put the keys past the last row of a column: on "New
 /// Profile…" under the agent column, and under "+" on "Agents…" after it;
-/// or on "Edit Profile…", under the model and effort.
+/// or on the tick under the model and effort, and on "Edit Profile…" after
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Door {
     New,
     Agents,
+    Default,
     Edit,
 }
 
@@ -453,6 +467,8 @@ const OPTION: f64 = 32.;
 const HEADING: f64 = 26.;
 const FOOT: f64 = 40.;
 const ARGUMENTS: f64 = 42.;
+/// The row of the tick between the columns and that line.
+const TICK: f64 = 34.;
 const PAD: f64 = 6.;
 const GAP: f64 = 1.;
 const RULED: f64 = 11.;
@@ -526,6 +542,8 @@ enum Part {
     Effort(String),
     /// The Thinking switch of a chat that runs (0.30).
     Thinking,
+    /// The tick that makes what is chosen the profile's own.
+    Default,
     /// What the profile starts with besides, whose tip says all of it; and
     /// "Edit Profile…".
     Starts,
@@ -576,6 +594,8 @@ struct Layout {
     /// The effort column holds the one "Default" that is sent, where the
     /// model chosen offers no efforts: nothing to press.
     efforts_fixed: bool,
+    /// The tick's row, under both columns.
+    tick: Option<Rect>,
     /// The line that says what the profile starts with, and its "Edit
     /// Profile…".
     starts: Option<Rect>,
@@ -613,7 +633,7 @@ impl Layout {
         self.rows.iter_mut().for_each(|(_, r)| by(r));
         self.rules.iter_mut().for_each(by);
         self.models.iter_mut().chain(self.efforts.iter_mut()).for_each(|(_, r)| by(r));
-        self.starts.iter_mut().chain(self.edit.as_mut()).chain(self.pane.as_mut()).for_each(by);
+        self.tick.iter_mut().chain(self.starts.as_mut()).chain(self.edit.as_mut()).chain(self.pane.as_mut()).for_each(by);
     }
 
     /// Whether a part of the middle is in sight whole.
@@ -637,6 +657,9 @@ pub struct AgentPicker {
     at: Row,
     model: String,
     effort: String,
+    /// The profile whose default was set here, and what it had before,
+    /// which it has back once the tick is taken off; none where it has.
+    ticked: Option<(String, Option<(String, String)>)>,
     column: Column,
     find: TextField,
     /// What typing found, and the one Return takes.
@@ -805,6 +828,7 @@ impl AgentPicker {
             at: Row::Shell,
             model: String::new(),
             effort: String::new(),
+            ticked: None,
             column: Column::Agent,
             find: TextField::default(),
             found: vec![],
@@ -972,8 +996,8 @@ impl AgentPicker {
 
     /// Takes what the computer tells now: whether it has other profiles.
     /// Under "+" the profile highlighted starts as it is told now, unless
-    /// another model or effort was chosen in it here; under the composer
-    /// what is chosen is the page's, and stays.
+    /// another model or effort was chosen in it here, or its default set;
+    /// under the composer what is chosen is the page's, and stays.
     fn take_listed(&mut self, mut offers: Offers) -> bool {
         if offers.profiles.is_none() {
             offers.profiles.clone_from(&self.offers.profiles);
@@ -984,7 +1008,7 @@ impl AgentPicker {
         let ids = |offers: &Offers| offers.profiles.iter().flatten().map(|profile| profile.id.clone()).collect::<Vec<_>>();
         let new = ids(&offers) != ids(&self.offers);
         let held = self.id_of(self.at);
-        let untouched = self.opens() && self.account(self.at).is_some_and(|profile| set_up(profile) == (self.model.clone(), self.effort.clone()));
+        let untouched = self.opens() && self.account(self.at).is_some_and(|profile| !self.ticked_here(profile) && set_up(profile) == (self.model.clone(), self.effort.clone()));
         let places = self.places();
         // What typing found and the keys stand on, by its profile: its
         // place in the list told now can be another.
@@ -1013,6 +1037,9 @@ impl AgentPicker {
         }
         self.narrow_off_profiles();
         self.keep_column();
+        if self.door == Some(Door::Default) && self.default_ticked().is_none() {
+            self.door = None;
+        }
         self.refind();
         if let Some((id, row, found)) = lit
             && let Some(row) = id.map_or(Some(row), |id| self.row_of(&id))
@@ -1327,6 +1354,46 @@ impl AgentPicker {
         self.columns() && (self.door == Some(Door::New) || self.account(self.at).is_none())
     }
 
+    /// Whether the default of `profile` was set here.
+    fn ticked_here(&self, profile: &Profile) -> bool {
+        self.ticked.as_ref().is_some_and(|(id, _)| *id == profile.id)
+    }
+
+    /// Whether there is room for the tick under the model and effort: kept
+    /// wherever their columns show, so that nothing moves as it comes.
+    fn ticks(&self) -> bool {
+        self.offers.defaults && self.columns()
+    }
+
+    /// Whether what is chosen is the profile's own: the tick, on or off.
+    /// None where there is none: without a profile lit or its models told,
+    /// and where neither the choice nor the profile names a model, which
+    /// leaves nothing to make its default.
+    fn default_ticked(&self) -> Option<bool> {
+        let profile = self.account(self.at).filter(|_| self.ticks() && !self.bare())?;
+        self.models(profile.agent)?;
+        let own = set_up(profile);
+        let named = !self.model.is_empty() || !own.0.is_empty() || self.ticked_here(profile);
+        named.then(|| own == (self.model.clone(), self.effort.clone()))
+    }
+
+    /// A press on the tick: what is chosen is the profile's own from now.
+    /// Taken off, the profile has back what it had before, or neither where
+    /// that is the same.
+    fn press_default(&mut self) -> Outcome {
+        let (Some(on), Some(profile)) = (self.default_ticked(), self.account(self.at)) else { return Outcome::Stay };
+        let (id, own) = (profile.id.clone(), set_up(profile));
+        let before = self.ticked.take().filter(|(of, _)| *of == id).and_then(|(_, before)| before);
+        let (model, effort) = if on {
+            self.ticked = Some((id.clone(), None));
+            before.filter(|before| *before != own).unwrap_or_default()
+        } else {
+            self.ticked = Some((id.clone(), Some(before.unwrap_or(own))));
+            (self.model.clone(), self.effort.clone())
+        };
+        Outcome::Default { profile: id, model, effort }
+    }
+
     /// The model and effort of the account highlighted, as it is set up.
     fn at_set_up(&mut self) {
         (self.model, self.effort) = self.account(self.at).map(set_up).unwrap_or_default();
@@ -1570,10 +1637,14 @@ impl AgentPicker {
         let need = |wide: i32, choices: Vec<Choice>| option_rows(Rect { x: 0, y: 0, width: wide, height: 0 }, choices, scale).last().map_or(0, |(_, r)| r.y + r.height) + px(PAD);
         let options_high = (px(PAD + HEADING) + px(OPTION + GAP) * options + px(PAD)).max(if columns { need(model_wide, self.model_choices()).max(need(px(EFFORT), self.effort_choices())) } else { 0 });
         let least = if opens { 0 } else { px(LEAST) };
+        // Under the columns the tick, where there can be one, and what the
+        // profile starts with besides.
+        let tick_high = if self.ticks() { px(TICK) } else { 0 };
+        let under_high = tick_high + px(ARGUMENTS);
         let middle = match (columns, stacked) {
             (false, _) => agent_high,
-            (true, false) => agent_high.max(options_high + px(ARGUMENTS)).max(least),
-            (true, true) => agent_high + options_high + px(ARGUMENTS),
+            (true, false) => agent_high.max(options_high + under_high).max(least),
+            (true, true) => agent_high + options_high + under_high,
         };
         let natural = px(FIND) + middle + foot_high;
         // Four rows of its list in sight, with a rule among them where
@@ -1605,18 +1676,21 @@ impl AgentPicker {
         };
         if columns {
             let (x, y, wide, high) = match stacked {
-                false => (layout.agent.x + layout.agent.width, top, card.width - layout.agent.width, middle - px(ARGUMENTS)),
+                false => (layout.agent.x + layout.agent.width, top, card.width - layout.agent.width, middle - under_high),
                 true => (card.x, top + agent_high, card.width, options_high),
             };
+            // Without a tick the columns go down to that line.
+            let tick = self.default_ticked().map(|_| Rect { x, y: y + high, width: wide, height: tick_high });
+            let high = if tick.is_some() { high } else { high + tick_high };
             let effort = Rect { x: x + wide - px(EFFORT), y, width: px(EFFORT), height: high };
             let model = Rect { x, y, width: effort.x - x, height: high };
             // What the profile starts with besides, and "Edit Profile…"
             // at its end, its words twelve points from it.
-            let line = Rect { x, y: y + high, width: wide, height: px(ARGUMENTS) };
+            let line = Rect { x, y: y + high + tick.map_or(0, |tick| tick.height), width: wide, height: px(ARGUMENTS) };
             if self.bare() {
                 layout.pane = Some(Rect { x, y, width: wide, height: high + px(ARGUMENTS) });
             } else {
-            layout.starts = Some(line);
+            (layout.tick, layout.starts) = (tick, Some(line));
             if self.account(self.at).is_some() {
                 let words = px(Style::Message.wide(EDIT)) + 1;
                 layout.edit = Some(Rect { x: line.x + line.width - px(12. + 6.) - words, y: line.y + (line.height - px(26.)) / 2, width: words + px(12.), height: px(26.) });
@@ -1763,6 +1837,11 @@ impl AgentPicker {
         most.min(9)
     }
 
+    /// What the tick says, as the one of where a project's work goes does.
+    fn default_says(&self) -> String {
+        self.account(self.at).map(|profile| format!("Make This the Default for {}", profile.called())).unwrap_or_default()
+    }
+
     /// What the line under the model and effort says the profile
     /// highlighted starts with: where its arguments go, cut to there; and
     /// after them, or alone, how many variables, or "no extra arguments".
@@ -1859,6 +1938,9 @@ impl AgentPicker {
         if layout.edit.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Edit);
         }
+        if layout.tick.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::Default);
+        }
         layout.starts.filter(|r| r.contains(x, y) && self.account(self.at).is_some()).map(|_| Part::Starts)
     }
 
@@ -1943,12 +2025,15 @@ impl AgentPicker {
             return self.talk(at, choice.value.clone(), false);
         }
         // On a door, ↑ goes back to the last row of the column it is under,
-        // or from "Agents…" to "New Profile…"; ↓ from "New Profile…" to
-        // "Agents…", where it has one.
+        // or from "Agents…" to "New Profile…", and from "Edit Profile…" to
+        // the tick; ↓ from "New Profile…" to "Agents…" and from the tick to
+        // "Edit Profile…", where it has them.
         if let Some(door) = self.door {
             self.door = match door {
                 Door::New if by > 0 && self.opens() => Some(Door::Agents),
                 Door::Agents if by < 0 => Some(Door::New),
+                Door::Default if by > 0 => Some(Door::Edit),
+                Door::Edit if by < 0 && self.default_ticked().is_some() => Some(Door::Default),
                 _ if by < 0 => None,
                 door => Some(door),
             };
@@ -1971,9 +2056,9 @@ impl AgentPicker {
             Column::Model | Column::Effort => {
                 let choices = if self.column == Column::Model { self.model_choices() } else { self.effort_choices() };
                 let at = choices.iter().position(|choice| choice.holds).unwrap_or(0) as isize;
-                // ↓ past the last value: "Edit Profile…".
+                // ↓ past the last value: the tick, else "Edit Profile…".
                 if by > 0 && at + 1 >= choices.len() as isize && self.columns() && self.account(self.at).is_some() {
-                    self.door = Some(Door::Edit);
+                    self.door = Some(if self.default_ticked().is_some() { Door::Default } else { Door::Edit });
                     return Outcome::Stay;
                 }
                 let Some(choice) = choices.get((at + by).clamp(0, choices.len().max(1) as isize - 1) as usize) else { return Outcome::Stay };
@@ -2056,7 +2141,8 @@ impl AgentPicker {
         let target = match (self.door, self.column) {
             (Some(Door::New), _) => layout.add,
             (Some(Door::Agents), _) => layout.agents,
-            (Some(Door::Edit), _) => layout.edit,
+            (Some(Door::Default), _) => layout.tick,
+            (Some(Door::Edit), _) => layout.starts,
             (_, Column::Agent) => layout.rows.iter().find(|(row, _)| *row == self.at).map(|(_, r)| *r),
             (_, Column::Model) => holding(&layout.models),
             (_, Column::Effort) => holding(&layout.efforts),
@@ -2087,6 +2173,7 @@ impl AgentPicker {
         const RETURN: u16 = 0x24;
         const ENTER: u16 = 0x4c;
         const ESCAPE: u16 = 0x35;
+        const SPACE: u16 = 0x31;
         const LEFT: u16 = 0x7b;
         const RIGHT: u16 = 0x7c;
         const DOWN: u16 = 0x7d;
@@ -2116,12 +2203,15 @@ impl AgentPicker {
         match (key.code, held) {
             (UP, 0) => self.step(-1),
             (DOWN, 0) => self.step(1),
-            // Return on a door goes through it.
+            // Return on a door goes through it; on the tick it presses it,
+            // as Space does.
             _ if returned && self.door.is_some() => match self.door {
                 Some(Door::New) => Outcome::AddAccount,
                 Some(Door::Agents) => Outcome::Agents,
+                Some(Door::Default) => self.press_default(),
                 _ => Outcome::Arguments,
             },
+            (SPACE, 0) if self.door == Some(Door::Default) => if key.repeat { Outcome::Stay } else { self.press_default() },
             (RIGHT | LEFT, 0) if self.door.is_some() => {
                 self.door = None;
                 Outcome::Stay
@@ -2230,6 +2320,7 @@ impl AgentPicker {
             MouseKind::Down if mouse.button == 0 => {
                 self.door = None;
                 match part {
+                    Some(Part::Default) => self.press_default(),
                     Some(Part::Find) => {
                         self.find.pointer_in(Style::Cell, mouse, layout.field, scale);
                         Outcome::Stay
@@ -2417,7 +2508,16 @@ impl AgentPicker {
             true => p.fill(Rect { x: model.x, y: model.y, width: layout.card.width, height: rule }, 0., c.rule),
         }
         p.fill(Rect { x: effort.x, y: effort.y, width: rule, height: effort.height }, 0., c.rule);
-        p.fill(Rect { x: line.x, y: line.y, width: line.width, height: rule }, 0., c.rule);
+        for under in layout.tick.iter().chain([&line]) {
+            p.fill(Rect { height: rule, ..*under }, 0., c.rule);
+        }
+        if let (Some(r), Some(on)) = (layout.tick, self.default_ticked()) {
+            let side = p.px(super::theme::scale::CHECK);
+            let square = Rect { x: r.x + p.px(16.), y: r.y + (r.height - side) / 2, width: side, height: side };
+            super::look::check(p, square, on, super::look::State::hover(self.hover == Some(Part::Default)).focused(self.door == Some(Door::Default)), theme);
+            let x = square.x + side + p.px(8.);
+            p.text(Rect { x, width: r.x + r.width - p.px(12.) - x, ..r }, &self.default_says(), Style::Entry, Align::Start, c.secondary);
+        }
         if self.account(self.at).is_some() {
             heading(p, model, "Model");
             if !layout.efforts.is_empty() || !layout.models.is_empty() {
@@ -2560,8 +2660,7 @@ impl AgentPicker {
             (_, Some(agent)) => Icon::agent(agent.name()),
             (Row::Resume, _) => Icon::Refresh,
             (Row::Browser, _) => Icon::Browser,
-            // A fallback's none starts nothing; a project's own, the one
-            // started last.
+            // A fallback's none starts nothing.
             (Row::Shell, _) if self.fallback_of().is_some() => Icon::Close,
             _ => Icon::Prompt,
         };
@@ -2772,6 +2871,7 @@ impl AgentPicker {
         let column = match (self.door, self.column) {
             (Some(Door::New), _) => "new-profile",
             (Some(Door::Agents), _) => "agents",
+            (Some(Door::Default), _) => "default",
             (Some(Door::Edit), _) => "edit-profile",
             (_, Column::Agent) => "agent",
             (_, Column::Model) => "model",
@@ -2827,6 +2927,9 @@ impl AgentPicker {
                 out += &format!("button picker-agents {r} {AGENTS}\n");
             }
             out += &describe_options(&layout);
+            if let (Some(r), Some(on)) = (layout.tick.filter(|r| layout.seen(*r)), self.default_ticked()) {
+                out += &format!("check picker-default {r} {} {}\n", if on { "on" } else { "off" }, self.default_says());
+            }
             if let Some(starts) = self.starts_with(&layout, scale).filter(|_| layout.starts.is_some_and(|line| layout.seen(line))) {
                 let line = layout.starts.unwrap_or_default();
                 let state = if starts.own.is_empty() { "none" } else if starts.cut { "cut" } else { "whole" };
@@ -3446,6 +3549,90 @@ mod tests {
         picker.take_listed(offers(work("", "", "Work")));
         assert_eq!(held(&picker), ("claude-haiku-5-5".into(), "high".into()));
         assert_eq!(picker.chosen(), Chosen { profile: Some("claude@work".into()), model: "claude-haiku-5-5".into(), effort: "high".into() });
+    }
+
+    /// Work as it is set up, highlighted in the wide card under "+" of a
+    /// computer that keeps a start's choice to that start, or does not.
+    fn on_work(set_up: (&str, &str), defaults: bool) -> AgentPicker {
+        let connection = Connection::default();
+        connection.listed("claude", vec![model("claude-opus-5-5", "Opus 5.5", &["low", "high"], ""), model("claude-haiku-5-5", "Haiku 5.5", &[], "")]);
+        let mut picker = AgentPicker::new(connection, Offers { defaults, ..work_as(set_up) }, Use::Open { wide: true }, Rect { x: 1200, y: 88, width: 56, height: 56 });
+        picker.at = Row::Account(0);
+        picker.at_set_up();
+        picker
+    }
+
+    fn work_as((model, effort): (&str, &str)) -> Offers {
+        let work = Profile { id: "claude@work".into(), agent: Agent::Claude, title: "Claude Code · Work".into(), name: "Work".into(), model: model.into(), effort: effort.into(), ..Profile::default() };
+        Offers { profiles: Some(vec![work]), defaults: true, ..Offers::default() }
+    }
+
+    /// The tick is pressed, and the window shows at once what it asks for.
+    fn tick(picker: &mut AgentPicker) -> (String, String) {
+        let Outcome::Default { profile, model, effort } = picker.press_default() else { panic!("no tick") };
+        assert_eq!(profile, "claude@work");
+        picker.take_listed(work_as((&model, &effort)));
+        (model, effort)
+    }
+
+    #[test]
+    fn the_tick_makes_what_is_chosen_the_profiles_own_and_taken_off_gives_back_what_it_had() {
+        let two = |model: &str, effort: &str| (model.to_owned(), effort.to_owned());
+        let held = |picker: &AgentPicker| (picker.model.clone(), picker.effort.clone());
+        let mut picker = on_work(("claude-opus-5-5", "low"), true);
+        assert_eq!(picker.default_ticked(), Some(true));
+        // Off where another is chosen; pressed, that is the profile's own,
+        // and another after it too.
+        picker.effort = "high".into();
+        assert_eq!(picker.default_ticked(), Some(false));
+        assert_eq!(tick(&mut picker), two("claude-opus-5-5", "high"));
+        assert_eq!(picker.default_ticked(), Some(true));
+        picker.set_model("claude-haiku-5-5".into());
+        assert_eq!(picker.default_ticked(), Some(false));
+        assert_eq!(tick(&mut picker), two("claude-haiku-5-5", ""));
+        // Taken off, it has what it had as the picker opened, and what is
+        // chosen stays chosen.
+        assert_eq!(tick(&mut picker), two("claude-opus-5-5", "low"));
+        assert_eq!((picker.default_ticked(), held(&picker)), (Some(false), two("claude-haiku-5-5", "")));
+        // A computer that did not keep it tells what holds there.
+        tick(&mut picker);
+        picker.take_listed(work_as(("claude-opus-5-5", "low")));
+        assert_eq!((picker.default_ticked(), held(&picker)), (Some(false), two("claude-haiku-5-5", "")));
+        // Its own taken off before anything was given it: it has neither.
+        let mut picker = on_work(("claude-opus-5-5", "low"), true);
+        assert_eq!(tick(&mut picker), two("", ""));
+        assert_eq!((picker.default_ticked(), held(&picker)), (Some(false), two("claude-opus-5-5", "low")));
+        assert_eq!(tick(&mut picker), two("claude-opus-5-5", "low"));
+    }
+
+    #[test]
+    fn the_tick_stands_where_there_is_a_default_to_make_and_nothing_moves_as_it_comes() {
+        let size = (2720, 1700);
+        let mut picker = on_work(("", ""), true);
+        // The agent's own choice, which is the profile's already.
+        let before = picker.lay_out(size, 2.);
+        assert!(picker.default_ticked().is_none() && before.tick.is_none());
+        picker.set_model("claude-opus-5-5".into());
+        let after = picker.lay_out(size, 2.);
+        let (tick, line) = (after.tick.unwrap(), after.starts.unwrap());
+        assert_eq!((after.card, after.starts, after.models.last().unwrap().1), (before.card, before.starts, before.models.last().unwrap().1));
+        assert_eq!((tick.x, tick.width, tick.y + tick.height), (line.x, line.width, line.y));
+        assert!(after.effort.unwrap().y + after.effort.unwrap().height == tick.y && before.effort.unwrap().y + before.effort.unwrap().height == line.y);
+        assert!(picker.describe(size, 2.).contains(&format!("\ncheck picker-default {tick} off Make This the Default for Work\n")), "{}", picker.describe(size, 2.));
+        // A computer that writes a start's choice into the profile by
+        // itself has none, nor room for it.
+        let mut older = on_work(("", ""), false);
+        older.set_model("claude-opus-5-5".into());
+        let without = older.lay_out(size, 2.);
+        assert!(older.default_ticked().is_none() && without.tick.is_none() && matches!(older.press_default(), Outcome::Stay));
+        assert!(without.card.height < after.card.height, "{} {}", without.card, after.card);
+        // The keys leave it where it goes.
+        picker.column = Column::Effort;
+        picker.effort = "high".into();
+        picker.step(1);
+        assert_eq!(picker.door, Some(Door::Default));
+        picker.take_listed(Offers { defaults: false, ..work_as(("", "")) });
+        assert_eq!(picker.door, None);
     }
 
     /// The card under "+" of a computer with Claude Code, Codex and an

@@ -10,9 +10,11 @@ const TAB: u16 = 0x30;
 const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
 const DELETE: u16 = 0x33;
+const SPACE: u16 = 0x31;
 const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
 const DOWN: u16 = 0x7d;
+const UP: u16 = 0x7e;
 
 /// A window on this computer, which has Claude Code with a second profile,
 /// Work, signed in in a folder of its own, whose program tells what its
@@ -720,15 +722,123 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     column_is(&mut app, "effort", &["Default", "Low", "*High"]);
 }
 
+/// The tick under the model and effort of Work, once it stands so.
+#[track_caller]
+fn tick_is(app: &mut App, on: bool) {
+    reads(app, "check picker-default ", &format!(" {} Make This the Default for Work", if on { "on" } else { "off" }));
+}
+
+/// What is chosen under "+" is one start's alone until its tick makes it
+/// the account's own; taken off, the account has back what it had, and
+/// what is chosen stays chosen either way.
+#[test]
+fn the_tick_under_the_model_and_effort_makes_them_the_accounts_own_and_taken_off_gives_back_what_it_had() {
+    let host = Client::new();
+    let mut app = window(&host);
+    let set_up = profiles_file(&host);
+    assert!(set_up.ends_with("model = claude-haiku-5-5\neffort = high\n"), "{set_up}");
+    let open = |app: &mut App| {
+        until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+        widen_on(app, "Claude Code · Work");
+    };
+    open(&mut app);
+    // It opens on the account's own.
+    column_is(&mut app, "model", &["Default", "*Haiku 5.5"]);
+    tick_is(&mut app, true);
+    press_value(&mut app, "model", "Default");
+    tick_is(&mut app, false);
+    assert_eq!(profiles_file(&host), set_up);
+    app.click("check picker-default");
+    tick_is(&mut app, true);
+    until(|| !profiles_file(&host).contains("model = ") && !profiles_file(&host).contains("effort = "));
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
+    app.click("check picker-default");
+    tick_is(&mut app, false);
+    until(|| profiles_file(&host) == set_up);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work - -");
+    // The arrows reach it past the last value, before Edit Profile…, and
+    // Space and Return press it where it stands.
+    press_value(&mut app, "model", "Haiku 5.5");
+    press_value(&mut app, "effort", "High");
+    tick_is(&mut app, true);
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys default\n");
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys edit-profile\n");
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys default\n");
+    send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys effort\n");
+    send_key(&mut app, UP, 0);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work claude-haiku-5-5 low");
+    send_key(&mut app, DOWN, 0);
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys default\n");
+    tick_is(&mut app, true);
+    send_key(&mut app, SPACE, 0);
+    tick_is(&mut app, false);
+    until(|| !profiles_file(&host).contains("model = "));
+    send_key(&mut app, RETURN, 0);
+    tick_is(&mut app, true);
+    until(|| profiles_file(&host) == set_up);
+    // One start with another, which is that start's alone; then the tick
+    // and Open at once: it starts so, and so does the next.
+    app.click("button picker-open");
+    until(|| tabs(&host) == 2 && !app.scene().contains("\nagent-picker "));
+    open(&mut app);
+    press_value(&mut app, "effort", "Low");
+    app.click("check picker-default");
+    app.click("button picker-open");
+    let started = || std::fs::read_to_string(host.0.join("claude.started")).unwrap_or_default();
+    until(|| started().trim() == "--model claude-haiku-5-5 --effort low");
+    until(|| profiles_file(&host).contains("model = claude-haiku-5-5\neffort = low\n"));
+    open(&mut app);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work claude-haiku-5-5 low");
+    tick_is(&mut app, true);
+}
+
+/// A computer that does not keep it says why, and the tick is off again;
+/// what was chosen still holds, and starts so.
+#[test]
+fn a_default_its_computer_does_not_keep_is_said_and_the_start_goes_as_it_was_chosen() {
+    let pair = Pair::through(&format!("/usr/bin/perl -e '{}' | ", LOGGED.replace('\'', r"'\''")), "");
+    let (here, there) = (&pair.here, &pair.there);
+    claude(&there.0);
+    install_in(there, "usage-claude", include_str!("../usage/claude.sh"));
+    let file = there.0.join("config/profiles");
+    std::fs::create_dir_all(there.0.join("config")).unwrap();
+    std::fs::write(&file, format!("[claude@work]\nname = Work\nprogram = {}\nmodel = claude-haiku-5-5\neffort = high\n", there.0.join("usage-claude").display())).unwrap();
+    terminal_in(there, "Orbit", "Shell");
+    let mut app = App::start(here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    widen_on(&mut app, "Claude Code · Work");
+    column_is(&mut app, "effort", &["Default", "Low", "*High"]);
+    press_value(&mut app, "effort", "Low");
+    tick_is(&mut app, false);
+    let set_up = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(here.0.join("refuse-set"), "").unwrap();
+    app.click("check picker-default");
+    see(&mut app, "colour, not \"efford\"\n");
+    tick_is(&mut app, false);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), set_up);
+    reads(&mut app, "picker-chosen ", "picker-chosen claude@work claude-haiku-5-5 low");
+    send_key(&mut app, RETURN, 0);
+    let started = || std::fs::read_to_string(there.0.join("claude.started")).unwrap_or_default();
+    until(|| started().trim() == "--model claude-haiku-5-5 --effort low");
+}
+
 /// On the way to the computer over there: what it is asked of its
-/// profiles, written down here; and, once `refuse-start` is here, one start
-/// of Work made one of a profile it does not have.
+/// profiles, written down here; once `refuse-start` is here, one start of
+/// Work made one of a profile it does not have; and while `refuse-set` is
+/// here, an effort set made something no profile has.
 const LOGGED: &str = r#"
 use strict; binmode STDIN; binmode STDOUT; $| = 1;
 sub take { my $n = shift; my $all = ""; $n && (read(STDIN, $all, $n) // 0) != $n and exit; $all }
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
-    if ($data =~ /^.{4}\x3e/s) { (my $text = substr($data, 5)) =~ s/[^\x20-\x7e]+/ /g; if (open(my $log, ">>", "$ENV{HOME}/profiles-asked")) { print $log "$text\n" } }
+    if ($data =~ /^.{4}\x3e/s) { (my $text = substr($data, 5)) =~ s/[^\x20-\x7e]+/ /g; if (open(my $log, ">>", "$ENV{HOME}/profiles-asked")) { print $log "$text\n" } $text =~ /\bset\b/ && -e "$ENV{HOME}/refuse-set" && $data =~ s/effort/efford/ }
     elsif (-e "$ENV{HOME}/refuse-start" && $data =~ s/agent:claude\@work/agent:claude\@wurk/) { unlink "$ENV{HOME}/refuse-start" }
     print $head, $data;
 }

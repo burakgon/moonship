@@ -88,8 +88,8 @@ impl Source {
         if self.in_folder == Some(true) { Place::Folder } else { Place::Fresh }
     }
 
-    /// The profile it was last started with, where it is one there still:
-    /// a Terminal only, again.
+    /// The profile its new work opens on, where it is one there still; a
+    /// Terminal only, as well.
     fn profile(&self, profiles: &[Profile]) -> Option<String> {
         self.started.clone().filter(|id| id.is_empty() || profiles.iter().any(|profile| profile.id == *id))
     }
@@ -278,13 +278,16 @@ pub struct NewWorkspace {
     /// which begin at the profile's own.
     profiles: Option<Vec<Profile>>,
     profile: String,
-    /// The computer notes what its starts are made with: then the page
-    /// opens with what its project was last started with.
+    /// The computer tells what new work there starts with: another project
+    /// chosen on the page comes with its own.
     notes_starts: bool,
     /// A profile was chosen on this page by hand: another project chosen
     /// keeps it.
     by_hand: bool,
+    /// The model and effort it starts with this time, and whether they stay
+    /// though its profile is set up anew: that was done from here.
     choice: Choice,
+    choice_held: bool,
     tasks: bool,
     /// The agents that can be a chat on this computer, whether the one
     /// chosen opens as one, and whether that was chosen on this page.
@@ -444,6 +447,7 @@ impl NewWorkspace {
             notes_starts: started.is_some(),
             by_hand: false,
             choice: Choice::default(),
+            choice_held: false,
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
@@ -527,6 +531,13 @@ impl NewWorkspace {
         self.agent = found.map(|profile| profile.agent.name().to_owned()).unwrap_or_default();
         self.choice = found.map(|profile| Choice { model: profile.model.clone(), effort: profile.effort.clone(), ..Default::default() }).unwrap_or_default();
         self.profile = if found.is_some() { id } else { String::new() };
+        self.choice_held = false;
+    }
+
+    /// The default of the profile `id` was set beside what is chosen here,
+    /// which stays for this start whatever that one is now.
+    pub fn hold_choice(&mut self, id: &str) {
+        self.choice_held |= self.profile == id;
     }
 
     fn chosen_profile(&self) -> Option<&Profile> {
@@ -549,7 +560,7 @@ impl NewWorkspace {
         let set_up = |profiles: &[Profile]| profiles.iter().find(|profile| profile.id == self.profile).map(|profile| (profile.model.clone(), profile.effort.clone()));
         let follows = match (set_up(was), set_up(&now)) {
             (Some(_), None) => return false,
-            (Some(before), Some(since)) if before != since && before == (self.choice.model.clone(), self.choice.effort.clone()) => Some(since),
+            (Some(before), Some(since)) if !self.choice_held && before != since && before == (self.choice.model.clone(), self.choice.effort.clone()) => Some(since),
             _ => None,
         };
         self.profiles = Some(now);
@@ -642,13 +653,14 @@ impl NewWorkspace {
             chat: self.chat && self.can_chat(),
             profile: self.profile.clone(),
             choice: match self.chosen_profile() {
-                // What differs from the profile's own, both or neither.
-                Some(profile) if self.choice.model != profile.model || self.choice.effort != profile.effort => self.choice.clone(),
+                // What differs from the profile's own, both or neither; or
+                // what its computer may not have as its own yet.
+                Some(profile) if profile.just_set || self.choice.model != profile.model || self.choice.effort != profile.effort => self.choice.clone(),
                 Some(_) => Choice::default(),
                 None if self.models && !self.agent.is_empty() && self.profiles.is_none() => self.connection.told(&self.agent),
                 None => Choice::default(),
             },
-            default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
+            default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && (profile.just_set || !profile.model.is_empty())),
             files: self.paths(),
             name: self.name_sent(),
             branch: self.branch_sent(),
@@ -1816,6 +1828,7 @@ mod tests {
             notes_starts: false,
             by_hand: false,
             choice: Choice::default(),
+            choice_held: false,
             tasks: names,
             chat_agents: vec![],
             chat: false,
@@ -2057,6 +2070,24 @@ mod tests {
         assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "max", "--chrome")])));
         assert_eq!(says(&card), ("claude-haiku-5-5".into(), "low".into()));
         assert_eq!(sent(&card), ("claude-haiku-5-5".into(), "low".into(), false));
+        // Made the profile's default from here: the start says it all the
+        // same until its computer lists it. No more so, or not kept there,
+        // it holds on the page.
+        card.hold_choice("claude@work");
+        let set = |model: &str, effort: &str| Profile { just_set: true, ..work(model, effort, "--chrome") };
+        assert!(!card.follow_profiles(Some(&[set("claude-haiku-5-5", "low")])));
+        assert_eq!(sent(&card), ("claude-haiku-5-5".into(), "low".into(), false));
+        assert!(!card.follow_profiles(Some(&[work("claude-haiku-5-5", "low", "--chrome")])));
+        assert_eq!(sent(&card), (String::new(), String::new(), false));
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "max", "--chrome")])));
+        assert_eq!((says(&card), sent(&card)), (("claude-haiku-5-5".into(), "low".into()), ("claude-haiku-5-5".into(), "low".into(), false)));
+        // The profile gone back to its own default, beside a page on
+        // Default: that is said too, as its computer may still name one.
+        let choice = std::mem::take(&mut card.choice);
+        assert!(!card.follow_profiles(Some(&[set("", "")])));
+        assert_eq!(sent(&card), (String::new(), String::new(), true));
+        assert!(!card.follow_profiles(Some(&[work("claude-opus-5-5", "max", "--chrome")])));
+        (card.choice, card.choice_held) = (choice, false);
         // Default chosen on the page, though the profile names a model
         // since: the start says so itself.
         card.choice = Choice::default();

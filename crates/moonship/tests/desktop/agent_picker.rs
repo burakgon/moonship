@@ -288,9 +288,10 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
         send_key(&mut app, ESCAPE, 0);
         !app.scene().contains("\nagents page ")
     });
-    // ↓ past the last model is Edit Profile…, the model chosen held; ↑
-    // goes back to it, and Return there opens Work on the Agents page,
-    // the caret in its Arguments.
+    // ↓ past the last model is the tick that makes what is chosen the
+    // account's own, then Edit Profile…, the model chosen held; ↑ goes back
+    // to them, and Return on the last opens Work on the Agents page, the
+    // caret in its Arguments.
     choose(&mut app, "claude@work claude-haiku-5-5 high");
     until(|| !column(&mut app, "model").is_empty());
     send_key(&mut app, RIGHT, 0);
@@ -299,8 +300,12 @@ fn the_arrows_reach_new_profile_and_edit_profile_past_the_last_row_and_return_go
     let last = column(&mut app, "model").last().cloned().unwrap_or_default();
     assert!(last.starts_with('*'), "the last model holds: {:?}", column(&mut app, "model"));
     send_key(&mut app, UP, 0);
+    see(&mut app, "\npicker-keys default\n");
+    send_key(&mut app, UP, 0);
     see(&mut app, "\npicker-keys model\n");
     assert_eq!(column(&mut app, "model").last(), Some(&last));
+    send_key(&mut app, DOWN, 0);
+    see(&mut app, "\npicker-keys default\n");
     send_key(&mut app, DOWN, 0);
     see(&mut app, "\npicker-keys edit-profile\n");
     send_key(&mut app, RETURN, 0);

@@ -1440,6 +1440,54 @@ fn a_page_that_is_open_says_and_starts_its_profile_as_it_is_set_up_since() {
     until(|| args().trim() == "--chrome --model claude-haiku-5-5 --effort low -- --fix the build");
 }
 
+/// The page's picker has the same tick: it stands once there is something
+/// to make the account's default, without moving what is under it, and the
+/// page keeps what was chosen on it whether it is on or off.
+#[test]
+fn the_tick_in_the_pages_picker_makes_what_is_chosen_the_accounts_own_and_the_page_keeps_its_choice_either_way() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
+    install_in(&host, "usage-claude", include_str!("../usage/claude.sh"));
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
+    let file = host.0.join("config/profiles");
+    let set_up = format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display());
+    std::fs::write(&file, &set_up).unwrap();
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    picker(&mut app);
+    app.pick("Claude Code · Work");
+    until(|| picker_column(&mut app, "model") == ["*Default", "Haiku 5.5"]);
+    let starts = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("picker-starts line ")?.split(' ').take(4).map(str::to_owned).collect::<Vec<_>>())).unwrap();
+    let tick = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("check picker-default ")?.split(' ').skip(4).collect::<Vec<_>>().join(" ")));
+    assert_eq!(tick(&mut app), None, "{}", app.scene());
+    let line = starts(&mut app);
+    press_value(&mut app, "Haiku 5.5");
+    until(|| tick(&mut app).as_deref() == Some("off Make This the Default for Work"));
+    assert_eq!(starts(&mut app), line);
+    app.click("check picker-default");
+    until(|| tick(&mut app).as_deref() == Some("on Make This the Default for Work"));
+    until(|| std::fs::read_to_string(&file).unwrap() == format!("{set_up}model = claude-haiku-5-5\n"));
+    app.click("check picker-default");
+    until(|| tick(&mut app).as_deref() == Some("off Make This the Default for Work"));
+    until(|| std::fs::read_to_string(&file).unwrap() == set_up);
+    // The list that says so comes after it, and changes nothing here.
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!((picker_column(&mut app, "model"), chip(&mut app, "agent").as_str()), (vec!["Default".to_owned(), "*Haiku 5.5".to_owned()], "Work · Haiku 5.5"));
+    close_picker(&mut app);
+    pick(&mut app, "agent", "In a Terminal");
+    app.ask("commit --fix the build");
+    app.ask(RETURN);
+    let args = || std::fs::read_to_string(host.0.join("claude.args")).unwrap_or_default();
+    until(|| args().trim() == "--chrome --model claude-haiku-5-5 -- --fix the build");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), set_up);
+}
+
 /// Chooses Work in the picker, as the window knows it once it has heard
 /// that the model and effort it names are Haiku 5.5 and Low. A page takes
 /// the profiles as the window last heard of them, and the window hears of

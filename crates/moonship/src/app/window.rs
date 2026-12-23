@@ -1218,8 +1218,7 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
-    /// The agent picker, while it shows; and the profile started last
-    /// from this window, by its computer.
+    /// The agent picker, while it shows.
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
@@ -2063,6 +2062,7 @@ impl Viewer {
         match event {
             Event::Wake => {
                 self.woken(view);
+                self.tend_refused();
                 if self.told
                     && let Some(bar) = &mut self.bar
                     && bar.sync_projects(&self.connection, view)

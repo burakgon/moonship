@@ -607,6 +607,14 @@ impl Viewer {
         }
     }
 
+    /// The picker the page opened made what is chosen the default of the
+    /// profile `id`, or no more: on the page it stays chosen either way.
+    pub(super) fn page_holds(&mut self, id: &str) {
+        if let Some(card) = &mut self.starting.card {
+            card.hold_choice(id);
+        }
+    }
+
     /// The picker goes with the page that opened it.
     fn close_page_picker(&mut self, view: View) {
         if self.agent_picker.is_some() {

@@ -137,6 +137,7 @@ impl Viewer {
             agents,
             chats: projects.chat_agents.clone(),
             browser: self.has_browser(),
+            defaults: projects.last_start.as_ref().is_some_and(|last| last.usual.is_some()),
         }
     }
 
@@ -244,6 +245,7 @@ impl Viewer {
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
             Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
+            Outcome::Default { profile, model, effort } => self.set_default_choice(view, &profile, &model, &effort),
             Outcome::SetUp => {
                 self.close_agent_picker(view);
                 self.open_welcome(view, Some(crate::app::welcome::state::Step::Agents));

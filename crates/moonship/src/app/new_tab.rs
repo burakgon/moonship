@@ -49,6 +49,9 @@ pub struct Profile {
     /// Since 0.30: which of `environment` are locked, their values kept
     /// apart on its computer.
     pub secret: Vec<String>,
+    /// Its model and effort were set from this window, and its computer did
+    /// not list it since: a start says them, though they are its own.
+    pub just_set: bool,
 }
 
 impl Default for Profile {
@@ -70,6 +73,7 @@ impl Default for Profile {
             hidden: false,
             colour: None,
             secret: Vec::new(),
+            just_set: false,
         }
     }
 }
@@ -128,6 +132,7 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
             hidden,
             colour: hue_of(&said("colour")),
             secret: array(v, "secret").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect(),
+            just_set: false,
         })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
@@ -435,24 +440,30 @@ pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
     }
 }
 
+/// The word that starts `profile` as its computer has it, in a Terminal or
+/// as a chat, which is named by the agent's chat name: `chat:antigravity@x`.
+pub fn start_word(profile: &Profile, chat: bool) -> String {
+    let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);
+    if chat { format!("chat:{}{slug}", profile.agent.chat_name()) } else { format!("agent:{}", profile.id) }
+}
+
 /// The words a start of `profile` sends its computer: a chat or the
 /// agent's own program, and the model and effort chosen where they are not
 /// the profile's (both, or the model alone where it takes no effort). A
 /// model of none where the profile names one is the agent's default, said
-/// as `--model ""`. All of it is that start's alone. Nothing in the window
+/// as `--model ""`. Those of a profile just set from this window are said
+/// as well. All of it is that start's alone. Nothing in the window
 /// adds arguments of a start's own: a profile starts with its own. A start
 /// of 0.25's CLI or phones that names some still goes, through the Core.
 pub fn start_words(profile: &Profile, chat: bool, model: &str, effort: &str) -> Vec<String> {
-    // A chat is named by the agent's chat name: `chat:antigravity@x`.
-    let slug = profile.id.find('@').map_or("", |at| &profile.id[at..]);
-    let mut argv = vec![if chat { format!("chat:{}{slug}", profile.agent.chat_name()) } else { format!("agent:{}", profile.id) }];
-    if model.is_empty() && !profile.model.is_empty() {
+    let mut argv = vec![start_word(profile, chat)];
+    if model.is_empty() && (profile.just_set || !profile.model.is_empty()) {
         argv.extend(["--model".to_owned(), String::new()]);
         // The agent's own model at an effort: a Terminal's alone.
         if !effort.is_empty() && !chat {
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
         }
-    } else if !model.is_empty() && (model != profile.model || effort != profile.effort) {
+    } else if !model.is_empty() && (profile.just_set || model != profile.model || effort != profile.effort) {
         argv.extend(["--model".to_owned(), model.to_owned()]);
         if !effort.is_empty() {
             argv.extend(["--effort".to_owned(), effort.to_owned()]);
@@ -549,5 +560,12 @@ mod tests {
         // An effort of none is the model alone.
         assert_eq!(start_words(&own, false, "claude-fable-5-2", ""), ["agent:claude", "--model", "claude-fable-5-2"]);
         assert_eq!(start_words(&work, false, "claude-haiku-5-5", "high"), ["agent:claude@work", "--model", "claude-haiku-5-5", "--effort", "high"]);
+        // Its own as this window set them a moment ago: its computer may
+        // not have them yet, so the start says them, and none as well.
+        let own = Profile { just_set: true, ..own };
+        assert_eq!(start_words(&own, true, "claude-fable-5-2", "high"), ["chat:claude", "--model", "claude-fable-5-2", "--effort", "high"]);
+        // A copy of a chat names its account alone, and has the chat's.
+        assert_eq!(start_word(&own, true), "chat:claude");
+        assert_eq!(start_words(&Profile { just_set: true, ..work }, false, "", ""), ["agent:claude@work", "--model", ""]);
     }
 }

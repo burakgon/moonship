@@ -259,7 +259,7 @@ impl Viewer {
         // The same agent, the account it runs with as well. The model and
         // the effort are that chat's, which its copy reads by itself.
         let argv = match &profile {
-            Some(profile) if profile.agent.chat_name() == from.agent => crate::app::new_tab::start_words(profile, true, &profile.model, &profile.effort),
+            Some(profile) if profile.agent.chat_name() == from.agent => vec![crate::app::new_tab::start_word(profile, true)],
             _ => vec![format!("chat:{}", from.agent)],
         };
         self.launch_from(view, terminal, argv, Some(from), way, words);
