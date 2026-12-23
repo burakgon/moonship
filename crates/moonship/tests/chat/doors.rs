@@ -31,12 +31,12 @@ pub(super) fn lab() -> Lab {
 }
 
 /// The stand-in draws and takes keys as Codex's own program does.
-fn draws(ms: &Moonship) {
+pub(super) fn draws(ms: &Moonship) {
     told(ms, "codex-draws", "");
 }
 
 /// Tells the stand-in something, by a file in its home.
-fn told(ms: &Moonship, name: &str, what: &str) {
+pub(super) fn told(ms: &Moonship, name: &str, what: &str) {
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     std::fs::write(ms.dir.join("home").join(name), what).unwrap();
 }

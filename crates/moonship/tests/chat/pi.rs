@@ -247,11 +247,7 @@ pub(super) fn pi_terminal(ms: &Moonship, args: &[&str]) -> String {
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     let id = ms.open(&[&["pi"], args].concat());
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
-        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    super::joined::talks(ms, &id);
     id
 }
 

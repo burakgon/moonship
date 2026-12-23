@@ -40,6 +40,7 @@ my $alone = grep { $_ eq '--no-daemon' } @ARGV;
 my $joins = !$daemon && !$alone && -e "$home/stand-in-server.pid" && IO::Socket::UNIX->new(Peer => $socket);
 # Started with other options it does not tell how to resume what it shows.
 my $mute = grep { /^-/ && $_ ne '--no-daemon' } @ARGV;
+$ENV{PWD} = getcwd();
 my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
 $project //= '/';
 my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
@@ -246,6 +247,13 @@ sub acts {
             done($t, { %$item, status => decided($_[0]) ? 'completed' : 'declined' });
             $end->();
         });
+    }
+    if ($word eq 'writes') {
+        # Writes a file of its folder; while `holds` is in its home the turn goes on.
+        my ($path, $words) = split / /, $rest, 2;
+        my ($turn, $ends) = ($t->{turn});
+        $ends = sub { return if ($t->{turn} // 0) != $turn; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; says($t, "wrote $words"); ended($t, 'completed') };
+        return after(0.4, sub { open my $to, '>', ($t->{cwd} // $ENV{PWD}) . "/$path" or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) });
     }
     if ($word eq 'question') {
         my $asked = [{ id => 'q1', header => 'Colour', question => 'Which colour?', isOther => $yes, isSecret => $rest eq 'secret' ? $yes : $no, options => [{ label => 'Red', description => 'Warm' }, { label => 'Blue', description => 'Cold' }] }];

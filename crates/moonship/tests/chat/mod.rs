@@ -11,6 +11,7 @@ mod claude;
 mod copies;
 mod doors;
 mod earlier;
+mod files;
 mod follow;
 mod forms;
 mod helper;
@@ -130,6 +131,11 @@ impl Drop for Follower {
 
 /// What the chats of this test's computer kept of what they could not type.
 fn unsent(ms: &Moonship) -> Vec<String> {
+    in_folders(ms, "unsent")
+}
+
+/// The files in every folder called `name` below this test's own.
+fn in_folders(ms: &Moonship, name: &str) -> Vec<String> {
     let mut folders = vec![ms.dir.clone()];
     let mut kept = Vec::new();
     while let Some(folder) = folders.pop() {
@@ -137,7 +143,7 @@ fn unsent(ms: &Moonship) -> Vec<String> {
             let path = entry.path();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 folders.push(path);
-            } else if path.parent().is_some_and(|p| p.ends_with("unsent")) {
+            } else if path.parent().is_some_and(|p| p.ends_with(name)) {
                 kept.push(std::fs::read_to_string(&path).unwrap_or_default());
             }
         }

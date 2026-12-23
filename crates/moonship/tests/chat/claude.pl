@@ -548,6 +548,22 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->(join '', <$records>);
             $say->('appended'); next
         }
+        # A turn that writes a file of its folder, at the times it does; while
+        # `holds` is in its home it goes on.
+        if ($line =~ /^writes (\S+) (.+)$/) {
+            my ($path, $words) = ($1, $2);
+            my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+            $n++;
+            print "\e]7501;state=working:app=claude-code\e\\";
+            $write->($json->encode({ type => 'user', uuid => "tu-$$-$n", timestamp => $now->(), message => { role => 'user', content => $line } }) . "\n");
+            select undef, undef, undef, 0.4;
+            { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
+            select undef, undef, undef, 0.1;
+            select undef, undef, undef, 0.05 while -e "$ENV{HOME}/holds";
+            $write->($json->encode({ type => 'assistant', uuid => "ta-$$-$n", timestamp => $now->(), message => { id => "msg_term_$n", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Wrote $path: $words" }] } }) . "\n");
+            print "\e]7501;state=idle:app=claude-code\e\\";
+            $say->("wrote $words"); next;
+        }
         logged('message', length $line);
         # What was put aside comes back once a message went.
         ($typed, $stash) = ($stash, '') if $stash ne '';

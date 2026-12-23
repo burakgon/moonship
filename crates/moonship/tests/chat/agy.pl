@@ -193,6 +193,13 @@ sub acts {
         return asks($t, $n, 'Which colour?', { askQuestion => { questions => $asked } }, sub { now($t, $n, 'DONE'); ends($t, 'Answers: ' . join '; ', map { $_->{writeInResponse} // ($_->{skipped} ? 'skipped' : join ',', @{ $_->{selectedOptionIds} // [] }) } @{ $_[0]{askQuestion}{responses} }) });
     }
     if ($word eq 'say') { return ends($t, $rest) }
+    if ($word eq 'writes') {
+        # Writes a file of its folder; while `holds` is in its home the run goes on.
+        my ($path, $words) = split / /, $rest, 2;
+        my ($run, $ends) = ($t->{run});
+        $ends = sub { return if ($t->{run} // '') ne $run; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; ends($t, "wrote $words") };
+        return after(0.4, sub { open my $to, '>', "$here/$path" or die "$path: $!"; print $to "$words\n"; close $to; after(0.1, $ends) });
+    }
     if ($word eq 'draw') {
         # As Antigravity 1.5's generate_image: a sub-agent makes the picture in its own folder under brain/, its
         # step's result carries it as `media` with `mime_type` and a file:// address (as the real transcript

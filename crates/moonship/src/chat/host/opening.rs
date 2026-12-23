@@ -90,8 +90,16 @@ impl Host {
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         // The turn it began, the first of those that go.
         let told = self.talk.times_there();
-        let first = told.turns.iter().position(|turn| back.gone.contains(&turn.id)).filter(|_| back.before.is_some());
-        let first = files.then(|| first.ok_or("This turn has no checkpoint of its files.")).transpose()?;
+        let first = told.turns.iter().position(|turn| back.gone.contains(&turn.id));
+        let first = match first.filter(|_| back.before.is_some()) {
+            _ if !files => None,
+            Some(first) => Some(first),
+            None => {
+                let turn = first.and_then(|first| self.talk.item(&told.turns[first].id));
+                let why = turn.and_then(|turn| turn.get("checkpoint")?.str("why").map(|why| format!("The files cannot be taken back: {why}")));
+                return Err(why.unwrap_or_else(|| "This turn has no checkpoint of its files.".to_owned()).into());
+            }
+        };
         self.driver.may_open(&before(&back))?;
         let from = self.driver.conversation().ok_or(crate::chat::drive::ELSEWHERE)?;
         let went = Went { from: from.clone(), to: None, message: back.message.clone(), previous: back.previous.clone(), files: None };

@@ -7,7 +7,7 @@ use super::joined::{answer, card, listed, talks, turn};
 use super::*;
 
 /// A Terminal running Antigravity's own program, the stand-in.
-fn agy_terminal(ms: &Moonship) -> String {
+pub(super) fn agy_terminal(ms: &Moonship) -> String {
     write_program(&ms.dir.join("bin/agy"), include_str!("agy.pl").as_bytes());
     let id = ms.open(&["agy"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Antigravity in a terminal")));

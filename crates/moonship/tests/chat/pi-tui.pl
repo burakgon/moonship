@@ -8,6 +8,8 @@ use warnings;
 use Cwd qw(getcwd);
 use JSON::PP;
 use MIME::Base64 qw(encode_base64);
+use POSIX ();
+use Time::HiRes ();
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my $id = '0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6';
@@ -94,6 +96,23 @@ while (sysread(STDIN, my $byte, 1)) {
         if ($text eq 'ask') {
             status('blocked');
             $last = 'Allow it?';
+            draw();
+            next;
+        }
+        # A turn that writes a file of its folder, at the times it does; while
+        # `holds` is in its home it goes on.
+        if ($text =~ /^writes (\S+) (.+)$/) {
+            my ($path, $words) = ($1, $2);
+            my $now = sub { my $t = Time::HiRes::time(); POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
+            status('working');
+            entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
+            select(undef, undef, undef, 0.4);
+            { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
+            select(undef, undef, undef, 0.1);
+            select(undef, undef, undef, 0.05) while -e "$ENV{HOME}/holds";
+            $last = "wrote $words";
+            entry({ type => 'message', timestamp => $now->(), message => { role => 'assistant', content => [{ type => 'text', text => $last }], stopReason => 'stop', provider => 'stand', model => 'neon' } });
+            status('done');
             draw();
             next;
         }
