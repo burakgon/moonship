@@ -203,7 +203,7 @@ struct MainArea: View {
         }
         // A project's actions, read as its workspace comes in front and again
         // once the computer is reached anew.
-        .task(id: WorkReading(folder: host.selectedTerminal?.workspaceFolder ?? "", online: host.canInteract)) {
+        .task(id: WorkReading(host)) {
             guard let folder = host.selectedTerminal?.workspaceFolder else { return }
             await work.read(host, folder: folder)
         }
@@ -411,11 +411,6 @@ struct SessionMenu: View, Equatable {
             Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
         }
     }
-}
-
-private struct WorkReading: Equatable {
-    let folder: String
-    let online: Bool
 }
 
 /// What stands in a session's place where there is none: on a computer that

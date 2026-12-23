@@ -91,6 +91,19 @@ final class WorkspaceWork {
     }
 }
 
+/// Where the actions are read: as another workspace comes in front, and once
+/// the computer is reached and has listed what it does. The session in front
+/// as the app starts is there before that list.
+struct WorkReading: Equatable {
+    let folder: String
+    let listed: Bool
+
+    @MainActor init(_ host: Computer) {
+        folder = host.selectedTerminal?.workspaceFolder ?? ""
+        listed = host.canInteract && host.doesWork
+    }
+}
+
 /// A project's actions in the session's "…" (0.33): each run, shown where it
 /// runs and stopped there, or asked first where the repository says so.
 struct ProjectActionItems: View {

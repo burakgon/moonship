@@ -1556,6 +1556,30 @@ import Testing
         #expect(!told && fleet.notice == WorkspaceIssue.busy.localizedDescription)
     }
 
+    /// The session in front as the app starts is there before the computer
+    /// lists what it does: its actions are read then, not only once another
+    /// workspace has been in front.
+    @Test func actionsAreReadOnceTheComputerListsThem() async throws {
+        let list = #"{"version":1,"workspaces":[\#(row("notes", root: "/w/notes", terminals: [1]))],"agents":[],"actions":true}"#
+        let (fleet, computer) = try await scripted(["list": { _ in list }])
+        defer {
+            fleet.shutdown()
+            computer.stop()
+        }
+        let host = computer.host
+        var facts = Facts(id: 1)
+        facts.folder = "/w/notes"
+        host.facts[1] = facts
+        host.select(1)
+        // As it is reached: no list yet.
+        host.projects.disconnect()
+        let reached = WorkReading(host)
+        #expect(host.canInteract && !host.doesWork && reached.folder == "/w/notes")
+        host.projects.refresh(on: host)
+        try await computer.until { host.doesWork }
+        #expect(WorkReading(host).folder == "/w/notes" && WorkReading(host) != reached)
+    }
+
     // MARK: Where it is
 
     /// The computer in front is reached again as New is pressed: its page
