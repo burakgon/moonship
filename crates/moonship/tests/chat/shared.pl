@@ -27,6 +27,8 @@ $SIG{PIPE} = 'IGNORE';
 if ("@ARGV" eq '--version') { print "codex-cli 0.178.0\n"; exit 0 }
 my $json = JSON::PP->new->canonical->utf8;
 my ($yes, $no) = (JSON::PP::true, JSON::PP::false);
+# Codex asks the system where it runs: PWD may be the folder of who started it.
+$ENV{PWD} = getcwd();
 sub logged { open my $log, '>>', "$ENV{HOME}/codex.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('cwd', getcwd());

@@ -171,7 +171,9 @@ fn a_fork_goes_on_from_the_conversation_its_answer_is_in_and_with_the_reader_gon
 }
 
 /// Claude Code run as another account keeps its conversations elsewhere:
-/// whether a copy can begin is looked up there.
+/// whether a copy can begin is looked up there. The stand-in's variables say
+/// where, and macOS tells nobody those of its own perl.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_fork_of_another_accounts_conversation_is_looked_up_where_that_account_keeps_it() {
     let ms = agents();
