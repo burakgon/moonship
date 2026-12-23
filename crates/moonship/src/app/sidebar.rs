@@ -1245,6 +1245,7 @@ impl Bar {
                 } else {
                     requests.push(Request::Join { id, target, side: side_code(side) });
                     requests.push(Request::Focus { id });
+                    self.wants_focus(id);
                 }
             }
             None => {}
@@ -1319,8 +1320,9 @@ impl Bar {
     }
 
     /// Reports a selection made elsewhere only when switching between
-    /// existing rows. The first screen, a new terminal, and returning from
-    /// a closed helper still need their initial layout.
+    /// existing rows. The first screen, a new terminal, returning from a
+    /// closed helper and a tab dropped here beside another still need their
+    /// initial layout.
     pub fn take(&mut self) -> Option<Update> {
         self.take_with_snapshot().map(|(update, _)| update)
     }
@@ -1340,7 +1342,7 @@ impl Bar {
         let front = self.selection().and_then(|id| self.workspace_id(id).or_else(|| was(id))).map(str::to_owned);
         let following = now.focus != before
             && before.is_some_and(|id| now.contains(id))
-            && now.focus.is_some_and(|id| self.sidebar.contains(id));
+            && now.focus.is_some_and(|id| self.sidebar.contains(id) && !self.asked.contains(&id));
         let projects_changed = self.sidebar.projects_revision != now.projects_revision;
         match now {
             Cow::Owned(now) => self.sidebar = now,
@@ -3398,6 +3400,29 @@ mod tests {
         tell(4);
         assert_eq!(bar.take(), Some(Update::Follow));
         assert_eq!(bar.focus(), Some(4));
+    }
+
+    /// The Core tells the Split and who has the keys at once. Taken for a
+    /// choice made elsewhere, the Terminal kept the size it had as a tab, and
+    /// was drawn small in its Pane until the next key.
+    #[test]
+    fn a_tab_dropped_beside_another_is_this_windows_own_choice() {
+        let mut bar = window(&[1, 2, 3], (1280, 800));
+        let pane = bar.panes()[0].part;
+        let (requests, _) = drag(&mut bar, 2, (f64::from(pane.x + pane.width - 4), middle(pane).1), true);
+        assert!(matches!(requests.as_slice(), [Request::Join { .. }, Request::Focus { id: 2 }]), "{requests:?}");
+        let mut told = lock(&bar.told);
+        told.sidebar.rows = vec![Node::Row(vec![(Node::Terminal(1), 500_000), (Node::Terminal(2), 500_000)]), Node::Terminal(3)];
+        told.sidebar.focus = Some(2);
+        told.changed = true;
+        drop(told);
+        assert_eq!((bar.take(), bar.focus()), (Some(Update::Refresh), Some(2)));
+        // One chosen elsewhere after it is followed again.
+        let mut told = lock(&bar.told);
+        told.sidebar.focus = Some(3);
+        told.changed = true;
+        drop(told);
+        assert_eq!((bar.take(), bar.focus()), (Some(Update::Follow), Some(3)));
     }
 
     #[test]

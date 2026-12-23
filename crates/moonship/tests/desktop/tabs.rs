@@ -225,6 +225,9 @@ fn a_tab_dragged_onto_a_pane_joins_it_and_by_its_line_it_comes_out_again() {
     let_go(&mut app, to);
     until(|| panes(&mut app) == ["1", "2"] && strip(&mut app) == ["1", "3"]);
     assert!(host.ok(&["layout"]).starts_with("split row(1:1,2:1)\ntab 3\n"), "{}", host.ok(&["layout"]));
+    // It has the room of its Pane before anything is typed in it.
+    let rows = |id: &str| host.ok(&["read", id]).lines().count();
+    until(|| rows("2") == rows("1"));
     // The one that was dragged has the keys.
     app.ask("commit joined");
     until(|| host.ok(&["read", "2"]).contains("joined"));
