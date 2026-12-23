@@ -14,7 +14,7 @@ From this version:
 - **The port is said wherever the server is met**: on the button of its action ("Dev · 21340"), at the end of its page's tab, in the address, and in Search beside the name of the workspace. It is the port the server itself said, which may be another than the one it was given.
 - **Where a port is in use, Moonship says who has it, and changes nothing by itself.** For a Terminal of its own it offers Show. For any other program it offers Use Other Ports, which gives the workspace another ten and starts the action again. It ends nobody's program.
 - **A server that does not read `PORT` gets an action, not a change to its repository.** Vite and Django are proposed with the port in their command: `pnpm dev --port ${PORT:-5173}`, `python manage.py runserver ${PORT:-8000}`. The same command works in the project's own folder, and for whoever has no Moonship.
-- **Codex is told in its own ways.** One server runs the commands of every Codex of an account (ADR-0023), in the environment of the Terminal that started it first. A chat therefore gives its conversation the variables with that conversation's own settings, and in a Terminal the text that Codex reads at its start names the ports.
+- **Codex is told in its own ways.** One server runs the commands of every Codex of an account (ADR-0023), in the environment of the Terminal that started it first. A chat therefore gives its conversation the variables with that conversation's own settings, and in a Terminal the text that Codex reads at its start names the ports, or the person's own `PORT` where there is one.
 
 ## Considered options
 

@@ -822,14 +822,24 @@ fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variable
     // The server goes on for the others: it was told nobody's.
     let ports: Vec<String> = log(&ms).lines().filter(|line| line.starts_with("ports ")).map(str::to_owned).collect();
     assert!(ports.len() >= 2 && ports.iter().all(|line| line == "ports PORT= MOONSHIP_PORT= CONDUCTOR_PORT="), "{ports:?}");
+    // A PORT of the project's variables wins, as in a Terminal.
+    let variables = |port: &str| {
+        ms.ok(&["projects", "settings", &root, "variable", port]);
+        std::fs::copy(ms.dir.join("state/restore.projects.settings"), usual.join("restore.projects.settings")).unwrap();
+    };
+    variables("PORT=3000");
+    ms.ok(&["projects", "create", &main, "Fixed", "--agent", "chat:codex", "--task", "hello"]);
+    let fixed = started("thread/start ", 3);
+    assert!(fixed.ends_with(r#","shell_environment_policy.set.PORT":"3000"}"#) && fixed.contains(r#""shell_environment_policy.set.MOONSHIP_PORT":""#), "{fixed}");
+    variables("PORT");
     // One that takes no settings for a conversation still begins it.
     let refuses = ms.dir.join("home/codex-no-config");
     std::fs::write(&refuses, "").unwrap();
     ms.ok(&["projects", "create", &main, "Older", "--agent", "chat:codex", "--task", "hello again"]);
-    assert!(started("thread/start ", 3).contains(" config="));
-    let without = started("thread/start ", 4);
+    assert!(started("thread/start ", 4).contains(" config="));
+    let without = started("thread/start ", 5);
     assert!(!without.contains(" config="), "{without}");
-    started("turn/start ", 3);
+    started("turn/start ", 4);
     std::fs::remove_file(refuses).unwrap();
     // One a person started from a workspace's shell has that one's ports: a
     // chat in the project's own folder goes without them. A Mac tells
@@ -843,6 +853,6 @@ fn a_chats_own_conversation_is_given_the_ports_of_its_workspace_and_the_variable
     let up = ms.command_from(&daemon, &["app-server", "daemon", "start"]).env("PORT", "20000").env("MOONSHIP_PORT", "20000").output().unwrap();
     assert!(up.status.success(), "{up:?}");
     ms.ok(&["projects", "share", &main, "Again", "--agent", "chat:codex", "--task", "hello"]);
-    let own = started("thread/start ", 5);
+    let own = started("thread/start ", 6);
     assert!(own.ends_with(r#" config={"shell_environment_policy.exclude":["MOONSHIP_PORT","PORT"],"shell_environment_policy.set.API_URL":"https://x.test"}"#), "{own}");
 }

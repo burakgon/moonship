@@ -724,6 +724,12 @@ pub fn variables_for(folder: &str) -> Vec<(String, String)> {
     root_of(folder, &store).and_then(|root| store.projects.get(&root).map(|p| p.variables.clone())).unwrap_or_default()
 }
 
+/// Whether some project's variables give `name` that `value`: what stands in
+/// the environment of another Terminal may be its project's.
+pub fn says(name: &str, value: &str) -> bool {
+    load().projects.values().any(|project| project.variables.iter().any(|(known, given)| known == name && given == value))
+}
+
 /// Moves what is kept of a project from one folder to another, as it was
 /// found again there.
 pub fn moved(from: &str, to: &str) -> Result<(), String> {

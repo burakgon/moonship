@@ -7,6 +7,7 @@
 //! in the conversation.
 
 use crate::claude::mods;
+use crate::projects::ports::Here;
 use crate::{claude, hooks};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -739,7 +740,7 @@ pub fn tell_context(agent: Agent) {
     // An agent whose environment is its Terminal's has the ports of its
     // workspace there. The commands of the others are told by these words.
     let ports = match borrows.then(|| crate::projects::ports::here(there)).flatten() {
-        Some(first) => format!(
+        Some(Here::First(first)) => format!(
             "
 This workspace has ten ports of its own, {first} to {last}, so that its servers
 run beside those of other workspaces. Your shell may not have them as PORT:
@@ -747,7 +748,13 @@ start a server with one, as `PORT={first} npm run dev` or with its own option.
 ",
             last = first + crate::projects::ports::TEN - 1
         ),
-        None if borrows && crate::projects::ports::told_in(|name| std::env::var_os(name)).contains(&"PORT") => "
+        Some(Here::Theirs(port)) => format!(
+            "
+The user's own PORT here is {port}. Your shell may not have it: start a server
+with it, as `PORT={port} npm run dev`.
+"
+        ),
+        Some(Here::Another) => "
 Your shell's PORT is another workspace's. This folder has no ports of its own:
 start a server without it, as `env -u PORT npm run dev`.
 "

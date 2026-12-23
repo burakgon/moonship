@@ -273,9 +273,10 @@ project’s page, or take away the tick **Give each workspace ports of its own**
 there. A `PORT` of yours always wins, whether the project, an agent’s profile or
 your shell sets it.
 
-Codex in a terminal is told its ports in words, as the commands of all your
-Codex run in one server. In a chat it has them as every agent does. [Why it
-works this way](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md).
+Codex in a terminal is told its ports in words, or the `PORT` you set, as the
+commands of all your Codex run in one server. In a chat it has them as every
+agent does. [Why it works this
+way](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md).
 
 ## Work in it
 

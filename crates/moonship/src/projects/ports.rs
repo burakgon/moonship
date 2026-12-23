@@ -263,16 +263,79 @@ pub(super) fn first(core: &mut UnixStream, id: &str) -> Result<Option<u16>, Stri
     Ok(super::exchange(core, false, &["ports-of", id])?.parse().ok())
 }
 
-/// The first port of the workspace this program works in, as the Core has
-/// it, for one whose environment may be another's: by the Terminal it works
+/// What an agent is told of `PORT` whose commands run in an environment that
+/// may be another Terminal's, as one server runs those of every Codex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Here {
+    /// The first of its workspace's own.
+    First(u16),
+    /// The person's, which wins as it does in a Terminal.
+    Theirs(u16),
+    /// None: the one its commands find is another workspace's.
+    Another,
+}
+
+/// What such commands find where it is another workspace's.
+const ANOTHERS: &str = "another";
+
+impl Here {
+    /// By what a Terminal has in `folder`, in its order: what its `profile`
+    /// gives, what the shell's own files say, which its commands `found`,
+    /// what its project gives, and the `first` of its workspace's. Nothing
+    /// where they find the right one, or none is meant to be there.
+    pub fn of(first: Option<u16>, profile: &[(String, String)], folder: &str, found: &str) -> Option<Self> {
+        if first.is_none() && found != ANOTHERS {
+            return None;
+        }
+        let port = |all: &[(String, String)]| all.iter().find(|(name, _)| name == "PORT").map(|(_, port)| port.clone());
+        let theirs = match port(profile) {
+            // The Terminal their server began in may have it of its project.
+            None if !matches!(found, "" | ANOTHERS) && !super::settings::says("PORT", found) => return None,
+            None => port(&super::settings::variables_for(folder)),
+            theirs => theirs,
+        };
+        match (theirs, first) {
+            (Some(port), _) => port.parse().ok().map(Self::Theirs),
+            (None, Some(first)) => Some(Self::First(first)),
+            (None, None) => Some(Self::Another),
+        }
+    }
+
+    /// As the Core answers it.
+    pub fn word(self) -> String {
+        match self {
+            Self::First(port) => port.to_string(),
+            Self::Theirs(port) => format!("theirs {port}"),
+            Self::Another => ANOTHERS.into(),
+        }
+    }
+
+    fn read(word: &str) -> Option<Self> {
+        match word.strip_prefix("theirs ") {
+            Some(port) => port.parse().ok().map(Self::Theirs),
+            None if word == ANOTHERS => Some(Self::Another),
+            None => word.parse().ok().map(Self::First),
+        }
+    }
+}
+
+/// The same for this program, as the Core has it: by the Terminal it works
 /// for, or by its folder where nobody knows that yet.
-pub(crate) fn here(terminal: Option<u32>) -> Option<u16> {
+pub(crate) fn here(terminal: Option<u32>) -> Option<Here> {
     let folder = std::env::current_dir().ok()?;
+    // What a profile gave the Terminal this environment is of is no other's:
+    // the Core knows the profile of each.
+    let kept = || std::env::var(crate::profiles::KEEP).is_ok_and(|names| names.split(',').any(|name| name == "PORT"));
+    let found = match std::env::var("PORT") {
+        Ok(_) if told_in(|name| std::env::var_os(name)).contains(&"PORT") => ANOTHERS.to_owned(),
+        Ok(port) if terminal.is_none() || !kept() => port,
+        _ => String::new(),
+    };
     let terminal = terminal.map(|id| id.to_string()).unwrap_or_default();
     let mut core = crate::cli::connect_running().ok()??;
     core.set_write_timeout(Some(crate::cli::OWNER)).ok()?;
     core.set_read_timeout(Some(crate::cli::OWNER)).ok()?;
-    super::exchange(&mut core, false, &["ports-in", &terminal, folder.to_str()?]).ok()?.parse().ok()
+    Here::read(&super::exchange(&mut core, false, &["ports-in", &terminal, folder.to_str()?, &found]).ok()?)
 }
 
 /// `projects ports ID`: the ten of a workspace and what has each of them

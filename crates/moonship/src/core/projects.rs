@@ -92,12 +92,17 @@ impl Core {
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
             // The first of the ten ports a workspace has; none is nothing.
             ["ports-of", id] => self.projects.folder(id).map(|_| Reply::Text { text: self.projects.ports_of(id).map(|first| first.to_string()).unwrap_or_default() }),
-            ["ports-in", terminal, folder] => {
-                let first = match terminal.parse().ok().and_then(|id: u32| self.layout.workspaces.get(&id)) {
+            // What is said of PORT to an agent of a Terminal, or in a folder,
+            // whose commands find `found`.
+            ["ports-in", terminal, folder, found] => {
+                let terminal = terminal.parse().unwrap_or_default();
+                let first = match self.layout.workspaces.get(&terminal) {
                     Some(id) => self.projects.ports_of(id),
                     None => self.projects.ports_at(folder),
                 };
-                Ok(Reply::Text { text: first.map(|first| first.to_string()).unwrap_or_default() })
+                let profile = crate::profiles::read().of(self.layout.profile(terminal)).map(crate::profiles::Profile::variables).unwrap_or_default();
+                let here = crate::projects::ports::Here::of(first, &profile, folder, found);
+                Ok(Reply::Text { text: here.map(crate::projects::ports::Here::word).unwrap_or_default() })
             }
             ["ports-other", id] => self.projects.other_ports(id).map(|first| Reply::Text { text: first.to_string() }),
             // A worker from before 0.17 says a link after the folder.

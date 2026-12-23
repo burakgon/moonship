@@ -217,32 +217,110 @@ fn a_person_takes_the_ports_from_a_projects_workspaces_and_gives_them_back() {
     assert_eq!((row(&host, "One").2, told(&host, &folder)), (Some(first), all(first)));
 }
 
+/// What Codex is told as a conversation starts in `folder`, by the hook that
+/// its server runs: outside the conversation's Terminal, with the environment
+/// of another, which has `with` in it.
+fn hooked(host: &Host, folder: &Path, with: &[(&str, &str)]) -> String {
+    let out = host.command(&["hook", "codex"]).current_dir(folder).env("MOONSHIP_TERMINAL", "77").envs(with.iter().copied()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.contains("moonship open -- <command>"), "{said}");
+    said
+}
+
+/// Where that environment is of another workspace's Terminal.
+const ANOTHER: [(&str, &str); 2] = [("PORT", "20000"), ("MOONSHIP_PORT", "20000")];
+
+fn its_ten(first: u64) -> String {
+    format!("\nThis workspace has ten ports of its own, {first} to {}, so that its servers\nrun beside those of other workspaces. Your shell may not have them as PORT:\nstart a server with one, as `PORT={first} npm run dev` or with its own option.\n\n", first + 9)
+}
+
+/// A project with a workspace of its own, where Codex is told by its hook:
+/// the project's folder, the workspace's and its first port.
+fn with_codex(host: &Host) -> (PathBuf, PathBuf, u64) {
+    let (repo, main) = host.saved_repo();
+    let (_, folder, first) = made(host, &main, "One");
+    host.ok(&["skill", "setup", "--agent", "codex"]);
+    (repo, folder, first)
+}
+
 /// The commands of every Codex of a person run in the environment of one
 /// server: what a workspace has is told to its conversation in words.
 #[test]
 fn codex_is_told_the_ports_of_the_workspace_it_starts_in_by_the_words_of_its_hook() {
     let host = Host::new();
-    let (repo, main) = host.saved_repo();
-    let (_, folder, first) = made(&host, &main, "One");
-    host.ok(&["skill", "setup", "--agent", "codex"]);
-    // As its server runs the hook: outside the conversation's Terminal,
-    // with the environment of another.
-    let said = |agent: &str, folder: &Path| {
-        let out = host.command(&["hook", agent]).current_dir(folder).env("MOONSHIP_TERMINAL", "77").env("PORT", "4000").output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let words = format!("\nThis workspace has ten ports of its own, {first} to {}, so that its servers\nrun beside those of other workspaces. Your shell may not have them as PORT:\nstart a server with one, as `PORT={first} npm run dev` or with its own option.\n\n", first + 9);
-    let there = said("codex", &folder);
-    assert!(there.contains(&words), "{there}");
+    let (repo, folder, first) = with_codex(&host);
     std::fs::create_dir(folder.join("deep")).unwrap();
-    assert!(said("codex", &folder.join("deep")).contains(&words));
-    let own = said("codex", &repo);
-    assert!(own.contains("moonship open -- <command>") && !own.contains("PORT"), "{own}");
-    // Its server was started in a workspace's Terminal, and has that one's.
-    let out = host.command(&["hook", "codex"]).current_dir(&repo).env("MOONSHIP_TERMINAL", "77").env("PORT", "20000").env("MOONSHIP_PORT", "20000").output().unwrap();
-    let own = String::from_utf8(out.stdout).unwrap();
+    for (folder, with) in [(&folder, &[][..]), (&folder.join("deep"), &[]), (&folder, &ANOTHER)] {
+        let said = hooked(&host, folder, with);
+        assert!(said.contains(&its_ten(first)), "{said}");
+    }
+    let own = hooked(&host, &repo, &[]);
+    assert!(!own.contains("PORT"), "{own}");
+    let own = hooked(&host, &repo, &ANOTHER);
     assert!(own.contains("\nYour shell's PORT is another workspace's. This folder has no ports of its own:\nstart a server without it, as `env -u PORT npm run dev`.\n\n"), "{own}");
+}
+
+/// What Codex is told where the person says a `PORT`, which wins there as in
+/// a Terminal: a sign-in may come back to that one alone.
+fn theirs(port: u16) -> String {
+    format!("\nThe user's own PORT here is {port}. Your shell may not have it: start a server\nwith it, as `PORT={port} npm run dev`.\n\n")
+}
+
+#[test]
+fn codex_is_told_the_port_of_its_projects_variables_wherever_its_server_began() {
+    let host = Host::new();
+    let (repo, folder, first) = with_codex(&host);
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "variable", "PORT=3000"]);
+    for (folder, with) in [(&folder, &[][..]), (&folder, &[("PORT", "3000")]), (&folder, &ANOTHER), (&repo, &ANOTHER)] {
+        let said = hooked(&host, folder, with);
+        assert!(said.contains(&theirs(3000)) && !said.contains(&first.to_string()), "{said}");
+    }
+    let own = hooked(&host, &repo, &[]);
+    assert!(!own.contains("PORT"), "{own}");
+}
+
+#[test]
+fn codex_is_told_no_port_where_its_commands_have_the_one_of_the_shells_own_files() {
+    let host = Host::new();
+    let (repo, folder, first) = with_codex(&host);
+    let shells = [("PORT", "4000")];
+    let said = hooked(&host, &folder, &shells);
+    assert!(!said.contains("PORT"), "{said}");
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "variable", "PORT=3000"]);
+    let said = hooked(&host, &folder, &shells);
+    assert!(!said.contains("PORT"), "{said}");
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "variable", "PORT"]);
+    // Another project may have given it to the Terminal the server began in.
+    let notes = host.0.join("Notes");
+    std::fs::create_dir(&notes).unwrap();
+    host.ok(&["projects", "add", notes.to_str().unwrap()]);
+    host.ok(&["projects", "settings", notes.to_str().unwrap(), "variable", "PORT=4000"]);
+    let said = hooked(&host, &folder, &shells);
+    assert!(said.contains(&its_ten(first)), "{said}");
+}
+
+#[test]
+fn codex_is_told_the_port_of_the_profile_its_terminal_was_started_through() {
+    let host = Host::new();
+    let (repo, folder, first) = with_codex(&host);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/profiles"), "[codex@work]\nenvironment = PORT=5000\n").unwrap();
+    // Its hook runs in the environment of a server that knows of no profile.
+    let file = host.0.join("agent");
+    host.install("bin/codex", &format!("#!/bin/sh\nenv -u PORT -u MOONSHIP_PROFILE_KEEP \"$MOONSHIP_EXE\" hook codex > '{0}.p'; mv '{0}.p' '{0}'\nexec /bin/cat\n", file.display()));
+    let open = |program: &str| {
+        let out = host.command(&["open", "--", program]).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        read(&file)
+    };
+    let (work, usual) = (open("codex@work"), open("codex"));
+    assert!(work.contains(&theirs(5000)), "{work}");
+    assert!(usual.contains(&its_ten(first)), "{usual}");
+    // Before the project's, as in the environment of any other agent.
+    host.ok(&["projects", "settings", repo.to_str().unwrap(), "variable", "PORT=3000"]);
+    let (work, usual) = (open("codex@work"), open("codex"));
+    assert!(work.contains(&theirs(5000)) && usual.contains(&theirs(3000)), "{work}\n{usual}");
 }
 
 /// The setup runs before anything else in the Terminal of a new workspace.
