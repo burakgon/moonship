@@ -310,7 +310,7 @@ fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update(
 /// The project Orbit, with a shell in front; a conversation of Claude Code
 /// about a flaky test, and a chat had here with Gemini CLI, whose own
 /// records are not read: its tab is gone, and of its many messages the first
-/// ones and the last are of jitter.
+/// ones and the last are of jitter, and one is a log whose lines read alike.
 fn talked(host: &Client) {
     claude(&host.0);
     install_in(host, "claude", "#!/bin/sh\nexec \"$HOME/.local/bin/claude\" \"$@\"\n");
@@ -321,6 +321,7 @@ fn talked(host: &Client) {
         0 => "Quiet the import".to_owned(),
         3 => "1. Add **jitter**, so that a hundred clients do not come at once".to_owned(),
         4 => "How much jitter?".to_owned(),
+        6 => ["[worker-1]", "[worker-2]", "[worker-3]"].map(|worker| format!("{worker} error: the port is busy")).join("\n"),
         139 => "With jitter it is quiet".to_owned(),
         n => format!("Step {n}"),
     };
@@ -389,7 +390,10 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     let tabs = host.ok(&["layout"]).matches("tab ").count();
     press_said(&mut app, "how much jitter", "How much jitter?");
     found_at(&mut app, &chat, "i4");
-    assert_eq!((open_in(&host, CHAT).unwrap(), host.ok(&["layout"]).matches("tab ").count()), (chat, tabs));
+    assert_eq!((open_in(&host, CHAT).unwrap(), host.ok(&["layout"]).matches("tab ").count()), (chat.clone(), tabs));
+    // Of a log whose lines read alike, the first is found, and gone to.
+    press_said(&mut app, "port is busy", "[worker-1] error: the port is busy");
+    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 3 of 4 at i6 0 "));
     // An agent's own conversation, closed, the same.
     press_said(&mut app, "at night", "Why does the retry fail at night?");
     until(|| open_in(&host, ONE).is_some());

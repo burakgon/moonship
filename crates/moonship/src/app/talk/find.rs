@@ -140,11 +140,11 @@ fn alone(words: &str) -> String {
     letters::folded(words).chars().filter(|c| c.is_alphanumeric() || *c == '\n').collect()
 }
 
-/// Which of these places in `words` Search found: the last with the letters
-/// `before` before it on its line and `on` from it on. A log pasted as one
-/// message may have the words on each of its thousands of lines: its letters
-/// are read once, and of them only as many compared for each place as are
-/// sought.
+/// Which of these places in `words` Search found: the first with the letters
+/// `before` before it on its line and `on` from it on, as it shows the first
+/// line of a message that has the words. A log pasted as one message may have
+/// them on each of its thousands of lines: its letters are read once, and of
+/// them only as many compared for each place as are sought.
 fn known(words: &str, places: &[(usize, usize)], before: &str, on: &str) -> Option<usize> {
     // Where among the letters each place begins.
     let mut begins = Vec::with_capacity(places.len());
@@ -155,7 +155,7 @@ fn known(words: &str, places: &[(usize, usize)], before: &str, on: &str) -> Opti
         from = at;
     }
     read += &alone(&words[from..]);
-    begins.iter().rposition(|&at| {
+    begins.iter().position(|&at| {
         // A list is shown without the figures it was written with.
         let mut line = read[..at].chars().rev().take_while(|c| *c != '\n').zip(before.chars().rev());
         read[at..].starts_with(on) && line.all(|(shown, written)| shown == written)
@@ -402,8 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn a_match_search_found_is_the_one_with_those_letters_about_it_on_its_line() {
+    fn a_match_search_found_is_the_first_with_those_letters_about_it_on_its_line() {
         assert_eq!(gone_to("error, error 7, error 71", "error, ", "error 7,", "error"), Some(1));
+        // Of several with the same letters about them the first: Search
+        // shows the first line of a message that has the words.
+        assert_eq!(gone_to("an error 8\nan error 7\nan error 7", "an ", "error 7", "error"), Some(1));
         // The line above is not before it, nor the next one after it.
         assert_eq!(gone_to("red\nerror 7", "a red ", "error 7", "error"), Some(0));
         assert_eq!(gone_to("blue error\n7", "red ", "error 7", "error"), None);
