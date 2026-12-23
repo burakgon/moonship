@@ -11,16 +11,17 @@ use std::path::Path;
 /// open in a Terminal here with that Terminal.
 pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
     let (held, others) = held(&mut stream)?;
-    let all = conversations::list(&others);
+    let (all, unread) = conversations::list(&others);
     let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
     let told: Vec<String> = all.iter().map(|c| c.json(chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id))).collect();
-    Ok(format!(r#"{{"version":1,"conversations":[{}]}}"#, told.join(",")))
+    Ok(format!(r#"{{"version":1,"conversations":[{}],"agents":{}}}"#, told.join(","), conversations::looked_through(&others, unread).text()))
 }
 
 /// `projects conversations --with WORDS [--in FOLDER]… [--from N]`: those
 /// whose messages have the words, newest first, each with the messages
 /// that have them; read for a few seconds at most, from the `N`th, and told
-/// with how far it read of how many, so that the asker asks on from there.
+/// with how far it read of how many, so that the asker asks on from there,
+/// and with whose conversations it read.
 pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String, String> {
     const USE: &str = "Use projects conversations --with WORDS [--in FOLDER]... [--from N].";
     let [words, rest @ ..] = args else { return Err(USE.into()) };
@@ -41,15 +42,18 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     let words = conversations::said::Words::of(words);
     let searched = conversations::said::search(&others, &words, &folders, from, until);
     let told: Vec<String> = searched.found.iter().map(|(c, hits)| conversations::said::json(c, chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id), hits)).collect();
-    Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}]}}"#, searched.read, searched.of, told.join(",")))
+    let agents = conversations::looked_through(&others, searched.unread);
+    Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))
 }
 
 /// `projects resume AGENT ID [chat]`: the Terminal that has it, if one
-/// has it already, or a new one that resumes it, in its own folder.
+/// has it already, or a new one that resumes it, in its own folder. A chat
+/// known from its journal alone opens again as that chat, to be read also
+/// where its agent is not here any more.
 /// Nothing the caller says of it is taken but which it is: all else is
 /// looked up again, now.
 pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) -> Result<String, String> {
-    if conversations::title(agent).is_empty() {
+    if !conversations::can_be(agent, id) {
         return Err("Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.".into());
     }
     let (held, others) = held(&mut stream)?;
@@ -63,6 +67,12 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) 
     if found.running {
         return Err(conversations::RUNNING.into());
     }
+    // Kept in a profile's own folder, it goes on through that profile.
+    let through = if found.profile.is_empty() { Vec::new() } else { vec!["through", found.profile.as_str()] };
+    if found.only_here() {
+        let args = [&["resumed", agent, id, &found.folder, "journal"], &through[..]].concat();
+        return exchange(&mut stream, false, &args).map_err(|reason| if reason == super::UNKNOWN { OLDER.into() } else { reason });
+    }
     if !conversations::installed(agent) {
         return Err(conversations::not_installed(agent));
     }
@@ -74,26 +84,28 @@ pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) 
     }
     let mut args = vec!["resumed", agent, id, &found.folder];
     args.extend(chat.then_some("chat"));
-    // Kept in a profile's own folder, it goes on through that profile.
-    if !found.profile.is_empty() {
-        args.extend(["through", &found.profile]);
-    }
+    args.extend(through);
     exchange(&mut stream, false, &args)
 }
 
-/// A Terminal, the agent in it and the conversation it holds.
+/// Why a chat known from its journal is not opened where the Core that runs
+/// is of a version before that.
+const OLDER: &str = "Update Moonship on the computer this chat was had on to open it again.";
+
+/// A Terminal, the agent in it and the conversation it holds: of a chat,
+/// also the chat itself, for any agent.
 type Held = Vec<(u32, String, String)>;
 
-/// Which conversation each Terminal here holds, with its agent: in an
-/// agent's own program, as its programs told, or in a chat, as the chat's
-/// file says. And the folders the profiles of this computer have their
-/// agents keep their own in, as the Core reads them.
 /// The folders the profiles of this computer have their agents keep their
 /// conversations in, as the Core knows them.
 pub(super) fn homes(stream: &mut UnixStream) -> Result<Vec<conversations::Elsewhere>, String> {
     held(stream).map(|(_, others)| others)
 }
 
+/// Which conversation each Terminal here holds, with its agent: in an
+/// agent's own program, as its programs told, or in a chat, as the chat's
+/// file says. And the folders the profiles of this computer have their
+/// agents keep their own in, as the Core reads them.
 fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>), String> {
     let text = exchange(stream, false, &["holding"])?;
     let told = J::parse(&text).ok_or(super::UPDATE)?;
@@ -106,9 +118,9 @@ fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>)
     }
     for item in told.arr("chats") {
         let Some(chat) = item.str("chat").filter(|chat| crate::chat::journal::valid(chat)) else { continue };
-        if let (Some(terminal), Some((agent, id))) = (terminal(item), crate::chat::journal::session(chat)) {
-            held.push((terminal, agent, id));
-        }
+        let Some(terminal) = terminal(item) else { continue };
+        held.push((terminal, String::new(), chat.to_owned()));
+        held.extend(crate::chat::journal::session(chat).map(|(agent, id)| (terminal, agent, id)));
     }
     let folder = |item: &J| item.str("home").map(Path::new).filter(|folder| folder.is_absolute()).map(Path::to_owned);
     let others = told.arr("homes").iter().filter_map(|item| Some(conversations::Elsewhere { profile: item.str("profile")?.to_owned(), agent: item.str("agent")?.to_owned(), folder: folder(item)? }));
@@ -116,5 +128,5 @@ fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>)
 }
 
 fn terminal_of(held: &[(u32, String, String)], agent: &str, id: &str) -> Option<u32> {
-    held.iter().find(|(_, a, i)| a == agent && i == id).map(|(terminal, ..)| *terminal)
+    held.iter().find(|(_, a, i)| i == id && (a == agent || a.is_empty())).map(|(terminal, ..)| *terminal)
 }

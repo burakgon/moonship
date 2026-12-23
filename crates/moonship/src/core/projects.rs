@@ -112,6 +112,7 @@ impl Core {
                 let through = how.last().filter(|_| how.len() >= 2).copied();
                 self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
             }
+            ["resumed", agent, chat, folder, "journal", through @ ..] if matches!(through, [] | ["through", _]) => self.open_chat_again(agent, chat, folder, through.last().copied()),
             ["temp", folder] => self.temp_project(folder),
             ["share", source, title, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
@@ -390,6 +391,28 @@ impl Core {
         if let Some(name) = shell.first().and_then(|s| Path::new(s).file_name()).filter(|_| !chat) {
             self.layout.set_program(terminal, name.to_string_lossy().into_owned());
         }
+        self.keep_layout_now();
+        Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
+    }
+
+    /// A chat whose tab is gone, opened again from its journal in a new
+    /// Terminal in its own folder. It starts no agent until it is told
+    /// something: then it goes on where its agent can load it, through the
+    /// profile it was had with (`through`), or as the agent is set up.
+    fn open_chat_again(&mut self, agent: &str, chat: &str, folder: &str, through: Option<&str>) -> Result<Reply, String> {
+        let agent = crate::conversations::named(agent).filter(|_| crate::chat::journal::valid(chat)).ok_or(crate::conversations::GONE)?;
+        if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
+            return Err(crate::conversations::gone(folder));
+        }
+        let workspace = self.projects.remember(folder)?;
+        let (_, env) = startup("", "", None, &Default::default())?;
+        let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
+        let own = crate::agents::Agent::offered(agent).map_or(agent, crate::agents::Agent::name);
+        let through = crate::profiles::Through::plain(through.unwrap_or(own));
+        let terminal = self
+            .open_in(&[exe, "chat".into(), "--open".into(), chat.into()], folder, &env, None, Some(&workspace), Some(through))
+            .map_err(|e| if e.kind() == std::io::ErrorKind::Other { e.to_string() } else { "The chat could not be opened. Try again.".into() })?;
+        self.resuming.insert(terminal, (agent, chat.to_owned(), Instant::now()));
         self.keep_layout_now();
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })
     }

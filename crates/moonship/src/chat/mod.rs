@@ -11,6 +11,8 @@ mod drive;
 pub use drive::setup::STEP as SETUP_STEP;
 /// What speaks with Codex's shared server, which `usage` asks too.
 pub(crate) use drive::claude::filler;
+/// The words of a message as Pi writes it down.
+pub(crate) use drive::pi::file::words;
 pub(crate) use drive::socket::Socket;
 mod holds;
 mod host;
@@ -641,6 +643,12 @@ fn program(start: Start) -> Result<(), String> {
                 if let Some(chosen) = chosen {
                     head.set(id, chosen.as_str());
                 }
+            }
+            // Opened again once its tab is gone, it goes on where it was:
+            // its conversation is in the home of this profile.
+            let through = agent_of(new.agent).map(|agent| crate::profiles::told(agent).profile).unwrap_or_default();
+            if !through.is_empty() {
+                head.set("through", through);
             }
             if let Some(copy) = &copy {
                 copy.mark(&mut head);

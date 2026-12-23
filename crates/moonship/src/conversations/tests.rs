@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat::journal::Journal;
+use crate::chat::js::J;
 use std::io::{BufRead, Seek, SeekFrom, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -175,21 +177,21 @@ fn a_list_asked_for_again_reads_only_what_changed_and_leaves_out_what_has_no_fol
     std::fs::remove_dir(&gone).unwrap();
     let homes = [(agent("claude"), Some(claude.clone()), String::new())];
     let mut memo = Memo::default();
-    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "First words")]);
+    assert_eq!(titles(&list_in(&homes, &[], &mut memo)), [(ONE, "First words")]);
     // Unreadable now, but as long and as old as it was: not read again.
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "First words")]);
-    assert!(list_in(&homes, &mut Memo::default()).is_empty(), "a new reader reads it");
+    assert_eq!(titles(&list_in(&homes, &[], &mut memo)), [(ONE, "First words")]);
+    assert!(list_in(&homes, &[], &mut Memo::default()).is_empty(), "a new reader reads it");
     // Changed, it is read again.
     std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o600)).unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&first).unwrap();
     writeln!(file, "{}", titled_line("custom-title", "customTitle", "Named")).unwrap();
-    assert_eq!(titles(&list_in(&homes, &mut memo)), [(ONE, "Named")]);
+    assert_eq!(titles(&list_in(&homes, &[], &mut memo)), [(ONE, "Named")]);
     // And forgotten once it is gone.
     std::fs::remove_file(&first).unwrap();
-    assert!(list_in(&homes, &mut memo).is_empty());
-    assert!(!memo.kept.contains_key(&first) && memo.kept.len() == 1, "{:?}", memo.kept.keys().collect::<Vec<_>>());
+    assert!(list_in(&homes, &[], &mut memo).is_empty());
+    assert!(!memo.files.kept.contains_key(&first) && memo.files.kept.len() == 1, "{:?}", memo.files.kept.keys().collect::<Vec<_>>());
 }
 
 #[test]
@@ -324,6 +326,72 @@ fn opencode_offers_what_its_first_layout_and_its_second_keep() {
     assert_eq!(opencode(&data), [told(SES[0], "A new one", &orbit, 1_000)]);
 }
 
+/// The journal of a chat, as its program writes it: its head, then these
+/// lines, last written at `used`.
+fn journal(home: &Home, chat: &str, head: J, lines: &[&str], used: u64) -> PathBuf {
+    let path = home.0.join(format!("chats/{chat}.jsonl"));
+    let mut journal = Journal::create(&path, &head.with("chat", chat).with("session", "").with("version", "0.37.2").with("created", 5.0)).unwrap();
+    for line in lines {
+        journal.append(line, false).unwrap();
+    }
+    drop(journal);
+    std::fs::File::options().append(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis(used)).unwrap();
+    path
+}
+
+#[test]
+fn a_chat_no_agent_lists_itself_is_offered_by_its_journal_and_none_is_twice() {
+    let home = Home::new("journals");
+    let orbit = home.folder("Orbit");
+    let head = |agent: &str| J::obj().with("agent", agent).with("folder", orbit.as_str());
+    let id = |n: u8| format!("{n:032x}");
+    let hello = r#"{"id":"u1","kind":"user","at":1,"text":"Hello there\nand more","state":"sent"}"#;
+    // Named by its agent; named by nobody; through a profile.
+    journal(&home, &id(1), head("gemini"), &[r#"{"session":"g-1"}"#, hello, r#"{"title":"Review the retry"}"#], 9_000);
+    journal(&home, &id(2), head("qwen"), &[hello], 8_000);
+    journal(&home, &id(3), head("kimi").with("through", "kimi@work"), &[hello], 7_000);
+    // Nothing was said in it, or all of it was taken back; it was played;
+    // its folder is gone; it is told by its agent's own records.
+    journal(&home, &id(4), head("cline"), &[r#"{"title":"Empty"}"#], 6_000);
+    journal(&home, &id(5), head("cline"), &[hello, r#"{"id":"u1","kind":"gone","at":-1}"#], 6_000);
+    journal(&home, &id(6), head("droid").with("play", true), &[hello], 6_000);
+    journal(&home, &id(7), J::obj().with("agent", "auggie").with("folder", "/nowhere/at all"), &[hello], 6_000);
+    journal(&home, &id(8), head("claude"), &[hello], 6_000);
+    // One conversation opened as a chat twice is the newer one.
+    let same = r#"{"session":"d-1"}"#;
+    journal(&home, &id(9), head("droid"), &[same, hello], 5_000);
+    journal(&home, &id(10), head("droid"), &[same, hello], 5_500);
+    // Antigravity lists the first itself, and knows nothing of the second.
+    home.write("agy/history.jsonl", &format!(r#"{{"display":"Load test","timestamp":3000,"workspace":{},"conversationId":"{ONE}"}}"#, quoted(&orbit)));
+    let both = journal(&home, &id(11), head("antigravity"), &[&format!(r#"{{"session":"{ONE}"}}"#), hello], 4_000);
+    journal(&home, &id(12), head("antigravity"), &[&format!(r#"{{"session":"{TWO}"}}"#), hello], 2_000);
+    home.write("chats/notes.jsonl", "not a chat's\n");
+    let homes: Vec<Place> = vec![(agent("antigravity"), Some(home.0.join("agy")), String::new())];
+    let chats = [home.0.join("nowhere"), home.0.join("chats")];
+    let mut memo = Memo::default();
+    let found = list_in(&homes, &chats, &mut memo);
+    assert_eq!(found.iter().map(|c| (c.agent, c.id.clone(), c.title.as_str(), c.used)).collect::<Vec<_>>(), [
+        ("gemini", id(1), "Review the retry", 9_000),
+        ("qwen", id(2), "Hello there", 8_000),
+        ("kimi", id(3), "Hello there", 7_000),
+        ("droid", id(10), "Hello there", 5_500),
+        ("antigravity", ONE.to_owned(), "Load test", 4_000),
+        ("antigravity", id(12), "Hello there", 2_000),
+    ]);
+    assert_eq!(found[4].journal.as_ref(), Some(&both));
+    assert_eq!(found.iter().map(|c| (c.only_here(), c.running)).collect::<Vec<_>>(), [(true, false), (true, false), (true, false), (true, false), (false, false), (true, false)]);
+    // It is told as a chat, by the name the chat has.
+    assert_eq!(found[2].json(false, Some(4)), format!(r#"{{"agent":"kimi","id":"{}","title":"Hello there","folder":{},"used":7000,"chat":true,"journal":true,"terminal":4,"profile":"kimi@work"}}"#, id(3), quoted(&orbit)));
+    // One whose program has it open is running; and it is looked up by its
+    // name, with its agent's.
+    let open = Journal::open(found[0].journal.as_ref().unwrap()).unwrap();
+    assert!(list_in(&homes, &chats, &mut memo)[0].running);
+    drop(open);
+    assert!(!list_in(&homes, &chats, &mut memo)[0].running);
+    let found = |agent: &str, id: &str| journals::find(agent, id, &chats).map(|c| c.title);
+    assert_eq!((found("gemini", &id(1)).as_deref(), found("qwen", &id(1)), found("gemini", &id(99)), found("claude", &id(8))), (Some("Review the retry"), None, None, None));
+}
+
 /// A program that holds `path` open, called `name`, until it is dropped.
 struct Holder(Child);
 
@@ -415,7 +483,7 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
     let places = with_others(vec![(agent("claude"), Some(usual.clone()), String::new())], &others);
     assert_eq!(places.iter().map(|(_, folder, profile)| (folder.clone().unwrap(), profile.as_str())).collect::<Vec<_>>(), [(usual.clone(), ""), (work.clone(), "claude@work")]);
     let listed = || {
-        let mut all = list_in(&places, &mut Memo::default());
+        let mut all = list_in(&places, &[], &mut Memo::default());
         all.sort_by(|a, b| a.id.cmp(&b.id));
         all
     };
@@ -443,7 +511,7 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
 
 #[test]
 fn a_conversation_is_told_with_where_it_is_open() {
-    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true, profile: String::new() };
+    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true, profile: String::new(), file: PathBuf::new(), journal: None };
     assert_eq!(c.json(true, Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"chat":true,"running":true,"terminal":4}}"#));
     assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));

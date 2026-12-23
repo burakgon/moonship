@@ -547,6 +547,8 @@ mod resuming;
 
 #[path = "resuming/home.rs"]
 mod made_up;
+#[path = "harness/opencode.rs"]
+mod opencode_made;
 
 #[path = "projects/last_start.rs"]
 mod last_start;

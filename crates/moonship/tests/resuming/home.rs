@@ -1,8 +1,9 @@
-//! A made-up home with the conversations Claude Code, Codex and Antigravity
-//! keep, as they keep them, and stand-ins for the three in its
-//! `.local/bin`, where Moonship finds an agent: each writes down in
-//! `started` what it was asked and where, and tells its Terminal how to
-//! resume it.
+//! A made-up home with the conversations Claude Code, Codex, Pi and
+//! Antigravity keep, as they keep them (OpenCode's database is made by
+//! `harness/opencode.rs`), the journals of chats had here, and stand-ins for
+//! Claude Code, Codex and Antigravity in its `.local/bin`, where Moonship
+//! finds an agent: each writes down in `started` what it was asked and
+//! where, and tells its Terminal how to resume it.
 #![allow(dead_code)]
 use std::fs;
 use std::path::Path;
@@ -144,6 +145,48 @@ pub fn agy_conversation(home: &Path, folder: &str, id: &str, said: &[(&str, u64)
         text.push('\n');
     }
     fs::write(&history, text).unwrap();
+}
+
+/// A conversation as Pi keeps it, last written at `used`: what was said, by
+/// the person or by Pi, and what its tool gave back.
+pub fn pi_conversation(home: &Path, folder: &str, id: &str, said: &[(bool, &str)], used: u64) {
+    let mut lines = vec![format!(r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-17T10:00:00.000Z","cwd":{folder:?}}}"#)];
+    for (n, (you, words)) in said.iter().enumerate() {
+        let entry = |id: String, message: String| format!(r#"{{"type":"message","id":"{id}","parentId":null,"timestamp":"2026-12-17T10:00:01.000Z","message":{message}}}"#);
+        if *you {
+            lines.push(entry(format!("a{n:07}"), format!(r#"{{"role":"user","content":{words:?},"timestamp":1}}"#)));
+        } else {
+            lines.push(entry(format!("b{n:07}"), r#"{"role":"toolResult","toolCallId":"c","toolName":"bash","content":[{"type":"text","text":"a tool printed this"}],"isError":false}"#.into()));
+            lines.push(entry(format!("c{n:07}"), format!(r#"{{"role":"assistant","content":[{{"type":"thinking","thinking":"thought aloud"}},{{"type":"text","text":{words:?}}}],"stopReason":"stop"}}"#)));
+        }
+    }
+    let path = home.join(".pi/agent/sessions").join(format!("--{}--", folder.trim_start_matches('/').replace('/', "-"))).join(format!("2026-12-17T10-00-00-000Z_{id}.jsonl"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    last_written(&path, used);
+}
+
+/// Where a chat's program in a Terminal keeps its journal: in the user's
+/// own state folder, wherever a test has its Core keep its own.
+pub const CHATS: &str = ".local/state/moonship/chats";
+
+/// The journal of a chat had here with `agent`, whose tab is gone, as the
+/// chat's program wrote it: last at `used`. `head` is what its first line
+/// says besides, as `,"through":"gemini@work"`.
+#[allow(clippy::too_many_arguments)]
+pub fn chat_journal(home: &Path, folder: &str, chat: &str, agent: &str, session: &str, said: &[(bool, &str)], used: u64, head: &str) {
+    let mut lines = vec![
+        format!(r#"{{"chat":"{chat}","agent":"{agent}","name":"{agent}","folder":{folder:?},"session":"","version":"0.36.1","created":{used}{head}}}"#),
+        format!(r#"{{"session":"{session}"}}"#),
+    ];
+    for (n, (you, words)) in said.iter().enumerate() {
+        let (kind, more) = if *you { ("user", r#","files":[],"state":"sent""#) } else { ("text", r#","turn":"t0""#) };
+        lines.push(format!(r#"{{"id":"i{n}","kind":"{kind}","at":{}{more},"text":{words:?}}}"#, n + 1));
+    }
+    let path = home.join(CHATS).join(format!("{chat}.jsonl"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+    last_written(&path, used);
 }
 
 /// Now, in milliseconds since 1970.

@@ -455,7 +455,7 @@ pub struct Copied {
 /// journal is now without taking it from its program: what a fork begins
 /// with.
 pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
-    let path = journal::path(chat).filter(|p| p.is_file()).or_else(|| theirs(chat)).ok_or("That conversation is not kept on this computer.")?;
+    let path = journal::find(&journal::folders(), chat).ok_or("That conversation is not kept on this computer.")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("That conversation could not be read ({e})."))?;
     copied(&bytes, at)
 }
@@ -523,14 +523,6 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
         .collect();
     Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions })
-}
-
-/// Where a program in a Terminal keeps conversation `chat`: the user's own
-/// state folder, wherever this program's is.
-fn theirs(chat: &str) -> Option<std::path::PathBuf> {
-    let state = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
-    let state = state.or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state")))?;
-    Some(state.join("moonship").join("chats").join(format!("{chat}.jsonl"))).filter(|p| p.is_file())
 }
 
 #[cfg(test)]

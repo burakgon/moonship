@@ -81,3 +81,53 @@ fn a_lost_acp_agent_is_said_and_its_message_is_unsure() {
     assert!(back.contains("You said: after that"), "{back}");
     assert!(log(&ms).contains("session session/resume"), "{}", log(&ms));
 }
+
+/// Gemini CLI, whose own records are not read: what was said in a chat had
+/// here is found in Moonship's journal of it once its tab is gone, and the
+/// chat opens again as itself.
+#[test]
+fn a_chat_whose_tab_is_gone_is_found_by_its_words_and_goes_on_where_it_was() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/gemini"), include_str!("acp.pl").as_bytes());
+    // Its own record of trusted folders is not read: Moonship's yes stands.
+    let kept = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("trusted"), format!("{}\n", ms.dir.join("folder").canonicalize().unwrap().display())).unwrap();
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "gemini"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"mode""#)) {
+        client.until(|l| l.contains(r#""id":"mode""#));
+    }
+    send(&mut client, "hello jitter");
+    quiet(&mut client);
+    let begun = log(&ms).lines().find_map(|line| line.strip_prefix("session session/new ").map(str::to_owned)).unwrap();
+    // Open here, it is found with the tab it is in.
+    let search = || ms.ok(&["projects", "conversations", "--with", "jitter"]);
+    assert!(search().contains(&format!(r#""terminal":{id}"#)), "{}", search());
+    drop(client);
+    ms.ok(&["close", &id]);
+    let end = Instant::now() + Duration::from_secs(5);
+    while search().contains(r#""running":true"#) {
+        assert!(Instant::now() < end, "{}", search());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let found = search();
+    assert!(found.contains(r#""agent":"gemini""#) && found.contains(r#""chat":true,"journal":true,"hits""#) && !found.contains(r#""terminal""#), "{found}");
+    assert!(found.contains(r#""you":true,"at":0,"line":"hello jitter""#) && found.contains(r#""you":false,"at":1,"line":"You said: hello jitter""#), "{found}");
+    let chat = field(&found, "id").unwrap();
+    // To be read: its agent is not started for that.
+    let starts = || log(&ms).lines().filter(|line| line.starts_with("argv")).count();
+    let before = starts();
+    let again = ms.ok(&["projects", "resume", "gemini", &chat]);
+    let again = number(&again, "terminal").unwrap().to_string();
+    let (mut client, told) = Client::reach(&ms, &again);
+    let told = told.join("\n");
+    assert!(told.contains(&chat) && told.contains(r#""text":"hello jitter""#) && told.contains(r#""text":"You said: hello jitter""#), "{told}");
+    assert_eq!(starts(), before);
+    // The next message goes on in the conversation it was.
+    send(&mut client, "and now");
+    let turn = quiet(&mut client);
+    assert!(turn.contains(r#""text":"You said: and now""#), "{turn}");
+    assert!(log(&ms).contains(&format!("session session/resume {begun}")), "{}", log(&ms));
+}

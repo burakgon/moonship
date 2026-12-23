@@ -1,15 +1,19 @@
 //! The conversations each agent keeps on this computer, closed or not, as
-//! that agent writes them down in its own folder: read, never written, and
-//! nothing of them kept by Moonship but, for as long as the reading process
-//! lives, what it read of each file, so that a list asked for again reads
-//! only what changed. A further agent is one more entry of `AGENTS`.
+//! that agent writes them down in its own folder, and the chats had here with
+//! the agents whose own records are not read (`journals`): read, never
+//! written, and nothing of them kept by Moonship but, for as long as the
+//! reading process lives, what it read of each file, so that a list asked for
+//! again reads only what changed. A further agent is one more entry of
+//! `AGENTS`.
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
+mod journals;
 mod opencode;
 mod pi;
 pub mod said;
 
+use crate::chat::js::J;
 use crate::json::quoted;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -26,8 +30,11 @@ const TITLE: usize = 120;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
     /// As `chatAgents` names it: `claude`, `codex`, `pi`, `opencode`,
-    /// `antigravity`.
+    /// `antigravity`, or one whose chats had here are told from their
+    /// journals.
     pub agent: &'static str,
+    /// What its agent calls it; of a chat known from its journal alone, the
+    /// chat's own ([`Conversation::only_here`]).
     pub id: String,
     /// The person's own words, one line.
     pub title: String,
@@ -40,6 +47,12 @@ pub struct Conversation {
     /// The profile whose folder keeps it, where that is not its agent's
     /// usual one: it is found, and goes on, through that profile alone.
     pub profile: String,
+    /// The file or the database its agent keeps what was said in it in:
+    /// empty where none is read.
+    pub file: PathBuf,
+    /// Moonship's own journal of it, where it was a chat here and its agent
+    /// writes down less than that.
+    pub journal: Option<PathBuf>,
 }
 
 /// A folder a profile has an agent keep its own in, conversations among it.
@@ -102,34 +115,91 @@ fn agent(name: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|agent| agent.name == name)
 }
 
-/// The agent of that name, as it is kept.
+/// The agent of that name, as it is kept: one whose own records are read,
+/// or whose chats here are.
 pub fn named(name: &str) -> Option<&'static str> {
-    self::agent(name).map(|agent| agent.name)
+    self::agent(name).map(|agent| agent.name).or_else(|| journals::told(name))
+}
+
+/// Whether `id` can be a conversation of `agent` that is told here: one its
+/// own records have, or a chat.
+pub fn can_be(agent: &str, id: &str) -> bool {
+    self::agent(agent).is_some() || crate::chat::journal::valid(id) && journals::told(agent).is_some()
+}
+
+/// The agents whose conversations are looked through here, as an answer
+/// tells them: who reads it says by them what was searched, and what was
+/// not. One whose records need a program that is not here says which
+/// (`needs`), one whose records cannot be read is not named, and of one
+/// that is a chat alone, told where it is installed, only `chats` had here
+/// are looked through. `unread` is whether OpenCode's database was there
+/// and could not be read.
+pub fn looked_through(others: &[Elsewhere], unread: bool) -> J {
+    let places = places(others);
+    let mut told = Vec::new();
+    for agent in &AGENTS {
+        let mut one = J::obj().with("name", agent.name).with("title", agent.title);
+        if agent.name == "opencode" {
+            let homes = places.iter().filter(|(of, ..)| of.name == agent.name).filter_map(|(_, home, _)| home.as_deref());
+            let reads: Vec<opencode::Reads> = homes.map(opencode::reads).collect();
+            match reads.iter().find_map(|reads| if let opencode::Reads::Needs(program) = reads { Some(*program) } else { None }) {
+                Some(program) => one.set("needs", program),
+                None if unread || !reads.contains(&opencode::Reads::Yes) => continue,
+                None => {}
+            }
+        }
+        told.push(one);
+    }
+    told.extend(crate::chat::agents().into_iter().filter_map(|agent| Some(J::obj().with("name", agent).with("title", journals::title(agent)?).with("chats", true))));
+    J::Arr(told)
 }
 
 /// What an agent is called, by the name `chatAgents` gives it.
 pub fn title(agent: &str) -> &'static str {
-    self::agent(agent).map_or("", |agent| agent.title)
+    self::agent(agent).map(|agent| agent.title).or_else(|| journals::title(agent)).unwrap_or_default()
 }
 
-/// A file's length and modification time when it was read, and its
-/// folder and title.
-type Kept = (u64, SystemTime, Option<(String, String)>);
-
 /// What was read of each file, by its path, while its length and
-/// modification time stay the same: its folder and title, or that it is
-/// none to offer.
+/// modification time stay the same: its folder and title, or of a journal
+/// what it tells of its chat; or that it is none to offer.
 #[derive(Default)]
 pub struct Memo {
-    kept: HashMap<PathBuf, Kept>,
+    files: Kept<(String, String)>,
+    chats: Kept<journals::Chat>,
+    /// Whether an agent's database could not be read, the last time.
+    unread: bool,
+}
+
+/// Each file's length and modification time when it was read, and what was
+/// read of it.
+struct Kept<T> {
+    kept: HashMap<PathBuf, (u64, SystemTime, Option<T>)>,
     /// Those asked of since the list was begun anew.
     asked: HashSet<PathBuf>,
 }
 
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept { kept: HashMap::new(), asked: HashSet::new() }
+    }
+}
+
 impl Memo {
+    /// The folder and the title `read` makes of the file at `path`.
+    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<(String, String)>) -> Option<(String, String)> {
+        self.files.of(path, read)
+    }
+
+    fn end(&mut self) {
+        self.files.end();
+        self.chats.end();
+    }
+}
+
+impl<T: Clone> Kept<T> {
     /// What `read` makes of the file at `path`, read again only if it
     /// changed.
-    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<(String, String)>) -> Option<(String, String)> {
+    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<T>) -> Option<T> {
         let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file)?;
         let (len, modified) = (meta.len(), meta.modified().ok()?);
         self.asked.insert(path.to_owned());
@@ -190,29 +260,46 @@ fn memo() -> std::sync::MutexGuard<'static, Memo> {
 
 /// Every agent's conversations here, newest first, at most `MOST`: those
 /// whose folder is gone left out. Also those kept in `others`, the folders
-/// the profiles of this computer have their agents keep their own in.
-pub fn list(others: &[Elsewhere]) -> Vec<Conversation> {
-    let homes = places(others);
+/// the profiles of this computer have their agents keep their own in. And
+/// whether an agent's database could not be read.
+pub fn list(others: &[Elsewhere]) -> (Vec<Conversation>, bool) {
     let mut memo = memo();
-    list_in(&homes, &mut memo)
+    let all = list_in(&places(others), &crate::chat::journal::folders(), &mut memo);
+    (all, memo.unread)
 }
 
-fn list_in(homes: &[Place], memo: &mut Memo) -> Vec<Conversation> {
+/// The same, of the agents' folders `homes` and the journals in `chats`.
+fn list_in(homes: &[Place], chats: &[PathBuf], memo: &mut Memo) -> Vec<Conversation> {
+    let mut all = all_in(homes, chats, memo);
+    all.truncate(MOST);
+    mark_running(homes, &mut all.iter_mut().collect::<Vec<_>>());
+    all
+}
+
+/// All that are read of each agent, newest first, whoever runs them.
+fn all_in(homes: &[Place], chats: &[PathBuf], memo: &mut Memo) -> Vec<Conversation> {
+    memo.unread = false;
     let mut all = Vec::new();
     for (agent, home, profile) in homes {
         let Some(home) = home else { continue };
         let read = (agent.read)(home, memo, None);
-        all.extend(read.into_iter().filter(|c| Path::new(&c.folder).is_dir()).map(|c| Conversation { profile: profile.clone(), ..c }));
+        all.extend(read.into_iter().map(|c| Conversation { profile: profile.clone(), ..c }));
     }
+    journals::join(&mut all, chats, &mut memo.chats);
     memo.end();
+    all.retain(|c| Path::new(&c.folder).is_dir());
     all.sort_by_key(|c| std::cmp::Reverse(c.used));
-    all.truncate(MOST);
-    mark_running(homes, &mut all);
     all
 }
 
 /// Says of each which a live process holds.
-fn mark_running(homes: &[Place], all: &mut [Conversation]) {
+fn mark_running(homes: &[Place], all: &mut [&mut Conversation]) {
+    if all.is_empty() {
+        return;
+    }
+    for c in all.iter_mut().filter(|c| c.only_here()) {
+        c.running = c.journal.as_deref().is_some_and(journals::held);
+    }
     let folders: Vec<PathBuf> = homes.iter().filter_map(|(agent, home, _)| (agent.locks)(home.as_deref()?)).collect();
     let held = Held::look(&folders);
     for (agent, home, profile) in homes {
@@ -220,7 +307,7 @@ fn mark_running(homes: &[Place], all: &mut [Conversation]) {
         let running = (agent.running)(home, &held);
         // Each by what its own folder says: another account's knows nothing
         // of this one's.
-        for c in all.iter_mut().filter(|c| c.agent == agent.name && c.profile == *profile) {
+        for c in all.iter_mut().filter(|c| c.agent == agent.name && c.profile == *profile && !c.only_here()) {
             c.running = running.contains(&c.id);
         }
     }
@@ -230,8 +317,14 @@ fn mark_running(homes: &[Place], all: &mut [Conversation]) {
 /// of it now, its folder whether or not it is there still.
 ///
 /// In its agent's usual folder first, then in `others`: which of them keeps
-/// it says through which profile it goes on, whatever the asker says.
+/// it says through which profile it goes on, whatever the asker says. A
+/// chat known from its journal alone, by that.
 pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation> {
+    if crate::chat::journal::valid(id) {
+        let mut found = journals::find(agent, id, &crate::chat::journal::folders())?;
+        mark_running(&[], &mut [&mut found]);
+        return Some(found);
+    }
     let agent = self::agent(agent)?;
     places(others).into_iter().filter(|(of, ..)| of.name == agent.name).find_map(|(agent, home, profile)| find_in(agent, &home?, &profile, id))
 }
@@ -244,7 +337,7 @@ fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Optio
     found.retain(|c| c.id == id);
     let mut found = found.into_iter().max_by_key(|c| c.used)?;
     profile.clone_into(&mut found.profile);
-    mark_running(&[(agent, Some(home.to_owned()), profile.to_owned())], std::slice::from_mut(&mut found));
+    mark_running(&[(agent, Some(home.to_owned()), profile.to_owned())], &mut [&mut found]);
     Some(found)
 }
 
@@ -295,6 +388,12 @@ pub fn not_installed(agent: &str) -> String {
 }
 
 impl Conversation {
+    /// Whether it is known from the journal of its chat here alone: it opens
+    /// again as that chat, to be read whether or not its agent is here still.
+    pub fn only_here(&self) -> bool {
+        crate::chat::journal::valid(&self.id)
+    }
+
     /// As `projects conversations` tells it: whether it can go on as a
     /// chat here, and the Terminal it is open in, if it is.
     pub fn json(&self, chat: bool, terminal: Option<u32>) -> String {
@@ -306,8 +405,11 @@ impl Conversation {
             quoted(&self.folder),
             self.used
         );
-        if chat {
+        if chat || self.only_here() {
             text += r#","chat":true"#;
+        }
+        if self.only_here() {
+            text += r#","journal":true"#;
         }
         if self.running {
             text += r#","running":true"#;

@@ -189,7 +189,7 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
     let mut github: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     // Agents' conversations, wherever their programs run: a workspace one
     // was used in lately is not untouched.
-    let conversations = if wanted.is_empty() { Vec::new() } else { super::resuming::homes(core).map(|others| crate::conversations::list(&others)).unwrap_or_default() };
+    let conversations = if wanted.is_empty() { Vec::new() } else { super::resuming::homes(core).map(|others| crate::conversations::list(&others).0).unwrap_or_default() };
     for row in wanted {
         let folder = Path::new(&row.folder);
         let plan = core.try_clone().map_err(|_| super::UPDATE.to_owned()).and_then(|stream| deletion::delete(stream, &row.id, None)).and_then(|answer| read_plan(&answer).ok_or_else(|| super::UPDATE.to_owned()));

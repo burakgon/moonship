@@ -1,7 +1,8 @@
 //! The conversations the agents keep on a computer: listed newest first,
 //! and resumed in their own folder by each agent's own command, never
 //! twice. Stand-ins take the agents' places, with homes made up here.
-use super::made_up::{agent, agy_conversation, claude, claude_conversation, codex_conversation, started};
+use super::made_up::{CHATS, agent, agy_conversation, chat_journal, claude, claude_conversation, codex_conversation, pi_conversation, started};
+use super::opencode_made::{self, SECOND};
 use super::*;
 use std::fs;
 
@@ -11,8 +12,18 @@ const GONE: &str = "8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f";
 const HELD: &str = "9c4a6f5d-be71-4c8d-8fa0-3b4c5d6e7f80";
 const AGY: &str = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
 
+const PI: &str = "2e3d4c5b-6a7f-4e8d-9cab-1a2f3e4d5c6b";
+const OPENCODE: &str = "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1";
+/// Chats had here, by the names their journals have.
+const GEMINI: &str = "00112233445566778899aabbccddeeff";
+const HERE: &str = "ffeeddccbbaa99887766554433221100";
+
 /// What a row says of a conversation that can go on as a chat.
 const CHAT: &str = r#","chat":true"#;
+
+/// Whose conversations an answer is of, where none of the agents that are
+/// chats alone is installed.
+const LOOKED: &str = r#""agents":[{"name":"claude","title":"Claude Code"},{"name":"codex","title":"Codex"},{"name":"pi","title":"Pi"},{"name":"opencode","title":"OpenCode"},{"name":"antigravity","title":"Antigravity"}]"#;
 
 /// A made-up home: conversations of Claude Code in two folders and in one
 /// gone, of Codex and of Antigravity.
@@ -50,7 +61,7 @@ fn conversations_are_listed_newest_first_and_resumed_in_their_own_folder_never_t
     let codex_id = codex_id.as_str();
     let all = |terminals: [&str; 4]| -> String {
         format!(
-            r#"{{"version":1,"conversations":[{},{},{},{}]}}"#,
+            r#"{{"version":1,"conversations":[{},{},{},{}],{LOOKED}}}"#,
             listed("claude", ONE, "Flaky bridge test", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", terminals[0])),
             listed("codex", codex_id, "Rename the socket", &atlas, 1_797_000_300_000, &format!("{CHAT}{}", terminals[1])),
             listed("antigravity", AGY, "Draw the picker", &orbit, 1_797_000_200_000, terminals[2]),
@@ -120,7 +131,7 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     let through = r#","profile":"claude@work""#;
     let all = |terminals: [&str; 3]| {
         format!(
-            r#"{{"version":1,"conversations":[{},{},{}]}}"#,
+            r#"{{"version":1,"conversations":[{},{},{}],{LOOKED}}}"#,
             listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", terminals[0])),
             listed("claude", TWO, "Theirs", &orbit, 1_797_000_300_000, &format!("{CHAT}{}{through}", terminals[1])),
             listed("claude", HELD, "Theirs as a chat", &orbit, 1_797_000_200_000, &format!("{CHAT}{}{through}", terminals[2])),
@@ -160,7 +171,7 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     host.ok(&["close", &two.to_string()]);
     host.ok(&["close", &chat.to_string()]);
     host.ok(&["profiles", "remove", "claude@work"]);
-    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}]}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", at(one)))));
+    until(|| host.ok(&["projects", "conversations"]) == format!(r#"{{"version":1,"conversations":[{}],{LOOKED}}}"#, listed("claude", ONE, "Mine", &orbit, 1_797_000_400_000, &format!("{CHAT}{}", at(one)))));
     assert_eq!(host.fails(&["projects", "resume", "claude", TWO]), "moonship: That conversation is no longer there.\n");
     // Claude Code itself told to keep its own in another folder from now
     // on: what its usual folder keeps goes on there, not through that.
@@ -213,7 +224,7 @@ fn another_computer_lists_and_resumes_its_own() {
     let (orbit, ..) = made_up(&there);
     here.bridge_to(&there);
     // Nothing of this computer's own.
-    assert_eq!(here.ok(&["projects", "conversations"]), r#"{"version":1,"conversations":[]}"#);
+    assert_eq!(here.ok(&["projects", "conversations"]), format!(r#"{{"version":1,"conversations":[],{LOOKED}}}"#));
     let list = here.ok(&["--on", "studio", "projects", "conversations"]);
     assert_eq!(list, there.ok(&["projects", "conversations"]));
     let one = integer(&here.ok(&["--on", "studio", "projects", "resume", "claude", ONE]), "terminal");
@@ -252,4 +263,157 @@ fn one_whose_agent_has_ended_in_its_tab_may_be_resumed_again() {
     let again = integer(&host.ok(&["projects", "resume", "codex", &codex]), "terminal");
     assert_ne!(again, first);
     until(|| started(&host.0).matches(&format!("codex resume {codex} in {atlas}\n")).count() == 2);
+}
+
+/// Each conversation found by what was said in it, by its agent, its title
+/// and whether the person said the best line, which is told whole.
+fn found(answer: &str) -> Vec<String> {
+    let rows = answer.split(r#"{"agent":""#).skip(1).map(|row| {
+        let hit = row.split_once(r#""hits":[{"you":"#).unwrap().1;
+        format!("{} · {} · {} · {}", row.split('"').next().unwrap(), field(row, "title"), if hit.starts_with("true") { "you" } else { "it" }, field(hit, "line"))
+    });
+    rows.collect()
+}
+
+#[test]
+fn what_was_said_is_found_whoever_the_agent_was_and_no_conversation_twice() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    claude_conversation(&host.0, orbit, ONE, "Which backoff for the bridge?", "The bridge", 1_797_000_900_000);
+    pi_conversation(&host.0, orbit, PI, &[(true, "Which one for the upload?"), (false, "A backoff with full jitter.")], 1_797_000_800_000);
+    let said = opencode_made::second(OPENCODE, orbit, Some("Retry the import"), 1_797_000_700_000, &[(true, "It fails"), (false, "The Backoff starts at 0.")], false);
+    opencode_made::run(&host.0.join(".local/share/opencode"), &(SECOND.to_owned() + &said));
+    // Antigravity writes down the person's words alone: what it answered in
+    // a chat had here is in that chat's journal, and the conversation is
+    // one. Of the second it knows nothing.
+    agy_conversation(&host.0, orbit, AGY, &[("Load test of the status page", 1_797_000_600_000)]);
+    chat_journal(&host.0, orbit, HERE, "antigravity", AGY, &[(true, "Load test of the status page"), (false, "It holds with a backoff.")], 1_797_000_600_000, "");
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change"), (false, "The backoff doubles.")], 1_797_000_500_000, "");
+    let answer = host.ok(&["projects", "conversations", "--with", "backoff"]);
+    assert_eq!(found(&answer), [
+        "claude · The bridge · you · Which backoff for the bridge?",
+        "pi · Which one for the upload? · it · A backoff with full jitter.",
+        "opencode · Retry the import · it · The Backoff starts at 0.",
+        "antigravity · Load test of the status page · it · It holds with a backoff.",
+        "gemini · Review the retry change · it · The backoff doubles.",
+    ]);
+    assert!(answer.starts_with(r#"{"version":1,"read":5,"of":5,"#) && answer.ends_with(&format!("{LOOKED}}}")), "{answer}");
+    let gemini = listed("gemini", GEMINI, "Review the retry change", orbit, 1_797_000_500_000, r#","chat":true,"journal":true"#);
+    assert!(answer.contains(gemini.trim_end_matches('}')), "{answer}");
+    // The same five are listed, each once.
+    let list = host.ok(&["projects", "conversations"]);
+    assert!(list.contains(&gemini) && list.matches(r#"{"agent":""#).count() == 5 && list.contains(&format!(r#""id":"{AGY}""#)) && !list.contains(HERE), "{list}");
+    // What a tool printed was not said.
+    assert_eq!(found(&host.ok(&["projects", "conversations", "--with", "printed"])), [""; 0]);
+    // Another computer's are found there, and told the same.
+    let here = Host::new();
+    here.bridge_to(&host);
+    assert_eq!(here.ok(&["--on", "studio", "projects", "conversations", "--with", "backoff"]), answer);
+    // Of the agents that are chats alone, those installed are told.
+    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 60\n");
+    assert!(host.ok(&["projects", "conversations", "--with", "backoff"]).ends_with(r#"{"name":"antigravity","title":"Antigravity"},{"name":"gemini","title":"Gemini CLI","chats":true}]}"#));
+}
+
+#[test]
+fn without_sqlite3_opencodes_conversations_are_said_to_need_it() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    let bare = |args: &[&str]| {
+        let out = host.command(args).env("PATH", host.0.join("bin")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    // Nothing to read, nothing to need.
+    assert_eq!(bare(&["projects", "conversations"]), format!(r#"{{"version":1,"conversations":[],{LOOKED}}}"#));
+    let data = host.0.join(".local/share/opencode");
+    opencode_made::run(&data, &(SECOND.to_owned() + &opencode_made::second(OPENCODE, orbit, Some("Retry"), 1_797_000_700_000, &[(true, "The backoff")], true).replace("INSERT INTO session_part", "-- ")));
+    let needs = LOOKED.replace(r#""title":"OpenCode""#, r#""title":"OpenCode","needs":"sqlite3""#);
+    assert_eq!(bare(&["projects", "conversations"]), format!(r#"{{"version":1,"conversations":[],{needs}}}"#));
+    assert_eq!(bare(&["projects", "conversations", "--with", "backoff"]), format!(r#"{{"version":1,"read":0,"of":0,"conversations":[],{needs}}}"#));
+    // With it they are there.
+    assert_eq!(found(&host.ok(&["projects", "conversations", "--with", "backoff"])), ["opencode · Retry · you · The backoff"]);
+    // A file that is no database is not said to be searched, nor to need
+    // anything.
+    fs::write(data.join("opencode.db"), "nothing of the kind").unwrap();
+    let _ = fs::remove_file(data.join("opencode.db-wal"));
+    let without = LOOKED.replace(r#"{"name":"opencode","title":"OpenCode"},"#, "");
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "", &[(true, "The backoff")], 1_797_000_500_000, "");
+    let answer = host.ok(&["projects", "conversations", "--with", "backoff"]);
+    assert_eq!(found(&answer), ["gemini · The backoff · you · The backoff"]);
+    assert!(answer.ends_with(&format!("{without}}}")), "{answer}");
+    let list = host.ok(&["projects", "conversations"]);
+    assert!(list.contains(GEMINI) && list.ends_with(&format!("{without}}}")), "{list}");
+    // Nor is one that is OpenCode's no more, by its tables.
+    fs::remove_file(data.join("opencode.db")).unwrap();
+    opencode_made::run(&data, "CREATE TABLE another (id TEXT);");
+    let list = host.ok(&["projects", "conversations"]);
+    assert!(list.contains(GEMINI) && list.ends_with(&format!("{without}}}")), "{list}");
+}
+
+#[test]
+fn a_chat_known_from_its_journal_opens_again_as_that_chat_also_where_its_agent_is_gone() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change"), (false, "The backoff doubles.")], 1_797_000_500_000, "");
+    let resume = ["projects", "resume", "gemini", GEMINI];
+    let terminal = integer(&host.ok(&resume), "terminal");
+    // The tab that has it, however often and by whichever words it is asked
+    // for, before its program told what it has and after.
+    let open = format!(r#"{{"version":1,"terminal":{terminal},"open":true}}"#);
+    assert_eq!(host.ok(&[&resume[..], &["chat"]].concat()), open);
+    let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal.to_string(), "--json"]).stdout).into_owned();
+    until(|| read().contains("Review the retry change") && read().contains("The backoff doubles."));
+    assert_eq!(host.ok(&resume), open);
+    let list = host.ok(&["projects", "conversations"]);
+    assert!(list.contains(&format!(r#""id":"{GEMINI}","title":"Review the retry change","folder":{orbit:?},"used":"#)) && list.contains(&format!(r#","chat":true,"journal":true,"running":true,"terminal":{terminal}}}"#)), "{list}");
+    // Its folder is a project again, as with any that is resumed.
+    assert!(host.ok(&["projects", "list"]).contains(&format!(r#""folder":{orbit:?}"#)));
+    // It is that chat, not another one with what it said.
+    assert_eq!(fs::read_dir(host.0.join(CHATS)).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().ends_with(".jsonl")).count(), 1);
+    host.ok(&["close", &terminal.to_string()]);
+    until(|| !host.ok(&["projects", "conversations"]).contains(r#""running":true"#));
+    // One a program outside Moonship has, one of another agent, one whose
+    // folder is gone, and one that is none.
+    let refused = |args: &[&str]| host.fails(&[&["projects", "resume"], args].concat()).trim_end().strip_prefix("moonship: ").unwrap().to_owned();
+    assert_eq!(refused(&["qwen", GEMINI]), "That conversation is no longer there.");
+    assert_eq!(refused(&["claude", GEMINI]), "That conversation is no longer there.");
+    assert_eq!(refused(&["gemini", HERE]), "That conversation is no longer there.");
+    assert_eq!(refused(&["goose", GEMINI]), "Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.");
+    chat_journal(&host.0, "/nowhere/at all", HERE, "qwen", "", &[(true, "Hello")], 1_797_000_400_000, "");
+    assert_eq!(refused(&["qwen", HERE]), "Its folder is gone: /nowhere/at all");
+    // The Core opens none that is no chat's.
+    for (agent, chat) in [("gemini", "../../x"), ("goose", GEMINI)] {
+        let told = host.worker(&["resumed", agent, chat, orbit, "journal"]).read();
+        assert!(String::from_utf8_lossy(&told).contains("That conversation is no longer there."), "{:?}", String::from_utf8_lossy(&told));
+    }
+    assert_eq!(host.fails(&["projects", "resumed", "gemini", GEMINI, orbit, "journal"]), "moonship: Unknown Projects command.\n");
+}
+
+#[test]
+fn a_chat_had_through_a_profile_opens_again_through_it() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    host.install("bin/gemini", "#!/bin/sh\nexec /bin/sleep 60\n");
+    assert_eq!(host.ok(&["profiles", "add", "gemini", "Work"]), "gemini@work");
+    chat_journal(&host.0, orbit, GEMINI, "gemini", "g-1", &[(true, "Theirs")], 1_797_000_500_000, r#","through":"gemini@work""#);
+    chat_journal(&host.0, orbit, HERE, "gemini", "g-2", &[(true, "Mine")], 1_797_000_400_000, "");
+    assert!(host.ok(&["projects", "conversations"]).contains(r#""journal":true,"profile":"gemini@work"}"#));
+    let profile = |terminal: u64| host.ok(&["layout"]).lines().find_map(|line| line.strip_prefix(&format!("profile {terminal} ")).map(str::to_owned));
+    let theirs = integer(&host.ok(&["projects", "resume", "gemini", GEMINI]), "terminal");
+    let mine = integer(&host.ok(&["projects", "resume", "gemini", HERE]), "terminal");
+    assert_eq!((profile(theirs).as_deref(), profile(mine)), (Some("gemini@work"), None));
+    // A new chat writes down which it goes through, for when its tab is
+    // gone.
+    let begun = host.ok(&["open", "--", "chat:gemini@work"]);
+    let new = || fs::read_dir(host.0.join(CHATS)).unwrap().flatten().filter(|entry| ![GEMINI, HERE].iter().any(|chat| entry.file_name().to_string_lossy().starts_with(chat))).find_map(|entry| fs::read_to_string(entry.path()).ok());
+    until(|| new().is_some_and(|head| head.contains(r#""agent":"gemini""#) && head.contains(r#""through":"gemini@work""#)));
+    host.ok(&["close", &begun]);
 }

@@ -118,10 +118,11 @@ impl<'a> Through<'a> {
     }
 }
 
-/// What a Terminal was told of its profile: the program in place of the
-/// one found, and the words added to its command.
+/// What a Terminal was told of its profile: which it is, the program in
+/// place of the one found, and the words added to its command.
 #[derive(Debug, Default, PartialEq)]
 pub struct Told {
+    pub profile: String,
     pub program: Option<PathBuf>,
     pub words: Vec<String>,
 }
@@ -130,10 +131,9 @@ pub struct Told {
 /// of `agent`'s.
 pub fn told(agent: Agent) -> Told {
     let var = |name: &str| std::env::var(name).ok();
-    if var(VARIABLE).and_then(|id| named(&id).map(|(agent, _)| agent)) != Some(agent) {
-        return Told::default();
-    }
+    let Some(profile) = var(VARIABLE).filter(|id| named(id).is_some_and(|(of, _)| of == agent)) else { return Told::default() };
     Told {
+        profile,
         program: var(PROGRAM).filter(|program| program.starts_with('/')).map(PathBuf::from),
         words: var(ARGUMENTS).and_then(|line| crate::settings::words(&line)).unwrap_or_default(),
     }

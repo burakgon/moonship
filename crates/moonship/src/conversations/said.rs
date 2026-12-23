@@ -4,23 +4,26 @@
 //! memory while its file stays as it was, at most `KEPT` bytes of words in
 //! all, the newest first: the words typed next are found without reading
 //! them again. Nothing of it is written to a disk, and it is gone with the
-//! process. Pi, OpenCode and any agent after them are one more entry of
-//! `READERS`.
+//! process.
+//!
+//! An agent that writes a line for each message is one more entry of
+//! `READERS`. OpenCode's come from its database (`opencode::Reading`), and
+//! those of a chat known from its journal from that (`journals::said`).
 //!
 //! A search reads the newest first and stops at its time: it answers what it
 //! found with how far it read of how many, and the next ask goes on from
 //! there. As T3 Code's thread search (`packages/contracts/src/threadSearch.ts`):
 //! quoted words are found together, as written; others each anywhere in the
 //! conversation, and the messages that have most of them are its hits.
-use super::{Conversation, Elsewhere, Place, places};
+use super::{Conversation, Elsewhere, Place, journals, opencode, places};
 use crate::chat::js::J;
 use crate::letters::{self, meant};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::{Instant, SystemTime};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The most bytes of messages kept in memory, of all conversations; and of
 /// one.
@@ -28,12 +31,15 @@ pub const KEPT: usize = 32 << 20;
 const ONE: usize = 4 << 20;
 /// A line of an agent's file longer than this is a tool's output or a
 /// picture: passed over, never parsed.
-const LINE: u64 = 512 << 10;
+pub(super) const LINE: u64 = 512 << 10;
 /// The most bytes of one file read, from its start.
 const FILE: u64 = 512 << 20;
 /// Hits told of each conversation, and conversations told of one ask.
 const HITS: usize = 3;
 const FOUND: usize = 60;
+/// How long the first conversation of an ask may take, where that is more
+/// than the ask has: each ask gets on by one at least.
+const FIRST: Duration = Duration::from_secs(5);
 /// Characters of a hit's line shown, and how many of them before its first
 /// word.
 const SHOWN: usize = 160;
@@ -48,13 +54,11 @@ pub struct Said {
     pub of: String,
 }
 
-/// How an agent's messages are read.
+/// How the messages of an agent are read that writes each on a line of its
+/// file.
 pub struct Reader {
     /// The agent, as `chatAgents` names it.
     pub agent: &'static str,
-    /// The file that keeps what was said in a conversation, in the agent's
-    /// folder.
-    pub file: fn(home: &Path, conversation: &Conversation) -> Option<PathBuf>,
     /// Whether that file keeps every conversation: each message says which
     /// it is of.
     pub shared: bool,
@@ -64,20 +68,15 @@ pub struct Reader {
     pub said: fn(record: &J) -> Option<Said>,
 }
 
-pub const READERS: [Reader; 3] = [
-    Reader { agent: "claude", file: claude_file, shared: false, wanted: claude_wanted, said: claude_said },
-    Reader { agent: "codex", file: codex_file, shared: false, wanted: codex_wanted, said: codex_said },
-    Reader { agent: "antigravity", file: |home, _| Some(home.join("history.jsonl")), shared: true, wanted: |_| true, said: antigravity_said },
+pub const READERS: [Reader; 4] = [
+    Reader { agent: "claude", shared: false, wanted: claude_wanted, said: claude_said },
+    Reader { agent: "codex", shared: false, wanted: codex_wanted, said: codex_said },
+    Reader { agent: "pi", shared: false, wanted: pi_wanted, said: pi_said },
+    Reader { agent: "antigravity", shared: true, wanted: |_| true, said: antigravity_said },
 ];
 
 fn has(line: &[u8], what: &[u8]) -> bool {
     line.windows(what.len()).any(|window| window == what)
-}
-
-/// Claude Code's `projects/<folder>/<id>.jsonl`.
-fn claude_file(home: &Path, c: &Conversation) -> Option<PathBuf> {
-    let name = format!("{}.jsonl", c.id);
-    std::fs::read_dir(home.join("projects")).ok()?.flatten().map(|folder| folder.path().join(&name)).find(|file| file.is_file())
 }
 
 /// A record of a person's or an answer's, not of a sub-agent's.
@@ -110,13 +109,6 @@ fn claude_said(record: &J) -> Option<Said> {
     (!shown.is_empty() && !shown.starts_with('<') && !shown.starts_with("[Request interrupted")).then(|| Said { you, text, of: String::new() })
 }
 
-/// Codex's record of the conversation, under the day it was begun.
-fn codex_file(home: &Path, c: &Conversation) -> Option<PathBuf> {
-    let begun = crate::codex::begun(&c.id)?;
-    let end = format!("-{}.jsonl", c.id);
-    crate::codex::records(home, begun).find(|(id, record)| *id == c.id && record.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&end))).map(|(_, record)| record)
-}
-
 fn codex_wanted(line: &[u8]) -> bool {
     let head = &line[..line.len().min(200)];
     has(head, b"\"user_message\"") || has(head, b"\"agent_message\"") || has(head, b"\"type\":\"message\"")
@@ -142,6 +134,25 @@ fn codex_said(record: &J) -> Option<Said> {
     };
     let shown = text.trim_start();
     (!shown.is_empty() && !shown.starts_with('<')).then(|| Said { you, text, of: String::new() })
+}
+
+/// An entry of a message, not of what a tool gave back.
+fn pi_wanted(line: &[u8]) -> bool {
+    let head = &line[..line.len().min(320)];
+    has(head, b"\"type\":\"message\"") && !has(head, b"\"role\":\"toolResult\"")
+}
+
+/// What the person typed and what Pi answered: not what an extension
+/// added, a command run with `!`, nor the summary of a long conversation.
+fn pi_said(record: &J) -> Option<Said> {
+    let message = record.get("message").filter(|_| record.str("type") == Some("message"))?;
+    let you = match message.str("role")? {
+        "user" => true,
+        "assistant" => false,
+        _ => return None,
+    };
+    let text = crate::chat::words(message.get("content"));
+    (!text.trim().is_empty()).then(|| Said { you, text, of: String::new() })
 }
 
 /// Antigravity writes down only the person's messages, of every
@@ -204,6 +215,8 @@ pub struct Searched {
     /// How far it read in the list of conversations, of how many there are.
     pub read: usize,
     pub of: usize,
+    /// Whether an agent's database could not be read.
+    pub unread: bool,
 }
 
 /// A message as it is kept: its words, and the same in small letters and
@@ -213,11 +226,21 @@ struct Message {
     folded: String,
 }
 
-/// A file as it was read: its length and time then, and its messages.
+impl Message {
+    fn of(said: Said) -> Message {
+        let folded = letters::folded(&said.text);
+        Message { said, folded }
+    }
+}
+
+type Messages = Arc<Vec<Message>>;
+
+/// A file as it was read: its length and time then, and its messages. Of a
+/// conversation in a database, when it was last used.
 struct Kept {
     len: u64,
     modified: Option<SystemTime>,
-    messages: Vec<Message>,
+    messages: Messages,
     size: usize,
 }
 
@@ -226,6 +249,27 @@ type Memory = (HashMap<PathBuf, Kept>, usize);
 fn memory() -> MutexGuard<'static, Memory> {
     static MEMORY: LazyLock<Mutex<Memory>> = LazyLock::new(Default::default);
     MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What was read of `file` when it was as it is now.
+fn kept(file: &Path, len: u64, modified: Option<SystemTime>) -> Option<Messages> {
+    memory().0.get(file).filter(|kept| kept.len == len && kept.modified == modified).map(|kept| kept.messages.clone())
+}
+
+/// Keeps what was read of `file`. Once full, what is kept stays: those read
+/// first, the newest.
+fn keep(file: &Path, len: u64, modified: Option<SystemTime>, messages: Vec<Message>) -> Messages {
+    let messages = Arc::new(messages);
+    let size: usize = messages.iter().map(|m| m.said.text.len() + m.folded.len() + m.said.of.len()).sum();
+    let mut memory = memory();
+    if let Some(was) = memory.0.remove(file) {
+        memory.1 -= was.size;
+    }
+    if memory.1 + size <= KEPT {
+        memory.1 += size;
+        memory.0.insert(file.to_owned(), Kept { len, modified, messages: messages.clone(), size });
+    }
+    messages
 }
 
 /// The conversations here whose messages have every word, newest first:
@@ -237,61 +281,109 @@ pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usi
     let mine = NEWEST.fetch_add(1, Ordering::Relaxed) + 1;
     let newer = || NEWEST.load(Ordering::Relaxed) != mine;
     let homes = places(others);
-    let all = super::list_in(&homes, &mut super::memo());
-    search_in(&homes, all, words, folders, from, until, newer)
+    let (all, unread) = {
+        let mut memo = super::memo();
+        (super::all_in(&homes, &crate::chat::journal::folders(), &mut memo), memo.unread)
+    };
+    let mut searched = search_in(&homes, all, words, folders, from, until, newer);
+    searched.unread |= unread;
+    searched
 }
 
-/// The same, of these conversations, in these folders of their agents.
+/// The same, of these conversations of the agents in `homes`.
 fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[String], from: usize, until: Instant, newer: impl Fn() -> bool) -> Searched {
     let within = |folder: &str| folders.is_empty() || folders.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')));
     let all: Vec<Conversation> = all.into_iter().filter(|c| within(&c.folder)).collect();
-    let mut searched = Searched { found: Vec::new(), read: from.min(all.len()), of: all.len() };
+    let mut searched = Searched { read: from.min(all.len()), of: all.len(), ..Searched::default() };
     if words.0.is_empty() {
         searched.read = searched.of;
         return searched;
     }
-    for c in all.into_iter().skip(from) {
+    let mut databases = opencode::Reading::default();
+    let first = Instant::now() + FIRST;
+    while searched.read < searched.of {
         if Instant::now() >= until || searched.found.len() >= FOUND || newer() {
             break;
         }
+        let at = searched.read;
+        let c = &all[at];
+        let talk = match c.agent {
+            _ if c.only_here() => None,
+            "opencode" => match rows(c, &all[at + 1..], &mut databases, if at == from { first.max(until) } else { until }) {
+                // The next ask begins with it, but where this one had no
+                // other: then that is passed over.
+                Err(Late) if at > from => break,
+                Err(Late) => None,
+                Ok(talk) => talk,
+            },
+            agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| lines(reader, &c.file)),
+        };
         searched.read += 1;
-        let Some(reader) = READERS.iter().find(|reader| reader.agent == c.agent) else { continue };
-        let home = homes.iter().find(|(agent, _, profile)| agent.name == c.agent && *profile == c.profile).and_then(|(_, home, _)| home.clone());
-        let Some(file) = home.and_then(|home| (reader.file)(&home, &c)) else { continue };
-        let found = with_messages(reader, &file, &c.id, |messages| hits(messages, words));
-        if let Some(found) = found.filter(|found| !found.is_empty()) {
-            searched.found.push((c, found));
+        let ours = c.journal.as_deref().and_then(journal);
+        let found = hits(&joined(&c.id, talk.as_deref(), ours.as_deref()), words);
+        if !found.is_empty() {
+            searched.found.push((c.clone(), found));
         }
     }
+    let mut told: Vec<&mut Conversation> = searched.found.iter_mut().map(|(c, _)| c).collect();
+    super::mark_running(homes, &mut told);
+    searched.unread = !databases.whole();
     searched
 }
 
-/// Runs `look` on the messages of conversation `id` kept in `file`: those
-/// in memory while the file is as it was, else read again.
-fn with_messages<T>(reader: &Reader, file: &Path, id: &str, look: impl FnOnce(&[&Message]) -> T) -> Option<T> {
+/// The messages of conversation `id`: of those its agent's file has, which
+/// may be of others too, and of the journal of its chat, where there is one.
+/// What a person typed in the chat is in both.
+fn joined<'a>(id: &str, theirs: Option<&'a Vec<Message>>, ours: Option<&'a Vec<Message>>) -> Vec<&'a Message> {
+    let mut messages: Vec<&Message> = theirs.into_iter().flatten().filter(|m| m.said.of.is_empty() || m.said.of == id).collect();
+    if let Some(ours) = ours {
+        messages.retain(|m| !ours.iter().any(|our| our.said.you && our.said.text.trim() == m.said.text.trim()));
+        messages.extend(ours);
+    }
+    messages
+}
+
+/// The messages in `file`: those in memory while it is as it was, else read
+/// again.
+fn lines(reader: &Reader, file: &Path) -> Option<Messages> {
     let meta = std::fs::metadata(file).ok()?;
     let (len, modified) = (meta.len(), meta.modified().ok());
-    {
-        let memory = memory();
-        if let Some(kept) = memory.0.get(file).filter(|kept| kept.len == len && kept.modified == modified) {
-            let mine: Vec<&Message> = kept.messages.iter().filter(|m| !reader.shared || m.said.of == id).collect();
-            return Some(look(&mine));
+    Some(kept(file, len, modified).unwrap_or_else(|| keep(file, len, modified, read(reader, file))))
+}
+
+/// The same of the journal of a chat.
+fn journal(file: &Path) -> Option<Messages> {
+    let meta = std::fs::metadata(file).ok()?;
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    Some(kept(file, len, modified).unwrap_or_else(|| keep(file, len, modified, journals::said(file, ONE).into_iter().map(Message::of).collect())))
+}
+
+/// It did not come in its time.
+struct Late;
+
+/// The same of conversation `c` of OpenCode's, whose database tells of
+/// those `next` that are not known yet at once.
+fn rows(c: &Conversation, next: &[Conversation], databases: &mut opencode::Reading, until: Instant) -> Result<Option<Messages>, Late> {
+    if c.file.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    let place = |c: &Conversation| c.file.join(&c.id);
+    if let Some(messages) = kept(&place(c), c.used, None) {
+        return Ok(Some(messages));
+    }
+    let next = next.iter().filter(|other| other.file == c.file && kept(&place(other), other.used, None).is_none()).map(|other| other.id.clone());
+    let (mut messages, mut size) = (Vec::new(), 0);
+    let told = databases.said(&c.file, &c.id, next, until, |said| {
+        if size <= ONE && !said.text.trim().is_empty() {
+            size += said.text.len();
+            messages.push(Message::of(said));
         }
+    });
+    match told {
+        opencode::Told::Whole => Ok(Some(keep(&place(c), c.used, None, messages))),
+        opencode::Told::Late => Err(Late),
+        opencode::Told::Cut => Ok(None),
     }
-    let messages = read(reader, file);
-    let mine: Vec<&Message> = messages.iter().filter(|m| !reader.shared || m.said.of == id).collect();
-    let answer = look(&mine);
-    let size: usize = messages.iter().map(|m| m.said.text.len() + m.folded.len() + m.said.of.len()).sum();
-    let mut memory = memory();
-    if let Some(was) = memory.0.remove(file) {
-        memory.1 -= was.size;
-    }
-    // Once full, what is kept stays: those read first, the newest.
-    if memory.1 + size <= KEPT {
-        memory.1 += size;
-        memory.0.insert(file.to_owned(), Kept { len, modified, messages, size });
-    }
-    Some(answer)
 }
 
 /// The messages in `file`, as far as `ONE` bytes of them; of a file that
@@ -332,8 +424,7 @@ fn read(reader: &Reader, file: &Path) -> Vec<Message> {
             continue;
         }
         size += said.text.len();
-        let folded = letters::folded(&said.text);
-        messages.push(Message { said, folded });
+        messages.push(Message::of(said));
         if size > most {
             break;
         }
@@ -412,7 +503,7 @@ mod tests {
     use super::*;
 
     fn message(you: bool, text: &str) -> Message {
-        Message { said: Said { you, text: text.into(), of: String::new() }, folded: letters::folded(text) }
+        Message::of(Said { you, text: text.into(), of: String::new() })
     }
 
     #[test]
@@ -469,6 +560,13 @@ mod tests {
         assert_eq!(said(codex_said, r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Renamed"}]}}"#), one(false, "Renamed"));
         assert_eq!(said(codex_said, r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#), None);
         assert_eq!(said(codex_said, r#"{"type":"event_msg","payload":{"type":"token_count"}}"#), None);
+        let pi = |role: &str, content: &str| format!(r#"{{"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2026-12-17T10:00:00.000Z","message":{{"role":"{role}","content":{content}}}}}"#);
+        assert_eq!(said(pi_said, &pi("user", r#""Which backoff?""#)), one(true, "Which backoff?"));
+        assert_eq!(said(pi_said, &pi("assistant", r#"[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Full jitter"},{"type":"toolCall","name":"bash"},{"type":"text","text":"from 100 ms"}]"#)), one(false, "Full jitter\nfrom 100 ms"));
+        assert_eq!(said(pi_said, &pi("assistant", r#"[{"type":"toolCall","name":"bash"}]"#)), None);
+        assert_eq!(said(pi_said, &pi("bashExecution", r#""ls""#)), None);
+        assert_eq!(said(pi_said, r#"{"type":"compaction","id":"b","summary":"They spoke of backoff"}"#), None);
+        assert!(pi_wanted(pi("assistant", "[]").as_bytes()) && !pi_wanted(pi("toolResult", "[]").as_bytes()) && !pi_wanted(br#"{"type":"session_info","name":"message"}"#));
         let line = r#"{"display":"Draw the picker","conversationId":"a","workspace":"/w","timestamp":1}"#;
         assert_eq!(said(antigravity_said, line), Some((true, "Draw the picker".into(), "a".into())));
         assert!(claude_wanted(br#"{"parentUuid":null,"isSidechain":false,"type":"user","cwd":"/x"}"#));
@@ -498,7 +596,7 @@ mod tests {
         write("agy/history.jsonl", &[format!(r#"{{"display":"Why does the socket close?","timestamp":1797000000000,"workspace":{},"conversationId":"{three}"}}"#, crate::json::quoted(&folder))]);
         let (Some(claude), Some(antigravity)) = (super::super::agent("claude"), super::super::agent("antigravity")) else { panic!("no agents") };
         let homes: Vec<Place> = vec![(claude, Some(home.join("claude")), String::new()), (antigravity, Some(home.join("agy")), String::new())];
-        let all = super::super::list_in(&homes, &mut super::super::Memo::default());
+        let all = super::super::list_in(&homes, &[], &mut super::super::Memo::default());
         let until = Instant::now() + std::time::Duration::from_secs(10);
         let found = search_in(&homes, all.clone(), &Words::of("socket"), &[], 0, until, || false);
         assert_eq!((found.read, found.of), (3, 3));
@@ -521,6 +619,124 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// A made-up folder, gone with the test.
+    struct Made(PathBuf);
+
+    impl Made {
+        fn new(name: &str) -> Made {
+            let folder = std::env::temp_dir().join(format!("ms-said-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            Made(folder.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for Made {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Who said the words, in which conversation, as each line found says.
+    fn found(homes: &[Place], chats: &[PathBuf], typed: &str) -> Vec<(String, bool, String)> {
+        let all = super::super::all_in(homes, chats, &mut super::super::Memo::default());
+        let searched = search_in(homes, all, &Words::of(typed), &[], 0, Instant::now() + Duration::from_secs(20), || false);
+        assert_eq!((searched.read, searched.unread), (searched.of, false));
+        searched.found.into_iter().flat_map(|(c, hits)| hits.into_iter().map(move |hit| (c.title.clone(), hit.you, hit.line))).collect()
+    }
+
+    #[test]
+    fn what_was_said_to_opencode_is_found_as_its_first_and_its_second_layout_keep_it() {
+        use crate::opencode_made::{self as made, FIRST, PARTS, SECOND};
+        let home = Made::new("opencode");
+        let folder = home.0.to_string_lossy().into_owned();
+        let talk = [(true, "Why does the queue it's in stall?"), (false, "Two workers wait.\nThe Kuyruk is \"full\"."), (true, "And now?"), (false, "Done.")];
+        let ids = ["ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", "ses_4f2a9c1e7b3cAbKq2LmN8pQrS2", "ses_4f2a9c1e7b3bXyKq2LmN8pQrS3"];
+        let shapes = [
+            ("first", vec![FIRST.to_owned(), made::first(ids[0], &folder, "Queue", 5_000, &talk)]),
+            ("second", vec![SECOND.to_owned(), PARTS.to_owned(), made::second(ids[0], &folder, Some("Queue"), 5_000, &talk, true)]),
+            ("early", vec![SECOND.to_owned(), made::second(ids[0], &folder, Some("Queue"), 5_000, &talk, false)]),
+            // Both have it, the second went on alone, and one is the
+            // first's own still.
+            ("both", vec![
+                FIRST.to_owned(),
+                SECOND.to_owned(),
+                PARTS.to_owned(),
+                made::first(ids[0], &folder, "Queue", 4_000, &talk[..2]),
+                made::second(ids[0], &folder, Some("Queue"), 5_000, &talk, false),
+                made::first(ids[1], &folder, "Another", 9_000, &[(true, "Draw the picker")]),
+                made::second(ids[2], &folder, Some("New"), 9_500, &[(true, "Draw the menu")], true),
+            ]),
+        ];
+        for (name, sql) in shapes {
+            let data = home.0.join(name).join("opencode");
+            made::run(&data, &sql.concat());
+            let homes: Vec<Place> = vec![(super::super::agent("opencode").unwrap(), Some(data), String::new())];
+            let of = |typed: &str| found(&homes, &[], typed);
+            let line = |you: bool, line: &str| vec![("Queue".to_owned(), you, line.to_owned())];
+            assert_eq!(of("queue stall"), line(true, "Why does the queue it's in stall?"), "{name}");
+            assert_eq!(of("kuyruk"), line(false, "The Kuyruk is \"full\"."), "{name}");
+            // Neither what it thought and ran, nor what it added itself.
+            for typed in ["thought", "printed", "attached", "itself"] {
+                assert_eq!(of(typed), [], "{name}: {typed}");
+            }
+            let draw = if name == "both" { vec![("New".to_owned(), true, "Draw the menu".to_owned()), ("Another".to_owned(), true, "Draw the picker".to_owned())] } else { Vec::new() };
+            assert_eq!(of("draw"), draw, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_database_that_is_none_is_said_to_be_unread_and_its_conversations_stop_nothing() {
+        let home = Made::new("broken");
+        let file = home.0.join("opencode.db");
+        std::fs::write(&file, "no database at all, but for its name").unwrap();
+        let one = |agent: &'static str, id: &str, file: &Path| Conversation { agent, id: id.into(), title: "T".into(), folder: "/".into(), used: 5, running: false, profile: String::new(), file: file.to_owned(), journal: None };
+        let talk = home.0.join("talk.jsonl");
+        std::fs::write(&talk, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"the queue\"}}\n").unwrap();
+        let all = vec![one("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", &file), one("codex", "x", &talk)];
+        let searched = search_in(&[], all, &Words::of("queue"), &[], 0, Instant::now() + Duration::from_secs(20), || false);
+        assert_eq!((searched.read, searched.of, searched.unread, searched.found.len()), (2, 2, true, 1));
+    }
+
+    #[test]
+    fn what_was_said_in_a_chat_here_is_found_in_its_journal_once() {
+        use crate::chat::journal::Journal;
+        let home = Made::new("journal");
+        let folder = home.0.to_string_lossy().into_owned();
+        let id = "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e";
+        let chat = |name: &str, agent: &str, lines: &[&str]| {
+            let head = J::obj().with("agent", agent).with("folder", folder.as_str()).with("session", id).with("title", agent);
+            let mut journal = Journal::create(&home.0.join(format!("chats/{name}.jsonl")), &head).unwrap();
+            for line in lines {
+                journal.append(line, false).unwrap();
+            }
+        };
+        chat("00112233445566778899aabbccddeeff", "gemini", &[
+            r#"{"id":"u1","kind":"user","at":1,"text":"Review the retry change","state":"sending"}"#,
+            r#"{"id":"a1","kind":"text","at":3,"text":"The backoff doubles"}"#,
+            r#"{"id":"u1","kind":"user","at":1,"text":"Review the retry change","state":"sent"}"#,
+            r#"{"id":"s1","kind":"step","at":2,"verb":"run","what":"grep backoff"}"#,
+            r#"{"id":"b1","kind":"text","at":4,"text":"A sub-agent's own backoff","in":"s1"}"#,
+            r#"{"id":"u2","kind":"user","at":5,"text":"Forget the backoff"}"#,
+            r#"{"id":"u2","kind":"gone","at":-1}"#,
+            r#"{"id":"a1","kind":"text","at":3,"text":"The backoff doubles, up to ten seconds"}"#,
+        ]);
+        // Antigravity's own file has the words of the person: those typed
+        // here, and those typed in its Terminal.
+        chat("ffeeddccbbaa99887766554433221100", "antigravity", &[
+            r#"{"id":"u1","kind":"user","at":1,"text":"Load test the status page"}"#,
+            r#"{"id":"a1","kind":"text","at":2,"text":"The status page holds"}"#,
+        ]);
+        let line = |words: &str| format!(r#"{{"display":"{words}","timestamp":5,"workspace":{},"conversationId":"{id}"}}"#, crate::json::quoted(&folder));
+        std::fs::write(home.0.join("history.jsonl"), [line("Load test the status page"), line("Is the status green?")].join("\n")).unwrap();
+        let homes: Vec<Place> = vec![(super::super::agent("antigravity").unwrap(), Some(home.0.clone()), String::new())];
+        let chats = [home.0.join("chats")];
+        let of = |typed: &str| found(&homes, &chats, typed).into_iter().map(|(_, you, line)| (you, line)).collect::<Vec<_>>();
+        assert_eq!(of("backoff"), [(false, "The backoff doubles, up to ten seconds".to_owned())]);
+        assert_eq!(of("retry"), [(true, "Review the retry change".to_owned())]);
+        assert_eq!(of("status"), [(false, "The status page holds".to_owned()), (true, "Load test the status page".to_owned()), (true, "Is the status green?".to_owned())]);
+    }
+
     #[test]
     fn a_long_line_is_cut_around_its_first_word() {
         let line = format!("{} needle {}", "a".repeat(300), "b".repeat(300));
@@ -538,10 +754,10 @@ mod tests {
         let sent = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"first words"}]}}"#;
         let _ = std::fs::write(&file, format!("{sent}\n{asked}\n"));
         let reader = &READERS[1];
-        assert_eq!(with_messages(reader, &file, "x", |messages| messages.len()), Some(1));
+        assert_eq!(lines(reader, &file).map(|messages| messages.len()), Some(1));
         let answer = r#"{"type":"event_msg","payload":{"type":"agent_message","message":"and an answer"}}"#;
         let _ = std::fs::write(&file, format!("{sent}\n{asked}\n{answer}\n"));
-        assert_eq!(with_messages(reader, &file, "x", |messages| messages.iter().map(|m| m.said.you).collect::<Vec<_>>()), Some(vec![true, false]));
+        assert_eq!(lines(reader, &file).map(|messages| messages.iter().map(|m| m.said.you).collect::<Vec<_>>()), Some(vec![true, false]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

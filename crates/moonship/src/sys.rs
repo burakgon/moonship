@@ -117,6 +117,7 @@ const F_SETFL: c_int = 4;
 const FD_CLOEXEC: c_int = 1;
 const TCSADRAIN: c_int = 1;
 const SIG_DFL: usize = 0;
+const LOCK_SH: c_int = 1;
 const LOCK_EX: c_int = 2;
 const LOCK_NB: c_int = 4;
 
@@ -594,6 +595,14 @@ pub fn try_lock(file: &File) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Whether another process holds the lock of `file` (`try_lock`): whoever
+/// asks this at the same time is not taken for one. What the question takes
+/// is let go as the file is closed.
+pub fn locked(file: &File) -> bool {
+    // SAFETY: flock takes no pointer.
+    check(unsafe { flock(file.as_raw_fd(), LOCK_SH | LOCK_NB) }).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
 }
 
 pub fn signal_process(pid: Pid, sig: c_int) -> io::Result<()> {

@@ -44,7 +44,7 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
         .into_iter()
         .filter_map(|(modified, path, name, id)| {
             let (folder, title) = memo.of(&path, |len| kept(&path, len, &name))?;
-            Some(Conversation { agent: "claude", id, title, folder, used: modified.map_or(0, super::ms), running: false, profile: String::new() })
+            Some(Conversation { agent: "claude", id, title, folder, used: modified.map_or(0, super::ms), running: false, profile: String::new(), file: path, journal: None })
         })
         .collect()
 }

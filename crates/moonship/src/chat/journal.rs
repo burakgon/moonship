@@ -23,6 +23,24 @@ pub fn path(chat: &str) -> Option<PathBuf> {
     Some(folder()?.join(format!("{chat}.jsonl")))
 }
 
+/// Every folder conversations of this computer are kept in. Programs in
+/// Terminals are not told `MOONSHIP_RESTORE`: theirs is the user's state
+/// folder, wherever this program's is.
+pub fn folders() -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = folder().into_iter().collect();
+    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
+    if let Some(theirs) = state.map(|s| s.join("moonship").join("chats")).filter(|f| !folders.contains(f)) {
+        folders.push(theirs);
+    }
+    folders
+}
+
+/// The journal of `chat`, in whichever of `folders` has it.
+pub fn find(folders: &[PathBuf], chat: &str) -> Option<PathBuf> {
+    folders.iter().map(|folder| folder.join(format!("{chat}.jsonl"))).find(|path| path.is_file())
+}
+
 /// How long a conversation is kept after its tab closed.
 const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -31,15 +49,7 @@ const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 
 /// (the layout kept for a reboot, which may not be brought back yet). The
 /// last line written is when its tab last had it.
 pub fn sweep(saved: &[u8]) {
-    // Programs in Terminals are not told `MOONSHIP_RESTORE`: theirs is the
-    // user's state folder, wherever this program's is.
-    let mut folders: Vec<PathBuf> = folder().into_iter().collect();
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
-    if let Some(theirs) = state.map(|s| s.join("moonship").join("chats")).filter(|f| !folders.contains(f)) {
-        folders.push(theirs);
-    }
-    for folder in folders {
+    for folder in folders() {
         sweep_in(&folder, saved);
     }
 }
@@ -70,30 +80,42 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
     }
 }
 
-/// The agent of chat `chat` and the session of its own it goes on with,
-/// read as the file is now, without opening it as its program does: that
-/// one holds it, and the last line may still be being written. Programs in
-/// Terminals keep theirs in the user's state folder, wherever this
-/// program's is.
+/// The agent of chat `chat` and the session of its own it goes on with.
 pub fn session(chat: &str) -> Option<(String, String)> {
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
-    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")));
-    let theirs = state.map(|s| s.join("moonship").join("chats"));
-    session_in(&[folder(), theirs].into_iter().flatten().collect::<Vec<_>>(), chat)
+    session_in(&folders(), chat)
 }
 
 fn session_in(folders: &[PathBuf], chat: &str) -> Option<(String, String)> {
-    let file = folders.iter().find_map(|folder| File::open(folder.join(format!("{chat}.jsonl"))).ok())?;
     let (mut agent, mut session) = (None, None);
-    for line in io::BufRead::lines(io::BufReader::new(file)).map_while(Result::ok) {
-        if line.starts_with("{\"id\":\"") {
-            continue;
+    walk(&find(folders, chat)?, |line, _| {
+        if let Line::Head(change) = line {
+            agent = change.str("agent").map(str::to_owned).or(agent.take());
+            session = change.str("session").map(str::to_owned).or(session.take());
         }
-        let Some(Line::Head(change)) = full(line.as_bytes()) else { continue };
-        agent = change.str("agent").map(str::to_owned).or(agent);
-        session = change.str("session").map(str::to_owned).or(session);
-    }
+        true
+    })
+    .ok()?;
     Some((agent?, session.filter(|session| !session.is_empty())?))
+}
+
+/// Gives each whole line of the journal at `path` to `each`, with what it
+/// says, until that answers false: read as the file is now, without opening
+/// it as its program does. That one holds it, and the last line may still
+/// be being written.
+pub fn walk(path: &Path, mut each: impl FnMut(Line, &str) -> bool) -> io::Result<()> {
+    let mut lines = io::BufReader::with_capacity(256 << 10, File::open(path)?);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if io::BufRead::read_until(&mut lines, b'\n', &mut line)? == 0 || line.pop() != Some(b'\n') {
+            return Ok(());
+        }
+        let Some(found) = scan(&line).or_else(|| full(&line)) else { continue };
+        let Ok(text) = std::str::from_utf8(&line) else { continue };
+        if !each(found, text) {
+            return Ok(());
+        }
+    }
 }
 
 /// A chat's id: 32 hexadecimal digits in lower case.
@@ -228,7 +250,9 @@ fn lock(file: &File) -> io::Result<()> {
     }
 }
 
-enum Line {
+/// A line of a journal: an item, as far as its beginning tells, or its
+/// head, whose later lines change what the first said.
+pub enum Line {
     Item { id: String, kind: String, at: f64, turn: Option<String> },
     Head(J),
 }
