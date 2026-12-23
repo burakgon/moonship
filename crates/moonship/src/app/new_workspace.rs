@@ -552,7 +552,6 @@ impl NewWorkspace {
             card.kept_from = card.place.clone();
         }
         card.read(view);
-        card.count();
         card.read_setup();
         card.read_rules();
         // Asked for as the card opens, once in the window's life: the menu
@@ -973,12 +972,22 @@ impl NewWorkspace {
         self.focus = Part::Words;
     }
 
-    /// Asks how many files of the project's own folder are not committed:
-    /// its computer says so with the project's branches, which the page
-    /// reads without waiting for that.
+    /// Asks how many files of the project's own folder are not committed.
+    /// Its computer reads the branches anew for that, and does only so many
+    /// such things at once, a start being one of them: it is asked once the
+    /// page has the branches, never beside their reading.
     fn count(&mut self) {
-        let Some(id) = self.source.as_ref().filter(|source| source.git && !source.temp).map(|source| source.id.clone()) else { return };
+        if !matches!(self.known, Known::Read(_)) {
+            return;
+        }
+        let Some(id) = self.source.as_ref().filter(|source| source.git && !source.temp).map(|source| source.own().0.to_owned()) else { return };
         self.counting = self.ask(vec!["bases".to_owned(), id]);
+    }
+
+    /// What is known of the folder of a project goes with it, and so does
+    /// an answer that is on its way.
+    fn leave_project(&mut self) {
+        (self.changed, self.counting, self.busy) = (None, None, false);
     }
 
     fn poll_count(&mut self) -> bool {
@@ -1123,10 +1132,10 @@ impl NewWorkspace {
     fn wake_branches(&mut self, view: View) -> bool {
         let lost = self.connection.disconnected();
         if std::mem::replace(&mut self.lost, lost) && !lost {
-            self.count();
             if !matches!(self.known, Known::Read(_)) {
                 self.read(view);
             }
+            self.count();
             return true;
         }
         let Known::Reading(answer) = &self.known else { return false };
@@ -1136,6 +1145,7 @@ impl NewWorkspace {
             Ok(Ok(project)) => Known::Read(project),
             Ok(Err(issue)) => Known::Failed(issue),
         };
+        self.count();
         true
     }
 
@@ -1272,13 +1282,12 @@ impl NewWorkspace {
                     self.place = source.place();
                     self.kept_from = Place::Fresh;
                     self.options = false;
-                    (self.changed, self.counting, self.busy) = (None, None, false);
+                    self.leave_project();
                     self.source = Some(source);
                     if !self.by_hand {
                         self.take_projects();
                     }
                     self.read(view);
-                    self.count();
                     self.asking = None;
                     self.read_setup();
                     self.read_rules();
@@ -1796,7 +1805,7 @@ impl NewWorkspace {
             Some(next) => self.change(view, Change::Project(next)),
             None => {
                 (self.source, self.listed, self.place, self.setup, self.known) = (None, false, Place::Folder, None, Known::Nothing);
-                (self.changed, self.counting) = (None, None);
+                self.leave_project();
                 self.forget_asked();
             }
         }
@@ -2185,6 +2194,73 @@ mod tests {
         // The same where it is the one place there is.
         card.known = told(vec![]);
         assert_eq!(halves(&card, &bar)[0].3, "3 agents are at work there now. Make the first commit to start branches.");
+    }
+
+    /// The page can open on a row that has a branch and a folder of its own:
+    /// a new branch starts from there, and the other place is the project's
+    /// own folder all the same.
+    #[test]
+    fn the_projects_own_folder_is_offered_from_whichever_row_the_page_opens() {
+        let mut bar = bar();
+        let row = |id: &str, folder: &str, branch: &str| Workspace {
+            id: id.into(),
+            root: "/work/orbit".into(),
+            project: "orbit".into(),
+            shared_prefix: 0,
+            name: String::new(),
+            folder: folder.into(),
+            branch: branch.into(),
+            git: true,
+            own: true,
+            deletable: false,
+            terminals: vec![],
+            setup: None,
+            temp: false,
+            keep_in: None,
+            named: false,
+        };
+        bar.projects.workspaces = vec![row("9c", "/work/.trees/skip", "ms/skip-idle-frames"), row("7f", "/work/orbit", "main")];
+        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/.trees/skip".into(), agent: "Codex".into(), failed: None }];
+        let mut card = opened();
+        // Its branches as they are read there: the one checked out first.
+        card.known = told(vec![base("ms/skip-idle-frames", "Current branch", 1), base("origin/main", DEFAULT, 2)]);
+        card.source = Some(Source::of(&bar.projects.workspaces[0], &bar));
+        assert_eq!(halves(&card, &bar)[0], says(&[("folder", true, "Project Folder", "On main, in your own files")])[0]);
+        assert_eq!(card.order().folder(), "/work/orbit");
+        assert_eq!(card.naming_key(), Some(("7f".into(), String::new())));
+        // A new branch goes on from the row's.
+        card.choose(Place::Here);
+        assert_eq!((card.order().source.id.as_str(), halves(&card, &bar)[1].3.as_str()), ("9c", "Named after your task, from ms/skip-idle-frames"));
+        assert_eq!(card.naming_key().map(|(id, _)| id).as_deref(), Some("9c"));
+        // The project's own row is both at once.
+        let own = Source::of(&bar.projects.workspaces[1], &bar);
+        assert_eq!((own.own(), own.own.is_none()), (("7f", "/work/orbit", "main"), true));
+    }
+
+    /// The count of files that are not committed is asked for once the
+    /// branches are there, as its computer does only so many such things at
+    /// once, and none of one project is ever said of another.
+    #[test]
+    fn files_not_committed_are_counted_after_the_branches_and_for_one_project_alone() {
+        let (bar, mut card) = (bar(), opened());
+        for known in [Known::Nothing, Known::Reading(mpsc::channel().1), Known::Failed(Issue::Offline)] {
+            card.known = known;
+            card.count();
+            assert!(card.counting.is_none());
+        }
+        card.known = told(vec![base("main", "Current branch", 1)]);
+        card.count();
+        assert!(card.counting.take().is_some());
+        // An answer on its way for the last project goes with it.
+        let (tell, answer) = mpsc::channel();
+        (card.counting, card.changed) = (Some(answer), Some(2));
+        card.leave_project();
+        assert!(tell.send(Ok(r#"{"changed":3}"#.into())).is_err() && !card.poll_count());
+        assert_eq!(halves(&card, &bar)[0].3, "On main, in your own files");
+        let (tell, answer) = mpsc::channel();
+        card.counting = Some(answer);
+        tell.send(Ok(r#"{"changed":3}"#.into())).unwrap();
+        assert!(card.poll_count() && halves(&card, &bar)[0].3 == "On main, with your 3 uncommitted files");
     }
 
     #[test]
