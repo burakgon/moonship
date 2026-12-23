@@ -4,6 +4,7 @@
 //! block is `<message>.<index>`, a step its tool call's id, a card its
 //! request's; so a frame heard twice changes the same item.
 
+pub mod cut;
 mod parity;
 
 use super::process::Process;
