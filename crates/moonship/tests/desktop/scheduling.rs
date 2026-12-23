@@ -133,9 +133,11 @@ fn each_named_row_under_the_list_opens_its_page_lit_and_esc_closes_it() {
     orbit(&host);
     let mut app = window(&host);
     for (button, command, page) in [("button pull-requests", 121, "\npulls page "), ("button tasks", 400, "\ntasks page ")] {
-        // A row stands from the first use of its page on.
+        // A row stands from the first use of its page on, which is once the
+        // page has what it shows.
         app.ask(&format!("command {command}"));
         see(&mut app, page);
+        see(&mut app, &format!("\n{button} "));
         app.ask("key down 35 0 1b 1b 1b"); // Esc
         until(|| !app.scene().contains(page));
         app.click(button);

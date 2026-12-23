@@ -58,6 +58,8 @@ fn chat_quiet(ms: &Moonship, quiet_ms: u64) -> (String, Client, String) {
 #[test]
 fn an_update_waits_while_the_form_is_terminal_and_takes_over_once_back() {
     let ms = agents();
+    // The program looks for one as it comes to rest.
+    ms.fetch_update();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let (id, mut client, epoch) = chat_quiet(&ms, 1500);
     send(&mut client, "first in the chat");
@@ -120,7 +122,8 @@ fn a_moonship_put_in_the_background_in_a_terminal_never_answers_a_card() {
         let out = ms.dir.join(format!("bg-{n}.out"));
         ms.open(&["sh", "-c", &format!("( ( sleep 1; exec {strip}'{}' chat answer {id} i4 allow > '{}' 2>&1 ) & ); echo started; sleep 30", exe.display(), out.display())]);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !std::fs::read_to_string(&out).is_ok_and(|t| !t.is_empty()) {
+        // Its line comes in pieces.
+        while !std::fs::read_to_string(&out).is_ok_and(|t| t.ends_with('\n')) {
             assert!(Instant::now() < deadline, "nothing happened");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -212,6 +215,8 @@ fn a_second_program_on_one_journal_says_where_the_first_is_and_ends() {
 #[test]
 fn a_mode_chosen_in_the_chat_survives_the_programs_renewal() {
     let ms = agents();
+    // The program looks for one as it comes to rest.
+    ms.fetch_update();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let (id, mut client, epoch) = chat_quiet(&ms, 1500);
     assert!(client.ask(r#"{"do":"option","id":"mode","value":"plan"}"#).contains(r#""ok":true"#));

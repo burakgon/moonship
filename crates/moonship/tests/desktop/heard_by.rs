@@ -51,6 +51,12 @@ fn said(app: &mut App, kind: &str) -> Vec<String> {
 /// window.
 fn who_hears(app: &mut App) {
     until(|| {
+        // The menu may go by itself as more is known, and Escape then puts
+        // the settings away.
+        if !app.scene().contains("\nsetting voice-heard-by ") {
+            app.ask("settings voice");
+            return false;
+        }
         app.menu_from("setting voice-heard-by");
         let rows = said(app, "menu-row ");
         let whole = rows.iter().any(|row| row.starts_with("Whisper")) && rows.iter().any(|row| row.ends_with("Add Key…"));

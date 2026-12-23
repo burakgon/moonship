@@ -211,7 +211,9 @@ fn a_turn_keeps_nothing_awake_where_the_settings_say_off() {
 #[test]
 fn once_quiet_after_an_update_the_program_renews_itself_in_place_from_its_journal() {
     let ms = stand_in();
-    let (id, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "700")]);
+    // It looks for one as it comes to rest.
+    ms.fetch_update();
+    let (id, mut client) = chat_with(&ms, &[("MOONSHIP_CHAT_QUIET_MS", "1500")]);
     send(&mut client, "before the update");
     quiet(&mut client);
     let program = pids(&log(&ms), "parent ").pop().unwrap();

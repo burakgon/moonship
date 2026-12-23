@@ -49,6 +49,10 @@ fn begun(way: Way, first: bool) -> (Moonship, String, Client) {
         Way::FailedStart => "first words that cannot go",
         _ => "first words",
     };
+    if way == Way::Update {
+        // Its program looks for one as it comes to rest.
+        ms.fetch_update();
+    }
     let exe = ms.dir.join("moonship");
     let quiet_ms = if matches!(way, Way::Rest | Way::Update | Way::Compact) { 1500 } else { 600_000 };
     let first_words = if first { format!(" --first '{words}'") } else { String::new() };

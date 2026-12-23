@@ -250,7 +250,18 @@ impl Moonship {
     /// Puts a new copy of the binary in place the way an update must: a new
     /// file renamed over the old path (ADR-0005).
     fn install_update(&self) {
-        self.install(&std::fs::read(env!("CARGO_BIN_EXE_moonship")).unwrap());
+        let new = self.dir.join("moonship.new");
+        if !new.exists() {
+            self.fetch_update();
+        }
+        std::fs::rename(&new, self.dir.join("moonship")).unwrap();
+    }
+
+    /// Writes that copy beside it, for `install_update` to put in place at
+    /// once. It is hundreds of megabytes: a test in which a program looks
+    /// for it a moment after does this first.
+    fn fetch_update(&self) {
+        write_program(&self.dir.join("moonship.new"), &std::fs::read(env!("CARGO_BIN_EXE_moonship")).unwrap());
     }
 
     /// Installs any executable as the next version, the same way.
