@@ -53,27 +53,30 @@ fn begun(way: Way, first: bool) -> (Moonship, String, Client) {
     let quiet_ms = if matches!(way, Way::Rest | Way::Update | Way::Compact) { 1500 } else { 600_000 };
     let first_words = if first { format!(" --first '{words}'") } else { String::new() };
     let id = ms.open(&["sh", "-c", &format!("MOONSHIP_CHAT_QUIET_MS={quiet_ms} exec '{}' chat --agent claude{first_words}", exe.display())]);
-    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let (mut client, there) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    // The chat may have said it before it was greeted: then it stands in
+    // the first part, and nothing says it again.
+    let told = |client: &mut Client, wanted: &str| {
+        if !there.iter().any(|l| l.contains(wanted)) {
+            client.until(|l| l.contains(wanted));
+        }
+    };
     match way {
-        Way::FailedStart if first => {
-            client.until(|l| l.contains("It was not sent."));
-        }
-        Way::FailedStart => {
-            client.until(|l| l.contains("Claude Code did not start"));
-        }
+        Way::FailedStart if first => told(&mut client, "It was not sent."),
+        Way::FailedStart => told(&mut client, "Claude Code did not start"),
+        Way::GoneEarly if first => told(&mut client, r#""end":"failed""#),
         Way::GoneEarly => {
-            if !first {
-                client.until(|l| l.contains(r#""id":"model""#));
-                send(&mut client, words);
-            }
+            told(&mut client, r#""id":"model""#);
+            send(&mut client, words);
             client.until(|l| l.contains(r#""end":"failed""#));
         }
+        _ if first && there.iter().any(|l| l.contains("You said: first words")) => told(&mut client, r#""phase":"quiet""#),
         _ if first => {
             client.until(|l| l.contains("You said: first words"));
             quiet(&mut client);
         }
         _ => {
-            client.until(|l| l.contains(r#""id":"model""#));
+            told(&mut client, r#""id":"model""#);
             send(&mut client, "first words");
             client.until(|l| l.contains("You said: first words"));
             quiet(&mut client);

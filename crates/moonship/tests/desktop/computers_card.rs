@@ -258,7 +258,7 @@ fn one_that_fails_once_its_form_was_put_away_is_told_and_keeps_what_was_typed() 
     // All of it, on a further line: it was cut before why.
     let [.., high] = rect_of(&app.scene(), "toast 0 ");
     assert!(high > 72, "{}", app.scene());
-    assert!(!app.scene().contains("\ncomputers-row late-box "), "{}", app.scene());
+    until(|| !app.scene().contains("\ncomputers-row late-box "));
     let kept = |app: &mut App| {
         app.click("computers-add");
         says(app, "computers-field address", "text ops@late-box");
@@ -574,6 +574,7 @@ fn the_buttons_and_the_field_in_use_stay_in_sight_of_a_small_window() {
     app.ask("resize 320 240");
     app.ask("computers");
     see(&mut app, "computers-phone ");
+    see(&mut app, "computers-button a-computer-with-a-rather-long-name ");
     let scene = app.scene();
     let card = place(&scene, "computers card");
     let inside = |r: [i32; 4]| r[2] > 0 && r[3] > 0 && r[0] >= card[0] && r[1] >= card[1] && r[0] + r[2] <= card[0] + card[2] && r[1] + r[3] <= card[1] + card[3];

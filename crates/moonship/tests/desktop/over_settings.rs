@@ -476,7 +476,8 @@ fn edit_setup_leads_to_the_page_where_the_setup_is_changed() {
         let scene = app.scene();
         assert!(!scene.contains("\nactions-page sheet ") && !scene.contains("\nnew-workspace page "), "{scene}");
         assert!(scene.lines().any(|line| line.starts_with("projects-row Orbit ") && line.contains(" chosen")), "{scene}");
-        assert!(scene.lines().any(|line| line.starts_with("projects-field ") && line.contains("| pnpm install |")), "{scene}");
+        // The page says "Reading the setup…" until it has it.
+        until(|| app.scene().lines().any(|line| line.starts_with("projects-field ") && line.contains("| pnpm install |")));
     };
     app.ask("command 212");
     see(&mut app, "\nactions-row setup ");

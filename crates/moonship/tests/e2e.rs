@@ -6619,11 +6619,14 @@ fn command_j_shows_the_agents_that_wait_for_you_one_after_another() {
     let unseen = |layout: &str| -> Vec<String> {
         layout.lines().find_map(|line| line.strip_prefix("unseen ")).map(|ids| ids.split(' ').map(str::to_owned).collect()).unwrap_or_default()
     };
+    // The window hears it a moment after the Core says it.
     wait_for_layout(&ms, |l| unseen(l) == [a.clone(), b.clone()]);
+    app.settles();
     // ⌘J itself, through the menus, on a U.S. keyboard and a Turkish one.
     assert_eq!(app.ask("layout com.apple.keylayout.US"), "ok");
     key(&mut app, "down", 0x26, COMMAND, ["j", "j", "J"]);
     wait_for_layout(&ms, |l| l.contains(&format!("focus {a}\n")) && unseen(l) == [b.clone()]);
+    app.settles();
     assert_eq!(app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC"), "ok");
     key(&mut app, "down", 0x26, COMMAND, ["j", "j", "J"]);
     wait_for_layout(&ms, |l| l.contains(&format!("focus {b}\n")) && unseen(l).is_empty());
@@ -8937,7 +8940,13 @@ fn a_cross_closes_what_it_stands_on_once_and_only_when_it_is_let_go_of_there() {
     app.click_at(asked.center("close", "confirm"));
     app.describe_until(|d| d.find("pane", &right).is_none() && d.find("pane", &left).is_some());
     assert_eq!(tabs(&app.describe()), [left.as_str(), &shells[1], &shells[2]]);
-    assert!(ms.ok(&["layout"]).contains(&format!("focus {left}\n")));
+    // The Core hears of the Pane with the keys a moment after the window
+    // shows it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("focus {left}\n")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
