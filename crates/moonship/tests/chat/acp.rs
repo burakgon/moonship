@@ -130,4 +130,11 @@ fn a_chat_whose_tab_is_gone_is_found_by_its_words_and_goes_on_where_it_was() {
     let turn = quiet(&mut client);
     assert!(turn.contains(r#""text":"You said: and now""#), "{turn}");
     assert!(log(&ms).contains(&format!("session session/resume {begun}")), "{}", log(&ms));
+    // A scheduled task goes on in it as in any other, closed or open.
+    drop(client);
+    ms.ok(&["close", &again]);
+    let made = ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "once more", "--conversation", "gemini", &chat]);
+    let run = super::tasks::run_now(&ms, &field(&made, "id").unwrap());
+    assert!(run.contains(r#""end":"done""#), "{run}");
+    assert!(search().contains(r#""terminal":"#), "{}", search());
 }

@@ -321,7 +321,7 @@ fn start_now(ms: &Moonship, task: &str) {
 
 /// Runs a task now, and the run that started as its history tells it
 /// once it ended.
-fn run_now(ms: &Moonship, task: &str) -> String {
+pub(super) fn run_now(ms: &Moonship, task: &str) -> String {
     let runs = || ms.ok(&["tasks", "history", task]).matches(r#"{"run":"#).count();
     let before = runs();
     start_now(ms, task);
