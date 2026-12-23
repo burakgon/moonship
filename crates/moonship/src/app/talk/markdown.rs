@@ -8,6 +8,7 @@
 //! selection is copied as it was written.
 
 use super::drawing::Drawn;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// A block of a message.
@@ -392,6 +393,10 @@ fn table(lines: &[Line], i: usize, open: bool) -> Option<(Vec<Align>, bool)> {
     (open && last && line.trim_start().starts_with('|')).then(|| (vec![Align::None; width], false))
 }
 
+/// The cells that rows shorter than their table's head are given, all
+/// together: rows past that are text.
+const MOST_GIVEN: usize = 10_000;
+
 /// The signs round a formula on lines of its own.
 const SIGNS: [(&str, &str); 2] = [("$$", "$$"), ("\\[", "\\]")];
 
@@ -503,8 +508,13 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
             let width = head.len();
             i += if dashes { 2 } else { n - i };
             let mut rows = vec![];
+            let mut given = 0;
             while i < n && !blank(&lines[i]) && piped(&lines[i].text) {
                 let mut row = cells(&lines[i]);
+                given += width.saturating_sub(row.len());
+                if given > MOST_GIVEN {
+                    break;
+                }
                 let end = lines[i].at + lines[i].text.len();
                 row.truncate(width);
                 while row.len() < width {
@@ -613,7 +623,8 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, o
 fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c), formulas: formulas(&c, &text.at), ends: None, out: &mut out };
+    let code = Code::of(&c);
+    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, out: &mut out };
     reader.spans(0, c.len(), 0, None, open, depth);
     out
 }
@@ -622,7 +633,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
 fn bare(text: &Mapped) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], ends: None, out: &mut out }.push_all(0, c.len(), 0, None);
+    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, out: &mut out }.push_all(0, c.len(), 0, None);
     out
 }
 
@@ -630,12 +641,11 @@ fn bare(text: &Mapped) -> Vec<Span> {
 /// begins; empty for a text without any. `\(…\)`; and `$…$` or `$$…$$` with
 /// no space inside its signs, and nothing beside them that makes one the
 /// sign of a price or of a shell's variable.
-fn formulas(c: &[char], at: &[usize]) -> Vec<usize> {
+fn formulas(c: &[char], at: &[usize], code: &Code) -> Vec<usize> {
     if !c.contains(&'$') && !c.windows(2).any(|two| two == ['\\', '(']) {
         return vec![];
     }
     let mut ends = vec![0; c.len()];
-    let mut code = Code::default();
     // Up to where no `\)` and no `$` comes any more on the line.
     let mut none = [0; 2];
     let mut i = 0;
@@ -643,7 +653,7 @@ fn formulas(c: &[char], at: &[usize]) -> Vec<usize> {
         let end = match c[i] {
             '`' => {
                 let n = run_of(c, i, c.len());
-                i = code.end(c, i, n, c.len()).map_or(i + n, |e| e + n);
+                i = code.end(i, c.len()).map_or(i + n, |e| e + n);
                 continue;
             }
             '\\' if c.get(i + 1) == Some(&'(') => bracketed(c, i, &mut none[0]),
@@ -657,14 +667,19 @@ fn formulas(c: &[char], at: &[usize]) -> Vec<usize> {
                 continue;
             }
         };
+        // One whose source has more than it says, as a `|` in a table has,
+        // is no formula, nor is any that begins before that.
+        let more = end.and_then(|end| (i + 1..end).rfind(|k| at[*k] != at[k - 1] + c[k - 1].len_utf8()));
         match end {
-            // One whose source has more than it says, as a `|` in a table
-            // has, is no formula.
-            Some(end) if (i..end - 1).all(|k| at[k + 1] == at[k] + c[k].len_utf8()) => {
+            Some(end) if more.is_none() => {
                 ends[i] = end;
                 i = end;
             }
-            _ => i += if c[i] == '$' { run_of(c, i, c.len()) } else { 2 },
+            _ if c[i] == '$' => i += run_of(c, i, c.len()),
+            _ => {
+                none[0] = none[0].max(more.unwrap_or(0));
+                i += 2;
+            }
         }
     }
     ends
@@ -715,17 +730,16 @@ fn signed(c: &[char], i: usize, none: &mut usize) -> Option<usize> {
 }
 
 /// Where each `[` closes, its code spans and escapes skipped.
-fn brackets(c: &[char]) -> Vec<usize> {
+fn brackets(c: &[char], code: &Code) -> Vec<usize> {
     let mut close = vec![usize::MAX; c.len()];
     let mut open = vec![];
-    let mut code = Code::default();
     let mut j = 0;
     while j < c.len() {
         match c[j] {
             '\\' => j += 1,
             '`' => {
                 let m = run_of(c, j, c.len());
-                j = code.end(c, j, m, c.len()).map_or(j + m - 1, |e| e + m - 1);
+                j = code.end(j, c.len()).map_or(j + m - 1, |e| e + m - 1);
             }
             '[' => open.push(j),
             ']' => {
@@ -744,37 +758,32 @@ fn run_of(c: &[char], at: usize, to: usize) -> usize {
     c[at..to].iter().take_while(|x| **x == c[at]).count()
 }
 
-/// Code spans looked for: a run of a length that found no end from some
-/// place finds none from any later one.
+/// Where the code that begins at each backtick closes, at the next run of as
+/// many: found once for a whole text, so that one of many that close nothing
+/// reads in a time in step with its length.
 #[derive(Default)]
-struct Code {
-    failed: [usize; 8],
-}
+struct Code(Vec<usize>);
 
 impl Code {
-    /// Where the code span that opens at `at` with `n` backticks closes.
-    fn end(&mut self, c: &[char], at: usize, n: usize, to: usize) -> Option<usize> {
-        let slot = n.min(8) - 1;
-        let aligned = at == 0 || c[at - 1] != '`';
-        if n < 8 && aligned && self.failed[slot] != 0 && at >= self.failed[slot] - 1 {
-            return None;
-        }
-        let mut j = at + n;
-        while j < to {
-            if c[j] == '`' {
-                let m = run_of(c, j, to);
-                if m == n {
-                    return Some(j);
-                }
-                j += m;
-            } else {
-                j += 1;
+    fn of(c: &[char]) -> Code {
+        let mut close = vec![usize::MAX; if c.contains(&'`') { c.len() } else { 0 }];
+        // The next run of each length.
+        let mut next = HashMap::new();
+        let mut from = c.len();
+        while let Some(last) = c[..from].iter().rposition(|x| *x == '`') {
+            from = c[..last].iter().rposition(|x| *x != '`').map_or(0, |k| k + 1);
+            // A backslash takes the first of a run: the others begin one.
+            for (at, end) in close.iter_mut().enumerate().take(last + 1).skip(from) {
+                *end = next.get(&(last + 1 - at)).copied().unwrap_or(usize::MAX);
             }
+            next.insert(last + 1 - from, from);
         }
-        if n < 8 && aligned {
-            self.failed[slot] = at + 1;
-        }
-        None
+        Code(close)
+    }
+
+    /// Where the code span that opens at `at` closes, before `to`.
+    fn end(&self, at: usize, to: usize) -> Option<usize> {
+        Some(self.0[at]).filter(|end| *end < to)
     }
 }
 
@@ -788,6 +797,7 @@ struct Reader<'a> {
     at: &'a [usize],
     brackets: Vec<usize>,
     formulas: Vec<usize>,
+    code: Code,
     ends: Option<Ends>,
     out: &'a mut Vec<Span>,
 }
@@ -869,12 +879,14 @@ impl Ends {
     }
 }
 
-/// What one reading of a stretch of spans has learnt: openers that found
-/// no closer, by mark and count, from where on.
+/// What one reading of the stretch of spans that begins at `from` has
+/// learnt, by mark and count: openers that found no closer, from where on,
+/// and at which letters a search for just as many marks has come by.
 #[derive(Default)]
 struct Learnt {
-    code: Code,
+    from: usize,
     unclosed: [[usize; 3]; 3],
+    passed: Vec<u16>,
 }
 
 impl Reader<'_> {
@@ -910,15 +922,26 @@ impl Reader<'_> {
         if gave_up != 0 && at >= gave_up - 1 {
             return None;
         }
+        let bit = 1 << (3 * kind + n - 1);
+        learnt.passed.resize(to - learnt.from, 0);
         for exact in [true, false] {
             let mut j = at + n;
             while j < to {
+                if exact {
+                    // One that came by here found none, else it would have
+                    // taken all up to there.
+                    let passed = &mut learnt.passed[j - learnt.from];
+                    if *passed & bit != 0 {
+                        break;
+                    }
+                    *passed |= bit;
+                }
                 match c[j] {
                     '\\' | '$' if self.formula(j, to).is_some() => j = self.formula(j, to).unwrap(),
                     '\\' => j += 2,
                     '`' => {
                         let m = run_of(c, j, to);
-                        j = learnt.code.end(c, j, m, to).map_or(j + m, |e| e + m);
+                        j = self.code.end(j, to).map_or(j + m, |e| e + m);
                     }
                     x if x == c[at] => {
                         let m = run_of(c, j, to);
@@ -1061,7 +1084,7 @@ impl Reader<'_> {
 
     fn spans(&mut self, from: usize, to: usize, style: u8, link: Option<&str>, open: bool, depth: usize) {
         let c = self.c;
-        let mut learnt = Learnt::default();
+        let mut learnt = Learnt { from, ..Learnt::default() };
         let deep = depth >= DEPTH;
         // In a text that streams, the first `]` after each place.
         let mut next_close: Option<Vec<usize>> = None;
@@ -1082,7 +1105,7 @@ impl Reader<'_> {
                 }
                 '`' => {
                     let n = run_of(c, i, to);
-                    match learnt.code.end(c, i, n, to) {
+                    match self.code.end(i, to) {
                         Some(e) => {
                             let (mut a, mut b) = (i + n, e);
                             let inside = &c[a..b];
@@ -1394,6 +1417,17 @@ mod tests {
         }
     }
 
+    /// Rows are as long as their table's head: those that would be given
+    /// more cells than any table needs are text.
+    #[test]
+    fn rows_much_too_short_for_their_table_are_text() {
+        let blocks = parse(&("|a".repeat(1_000) + "\n" + &"|-".repeat(1_000) + "\n" + &"|x|\n".repeat(5_000)), false);
+        let [Block::Table { head, rows, .. }, Block::Paragraph(spans)] = blocks.as_slice() else { panic!("{} blocks", blocks.len()) };
+        assert_eq!((head.len(), rows.len()), (1_000, 10));
+        assert!(rows.iter().all(|row| row.len() == 1_000));
+        assert_eq!(spans.iter().map(|span| span.text.as_str()).collect::<String>(), ["|x|"; 4_990].join("\n"));
+    }
+
     /// What no agent writes, but a file shown might: deep nesting, marks
     /// that never close, brackets with no end. Each is read in a moment
     /// and none overflows the stack.
@@ -1422,6 +1456,12 @@ mod tests {
             format!("- x\n{}", "\\[x\n".repeat(30_000)),
             format!("{}$$", "$$\n".repeat(30_001)),
             "*$a* ".repeat(20_000),
+            "*a** ".repeat(20_000),
+            "_a__ ".repeat(20_000),
+            "\\``".repeat(30_000),
+            format!("|a|\n|-|\n|{}\\|\\)|", "\\(".repeat(40_000)),
+            // Rows of one cell under a head of very many.
+            "|a".repeat(2_000) + "\n" + &"|-".repeat(2_000) + "\n" + &"|\n".repeat(4_000),
         ];
         for text in &texts {
             for open in [false, true] {
