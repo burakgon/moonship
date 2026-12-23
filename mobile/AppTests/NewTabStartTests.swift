@@ -24,12 +24,16 @@ final class NewTabStartTests: XCTestCase {
             {"id":"\(ScriptedComputer.id)","root":"/shop","project":"shop","name":"draw-less","folder":"/shop/draw-less","branch":"topic","terminals":[1],"git":true}
             """
         let stage = try await Stage([
-            "list": { _ in #"{"version":1,"workspaces":[\#(row)],"agents":["claude","codex"],"chatAgents":["claude"],"profiles":[]}"# }
+            "list": { _ in
+                #"{"version":1,"workspaces":[\#(row)],"agents":["claude","codex"],"chatAgents":["claude"],"profiles":[]}"#
+            }
         ])
         stage.fleet.compactColumn = .detail
         stage.host.projects.profiles = profiles
         stage.host.plans["claude@work"] = PlanReading(
-            json: #"{"read":1,"windows":[{"kind":"five_hours","scope":"","used":100,"resets":\#(stage.host.clockNow + 3600)}],"show":0}"#)
+            json:
+                #"{"read":1,"windows":[{"kind":"five_hours","scope":"","used":100,"resets":\#(stage.host.clockNow + 3600)}],"show":0}"#
+        )
         return stage
     }
 
@@ -61,7 +65,9 @@ final class NewTabStartTests: XCTestCase {
         defer { stage.close() }
         let words = said(stage, "Personal")
         stage.fleet.panel = .options(stage.host.id)
-        (stage.fleet.forms.tab.agent, stage.fleet.forms.tab.model) = ("claude@work", ModelSelection(id: "claude-haiku-5-5"))
+        (stage.fleet.forms.tab.agent, stage.fleet.forms.tab.model) = (
+            "claude@work", ModelSelection(id: "claude-haiku-5-5")
+        )
         try await stage.confirm()
         try await stage.until("Nothing was opened") { !stage.computer.opened.isEmpty }
         XCTAssertEqual(stage.computer.opened, [["agent:claude@personal", "--model", "claude-haiku-5-5"]])
@@ -75,7 +81,9 @@ final class NewTabStartTests: XCTestCase {
         let stage = try await stage([other, codex], chat: true)
         defer { stage.close() }
         stage.fleet.panel = .options(stage.host.id)
-        (stage.fleet.forms.tab.agent, stage.fleet.forms.tab.model) = ("claude@work", ModelSelection(id: "claude-haiku-5-5"))
+        (stage.fleet.forms.tab.agent, stage.fleet.forms.tab.model) = (
+            "claude@work", ModelSelection(id: "claude-haiku-5-5")
+        )
         try await stage.confirm()
         try await stage.until("Nothing was opened") { !stage.computer.opened.isEmpty }
         XCTAssertEqual(stage.computer.opened, [["agent:codex"]])

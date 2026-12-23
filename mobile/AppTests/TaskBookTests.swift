@@ -448,7 +448,7 @@ import Testing
     @Test func aRunsModeIsCalledAsItsTasksIs() throws {
         let met = #""on":true,"last":{"run":"r1","end":"done","met":"Ask Before Edits, Opus 5.5"}"#
         let run = try #require(ScheduledTasks(list(task("t1", "Nightly", met)))?.tasks.first?.last)
-        let names = String(localized: "Ask First") + ", Opus 5.5"
+        let names = String(localized: "Ask Before Edits") + ", Opus 5.5"
         #expect(TaskWords.about(run) == String(localized: "Ran with \(names)"))
     }
 

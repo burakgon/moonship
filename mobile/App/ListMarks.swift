@@ -213,10 +213,10 @@ struct RowMarkItems: View {
         }
     }
 
-    /// Done, Snooze and, for a workspace, Archive: none of them asks but
-    /// Snooze, until when.
+    /// Mark as Done, Snooze and, for a workspace, Archive: none of them asks
+    /// but Snooze, until when.
     @ViewBuilder private var marks: some View {
-        Button("Done", systemImage: "checkmark.circle") { marking.done(host, row) }
+        Button("Mark as Done", systemImage: "checkmark.circle") { marking.done(host, row) }
             .accessibilityIdentifier("row-done")
         Button("Snooze", systemImage: "moon.zzz", action: snooze)
             .accessibilityIdentifier("row-snooze")

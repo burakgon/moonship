@@ -120,7 +120,8 @@ struct PullRequestPage: View {
                 Button {
                     hand(["news"], book)
                 } label: {
-                    Text("Hand to the Agent").font(.subheadline.weight(.medium)).padding(.horizontal, 12)
+                    Text(verbatim: host.handsTo(beside: terminal.id)).font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
                         .padding(.vertical, size.isAccessibilitySize ? 6 : 0)
                         .frame(minHeight: 34).background(Plane.field, in: .capsule)
                 }
@@ -415,7 +416,7 @@ struct PullRequestPage: View {
     @ViewBuilder private func menu(_ page: PullPage, _ book: PullBook) -> some View {
         if page.live {
             Section {
-                Toggle("Tell the Agent of Changes", systemImage: "bell", isOn: Binding(get: { book.watches }, set: book.watch))
+                Toggle("Tell the Agent", systemImage: "bell", isOn: Binding(get: { book.watches }, set: book.watch))
                     .disabled(!book.ready || book.watching != nil)
                     .accessibilityIdentifier("pull-watch")
             }
@@ -441,13 +442,13 @@ struct PullRequestPage: View {
         Section {
             // Those that were cancelled run again with those that failed.
             if page.write, page.live, page.checks.contains(where: { $0.failed || $0.state == "cancelled" }) {
-                Button("Run Failed Checks Again", systemImage: "arrow.clockwise") { book.rerun() }.disabled(!book.free)
+                Button("Rerun Failed", systemImage: "arrow.clockwise") { book.rerun() }.disabled(!book.free)
                     .accessibilityIdentifier("pull-rerun")
             }
             if page.write, page.state == "open" {
                 Button("Convert to Draft", systemImage: "pencil.line") { book.makeDraft() }.disabled(!book.free)
             }
-            if let url = page.page { Button("Open in Browser", systemImage: "safari") { openURL(url) } }
+            if let url = page.page { Button("Open on GitHub", systemImage: "safari") { openURL(url) } }
         }
         if page.write, page.live {
             Section {

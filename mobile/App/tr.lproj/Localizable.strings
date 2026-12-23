@@ -212,7 +212,7 @@
 "Paste on Mac" = "Mac’te Yapıştır";
 "Paused" = "Duraklatıldı";
 "Pen" = "Kalem";
-"Pin" = "Sabitle";
+"Pin to Top" = "En Üste Sabitle";
 "Port" = "Port";
 "Preparing" = "Hazırlanıyor";
 "Preview Report" = "Raporu Önizle";
@@ -265,7 +265,7 @@
 "Shared screen" = "Paylaşılan ekran";
 "Shift" = "Shift";
 "Sign in to your jump host first." = "Önce ara sunucuya giriş yapın.";
-"Sign In With" = "Giriş yöntemi";
+"Sign In With" = "Giriş Yöntemi";
 "Simulators" = "Simülatörler";
 "Size %lld pt" = "Boyut %lld pt";
 "Space" = "Boşluk";
@@ -513,7 +513,7 @@
 "Camera" = "Kamera";
 "Failed after %@" = "%@ sonra başarısız oldu";
 "Folded" = "Kapalı";
-"Go to the End" = "Sona Git";
+"Jump to Latest" = "En Yeniye Git";
 "Not done" = "Yapılmadı";
 "Not sent." = "Gönderilmedi.";
 "Opens Changes" = "Değişiklikleri açar";
@@ -629,12 +629,11 @@
 "Arguments are the profile’s. Change them in Agents, on a computer." = "Argümanlar profilindir. Bir bilgisayarda Ajanlar’da değiştirin.";
 
 /* A chat's mode in one word, where its whole words do not fit (0.27). */
-"Ask" = "Sor";
 "Asks" = "Sorar";
 "Edits" = "Düzenler";
 "Edit" = "Düzenle";
 "Auto" = "Otomatik";
-"Bypass" = "Atla";
+"Full" = "Tam Erişim";
 
 /* 0.29: Changes */
 "Pull" = "Çek";
@@ -662,10 +661,15 @@
 "Keep the File" = "Dosya Kalsın";
 "Resolved" = "Çözüldü";
 "Took %@" = "%@ kalıyor";
-"Hand to the Agent" = "Ajana Ver";
+"Hand to an Agent" = "Ajana Ver";
+"Hand to Claude Code" = "Claude Code’a Ver";
+"Hand to Codex" = "Codex’e Ver";
+"Hand to OpenCode" = "OpenCode’a Ver";
+"Hand to Pi" = "Pi’ye Ver";
+"Hand to Antigravity" = "Antigravity’ye Ver";
 
 /* 0.29: chat: What It May Do, Chats Show, the slash list */
-"Ask First" = "Önce Sor";
+"Ask Before Edits" = "Düzenlemeden Önce Sor";
 "Accept Edits" = "Düzenlemeleri Kabul Et";
 "Full Access" = "Tam Erişim";
 "It runs commands and changes files without asking first." = "Sormadan komut çalıştırır ve dosyaları değiştirir.";
@@ -726,9 +730,9 @@
 "Move Down" = "Aşağı Taşı";
 
 /* 0.29: chat: Chats Show */
-"Everything" = "Her Şey";
+"All Steps" = "Tüm Adımlar";
 "Hide What Worked" = "Sorunsuz Olanları Gizle";
-"Only Messages" = "Yalnızca Mesajlar";
+"Messages Only" = "Yalnızca Mesajlar";
 "Every step, thought and plan." = "Her adım, düşünce ve plan.";
 "Steps that went well fold into one line. What failed, runs or asks stays." = "Sorunsuz adımlar tek satırda toplanır. Başarısız olan, çalışan ya da soru soran görünür kalır.";
 "What you and the agent said. A finished turn has no line." = "Sizin ve ajanın söyledikleri. Biten bir turun satırı olmaz.";
@@ -993,7 +997,6 @@
 "Description" = "Açıklama";
 "Steps to see it, and what you expected" = "Ne oluyor, ne olmalı, nasıl görülür";
 "Make Issue" = "Issue Oluştur";
-"Making…" = "Oluşturuluyor…";
 "An issue needs a title." = "Issue’nun bir başlığı olmalı.";
 "Drafted by %@. Nothing goes to GitHub until you press Make Issue." = "Taslağı yazan: %@. Issue Oluştur’a basana kadar GitHub’a hiçbir şey gitmez.";
 "Discard Draft" = "Taslağı Sil";
@@ -1017,7 +1020,7 @@
 /* 0.30: a scheduled task made and edited on the phone, and Repeat This… of a chat message */
 "New Task" = "Yeni Görev";
 "Edit Task" = "Görevi Düzenle";
-"Make Task" = "Görevi Oluştur";
+"Making…" = "Oluşturuluyor…";
 "Saving…" = "Kaydediliyor…";
 "Computer" = "Bilgisayar";
 "Choose a Project" = "Bir Proje Seçin";
@@ -1099,7 +1102,7 @@
 "Fork" = "Çatalla";
 "GitHub asks them to review it." = "GitHub onlardan incelemelerini ister.";
 "Hide Keyboard" = "Klavyeyi Gizle";
-"Inbox" = "Gelen";
+"Notifications" = "Bildirimler";
 "It stays on GitHub, closed; it can be opened again there." = "GitHub’da kapalı olarak kalır; orada yeniden açılabilir.";
 "New" = "Yeni";
 "New Tab" = "Yeni Sekme";
@@ -1314,7 +1317,7 @@
 "Kept the file" = "Dosya kalıyor";
 "Mark Ready for Review" = "İncelemeye Hazır İşaretle";
 "Mark as Not Viewed" = "Görülmedi İşaretle";
-"Mark as Resolved" = "Çözüldü İşaretle";
+"Resolve" = "Çözüldü İşaretle";
 "Mark as Viewed" = "Görüldü İşaretle";
 "Match %lld of %lld" = "%lld. eşleşme, toplam %lld";
 "Merge #%@?" = "#%@ birleştirilsin mi?";
@@ -1367,7 +1370,7 @@
 "Reverting “%@”" = "“%@” revert ediliyor";
 "Review Notes" = "İnceleme Notları";
 "Review Notes · %lld" = "İnceleme Notları · %lld";
-"Run Failed Checks Again" = "Denetimleri Yeniden Çalıştır";
+"Rerun Failed" = "Başarısızları Yeniden Çalıştır";
 "Running the failed checks again…" = "Başarısız denetimler yeniden çalıştırılıyor…";
 "Save Note" = "Notu Kaydet";
 "Select Lines…" = "Satırları Seç…";
@@ -1393,7 +1396,7 @@
 "Take %@" = "%@ Kalsın";
 "Tap a line of a diff to write one." = "Yazmak için bir farkın satırına dokunun.";
 "Tap the last line." = "Son satıra dokunun.";
-"Tell the Agent of Changes" = "Değişiklikleri Ajana Bildir";
+"Tell the Agent" = "Ajana Bildir";
 "The 1 staged file goes into it too." = "Hazırdaki 1 dosya da ona girer.";
 "The agent didn’t take the text. It is copied: paste it where you need it." = "Ajan metni almadı. Kopyalandı: gereken yere yapıştırın.";
 "The branch changed, and that line is no longer in its diff. Press the line you mean now." = "Dal değişti ve o satır artık farkında yok. Şimdi hangi satırsa ona basın.";
@@ -1450,7 +1453,7 @@
 "in %@" = "%@ içinde";
 "That line is no longer in the diff. Press the line you mean now." = "O satır artık farkta yok. Şimdi hangi satırsa ona basın.";
 
-/* the Inbox, Tasks and Issues as places of their own, with their pages and forms */
+/* Notifications, Tasks and Issues as places of their own, with their pages and forms */
 "inbox.waiting" = "Sizi bekleyenler";
 "What happened" = "Olup bitenler";
 "Muted" = "Susturuldu";
@@ -1471,8 +1474,9 @@
 "Run an agent on a schedule." = "Bir ajanı belirli zamanlarda çalıştırın.";
 "Open Its Conversation" = "Konuşmasını Aç";
 "Edit…" = "Düzenle…";
-"The Folder Itself" = "Klasörün Kendisi";
-"One Conversation" = "Tek Konuşma";
+"A New Workspace Each Run" = "Her Çalıştırmada Yeni Bir Çalışma Alanı";
+"In the Folder Itself, Each Run" = "Her Çalıştırmada Klasörün Kendisinde";
+"One Conversation, a New Message Each Run" = "Tek Konuşma, Her Çalıştırmada Yeni Bir Mesaj";
 "Permission" = "İzin";
 "While it runs" = "Çalışırken";
 "Ran with %@" = "%@ ile çalıştı";
@@ -1676,7 +1680,6 @@
 "Add keys" = "Tuş ekleme";
 "Add the one your agents run on: Moonship there shows a code to scan." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin: oradaki Moonship taranacak bir kod gösterir.";
 "Advanced" = "Gelişmiş";
-"Agent Alerts" = "Ajan Bildirimleri";
 "Allow Terminal access?" = "Terminal erişimine izin verilsin mi?";
 "Allow notifications?" = "Bildirimlere izin verilsin mi?";
 "Arrow key and held keys" = "Yön tuşu ve basılı tutulan tuşlar";
@@ -1956,3 +1959,7 @@
 "Its folders and everything in them stay where they are." = "Klasörleri ve içlerindeki her şey yerinde kalır.";
 "%@ and %lld more" = "%1$@ ve %2$lld tane daha";
 "%@ and %@" = "%1$@ ve %2$@";
+/* one name for one thing */
+"Don’t Send" = "Gönderme";
+"Mark as Done" = "Bitti Olarak İşaretle";
+"Scheduled Tasks" = "Zamanlanmış Görevler";

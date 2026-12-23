@@ -164,8 +164,8 @@ enum Onward {
     /// gone the word is said too.
     static func outcome(_ path: String, _ paused: ShipStatus.Paused, branch: String) -> String? {
         guard !paused.unresolved.contains(path) else { return nil }
-        guard let settled = paused.settled.first(where: { $0.path == path }) else { return String(localized: "Resolved") }
-        return took(settled, paused, branch: branch)
+        return paused.settled.first { $0.path == path }.map { took($0, paused, branch: branch) }
+            ?? String(localized: "Resolved")
     }
 
     static func took(_ settled: ShipStatus.Paused.Settled, _ paused: ShipStatus.Paused, branch: String) -> String {

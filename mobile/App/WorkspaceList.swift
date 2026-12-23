@@ -1323,7 +1323,7 @@ struct WorkspaceList: View {
             Section {
                 if let id = row.terminals.first(where: { host.terminals[$0] != nil }) {
                     let pinned = entry.pinned
-                    Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
+                    Button(pinned ? "Unpin" : "Pin to Top", systemImage: pinned ? "pin.slash" : "pin") {
                         let pins = host.layout.pins
                         for target in row.terminals where pins.contains(target) || (!pinned && target == id) {
                             host.perform(.pin(target, !pinned))

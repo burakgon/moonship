@@ -35,7 +35,7 @@ struct SettingsPage: View {
             }
             Section {
                 Toggle(isOn: alerts) {
-                    Text("Agent Alerts")
+                    Text("Notifications")
                     if permission == .denied && preferences.alerts {
                         Text("Not allowed in the phone’s settings").foregroundStyle(Ink.waitingText)
                     } else {

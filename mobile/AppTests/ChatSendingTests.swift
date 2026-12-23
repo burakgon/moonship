@@ -14,7 +14,7 @@ import Testing
         defer { talk.end() }
         try await talk.appear()
         talk.working = true
-        talk.plan([:]) // It tells how it stands.
+        talk.plan([:])  // It tells how it stands.
         try await talk.until { talk.feed.busy }
         talk.feed.write("Draw the ring")
         try await talk.until { talk.shows("chat-queue") }

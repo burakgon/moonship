@@ -16,9 +16,12 @@ import XCTest
         }
         host.projects.take(
             try ProjectCatalog(
-                reading: Data(#"{"version":1,"actions":true,"workspaces":[\#(rows.joined(separator: ","))],"agents":[]}"#.utf8)),
+                reading: Data(
+                    #"{"version":1,"actions":true,"workspaces":[\#(rows.joined(separator: ","))],"agents":[]}"#.utf8)),
             on: host)
-        for (id, name) in [(1, "zsh"), (2, "Fix login"), (3, "npm run dev"), (4, "Codex"), (5, "Pi"), (6, "top"), (7, "vim")] {
+        for (id, name) in [
+            (1, "zsh"), (2, "Fix login"), (3, "npm run dev"), (4, "Codex"), (5, "Pi"), (6, "top"), (7, "vim"),
+        ] {
             var facts = Facts(id: TerminalID(id))
             facts.name = name
             host.facts[TerminalID(id)] = facts
@@ -55,10 +58,12 @@ import XCTest
                     String(localized: "Its folders and everything in them stay where they are."),
                 ].joined(separator: "\n"))
         // Four names at most.
-        let many = said(ProjectRemoval(root: "/orbit", key: "k", rows: ["o", "f"], tabs: [1, 2, 3, 4, 5, 6, 7]), on: host)
+        let many = said(
+            ProjectRemoval(root: "/orbit", key: "k", rows: ["o", "f"], tabs: [1, 2, 3, 4, 5, 6, 7]), on: host)
         let names = String(localized: "\("zsh, Fix login, npm run dev, Codex") and \(3) more")
         #expect(many.hasPrefix(String(localized: "\(7) tabs close: \(names).")))
-        let one = said(ProjectRemoval(root: "/orbit", key: "k", rows: ["o"], settings: ["variables"], variables: 1), on: host)
+        let one = said(
+            ProjectRemoval(root: "/orbit", key: "k", rows: ["o"], settings: ["variables"], variables: 1), on: host)
         #expect(one.contains(String(localized: "Its settings here go: \(String(localized: "1 variable")).")))
     }
 
@@ -94,7 +99,8 @@ import XCTest
         let host = try computer()
         let open = ProjectRemoval(root: "/orbit", rows: ["o", "f"], tabs: [1, 2, 3])
         #expect(open.waits)
-        #expect(said(open, on: host) == String(localized: "Close its \(3) tabs first, or update Moonship on \("studio")."))
+        #expect(
+            said(open, on: host) == String(localized: "Close its \(3) tabs first, or update Moonship on \("studio")."))
         #expect(
             said(ProjectRemoval(root: "/orbit", rows: ["o"], tabs: [1]), on: host)
                 == String(localized: "Close its tab first, or update Moonship on \("studio")."))
@@ -204,7 +210,9 @@ final class RemovalTests: XCTestCase {
     }
 
     func testARefusalIsSaidWhereItWasAsked() async throws {
-        let stage = try await ask { $0.last == "--look" ? self.look("k1", "") : "Close the project’s Terminal first: 1 is open." }
+        let stage = try await ask {
+            $0.last == "--look" ? self.look("k1", "") : "Close the project’s Terminal first: 1 is open."
+        }
         defer { stage.close() }
         try await stage.answer(question(stage), String(localized: "Remove"))
         try await stage.until("It does not say why") { !self.said.isEmpty }

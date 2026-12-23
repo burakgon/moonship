@@ -390,7 +390,7 @@ struct ChatQueue: View {
                             }
                         }
                     }
-                    Button("Remove", systemImage: "trash", role: .destructive) {
+                    Button("Don’t Send", systemImage: "trash", role: .destructive) {
                         feed.ask(["do": "drop", "id": item.id])
                     }
                     .accessibilityIdentifier("chat-queue-remove-\(at)")

@@ -447,11 +447,7 @@ struct TaskFormSheet: View {
         .interactiveDismissDisabled(draft.sending || reading)
         .tint(.primary)
         .alert("It does not run again", isPresented: $never) {
-            Button {
-                send()
-            } label: {
-                draft.editing == nil ? Text("Make Task") : Text("Save")
-            }
+            Button("Save") { send() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("No run of it is ahead: it would go only when you press Run Now.")
@@ -485,18 +481,12 @@ struct TaskFormSheet: View {
 
     @ViewBuilder private var confirm: some View {
         if draft.sending || reading {
-            ProgressView().accessibilityLabel(draft.editing == nil ? Text("Making…") : Text("Saving…"))
+            ProgressView().accessibilityLabel(Text("Saving…"))
         } else {
-            Button(action: save) {
-                Label {
-                    draft.editing == nil ? Text("Make Task") : Text("Save")
-                } icon: {
-                    Image(systemName: "checkmark")
-                }
-            }
-            .tint(Brand.blue)
-            .disabled(host?.canInteract != true || book?.older == true)
-            .accessibilityIdentifier("task-form-save")
+            Button("Save", systemImage: "checkmark", action: save)
+                .tint(Brand.blue)
+                .disabled(host?.canInteract != true || book?.older == true)
+                .accessibilityIdentifier("task-form-save")
         }
     }
 
@@ -719,8 +709,8 @@ struct TaskFormSheet: View {
                 "Where",
                 selection: Binding(get: { draft.form.inConversation }, set: { draft.form.inConversation = $0 })
             ) {
-                (plain ? Text("The Folder Itself") : Text("New Workspace")).tag(false)
-                Text("One Conversation").tag(true)
+                Text(verbatim: TaskWords.place(inFolder: plain)).tag(false)
+                Text("One Conversation, a New Message Each Run").tag(true)
             }
             .accessibilityIdentifier("task-form-where")
             if draft.form.inConversation {

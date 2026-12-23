@@ -171,10 +171,10 @@ import Testing
         #expect(ChatModeWord.short("Ask before edits", bundle: english) == "Asks")
         #expect(ChatModeWord.short("Edit without asking", bundle: english) == "Edits")
         #expect(ChatModeWord.short("Plan first", bundle: english) == "Plan")
-        #expect(ChatModeWord.short("Bypass permissions", bundle: try turkish) == "Atla")
+        #expect(ChatModeWord.short("Bypass permissions", bundle: english) == "Full")
+        #expect(ChatModeWord.short("Full access", bundle: try turkish) == "Tam Erişim")
         #expect(ChatModeWord.short("Ask before edits", bundle: try turkish) == "Sorar")
         // An agent's own words, or short already: none.
-        #expect(ChatModeWord.short("Full access", bundle: english) == nil)
         #expect(ChatModeWord.short("Default", bundle: english) == nil)
     }
 

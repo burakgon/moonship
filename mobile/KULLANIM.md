@@ -51,7 +51,7 @@ Direct ister.
 **Ajanlar**, bütün bilgisayarların çalışma alanlarını ve ajanlarını
 projelerinin altında gösterir. Birden çok bilgisayarınız varsa her birinin
 başlığında yeşil bir nokta ya da **Çevrimdışı** ve **Bağlan** durur.
-Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Gelen**,
+Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
 zamanlanmış işlerle **Görevler**, bir projenin GitHub’daki **Issue’lar**’ı ve
 pull request’ler, projeler, bilgisayarlar, kullanım ve ayarlarla **Diğer**.
 
@@ -61,8 +61,8 @@ onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı on
 altında durur. Arama alanı çalışma alanlarını, sekmeleri, açık dosyaları,
 konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca **Bitti**, sola
 kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca bunların yanında
-Sabitle, Yeniden Adlandır…, Yeni Sekme, Buradan Yeni Çalışma Alanı… ve Sil…,
-projenin kendi satırında ise Moonship’ten Kaldır… da gelir.
+En Üste Sabitle, Yeniden Adlandır…, Yeni Sekme, Buradan Yeni Çalışma Alanı…
+ve Sil…, projenin kendi satırında ise Moonship’ten Kaldır… da gelir.
 
 ## Ajanı yanıtlama
 
@@ -212,7 +212,7 @@ her sınırın çubuğu, eşit bir hızın nerede duracağını gösteren bir ç
 sınırın ne zaman yenileneceği.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
-içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, ajan bildirimleri,
+içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, bildirimler,
 kilit ve Yenilikler bulunur. **Tuş Çubuğu** tuşları Terminal’de durdukları
 gibi gösterir: bir tuşu çıkarın, başka birini ekleyin veya yerine sürükleyin;
 katlanır bir telefonda menteşenin öbür yanına da geçer.
@@ -237,4 +237,4 @@ Komutlar [İngilizce rehberde](README.md#verification). Birim testleri
 listeyi, adları ve ayarları masaüstünün kurallarına ve önceki sürümlerin
 kaydettiği ayarlara göre denetler. Akışlar bir çalışma alanını açar,
 kenardan kaydırarak geri döner, yeni iş başlatır, Değişiklikler’den commit
-eder; Gelen’i, Görevler’i, Issue’lar’ı ve geniş bir ekranı ziyaret eder.
+eder; Bildirimler’i, Görevler’i, Issue’lar’ı ve geniş bir ekranı ziyaret eder.

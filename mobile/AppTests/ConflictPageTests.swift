@@ -50,7 +50,8 @@ final class ConflictPageTests: XCTestCase {
 
     /// Both sides deleted it, or moved it elsewhere: there is no file to open.
     func testAFileThatIsNotThereOpensNothing() async throws {
-        let stage = try await stage(["ring.ml", "rows.ml"], open: ["ring.ml", "rows.ml"], kinds: ["both-deleted", "both-changed"])
+        let stage = try await stage(
+            ["ring.ml", "rows.ml"], open: ["ring.ml", "rows.ml"], kinds: ["both-deleted", "both-changed"])
         defer { stage.close() }
         try await stage.until("The files are not listed") { stage.takes("conflict-open-rows.ml") }
         XCTAssertFalse(stage.takes("conflict-open-ring.ml"))

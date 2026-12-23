@@ -46,18 +46,18 @@ Settings › Computers and Phones on the Mac. Screens need Direct.
 
 **Agents** holds every computer's workspaces and agents under their
 projects. With several computers each has a heading with a green dot, or
-**Offline** and **Connect**. Beside it are **Inbox**, with who waits for you
-and what happened; **Tasks**, the scheduled ones; **Issues**, a project's on
-GitHub; and **More**, with pull requests, projects, computers, Usage and
-Settings.
+**Offline** and **Connect**. Beside it are **Notifications**, with who waits
+for you and what happened; **Tasks**, the scheduled ones; **Issues**, a
+project's on GitHub; and **More**, with pull requests, projects, computers,
+Usage and Settings.
 
 A row has the agent's mark, its name and what it last said. At the right: a
 ring while it works, amber when it waits for you, a green check when it is
 done and unread, red when it failed. A Helper an agent opened hangs under
 it. The search field finds workspaces, tabs, open files, conversations and
 computers. Swipe a row right for Done, left for Snooze or Archive. A long
-press also offers Pin, Rename Workspace…, New Tab, New Workspace from Here…
-and Delete…, or for a project's own row Remove from Moonship….
+press also offers Pin to Top, Rename Workspace…, New Tab, New Workspace from
+Here… and Delete…, or for a project's own row Remove from Moonship….
 
 ## Answer an agent
 
@@ -204,7 +204,7 @@ names the tabs that close and the rows and settings that go; its files stay.
 an even pace would stand, and when it renews.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
-imported Ghostty or iTerm theme), the key bar, agent alerts, lock, and
+imported Ghostty or iTerm theme), the key bar, notifications, lock, and
 What's New. **Key Bar** shows the row as the Terminal has it: take a key
 out, put another in, or drag one to its place, on a foldable past the hinge
 too.
@@ -239,7 +239,7 @@ cargo +1.100.1 test --locked --release -p moonship-mobile
 The unit tests hold the list, names and settings to the desktop's rules
 and to settings saved by earlier versions. The flows open a workspace, go
 back with the edge swipe, start a workspace, commit from Changes and
-visit Inbox, Tasks, Issues and a wide screen. `MS_TEST_BIN` picks the
-Moonship serving the test computer; Changes and New Workspace need one
+visit Notifications, Tasks, Issues and a wide screen. `MS_TEST_BIN` picks
+the Moonship serving the test computer; Changes and New Workspace need one
 that knows `projects ship`. `verify.sh` checks a signed build, its
 Turkish strings and its licenses.

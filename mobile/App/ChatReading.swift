@@ -340,10 +340,7 @@ struct ChatAboutPage: View {
 
     /// The mode as the field's menu names it.
     private var modeWords: String? {
-        if let access = ChatAccess(feed.state) {
-            if access.plan?.on == true { return String(localized: "Plan", comment: "A chat's mode in one word") }
-            return access.current.map(ChatAccess.menuWord)
-        }
+        if let access = ChatAccess(feed.state) { return access.name }
         return shown("mode")
     }
 

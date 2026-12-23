@@ -312,7 +312,7 @@ struct PullFileView: View {
             if diff?.isEmpty == false { Toggle("Wrap Lines", systemImage: "text.wrap", isOn: $wrap) }
         }
         if let url = book.page?.page {
-            Section { Button("Open in Browser", systemImage: "safari") { openURL(url.appending(path: "files")) } }
+            Section { Button("Open on GitHub", systemImage: "safari") { openURL(url.appending(path: "files")) } }
         }
     }
 }
@@ -456,7 +456,11 @@ struct PullCheckPage: View {
                 PageMenu {
                     PrintedText.Copy(log ?? "")
                     if let url = PullLook.link(check?.url ?? "") {
-                        Button("Open in Browser", systemImage: "safari") { openURL(url) }
+                        // Another service's check has its page there.
+                        Button(
+                            url.host() == book.page?.page?.host() ? "Open on GitHub" : "Open in Browser",
+                            systemImage: "safari"
+                        ) { openURL(url) }
                     }
                 }
             }
@@ -535,7 +539,7 @@ struct PullThreadPage: View {
                     }
                 }
                 if let url = PullLook.link(thread?.comments.first?.url ?? "") ?? book.page?.page {
-                    Button("Open in Browser", systemImage: "safari") { openURL(url) }
+                    Button("Open on GitHub", systemImage: "safari") { openURL(url) }
                 }
             }
         }
@@ -599,7 +603,10 @@ struct PullThreadPage: View {
             } beside: {
                 HStack(spacing: 6) {
                     if !thread.resolved {
-                        FootChip(Text("Hand to the Agent"), systemImage: "sparkle", busy: book.acting == .asking) {
+                        FootChip(
+                            Text(verbatim: host.handsTo(beside: terminal.id)), systemImage: "sparkle",
+                            busy: book.acting == .asking
+                        ) {
                             book.ask(["thread", thread.id]) { handing = $0 }
                         }
                         .accessibilityIdentifier("pull-hand-thread")
@@ -611,10 +618,12 @@ struct PullThreadPage: View {
                             }
                             .accessibilityIdentifier("pull-unresolve")
                         } else {
-                            FootChip(Text("Resolved"), systemImage: "checkmark", busy: book.acting == .resolve(thread.id)) {
+                            FootChip(
+                                Text("Resolve"), systemImage: "checkmark", busy: book.acting == .resolve(thread.id)
+                            ) {
                                 book.resolve(thread.id)
                             }
-                            .accessibilityLabel("Mark as Resolved").accessibilityIdentifier("pull-resolve")
+                            .accessibilityIdentifier("pull-resolve")
                         }
                     }
                 }

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A computer's notifications by what they are of: each tab, pull request
 /// and task once, its newest word in front, however often it spoke. Every
-/// notification not read yet is behind one of them, so what the Inbox
+/// notification not read yet is behind one of them, so what the page
 /// counts is what it shows.
 struct InboxNews: Equatable {
     enum Subject: Hashable {
@@ -110,7 +110,7 @@ struct TaskNews: Equatable {
 }
 
 /// A computer's notifications as this phone last read them: one source for
-/// the Inbox's rows and for its badge.
+/// the page's rows and for the tab's badge.
 @MainActor @Observable
 final class InboxBook {
     /// nil until the computer's list was read.
@@ -234,7 +234,7 @@ extension Computer {
         return tab != 0 && muted.contains(String(tab))
     }
 
-    /// How many rows of the Inbox are not read yet. Before its list was read
+    /// How many rows of Notifications are not read yet. Before its list was read
     /// it says none; the computer's own count where it cannot be read.
     var inboxUnread: Int {
         guard keepsList else { return 0 }
@@ -244,7 +244,7 @@ extension Computer {
 }
 
 extension Fleet {
-    /// What waits unread, for the Inbox's badge: as many as its list shows.
+    /// What waits unread, for the tab's badge: as many as its list shows.
     var inboxUnread: Int { computers.reduce(0) { $0 + $1.inboxUnread } }
 
     /// Each connected computer's list as it changes: read anew then.
@@ -287,7 +287,7 @@ extension Fleet {
 
 // MARK: - The rows
 
-/// One row of the Inbox: whose it is, what it says, how it stands, and where
+/// One row of Notifications: whose it is, what it says, how it stands, and where
 /// a touch on it leads.
 struct InboxRow: Identifiable, Equatable {
     enum Mark: Equatable {
@@ -608,7 +608,7 @@ struct InboxComputer {
 }
 
 extension Computer {
-    /// What the Inbox shows of this computer, from what it told last.
+    /// What Notifications shows of this computer, from what it told last.
     /// `book`: its scheduled tasks, where they were read.
     func inboxRows(tasks book: TaskBook?) -> [InboxRow] {
         var agents = [InboxComputer.Agent]()
@@ -652,7 +652,7 @@ extension Computer {
 
 // MARK: - The place
 
-/// Inbox: what waits for the person on every computer, then what happened.
+/// Notifications: what waits for the person on every computer, then what happened.
 /// A touch goes to where it can be answered.
 struct InboxPage: View {
     @Environment(Fleet.self) private var fleet
@@ -666,7 +666,7 @@ struct InboxPage: View {
     /// Ages go on once a minute while the list is seen.
     @State private var minute = Date.now
 
-    /// Those that keep an Inbox: a computer reached over SSH alone tells
+    /// Those that keep notifications: a computer reached over SSH alone tells
     /// nothing of its agents.
     private var hosts: [Computer] { fleet.computers.filter { $0.profile.mode == .moonship } }
     private var chosen: Computer? { hosts.first { $0.id == only } }
@@ -711,7 +711,7 @@ struct InboxPage: View {
         .overlay { if waiting.isEmpty && happened.isEmpty { emptiness } }
         .accessibilityIdentifier("inbox-page")
         .pageFoot { PlaceFoot(lone: fleet.workConnects(lone) ? nil : lone, said: $said) }
-        .navigationTitle("Inbox").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Notifications").navigationBarTitleDisplayMode(.inline)
         .barSubtitle(PlaceFoot.subtitle(lone) ?? chosen.map { fleet.computerName($0) })
         .toolbar {
             PageMenu {
@@ -800,12 +800,12 @@ struct InboxPage: View {
             EmptyView()
         } else if let old = shown.first(where: \.online), !shown.contains(where: \.keepsList) {
             ContentUnavailableView(
-                "No notifications yet", systemImage: "tray",
+                "No notifications yet", systemImage: "bell",
                 description: Text("Update Moonship on \(fleet.computerName(old)) to see its notifications here.")
                     .foregroundStyle(Ink.secondary))
         } else if shown.contains(where: \.online) || shown.isEmpty {
             ContentUnavailableView(
-                "No notifications yet", systemImage: "tray",
+                "No notifications yet", systemImage: "bell",
                 description: Text("What an agent finishes, asks or fails at is listed here, newest first.")
                     .foregroundStyle(Ink.secondary))
         }

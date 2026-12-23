@@ -411,11 +411,18 @@ enum TaskWords {
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    /// Where its runs work: each in a workspace of its own, or, in a folder
+    /// without Git, in that folder.
+    static func place(inFolder: Bool) -> String {
+        inFolder
+            ? String(localized: "In the Folder Itself, Each Run") : String(localized: "A New Workspace Each Run")
+    }
+
     /// "Ask Before Edits, Opus": the mode its conversation had, by this
     /// phone's word for it, and its model.
     private static func met(_ names: String) -> String {
         names.components(separatedBy: ", ")
-            .map { $0 == "Ask Before Edits" ? String(localized: "Ask First") : ChatWords.local($0) }
+            .map { $0 == "Ask Before Edits" ? String(localized: "Ask Before Edits") : ChatWords.local($0) }
             .joined(separator: ", ")
     }
 
@@ -436,7 +443,7 @@ enum TaskWords {
             (String(localized: "Full Access"), String(localized: "Edits any file and runs any command without asking."))
         default:
             (
-                String(localized: "Ask First"),
+                String(localized: "Ask Before Edits"),
                 String(
                     localized: "Reads; asks you before it edits a file or runs a command, and the run waits for you.")
             )

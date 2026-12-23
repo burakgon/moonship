@@ -7634,7 +7634,7 @@ final class Flows: XCTestCase {
 
     /// The pictures of the phones' 0.29 (MS_TEST_SCENE=list,
     /// MS_TEST_CHAT_PLAY=round, MS_TEST_STAND_INS=1): the list with its
-    /// marks, its filters and the Inbox; a chat at work, its panels, its queue, what
+    /// marks, its filters and its notifications; a chat at work, its panels, its queue, what
     /// it may do, going back; a plan that ran out; a project's actions.
     /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
     /// parts; those of 2b are tasks (MS_TEST_TASKS=1), issues and pull
@@ -8072,7 +8072,7 @@ final class Flows: XCTestCase {
         XCTAssertEqual(Array(order().prefix(3)), ["Escape", "Tab", "Shift Tab"])
     }
 
-    // MARK: Inbox, Tasks and Issues
+    // MARK: Notifications, Tasks and Issues
 
     /// The "…" of the page in front: where a list has its page beside it, the
     /// page's, which is the one nearer the end, or the list's own.
@@ -8110,7 +8110,7 @@ final class Flows: XCTestCase {
         if row.isHittable { XCTAssertTrue(row.isSelected, "The row that is open is marked.") }
     }
 
-    /// The Inbox (MS_TEST_SCENE=list, MS_TEST_CHAT_PLAY=round): who waits for
+    /// Notifications (MS_TEST_SCENE=list, MS_TEST_CHAT_PLAY=round): who waits for
     /// the person stands before what is over, a touch goes to that very tab,
     /// and what was seen is no longer counted.
     func testTheInboxLeadsToWhoWaitsAndCountsWhatWasNotSeen() throws {
@@ -8555,7 +8555,7 @@ final class Flows: XCTestCase {
     /// found by its word, in either language, and its symbol.
     private func place(_ name: String) -> XCUIElement {
         let places: [String: ([String], String)] = [
-            "agents": (["Agents", "Ajanlar"], "sparkle"), "inbox": (["Inbox", "Gelen"], "tray"),
+            "agents": (["Agents", "Ajanlar"], "sparkle"), "inbox": (["Notifications", "Bildirimler"], "bell"),
             "tasks": (["Tasks", "Görevler"], "clock"),
             "issues": (["Issues", "Issue’lar"], "smallcircle.filled.circle"),
             "more": (["More", "Diğer"], "square.grid.2x2"),
@@ -8572,7 +8572,9 @@ final class Flows: XCTestCase {
         backToList()
         sleep(1)
         capture("Tabs, the list" + said, fold: false)
-        for (tab, name) in [("more", "More"), ("inbox", "Inbox"), ("tasks", "Tasks"), ("issues", "Issues")] {
+        for (tab, name) in [
+            ("more", "More"), ("inbox", "Notifications"), ("tasks", "Tasks"), ("issues", "Issues"),
+        ] {
             let button = place(tab)
             if button.waitForExistence(timeout: 5) {
                 button.tap()
@@ -8889,7 +8891,7 @@ final class Flows: XCTestCase {
         }
         homeTab("inbox")
         sleep(2)
-        capture("Inbox", fold: false)
+        capture("Notifications", fold: false)
         homeTab("agents")
     }
 

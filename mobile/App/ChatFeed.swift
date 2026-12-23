@@ -741,9 +741,9 @@ enum ChatShows: String, CaseIterable, Identifiable {
 
     var title: LocalizedStringResource {
         switch self {
-        case .everything: "Everything"
+        case .everything: "All Steps"
         case .hide: "Hide What Worked"
-        case .messages: "Only Messages"
+        case .messages: "Messages Only"
         }
     }
 

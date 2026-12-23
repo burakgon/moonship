@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The five places of the window (0.32), each said in a word: the agents'
-/// list, the bell's list, scheduled tasks, issues, and the rest. The system
+/// list, notifications, scheduled tasks, issues, and the rest. The system
 /// draws them: in a Duo's side column, along an iPhone's foot.
 enum HomeTab: String, CaseIterable, Identifiable {
     case agents, inbox, tasks, issues, more
@@ -10,7 +10,7 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var title: LocalizedStringKey {
         switch self {
         case .agents: "Agents"
-        case .inbox: "Inbox"
+        case .inbox: "Notifications"
         case .tasks: "Tasks"
         case .issues: "Issues"
         case .more: "More"
@@ -20,7 +20,7 @@ enum HomeTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .agents: "sparkle"
-        case .inbox: "tray"
+        case .inbox: "bell"
         case .tasks: "clock"
         case .issues: "smallcircle.filled.circle"
         case .more: "square.grid.2x2"

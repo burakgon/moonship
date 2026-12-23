@@ -135,7 +135,7 @@ final class Computer: Identifiable {
     /// Whether this computer's list takes the kinds the phone names (0.31);
     /// nil until asked.
     var listNamesKinds: Bool?
-    /// Its notifications as last read, for the Inbox and its badge.
+    /// Its notifications as last read, for their page and its tab's badge.
     let inbox = InboxBook()
     /// Each agent's models as this computer last listed them, by agent.
     var modelLists = [String: [ModelChoice]]()

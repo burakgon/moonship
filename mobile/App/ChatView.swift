@@ -59,7 +59,7 @@ struct ChatView: View {
                                 .frame(width: 40, height: 40)
                         }
                         .buttonStyle(.plain).glassEffect(in: .circle).padding(.bottom, 10)
-                        .accessibilityLabel("Go to the End")
+                        .accessibilityLabel("Jump to Latest")
                         .accessibilityIdentifier("chat-to-end")
                     }
                 }

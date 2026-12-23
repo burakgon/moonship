@@ -20,6 +20,21 @@ extension Computer {
         } + agents.filter { !first.contains($0.id) }
     }
 
+    /// "Hand to Claude Code": who gets a pull request's words, where one agent
+    /// works in the workspace; "an Agent" where several do, or none. Each name
+    /// has a sentence of its own, as Turkish bends it.
+    func handsTo(beside id: TerminalID) -> String {
+        let agents = agents(beside: id)
+        return switch agents.count == 1 ? AgentName.maker(agents[0].facts)?.title : nil {
+        case "Claude Code": String(localized: "Hand to Claude Code")
+        case "Codex": String(localized: "Hand to Codex")
+        case "OpenCode": String(localized: "Hand to OpenCode")
+        case "Pi": String(localized: "Hand to Pi")
+        case "Antigravity": String(localized: "Hand to Antigravity")
+        default: String(localized: "Hand to an Agent")
+        }
+    }
+
     /// Brings the agent to the front and puts the words where it reads them,
     /// once its field is there. None go in while the agent waits for an answer.
     /// Where a Terminal's prompt would take each line as Return they wait in

@@ -245,10 +245,14 @@ struct ChatComposer<Over: View>: View {
                 plain: Text("Queue"), main: Text("Send Now"), mainShortcut: Self.key, plainID: "chat-queue",
                 mainID: "chat-send", onPlain: { send(after: true) }, onMain: { send(after: false) })
         } else {
-            Button { send(after: true) } label: { Text("Queue").frame(maxWidth: .infinity, minHeight: 30) }
-                .buttonStyle(.borderedProminent).tint(Brand.blue).buttonBorderShape(.capsule)
-                .font(.subheadline.weight(.semibold)).keyboardShortcut(Self.key)
-                .accessibilityIdentifier("chat-queue")
+            Button {
+                send(after: true)
+            } label: {
+                Text("Queue").frame(maxWidth: .infinity, minHeight: 30)
+            }
+            .buttonStyle(.borderedProminent).tint(Brand.blue).buttonBorderShape(.capsule)
+            .font(.subheadline.weight(.semibold)).keyboardShortcut(Self.key)
+            .accessibilityIdentifier("chat-queue")
         }
     }
 
@@ -472,11 +476,11 @@ struct ChatComposer<Over: View>: View {
         if let access {
             Picker(selection: modeChoice(access)) {
                 ForEach(access.choices.filter { $0.kind == "ask" || $0.kind == "edits" }) { choice in
-                    Text(verbatim: ChatAccess.menuWord(choice.kind)).tag(choice.id)
+                    Text(verbatim: choice.name).tag(choice.id)
                 }
-                if let plan = access.plan { Text("Plan", comment: "A chat's mode in one word").tag(plan.id) }
+                if let plan = access.plan { Text("Plan First").tag(plan.id) }
                 ForEach(access.choices.filter { $0.kind == "auto" || $0.kind == "full" }) { choice in
-                    Text(verbatim: ChatAccess.menuWord(choice.kind)).tag(choice.id)
+                    Text(verbatim: choice.name).tag(choice.id)
                 }
             } label: {
                 Text("Mode")

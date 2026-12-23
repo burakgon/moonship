@@ -124,7 +124,7 @@ struct WindowRoot: View {
         }
         .tint(Brand.blue)
         .toolbarVerticalBehavior(.automatic)
-        // Each computer's notifications as they change, for the Inbox's badge.
+        // Each computer's notifications as they change, for the tab's badge.
         .task(id: fleet.inboxRevisions) { await fleet.readInboxes() }
     }
 

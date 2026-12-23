@@ -2,9 +2,9 @@ import MoonshipBridge
 import SwiftUI
 
 /// What an agent may do unasked, as its chat names its modes (0.29): Ask
-/// First, Accept Edits, Auto, Full Access, those the agent has, each with
-/// what it means for that agent; and Plan First, a switch. A chat of before
-/// names none, and its modes show as they are.
+/// Before Edits, Accept Edits, Auto, Full Access, those the agent has, each
+/// with what it means for that agent; and Plan First, a switch. A chat of
+/// before names none, and its modes show as they are.
 struct ChatAccess: Equatable {
     struct Choice: Equatable, Identifiable {
         let id: String
@@ -15,7 +15,7 @@ struct ChatAccess: Equatable {
     }
 
     static let words: [(kind: String, name: String)] = [
-        ("ask", String(localized: "Ask First")), ("edits", String(localized: "Accept Edits")),
+        ("ask", String(localized: "Ask Before Edits")), ("edits", String(localized: "Accept Edits")),
         ("auto", String(localized: "Auto")), ("full", String(localized: "Full Access")),
     ]
 
@@ -61,25 +61,19 @@ struct ChatAccess: Equatable {
     }
 
     /// What it may do unasked in one word, beside the agent's mark at the
-    /// field, as something said of it: "Asks", "Edits", "Auto", "Full Access".
+    /// field, as something said of it: "Asks", "Edits", "Auto", "Full".
     static func word(_ kind: String) -> String {
         switch kind {
         case "ask": String(localized: "Asks", comment: "What an agent does before it edits, in one word")
         case "edits": String(localized: "Edits", comment: "What an agent does without asking, in one word")
         case "auto": String(localized: "Auto", comment: "A chat's mode in one word")
-        default: String(localized: "Full Access")
+        default: String(localized: "Full", comment: "A chat's mode in one word: Full Access")
         }
     }
 
-    /// The same as the field's menu of modes names it: "Ask", "Accept
-    /// Edits", "Auto", "Full Access".
-    static func menuWord(_ kind: String) -> String {
-        switch kind {
-        case "ask": String(localized: "Ask", comment: "A chat's mode in one word")
-        case "edits": String(localized: "Accept Edits")
-        case "auto": String(localized: "Auto", comment: "A chat's mode in one word")
-        default: String(localized: "Full Access")
-        }
+    /// The mode in force by its whole name, "Plan First" while it plans.
+    var name: String? {
+        plan?.on == true ? String(localized: "Plan First") : choices.first { $0.kind == current }?.name
     }
 
     /// The colour of how much it may do unasked.

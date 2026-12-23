@@ -173,7 +173,7 @@ private struct TasksList: View {
         // Over the list's name: under it, its button would go by that too.
         .overlay { if bare { emptiness(stands.map(\.1)) } }
         .pageFoot { PlaceFoot(lone: lone, said: said) }
-        .navigationTitle("Tasks").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Scheduled Tasks").navigationBarTitleDisplayMode(.inline)
         .barSubtitle(PlaceFoot.subtitle(lone))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -657,15 +657,13 @@ struct TaskPage: View {
             }
             switch task.place {
             case .workspace(_, let branch):
-                fact(
-                    "Where", task.notInGit ? String(localized: "The Folder Itself") : String(localized: "New Workspace")
-                )
+                fact("Where", TaskWords.place(inFolder: task.notInGit))
                 fact("Project", TaskWords.whose(task, on: host))
                 if !branch.isEmpty { fact("Branch", branch) }
                 fact("Agent", agent(task))
                 fact("Permission", TaskWords.mode(task.may).title)
             case .conversation(let agent, _, let title):
-                fact("Where", String(localized: "One Conversation"))
+                fact("Where", String(localized: "One Conversation, a New Message Each Run"))
                 fact("Conversation", title.isEmpty ? String(localized: "Untitled") : title)
                 fact("Agent", AgentName.title(agent))
             }

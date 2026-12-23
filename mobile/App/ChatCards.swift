@@ -35,7 +35,8 @@ enum ChatModeWord {
             String(localized: "Edits", bundle: bundle, comment: "What an agent does without asking, in one word")
         case "Plan first", "Plan mode": String(localized: "Plan", bundle: bundle, comment: "A chat's mode in one word")
         case "Auto mode": String(localized: "Auto", bundle: bundle, comment: "A chat's mode in one word")
-        case "Bypass permissions": String(localized: "Bypass", bundle: bundle, comment: "A chat's mode in one word")
+        case "Bypass permissions", "Full access":
+            String(localized: "Full", bundle: bundle, comment: "A chat's mode in one word: Full Access")
         default: nil
         }
     }

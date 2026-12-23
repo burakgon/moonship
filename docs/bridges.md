@@ -157,13 +157,13 @@ the line under it says what each takes, such as being on the same network.
 For another port, a DNS name or a jump host, enter the address [on the
 phone](../mobile/README.md#connect-a-computer).
 
-The iPhone, iPad and Android apps have five tabs: **Agents**, **Inbox**,
-**Tasks**, **Issues** and **More**, where the computers stand with their
-Moonship’s version, beside what each account has left. A wide screen, an iPad
-or a folding phone open, has the list beside the session and, where there is
-room, a third column with Changes, the pull request, the agent’s panels and
-files. The phones get no notification while their app is closed, and have no
-talking or pictures an agent made yet.
+The iPhone, iPad and Android apps have five tabs: **Agents**,
+**Notifications**, **Tasks**, **Issues** and **More**, where the computers
+stand with their Moonship’s version, beside what each account has left. A
+wide screen, an iPad or a folding phone open, has the list beside the
+session and, where there is room, a third column with Changes, the pull
+request, the agent’s panels and files. The phones get no notification while
+their app is closed, and have no talking or pictures an agent made yet.
 
 Settings › Computers and Phones lists each phone that may open terminals and
 files here, until the date it shows; **Revoke** takes that back at once.
