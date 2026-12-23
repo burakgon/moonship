@@ -278,11 +278,11 @@ def transcript(start=b""):
 
 
 def history():
-    """The same text as a shell leaves it: 300 rows that went by, and a prompt."""
+    """The same text as a shell leaves it: the last 300 rows of it, and a prompt."""
     import os
 
     rows, _ = transcript_rows(os.get_terminal_size(0).columns)
-    print("\n".join(text for text, _ in rows[:300]), flush=True)
+    print("\n".join(text for text, _ in rows[-300:]), flush=True)
     print("$ ", end="", flush=True)
     while sys.stdin.readline():
         print("$ ", end="", flush=True)

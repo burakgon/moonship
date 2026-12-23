@@ -1359,7 +1359,8 @@ final class Flows: XCTestCase {
         try start()
         let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", "Nothing is"), evaluatedWith: grid)
+        // The last row of the text, whole on the narrowest screen.
+        let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", "Worked for"), evaluatedWith: grid)
         wait(for: [ready], timeout: 15)
         sleep(2)
         func text() -> String { grid.value as? String ?? "" }
