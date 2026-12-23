@@ -776,7 +776,7 @@ impl Talks {
                 Command::NextMessage => {
                     talk.step_message(true);
                 }
-                Command::AboutConversation => talk.reading.toggle_about(reading::Anchor::Head),
+                Command::AboutConversation => talk.toggle_about(reading::Anchor::Head),
                 Command::ScrollToTop => talk.scroll_top(&frame),
                 Command::ScrollToBottom => talk.follow_end(),
                 Command::ClearScrollback | Command::CopyMode => {}

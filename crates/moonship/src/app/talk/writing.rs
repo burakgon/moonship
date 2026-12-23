@@ -1805,7 +1805,7 @@ impl Talk {
             Press::Field => {}
             // What fills the conversation, where the agent tells it (0.30).
             Press::Room if super::panels::offered(&self.facts(), "context") => super::panels::open(self, "context"),
-            Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
+            Press::Room => self.toggle_about(super::reading::Anchor::Ring),
             Press::Plus if self.dock.folded => self.offer_folded(),
             Press::Plus => self.wants.push(Want::Choose),
             // One that changes in its Terminal shows the Terminal.

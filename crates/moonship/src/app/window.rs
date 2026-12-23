@@ -1920,6 +1920,7 @@ impl Viewer {
                         self.open_link(view, Some(id), &url);
                     }
                 }
+                super::talk::Want::Changed(id, path) => self.open_changed_by(view, id, &path),
                 super::talk::Want::Show(path) => self.show_file(&path),
                 super::talk::Want::Changes => self.toggle_changes(view),
                 super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),

@@ -199,7 +199,7 @@ impl Reading {
         self.planned = false;
     }
 
-    pub fn toggle_about(&mut self, anchor: Anchor) {
+    fn toggle_about(&mut self, anchor: Anchor) {
         self.listed = false;
         self.about = if self.about == Some(anchor) { None } else { Some(anchor) };
     }
@@ -677,10 +677,18 @@ impl Talk {
         None
     }
 
+    /// Opens the card about the conversation, or closes it. Its files lead to
+    /// what changed in them, so Changes is read anew with it, as at a turn's
+    /// end: in the middle of one it can know less than the card.
+    pub(super) fn toggle_about(&mut self, anchor: Anchor) {
+        self.reading.toggle_about(anchor);
+        self.conv.ended |= self.reading.about.is_some();
+    }
+
     /// Does what a press on a spot does.
     pub(super) fn read_press(&mut self, spot: &Spot) {
         match spot {
-            Spot::Title => self.reading.toggle_about(Anchor::Head),
+            Spot::Title => self.toggle_about(Anchor::Head),
             Spot::More => {
                 self.reading.close();
                 if let Some(r) = self.reading.more_at {
@@ -726,7 +734,7 @@ impl Talk {
             }
             Spot::File(path) => {
                 self.reading.about = None;
-                self.wants.push(Want::File(self.terminal, path.clone(), 1));
+                self.wants.push(Want::Changed(self.terminal, path.clone()));
             }
             Spot::Changes => {
                 self.reading.about = None;

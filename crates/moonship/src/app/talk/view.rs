@@ -350,6 +350,8 @@ pub enum Want {
     Open(u32, String),
     /// The pull request its agent opened, by its address.
     Pull(u32, String),
+    /// A file its agent changed, by the name the agent gave it.
+    Changed(u32, String),
     /// Files to choose, for the chat in front.
     Choose,
     /// A menu of an option of the chat in a Terminal, under a place.

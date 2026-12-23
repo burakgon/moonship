@@ -1,6 +1,7 @@
 //! A thing opens in the same place wherever it is pressed: the pull request
 //! of a workspace in its own tab, from the card under a chat's name, the
-//! bell and the system's notification as from Changes.
+//! bell and the system's notification as from Changes; a file the agent
+//! changed on what changed in it, from that card as from Changes.
 use super::pull_page::{GH, at_github};
 use super::talking::play;
 use super::*;
@@ -277,4 +278,88 @@ fn a_programs_news_of_a_pull_request_opens_its_tab_where_it_is_the_workspaces() 
     until(|| app.ask("links").trim() == format!("ok {other}"));
     app.still();
     assert!(!app.scene().contains("\npr page "), "{}", app.scene());
+}
+
+/// A file in the card says how many lines changed, as its row in Changes
+/// does, and leads to the same: what changed in it. Once that is committed
+/// it leads to the file.
+#[test]
+fn a_file_of_the_card_under_a_chats_name_opens_what_changed_as_its_row_in_changes_does() {
+    let host = Client::new();
+    let (chat, mut app) = at_orbit(&host, TOLD);
+    // Changes knows it as the card opens, where nothing told it before.
+    std::fs::write(host.0.join("Orbit/keys.rs"), "a key\n").unwrap();
+    app.click(&format!("talk-head {chat}"));
+    see(&mut app, "\nship-file 0 ");
+    app.click(&format!("talk-head {chat}"));
+    std::fs::remove_file(host.0.join("Orbit/keys.rs")).unwrap();
+    // A program in sight that ends has it read anew.
+    let run = |app: &mut App, program: &str| {
+        app.click("tab 1");
+        see(app, "\npane 1 ");
+        host.ok(&["write", "1", &format!("{program}\r")]);
+    };
+    run(&mut app, "echo and three >> draw.rs");
+    until(|| app.scene().lines().any(|line| line.starts_with("ship-file 0 ") && line.contains(" draw.rs ")));
+    app.click(&format!("tab {chat}"));
+    press_in_card(&mut app, &chat, " file draw.rs +1 -1");
+    see(&mut app, "\nreview-tab changes ");
+    until(|| app.ask("copy").contains("+and three"));
+    let scene = app.scene();
+    assert!(!scene.contains("\nfiles-lines ") && !scene.contains("\ntalk-about "), "{scene}");
+    // Its row in Changes is marked, as after a press on it.
+    assert!(scene.lines().any(|line| line.starts_with("ship-file 0 ") && line.ends_with(" draw.rs +1 front")), "{scene}");
+    app.click("review-tab-close changes");
+    run(&mut app, "git commit -qam 'Draw three'");
+    until(|| !app.scene().contains("\nship-file 0 "));
+    app.click(&format!("tab {chat}"));
+    press_in_card(&mut app, &chat, " file draw.rs +1 -1");
+    see(&mut app, "\nfile-tab draw.rs ");
+    see(&mut app, "\nfiles-lines ");
+    assert!(!app.scene().contains("\nreview-tab "), "{}", app.scene());
+}
+
+/// A chat can work in a folder of the project, and names a file from there,
+/// from the home folder or whole: it is the same one in Changes. One change
+/// to several files leads to the first of them that has any still.
+#[test]
+fn a_file_opens_what_changed_in_it_however_the_chat_names_it() {
+    let host = Client::new();
+    install_in(&host, "gh", GH);
+    at_github(&host);
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    let whole = folder.canonicalize().unwrap().join("notes.txt");
+    let steps: Vec<String> = ["pane.rs", "~/Orbit/draw.rs", whole.to_str().unwrap(), "../src/none.rs, ~/Orbit/src/keys.rs"]
+        .iter()
+        .enumerate()
+        .map(|(n, what)| format!(r#"{{"id":"s{n}","kind":"step","turn":"t","verb":"edit","title":"Edited","what":"{what}","state":"done","add":1,"del":0}}"#))
+        .collect();
+    let script = format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"state\":{{\"can\":[\"stop\"],\"form\":\"chat\"}}}}\n{{\"after\":0,\"set\":[{{\"id\":\"u\",\"kind\":\"user\",\"text\":\"Draw less\",\"files\":[],\"state\":\"sent\"}},{{\"id\":\"t\",\"kind\":\"turn\",\"began\":-80000,\"ms\":72000,\"end\":\"done\",\"files\":4,\"add\":4,\"del\":0}},{}]}}\n",
+        steps.join(",")
+    );
+    std::fs::write(host.0.join("chat.jsonl"), script).unwrap();
+    for saved in [false, true] {
+        if saved {
+            host.ok(&["projects", "add", folder.to_str().unwrap()]);
+        }
+        let out = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", host.0.join("chat.jsonl").to_str().unwrap()]).current_dir(folder.join("src")).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let chat = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+        host.ok(&["focus", &chat]);
+        for name in ["src/pane.rs", "src/keys.rs", "notes.txt", "draw.rs"] {
+            std::fs::write(folder.join(name), format!("changed {name}\n")).unwrap();
+        }
+        let mut app = App::start(&host, &["app", "--control"]);
+        app.ask("resize 1600 900");
+        see(&mut app, "\nship-file 3 ");
+        for (named, name) in [("pane.rs", "src/pane.rs"), ("~/Orbit/draw.rs", "draw.rs"), (whole.to_str().unwrap(), "notes.txt"), ("../src/none.rs, ~/Orbit/src/keys.rs", "src/keys.rs")] {
+            press_in_card(&mut app, &chat, &format!(" file {named} +1 -0"));
+            until(|| app.ask("copy").contains(&format!("+changed {name}")));
+            app.click("review-tab-close changes");
+        }
+        drop(app);
+        host.ok(&["close", &chat]);
+    }
 }

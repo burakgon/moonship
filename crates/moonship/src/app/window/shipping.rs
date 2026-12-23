@@ -551,6 +551,36 @@ impl Viewer {
         self.open_review(view, Some(what), name);
     }
 
+    /// A file the agent of Terminal `id` changed, by the name its chat gives
+    /// it where it says how many lines: what changed in it, as its row in
+    /// Changes opens it, and once that is committed the file.
+    pub(super) fn open_changed_by(&mut self, view: View, id: u32, path: &str) {
+        // One change to several files names them all: the first of them that
+        // still has any.
+        let mut names = std::iter::once(path).chain(path.split(", "));
+        if let Some(changed) = names.find_map(|name| self.changed_there(id, name)) {
+            return self.open_change(view, Shown::File(changed), "");
+        }
+        let first = path.split(", ").next().unwrap_or(path).to_owned();
+        let route = self.connection.clone();
+        self.talks.press_hit(view, &route, id, &crate::app::talk::Hit::File(first, 1));
+        self.chat_wants(view);
+    }
+
+    /// The name in Changes of a file of the workspace in front with changes
+    /// that are not committed, as the chat of Terminal `id` names it: from
+    /// its own folder, from the home folder or whole.
+    fn changed_there(&self, id: u32, name: &str) -> Option<String> {
+        let bar = self.bar.as_ref()?;
+        let ws = bar.workspace_in_front().filter(|ws| bar.workspace_id(id) == Some(ws.id.as_str()))?;
+        let whole = if name.starts_with('~') { name.into() } else { Path::new(bar.works_in(id)?).join(name) };
+        // A temp project inside a repository has the repository's changes.
+        let from = if ws.temp && ws.git { &ws.root } else { &ws.folder };
+        let whole = bar.abbreviate(whole.to_str()?);
+        let inside = Path::new(&whole).strip_prefix(bar.abbreviate(from)).ok()?;
+        self.shipping.changed(inside.to_str()?).map(str::to_owned)
+    }
+
     /// A diff of another source: none is what is not committed.
     pub(super) fn open_change_source(&mut self, view: View, what: Option<Shown>, name: &str) {
         self.unveil();

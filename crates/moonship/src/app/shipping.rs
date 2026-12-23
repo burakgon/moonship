@@ -2102,6 +2102,14 @@ impl Shipping {
         Some((row.paths().map(str::to_owned).collect(), row.staged && !row.unstaged))
     }
 
+    /// The name in the list of a file with changes that are not committed,
+    /// by that or by the one it had before; none where it has none, as far
+    /// as the workspace in front was read.
+    pub fn changed(&self, path: &str) -> Option<&str> {
+        let state = self.work()?.state.as_ref()?;
+        state.files.iter().find(|row| row.paths().any(|of| of == path)).map(|row| row.path.as_str())
+    }
+
     /// The branches a commit can be picked onto, once read: the commit's
     /// hash and subject, and the branches.
     pub fn take_onto(&mut self) -> Option<(String, String, Vec<String>)> {
