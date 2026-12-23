@@ -993,6 +993,50 @@ pub(super) mod tests {
             format!(r#""of":"choose","title":"Colours?","questions":[{}]"#, parts.join(","))
         }
 
+        /// A question asked at length with nothing to choose from, as a
+        /// Helper's, in a window too low for it: it moves inside its card,
+        /// with the wheel and the arrows, and never over the buttons.
+        #[test]
+        fn a_long_question_moves_inside_its_card_and_stays_off_the_buttons() {
+            let mut talk = chat();
+            let long = (1..=30).map(|n| format!("Line {n} of what it asks.")).collect::<Vec<_>>().join("\\n");
+            hears(&mut talk, &tells("i1", &format!(r#""of":"choose","title":"{long}","skip":"stop","questions":[{{"id":"q1","title":"{long}","own":true,"choices":[]}}]"#), "open"));
+            talk.follow_ask();
+            talk.asking.as_mut().unwrap().drawn = true;
+            talk.card_cap.set(Some(260.));
+            // The lines drawn between the edges that cut them, and the edge
+            // their cut ends at.
+            let lines = |talk: &mut Talk| {
+                let mut marks = Vec::new();
+                let column = Rect { x: 0, y: 0, width: 700, height: 600 };
+                let (hits, _) = talk.paint_cards(&mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, column, 600);
+                let buttons = hits.iter().find(|(pick, _)| *pick == Pick::Answer).unwrap().1.y;
+                let (mut edges, mut shown) = (None, vec![]);
+                for mark in &marks {
+                    match mark {
+                        Mark::Clip(to) => edges = *to,
+                        Mark::Label { text, y, .. } if text.starts_with("Line ") => {
+                            let cut = edges.expect("a line of the question is drawn where nothing cuts it");
+                            assert!(cut.y + cut.height <= buttons, "{cut:?} {buttons}");
+                            if (cut.y..cut.y + cut.height).contains(y) {
+                                shown.push(text.to_string());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                shown
+            };
+            let first = lines(&mut talk);
+            assert!(first[0].starts_with("Line 1 ") && first.len() < 12, "{first:?}");
+            let down = Key { code: 0x7d, ..Key::default() };
+            assert!(talk.question_key(&down, 1.));
+            let then = lines(&mut talk);
+            assert!(!then.contains(&first[0]) && then.len() >= first.len(), "{then:?}");
+            talk.scroll_card(-9000., 700., 1.);
+            assert!(lines(&mut talk).last().unwrap().starts_with("Line 30 "));
+        }
+
         pub(in crate::app::talk) fn approval(code: &str) -> String {
             format!(r#""of":"allow","title":"Run this?","code":"{code}","choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}]"#)
         }

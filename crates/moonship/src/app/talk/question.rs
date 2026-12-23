@@ -475,6 +475,12 @@ impl Talk {
                 (a.at, a.reveal) = (choices - 1, true);
             }
             _ if a.writing => return false,
+            // With nothing to choose from, through a question that is cut.
+            UP | DOWN if choices == 0 => {
+                if !back {
+                    self.scroll_card(if key.code == UP { 40. } else { -40. }, self.card_width.get(), scale);
+                }
+            }
             UP | DOWN if rows > 0 => {
                 if !back {
                     a.at = if key.code == UP { (a.at + rows - 1) % rows } else { (a.at + 1) % rows };
@@ -525,33 +531,41 @@ impl Talk {
             let aw = px(text::wide(Style::Message, &aside));
             p.text(Rect { x: inner.x + inner.width - aw, width: aw + 2, height: px(20.), ..inner }, &aside, Style::Message, Align::Start, c.tertiary);
         }
-        for (k, words) in laid.title.iter().enumerate() {
-            p.text(Rect { x: inner.x + px(26.), y: inner.y + px(20. * k as f64), width: inner.width - px(26. + 50.), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
-        }
-        // What is between the title and the buttons moves inside a card that
-        // is cut; the buttons stay at its foot.
-        let head_end = inner.y + px(20. * laid.title.len().max(1) as f64);
         let buttons_y = card.y + card.height - px(14. + 32.);
         let said = said_lines(Some(asking), width);
         let said_y = buttons_y - px(said_height(said.len()));
         for (k, words) in said.iter().enumerate() {
             p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, c.status[2]);
         }
-        let inside = Rect { x: card.x, y: head_end + px(2.), width: card.width, height: (said_y - px(8.) - head_end).max(0) };
         let choices = q.arr("choices");
         let many = q.flag("many");
         let count = choices.len();
+        // What is between the title and the buttons moves inside a card that
+        // is cut; the buttons stay at its foot. A title that would leave less
+        // than half of that room to the choices moves with them: a Helper
+        // asks at length, with none to choose from.
         let cut = self.card_cap.get().filter(|cap| *cap < natural).map(|cap| natural - cap);
+        let high = 20. * laid.title.len().max(1) as f64;
+        let moves = cut.is_some() && 2. * high > f64::from(said_y - px(8.) - inner.y) / scale;
+        let from = if moves { card.y + px(6.) } else { inner.y + px(high + 2.) };
+        let inside = Rect { x: card.x, y: from, width: card.width, height: (said_y - px(6.) - from).max(0) };
         let mut scroll = cut.map_or(0., |most| self.card_scroll.min(most));
         if let Some(most) = cut.filter(|_| asking.reveal && asking.at < count) {
-            let top = 9. + (0..asking.at).map(|n| laid.row(n)).sum::<f64>();
+            let top = 9. + if moves { 9. + high } else { 0. } + (0..asking.at).map(|n| laid.row(n)).sum::<f64>();
             let least = top + laid.row(asking.at) + 4. - f64::from(inside.height) / scale;
             scroll = scroll.max(least).min(top - 4.).clamp(0., most);
         }
-        if cut.is_some() {
+        if moves {
             p.marks.push(Mark::Clip(Some(inside)));
         }
-        let mut oy = head_end - px(scroll) + px(9.);
+        let title_y = inner.y - if moves { px(scroll) } else { 0 };
+        for (k, words) in laid.title.iter().enumerate() {
+            p.text(Rect { x: inner.x + px(26.), y: title_y + px(20. * k as f64), width: inner.width - px(26. + 50.), height: px(20.) }, words, Style::Strong, Align::Start, c.label);
+        }
+        if cut.is_some() && !moves {
+            p.marks.push(Mark::Clip(Some(inside)));
+        }
+        let mut oy = inner.y + px(high) - px(scroll) + px(9.);
         for n in 0..count {
             let r = Rect { x: inner.x - px(8.), y: oy, width: inner.width + px(16.), height: px(laid.row(n)) };
             oy += r.height;
