@@ -199,9 +199,9 @@ fn a_phone_of_before_reads_what_a_core_with_a_chat_tells_it() {
     told_in_facts.extend(0u64.to_le_bytes());
     string(&mut told_in_facts, "0123456789abcdef0123456789abcdef");
     assert_eq!(Earlier::facts(&told_in_facts), Err("malformed"));
-    // An earlier phone sees the Terminal as one: its screen is the transcript.
-    let screen = ms.ok(&["read", &id]);
-    assert!(screen.contains("› Skip the frames") && screen.contains("Idle frames cost nothing now."), "{screen}");
+    // An earlier phone sees the Terminal as one: its screen is the transcript,
+    // which the chat draws after the Core knows of it.
+    ms.wait_for_screen(&id, |rows| ["› Skip the frames", "Idle frames cost nothing now."].iter().all(|said| rows.iter().any(|row| row.contains(said))));
 }
 
 #[test]
