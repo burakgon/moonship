@@ -527,3 +527,7 @@ _Avoid_: plugin, extension, prompt
 **Mod**:
 What Claude Code calls a thing it loads to do more. Moonship's own is put into a folder of Moonship's, with the user's consent, and loaded in Moonship's Terminals alone. With it the chat of a Claude Code that goes on in its Terminal goes back, begins a new conversation and compacts there without a key, and shows what fills the context; without it Claude Code's own keys do it.
 _Avoid_: plugin (but for Claude Code's `/plugin`), integration
+
+**Extension**:
+What Pi calls a file it loads to do more. Moonship's own is put into Pi's folder with the Skill, with the user's consent, and does nothing outside Moonship's Terminals. With it the chat of a Pi that goes on in its Terminal goes back, stays with Pi in a new conversation, sends pictures whole, and shows the context and the cost.
+_Avoid_: plugin, add-on, mod (Claude Code's)

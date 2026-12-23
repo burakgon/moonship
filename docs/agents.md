@@ -28,7 +28,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 |---|---|
 | Claude Code | Model, effort and mode are changed in the chat too, while Claude Code is quiet, and hold for this conversation alone. **Edit from Here** and **New Conversation** are there as in a chat of its own: going back opens a copy of the conversation in the same terminal, and needs Claude Code 2.1.336. **Full Access** is offered where Claude Code was started with it. After ← has left a session to the background, open another from its list, and that one’s chat is there; it goes back in the terminal alone |
 | Codex | From version 0.156 and from the first message on, also when started with options such as `--yolo` or `-m`. Model, effort and mode can be changed in the chat. One that runs by itself stays in the terminal, as with `-c`, `-p` or `--no-daemon`. What a sub-agent asks is answered there |
-| Pi | Model and effort are changed in the terminal, and what it asks is answered there |
+| Pi | Model and effort are changed in the chat too, while Pi is quiet, and hold for this conversation alone. **Compact** and **New Conversation** are there as in a chat of its own, and so is **Edit from Here** once Moonship’s extension is [set up](#set-your-agents-up): Pi goes back in the same conversation, which keeps both ways. What Pi asks is answered in the terminal |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
 In a folder with a Git repository, the chat shows under each turn what it changed, also of turns that ran while no chat was open. Where the agent goes back to before a message, the files its turns changed can go back too. A file you changed since stays as it is, and the chat names it. What you save while the agent works counts as its turn's; Undo brings it back. All of them stay, and it says why, where another agent worked in the folder at the same time, or you ran a command with `!` meanwhile.
@@ -205,7 +205,9 @@ On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec
 
 Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone and once you said yes. With it the chat of a Claude Code in a terminal goes back, begins a new conversation and compacts without a key typed there, and **Context** shows how full the conversation is and what fills it. The mod stands in a folder of Moonship’s own, nothing of it is written into Claude Code’s settings, and Claude Code lists it under `/plugin`. A terminal that was open before has it once it is opened anew. Without the mod the chat does the same with Claude Code’s own keys, and Context opens only once Claude Code has compacted the conversation by itself, with how full it is and not what fills it.
 
-Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
+Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions` folder, once you said yes. With it the chat of a Pi in a terminal goes back and undoes that, stays with Pi as a new conversation begins there, sends pictures as pictures, and shows how full the conversation is and what it cost. Outside Moonship’s terminals it does nothing. A Pi that ran before takes it once you type `/reload` in it; **Set Up…** in its chat does both. Without it the chat types what Pi has a command for, and going back is Pi’s own `/tree`.
+
+Moonship refreshes its skill and its extension when the app is updated. It leaves one alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
 
 **Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
 

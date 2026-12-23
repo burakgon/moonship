@@ -197,6 +197,27 @@ program has the Terminal in front: a message stays `sending` with its `why` and 
 within the bounds Claude Code's has. A `shell` line runs within five seconds of its asking or never: a note says
 "… did not run: Pi was not in front."
 
+While it is quiet, a Pi in its Terminal goes back, undoes that, begins a new conversation, compacts and takes another
+model or thinking level from its chat (0.38). Going back stays in Pi's own file, as with its `/tree`: the conversation
+keeps its id, the file both ways, and Undo goes to where it stood. Each row of the file names the one before it
+(`parentId`), and the chat has what is on the way to the end: what is not is `gone`, also after a `/tree` of the
+person's. Words in Pi's prompt stay there. Only an extension can have Pi go back. Moonship's is
+`~/.pi/agent/extensions/moonship.js`, or in the folder `PI_CODING_AGENT_DIR` names, put there with the skill once the
+person said yes. While it is not there `back` in the state says why, with `"offer":"set-up"` and that `file`, and
+`{"key","do":"set-up"}` (a person's alone) puts it there and types `/reload`. Without it the rest is typed into Pi's
+empty prompt (`/new`, `/compact`, `/model PROVIDER/ID`, `/thinking LEVEL`) and holds for that conversation too, but a new
+one ends the chat: Pi tells of it only with its first message. With it the follower tells the Core (`Shows`, tag 71).
+The extension comes to a socket of the follower's, `<runtime>/pi/TERMINAL.sock`, which lets in the Pi of that Terminal
+and no other process. It says a JSON object a line: `{"hello":1,"session","file","reason","state"}`, then `{"state"}` as
+it changes (`end`, `rows`, `model`, `thinkingLevel`, `contextUsage`, `tokens`, `cost`), and `{"leaves":REASON,"file"}`
+before Pi goes to another conversation, for which it waits for `{"go":1}` 300 ms at most. It is asked
+`{"n":1,"until":MS,"do":…}`: "back" with `message`, "undo", "new", "compact" with `about`, "model" with `provider` and
+`model`, "thinking" with `level`, "send" with `text` and `pictures`, or "models". It answers `{"n":1,"ok":…}` or
+`{"n":1,"error":WHY}`, and does nothing after `until`. With it the state has `context` and `usage`, the cost in it, and
+`can` has "room", how full the conversation is and not what fills it, and "images" where Pi's model takes any: a message
+goes to Pi with them as one. Without it they go by their path. While Pi works or asks, and until it has one just chosen,
+`model` and `effort` in `options` say `"why":"Once it is quiet."` and take no choice.
+
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
 variables go along, and its words, but OpenCode's. `moonship chat --agent NAME --resume ID` goes on with one of their
