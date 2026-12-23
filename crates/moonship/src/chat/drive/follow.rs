@@ -469,8 +469,9 @@ impl Follow {
         }
         self.looking = None;
         let mut card = card.clone();
-        match menu.command.clone() {
-            Some((command, about)) => {
+        card.remove("what");
+        match (menu.command.clone(), menu.change.clone()) {
+            (Some((command, about)), _) => {
                 card.set("title", "Run this command?");
                 // The very command, as Claude wrote it down: its line breaks
                 // are its own then, and not the screen's.
@@ -488,13 +489,21 @@ impl Follow {
                     card.set("why", about);
                 }
             }
-            None => {
+            (_, Some(change)) => {
+                card.set("title", if change.whole { "Write this file?" } else { "Make this edit?" });
+                card.set("what", change.path);
+                card.set("code", change.diff.as_str());
+                card.set("diff", change.diff);
+                if !change.about.is_empty() {
+                    card.set("why", change.about);
+                }
+            }
+            _ => {
                 card.set("title", menu.question.as_str());
                 card.set("code", body);
                 card.set("drawn", true);
             }
         }
-        card.remove("what");
         if choices.iter().any(|c| c.flag("main")) {
             card.set("choices", J::Arr(choices));
         }

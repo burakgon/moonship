@@ -736,8 +736,9 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
     ask(1);
     let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap();
     assert!(card.contains(r#""choices":[{"id":"1","name":"Allow","main":true},{"id":"2","name":"Yes, allow all edits during this session","standing":true},{"id":"3","name":"Don’t Allow","no":true}]"#), "{card}");
-    // Its words are the dialog's own.
-    assert!(card.contains(r#""title":"Do you want to create b.txt?""#) && card.contains(r#""code":"Create file\nb.txt\n 1 y""#), "{card}");
+    // The change is the dialog's own, line by line.
+    let diff = r#""--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1,1 @@\n+y\n""#;
+    assert!(card.contains(r#""title":"Write this file?""#) && card.contains(r#""what":"b.txt""#) && card.contains(&format!(r#""code":{diff}"#)) && card.contains(&format!(r#""diff":{diff}"#)), "{card}");
     let first = field(&card, "id").unwrap();
     // A message waits while it asks.
     let waiting = client.ask(r#"{"do":"send","text":"after the answer"}"#);

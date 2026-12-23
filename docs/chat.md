@@ -579,7 +579,9 @@ has no `turn`; a message sent into a running turn has it.
               screen, and where the screen or the dialog itself does not show all of what is asked, the card has the
               words of the Status in `what`, and no answers. `"drawn":true`: the line breaks of `code` are the screen's,
               and no sign says that they belong to it; a command that Claude Code wrote down with the same signs has its
-              own. Words with an answer are a message of their own, sent once the prompt is back.
+              own. A change to a file is a `diff` too, with the file in `what`, where the rows of its dialog tell the
+              number and the sign of each line; where they leave anything open, they stand in `code` as they are. Words
+              with an answer are a message of their own, sent once the prompt is back.
             - Claude Code's own questions (0.19.1) are a `choose` card each, one after another as its dialog shows
               them: `number` of `count` ("2 of 3"), one question `q1`, `own` always. The ids of its choices
               ("choice-2") are no words one would write: a "2" is an answer of one's own. No answer passes it over, so

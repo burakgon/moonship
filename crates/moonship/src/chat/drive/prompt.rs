@@ -53,8 +53,27 @@ pub struct Menu {
     /// The command of a dialog that asks for one alone, and what else the
     /// dialog says about it.
     pub command: Option<(String, String)>,
+    /// The change of one that asks to edit or write a file.
+    pub change: Option<Change>,
     /// The size of the screen it stands on.
     size: (u16, u16),
+}
+
+/// A change to a file, as the dialog that asks for it shows it.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Change {
+    pub path: String,
+    /// As a unified diff.
+    pub diff: String,
+    /// What else the dialog says about it.
+    pub about: String,
+    /// All of the file is written, and not a part of it changed.
+    pub whole: bool,
+}
+
+/// How many columns `words` take.
+fn wide(words: &str) -> usize {
+    vt::graphemes(words).map(vt::cluster_width).sum()
 }
 
 impl Menu {
@@ -77,7 +96,6 @@ impl Menu {
         let Some((drawn, _)) = &self.command else { return false };
         // Beside its bar, and one column that stays free.
         let room = (self.size.0 as usize).saturating_sub(4);
-        let cells = |words: &str| vt::graphemes(words).map(vt::cluster_width).sum::<usize>();
         let mut left = command.trim_end();
         let mut rows = drawn.split('\n').peekable();
         while let Some(row) = rows.next() {
@@ -90,7 +108,7 @@ impl Menu {
             }
             let spaces = rest.len() - words.len();
             let word = words.split([' ', '\n']).next().unwrap_or_default();
-            if cells(row) + spaces + cells(word) <= room {
+            if wide(row) + spaces + wide(word) <= room {
                 return false;
             }
             // Of the spaces between two words, some may end the row above.
@@ -403,6 +421,7 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
         !all.iter().any(|t| folded(t)) && !partial(&all, cols)
     });
     let command = whole.as_deref().and_then(|rows| command(rows, cols));
+    let change = whole.as_deref().and_then(|rows| change(rows, cols));
     let body = whole.map(|rows| {
         let dashes = between(&rows, cols);
         let lines = rows.iter().enumerate().filter(|(k, _)| dashes.is_none_or(|(open, close)| *k != open && *k != close)).map(|(_, t)| {
@@ -412,7 +431,7 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
         });
         lines.collect::<Vec<_>>().join("\n").trim_matches('\n').to_owned()
     });
-    Some(Menu { question, answers, body, command, size: screen.size() })
+    Some(Menu { question, answers, body, command, change, size: screen.size() })
 }
 
 /// The command in a dialog of exactly this form: its name, what Claude says
@@ -432,13 +451,106 @@ fn command(rows: &[String], cols: usize) -> Option<(String, String)> {
     if lines.iter().all(|t| t.trim().is_empty()) || lines.iter().any(|t| t.starts_with('│')) {
         return None;
     }
-    // Said in sentences: where the screen broke one, it goes on. A long one
-    // has a bar, too.
-    let about = |rows: &[String]| {
-        let rows: Vec<String> = rows.iter().map(|t| if t.trim_start().starts_with('│') { t.replacen('│', " ", 1) } else { t.clone() }).collect();
-        rows.split(|t| t.trim().is_empty()).filter(|said| !said.is_empty()).map(|said| joined(said.iter().map(String::as_str), cols)).collect::<Vec<_>>()
-    };
-    Some((lines.join("\n"), [about(&rows[named + 1..open]), about(&rows[close + 1..])].concat().join("\n")))
+    Some((lines.join("\n"), [sentences(&rows[named + 1..open], cols), sentences(&rows[close + 1..], cols)].concat().join("\n")))
+}
+
+/// What a dialog says in sentences: where the screen broke one, it goes on.
+/// A long one has a bar before each row.
+fn sentences(rows: &[String], cols: usize) -> Vec<String> {
+    let rows: Vec<String> = rows.iter().map(|t| if t.trim_start().starts_with('│') { t.replacen('│', " ", 1) } else { t.clone() }).collect();
+    rows.split(|t| t.trim().is_empty()).filter(|said| !said.is_empty()).map(|said| joined(said.iter().map(String::as_str), cols)).collect()
+}
+
+/// A place in a file that changes: the numbers its first line has before and
+/// after the change, and its lines by their signs.
+struct Place {
+    old: u64,
+    now: u64,
+    lines: Vec<(char, String)>,
+}
+
+/// The change in a dialog of exactly this form: its name, the file, and the
+/// file's lines between two dashed rows, each with its number and, but for a
+/// new file, its sign. A line wider than the screen goes on in the next row,
+/// with no number there. `None` where a row is not what follows from the ones
+/// before it, or may hide a space at its end that nobody can tell: such a
+/// dialog is shown as it is.
+fn change(rows: &[String], cols: usize) -> Option<Change> {
+    let (open, close) = between(rows, cols)?;
+    let above: Vec<&str> = rows[..open].iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+    let &[title, path] = above.as_slice() else { return None };
+    let new = title == "Create file";
+    let whole = new || title == "Overwrite file";
+    if !whole && title != "Edit file" {
+        return None;
+    }
+    let mut places: Vec<Place> = Vec::new();
+    let (mut old, mut now) = (1u64, 1u64);
+    // Where the numbers of a place end, and the row above.
+    let (mut end, mut last) = (None, "");
+    // Whether a row hides spaces at its end, and whether one is full.
+    let (mut hides, mut full) = (false, false);
+    for row in &rows[open + 1..close] {
+        if end.is_some() && !new && matches!(row.as_str(), "..." | " ...") {
+            end = None;
+            continue;
+        }
+        let first = end.is_none();
+        let at = end.unwrap_or_else(|| row.len() - row.trim_start_matches(' ').trim_start_matches(|c: char| c.is_ascii_digit()).len());
+        end = Some(at);
+        let number = row.get(..at)?.trim_start_matches(' ');
+        // An empty line's row ends with its number.
+        let rest = row.get(at..).filter(|rest| !rest.is_empty()).unwrap_or(" ").strip_prefix(' ')?;
+        let sign = if new { '+' } else { rest.chars().next().unwrap_or(' ') };
+        let text = if new { rest } else { rest.strip_prefix(sign).unwrap_or_default() };
+        if !matches!(sign, ' ' | '+' | '-') || number.len() > 9 || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if number.is_empty() {
+            let (before, line) = places.last_mut().filter(|_| !first)?.lines.last_mut()?;
+            // What is written whole leaves the last column free.
+            let free = (cols - usize::from(whole)).checked_sub(wide(last))?;
+            let narrow = last.is_ascii() && vt::graphemes(text).next().is_some_and(|one| vt::cluster_width(one) == 1);
+            if *before != sign || text.is_empty() || (free > 0 && !narrow) {
+                return None;
+            }
+            (hides, full) = (hides || free > 0, full || free == 0);
+            line.push_str(&" ".repeat(free));
+            line.push_str(text);
+        } else {
+            let number: u64 = number.parse().ok()?;
+            if first {
+                // What came before moves the lines after it.
+                let (from, to) = if sign == '-' { (number, (number + now).checked_sub(old)?) } else { ((number + old).checked_sub(now)?, number) };
+                if from < old || to < now {
+                    return None;
+                }
+                (old, now) = (from, to);
+                places.push(Place { old, now, lines: Vec::new() });
+            }
+            if number != if sign == '-' { old } else { now } {
+                return None;
+            }
+            (old, now) = (old + u64::from(sign != '+'), now + u64::from(sign != '-'));
+            places.last_mut()?.lines.push((sign, text.to_owned()));
+        }
+        last = row;
+    }
+    // How wide a row may be, one of them has to show. A new file with nothing
+    // in it says so where its first line would be.
+    let lines = || places.iter().flat_map(|place| &place.lines);
+    if (hides && !full) || lines().all(|(sign, _)| *sign == ' ') || (new && lines().map(|(_, text)| text.as_str()).eq(["(No content)"])) {
+        return None;
+    }
+    let name = |side: &str| if path.starts_with(['/', '~']) { path.to_owned() } else { format!("{side}/{path}") };
+    let mut diff = format!("--- {}\n+++ {}\n", if new { "/dev/null".to_owned() } else { name("a") }, name("b"));
+    for Place { old, now, lines } in &places {
+        let but = |sign: char| lines.iter().filter(|(one, _)| *one != sign).count() as u64;
+        let (olds, nows) = (but('+'), but('-'));
+        diff += &format!("@@ -{},{olds} +{},{nows} @@\n", old - u64::from(olds == 0), now - u64::from(nows == 0));
+        diff.extend(lines.iter().flat_map(|(sign, text)| [sign.to_string(), text.clone(), "\n".to_owned()]));
+    }
+    Some(Change { path: path.to_owned(), diff, about: sentences(&rows[close + 1..], cols).join("\n"), whole })
 }
 
 #[cfg(test)]
@@ -692,6 +804,45 @@ mod tests {
     }
 
     const KEYS: &str = "tab to amend · esc to cancel";
+
+    #[test]
+    fn a_change_is_read_from_its_rows_only_where_they_leave_nothing_open() {
+        let dialog = |title: &str, rows: &str| asked(44, &format!(" {title}\n a.txt\n\n╌\n{rows}\n╌\n\n │ Elsewhere than the project\n\n Do you want to make this edit to a.txt?"), KEYS);
+        let read = |title: &str, rows: &str| dialog(title, rows).change.map(|change| change.diff);
+        // Its own lines look like those of a diff, one is empty.
+        let change = dialog("Edit file", " 1  select 0;\n 2 --- drop table a;\n 2 +++i;\n 3 +@@ -1,2 +1,2 @@\n 4  select 1;\n 5").change.unwrap();
+        assert_eq!((change.path.as_str(), change.about.as_str(), change.whole), ("a.txt", "Elsewhere than the project", false));
+        assert_eq!(change.diff, "--- a/a.txt\n+++ b/a.txt\n@@ -1,4 +1,5 @@\n select 0;\n--- drop table a;\n+++i;\n+@@ -1,2 +1,2 @@\n select 1;\n \n");
+        // In two places, the second further down by what the first added.
+        let two = read("Edit file", "  8  h\n  9 +new\n 10  i\n...\n  99  x\n  99 -y\n 100 +z");
+        assert_eq!(two.as_deref(), Some("--- a/a.txt\n+++ b/a.txt\n@@ -8,2 +8,3 @@\n h\n+new\n i\n@@ -98,2 +99,2 @@\n x\n-y\n+z\n"));
+        // A file written whole has a column more before its numbers, and a
+        // new one no signs.
+        let new = read("Create file", "  1 one\n  2\n  3   three");
+        assert_eq!(new.as_deref(), Some("--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1,3 @@\n+one\n+\n+  three\n"));
+        // Lines wider than the screen: the one row is full, the other hides
+        // the space it ends with.
+        let (long, spaced) = (format!("{}{}", "a".repeat(39), "b".repeat(9)), format!("{} {}", "c".repeat(37), "d".repeat(9)));
+        let rows = |sign: char, line: &str| format!("  1 {sign}{}\n    {sign}{}", line[..38].trim_end(), &line[38..]);
+        let over = read("Overwrite file", &format!("{}\n{}", rows('-', &long), rows('+', &spaced)));
+        assert_eq!(over.unwrap(), format!("--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-{long}\n+{spaced}\n"));
+        // None that is full: nobody can tell how wide a row may be. Nor
+        // whether a wide letter had no room, or a space stands before it.
+        for (title, rows) in [
+            ("Overwrite file", format!("  1 -a\n{}", rows('+', &spaced))),
+            ("Create file", format!("  1 {}\n    b\n  2 {}\n    語", "a".repeat(39), "a".repeat(38))),
+            // Neither is a row that does not follow, or that is none of the
+            // file's.
+            ("Edit file", " 1  a\n 3 +b".into()),
+            ("Edit file", " 1  a\n 2 -b\n   \\ No newline at end of file\n 2 +b".into()),
+            ("Edit file", " 1  a\n 2  b".into()),
+            ("Edit file · from the general-purpose agent", " 1 +a".into()),
+            ("Create file", "  1 (No content)".into()),
+        ] {
+            let menu = dialog(title, &rows);
+            assert!(menu.change.is_none() && menu.body.is_some(), "{title}: {rows}");
+        }
+    }
 
     #[test]
     fn a_dialog_that_leaves_something_out_is_not_whole() {
