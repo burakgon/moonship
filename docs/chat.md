@@ -860,7 +860,10 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      made yet comes from (the head's `fork`), else in
                                                                      any the journal names that has the record of the
                                                                      message after it (a message typed in the Terminal
-                                                                     by `u-RECORD`)
+                                                                     by `u-RECORD`). Pi's (0.38) by the row of its
+                                                                     file that turn or the message after it is named
+                                                                     by (`t-ROW`, `u-ROW`), or, for a turn of a chat's
+                                                                     own, by when it ran
 
 The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory" and "rules"
 for Claude Code and Codex; "agents" for every agent that keeps its sub-agents in files, which are all but Pi and Cline,
@@ -981,8 +984,8 @@ one file; any other is written beside it and put in its place. What a change lef
 
 A chat begun as a copy of another of this computer, up to the end of a turn (0.29): `chat:AGENT --from CHAT --at ITEM`
 (ITEM an answer, or a turn) forks it, the same agent going on from its own copy of the conversation (Claude Code
-`--resume --fork-session --resume-session-at`, Codex `thread/fork` with the turns after left out); `--as side` makes it a
-side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
+`--resume --fork-session --resume-session-at`, Codex `thread/fork` with the turns after left out, Pi, since 0.38,
+`--fork FILE`); `--as side` makes it a side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
 told what was said with its first message (the first message whole, the last four turns whole, each turn between in a
 line with the files it changed, at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
 `ms/fork-…` at the turn's commit with its files laid over. A copy the same agent goes on with has the model and the
@@ -994,6 +997,9 @@ is one for as long as the agent's program there runs, whichever follower serves 
 what was said, `{"key","do":"copy","at":ITEM,"from":N}` → `{"re","items":[…],"copy"?:{…}}`: the items from the `from`th on,
 at most about 1 MB of them, and with the last ones what the copy begins with. Nothing is typed in the Terminal, and the
 agent there may work on.
+Pi always copies all of a file, and closes the last line of the one it is given. So the conversation's own is only read:
+what is on the way to the answer goes into a file of the new chat's (`chats/CHAT/pi.jsonl`), of which Pi makes its copy as
+it starts, and which goes then. The head's `file` is where Pi said that it keeps the chat's conversation.
 Antigravity forks nothing: `--as continue` only. Its journal's `title` says where it comes from: "Fork of …",
 "Side question", "Continued: …". `moonship chat rewind ID MESSAGE [--files]`, `undo ID`, `turns ID` and `brief ID` do the
 same from a shell outside Moonship.

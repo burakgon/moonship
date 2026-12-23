@@ -13,6 +13,7 @@ use strict;
 use warnings;
 use Cwd qw(getcwd);
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+use FindBin qw($RealBin);
 use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP;
@@ -27,6 +28,8 @@ my @models = (
     { provider => 'stand', id => 'argon', name => 'Argon', reasoning => JSON::PP::false, input => ['text'], contextWindow => 100000 },
 );
 if ("@ARGV" =~ /--mode rpc/) {
+    # As a chat's own it is the other stand-in, where a test put that beside it.
+    exec "$RealBin/pi-rpc", @ARGV if -x "$RealBin/pi-rpc";
     while (my $in = <STDIN>) {
         my $asked = $json->decode($in);
         print $json->encode({ type => 'response', command => $asked->{type}, success => JSON::PP::true, data => { models => \@models } }), "\n";
@@ -41,17 +44,22 @@ for my $at (0 .. $#ARGV - 1) {
 my $folder = getcwd();
 (my $safe = $folder) =~ s{^/}{};
 $safe =~ s{[/\\:]}{-}g;
-my $dir = "$home/.pi/agent/sessions/--$safe--";
+my $own = $ENV{PI_CODING_AGENT_DIR} // "$home/.pi/agent";
+my $dir = "$own/sessions/--$safe--";
 system('mkdir', '-p', $dir);
-my $file = "$dir/2026-12-19T09-00-00-000Z_$id.jsonl";
+# One that is there it goes on with, whoever began it: Pi finds it by its id.
+opendir my $all, $dir or die "$dir: $!";
+my ($begun) = grep { /_\Q$id\E\.jsonl\z/ } readdir $all;
+my $file = "$dir/" . ($begun // "2026-12-19T09-00-00-000Z_$id.jsonl");
 sub noted { my ($name, $text) = @_; open my $out, '>>', "$home/$name" or die; print $out "$text\n"; close $out }
 
-# The conversation: its rows, each by its id, and the one it ends at.
+# The conversation: its rows, each by its id, and the one it ends at. No two of any have one id.
 my (@rows, %row, $leaf, $there);
+my $named = 0;
 sub head { return { type => 'session', version => 3, id => $id, timestamp => '2026-12-19T09:00:00.000Z', cwd => $folder } }
 sub entry {
     my ($entry) = @_;
-    my $added = { id => sprintf('t%07d', @rows + 1), parentId => $leaf, timestamp => '2026-12-19T09:00:01.000Z', %$entry };
+    my $added = { id => sprintf('t%07d', ++$named), parentId => $leaf, timestamp => '2026-12-19T09:00:01.000Z', %$entry };
     push @rows, $added;
     $row{ $leaf = $added->{id} } = $added;
     # Nothing is there before something is said.
@@ -161,7 +169,7 @@ sub load {
     ($why) = @_;
     # One of another's by that name is not it.
     my ($in, $first);
-    $first = <$in> if open($in, '<', "$home/.pi/agent/extensions/moonship.js");
+    $first = <$in> if open($in, '<', "$own/extensions/moonship.js");
     $loaded = ($first // '') =~ /moonship skill setup/ && !-e "$home/pi-keeps-out" && ($ENV{MOONSHIP_TERMINAL} // '') =~ /^\d+$/;
     comes();
 }
@@ -292,7 +300,7 @@ sub entered {
     # command (interactive-mode.js). Told where it ran, not run.
     (my $trimmed = $text) =~ s/^\s+|\s+$//g;
     noted('pi-typed', $trimmed =~ s/\n/\\n/gr);
-    if ($trimmed =~ m{^/(new|compact|model|thinking|reload|tree|stop)(?: +(.*))?$}s) {
+    if ($trimmed =~ m{^/(new|compact|model|thinking|name|reload|tree|stop)(?: +(.*))?$}s) {
         my ($command, $rest) = ($1, $2 // '');
         return anew('new') if $command eq 'new';
         # As Ctrl+Z in Pi: the shell has the Terminal until `fg`.
@@ -304,6 +312,7 @@ sub entered {
             print "\e[?2004h";
             return shown('back in front');
         }
+        return entry({ type => 'session_info', name => $rest }) if $command eq 'name';
         return shown("Wait for the current response to finish before $command.") if $does;
         if ($command eq 'compact') {
             my $not = compacts($rest);
@@ -344,7 +353,7 @@ if (open my $in, '<', $file) {
     <$in>;
     @rows = map { $json->decode($_) } <$in>;
     %row = map { $_->{id} => $_ } @rows;
-    ($leaf, $there) = ($rows[-1]{id}, 1);
+    ($leaf, $there, $named) = ($rows[-1]{id}, 1, scalar @rows);
 } else {
     entry({ type => 'session_info', name => '' });
 }

@@ -142,7 +142,7 @@ pub(super) fn soon(mut is: impl FnMut() -> bool, what: &str) {
 fn a_fork_in_a_workspace_of_its_own_has_the_files_as_a_turn_in_the_terminal_left_them() {
     let ms = agents();
     let folder = repository(&ms);
-    for (n, agent) in ["claude", "codex"].into_iter().enumerate() {
+    for (n, agent) in ["claude", "codex", "pi"].into_iter().enumerate() {
         let id = terminal(&ms, agent);
         writes(&ms, &id, "notes.txt", &format!("{agent} one"));
         kept(&ms, 2 * n + 1);

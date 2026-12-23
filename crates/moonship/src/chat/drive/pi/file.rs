@@ -649,7 +649,8 @@ pub fn file_there(pid: crate::sys::Pid, session: &str, folder: &str) -> Option<P
     file_in(sessions_of(folder, home_of(pid), variable(pid, SESSIONS))?, session)
 }
 
-fn file_in(dir: PathBuf, session: &str) -> Option<PathBuf> {
+/// The file of conversation `session` in `dir`, or in a folder beside it.
+pub(super) fn file_in(dir: PathBuf, session: &str) -> Option<PathBuf> {
     if session.is_empty() {
         return None;
     }
@@ -665,7 +666,7 @@ fn file_in(dir: PathBuf, session: &str) -> Option<PathBuf> {
 }
 
 /// A line of the file, as what it says.
-fn row(line: &[u8]) -> Option<J> {
+pub(super) fn row(line: &[u8]) -> Option<J> {
     std::str::from_utf8(line).ok().and_then(J::parse_agent)
 }
 
@@ -787,6 +788,11 @@ impl Grow {
         self.rows.all.len()
     }
 
+    /// The row the conversation ends at.
+    pub fn end(&self) -> Option<&str> {
+        self.rows.end.as_deref()
+    }
+
     /// Reads anew what is on the way to where the conversation ends.
     fn along(&self, said: &mut Said, folder: &str, book: &Book, file: &mut std::fs::File, size: u64) {
         let title = said.title.take();
@@ -813,7 +819,7 @@ impl Grow {
 /// Gives `each` every line of `file` that is whole, with where it begins:
 /// the first at `begins`, whose beginning `partial` has already. What is
 /// left of the last waits in `partial`. How much was read.
-fn lines(file: &mut impl Read, begins: u64, partial: &mut Vec<u8>, mut each: impl FnMut(u64, &[u8])) -> u64 {
+pub(super) fn lines(file: &mut impl Read, begins: u64, partial: &mut Vec<u8>, mut each: impl FnMut(u64, &[u8])) -> u64 {
     let (mut at, mut all) = (begins, 0);
     let mut buffer = vec![0u8; CHUNK];
     loop {

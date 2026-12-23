@@ -3,13 +3,14 @@
 //! the next message, so that the conversation they had stays whole for an
 //! undo: Claude Code goes on from a record of its transcript
 //! (`--resume --fork-session --resume-session-at`), which is only ever
-//! read here; Codex from a turn (`thread/fork` with `lastTurnId`).
+//! read here; Codex from a turn (`thread/fork` with `lastTurnId`); Pi makes
+//! one as it starts, of a file that ends there (`drive::pi::copy`).
 
 use crate::chat::js::J;
 
 /// A conversation of the agent's that a chat begins as a copy of, up to
-/// `at` of it (Claude Code's record, Codex's turn); none, to begin anew
-/// without what came before.
+/// `at` of it (Claude Code's record, Codex's turn, the last row of Pi's);
+/// none, to begin anew without what came before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fork {
     pub from: String,

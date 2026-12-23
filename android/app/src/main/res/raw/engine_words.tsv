@@ -72,6 +72,7 @@ Claude Code is not installed on this computer.	Claude Code bu bilgisayarda kurul
 Codex is not installed on this computer.	Codex bu bilgisayarda kurulu değil.
 Claude Code still runs in the Terminal this chat came from.	Claude Code bu sohbetin geldiği Terminal’de hâlâ çalışıyor.
 Claude Code has no record of this conversation on this computer: it goes on without what was said before.	Claude Code’un bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.
+Pi has no record of this conversation on this computer: it goes on without what was said before.	Pi’nin bu bilgisayarda bu konuşmaya dair kaydı yok: daha önce söylenenler olmadan sürüyor.
 Claude is overloaded right now. Try again in a moment.	Claude şu an çok yoğun. Biraz sonra yeniden deneyin.
 Claude Code ended unexpectedly (%s).	Claude Code beklenmedik biçimde sona erdi (%s).
 Claude Code did not start (%s).	Claude Code başlamadı (%s).
@@ -404,6 +405,7 @@ That conversation has not begun at Claude Code yet.	O konuşma henüz Claude Cod
 Claude Code has no record of that answer on this computer.	Claude Code bu bilgisayarda o yanıtın kaydını tutmuyor.
 That conversation has not begun at Codex yet.	O konuşma henüz Codex içinde başlamadı.
 Codex has no record of that turn.	Codex o turun kaydını tutmuyor.
+Pi has no record of that answer on this computer.	Pi bu bilgisayarda o yanıtın kaydını tutmuyor.
 %s cannot fork a conversation.	%s bir konuşmayı fork’layamaz.
 Side question	Yan soru
 Continued: %s	Sürdürülen: %s
@@ -442,6 +444,7 @@ Extra high	Çok yüksek
 It has ended already, or cannot be stopped alone.	Zaten bitti ya da tek başına durdurulamıyor.
 Claude Code goes on from there with the next message: send it, then show the Terminal.	Claude Code bir sonraki mesajla oradan devam eder: mesajı gönderin, sonra Terminal’i gösterin.
 Codex goes on from there with the next message: send it, then show the Terminal.	Codex bir sonraki mesajla oradan devam eder: mesajı gönderin, sonra Terminal’i gösterin.
+Pi goes on from there with the next message: send it, then show the Terminal.	Pi bir sonraki mesajla oradan devam eder: mesajı gönderin, sonra Terminal’i gösterin.
 Codex is working: stop it first.	Codex çalışıyor: önce durdurun.
 Pi is working: stop it first.	Pi çalışıyor: önce durdurun.
 %s is working: stop it first.	%s çalışıyor: önce durdurun.

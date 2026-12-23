@@ -22,6 +22,7 @@ mod modded;
 mod names;
 mod own;
 mod pi;
+mod pi_copies;
 mod pi_there;
 mod pictures;
 mod review;

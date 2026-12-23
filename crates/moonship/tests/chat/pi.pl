@@ -1,10 +1,13 @@
 #!/usr/bin/perl
 # A stand-in for Pi in RPC mode (`pi --mode rpc`): JSON lines as Pi 1.10's docs/rpc.md, rpc-commands.md
 # and json.md tell them, doing what the first word of each prompt asks, and writing its file of the
-# conversation as Pi does (docs/session-format.md).
+# conversation as Pi does (docs/session-format.md). A copy of another (`--fork FILE`) it makes as Pi
+# 1.11.0 does (`SessionManager.forkFrom`). `pi.log` in the home says how it was begun and what was said
+# in the conversation it began in (`holds`) or as a copy of (`copied`), then what it is told.
 use strict;
 use warnings;
 use JSON::PP;
+use Time::HiRes qw(time);
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 sub logged { open my $log, '>>', "$ENV{HOME}/pi.log" or return; print $log "@_\n"; close $log }
@@ -20,23 +23,62 @@ my $file = do {
     my ($found) = opendir($d, $dir) ? grep { /_\Q$session\E\.jsonl$/ } readdir($d) : ();
     $found ? "$dir/$found" : "$dir/2026-12-19T10-00-00-000Z_$session.jsonl";
 };
-my ($model, $level, $entries) = ('stand/neon', 'medium', 0);
-sub entry {
-    my ($entry) = @_;
-    system('mkdir', '-p', $dir);
-    my $new = !-e $file;
-    open my $out, '>>', $file or return;
-    print $out $json->encode({ type => 'session', version => 3, id => $session, timestamp => '2026-12-19T10:00:00.000Z', cwd => $folder }), "\n" if $new;
-    $entries++;
-    print $out $json->encode({ id => sprintf('e%07x', $entries + $$ * 16), timestamp => '2026-12-19T10:00:01.000Z', %$entry }), "\n";
-    close $out;
-}
-sub out { print $json->encode($_[0]), "\n" }
-sub respond { my ($in, $data, $ok) = @_; out({ type => 'response', command => $in->{type}, success => $ok // JSON::PP::true, (defined $in->{id} ? (id => $in->{id}) : ()), (defined $data ? (data => $data) : ()) }) }
 my @models = (
     { provider => 'stand', id => 'neon', name => 'Neon', input => ['text', 'image'], contextWindow => 200000 },
     { provider => 'stand', id => 'argon', name => 'Argon', input => ['text'], contextWindow => 100000 },
 );
+my ($model, $level, $name, $leaf, %row) = ('stand/neon', 'medium');
+sub now { my $now = time; my @at = gmtime $now; return sprintf '%04d-%02d-%02dT%02d:%02d:%02d.%03dZ', $at[5] + 1900, $at[4] + 1, @at[3, 2, 1, 0], ($now - int $now) * 1000 }
+sub written {
+    my @lines = @_;
+    system('mkdir', '-p', $dir);
+    open my $out, '>>', $file or die "$file: $!";
+    print $out map { $json->encode($_) . "\n" } @lines;
+    close $out;
+}
+sub head { return { type => 'session', version => 3, id => $session, timestamp => now(), cwd => $folder, @_ } }
+sub entry {
+    my ($entry) = @_;
+    my $id;
+    do { $id = sprintf 'e%07x', rand 1 << 28 } while $row{$id};
+    my $added = { id => $id, parentId => $leaf, timestamp => now(), %$entry };
+    written(-e $file ? () : head(), $added);
+    $row{ $leaf = $id } = $added;
+}
+# The rows of a file. One whose last line is not finished gets its end, whoever writes it.
+sub rows {
+    my ($path) = @_;
+    open my $in, '<', $path or return;
+    my @lines = <$in>;
+    close $in;
+    if (@lines && $lines[-1] !~ /\n\z/) { open my $out, '>>', $path or die "$path: $!"; print $out "\n" }
+    return grep { ref } map { eval { $json->decode($_) } } @lines;
+}
+sub dies { print STDERR "$_[0]\n"; exit 1 }
+my ($from) = map { $ARGV[$_] eq '--fork' ? $ARGV[$_ + 1] : () } 0 .. $#ARGV - 1;
+if (defined $from) {
+    dies("Session already exists with id '$session'") if -e $file;
+    my ($first, @copied) = rows($from);
+    dies("Error: Cannot fork: source session file is empty or invalid: $from") if !$first || $first->{type} ne 'session';
+    written(head(parentSession => $from), grep { $_->{type} ne 'session' } @copied);
+}
+if (-e $file) {
+    for (grep { $_->{type} ne 'session' } rows($file)) { $row{ $leaf = $_->{id} } = $_ }
+    my @way;
+    for (my $at = $leaf; defined $at; $at = $row{$at}{parentId}) { unshift @way, $row{$at} }
+    my @said;
+    for my $row (@way) {
+        my $message = $row->{message} // {};
+        my $used = $row->{type} eq 'model_change' ? "$row->{provider}/$row->{modelId}" : join '/', $message->{provider} // '', $message->{model} // '';
+        $model = $used if grep { "$_->{provider}/$_->{id}" eq $used } @models;
+        $name = $row->{name} if $row->{type} eq 'session_info';
+        push @said, map { $_->{text} // () } @{ $message->{content} } if ref $message->{content};
+        push @said, "!$message->{command}" if defined $message->{command};
+    }
+    logged(defined $from ? 'copied' : 'holds', $json->encode(\@said));
+}
+sub out { print $json->encode($_[0]), "\n" }
+sub respond { my ($in, $data, $ok) = @_; out({ type => 'response', command => $in->{type}, success => $ok // JSON::PP::true, (defined $in->{id} ? (id => $in->{id}) : ()), (defined $data ? (data => $data) : ()) }) }
 my (@later, @steering);
 sub take {
     return shift @later if @later;
@@ -71,7 +113,7 @@ while (defined(my $in = take())) {
     if ($type eq 'get_state') {
         my ($provider, $id) = split m{/}, $model;
         my ($described) = grep { $_->{provider} eq $provider && $_->{id} eq $id } @models;
-        respond($in, { model => $described, thinkingLevel => $level, isStreaming => JSON::PP::false, isCompacting => JSON::PP::false, sessionFile => $file, sessionId => $session, messageCount => 0 });
+        respond($in, { model => $described, thinkingLevel => $level, isStreaming => JSON::PP::false, isCompacting => JSON::PP::false, sessionFile => $file, sessionId => $session, (defined $name ? (sessionName => $name) : ()), messageCount => 0 });
     } elsif ($type eq 'get_available_models') {
         respond($in, { models => \@models });
     } elsif ($type eq 'get_available_thinking_levels') {
@@ -91,6 +133,11 @@ while (defined(my $in = take())) {
         $level = $in->{level};
         logged('level', $level);
         respond($in);
+    } elsif ($type eq 'set_session_name') {
+        $name = $in->{name};
+        entry({ type => 'session_info', name => $name });
+        out({ type => 'session_info_changed', name => $name });
+        respond($in);
     } elsif ($type eq 'clear_queue') {
         respond($in, { steering => [@steering], followUp => [] });
         logged('cleared', @steering);
@@ -98,6 +145,7 @@ while (defined(my $in = take())) {
     } elsif ($type eq 'bash') {
         logged('bash', $in->{command}, $in->{excludeFromContext} ? 'hidden' : 'shown');
         out({ type => 'bash_execution_update', id => $in->{id}, delta => "ran $in->{command}\n" });
+        entry({ type => 'message', message => { role => 'bashExecution', command => $in->{command}, output => "ran $in->{command}\n", exitCode => 0, cancelled => JSON::PP::false, truncated => JSON::PP::false, excludeFromContext => $in->{excludeFromContext} } });
         respond($in, { output => "ran $in->{command}\n", exitCode => 0, cancelled => JSON::PP::false, truncated => JSON::PP::false });
     } elsif ($type eq 'abort') {
         respond($in);

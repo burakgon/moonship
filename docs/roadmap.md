@@ -61,8 +61,8 @@ order can change. Tell us in an
   its chat has **Continue with Another Agent…** alone.
 - A Codex conversation goes back to a message that began a turn, not to one
   you added while it worked.
-- A chat of Pi has no **Fork** and no **Ask on the Side** yet, only
-  **Continue with Another Agent…**.
+- A chat started with Pi has no **Edit from Here** and no **New
+  Conversation** yet: the chat of a Pi in a terminal has both.
 - Where Codex begins an answer again with no message sent into its turn,
   the chat says nothing of it.
 - An agent typed into a shell and stopped with Ctrl-Z while another program

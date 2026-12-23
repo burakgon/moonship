@@ -489,6 +489,8 @@ pub struct Copied {
     /// The one of them its last turn was told in: the agent knows the turn
     /// by its name there, whatever a copy calls it.
     pub within: Option<String>,
+    /// When the turn after it began, by the clock.
+    pub until: Option<f64>,
 }
 
 impl Copied {
@@ -500,13 +502,16 @@ impl Copied {
                 rest.set(key, value.as_str());
             }
         }
+        if let Some(until) = self.until {
+            rest.set("until", until);
+        }
         rest
     }
 
     /// What `rest` and its `items` were told of.
     pub fn of(rest: &J, items: Vec<J>) -> Option<Copied> {
         let word = |key: &str| rest.str(key).map(str::to_owned);
-        Some(Copied { head: rest.get("head")?.clone(), items, turn: word("turn")?, next: word("next"), after: word("after"), within: word("within"), sessions: rest.arr("sessions").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect() })
+        Some(Copied { head: rest.get("head")?.clone(), items, turn: word("turn")?, next: word("next"), after: word("after"), within: word("within"), sessions: rest.arr("sessions").iter().filter_map(|s| s.as_str().map(str::to_owned)).collect(), until: rest.num("until") })
     }
 }
 
@@ -600,6 +605,7 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     let of_chat = |i: &&J| i.str("kind") == Some("user") && i.str("id").is_some_and(|id| !id.starts_with("u-"));
     let begun = after.filter(of_chat).and_then(|_| items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn));
     let after_id = begun.or(after).and_then(|i| i.str("id")).map(str::to_owned);
+    let until = begun.or(after).and_then(|i| i.num("began"));
     let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
     let kept = items
         .into_iter()
@@ -610,7 +616,7 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
         .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
         .collect();
     let within = within.remove(&turn);
-    Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions, within })
+    Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions, within, until })
 }
 
 /// Whether `item` is the note under which another conversation begins, as

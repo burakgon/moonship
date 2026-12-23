@@ -14,10 +14,12 @@
 //! Pi keeps no Moonship trust card: in RPC mode it reads a project's own
 //! files only where Pi itself was told to trust them.
 
+pub mod copy;
 pub mod file;
 pub mod follow;
 mod line;
 
+use super::back::Fork;
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::agents::Agent;
@@ -136,6 +138,9 @@ pub struct Pi {
     model: Option<String>,
     effort: Option<String>,
     process: Option<Process>,
+    /// What the chat is called, until Pi has made the copy it begins as: it
+    /// does as it starts (`copy`).
+    fork: Option<String>,
     /// The Terminal's Pi this chat came from: it goes first.
     after: Option<i32>,
     after_since: Option<Instant>,
@@ -208,6 +213,7 @@ impl Pi {
             model,
             effort,
             process: None,
+            fork: None,
             after: None,
             after_since: None,
             ready: false,
@@ -253,6 +259,37 @@ impl Pi {
         self.after_since = pid.map(|_| Instant::now());
     }
 
+    /// Begins as a copy of another conversation up to an answer of it, as
+    /// the chat's `head` says.
+    pub fn forked(&mut self, head: &J) {
+        self.fork = Fork::of(head.get("fork")).map(|_| head.str("title").unwrap_or_default().to_owned());
+    }
+
+    /// The words that begin Pi in this conversation: with what it makes its
+    /// copy of, where that is not made yet.
+    fn words(&mut self) -> Vec<String> {
+        let mut words = vec!["--session-id".to_owned(), self.session.clone()];
+        if self.fork.is_none() || file::file_of(&self.session, &self.folder).is_some() {
+            return words;
+        }
+        match copy::waiting(&self.chat) {
+            Some(kept) => words.extend(["--fork".to_owned(), kept.display().to_string()]),
+            None => {
+                self.note("warn", "Pi has no record of this conversation on this computer: it goes on without what was said before.");
+                self.copied();
+            }
+        }
+        words
+    }
+
+    /// Pi has its copy, if it was to make one: what the chat is called then.
+    fn copied(&mut self) -> Option<String> {
+        let title = self.fork.take()?;
+        copy::made(&self.chat);
+        self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        Some(title)
+    }
+
     /// Starts `pi` in RPC mode, and asks it what it is and offers.
     pub fn start(&mut self) -> Result<(), String> {
         if self.process.is_some() {
@@ -270,7 +307,8 @@ impl Pi {
         // What the profile adds comes first.
         command
             .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
-            .args(["--mode", "rpc", "--session-id", &self.session])
+            .args(["--mode", "rpc"])
+            .args(self.words())
             .current_dir(&self.folder)
             .env("PWD", &self.folder);
         self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("Pi did not start ({e}).")).inspect_err(|_| self.events.push(Event::State(J::obj().with("phase", J::Null))))?);
@@ -337,7 +375,7 @@ impl Pi {
     }
 
     fn can(&self) -> J {
-        let mut can = vec![J::from("steer"), J::from("queue"), J::from("compact"), J::from("stop"), J::from("shell")];
+        let mut can = ["steer", "queue", "compact", "stop", "fork", "side", "shell"].map(J::from).to_vec();
         // Pictures go where its model takes them.
         if self.model_now().is_none_or(takes_pictures) {
             can.insert(0, J::from("images"));
@@ -367,12 +405,16 @@ impl Pi {
                     return self.note("bad", &format!("Pi did not start: {error}"));
                 }
                 self.booted = None;
-                if let Some(file) = data.str("sessionFile").filter(|f| f.starts_with('/')) {
-                    self.file = Some(PathBuf::from(file));
-                }
+                let copy = self.copied();
                 if let Some(session) = data.str("sessionId").filter(|s| !s.is_empty() && *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
+                }
+                // Kept for a copy of this one: Pi's profile may keep it
+                // elsewhere than the usual place.
+                if let Some(file) = data.str("sessionFile").filter(|f| f.starts_with('/') && self.file.as_deref() != Some(std::path::Path::new(f))) {
+                    self.file = Some(PathBuf::from(file));
+                    self.events.push(Event::Head(J::obj().with("file", J::obj().with("session", self.session.as_str()).with("path", file))));
                 }
                 if let Some(model) = data.get("model") {
                     self.current = Some(format!("{}/{}", model.str("provider").unwrap_or_default(), model.str("id").unwrap_or_default()));
@@ -386,7 +428,15 @@ impl Pi {
                     self.events.push(Event::State(J::obj().with("signin", if out { J::from(true) } else { J::Null })));
                 }
                 self.thinking = data.str("thinkingLevel").map(str::to_owned);
-                self.named(data.str("sessionName"));
+                match (copy, data.str("sessionName")) {
+                    // The name of what it is a copy of came along: it is
+                    // called as this chat is.
+                    (Some(title), Some(_)) if !title.is_empty() => {
+                        self.call(J::obj().with("type", "set_session_name").with("name", title.as_str()), "name", true);
+                        self.title = Some(title);
+                    }
+                    (_, name) => self.named(name),
+                }
                 // What the person chose, where Pi has another: set first.
                 let mut sets = false;
                 if let Some(model) = self.model.clone().filter(|m| Some(m) != self.current.as_ref())
@@ -973,6 +1023,9 @@ impl Driver for Pi {
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         if self.turn || self.working {
             return Err("Pi is working: stop it first.".into());
+        }
+        if self.fork.is_some() {
+            return Err("Pi goes on from there with the next message: send it, then show the Terminal.".into());
         }
         // Only once this Pi is proven gone does the other start.
         if let Some(mut process) = self.process.take() {

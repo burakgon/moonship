@@ -243,7 +243,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
 /// Whether a chat with `agent` can begin as a copy of another up to an
 /// answer: the one place this is decided. Any agent continues another's.
 pub fn forks(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex")
+    matches!(agent, "claude" | "codex" | "pi")
 }
 
 /// The copy of another chat a new one begins as, if it does. It goes on
@@ -547,7 +547,9 @@ fn program(start: Start) -> Result<(), String> {
                 Some("pi") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::pi::Pi::new(&talk.chat, &place, &session, chosen("model"), chosen("effort")))
+                    let mut pi = drive::pi::Pi::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"));
+                    pi.forked(&talk.head);
+                    Box::new(pi)
                 }
                 Some(agent) if drive::acp::Acp::agent(agent).is_some() => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
@@ -625,11 +627,12 @@ fn program(start: Start) -> Result<(), String> {
                 copy.mark(&mut head);
             }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
+            let mut pi = drive::pi::Pi::new(&chat, &folder, &session, new.model.clone(), new.effort.clone());
+            pi.after(new.after);
+            pi.forked(&talk.head);
             if let Some(copy) = copy {
                 copy.into(&mut talk);
             }
-            let mut pi = drive::pi::Pi::new(&chat, &folder, &session, new.model.clone(), new.effort.clone());
-            pi.after(new.after);
             if new.resume.is_some() {
                 // What was said so far, from Pi's own file of it.
                 talk.import(drive::pi::said(&session, &folder));

@@ -9,13 +9,13 @@ use super::follow::say;
 use super::*;
 
 /// The conversation a Pi begun in these tests has, and a second one's.
-const FIRST: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6";
+pub(super) const FIRST: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6";
 const SECOND: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f7";
 const WENT: &str = "Went back to before “two”. The files stay as they are.";
 
 /// A Moonship whose stand-in tells what was typed into it and asked of it,
 /// where a test fails.
-struct Lab(Moonship);
+pub(super) struct Lab(Moonship);
 
 impl std::ops::Deref for Lab {
     type Target = Moonship;
@@ -33,7 +33,7 @@ impl Drop for Lab {
 }
 
 /// With Moonship's extension set up in Pi, or without it.
-fn lab(extension: bool) -> Lab {
+pub(super) fn lab(extension: bool) -> Lab {
     let ms = agents();
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     if extension {
@@ -50,7 +50,7 @@ fn noted(ms: &Moonship, name: &str) -> String {
 }
 
 /// Of what was typed, the commands; of what was asked, all but the models.
-fn typed(ms: &Moonship) -> Vec<String> {
+pub(super) fn typed(ms: &Moonship) -> Vec<String> {
     noted(ms, "pi-typed").lines().filter(|line| line.starts_with('/')).map(str::to_owned).collect()
 }
 
@@ -64,7 +64,7 @@ fn will(ms: &Moonship, what: &str) {
 }
 
 /// Pi's file of conversation `session`, as it is on the disk.
-fn file(ms: &Moonship, session: &str) -> String {
+pub(super) fn file(ms: &Moonship, session: &str) -> String {
     let folders = std::fs::read_dir(ms.dir.join("home/.pi/agent/sessions")).into_iter().flatten().flatten();
     let files = folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten().flatten());
     files.filter(|file| file.file_name().to_string_lossy().contains(session)).map(|file| std::fs::read_to_string(file.path()).unwrap()).collect()
@@ -77,7 +77,7 @@ fn heard(ms: &Moonship, session: &str) -> Vec<String> {
 }
 
 /// Every conversation there is, as Pi names them.
-fn sessions(ms: &Moonship) -> Vec<String> {
+pub(super) fn sessions(ms: &Moonship) -> Vec<String> {
     let folders = std::fs::read_dir(ms.dir.join("home/.pi/agent/sessions")).into_iter().flatten().flatten();
     let files = folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten().flatten());
     let mut names: Vec<String> = files.filter_map(|file| Some(file.file_name().to_str()?.strip_suffix(".jsonl")?.rsplit('_').next()?.to_owned())).collect();
@@ -86,13 +86,18 @@ fn sessions(ms: &Moonship) -> Vec<String> {
 }
 
 /// A Pi in a Terminal that was told `said` there.
-fn pi(ms: &Moonship, said: &[&str]) -> String {
+pub(super) fn pi(ms: &Moonship, said: &[&str]) -> String {
     pi_in(ms, FIRST, said)
 }
 
 /// The same with a conversation of its own, `session`.
 fn pi_in(ms: &Moonship, session: &str, said: &[&str]) -> String {
-    let id = ms.open(&["pi", "--session-id", session]);
+    pi_as(ms, &["pi", "--session-id", session], said)
+}
+
+/// The same begun with `program`.
+pub(super) fn pi_as(ms: &Moonship, program: &[&str], said: &[&str]) -> String {
+    let id = ms.open(program);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
     for words in said {
         say(ms, &id, words, &format!("You said: {words}"), 1);
@@ -116,7 +121,7 @@ fn talks(ms: &Moonship, id: &str) {
 
 /// Its chat, and all that said until the extension was there, or was known
 /// not to be.
-fn chat(ms: &Moonship, id: &str) -> (Client, String) {
+pub(super) fn chat(ms: &Moonship, id: &str) -> (Client, String) {
     let (mut client, mut first) = Client::reach(ms, id);
     let settled = |line: &str| line.contains(r#""usage":{"#) || line.contains(r#""back":{"#);
     if !first.iter().any(|line| settled(line)) {
@@ -128,7 +133,7 @@ fn chat(ms: &Moonship, id: &str) -> (Client, String) {
 /// Sends `words`, and waits until they are answered and Pi is quiet: the
 /// message's id. A state told for another thing says as well that it is, so
 /// one before the answer is none.
-fn turned(ms: &Moonship, id: &str, client: &mut Client, words: &str) -> String {
+pub(super) fn turned(ms: &Moonship, id: &str, client: &mut Client, words: &str) -> String {
     let sent = send(client, words);
     let answer = format!("You said: {words}\"");
     client.until(|l| l.contains(&answer));
@@ -137,12 +142,12 @@ fn turned(ms: &Moonship, id: &str, client: &mut Client, words: &str) -> String {
 }
 
 /// Everything the conversation holds now, as one who opens it has it.
-fn page(client: &mut Client) -> String {
+pub(super) fn page(client: &mut Client) -> String {
     client.ask(r#"{"do":"page","count":200}"#)
 }
 
 /// Which of `words` it has, as answers to them.
-fn answered<'a>(page: &str, words: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn answered<'a>(page: &str, words: &[&'a str]) -> Vec<&'a str> {
     words.iter().filter(|words| page.contains(&format!("You said: {words}\""))).copied().collect()
 }
 
@@ -156,7 +161,7 @@ fn a_pi_in_its_terminal_goes_back_to_before_a_message_and_undo_has_all_of_it_aga
     let ms = lab(true);
     let id = pi(&ms, &THREE);
     let (mut client, first) = chat(&ms, &id);
-    assert!(first.contains(r#""back","clear","compact""#), "{first}");
+    assert!(first.contains(r#""back","fork","side","clear","compact""#), "{first}");
     let (lines, answer) = back(&mut client, &message(&first, "two"));
     assert!(answer.contains(r#""ok":true"#) && answer.contains(r#""text":"two""#) && answer.contains(&format!(r#""session":"{FIRST}""#)), "{answer}");
     let lines = lines.join("\n");
@@ -500,7 +505,7 @@ fn what_fills_the_context_and_what_it_cost_are_told_with_the_extension_alone() {
 
 /// What `first` or the next lines tell once the chat has Pi's models to
 /// choose from.
-fn listing(client: &mut Client, first: String) -> String {
+pub(super) fn listing(client: &mut Client, first: String) -> String {
     let listed = |line: &str| line.contains(r#"{"id":"stand/argon","name":"Argon","about":"stand"}"#);
     match first.lines().rfind(|line| listed(line)) {
         Some(line) => line.to_owned(),
@@ -526,7 +531,7 @@ fn chosen(lines: &[String], value: &str) -> (bool, bool) {
 }
 
 /// The state a client is told as it comes.
-fn page_state(ms: &Moonship, id: &str) -> String {
+pub(super) fn page_state(ms: &Moonship, id: &str) -> String {
     let (_, first) = Client::hello(ms, id, r#"{"hello":1,"app":"test","last":0}"#);
     first.into_iter().rfind(|line| line.contains(r#""options""#)).unwrap_or_default()
 }
@@ -773,7 +778,7 @@ fn once_quiet(mut ask: impl FnMut() -> String) -> String {
     }
 }
 
-fn until(done: impl Fn() -> bool) {
+pub(super) fn until(done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !done() {
         assert!(Instant::now() < deadline, "it did not come");

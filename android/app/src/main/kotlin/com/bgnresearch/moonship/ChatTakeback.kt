@@ -84,7 +84,7 @@ internal fun ChatRoom.endsTurn(item: ChatItem): Boolean =
 /** How a new chat can go on from this one, once a turn of it has ended. */
 internal val ChatRoom.ways: List<GoOn> get() = goingOn(hello?.chat, hello?.side == true, state?.can.orEmpty(), follows)
 
-/** How a new chat can go on from [chat]: as a copy of it (Claude Code and Codex; Antigravity forks nothing), and with another agent, which is told what was
+/** How a new chat can go on from [chat]: as a copy of it (Claude Code, Codex and Pi; Antigravity forks nothing), and with another agent, which is told what was
  * said. A [side] question ends beside its chat, and nothing goes on from there. A conversation in its agent's own program in a Terminal ([follows]) is no
  * chat a computer keeps: a new one finds it only where it tells that it can be copied. */
 internal fun goingOn(chat: String?, side: Boolean, can: Collection<String>, follows: Boolean): List<GoOn> = when {

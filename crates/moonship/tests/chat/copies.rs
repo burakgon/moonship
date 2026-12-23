@@ -35,7 +35,7 @@ pub(super) fn goes_on(ms: &Moonship, agent: &str, chat: &str, at: &str, how: &[&
 }
 
 /// Sends `words` there and waits for the answer to them.
-fn answered(client: &mut Client, words: &str) -> String {
+pub(super) fn answered(client: &mut Client, words: &str) -> String {
     send(client, words);
     client.until(|l| l.contains(&format!("You said: {words}"))).join("\n")
 }

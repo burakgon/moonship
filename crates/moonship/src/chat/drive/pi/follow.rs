@@ -374,7 +374,7 @@ impl Follow {
     }
 
     fn tell_state(&mut self) {
-        let mut can: Vec<J> = ["queue", "steer", "shell", open::BACK, "clear", "compact"].map(J::from).to_vec();
+        let mut can: Vec<J> = ["queue", "steer", "shell", open::BACK, "fork", "side", "clear", "compact"].map(J::from).to_vec();
         // How full the conversation is, and not what fills it.
         if self.extension.counts(Instant::now()) {
             can.push(J::from("room"));
@@ -396,7 +396,12 @@ impl Follow {
         if !options.is_empty() {
             state.set("options", J::Arr(options));
         }
-        for (what, told) in [("context", super::room(&self.extension.state)), ("usage", super::took(&self.extension.state)), (open::BACK, self.no_way_back(Instant::now()))] {
+        // For a copy of it: the chat shows none of this.
+        let file = self.grow.path.as_ref().map(|path| {
+            let file = J::obj().with("session", self.told.session.as_str()).with("path", path.display().to_string());
+            self.grow.end().map_or(file.clone(), |end| file.with("end", end))
+        });
+        for (what, told) in [("context", super::room(&self.extension.state)), ("usage", super::took(&self.extension.state)), (open::BACK, self.no_way_back(Instant::now())), ("file", file)] {
             state.set(what, told.unwrap_or(J::Null));
         }
         if state.text() != self.state.text() {

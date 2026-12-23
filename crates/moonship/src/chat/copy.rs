@@ -107,7 +107,12 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     if kind != "continue" && theirs != agent {
         return Err("A fork goes on with the same agent: continue with another agent instead.".into());
     }
-    let fork = fork_of(&copied, kind, agent, &name, None)?;
+    let fork = match (kind, agent) {
+        // Of a file that ends there, kept for it now: the conversation may
+        // go on before Pi begins.
+        ("side" | "fork" | "own", "pi") => Some(super::drive::pi::copy::keep(&copied, chat)?),
+        _ => fork_of(&copied, kind, agent, &name, None)?,
+    };
     let place = copied.head.str("folder").unwrap_or(folder.as_str()).to_owned();
     let carry = (kind == "continue").then(|| super::brief::brief(&name, &place, &copied.items));
     let mut branch = None;
@@ -115,7 +120,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
         // The files of what is said in a Terminal are kept by the agent's
         // own name of the conversation.
         let kept = if there { super::kept::name(&theirs, copied.head.str("session").unwrap_or_default()).unwrap_or_default() } else { from.to_owned() };
-        let (made, named) = own_workspace(&kept, &copied, &place, chat)?;
+        let (made, named) = own_workspace(&kept, &copied, &place, chat).inspect_err(|_| super::drive::pi::copy::made(chat))?;
         *folder = made;
         branch = Some(named);
     } else if !place.is_empty() && std::path::Path::new(&place).is_dir() {
@@ -197,6 +202,7 @@ fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str, home: Option<&s
             let turn = copied.turn.strip_prefix("t-").ok_or("Codex has no record of that turn.")?.to_owned();
             Ok(Some(Fork { from, at: Some(turn) }))
         }
+        (_, "pi") => super::drive::pi::copy::place(copied).map(Some),
         _ => Err(format!("{name} cannot fork a conversation.")),
     }
 }

@@ -476,3 +476,57 @@ fn a_pi_in_a_terminal_is_given_what_it_needs_from_the_pencil_on_and_goes_back() 
     see(&mut app, "You said: two");
     until(|| host.ok(&["read", &id]).contains("back again"));
 }
+
+/// Fork stands under the answers of a Pi in its Terminal as in every chat
+/// that has it, and a question is asked beside it: each goes on with a Pi of
+/// its own, from what was said up to there. Nothing is typed in the Terminal
+/// for it, and nothing said in either comes back.
+#[test]
+fn the_answers_of_a_pi_in_a_terminal_are_forked_and_asked_beside() {
+    let host = Client::new();
+    // What the first stand-in is as a chat's own.
+    install_in(&host, "pi-rpc", include_str!("../chat/pi.pl"));
+    let (id, say) = typed(&host, "pi", include_str!("../chat/pi-tui.pl"));
+    say("pi", "pi stand-in");
+    for words in ["one", "two"] {
+        say(words, &format!("You said: {words}"));
+    }
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: two");
+    let first = |app: &mut App| {
+        let scene = app.scene();
+        let line = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(" You said: one")).unwrap_or_else(|| panic!("no answer: {scene}"));
+        let answer = line.split(' ').nth(1).unwrap().to_owned();
+        let [x, y, w, h] = rect_of(&scene, &format!("talk-text {answer} "));
+        app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+        answer
+    };
+    let answer = first(&mut app);
+    see(&mut app, &format!("\ntalk-under {answer}/fork "));
+    pictures(&mut app, "pi-answer", |app| drop(first(app)));
+    first(&mut app);
+    app.click(&format!("talk-under {answer}/fork"));
+    see(&mut app, "Forked from a conversation with Pi after this answer. What is said here does not go there.");
+    assert!(app.scene().contains("You said: one") && !app.scene().contains("You said: two"), "{}", app.scene());
+    let send = |app: &mut App, words: &str| {
+        app.ask(&format!("commit {words}"));
+        press(app, 0x24, 0, ["\r"; 3]);
+    };
+    send(&mut app, "on from there");
+    see(&mut app, "You said: on from there");
+    pictures(&mut app, "pi-forked", |_| {});
+    host.ok(&["focus", &id]);
+    see(&mut app, "You said: two");
+    send(&mut app, "/btw is it safe?");
+    see(&mut app, "You said: is it safe?");
+    assert!(app.scene().replace('⏎', " ").contains("A side question: what is said here does not go into the conversation beside it."), "{}", app.scene());
+    pictures(&mut app, "pi-beside", |_| {});
+    let said = std::fs::read_to_string(host.0.join("pi.log")).unwrap();
+    let copied: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("copied ")).collect();
+    assert_eq!(copied, [r#"["one","You said: one"]"#, r#"["one","You said: one","two","You said: two"]"#]);
+    // Each line that reached the Terminal's own.
+    assert_eq!(std::fs::read_to_string(host.0.join("pi-typed")).unwrap(), "one\ntwo\n");
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(!read.contains("on from there") && !read.contains("is it safe?"), "{read}");
+}

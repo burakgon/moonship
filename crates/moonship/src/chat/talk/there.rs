@@ -188,6 +188,11 @@ impl Talk {
                 copied.head.set(id, value);
             }
         }
+        // Where the agent keeps it, as its program there may elsewhere than
+        // one of here, and where in that it ends now.
+        if let Some(file) = self.told.get("file") {
+            copied.head.set("file", file.clone());
+        }
         Ok(copied)
     }
 
