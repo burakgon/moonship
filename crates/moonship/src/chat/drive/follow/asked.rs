@@ -3,7 +3,7 @@
 //! what the one before it did.
 use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::alone::{AGAIN, TRIES};
-use crate::chat::drive::asks::{self, Asks, Question};
+use crate::chat::drive::asks::{self, Asks, Question, Sight};
 use crate::chat::drive::claude::{allow_card, choice_id};
 use crate::chat::drive::watch::{SEEN, Wrote};
 use crate::chat::drive::{Driver, Event, plan_file};
@@ -25,8 +25,8 @@ enum Seen {
     Same(Asks),
     /// The next of the questions asked at once, or what was answered.
     Next(Asks),
-    /// Only part of it, with the words over its keys (`asks::end_in_sight`).
-    Cut(String),
+    /// Only part of it, with what is in sight of the words typed there.
+    Cut(Sight),
     /// Part of another, which cannot be read.
     Other,
     Gone,
@@ -46,12 +46,6 @@ fn written(field: &str, words: &str) -> bool {
     !words.is_empty() && close(field) == close(words)
 }
 
-/// Whether `sight`, what stands over the keys of a dialog higher than the
-/// screen, is `words` from somewhere on to their end.
-fn ends(words: &str, sight: &str) -> bool {
-    !sight.is_empty() && words.split_whitespace().collect::<String>().ends_with(sight)
-}
-
 /// Words without what a screen changes of them.
 pub(super) fn plain(words: &str) -> String {
     words.chars().filter(|c| c.is_alphanumeric()).collect()
@@ -68,8 +62,9 @@ impl Follow {
         };
         let before = self.shown.replace(asks.clone());
         let same = before.as_ref().is_some_and(|before| before.same(&asks));
-        // Pushed out of sight by what is typed under it, it is the same one.
-        if same && matches!(&asks, Asks::Plan(_, shown) if shown.is_empty()) {
+        // What is typed under it pushes it out of sight, all of it or so much
+        // that the rest does not tell: it is the same one.
+        if same && plan.is_none() && matches!(&asks, Asks::Plan(asked, _) if !asked.own.name.is_empty()) {
             plan.clone_from(&self.planned);
         }
         if same && plan == self.planned {
@@ -290,17 +285,20 @@ impl Follow {
             Seen::Same(Asks::Plan(now, shown)) => (now, shown),
             // These words stand there since they were typed and did not go,
             // and are more than the screen shows.
-            Seen::Cut(sight) if number == own && ends(&words, &sight) => return self.press(asked, b"\r", Seen::over),
+            Seen::Cut(sight) if number == own && sight.is_of(&words) => return self.press(asked, b"\r", Seen::over),
+            Seen::Cut(sight) if !sight.is_empty() => return Err(UNSENT.into()),
             _ => return Err(ELSE.into()),
         };
-        // What was answered is the plan the card came with.
-        if self.plan(&shown) != self.planned {
-            return Err(ELSE.into());
-        }
         // Words typed there are the person's, unless they are these.
         let typed = !now.own.name.is_empty();
         if typed && (number < own || !written(&now.own.name, &words)) {
             return Err(UNSENT.into());
+        }
+        // What was answered is the plan the card came with: where these words
+        // leave too little of it in sight, it is the one they were typed under.
+        let plan = self.plan(&shown);
+        if plan != self.planned && !(typed && plan.is_none()) {
+            return Err(ELSE.into());
         }
         if number < own {
             if now.cursor == Some(own) {
@@ -319,7 +317,8 @@ impl Follow {
 
     /// Words of one's own, into their row, where the cursor is: pasted, so
     /// that nothing in them acts as a key. What the dialog is then, where the
-    /// screen shows all of it: of longer words it shows the end.
+    /// screen shows all of it: of longer words it shows the end, or in the
+    /// full screen the beginning.
     fn type_own(&mut self, asked: &Asks, words: &str) -> Result<Option<Question>, String> {
         let modes = self.screen()?.modes();
         if !modes.bracketed_paste {
@@ -327,7 +326,7 @@ impl Follow {
         }
         let there = |seen: &Seen| match seen {
             Seen::Same(now) => now.question().is_some_and(|q| shows(&q.own.name, words, false)),
-            Seen::Cut(sight) => ends(words, sight),
+            Seen::Cut(sight) => sight.is_of(words),
             _ => seen.over(),
         };
         let now = match self.press(asked, &modes.paste(words), there)? {
@@ -387,7 +386,7 @@ impl Follow {
             Some(now) if now.same(asked) => Seen::Same(now),
             Some(next) => Seen::Next(next),
             None if !asks::stands(&screen) => Seen::Gone,
-            None if asks::may_be(&screen, asked) => Seen::Cut(asks::end_in_sight(&screen)),
+            None if asks::may_be(&screen, asked) => Seen::Cut(asks::in_sight(&screen)),
             None => Seen::Other,
         })
     }

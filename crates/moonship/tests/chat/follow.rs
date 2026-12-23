@@ -1202,42 +1202,139 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
     assert!(lines.contains(r#""choices":[]"#) && !lines.contains(r#""plan":"planned-"#) && ids(&lines).is_empty(), "{lines}");
 }
 
+/// A plan with a line that reads as one of the dialog's own, and what notes
+/// on its lines begin with.
+const SHORT: &str = "# Plan: say the number\n\n1. Write it\n2. Show 20 more lines\n";
+const NOTES: &str = "My notes on your plan. The quoted lines are the plan's.";
+
+/// Writes down the plan the stand-in asks about once it is told `plan NAME`.
+fn plans(ms: &Moonship, name: &str, plan: &str) {
+    std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
+    std::fs::write(ms.dir.join(format!("home/records/{name}.md")), plan).unwrap();
+}
+
+/// Tells the stand-in to do `what` of itself from now on.
+fn told_to(ms: &Moonship, id: &str, what: &str) {
+    let told = || log(ms).matches(&format!("told to {what}")).count();
+    let (before, end) = (told(), Instant::now() + Duration::from_secs(10));
+    ms.ok(&["write", id, &format!("\x15{what}\r")]);
+    while told() == before {
+        assert!(Instant::now() < end, "it was never told: {}", log(ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the chat tells of `answer`, given while somebody types `x` after `x`
+/// in the Terminal.
+fn answers_as_one_types(ms: &Moonship, id: &str, client: &mut Client, answer: &str) -> String {
+    let typing = AtomicBool::new(true);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            while typing.load(Ordering::Relaxed) {
+                ms.ok(&["write", id, "x"]);
+            }
+        });
+        let told = client.ask_lines(answer).join("\n");
+        typing.store(false, Ordering::Relaxed);
+        told
+    })
+}
+
 /// What is said of a plan with a no, as the notes on its lines, goes into the
-/// dialog's own row whole: with its empty lines, and where it is longer than
-/// the screen. Nothing a person types there meanwhile is among it: that goes
-/// on after it, into the prompt.
+/// dialog's own row whole: with its empty lines, with a line that reads as
+/// one of the dialog's own, and where it is longer than the screen, whether
+/// that shows its end or, as the full screen, its beginning. Nothing a person
+/// types there meanwhile is among it: that goes on after it, into the prompt.
 #[test]
 fn what_is_said_of_a_plan_goes_whole_and_alone_into_its_row_in_the_terminal() {
     let ms = agents();
     let id = claude_terminal(&ms);
     boxed(&ms, &id);
     let (mut client, _) = Client::reach(&ms, &id);
-    std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
-    std::fs::write(ms.dir.join("home/records/short.md"), "# Plan: say the number\n\n1. Write it\n2. Say it\n").unwrap();
-    let intro = "My notes on your plan. The quoted lines are the plan's.";
-    let few = format!("{intro}\n\n1. Line 3\n> 1. Write it\nWhere?\n\n2. Line 4\n> 2. Say it\nTo whom?\n\nAnd be brief.");
+    plans(&ms, "short", SHORT);
+    let few = format!("{NOTES}\n\n1. Line 3\n> 1. Write it\nWhere?\n\n2. Line 4\n> 2. Show 20 more lines\nTo whom?\n\nAnd be brief.");
     let many: String = (1..20).map(|n| format!("\n\n{n}. Line 3\n> 1. Write it\nThis is what I have to say of it for time number {n}.")).collect();
-    for words in [few, format!("{intro}{many}")] {
+    let many = format!("{NOTES}{many}");
+    for (words, screen) in [(&few, false), (&many, false), (&few, true), (&many, true)] {
+        if screen && words == &few {
+            told_to(&ms, &id, "screen");
+        }
         ms.ok(&["write", &id, "\x15plan short\r"]);
         let (ask, _) = card(&mut client, "", "Start on this plan?");
         let said = words.replace('\n', "\\n");
-        let typing = AtomicBool::new(true);
-        let told = std::thread::scope(|threads| {
-            threads.spawn(|| {
-                while typing.load(Ordering::Relaxed) {
-                    ms.ok(&["write", &id, "x"]);
-                }
-            });
-            let told = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"{said}"}}"#)).join("\n");
-            typing.store(false, Ordering::Relaxed);
-            told
-        });
+        let told = answers_as_one_types(&ms, &id, &mut client, &format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"{said}"}}"#));
         assert!(told.contains(r#""ok":true"#), "{told}\n{}\n{}", ms.ok(&["read", &id]), log(&ms));
         let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
         assert!(after.contains(&format!(r#""text":"Told: to change: {said}""#)), "{after}");
         // Said once, by the person, and what was typed is in the prompt.
         assert!(after.contains(&format!(r#"{{"id":"{ask}-words","kind":"user""#)) && !log(&ms).contains("dropped"), "{after}\n{}", log(&ms));
         ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("❯ x")));
+    }
+}
+
+/// What was typed there and did not go stands in the row still: said again it
+/// goes as it is, once, however little of the dialog it leaves in sight. A
+/// yes goes past nothing that stands there.
+#[test]
+fn what_was_typed_of_a_plan_and_did_not_go_goes_once_as_it_is_said_again() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    plans(&ms, "short", SHORT);
+    // Its last row is drawn as it is not written.
+    plans(&ms, "drawn", &format!("{SHORT}A row of its own\n"));
+    for screen in [false, true] {
+        if screen {
+            told_to(&ms, &id, "screen");
+        }
+        // With the plan in sight, with that row of it or nothing, without the
+        // keys, and with a part of these words alone.
+        for rows in [4, 13, 15, 40] {
+            told_to(&ms, &id, "dull");
+            ms.ok(&["write", &id, "\x15plan drawn short\r"]);
+            let (ask, _) = card(&mut client, "", "Start on this plan?");
+            let words = format!("{NOTES}{}", (2..=rows).map(|n| format!("\\nNote {n}")).collect::<String>());
+            let mut answer = |choice: &str, more: &str| client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"{choice}"{more}}}"#)).join("\n");
+            let more = format!(r#","words":"{words}""#);
+            let told = answer("3", &more);
+            assert!(told.contains("The Terminal did not take the answer."), "{screen} {rows}: {told}\n{}", ms.ok(&["read", &id]));
+            let pasted = log(&ms).matches("pasted").count();
+            for (choice, more) in [("1", ""), ("3", r#","words":"Something else.""#)] {
+                let told = answer(choice, more);
+                assert!(told.contains("There is an unsent answer in the Terminal."), "{screen} {rows}: {told}\n{}", ms.ok(&["read", &id]));
+            }
+            let told = answer("3", &more);
+            assert!(told.contains(r#""ok":true"#), "{screen} {rows}: {told}\n{}", ms.ok(&["read", &id]));
+            let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+            assert!(after.contains(&format!(r#""text":"Told: to change: {words}""#)), "{after}");
+            assert_eq!(log(&ms).matches("pasted").count(), pasted, "{}", log(&ms));
+        }
+    }
+}
+
+/// A plan longer than the Terminal shows is answered from its card, too:
+/// whether that shows its end, or its beginning under what was said before.
+#[test]
+fn a_plan_longer_than_the_terminal_is_changed_or_started_on_from_its_card() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let tall: String = (1..=40).map(|n| format!("{n}. Step {n}\n")).collect();
+    plans(&ms, "tall", &format!("# Plan: many steps\n\n{tall}\nLog more lines while it works.\n"));
+    for (screen, choice, does) in [(false, "3", "to change: Fewer."), (true, "1", "started 1")] {
+        if screen {
+            told_to(&ms, &id, "screen");
+        }
+        ms.ok(&["write", &id, "\x15plan tall\r"]);
+        let (ask, asked) = card(&mut client, "", "Start on this plan?");
+        assert!(asked.contains(r#""plan":"planned-"#) && asked.contains(r#"{"id":"3","name":"Keep Planning","no":true}"#), "{screen}: {asked}\n{}", ms.ok(&["read", &id]));
+        let words = if choice == "3" { r#","words":"Fewer.""# } else { "" };
+        let told = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"{choice}"{words}}}"#)).join("\n");
+        assert!(told.contains(r#""ok":true"#), "{screen}: {told}\n{}", ms.ok(&["read", &id]));
+        let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+        assert!(after.contains(&format!(r#""text":"Told: {does}""#)), "{after}");
     }
 }
 

@@ -77,9 +77,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
     # conversation, `heavy` opens one after a while and `hook` after longer
-    # than anybody waits, its prompt empty meanwhile; and of its mod,
-    # `forbidden` refuses it each thing and `mute` ends its program as it is
-    # asked for one.
+    # than anybody waits, its prompt empty meanwhile; `screen` draws a plan it
+    # asks about as in the full screen, `dull` does nothing on the next Return
+    # in a dialog; and of its mod, `forbidden` refuses it each thing and
+    # `mute` ends its program as it is asked for one.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -189,13 +190,24 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my $row = sub { my ($at, $words) = @_; my $on = $ask->{cursor} == $at; ($on ? "   \e[94m❯\e[0m" : '    ') . " $grey" . ($at + 1) . ".\e[0m " . ($on ? "\e[94m" : '') . "$words\e[0m" };
         my @own = split /\n/, $ask->{words};
         my @plan = map { $fold->($_, $cols - 4, '   ') } map { s/^#+ |\*\*|`//gr } split /\n/, $ask->{plan};
-        (
-            "\e[94m" . ('▔' x $cols) . "\e[0m", "   \e[94m\e[1mReady to code?\e[0m", "   ${grey}Here is Claude's plan:\e[0m", '',
-            '  ' . ('╌' x ($cols - 4)), (map { "   $_" } @plan), '  ' . ('╌' x ($cols - 4)), '', '  ' . ('─' x ($cols - 4)),
-            '   Would you like to proceed?', '', $row->(0, 'Yes, and use auto mode'), $row->(1, 'Yes, manually approve edits'),
+        my $dashes = '  ' . ('╌' x ($cols - 4));
+        my @over = ("\e[94m" . ('▔' x $cols) . "\e[0m", "   \e[94m\e[1mReady to code?\e[0m", "   ${grey}Here is Claude's plan:\e[0m", '');
+        my @asks = (
+            '  ' . ('─' x ($cols - 4)), '   Would you like to proceed?', '', $row->(0, 'Yes, and use auto mode'), $row->(1, 'Yes, manually approve edits'),
             $row->(2, @own ? "\e[39m$own[0]" : "\e[37mTell Claude what to change"), (map { "        $_" } @own[1 .. $#own]), "        ${grey}shift+tab to approve with this feedback\e[0m", '',
             $foot->('   ', $grey, 'ctrl+g to edit in Vim · …' . substr($session, -20) . '.md · esc to cancel'),
-        )
+        );
+        my @plan_rows = ($dashes, (map { "   $_" } @plan), $dashes);
+        return (@over, @plan_rows, '', @asks) unless $told_to{screen};
+        # As Claude Code 2.1.357 does in the full screen of a low Terminal: of
+        # what was said before a little stays over it, it leaves out its
+        # second line, then the plan row by row, and at last its own foot.
+        my @box = ($over[1], @plan_rows);
+        splice @asks, 2, 1;
+        my $room = $rows - 3 - @asks;
+        if (@box > $room) { $#box = $room > 1 ? $room - 1 : 0; $box[-1] .= "\e[" . ($cols - 4) . "G${grey}↓\e[0m" }
+        my @all = ('', '● The plan stands.', $over[0], @box, @asks);
+        @all[0 .. (@all > $rows ? $rows - 1 : $#all)]
     };
     my $asks = sub {
         return $plans->() if defined $ask->{plan};
@@ -266,7 +278,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
             ? ("\e[34m" . ('─' x $cols) . "\e[0m", ' Bash command', $fold->(" Run $menu", $cols - 1, ' '), $dashes, $menu eq 'folded' ? '   … +38 lines (ctrl+o to expand)' : map(" │ $_", $fold->("printf $menu", $cols - 4, '')), $dashes, ' Do you want to proceed?', @answers)
             : ($beside->(), $upper, ($working ? "\e[2m❯ \e[0m" : '❯ ') . ($typed eq '' ? "\e[2mTry \"refactor <filepath>\"\e[0m" : $shown_words), $rule, $under->());
         # Of a dialog higher than the screen it shows the end, and its keys
-        # whole, over as many rows as they need.
+        # whole, over as many rows as they need: right over them, in its own,
+        # how much is above.
+        if ($ask && @rows > $rows) {
+            my @keys;
+            unshift @keys, pop @rows while @rows && $rows[-1] ne '';
+            pop @rows;
+            my $n = @rows + 1 + @keys - $rows;
+            @rows = (@rows[$n .. $#rows], "\e[93m ↑ $n more line" . ($n > 1 ? 's' : '') . "\e[0m", @keys);
+        }
         if (@rows > $rows) {
             my ($n, @keys) = @rows - $rows + 1;
             unshift @keys, pop @rows while @rows && $rows[-1] ne '';
@@ -529,6 +549,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $key = "\r" if $key eq "\n";
             # A Return that comes too soon after a paste does nothing.
             if ($key eq "\r" && Time::HiRes::time() - $fresh < 0.06) { logged('dropped'); next }
+            if ($key eq "\r" && delete $told_to{dull}) { logged('not taken'); next }
             $asked->($key); next
         }
         if ($menu ne '') { if ($key =~ /^[1-3]$/) { logged("chose $key"); $menu = ''; $draw->() } next }
@@ -647,7 +668,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

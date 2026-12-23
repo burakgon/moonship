@@ -73,6 +73,11 @@ fn cells(screen: &Screen, at: usize) -> Vec<(usize, &Cell)> {
     screen.line(at).iter().enumerate().filter(|(_, cell)| cell.width() > 0 && !screen.text(cell).trim().is_empty()).collect()
 }
 
+/// Drawn as the dialog draws what it says itself: no person's words are.
+fn quiet(cell: &Cell) -> bool {
+    cell.style.attrs.contains(Attrs::DIM) || cell.style.fg != Color::DEFAULT
+}
+
 /// A numbered row of a dialog.
 #[derive(Debug, Clone, Copy)]
 struct Numbered {
@@ -92,8 +97,7 @@ fn numbered(screen: &Screen, at: usize) -> Option<Numbered> {
     let rest = if shown.first().is_some_and(|(_, c)| matches!(screen.text(c), "❯" | ">")) { &shown[1..] } else { &shown[..] };
     let digits = rest.iter().take_while(|(_, c)| screen.text(c).bytes().all(|b| b.is_ascii_digit())).count();
     let (column, first) = *rest.first()?;
-    let quiet = first.style.attrs.contains(Attrs::DIM) || first.style.fg != Color::DEFAULT;
-    if digits == 0 || !quiet || screen.text(rest.get(digits)?.1) != "." {
+    if digits == 0 || !quiet(first) || screen.text(rest.get(digits)?.1) != "." {
         return None;
     }
     let number = rest[..digits].iter().map(|(_, c)| screen.text(c)).collect::<String>().parse().ok()?;
@@ -132,33 +136,37 @@ fn lines(rows: &[String], cols: usize) -> String {
 
 /// Where the keys stand that a dialog takes: the last thing on the screen,
 /// but for the name of a session that has one, drawn quietly, in more than a
-/// row where that is narrow.
+/// row where that is narrow. What it says of itself may stand right over
+/// them, with no empty row between.
 fn keys(screen: &Screen) -> Option<usize> {
     let last = (0..screen.size().1 as usize).rev().find(|&at| !cells(screen, at).is_empty() && !named(screen, at))?;
-    let first = (0..last).rev().find(|&at| cells(screen, at).is_empty())? + 1;
-    let quiet = |cell: &Cell| cell.style.attrs.contains(Attrs::DIM) || cell.style.fg != Color::DEFAULT;
+    let from = cells(screen, last).first()?.0;
+    let of_them = |at: usize| {
+        let shown = cells(screen, at);
+        shown.first().is_some_and(|(column, _)| *column == from) && shown.iter().all(|(_, cell)| quiet(cell)) && !part(screen, at)
+    };
+    let first = (0..=last).rev().take_while(|&at| of_them(at)).last()?;
     let said: Vec<String> = (first..=last).flat_map(|at| row(screen, at, 0).0.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
-    (said.join(" ").ends_with("esc to cancel") && cells(screen, last).iter().all(|(_, cell)| quiet(cell))).then_some(first)
+    said.join(" ").ends_with("esc to cancel").then_some(first)
 }
 
 /// Whether a dialog stands there, whole or not.
 pub fn stands(screen: &Screen) -> bool {
-    keys(screen).is_some()
+    keys(screen).is_some() || footless(screen).is_some()
 }
 
 /// Whether the dialog that stands there in part may be `asked`: what there
 /// is of its title and of what it has to choose from is.
 pub fn may_be(screen: &Screen, asked: &Asks) -> bool {
-    let Some(keys) = keys(screen) else { return false };
+    let Some(keys) = keys(screen) else { return footless(screen).is_some_and(|there| there.same(asked)) };
     if let Asks::Question(question) = asked
         && let Some(first) = listed(screen, keys).map(|found| found[0].at)
     {
-        // The names of the questions stand over the title, where the top of
-        // the dialog is in sight.
-        let empty = |at: usize| cells(screen, at).is_empty();
-        let top = (0..first).rev().find(|&at| rule(screen, at)).map_or(0, |at| (at..first).find(|&at| empty(at)).unwrap_or(at + 1));
+        // An empty row stands over the title, under the names of the
+        // questions, wherever the screen begins.
+        let top = (0..first).rev().find(|&at| cells(screen, at).is_empty()).map_or(0, |at| at + 1);
         let plain = |words: &str| words.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        let said: String = (top..first).map(|at| row(screen, at, 0).0).filter(|t| !part(t)).collect();
+        let said: String = (top..first).filter(|&at| !part(screen, at)).map(|at| row(screen, at, 0).0).collect();
         if !plain(&question.title).ends_with(&plain(&said)) {
             return false;
         }
@@ -193,7 +201,7 @@ pub fn asks(screen: &Screen) -> Option<Asks> {
     let top = (0..keys).rev().find(|&at| rule(screen, at))?;
     let title = (top + 1..keys).find(|&at| empty(at))? + 1;
     // Part of it is above or below, or beside: not whole.
-    if (top + 1..keys).map(text).any(|t| part(&t) || boxed(&t)) {
+    if (top + 1..keys).any(|at| part(screen, at) || boxed(&text(at))) {
         return None;
     }
     let (heads, at) = heads(screen, top + 1..title - 1)?;
@@ -213,53 +221,113 @@ pub fn asks(screen: &Screen) -> Option<Asks> {
     (!question.title.is_empty()).then_some(Asks::Question(question))
 }
 
-/// What stands over the keys of a dialog higher than the screen, without its
-/// blanks: the end of the words typed in its last row, or all of them where
-/// the number of that row is in sight, and none of what it says itself.
-pub fn end_in_sight(screen: &Screen) -> String {
-    let Some(keys) = keys(screen) else { return String::new() };
+/// What the screen shows of the words typed in the last row of a dialog that
+/// is higher than it, without their blanks.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sight {
+    /// All from their first on, as far as there is room: the dialog's foot is
+    /// past the screen's end.
+    Start(String),
+    /// Their end, over the keys, or all of them; none where nothing is typed.
+    End(String),
+}
+
+impl Sight {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Sight::Start(said) | Sight::End(said) if said.is_empty())
+    }
+
+    /// Whether `words` are what is typed there.
+    pub fn is_of(&self, words: &str) -> bool {
+        let words: String = words.split_whitespace().collect();
+        !self.is_empty()
+            && match self {
+                Sight::Start(said) => words.starts_with(said.as_str()),
+                Sight::End(said) => words.ends_with(said.as_str()),
+            }
+    }
+}
+
+/// What is in sight of the words typed in a dialog higher than the screen,
+/// and none of what it says itself.
+pub fn in_sight(screen: &Screen) -> Sight {
+    let close = |said: String| said.split_whitespace().collect::<String>();
+    let Some(keys) = keys(screen) else {
+        return Sight::Start(footless(screen).and_then(|there| there.question().map(|asked| close(asked.own.name.clone()))).unwrap_or_default());
+    };
     let top = (0..keys).rev().find(|&at| rule(screen, at)).map_or(0, |at| at + 1);
     let from = (top..keys).rev().find_map(|at| numbered(screen, at));
     let (first, column) = from.map_or((top, 0), |row| (row.at, row.words));
-    let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || c.style.fg != Color::DEFAULT;
     let mut said = String::new();
     for at in first..keys {
         let shown: Vec<&Cell> = cells(screen, at).into_iter().filter(|(k, _)| at > first || *k >= column).map(|(_, cell)| cell).collect();
-        if !shown.iter().all(|cell| quiet(cell)) && !part(&row(screen, at, 0).0) {
+        if !shown.iter().all(|cell| quiet(cell)) {
             said.extend(shown.iter().map(|cell| screen.text(cell)));
         }
     }
-    said.retain(|c| !c.is_whitespace());
-    said
+    Sight::End(close(said))
 }
 
-/// A row that tells the dialog goes on past what the screen shows.
-fn part(text: &str) -> bool {
-    text.contains("more lines") || text.trim_start().starts_with(['↑', '↓']) && text.trim_end().ends_with("more")
+/// A row by which a dialog tells that it goes on past what the screen shows,
+/// or that it leaves out some of what there is to choose. A line of a plan or
+/// of what a person types may say the same, but not quietly.
+fn part(screen: &Screen, at: usize) -> bool {
+    let text = row(screen, at, 0).0;
+    text.trim_start().starts_with(['↑', '↓', '+']) && text.contains(" more") && cells(screen, at).iter().all(|(_, cell)| quiet(cell))
 }
 
 fn boxed(text: &str) -> bool {
     text.chars().any(|c| ('─'..='╿').contains(&c) && c != '│') || text.matches('│').count() > 1
 }
 
-/// A plan to start on: what it asks over its answers, the plan above.
+/// A plan to start on: what it asks over its answers, the plan above. Of one
+/// higher than the screen its top may be past that: all that can be chosen is
+/// in sight still.
 fn plan(screen: &Screen, keys: usize) -> Option<Asks> {
-    let text = |at: usize| row(screen, at, 0).0;
-    let found = listed(screen, keys)?;
-    let first = found[0].at;
-    let asked = (0..first).rev().find(|&at| !text(at).trim().is_empty())?;
-    if text(asked).trim() != "Would you like to proceed?" || (first..keys).map(text).any(|t| part(&t)) {
-        return None;
-    }
+    let (found, asked) = over_a_plan(screen, keys)?;
     let question = read(screen, &found, keys)?;
-    let last = found.last().map(|row| row.at)?;
     // Its last row is for words, and says so quietly even under them.
-    if question.many || question.own.about.is_empty() || last == first {
+    if question.many || question.own.about.is_empty() || found.len() == 1 {
         return None;
     }
-    let from = (0..asked).rev().find(|&at| text(at).trim() == "Here is Claude's plan:").map_or(0, |at| at + 1);
-    let shown = (from..asked).map(text).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && !part(t) && !t.chars().all(|c| ('─'..='╿').contains(&c) || c == '▔')).collect();
-    Some(Asks::Plan(question, shown))
+    Some(Asks::Plan(question, of_the_plan(screen, asked)))
+}
+
+/// The answers to a plan above row `to`, and the row that asks for one.
+fn over_a_plan(screen: &Screen, to: usize) -> Option<(Vec<Numbered>, usize)> {
+    let text = |at: usize| row(screen, at, 0).0;
+    let found = listed(screen, to)?;
+    let asked = (0..found[0].at).rev().find(|&at| !text(at).trim().is_empty())?;
+    (text(asked).trim() == "Would you like to proceed?").then_some((found, asked))
+}
+
+/// The rows of the plan that are in sight above row `to`, which asks about
+/// it: under what the dialog says over them, where that is in sight. A low
+/// screen leaves out its second line, and the last row may end in a sign that
+/// there is more.
+fn of_the_plan(screen: &Screen, to: usize) -> Vec<String> {
+    let said = |at: usize| {
+        let more = cells(screen, at).last().is_some_and(|(_, cell)| quiet(cell) && screen.text(cell) == "↓");
+        let text = row(screen, at, 0).0;
+        (if more { text.trim_end_matches('↓') } else { &text }).trim().to_owned()
+    };
+    let over = |t: &str| matches!(t, "Here is Claude's plan:" | "Ready to code?") || !t.is_empty() && t.chars().all(|c| c == '▔');
+    let from = (0..to).rev().find(|&at| over(&said(at))).map_or(0, |at| at + 1);
+    (from..to).filter(|&at| !part(screen, at)).map(said).filter(|t| !t.chars().all(|c| ('─'..='╿').contains(&c))).collect()
+}
+
+/// A plan to start on, with so much typed in its last row that its foot is
+/// past the screen's end: so Claude Code draws it in the full screen. Those
+/// words, as far as they are in sight, stand under one another down to there,
+/// and nothing else does.
+fn footless(screen: &Screen) -> Option<Asks> {
+    let rows = screen.size().1 as usize;
+    let (found, asked) = over_a_plan(screen, rows)?;
+    let own = found.last()?;
+    let under = |at: usize| cells(screen, at).first().is_none_or(|(column, _)| *column >= own.words);
+    let question = read(screen, &found, rows)?;
+    let typed = question.cursor == Some(own.number) && !question.own.name.is_empty();
+    (typed && !question.many && (own.at + 1..rows).all(under)).then(|| Asks::Plan(question, of_the_plan(screen, asked)))
 }
 
 /// What the numbered rows say, the last of them the one for words of one's
@@ -509,7 +577,7 @@ mod tests {
             "   Plan: add CHANGELOG.md",
             "",
             "   1. Create it in the folder, with a line that",
-            "      says so.                                ↓",
+            "      says so.                                \x1b[2;37m↓",
             "  ────────────────────────────",
             "   Would you like to proceed?",
             "",
@@ -524,7 +592,7 @@ mod tests {
         let Some(Asks::Plan(first, shown)) = asks(&screen(52, &rows)) else { panic!("no plan") };
         assert_eq!(named(&first), [("Yes, and use auto mode", "", false), ("Yes, manually approve edits", "", false)]);
         assert_eq!((first.cursor, first.own.name.as_str()), (Some(1), ""));
-        assert_eq!(shown, ["Plan: add CHANGELOG.md", "1. Create it in the folder, with a line that", "says so.                                ↓"]);
+        assert_eq!(shown, ["Plan: add CHANGELOG.md", "1. Create it in the folder, with a line that", "says so."]);
         // What to change, typed there over two rows.
         let mut typed = rows.to_vec();
         typed[12] = "     \x1b[2;37m1. \x1b[0mYes, and use auto mode";
@@ -545,13 +613,95 @@ mod tests {
         long.extend([" \x1b[93m↑ 24 more lines", "", rows[17], rows[18]]);
         let cut = screen(52, &long);
         assert!(asks(&cut).is_none() && stands(&cut) && may_be(&cut, &Asks::Plan(first.clone(), Vec::new())));
-        assert_eq!((end_in_sight(&cut).as_str(), end_in_sight(&screen(52, &rows)).as_str()), (">1.Createitinthefolder,withalinethatsaysso.Indocs.", ""));
-        assert!(end_in_sight(&screen(52, &noted[14..])).starts_with("Mynotesonyourplan.1.Line7>1.Create"));
+        let whole = "My notes on your plan.\n\n1. Line 7\n> 1. Create it in the folder, with a line that says so.\nIn docs.";
+        assert_eq!((in_sight(&cut), in_sight(&screen(52, &rows))), (Sight::End(">1.Createitinthefolder,withalinethatsaysso.Indocs.".into()), Sight::End(String::new())));
+        assert!(in_sight(&cut).is_of(whole) && !in_sight(&cut).is_of("In docs.") && !in_sight(&screen(52, &rows)).is_of(whole));
+        assert!(in_sight(&screen(52, &noted[14..])).is_of(whole));
         // The same in a session that has a name.
         let name = format!("\x1b[37m{} \x1b[36mAlpha\x1b[37m ─", "─".repeat(44));
         let mut named = rows.to_vec();
         named.push(&name);
         assert_eq!(asks(&screen(52, &named)), Some(Asks::Plan(first, shown)));
+    }
+
+    /// As Claude Code 2.1.357 draws them: in the full screen the plan gives
+    /// way, down to nothing of it, and then the foot goes; elsewhere the top
+    /// goes, and a row right over the keys says so.
+    #[test]
+    fn a_plan_is_asked_about_also_where_the_screen_is_low_and_where_what_is_typed_leaves_no_room_for_all_of_it() {
+        let answers = ["   \x1b[94m❯\x1b[39m \x1b[37m1. \x1b[94mYes, and use auto mode", "     \x1b[37m2. \x1b[0mYes, manually approve edits", "     \x1b[37m3. Tell Claude what to change", "        \x1b[37mshift+tab to approve with this feedback"];
+        let keys = "   \x1b[37mctrl+g to edit in Vim · …8ed7c617.md · esc to cancel";
+        let (over, asked) = (["● The plan stands.", "\x1b[94m▔▔▔▔▔▔▔▔", "   \x1b[94;1mReady to code?"], ["  ────────────────", "   Would you like to proceed?"]);
+        let below = |typed: &[&'static str], foot: &[&'static str]| [&asked[..], &["     \x1b[37m1. \x1b[0mYes, and use auto mode", answers[1]], typed, foot].concat();
+        let low = [&over[..], &["  ╌╌╌╌╌╌╌╌╌╌╌╌", "   \x1b[1mRetries", "", "   - Only on 5xx                       \x1b[37m↓"], &asked[..], &answers[..], &["", keys]].concat();
+        let read = |screen: &Screen| match asks(screen) {
+            Some(Asks::Plan(question, shown)) => (question.own.name, question.choices.len(), shown),
+            other => panic!("no plan: {other:?}"),
+        };
+        let first = asks(&screen(64, &low)).unwrap();
+        assert_eq!(read(&screen(64, &low)), (String::new(), 2, vec!["Retries".to_owned(), "- Only on 5xx".to_owned()]));
+        // What is typed says what a dialog says of itself, and only that says
+        // it quietly.
+        let words = "Log more lines.\n\n1. Line 4\n↑ 2 more lines";
+        let typed = ["   \x1b[94m❯\x1b[39m \x1b[37m3. \x1b[0mLog more lines.", "", "        1. Line 4", "        ↑ 2 more lines"];
+        let gone = [&over[..2], &["   \x1b[94;1mReady to code?               \x1b[37m↓"], &below(&typed, &[answers[3], "", keys])[..]].concat();
+        assert_eq!(read(&screen(64, &gone)), (words.to_owned(), 2, Vec::new()));
+        // Its keys are out of sight, then what it says over them, then the
+        // end of what is typed.
+        for (rows, foot, there) in [(4, &[answers[3], ""][..], words), (4, &[], words), (3, &[], "Log more lines.\n\n1. Line 4")] {
+            let cut = screen(64, &[&over[..], &below(&typed[..rows], foot)[..]].concat());
+            assert!(asks(&cut).is_none() && stands(&cut) && may_be(&cut, &first), "{rows} {foot:?}");
+            assert_eq!(in_sight(&cut), Sight::Start(there.split_whitespace().collect()));
+            assert!(in_sight(&cut).is_of(words) && !in_sight(&cut).is_of("1. Line 4\n↑ 2 more lines"));
+            let other = match &first {
+                Asks::Plan(asked, shown) => Asks::Plan(Question { choices: asked.choices[..1].to_vec(), ..asked.clone() }, shown.clone()),
+                _ => unreachable!(),
+            };
+            assert!(!may_be(&cut, &other));
+        }
+        // With nothing typed a dialog without its keys is none, and so is one
+        // with something else under it.
+        assert!(!stands(&screen(64, &low[..low.len() - 2])));
+        assert!(!stands(&screen(64, &[&over[..], &below(&typed, &[])[..], &["❯ "]].concat())));
+        // Elsewhere it shows its end, and all that can be chosen.
+        let end = below(&typed, &[answers[3], " \x1b[93m↑ 41 more lines", keys]);
+        assert_eq!(read(&screen(64, &end)), (words.to_owned(), 2, Vec::new()));
+        let part = screen(64, &[&["   \x1b[1mRetries", "   1. Change backoff.py"], &asked[..], &answers[..], &[" \x1b[93m↑ 1 more line", keys]].concat());
+        assert_eq!(read(&part), (String::new(), 2, vec!["Retries".to_owned(), "1. Change backoff.py".to_owned()]));
+        let long = screen(64, &["        1. Line 4", "        ↑ 2 more lines", answers[3], " \x1b[93m↑ 60 more lines", keys]);
+        assert!(asks(&long).is_none() && may_be(&long, &first) && in_sight(&long).is_of(words));
+    }
+
+    /// One that leaves out some of what there is to choose is not read: the
+    /// last it shows is no row for words of one's own.
+    #[test]
+    fn a_question_with_choices_the_screen_leaves_out_is_none() {
+        let rows = |more: &'static str| {
+            [
+                "  \x1b[1mAsk\x1b[0;37m · \x1b[0mColor",
+                "",
+                "  Which color?",
+                "  \x1b[94m❯\x1b[0m \x1b[37m1.\x1b[0m \x1b[94mRed",
+                "    \x1b[37m2.\x1b[0m Green",
+                "       \x1b[37mThe one of grass.",
+                more,
+                KEYS,
+            ]
+        };
+        let (whole, part) = (screen(80, &rows("")), screen(80, &rows("  \x1b[37m+2 more options")));
+        assert_eq!(question(&whole).choices.len(), 1);
+        assert!(asks(&part).is_none() && stands(&part) && may_be(&part, &Asks::Question(Question { choices: vec![Choice { name: "Red".into(), ..Choice::default() }, Choice { name: "Green".into(), ..Choice::default() }], title: "Which color?".into(), ..Question::default() })));
+        // So it is known as itself where only its rule is past the top.
+        let names = "  \x1b[1mAsk\x1b[0m  \x1b[1;7m Color \x1b[0m  Checks   Submit";
+        let mut low = Screen::new(80, 8);
+        for (at, line) in [names, "", "  Which color?", rows("")[3], rows("")[4], "    \x1b[37m3.\x1b[0m Blue", " \x1b[93m↑ 1 more line", KEYS].iter().enumerate() {
+            low.feed(format!("\x1b[{};1H{line}\x1b[0m", at + 1).as_bytes());
+        }
+        let color = |title: &str| Asks::Question(Question { heads: vec!["Color".into(), "Checks".into()], choices: vec![Choice { name: "Red".into(), ..Choice::default() }, Choice { name: "Green".into(), ..Choice::default() }], title: title.into(), ..Question::default() });
+        assert!(asks(&low).is_none() && may_be(&low, &color("Which color?")) && !may_be(&low, &color("Which taste?")));
+        // Of long words typed there it shows the end.
+        let end = screen(80, &["       1. Line 4", "", "       Log more lines.", " \x1b[93m↑ 49 more lines · +3 more options", KEYS]);
+        assert!(asks(&end).is_none() && in_sight(&end).is_of("Both.\n\n1. Line 4\n\nLog more lines."));
     }
 
     #[test]

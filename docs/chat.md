@@ -53,8 +53,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   An answer to one of its dialogs (questions, the review of them, a plan) goes in behind the gate too, every key of it
   through that connection: what a person types there meanwhile is neither sent with the words nor chooses something else,
   and goes into the prompt after. Words of one's own are pasted into the dialog's own row, and Return follows only once
-  the row shows them whole, or shows their end where they are higher than the screen. Else the answer is refused with "The
-  Terminal did not take the answer." and the words stand in that row: the same answer again sends them as they stand.
+  the row shows them whole, or where they are higher than the screen their end, or their beginning in a full screen, which
+  leaves out the end and the keys under it. Else the answer is refused with "The Terminal did not take the answer." and the
+  words stand in that row: the same answer again sends them as they stand.
   What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
   `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
   next one reads what is left.
