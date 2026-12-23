@@ -20,6 +20,7 @@ mod explorer;
 mod projects;
 mod shipping;
 mod starting;
+mod given;
 mod dropping;
 mod failure_bar;
 mod find_card;
@@ -580,6 +581,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        given: Default::default(),
         dropping: Default::default(),
         stopping: None,
         chats: Default::default(),
@@ -1278,6 +1280,7 @@ struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    given: given::Given,
     dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
@@ -2072,6 +2075,7 @@ impl Viewer {
                     self.agent_picker_listed(view);
                 }
                 self.tend_starts(view);
+                self.tend_given(view);
                 self.tend_project_flags(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
@@ -2186,7 +2190,7 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::NewTempProject => self.new_temp_project(view),
-                        Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
+                        Command::OpenFolder => self.want_folder(view, starting::Wanted::Card),
                         Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
                         Command::Agents => self.open_agents(view, super::agents::Show::First),
@@ -3025,27 +3029,31 @@ impl Viewer {
             view.bring_forward();
         }
         if let Some(token) = id {
-            // Asked for from outside the window, it shows whatever was in
-            // front, as with a command that goes to a Terminal.
-            self.put_away_cards(view);
-            self.finding = None;
-            self.agent_picker = None;
-            self.agents_card = None;
-            self.take_actions_page(view);
-            self.projects_page = None;
-            self.tasks_page = None;
-            self.pulls_page = None;
-            self.usage_popover = None;
-            self.awake_card = None;
-            self.computers = None;
-            self.notes = None;
-            self.set_aside();
+            self.clear_front(view);
             if let Some(entry) = self.delivered.get(&token) {
                 self.visit_terminal(view, &entry.route.clone(), entry.terminal);
             } else if !self.connection.remote() {
                 self.visit_terminal(view, &self.connection.clone(), token);
             }
         }
+    }
+
+    /// Makes room for what was asked for from outside the window: it shows
+    /// whatever was in front, as with a command that goes to a Terminal.
+    fn clear_front(&mut self, view: View) {
+        self.put_away_cards(view);
+        self.finding = None;
+        self.agent_picker = None;
+        self.agents_card = None;
+        self.take_actions_page(view);
+        self.projects_page = None;
+        self.tasks_page = None;
+        self.pulls_page = None;
+        self.usage_popover = None;
+        self.awake_card = None;
+        self.computers = None;
+        self.notes = None;
+        self.set_aside();
     }
 
     /// Removes delivered notifications for any Terminal whose Alert has been
@@ -3313,21 +3321,6 @@ impl Viewer {
             return;
         }
         self.secured = hold;
-    }
-
-    /// Opens a shell in a folder given to the App from outside its window,
-    /// or in the folder of a file given, and shows it, as Terminal.app and
-    /// Ghostty open a window there. It is a folder of this computer, which
-    /// comes in front for it where another is.
-    fn open_folder(&mut self, view: View, path: &str) {
-        let path = Path::new(path);
-        let Some(folder) = (if path.is_dir() { Some(path) } else { path.parent().filter(|_| path.exists()) }).filter(|folder| folder.is_dir()) else { return };
-        let cwd = folder.to_string_lossy().into_owned();
-        if self.connection.remote() {
-            return self.go_to_computer(view, "local".into(), computers::Then::Shell(cwd));
-        }
-        let (argv, _, env) = self.connection.shell(&self.settings);
-        self.start_terminal(view, Request::Open { argv, cwd, env }, None);
     }
 
     /// Opens a shell as a login shell, or the command the settings give, at

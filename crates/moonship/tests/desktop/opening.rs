@@ -333,31 +333,84 @@ fn a_new_split_keeps_early_input() {
     });
 }
 
+/// A folder made in the test's home, and what gives it to the window from
+/// outside, as the Finder, the Dock and a file manager do.
+fn given(host: &Client, name: &str) -> String {
+    let folder = host.0.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    format!("open-path {}", folder.display())
+}
+
+/// A folder opened from outside the window is a project from then on, and its
+/// page has what is typed next, also right after a split: nothing is started
+/// in it, and no shell gets a letter.
 #[test]
-fn a_folder_opened_immediately_after_a_split_gets_the_next_input() {
+fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
     let host = Client::new();
     terminal_in(&host, "Orbit", "Console");
-    let folder = host.0.join("Atlas");
-    std::fs::create_dir_all(&folder).unwrap();
     let mut app = App::start(&host, &["app", "--control"]);
     until(|| app.scene().contains("pane 1 "));
-    app.ask("new-pane-right");
-    app.ask(&format!("open-path {}", folder.display()));
-    app.ask("commit printf new > received");
-    send_key(&mut app, 0x24, 0);
-    until(|| app.scene().contains("pane 3 ") || app.scene().contains("opening failed "));
-    let scene = app.scene();
-    assert!(
-        scene.contains("pane 3 ") && !scene.contains("opening failed "),
-        "{scene}"
-    );
-    until(|| std::fs::read_to_string(folder.join("received")).is_ok_and(|s| s == "new"));
-    assert!(!host.0.join("Orbit/received").exists());
+    app.at_once(&["new-pane-right".into(), given(&host, "Atlas"), "commit Fix the list".into(), "paste  today".into()]);
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") || app.scene().contains("opening failed "));
+    assert_eq!((page_of(&mut app).as_deref(), page_words(&mut app).as_str()), (Some("Atlas"), "Fix the list today"), "{}", app.scene());
+    until(|| host.ok(&["layout"]).contains("split "));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    // The split came behind it.
+    assert_eq!(page_words(&mut app), "Fix the list today");
+    assert!(app.row("local.Atlas").is_some_and(|row| row.terminal == "0"), "{}", app.scene());
+    let layout = host.ok(&["layout"]);
+    assert!(!layout.contains("tab ") && layout.lines().count() == 2, "{layout}");
+    for id in ["1", "2"] {
+        assert!(!host.ok(&["read", id]).contains("Fix"), "{id}");
+    }
+    // A page that is up takes the next folder, and so does Settings.
+    for (name, first) in [("Notes", "command 81"), ("Sketches", "settings")] {
+        app.ask(first);
+        app.ask(&given(&host, name));
+        until(|| page_of(&mut app).as_deref() == Some(name));
+        assert!(!app.scene().contains("\nsettings page "), "{}", app.scene());
+    }
+}
+
+#[test]
+fn of_several_folders_opened_from_outside_each_is_a_project_and_the_last_one_has_the_page() {
+    let host = Client::new();
+    let mut app = App::start(&host, &["app", "--control"]);
+    // The App opens with them: nothing of its computer is known yet.
+    app.at_once(&[given(&host, "Atlas"), given(&host, "Comet"), "commit For the last".into(), given(&host, "Kite")]);
+    until(|| page_of(&mut app).as_deref() == Some("Kite"));
+    assert_eq!(page_words(&mut app), "For the last");
+    app.ask("resize 1280 800");
+    for name in ["Atlas", "Comet", "Kite"] {
+        until(|| app.row(&format!("local.{name}")).is_some());
+    }
+    assert!(!host.ok(&["layout"]).contains("tab "));
+}
+
+/// Whoever turned to something else as a folder was read is not taken away
+/// from it: the folder is in the list, and its page is one press away.
+#[test]
+fn a_folder_opened_from_outside_takes_nobody_away_from_what_they_turned_to() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Orbit").is_some() && app.scene().contains("pane 1 "));
+    for (name, turns) in [("Atlas", "command 27"), ("Comet", "key down 35 0 - - -")] {
+        app.at_once(&[given(&host, name), turns.into(), "commit here".into()]);
+        until(|| app.row(&format!("local.{name}")).is_some());
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert_eq!(page_of(&mut app), None, "{name}");
+    }
+    until(|| host.ok(&["read", "1"]).contains("herehere"));
+    app.click("workspace local.Atlas");
+    until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+    assert_eq!(page_words(&mut app), "");
 }
 
 /// A folder opened from the Finder, the Dock or a file manager is one of this
 /// computer, and opens here with the keys also while another computer is in
-/// front: nothing came of it, and nothing said so.
+/// front. A file stands for its folder.
 #[test]
 fn a_folder_opened_from_outside_opens_on_this_computer_while_another_is_in_front() {
     let pair = Pair::new();
@@ -365,12 +418,13 @@ fn a_folder_opened_from_outside_opens_on_this_computer_while_another_is_in_front
     let folder = pair.here.0.join("Atlas");
     std::fs::write(folder.join("notes.txt"), "").unwrap();
     app.ask(&format!("open-path {}", folder.join("notes.txt").display()));
-    app.ask("commit printf new > received");
-    send_key(&mut app, 0x24, 0);
-    until(|| std::fs::read_to_string(folder.join("received")).is_ok_and(|s| s == "new"));
+    app.ask("commit Look here");
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") || app.scene().contains("opening failed "));
     let scene = app.scene();
     assert!(scene.contains("active-computer local ") && !scene.contains("opening failed "), "{scene}");
+    assert_eq!(page_words(&mut app), "Look here");
     assert_eq!(pair.there.ok(&["read", "1"]).trim(), "old-draft");
+    assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
 #[test]

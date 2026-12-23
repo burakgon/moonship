@@ -1727,7 +1727,7 @@ fn aliases(command: Command) -> &'static str {
         Command::ResumeConversation => "history earlier session conversation chat claude codex antigravity agent continue resume geçmiş önceki sohbet konuşma sürdür",
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
-        Command::OpenFolder => "add project browse directory files open new terminal path git proje klasör",
+        Command::OpenFolder => "add project browse directory files open path git proje klasör",
         Command::NewWorkspace => "create start new task worktree branch project separate agent ajan görev yeni çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",

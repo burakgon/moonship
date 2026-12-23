@@ -286,7 +286,11 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_from_its_heading() {
     app.pick("Atlas");
     until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
     app.click("button pick-done");
-    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") && app.row("local.Atlas").is_some());
+    assert!(app.scene().contains("active-computer local ") && !pair.here.ok(&["layout"]).contains("tab "), "{}", app.scene());
+    app.menu_of("workspace local.Atlas");
+    app.choose("New Tab");
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal == "1"));
     assert_terminal_folder(&pair.here, "1", "Atlas");
     works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
     app.back_to("studio.Orbit");

@@ -7317,9 +7317,12 @@ fn a_new_terminal_runs_the_command_the_settings_give_in_the_folder_they_give_whe
     assert_eq!(app.ask(&format!("command {beside}")), "ok");
     let third = opened(&ms, Some(second.clone()));
     ran_in(&third, &other);
-    // A folder given to the App from outside, as the Dock gives one, is
-    // where it runs.
+    // A folder given to the App from outside, as the Dock gives one, is a
+    // project from then on, and a tab of it runs it there.
     assert_eq!(app.ask(&format!("open-path {}", given.display())), "ok");
+    let page = app.describe_until(|d| d.find("new-workspace", "page").is_some() && d.find("workspace", "local.given").is_some());
+    right_click(&mut app, page.center("workspace", "local.given"), "");
+    assert_eq!(app.ask("context-choose New Tab"), "ok");
     let fourth = opened(&ms, Some(third.clone()));
     ran_in(&fourth, &given);
     // After a reboot, each comes back running it in its folder; one whose
@@ -14717,7 +14720,7 @@ fn check_pwd(ms: &Moonship, id: &str, folder: &std::path::Path) {
 }
 
 #[test]
-fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
+fn a_folder_given_from_outside_the_window_is_a_project_whose_page_opens() {
     let ms = Moonship::new();
     let home = ms.dir.join("home");
     let (dropped, finder, served) = (home.join("dropped"), home.join("finder"), home.join("served folder"));
@@ -14727,35 +14730,36 @@ fn a_folder_given_from_outside_the_window_opens_a_terminal_there() {
     std::fs::write(finder.join("notes.txt"), "").unwrap();
     let mut app = AppWindow::open_app(&ms);
     first_shell(&mut app);
-    let layout = wait_for_layout(&ms, |layout| layout.starts_with("tab "));
-    let mut count = layout.lines().filter(|line| line.starts_with("tab ")).count();
-    // Each opens a Terminal of its own and shows it: the Terminal with keys.
-    let mut opened = |app: &mut AppWindow, ask: &str| {
+    let tabs = |layout: &str| layout.lines().filter(|line| line.starts_with("tab ")).count();
+    let count = tabs(&wait_for_layout(&ms, |layout| layout.starts_with("tab ")));
+    // Each joins the list and has its page in front, and nothing is started
+    // in it.
+    let given = |app: &mut AppWindow, ask: &str, name: &str| {
         assert_eq!(app.ask(ask), "ok");
-        count += 1;
-        let id = newly_focused(&ms, count);
-        ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
-        id
+        app.describe_until(|d| d.find("workspace", &format!("local.{}", name.replace(' ', "_"))).is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("chip project ") && line.ends_with(&format!(" {name}"))) {
+            assert!(Instant::now() < deadline, "no page of {name}: {}", app.ask("describe"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(tabs(&ms.ok(&["layout"])), count);
     };
-    let pwd = |id: &str, folder: &std::path::Path| check_pwd(&ms, id, folder);
-    // A folder dropped on the Dock's icon, or opened with the App, as
-    // Terminal.app and Ghostty open a window there.
-    let id = opened(&mut app, &format!("open-with {}", dropped.display()));
-    pwd(&id, &dropped);
-    // A file: in its folder.
-    let id = opened(&mut app, &format!("open-with {}", finder.join("notes.txt").display()));
-    pwd(&id, &finder);
-    // Finder's service, with a folder chosen; its name may have a space.
-    let id = opened(&mut app, &format!("serve-folder {}", served.display()));
-    pwd(&id, &served);
-    // The Dock's menu opens a Terminal too.
-    assert_eq!(app.ask("dock-menu"), "ok New Workspace…\\nNew Tab");
-    opened(&mut app, "dock-choose New Tab");
+    // A folder dropped on the Dock's icon, or opened with the App; a file,
+    // with the folder it is in; Finder's service, with a folder chosen, whose
+    // name may have a space.
+    given(&mut app, &format!("open-with {}", dropped.display()), "dropped");
+    given(&mut app, &format!("open-with {}", finder.join("notes.txt").display()), "finder");
+    given(&mut app, &format!("serve-folder {}", served.display()), "served folder");
+    // The Dock's menu opens a Terminal: there one is asked for.
+    assert_eq!(app.ask("dock-menu"), "ok New Work…\\nNew Tab");
+    assert_eq!(app.ask("dock-choose New Tab"), "ok");
+    let id = newly_focused(&ms, count + 1);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| !row.is_empty()));
     // What is not there opens nothing.
     assert_eq!(app.ask(&format!("open-with {}", home.join("missing").display())), "ok");
     assert_eq!(app.ask("new-terminal"), "ok");
-    let layout = wait_for_layout(&ms, |layout| layout.lines().filter(|line| line.starts_with("tab ")).count() > count);
-    assert_eq!(layout.lines().filter(|line| line.starts_with("tab ")).count(), count + 1, "{layout}");
+    let layout = wait_for_layout(&ms, |layout| tabs(layout) > count + 1);
+    assert_eq!(tabs(&layout), count + 2, "{layout}");
 }
 
 #[test]

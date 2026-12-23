@@ -17,7 +17,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(15);
 const START_WAIT: Duration = Duration::from_secs(180);
 const START_INPUT_WAIT: Duration = Duration::from_secs(20);
 /// From when on it is worth telling that something is being opened.
-const SHOW_AFTER: Duration = Duration::from_millis(300);
+pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
 // A cold login script can leave the kernel echoing input for most of
 // a second. A shell with an intentionally empty prompt must still work.
 const SILENT_SHELL_WAIT: Duration = Duration::from_millis(1200);
@@ -181,6 +181,7 @@ impl Viewer {
         self.project_actions.opening.is_some()
             || self.project_actions.failure.is_some()
             || self.fleet.connecting_to().is_some()
+            || self.given.coming()
     }
 
     // A shortcut can arrive before the first restored layout. Resolving
@@ -484,6 +485,7 @@ impl Viewer {
         if escape || command || press || matches!(event, Event::Close) {
             let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area().contains(m.x, m.y));
             self.fleet.cancel_visit();
+            self.given.let_go();
             let pending = self.project_actions.opening.take();
             if press
                 && !clicked_notice
@@ -521,6 +523,10 @@ impl Viewer {
                 event,
                 Event::Text(_) | Event::Paste(_) | Event::Key(_) | Event::Drop { .. }
             );
+        }
+        if self.given.coming() {
+            view.request_frame();
+            return self.given.hold(event);
         }
         let Some(job) = &mut self.project_actions.opening else {
             return false;
@@ -794,6 +800,9 @@ impl Viewer {
             let room = f64::from(self.main_workspace().width) / self.glyphs.scale - 24. - 84.;
             return (sentences(reason, |words| Style::Tab.wide(words) <= room).into(), true);
         }
+        if let Some((says, _)) = self.given.says() {
+            return (says, false);
+        }
         let Some(job) = &self.project_actions.opening else {
             let host = self.fleet.connecting_to().unwrap_or_default();
             let there = host == self.connection.name() && !self.connection.stale();
@@ -823,6 +832,7 @@ impl Viewer {
         }
         let state = match &self.project_actions.opening {
             _ if self.project_actions.failure.is_some() => "failed",
+            _ if let Some((_, held)) = self.given.says() => if held { "holding" } else { "waiting" },
             Some(job) if job.held.is_empty() => "waiting",
             Some(_) => "holding",
             None => "connecting",
@@ -848,7 +858,7 @@ impl Viewer {
 
     pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {
         // A Terminal opens in less time than it takes to read this.
-        let slow = self.project_actions.opening.as_ref().is_none_or(|job| !job.held.is_empty() || job.since.elapsed() >= SHOW_AFTER);
+        let slow = self.given.slow(SHOW_AFTER) && self.project_actions.opening.as_ref().is_none_or(|job| !job.held.is_empty() || job.since.elapsed() >= SHOW_AFTER);
         if !self.opening() || !slow && self.project_actions.failure.is_none() {
             return;
         }

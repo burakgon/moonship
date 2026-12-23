@@ -560,7 +560,11 @@ fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     see(&mut app, "button pick-done ");
     until(|| app.scene().contains("/Code/sketches\n"));
     app.click("button pick-done");
-    until(|| app.row("local.sketches").is_some_and(|row| row.front && row.terminal != "0"));
+    // It is in the list, its page in front, and nothing was started in it.
+    until(|| page_of(&mut app).as_deref() == Some("sketches") && app.row("local.sketches").is_some_and(|row| row.terminal == "0"));
+    assert_eq!(host.ok(&["layout"]).matches("tab ").count(), 1);
+    app.ask(ESCAPE);
+    until(|| page_of(&mut app).is_none());
 
     new_card(&mut app);
     app.ask("commit Draw");

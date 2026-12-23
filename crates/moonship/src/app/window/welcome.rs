@@ -441,7 +441,7 @@ impl Viewer {
                 }
                 self.ask_about_agents(view);
             }
-            Outcome::OpenFolder => self.want_folder(view, super::starting::Wanted::Project),
+            Outcome::OpenFolder => self.want_folder(view, super::starting::Wanted::Card),
             Outcome::AddFolders(folders) => {
                 let (tx, rx) = mpsc::channel();
                 let (route, waker) = (self.connection.clone(), view.waker());

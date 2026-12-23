@@ -86,8 +86,8 @@ pub(super) enum Then {
     AddProject,
     /// A temp project in its home.
     Temp,
-    /// A shell in a folder of this computer.
-    Shell(String),
+    /// The page of a folder of this computer that came from outside.
+    Given(String),
 }
 
 impl Then {
@@ -1239,10 +1239,10 @@ impl Viewer {
             Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Resume(workspace) => self.resume_workspace(view, &workspace),
             Then::Work(workspace) => self.workspace_page(view, &workspace),
-            Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
+            Then::Folder => self.want_folder(view, super::starting::Wanted::Card),
             Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.open_temp(view, "~".into()),
-            Then::Shell(folder) => self.open_folder(view, &folder),
+            Then::Given(folder) => self.open_folder(view, &folder),
         }
     }
 

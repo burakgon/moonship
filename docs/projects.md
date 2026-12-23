@@ -7,11 +7,13 @@ so several agents can work on one project without getting in each other’s way.
 
 ## Add a project
 
-Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), press
-**+** beside the computer in front in the Sidebar, or run a command in a
-folder. An empty folder works too. **+** opens **Add Project** with three ways
-side by side: **Folder** adds one that is there, as it is; **Clone** brings a
-repository from its address; **New** makes one.
+Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), open a
+folder with Moonship from the Finder, the Dock or a file manager, press **+**
+beside a computer in the Sidebar, or run a command in a folder. An empty folder
+works too. The folder joins the list and [its page](#start-a-workspace) comes in
+front; nothing starts in it before you ask. **+** opens **Add Project** for that
+computer, with three ways side by side: **Folder** adds one that is there, as it
+is; **Clone** brings a repository from its address; **New** makes one.
 
 ```sh
 moonship projects add .
@@ -240,7 +242,7 @@ of the project in front, then those of other projects. Type to find one by
 its title, or find them in **⌘P** with the rest.
 
 - **Return** resumes it in its own folder, in a new tab of the workspace there.
-  A folder that is no project yet opens as **Open Folder…** opens one. It
+  A folder that is no project yet becomes one. It
   comes as a chat where its agent can and **Agents open as** in Settings says
   **Chat**, else in a terminal with the agent's own command.
 - **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a

@@ -3,7 +3,7 @@
 use super::*;
 mod opening;
 use opening::Opening;
-pub(super) use opening::Shortcut;
+pub(super) use opening::{SHOW_AFTER, Shortcut};
 
 #[derive(Default)]
 pub(super) struct ProjectActions {

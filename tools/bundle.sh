@@ -110,7 +110,7 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New Moonship Terminal Here</string>
+				<string>Open in Moonship</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openFolder</string>
