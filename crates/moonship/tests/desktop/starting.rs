@@ -964,10 +964,11 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
     let signing = "Finish the sign-in in its Terminal, then press Return";
     for (n, form) in ["As a Chat", "In a Terminal"].into_iter().enumerate() {
         new_card(&mut app);
-        pick(&mut app, "agent", form);
-        // The chip names it and, quietly, that it is to sign in; the row
-        // says what Return does, and once it did, that it did.
+        // The chip names it and, quietly, that it is to sign in, which makes
+        // it wider: what stands beside it is pressed once it is.
         until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
+        pick(&mut app, "agent", form);
+        // The row says what Return does, and once it did, that it did.
         let says = if n == 0 { "Not signed in: Return opens its sign-in" } else { signing };
         assert_eq!(note_of(&mut app), Some(("plain".into(), says.into())), "{form}");
         if words(&mut app).is_empty() {
