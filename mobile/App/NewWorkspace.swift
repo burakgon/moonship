@@ -93,6 +93,9 @@ final class StartDraft {
     var chat: Bool? { didSet { changed() } }
     var model: ModelSelection? { didSet { changed() } }
     var place: StartPlace? { didSet { changed() } }
+    /// The branch chosen for a new one, kept while the work goes in the
+    /// project's folder instead.
+    @ObservationIgnored private var base: StartPlace?
     /// Why the last try did not start; gone with the next change.
     var problem: String?
     /// The start that failed and is written anew here. It stays in the list
@@ -121,8 +124,8 @@ final class StartDraft {
     private(set) var asked = 0
     /// The branches of the project, as last read.
     var branches: Branches?
-    /// What the two chips over the field last said.
-    var chips: StartChipWords?
+    /// What the choices over the field last said.
+    var choices: StartChoices?
     /// What the project starts with where nothing is chosen, as the page
     /// shows it. It follows the computer until something is written: under
     /// words nothing changes by itself.
@@ -138,8 +141,13 @@ final class StartDraft {
     /// A project's branches: none where it has no commit yet.
     struct Branches {
         let computer: UUID
+        let root: String
         let source: Data
         let bases: [WorkspaceBase]
+        /// How many files in its own folder are not committed, and how it
+        /// names a new branch; nil until the computer has told.
+        var changed: Int?
+        var naming: BranchNaming?
     }
 
     /// What a project starts with where nothing is chosen: its defaults and
@@ -240,7 +248,7 @@ final class StartDraft {
     /// The project the words are for from now on, opened from `item`'s row.
     /// Where it starts was chosen for the one before it.
     func choose(_ item: ProjectWorkspace?, on computer: UUID) {
-        if source != nil, self.computer != computer || source?.id.key != item?.id.key { place = nil }
+        if source != nil, self.computer != computer || source?.id.key != item?.id.key { (place, base) = (nil, nil) }
         self.computer = computer
         source = item
         row = item.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? nil : $0 }
@@ -329,6 +337,17 @@ final class StartDraft {
         }
     }
 
+    /// The work goes in the project's own folder, or on a new branch: from
+    /// the one that was chosen for it before, else from the default one.
+    func choose(folder: Bool) {
+        if folder {
+            if case .from? = place { base = place }
+            place = .folder
+        } else {
+            place = base ?? .main
+        }
+    }
+
     /// Who does it. Another agent starts with its own model.
     func choose(agent: String) {
         if agent != self.agent { model = nil }
@@ -382,6 +401,7 @@ final class StartDraft {
         defer { quiet = before }
         model = nil
         chat = nil
+        base = nil
         guard noted else { return }
         agent = nil
         place = nil
@@ -648,7 +668,10 @@ struct StartOrder {
     static let longest = 16 << 10
     /// The words are the first message of an agent; else they name the workspace.
     var asks: Bool { tasks && !agent.isEmpty }
-    var task: Bool { asks && (!words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty) }
+    var task: Bool { asks && !ask.empty }
+    /// Nothing is written, and its folder is there already: a Terminal or an
+    /// agent in a tab of it, and no work of its own, which would have no name.
+    var tab: Bool { ask.empty && (place == .folder || place == .row) }
     /// A chat gets the pictures with its first message, once it is there,
     /// as its composer sends them (the window's `by_line`); so it gets words
     /// too long to be started with.
@@ -753,11 +776,20 @@ struct StartUnsure: Error {
 
 /// A branch as the place something starts from: "from main" in English, and
 /// in Turkish its name with the ending that says so, "main’den". The ending
-/// follows the name's last sound as it is read.
+/// follows the name's last sound as it is read. So it is with the branch
+/// something stands on: "on main", "main’de".
 enum BranchWords {
     static func from(_ name: String, bundle: Bundle = .main) -> String {
-        let turkish = bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
-        return turkish ? name + "’" + ending(name) : name
+        turkish(bundle) ? name + "’" + ending(name) : name
+    }
+
+    static func on(_ name: String, bundle: Bundle = .main) -> String {
+        // -de beside -den, -ta beside -tan.
+        turkish(bundle) ? name + "’" + ending(name).dropLast() : name
+    }
+
+    private static func turkish(_ bundle: Bundle) -> Bool {
+        bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
     }
 
     /// -den after e, i, ö, ü and -dan after a, ı, o, u; -ten and -tan where a
@@ -977,6 +1009,11 @@ struct StartNow {
     /// until one is chosen for it.
     var choice: ModelSelection { (draft.agent == agent ? draft.model : nil) ?? own }
     var own: ModelSelection { profile.map { AgentStarts.own($0, models: true) } ?? ModelSelection() }
+    /// Someone is at work in the project's own folder.
+    var busy: Bool {
+        guard let computer, let source else { return false }
+        return !computer.listing.atWork(in: source.root).isEmpty
+    }
     /// Who starts in its place, as its plan is used up.
     var standIn: StandIn? { profile.flatMap { computer?.standIn(for: $0) } }
 
@@ -999,14 +1036,22 @@ struct StartNow {
         defaultBase.map { $0.name.hasPrefix("origin/") ? String($0.name.dropFirst(7)) : $0.name }
     }
     /// The workspace of the project's own folder: the row new work is opened
-    /// from can be a branch's, which has a folder of its own.
-    private var home: ProjectWorkspace? {
+    /// from can be a branch's, which has a folder of its own. nil where the
+    /// list has the project by its branches alone.
+    var home: ProjectWorkspace? {
         guard let computer, let source, !source.folder.utf8.elementsEqual(source.root.utf8) else { return source }
         let first = computer.projects.groups.first { $0.id == Data(source.root.utf8) }?.primary
         return first.flatMap { $0.folder.utf8.elementsEqual($0.root.utf8) ? $0 : nil }
     }
-    /// The computer lets several workspaces use the project's own folder.
-    var sharesFolder: Bool { computer?.projects.catalog?.named == true && home != nil }
+    /// The computer lets several workspaces use the project's own folder:
+    /// one of before 0.16 keeps one to a folder.
+    var sharesFolder: Bool { computer?.projects.older == false }
+    /// The Terminals open in the project's own folder that have no row in
+    /// the list.
+    var open: [ListComputer.Plain] {
+        guard let computer, let home, let row = computer.projects.row(of: home.id.word) else { return [] }
+        return computer.listing.plain(in: row)
+    }
     /// The work whose folder is chosen, as long as the computer has it.
     var row: ProjectWorkspace? {
         guard draft.place == .row, let row = draft.row, let source, source.id.key == row.id.key else { return nil }
@@ -1054,10 +1099,15 @@ struct StartNow {
     /// The words are the first message of an agent; else they name the workspace.
     var asks: Bool { !agent.isEmpty && tasks }
 
+    /// What a tab opened from the page goes by, on its computer.
+    static let tab = "new-work"
+    /// A tab for what is chosen here is being opened.
+    var opening: Bool { computer.map { $0.workspaceOpening != nil && $0.opens == Self.tab } ?? false }
+
     /// It can be sent. A chat begins with words; a Terminal needs none.
     var ready: Bool {
         guard let computer, computer.canInteract, computer.bridge != nil, source != nil, known, stays == nil,
-            draft.reading == 0
+            draft.reading == 0, !opening
         else { return false }
         return !(chat && asks && draft.empty)
     }
@@ -1309,6 +1359,7 @@ extension Fleet {
         if !host.tellsDefaults {
             UserDefaults.standard.set(now.agent, forKey: "workspace-agent-" + host.id.uuidString)
         }
+        if order.tab, now.sharesFolder { return openTab(order, on: host) }
         // Sent once more as it was, where nobody knows of the first time: what
         // that one started, if it did, is what this one is for.
         let first = draft.again.flatMap { $0.unsure && order.ask.same(as: $0.order.ask) ? $0 : nil }
@@ -1361,6 +1412,43 @@ extension Fleet {
                 if !computers.contains(where: { $0 === host }) { keepWords(of: host) }
             }
         }
+    }
+
+    /// Opens what nothing was written for as a tab of its folder. The page
+    /// stays until the tab is there, and where it does not open says why.
+    private func openTab(_ order: StartOrder, on host: Computer) {
+        let draft = startDraft
+        if let again = draft.again { giveUp(again) }
+        draft.dropKeyboard()
+        openWorkspace(
+            on: host, of: StartNow.tab, chat: order.program.hasPrefix("chat:"),
+            failure: { draft.problem = $0.localizedDescription }
+        ) { [self] bridge in
+            let item = try await folder(of: order, on: host)
+            if order.agent.isEmpty { return try await bridge.openProject(item.id) }
+            guard case .opened(let id) = try await host.request(.open([order.program] + order.choice, item.folder)),
+                id != 0
+            else { throw WorkspaceIssue.check }
+            return id
+        } opened: { [self] terminal in
+            if let standIn = order.standIn { say(standIn.words, in: terminal) }
+        }
+    }
+
+    /// The workspace whose folder new work shares. Where the list has a
+    /// project by its branches alone, its own folder is taken into it first.
+    private func folder(of order: StartOrder, on host: Computer) async throws -> ProjectWorkspace {
+        let source = order.source
+        @MainActor func own() -> ProjectWorkspace? {
+            host.projects.catalog?.workspaces.first {
+                $0.root.utf8.elementsEqual(source.root.utf8) && $0.folder.utf8.elementsEqual(source.root.utf8)
+            }
+        }
+        guard order.place == .folder, !source.folder.utf8.elementsEqual(source.root.utf8) else { return source }
+        if let own = own() { return own }
+        try await host.projects.update(on: host) { try await $0.addProject(source.root) }
+        guard let own = own() else { throw WorkspaceIssue.missing }
+        return own
     }
 
     /// A computer was taken away, and with it the rows of what did not start
@@ -1579,9 +1667,10 @@ extension Fleet {
         -> StartedWorkspace
     {
         let order = start.order
+        let item = try await folder(of: order, on: host)
         return try await attempt(start, on: host, over: bridge) { name in
             try await bridge.start(
-                from: order.source, name: name, base: nil, latest: false, agent: order.program,
+                from: item, name: name, base: nil, latest: false, agent: order.program,
                 task: task, choice: order.choice)
         }
     }

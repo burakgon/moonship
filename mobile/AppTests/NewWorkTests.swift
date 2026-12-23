@@ -7,7 +7,7 @@ import Testing
 
 /// New work: what is written for it is never lost, and what it opens with.
 @MainActor @Suite(.serialized) struct NewWorkRules {
-    private func list(_ rows: [String], more: String = "", named: Bool = true) throws -> ProjectCatalog {
+    func list(_ rows: [String], more: String = "", named: Bool = true) throws -> ProjectCatalog {
         let profiles = [
             #"{"id":"claude","agent":"claude","title":"Claude Code"}"#,
             #"{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","fallback":"claude"}"#,
@@ -22,7 +22,7 @@ import Testing
                 """#.utf8))
     }
 
-    private func row(
+    func row(
         _ id: String, root: String, folder: String? = nil, branch: String = "", git: Bool = true, name: String? = nil,
         shared: Bool = false, terminals: [Int] = [], more: String = ""
     ) -> String {
@@ -33,7 +33,7 @@ import Testing
     }
 
     /// A window with one computer that lists two projects, orbit with a branch of its own.
-    private func window(more: String = "") throws -> (Fleet, Computer) {
+    func window(more: String = "") throws -> (Fleet, Computer) {
         let fleet = Fleet(windows: ProfileWindows())
         let host = fleet.add(Profile(name: "Studio", endpoint: .init(host: "private.invalid", user: "me")))
         host.state = .online
@@ -42,7 +42,7 @@ import Testing
         return (fleet, host)
     }
 
-    private func rows(more: String = "") throws -> ProjectCatalog {
+    func rows(more: String = "") throws -> ProjectCatalog {
         try list(
             [
                 row("orbit", root: "/w/orbit", branch: "main"),
@@ -51,11 +51,17 @@ import Testing
             ], more: more)
     }
 
-    private func item(_ id: String, on host: Computer) throws -> ProjectWorkspace {
+    func item(_ id: String, on host: Computer) throws -> ProjectWorkspace {
         try #require(host.projects.catalog?.workspaces.first { $0.id.word == id })
     }
 
-    private func start(_ ask: StartAsk, on host: Computer, in item: ProjectWorkspace) -> Starting {
+    func branch(_ name: String, main: Bool = false) -> WorkspaceBase {
+        WorkspaceBase(
+            id: Data(name.utf8), name: name, short: "d277d5201", remote: name.hasPrefix("origin/"), current: false,
+            main: main)
+    }
+
+    func start(_ ask: StartAsk, on host: Computer, in item: ProjectWorkspace) -> Starting {
         Starting(
             StartOrder(computer: host.id, source: item, ask: ask, agent: ask.agent ?? "", place: .main, tasks: true))
     }
@@ -654,8 +660,8 @@ import Testing
         #expect(host.projects.starts.isEmpty)
     }
 
-    /// Opened from the row of a branch, which has a folder of its own, "In
-    /// the project's folder" is the project's all the same.
+    /// Opened from the row of a branch, which has a folder of its own, the
+    /// project's folder is the project's all the same.
     @Test func workInTheProjectsFolderIsInThatFolder() throws {
         let (fleet, host) = try window()
         let retry = try item("retry", on: host)
@@ -666,10 +672,17 @@ import Testing
         #expect(order.place == .folder && order.source.folder == "/w/orbit" && order.ask.source == retry)
         fleet.startDraft.place = .from("topic")
         #expect(StartNow(fleet).order?.source == retry)
-        // Known by that branch alone, the project has no folder to offer.
+        // Known by that branch alone, it has its folder all the same: the
+        // start takes it into the list first.
         host.projects.take(
             try list([row("retry", root: "/w/orbit", folder: "/w/trees/retry", branch: "topic")]), on: host)
         fleet.startDraft.place = .folder
+        #expect(StartNow(fleet).home == nil && StartNow(fleet).place == .folder)
+        #expect(StartNow(fleet).order?.source.folder == "/w/trees/retry")
+        // A computer that keeps one row for a folder has it for itself.
+        host.projects.take(
+            try list([row("retry", root: "/w/orbit", folder: "/w/trees/retry", branch: "topic")], named: false),
+            on: host)
         #expect(!StartNow(fleet).sharesFolder && StartNow(fleet).place == .main)
     }
 
@@ -820,7 +833,7 @@ import Testing
     // MARK: Its answer
 
     /// A window whose computer answers from a script.
-    private func scripted(_ answers: [String: ([String]) -> String?]) async throws -> (Fleet, ScriptedComputer) {
+    func scripted(_ answers: [String: ([String]) -> String?]) async throws -> (Fleet, ScriptedComputer) {
         let fleet = Fleet(windows: ProfileWindows())
         // Its window is in front: what opens may come there by itself.
         fleet.started = true
@@ -833,7 +846,7 @@ import Testing
 
     /// What it lists: a project without Git, so that nothing is asked of its
     /// branches, and with `more` what was started there since.
-    private func listed(_ more: String...) -> String {
+    func listed(_ more: String...) -> String {
         #"""
         {"version":1,"workspaces":[\#(([row("notes", root: "/w/notes", git: false, shared: !more.isEmpty, terminals: [1])] + more).joined(separator: ","))],
         "agents":["claude","codex"],"workspaceTasks":true,"taskAgents":["claude","codex"],"chatAgents":["claude"],
@@ -1223,8 +1236,8 @@ import Testing
         #expect(fleet.newWork && draft.words == "Look at this" && draft.files.map(\.name) == ["a.png"])
     }
 
-    /// A Terminal only is named here: a name that was taken meanwhile is
-    /// passed over, as the window passes over it.
+    /// A name that was taken meanwhile is passed over, as the window passes
+    /// over it.
     @Test func aTakenNameIsPassedOver() async throws {
         var answers = [
             "That name is already in use here. Choose another workspace name.",
@@ -1236,9 +1249,10 @@ import Testing
         defer { computer.stop() }
         fleet.startWorkspace()
         fleet.startDraft.choose(agent: "")
+        fleet.startDraft.words = "Logs"
         fleet.sendNewWork()
         try await computer.until { computer.host.projects.starts.first?.failure != nil }
-        #expect(computer.asked("share").map { $0[2] } == ["Workspace 1", "Workspace 2", "Workspace 3"])
+        #expect(computer.asked("share").map { $0[2] } == ["Logs", "Logs 2", "Logs 3"])
         #expect(fleet.startDraft.problem == "No room.")
     }
 
@@ -1759,7 +1773,8 @@ import Testing
         draft.choose(try item("orbit", on: host), on: host.id)
         #expect(StartNow(fleet).place == .main && draft.row == nil)
         // In Git without a commit yet: no branch to start from.
-        draft.branches = .init(computer: host.id, source: try item("orbit", on: host).id.key, bases: [])
+        draft.branches = .init(
+            computer: host.id, root: "/w/orbit", source: try item("orbit", on: host).id.key, bases: [])
         #expect(StartNow(fleet).place == .folder)
     }
 
@@ -1767,13 +1782,8 @@ import Testing
         let (fleet, host) = try window()
         let orbit = try item("orbit", on: host)
         fleet.startWork(on: host, in: orbit)
-        func branch(_ name: String, main: Bool = false) -> WorkspaceBase {
-            WorkspaceBase(
-                id: Data(name.utf8), name: name, short: "d277d5201", remote: name.hasPrefix("origin/"), current: false,
-                main: main)
-        }
         func from(_ bases: [WorkspaceBase]) -> String? {
-            fleet.startDraft.branches = .init(computer: host.id, source: orbit.id.key, bases: bases)
+            fleet.startDraft.branches = .init(computer: host.id, root: orbit.root, source: orbit.id.key, bases: bases)
             return StartNow(fleet).defaultBranch
         }
         // Marked where another branch is checked out in the project's folder; else that one is it.
@@ -2021,8 +2031,7 @@ import Testing
         let when = ProfileWords.when(resets, now: host.clockNow)
         #expect(
             words
-                == String(
-                    localized: "\("Claude Code · Work") is used up until \(when). \("Claude Code") starts instead."))
+                == String(localized: "\("Work")’s plan is used up until \(when). \("Claude Code") starts instead."))
         draft.choose(agent: "")
         draft.files = [Attachment(bytes: Data(), name: "a.png")]
         #expect(

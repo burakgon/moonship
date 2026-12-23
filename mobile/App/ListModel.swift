@@ -286,10 +286,55 @@ enum WorkspaceState: Int, Comparable {
         zip(a, b).prefix { $0 == $1 }.count
     }
 
-    private func entry(_ row: Projects.Row, hue: Int, letters: String?, own: Bool, now: UInt64?) -> ListEntry {
+    /// The Terminals of a workspace that are there, and those that are its
+    /// tabs: a Helper stands under the one that opened it.
+    private func open(in row: Projects.Row) -> (all: [TerminalID], tabs: [TerminalID]) {
         let listed = Set(layout.ordered)
         let open = row.terminals.filter { listed.contains($0) || facts[$0] != nil }
-        let tabs = open.filter { layout.parents[$0].map { !open.contains($0) } ?? true }
+        return (open, open.filter { layout.parents[$0].map { !open.contains($0) } ?? true })
+    }
+
+    /// A tab that has no row in the list: a plain Terminal.
+    struct Plain: Identifiable, Equatable {
+        let id: TerminalID
+        let name: String
+        let ended: Bool
+    }
+
+    /// Those of a workspace, in the order of its tabs.
+    func plain(in row: Projects.Row) -> [Plain] {
+        open(in: row).tabs.filter { !followed($0) }.map {
+            // A bare shell goes by its name: the project is said over it.
+            Plain(id: $0, name: TabNames.title(name($0), folder: ""), ended: facts[$0]?.exitStatus != nil)
+        }
+    }
+
+    /// An agent at work somewhere, by its own name and not by its tab's.
+    struct Worker: Equatable {
+        let name: String
+        /// It waits for the person.
+        let waits: Bool
+    }
+
+    /// Who is at work in a folder: the agents of every workspace in it, who
+    /// helps them, and those that are on their way there.
+    func atWork(in folder: String) -> [Worker] {
+        var seen = Set<TerminalID>()
+        let open = rows.filter { $0.folder.utf8.elementsEqual(folder.utf8) }.flatMap(\.terminals)
+        let there = open.flatMap { [$0] + helpers(of: $0) }.filter { seen.insert($0).inserted }
+        let coming = starts.filter {
+            $0.failure == nil && !$0.order.agent.isEmpty && [.folder, .row].contains($0.order.place)
+                && $0.order.source.folder.utf8.elementsEqual(folder.utf8)
+        }
+        return there.compactMap { id in
+            let state = state(of: id)
+            guard state == .working || state == .waiting else { return nil }
+            return Worker(name: maker(id) ?? name(id), waits: state == .waiting)
+        } + coming.map { Worker(name: $0.order.profile?.title ?? AgentName.title($0.order.agent), waits: false) }
+    }
+
+    private func entry(_ row: Projects.Row, hue: Int, letters: String?, own: Bool, now: UInt64?) -> ListEntry {
+        let (open, tabs) = open(in: row)
         let last = last[row.id].flatMap { open.contains($0) ? $0 : nil } ?? tabs.first ?? open.first
         // The one that asks most of the person speaks for the workspace. Of
         // two that ask the same, the last used does.

@@ -506,10 +506,11 @@ extension Fleet {
             .filter { $0.profile.mode == .moonship && $0.canInteract && $0.projects.catalog != nil }
     }
 
-    /// `row`: the workspace whose row was pressed for it.
+    /// `row`: the workspace whose row was pressed for it. `opened`: called
+    /// once it is in front.
     func openWorkspace(
         on host: Computer, of row: String? = nil, chat: Bool = false, failure: ((Error) -> Void)? = nil,
-        open: @MainActor @escaping (Bridge) async throws -> TerminalID
+        open: @MainActor @escaping (Bridge) async throws -> TerminalID, opened: ((Terminal) -> Void)? = nil
     ) {
         let selected = currentTerminal
         guard let opening = TerminalOpening(on: host, from: selected) else {
@@ -543,6 +544,7 @@ extension Fleet {
                 else { return }
                 panel = nil
                 host.selectOpened(id)
+                if let terminal = host.terminals[id] { opened?(terminal) }
             } catch {
                 guard opening.current else { return }
                 // It may have been saved before its terminal failed.

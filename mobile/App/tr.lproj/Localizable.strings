@@ -1026,7 +1026,6 @@
 "The computer %@ was on is no longer here. Choose another project." = "%@ projesinin bulunduğu bilgisayar artık burada değil. Başka bir proje seçin.";
 "The computer did not say whether it started. Look in the list before you send it again." = "Bilgisayar başlayıp başlamadığını söylemedi. Yeniden göndermeden önce listeye bakın.";
 "It did not start: the connection was lost." = "Başlamadı: bağlantı koptu.";
-"new-workspace.subtitle" = "Yeni çalışma alanı";
 "Update Moonship on %@ to start its agents with files." = "Ajanları dosyalarla başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
 "%@ Nothing was started. Try again." = "%@ Hiçbir şey başlatılmadı. Tekrar deneyin.";
 "The first message did not reach the chat: %@" = "İlk mesaj sohbete ulaşmadı: %@";
@@ -1522,22 +1521,13 @@
 "The agent that asked is closed" = "Soruyu soran ajan kapandı";
 
 /* New work: its title, the two choices over the field, what the plane over it says, and the field. */
-"What should be done?" = "Ne yapılacak?";
-"New branch · from %@" = "Yeni dal · %@";
-"New branch" = "Yeni dal";
-"In the project’s folder" = "Projenin klasöründe";
 "New Branch" = "Yeni Dal";
-"New Branch, from %@" = "Yeni Dal, %@";
-"Other Branch…" = "Başka Dal…";
 "Other Branch" = "Başka Dal";
-"In the Project’s Folder" = "Projenin Klasöründe";
 "Find a branch" = "Dal ara";
 "Terminal Only" = "Yalnızca Terminal";
 "No project yet" = "Henüz proje yok";
 "Open a folder on %@ to work in." = "Çalışmak için %@ üzerinde bir klasör açın.";
 "Waiting for the computer" = "Bilgisayar bekleniyor";
-"%@ is used up until %@. %@ starts instead." = "%1$@ doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
-"%@ is used up. %@ starts instead." = "%1$@ doldu. Yerine %2$@ başlar.";
 "Remove %@" = "Kaldır: %@";
 
 /* A tab opened with options, and a conversation resumed. */
@@ -1885,7 +1875,6 @@
 "%lld rows leave the list: %@." = "%1$lld satır listeden kalkar: %2$@.";
 "Its settings here go." = "Buradaki ayarları silinir.";
 "Its settings here go: %@." = "Buradaki ayarları silinir: %@.";
-"New Work" = "Yeni İş";
 "Copied Files" = "Kopyalanan Dosyalar";
 "1 variable" = "1 değişken";
 "%lld variables" = "%lld değişken";
@@ -1898,3 +1887,39 @@
 "Don’t Send" = "Gönderme";
 "Mark as Done" = "Bitti Olarak İşaretle";
 "Scheduled Tasks" = "Zamanlanmış Görevler";
+
+/* A project's page: where the work goes, who does it, what is open there */
+"New Work" = "Yeni İş";
+"New Work…" = "Yeni İş…";
+"new-work.subtitle" = "Yeni iş";
+"Project Folder" = "Proje Klasörü";
+"in your own files" = "kendi dosyalarınızda";
+"with your 1 uncommitted file" = "1 değişen dosyanızla";
+"with your %lld uncommitted files" = "%lld değişen dosyanızla";
+"On %@, %@" = "%1$@, %2$@";
+"On commit %@, %@" = "%1$@ commit’inde, %2$@";
+"From %@, in a folder of its own" = "%@, kendi klasöründe";
+"In a folder of its own" = "Kendi klasöründe";
+"Named after your task, from %@" = "Adını işinizden alır, %@ başlar";
+"Named after your task" = "Adını işinizden alır";
+"branch.from" = "%@";
+"On %@, in the folder it already has" = "%@, zaten olan klasöründe";
+"In the folder it already has" = "Zaten olan klasöründe";
+"Works in %@ itself." = "%@ klasörünün kendisinde çalışır.";
+"Without Git there are no branches." = "Git olmadan dal olmaz.";
+"Make the first commit to start branches." = "Dal açmak için ilk commit’i yapın.";
+"%@ is at work there now" = "%@ şu an orada çalışıyor";
+"%@ waits for you there" = "%@ orada sizi bekliyor";
+"%@ and %@ are at work there now" = "%1$@ ve %2$@ şu an orada çalışıyor";
+"%@ and %@ wait for you there" = "%1$@ ve %2$@ orada sizi bekliyor";
+"%lld agents are at work there now" = "Şu an orada %lld ajan çalışıyor";
+"%lld agents wait for you there" = "%lld ajan orada sizi bekliyor";
+"Shows the branches it can start from" = "Başlayabileceği dalları gösterir";
+"Choose another place" = "Başka bir yer seç";
+"Goes to this Terminal" = "Bu Terminal’e gider";
+"What should %@ do?" = "%@ ne yapsın?";
+"Name it, or just start" = "Ad verin ya da hemen başlatın";
+"%@’s plan is used up until %@. %@ starts instead." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir. Yerine %3$@ başlar.";
+"%@’s plan is used up. %@ starts instead." = "%1$@ hesabının planı doldu. Yerine %2$@ başlar.";
+"%@’s plan is used up until %@." = "%1$@ hesabının planı doldu; %2$@ olunca yenilenir.";
+"%@’s plan is used up." = "%@ hesabının planı doldu.";

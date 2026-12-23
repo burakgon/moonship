@@ -1,21 +1,22 @@
 import MoonshipBridge
 import SwiftUI
 
-/// New work, in the session's own frame: a conversation that has not begun.
-/// Its title is the project, a menu of the projects. Over the field stand
-/// who does it and where it starts, and above them the project's last
-/// conversations, to go on with one of those instead. Send starts it; the
-/// words stand there as said, and the page goes over into the session.
+/// A project's page, in the session's own frame: a conversation that has not
+/// begun. Its title is the project, a menu of the projects. Over the field
+/// stand the two places the work can go to and who does it, each choice in
+/// sight; above them the Terminals that are open there and the project's
+/// last conversations, to go on with one of those instead. Send starts it;
+/// the words stand there as said, and the page goes over into the session.
 struct StartPage: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.theme) private var theme
     @FocusState private var typing: Bool
     /// What the system keeps free below the page: its own room, or the keyboard.
     @State private var below: CGFloat = 0
-    /// How tall the page is, its field, and the chips on that.
+    /// How tall the page is, its field, and the choices on that.
     @State private var height = CGFloat.infinity
     @State private var field: CGFloat = 0
-    @State private var chips: CGFloat = 0
+    @State private var choices: CGFloat = 0
     /// The computer has kept the page waiting for its projects.
     @State private var slow = false
     @State private var refusal: String?
@@ -93,7 +94,7 @@ struct StartPage: View {
     }
 
     private func title(_ now: StartNow) -> String {
-        guard let source = now.source, let computer = now.computer else { return String(localized: "New Workspace") }
+        guard let source = now.source, let computer = now.computer else { return String(localized: "New Work") }
         return computer.projects.projectName(for: source)
     }
 
@@ -101,33 +102,37 @@ struct StartPage: View {
     private func subtitle(_ now: StartNow) -> String {
         let place = fleet.computers.count > 1 ? now.computer.map { fleet.computerName($0) } : nil
         let what =
-            now.source == nil ? nil : String(localized: "new-workspace.subtitle", defaultValue: "New workspace")
+            now.source == nil ? nil : String(localized: "new-work.subtitle", defaultValue: "New work")
         return [what, place].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func foot(_ now: StartNow) -> some View {
         let claim = now.claim(slow: slow)
         let bottom = Measure.foot(below: below, column: fleet.sideBar)
-        // What the field leaves over it, for the chips and what is said. In
-        // the largest type the keyboard may leave too little for both: what
-        // is said comes first, and the chips are back once it is down.
+        let large = type.isAccessibilitySize
+        // What the field leaves over it: for the choices, which are always in
+        // sight, and for what is said over them.
         let room = height - 6 - bottom - field - Measure.gap
-        let beside = room - chips - Measure.gap
-        let cramped = claim != nil && type.isAccessibilitySize && beside < Measure.line * 3
+        let said = claim == nil ? 0 : Measure.line * (large ? 3 : 1.5) + Measure.gap
+        // In the largest type the keyboard may leave too little for all of
+        // it: what is said comes first, and the choices are back once it is down.
+        let cramped = large && room - said < StartChoose.lowest
         return VStack(alignment: .leading, spacing: Measure.gap) {
             if let claim {
-                AtMost(height: max(Measure.line, cramped ? room : beside)) { StartNotice(claim: claim, now: now) }
-                    .clipShape(.rect(cornerRadius: Measure.corner))
+                AtMost(height: max(Measure.line, cramped ? room : room - choices - Measure.gap)) {
+                    StartNotice(claim: claim, now: now)
+                }
+                .clipShape(.rect(cornerRadius: Measure.corner))
             }
             if draft.sent == nil, !cramped {
-                StartChips()
+                AtMost(height: max(room - said, 0)) { StartChoose(flat: !large && room < StartChoose.lowest) }
                     .onGeometryChange(for: CGFloat.self) {
                         $0.size.height
                     } action: {
-                        chips = $0
+                        choices = $0
                     }
             }
-            StartField(typing: $typing)
+            StartField(typing: $typing, low: height < 400)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -159,8 +164,8 @@ struct WideStart: View {
 // MARK: What it reads
 
 /// What the page asks the computer for while it is seen: its projects where
-/// they have not come, the project's branches, the conversations, and what
-/// the agent's plan and models are.
+/// they have not come, the project's branches and what its folder holds, the
+/// conversations, and what the agent's plan and models are.
 private struct StartReads: ViewModifier {
     let now: StartNow
     @Binding var slow: Bool
@@ -178,6 +183,12 @@ private struct StartReads: ViewModifier {
             able = now.computer?.canInteract == true && now.known
             self.of = of
         }
+    }
+
+    /// Its folder is counted again once nobody is at work in it any more.
+    private struct Counting: Equatable {
+        let asking: Asking
+        let busy: Bool
     }
 
     /// What the page shows its words for.
@@ -211,6 +222,8 @@ private struct StartReads: ViewModifier {
                 if !Task.isCancelled { slow = true }
             }
             .task(id: Asking(now, of: now.source?.id.key)) { await readBranches() }
+            .task(id: Asking(now, of: started)) { await readNaming() }
+            .task(id: Counting(asking: Asking(now, of: started), busy: now.busy)) { await countChanges() }
             .task(id: Asking(now)) {
                 guard now.known, let computer = now.computer else { return }
                 if computer.resumes { computer.conversations.freshen(on: computer) }
@@ -221,6 +234,9 @@ private struct StartReads: ViewModifier {
                 await computer.readModels(now.program)
             }
     }
+
+    /// The project, once it is known to have branches to start from.
+    private var started: Data? { now.git ? now.branches?.source : nil }
 
     /// The branches read before stand meanwhile, so that nothing moves.
     private func readBranches() async {
@@ -234,14 +250,41 @@ private struct StartReads: ViewModifier {
             // In Git, without a commit yet: there is no branch to start from.
         } catch { return }
         guard !Task.isCancelled else { return }
-        fleet.startDraft.branches = .init(computer: computer.id, source: source.id.key, bases: bases)
+        let draft = fleet.startDraft
+        let before = draft.branches.flatMap { $0.computer == computer.id && $0.root == source.root ? $0 : nil }
+        draft.branches = .init(
+            computer: computer.id, root: source.root, source: source.id.key, bases: bases, changed: before?.changed,
+            naming: before?.naming)
+    }
+
+    /// How the computer names a new branch after what is written.
+    private func readNaming() async {
+        guard started != nil, let computer = now.computer, computer.canInteract, let source = now.source else { return }
+        let answer = await computer.projectAnswer(["settings", source.root])
+        guard !Task.isCancelled else { return }
+        switch answer {
+        case .success(let settings): fleet.startDraft.branches?.naming = BranchNaming(settings: settings)
+        // A computer of before these settings names every branch alike.
+        case .failure(let refusal): if !refusal.unanswered { fleet.startDraft.branches?.naming = .usual }
+        }
+    }
+
+    /// How many files of the project's own folder are not committed, which a
+    /// large one takes a moment to tell: the last number stands meanwhile.
+    private func countChanges() async {
+        guard !now.busy, started != nil, let computer = now.computer, computer.canInteract,
+            computer.projects.catalog?.lastStart?.place != nil, let home = now.home,
+            case .success(let answer) = await computer.projectAnswer(["bases", home.id.word]), !Task.isCancelled
+        else { return }
+        fleet.startDraft.branches?.changed = answer["changed"]?.int
     }
 }
 
 // MARK: Above the field
 
-/// The room over the field: the last conversations of the project; what was
-/// said, once it is sent; else who will answer, or what is missing.
+/// The room over the field: what is open in the project, and its last
+/// conversations; what was said, once it is sent; else who will answer, or
+/// what is missing.
 private struct StartRoom: View {
     let now: StartNow
     /// Puts the keyboard away.
@@ -272,12 +315,13 @@ private struct StartRoom: View {
             } else if now.source == nil {
                 nothing
             } else {
+                let open = now.open
                 let recent = recent
-                if recent.isEmpty {
+                if open.isEmpty, recent.isEmpty {
                     StartBeginning(now: now).opacity(reading ? 0 : 1)
                         .contentShape(.rect).onTapGesture(perform: rest)
                 } else {
-                    list(recent)
+                    list(open, recent)
                 }
             }
         }
@@ -288,13 +332,19 @@ private struct StartRoom: View {
         }
     }
 
-    private func list(_ talks: [Conversation]) -> some View {
+    /// What is open comes first: where the keyboard takes the room, the older
+    /// conversations are the first to go under the card.
+    private func list(_ open: [ListComputer.Plain], _ talks: [Conversation]) -> some View {
         List {
             Group {
-                TitleRow("Resume", first: true, close: fleet.sideBar).dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                ForEach(talks, id: \.key) { row($0).frame(minHeight: 34) }
-                    .listRowInsets(.init(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
-                    .listRowSeparator(.hidden)
+                if !open.isEmpty {
+                    title(Text(String(localized: "conversation.open", defaultValue: "Open")), first: true)
+                    ForEach(open) { row($0) }.modifier(RoomRow())
+                }
+                if !talks.isEmpty {
+                    title(Text("Resume"), first: open.isEmpty)
+                    ForEach(talks, id: \.key) { row($0) }.modifier(RoomRow())
+                }
             }
             .listRowBackground(Color.clear)
         }
@@ -302,6 +352,23 @@ private struct StartRoom: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollDismissesKeyboard(.interactively)
         .gesture(TapBesideRows(action: rest))
+    }
+
+    private func title(_ words: Text, first: Bool) -> some View {
+        TitleRow(words, first: first, close: fleet.sideBar).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    /// A Terminal that has no row in the list of the workspaces.
+    private func row(_ open: ListComputer.Plain) -> some View {
+        Button {
+            guard let computer = now.computer else { return }
+            rest()
+            fleet.select(computer, open.id)
+        } label: {
+            OpenRow(open: open)
+        }
+        .accessibilityHint(Text("Goes to this Terminal"))
+        .accessibilityIdentifier("new-workspace-open")
     }
 
     private func row(_ talk: Conversation) -> some View {
@@ -339,6 +406,36 @@ private struct StartRoom: View {
         } else {
             Color.clear.contentShape(.rect).onTapGesture(perform: rest)
         }
+    }
+}
+
+private struct RoomRow: ViewModifier {
+    func body(content: Content) -> some View {
+        content.frame(minHeight: 34)
+            .listRowInsets(.init(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
+            .listRowSeparator(.hidden)
+    }
+}
+
+/// A Terminal that is open, as the conversations under it have their rows.
+private struct OpenRow: View {
+    let open: ListComputer.Plain
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        let tall = type.isAccessibilitySize
+        HStack(alignment: tall ? .firstTextBaseline : .center, spacing: 12) {
+            Image(systemName: "apple.terminal").font(.system(size: 16 * min(scale, 1.6))).foregroundStyle(Ink.secondary)
+                .frame(width: 24 * min(scale, 1.6)).accessibilityHidden(true)
+            Text(verbatim: open.name).lineLimit(tall ? 3 : 1).truncationMode(.middle)
+            Spacer(minLength: 6)
+            if open.ended {
+                Text("Ended").font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(1).fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -505,19 +602,30 @@ extension StartNow {
         return spent(profile, plan, on: computer).map { .spent($0) }
     }
 
-    /// "Claude Code · Work is used up until 14:30", and who starts in its place.
+    /// "Claude Code’s plan is used up until 14:30", and who starts in its place.
     private func spent(_ profile: AgentProfile, _ plan: PlanReading, on computer: Computer) -> String? {
         let clock = computer.clockNow
         guard let until = plan.usedUp(now: clock) else { return nil }
-        let other = computer.fallback(for: profile.id).flatMap { id in computer.agentProfiles?.first { $0.id == id } }
+        let other = standIn?.profile
+        let name = other.map { ProfileWords.name(profile, beside: $0) } ?? profile.title
         let when = until.map { ProfileWords.when($0, now: clock) }
-        switch (when, other?.title) {
+        switch (when, other.map { ProfileWords.name($0, beside: profile) }) {
         case (let when?, let other?):
-            return String(localized: "\(profile.title) is used up until \(when). \(other) starts instead.")
-        case (let when?, nil): return String(localized: "\(profile.title) is used up until \(when).")
-        case (nil, let other?): return String(localized: "\(profile.title) is used up. \(other) starts instead.")
-        case (nil, nil): return String(localized: "\(profile.title) is used up.")
+            return String(localized: "\(name)’s plan is used up until \(when). \(other) starts instead.")
+        case (let when?, nil): return String(localized: "\(name)’s plan is used up until \(when).")
+        case (nil, let other?): return String(localized: "\(name)’s plan is used up. \(other) starts instead.")
+        case (nil, nil): return String(localized: "\(name)’s plan is used up.")
         }
+    }
+
+    /// What its plan leaves, where that is to be known before a start: in
+    /// words, and in short where there is no room for them.
+    var left: (words: String, short: String?)? {
+        guard let computer, let profile, let plan = computer.plans[profile.id] else { return nil }
+        if plan.problem == .signedOut { return (String(localized: "Not signed in"), nil) }
+        if plan.usedUp(now: computer.clockNow) != nil { return (String(localized: "used up"), nil) }
+        guard let window = plan.shown, window.used < 100, PlanWords.ink(window) == .waiting else { return nil }
+        return (String(localized: "\(window.left)% left"), String(localized: "\(window.left)%"))
     }
 
     /// The model it starts with, and the effort, where they are named.
@@ -603,135 +711,138 @@ private struct StartPlane: View {
     }
 }
 
-// MARK: The chips
+// MARK: The choices
 
-/// What the two chips say. Nothing is guessed: until the computer has told
-/// what it has, they say what they last said of it, or are not there.
-struct StartChipWords: Equatable {
+/// What the choices over the field say. Nothing is guessed: until the
+/// computer has told what it has, they say what they last said of it, or
+/// are not there.
+struct StartChoices: Equatable {
     let computer: UUID
+    /// Where the work can go.
+    let places: [StartHalf]
     /// The agent and its account; "Terminal Only".
     let agent: String
     /// The agent's program, for its mark; nil for a Terminal only.
     let program: String?
     /// There are agents to choose from.
     let agents: Bool
-    /// The model where it is not the profile's own, and that an agent which
-    /// can be a chat starts in a Terminal.
-    let how: String?
-    let place: String
-    /// It works in the project's own folder.
-    let folder: Bool
-    /// There are branches to choose from.
-    let branches: Bool
+    /// The model where it is not the profile's own.
+    let model: String?
+    /// What its plan leaves, where that is little.
+    let left, short: String?
+    /// It starts as a chat; nil where the agent can be none.
+    let chat: Bool?
 
     @MainActor init?(_ now: StartNow) {
         guard now.known, let computer = now.computer, now.source != nil else { return nil }
         self.computer = computer.id
+        places = now.halves
         agent = now.agent.isEmpty ? String(localized: "Terminal Only") : now.title
         program = now.agent.isEmpty ? nil : now.program
         agents = computer.hasAgents
-        let model = now.choice == now.own ? nil : now.model ?? String(localized: "Default")
-        how =
-            [model, now.canChat && !now.chat ? String(localized: "Terminal") : nil]
-            .compactMap { $0 }.joined(separator: " · ").nilIfEmpty
-        branches = now.git
-        folder = now.place == .folder || now.place == .row
-        place =
-            switch now.place {
-            case .main:
-                now.defaultBranch.map { String(localized: "New branch · from \(BranchWords.from($0))") }
-                    ?? String(localized: "New branch")
-            case .from(let branch): String(localized: "New branch · from \(BranchWords.from(branch))")
-            case .folder: String(localized: "In the project’s folder")
-            case .row: ReviewSource.visible(now.row?.name ?? "")
-            }
+        model = now.choice == now.own ? nil : now.model ?? String(localized: "Default")
+        (left, short) = (now.left?.words, now.left?.short)
+        chat = now.canChat ? now.chat : nil
     }
 }
 
-/// Who does it and where it starts, each a press away from the field.
-private struct StartChips: View {
+/// Where the work goes and who does it, each a press away from the field:
+/// the places on their card, and under it the agent, as a chat or in its
+/// Terminal.
+private struct StartChoose: View {
+    /// As low as the two can be, one over the other.
+    static let lowest: CGFloat = 124
+    /// A phone on its side with the keyboard up has one line for all of it.
+    let flat: Bool
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
         let now = StartNow(fleet)
-        // Sent, they go as they were, not with what comes next in the field.
-        let told = fleet.startDraft.sent == nil ? StartChipWords(now) : nil
-        let words = told ?? fleet.startDraft.chips.flatMap { $0.computer == now.computer?.id ? $0 : nil }
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                if let words {
-                    agent(words, now)
-                    place(words, now)
-                }
+        let told = StartChoices(now)
+        let kept = fleet.startDraft.choices.flatMap { $0.computer == now.computer?.id && !now.known ? $0 : nil }
+        let said = told ?? kept
+        let layout =
+            flat
+            ? AnyLayout(HStackLayout(spacing: Measure.gap))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: Measure.gap))
+        layout {
+            // As tall while they are awaited: nothing moves when they come.
+            if said != nil || !now.known {
+                StartPlaces(places: said?.places ?? StartHalf.usual, brief: flat)
+                    .opacity(said == nil ? 0 : 1).accessibilityHidden(said == nil)
+                StartChips(choices: said, now: now)
             }
-            // As tall without them: nothing moves when they come.
-            .frame(minHeight: Measure.target)
-            // The words over them have the room at the largest sizes.
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .disabled(told == nil || now.computer?.canInteract != true)
         }
-        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .contentMargins(.horizontal, Measure.edge, for: .scrollContent)
-        .mask { ends }
-        .padding(.horizontal, -Measure.edge)
+        // The words over them have the room at the largest sizes.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .disabled(told == nil)
+        .onChange(of: told, initial: true) { _, told in if let told { fleet.startDraft.choices = told } }
+    }
+}
+
+/// Who does it, and whether as a chat or in its Terminal.
+private struct StartChips: View {
+    let choices: StartChoices?
+    let now: StartNow
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let choices {
+                agent(choices)
+                if let chat = choices.chat { form(chat) }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: Measure.target, alignment: .leading)
         // A finger's height for each, partly in the room around them.
         .padding(.vertical, -ChipMeasure.reach)
-        .onChange(of: told, initial: true) { _, told in if let told { fleet.startDraft.chips = told } }
     }
 
-    /// What does not fit fades out beside the field, not under what stands there.
-    private var ends: some View {
-        HStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                .frame(width: Measure.edge)
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: Measure.edge)
+    @ViewBuilder private func agent(_ choices: StartChoices) -> some View {
+        let words = [choices.agent, choices.model, choices.left].compactMap { $0 }.joined(separator: ", ")
+        if choices.agents {
+            Menu {
+                StartAgents(now: now)
+            } label: {
+                face(choices)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Agent"))
+            .accessibilityValue(Text(verbatim: words))
+            .accessibilityIdentifier("new-workspace-agent")
+        } else {
+            // No agent on the computer: there is only its Terminal.
+            face(choices).accessibilityElement(children: .combine).accessibilityIdentifier("new-workspace-agent")
         }
     }
 
-    @ViewBuilder private func agent(_ words: StartChipWords, _ now: StartNow) -> some View {
-        let chip = FieldChip(words: words.agent, more: words.how, menu: words.agents) {
-            if let program = words.program {
+    /// As much of it as has the room; the agent's name always.
+    private func face(_ choices: StartChoices) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if choices.model != nil { chip(choices, model: choices.model, left: choices.left) }
+            if choices.left != nil { chip(choices, left: choices.left) }
+            if choices.short != nil { chip(choices, left: choices.short) }
+            chip(choices)
+        }
+    }
+
+    private func chip(_ choices: StartChoices, model: String? = nil, left: String? = nil) -> some View {
+        FieldChip(words: choices.agent, more: model, left: left, menu: choices.agents) {
+            if let program = choices.program {
                 ListMark(program: program, size: 15)
             } else {
                 Image(systemName: "apple.terminal").font(.footnote)
             }
         }
-        if words.agents {
-            Menu {
-                StartAgents(now: now)
-            } label: {
-                chip
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Agent"))
-            .accessibilityValue(Text(verbatim: [words.agent, words.how].compactMap { $0 }.joined(separator: ", ")))
-            .accessibilityIdentifier("new-workspace-agent")
-        } else {
-            // No agent on the computer: there is only its Terminal.
-            chip.accessibilityElement(children: .combine).accessibilityIdentifier("new-workspace-agent")
-        }
     }
 
-    @ViewBuilder private func place(_ words: StartChipWords, _ now: StartNow) -> some View {
-        let chip = FieldChip(words: words.place, menu: words.branches) {
-            Image(systemName: words.folder ? "folder" : "arrow.triangle.branch").font(.footnote)
+    private func form(_ chat: Bool) -> some View {
+        Picker("Form", selection: Binding(get: { chat }, set: { fleet.startDraft.chat = $0 })) {
+            Text("Chat").tag(true)
+            Text("Terminal").tag(false)
         }
-        if words.branches {
-            Menu {
-                StartPlaces(now: now)
-            } label: {
-                chip
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Branch"))
-            .accessibilityValue(Text(verbatim: words.place))
-            .accessibilityIdentifier("new-workspace-branch")
-        } else {
-            // Not in Git, or without a commit yet: there is only its folder.
-            chip.accessibilityElement(children: .combine).accessibilityIdentifier("new-workspace-branch")
-        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .accessibilityIdentifier("new-workspace-form")
     }
 }
 
@@ -746,26 +857,18 @@ private enum ChipMeasure {
 private struct FieldChip<Sign: View>: View {
     let words: String
     var more: String?
+    /// What stands in amber behind it.
+    var left: String?
     var menu = true
     @ViewBuilder let sign: Sign
-    /// The widest its words stand; longer ones are cut in the middle, where
-    /// two branches or accounts of one kind are alike.
-    @ScaledMetric(relativeTo: .subheadline) private var widest: CGFloat = 230
-
-    init(words: String, more: String? = nil, menu: Bool = true, @ViewBuilder sign: () -> Sign) {
-        self.words = words
-        self.more = more
-        self.menu = menu
-        self.sign = sign()
-    }
 
     var body: some View {
-        // Close enough for an agent and a new branch from main to stand
-        // whole over the field of the narrowest phone.
         HStack(spacing: 5) {
             sign.accessibilityHidden(true)
-            Text(verbatim: words).truncationMode(.middle).frame(maxWidth: widest)
-            if let more { Text(verbatim: more).foregroundStyle(Ink.secondary).frame(maxWidth: widest) }
+            // Cut in the middle, where two accounts of one agent are alike.
+            Text(verbatim: words).truncationMode(.middle).minimumScaleFactor(0.7)
+            if let more { Text(verbatim: more).foregroundStyle(Ink.secondary) }
+            if let left { Text(verbatim: left).foregroundStyle(Ink.waitingText) }
             if menu {
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
@@ -778,8 +881,8 @@ private struct FieldChip<Sign: View>: View {
     }
 }
 
-/// The agents of the computer, one start of each account, and a Terminal
-/// only; then the form of the one chosen, and the model and effort it
+/// The agents of the computer, one start of each account with what its plan
+/// leaves, and a Terminal only; then the model and effort the one chosen
 /// starts with.
 private struct StartAgents: View {
     let now: StartNow
@@ -799,13 +902,6 @@ private struct StartAgents: View {
                 }
             }
             choice("", String(localized: "Terminal Only"), nil)
-        }
-        if now.canChat {
-            Picker("Form", selection: Binding(get: { now.chat }, set: { draft.chat = $0 })) {
-                Label("Chat", systemImage: ConversationForm.chat.symbol).tag(true)
-                Label("Terminal", systemImage: ConversationForm.terminal.symbol).tag(false)
-            }
-            .pickerStyle(.inline).labelsHidden()
         }
         if let profile = now.profile, let computer = now.computer {
             let choices = ProfileChoices(profile: profile, list: computer.models(of: profile.agent))
@@ -852,53 +948,19 @@ private struct StartAgents: View {
             })
     }
 
-    /// Why an account may not answer: signed out, or its plan used up.
+    /// What is known of an account's plan: that it is signed out, or used
+    /// up and what starts instead, else what is left.
     private func told(_ profile: AgentProfile, on computer: Computer) -> String? {
-        computer.plans[profile.id]?.problem == .signedOut
-            ? String(localized: "Not signed in") : ProfileWords.usedUp(computer, profile)
+        let plan = computer.plans[profile.id]
+        return plan?.problem == .signedOut
+            ? String(localized: "Not signed in")
+            : ProfileWords.usedUp(computer, profile) ?? PlanWords.row(plan)?.words
     }
 
     private func choice(_ agent: String, _ title: String, _ told: String?) -> some View {
         Toggle(isOn: Binding(get: { now.agent == agent }, set: { _ in draft.choose(agent: agent) })) {
             Text(verbatim: title)
             if let told { Text(verbatim: told) }
-        }
-    }
-}
-
-/// Where it starts: a new branch from the default one, from the one it was
-/// opened beside, or from another; or the project's own folder.
-private struct StartPlaces: View {
-    let now: StartNow
-    @Environment(Fleet.self) private var fleet
-
-    /// The branches named here besides the default one: of the row it was
-    /// opened from, and the one chosen.
-    private var named: [String] {
-        let row = fleet.startDraft.row?.branch
-        var names = [row].compactMap { $0 }.filter { !$0.isEmpty && $0 != now.defaultBranch }
-        if case .from(let branch) = now.place, !names.contains(branch) { names.append(branch) }
-        return names
-    }
-
-    var body: some View {
-        choice(
-            .main,
-            now.defaultBranch.map { String(localized: "New Branch, from \(BranchWords.from($0))") }
-                ?? String(localized: "New Branch"))
-        ForEach(named, id: \.self) { branch in
-            choice(.from(branch), String(localized: "New Branch, from \(BranchWords.from(branch))"))
-        }
-        if let bases = now.branches?.bases, bases.count > 1 {
-            Button("Other Branch…") { fleet.panel = .branches }.accessibilityIdentifier("new-workspace-other-branch")
-        }
-        // A computer of before 0.16 keeps one workspace to a folder.
-        if now.sharesFolder { choice(.folder, String(localized: "In the Project’s Folder")) }
-    }
-
-    private func choice(_ place: StartPlace, _ title: String) -> some View {
-        Toggle(isOn: Binding(get: { now.place == place }, set: { _ in fleet.startDraft.place = place })) {
-            Text(verbatim: title)
         }
     }
 }
@@ -1009,6 +1071,8 @@ struct BranchPicker: View {
 /// The field as a chat has it: "+", the words, and Send.
 private struct StartField: View {
     var typing: FocusState<Bool>.Binding
+    /// The page is a low one, as over the keyboard on a small screen.
+    let low: Bool
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var type
 
@@ -1021,8 +1085,8 @@ private struct StartField: View {
         let id = draft.id
         let ready = !waits && now.ready
         let asks = draft.sent?.order.asks ?? (!now.known || now.asks)
-        // Words in the largest type leave room for what is said over them.
-        let lines = type.isAccessibilitySize ? 3 : 5
+        // Words in the largest type leave room for what stands over them.
+        let lines = !type.isAccessibilitySize ? 5 : low ? 2 : 3
         VStack(alignment: .leading, spacing: 0) {
             if !waits, !draft.files.isEmpty || draft.reading > 0 {
                 FieldFiles(files: $draft.files, stop: draft.reading > 0 ? { draft.stopReading() } : nil)
@@ -1034,8 +1098,7 @@ private struct StartField: View {
                 TextField(
                     text: Binding(get: { words }, set: { draft.write($0, for: id) }), axis: .vertical
                 ) {
-                    // At the largest sizes the question would be cut.
-                    !asks ? Text("Name") : type.isAccessibilitySize ? Text("Message") : Text("What should be done?")
+                    question(now, asks: asks)
                 }
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
@@ -1064,5 +1127,10 @@ private struct StartField: View {
         }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
+    }
+    /// What is asked for. In the largest type a question would be cut.
+    private func question(_ now: StartNow, asks: Bool) -> Text {
+        if type.isAccessibilitySize { return asks ? Text("Message") : Text("Name") }
+        return asks ? Text("What should \(AgentName.title(now.program)) do?") : Text("Name it, or just start")
     }
 }
