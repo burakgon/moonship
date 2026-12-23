@@ -19,6 +19,7 @@
 //! allow it and opens that page of System Settings.
 
 pub mod ear;
+pub mod heard_by;
 mod paint;
 pub mod stream;
 mod record;
@@ -614,8 +615,8 @@ pub struct Known {
     pub ready: Vec<&'static str>,
     /// The other computers connected, by their names.
     pub computers: Vec<String>,
-    /// What came of checking a service, by its id.
-    pub checks: Vec<(String, String)>,
+    /// What came of what was last done for each who may hear, by its id.
+    pub checks: Vec<(String, Said)>,
     /// The microphone's test: under way, and what it heard last.
     pub testing: bool,
     pub tested: Option<String>,
@@ -627,6 +628,17 @@ pub struct Known {
     /// Which services have a key: none while the keychain is asked.
     pub keyed: Option<Result<crate::hearing::Keyed, String>>,
 }
+
+impl Known {
+    /// Why what was last done for one who may hear failed, if it did.
+    pub fn failed(&self, id: &str) -> Option<String> {
+        self.checks.iter().find(|(of, _)| of == id).and_then(|(_, said)| said.clone().err())
+    }
+}
+
+/// A word under the row of one who may hear, from what was done there: how
+/// it went, or why it failed.
+pub type Said = Result<String, String>;
 
 /// The Whisper models of a computer: whether it has the program to hear
 /// with them, what it runs on, and each.
@@ -704,7 +716,7 @@ pub type Listed = Result<Vec<(String, String)>, String>;
 /// What a fetch beside the window brought.
 pub enum Fetched {
     Catalog(String, Listed),
-    Check(String, String),
+    Check(String, Said),
     Offers(String, Result<Vec<Offer>, String>),
     Models(Option<Models>),
     /// Which services have a key, as the keychain told.
@@ -754,6 +766,12 @@ thread_local! {
 /// What the settings show of talking.
 pub fn known() -> Known {
     KNOWN.with(|k| k.borrow().clone())
+}
+
+/// What a test wants them to show, on its own thread.
+#[cfg(test)]
+pub fn know(known: Known) {
+    KNOWN.with(|k| *k.borrow_mut() = known);
 }
 
 /// What the window draws of talking now.
@@ -835,7 +853,7 @@ pub struct Voice {
     pub ready: Vec<&'static str>,
     pub computers: Vec<String>,
     catalog: Vec<(String, Listed)>,
-    checks: Vec<(String, String)>,
+    checks: Vec<(String, Said)>,
     offers: Vec<(String, Result<Vec<Offer>, String>)>,
     fetching: Vec<(String, mpsc::Receiver<Fetched>)>,
     told: Vec<mpsc::Receiver<Fetched>>,
@@ -994,10 +1012,15 @@ impl Voice {
         self.offers.retain(|(of, _)| of != computer);
     }
 
-    /// A word under a service's row, from what was done there.
-    pub fn check(&mut self, id: &str, said: String) {
-        self.checks.retain(|(of, _)| of != id);
+    /// Says it under the row of one who may hear, in place of what was said
+    /// there.
+    pub fn check(&mut self, id: &str, said: Said) {
+        self.forget_check(id);
         self.checks.push((id.to_owned(), said));
+    }
+
+    pub fn forget_check(&mut self, id: &str) {
+        self.checks.retain(|(of, _)| of != id);
     }
 
     /// Takes what fetches brought: whether anything came.
@@ -1041,10 +1064,10 @@ impl Voice {
                     if kept {
                         self.saved.push(id);
                     } else {
-                        self.check(id, "The key is forgotten.".into());
+                        self.check(id, Ok("The key is forgotten.".into()));
                     }
                 }
-                Fetched::Saved(id, _, Err(why)) => self.check(id, format!("The keychain did not keep it: {why}")),
+                Fetched::Saved(id, _, Err(why)) => self.check(id, Err(format!("The keychain did not keep it: {}.", why.trim_end_matches('.')))),
                 Fetched::Microphones(list) => self.microphones = Some((Instant::now(), list)),
                 Fetched::Models(models) => {
                     if let Some(models) = models {
@@ -1189,7 +1212,7 @@ impl Voice {
         }
         self.note = None;
         let Some(hearer) = self.hearer.clone() else {
-            let why = if self.missing.is_empty() { "Choose who hears your words.".to_owned() } else { self.missing.clone() };
+            let why = if self.missing.is_empty() { heard_by::CHOOSE.to_owned() } else { self.missing.clone() };
             self.say(why, true, Some(("Open Voice Settings", SETTINGS)), Some(target), now);
             return;
         };
@@ -1427,7 +1450,7 @@ impl Voice {
     fn retry(&mut self, names: &[String], waker: &Waker, now: Instant) {
         let Some(kept) = self.kept.take() else { return };
         let Some(hearer) = self.hearer.clone().filter(|h| h.hear.is_some()) else {
-            self.say("Choose who hears your words.", true, Some(("Open Voice Settings", SETTINGS)), Some(kept.target), now);
+            self.say(heard_by::CHOOSE, true, Some(("Open Voice Settings", SETTINGS)), Some(kept.target), now);
             return;
         };
         let Some(hear) = hearer.hear.clone() else { return };

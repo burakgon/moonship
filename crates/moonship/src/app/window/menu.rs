@@ -85,6 +85,9 @@ pub(super) enum Offer {
     Setting(&'static str, String),
     /// Settings of talking written together: who hears and its model.
     Voice(Vec<(&'static str, String)>),
+    /// What one who may hear wants before it is chosen, asked for next, a
+    /// model in a menu where this one stood.
+    VoiceWants(crate::app::voice::heard_by::Wants, Rect),
     /// A key for a service of another computer, typed next: the computer
     /// and the service.
     VoiceKey(String, String),
@@ -695,8 +698,10 @@ impl Viewer {
 
     /// What a control of the settings card chooses from.
     pub(super) fn settings_menu(&mut self, view: View, part: crate::app::settings_screen::Part, under: Rect) {
-        if let crate::app::settings_screen::Part::Model(i) = part {
-            return self.voice_model_menu(view, i, under);
+        match part {
+            crate::app::settings_screen::Part::Model(i) => return self.voice_model_menu(view, i, None, under),
+            crate::app::settings_screen::Part::HeardBy => return self.heard_by_menu(view, under),
+            _ => {}
         }
         let mut menu = Menu::new();
         for (title, holds, name, value) in self.settings_choices(part) {
@@ -1211,13 +1216,14 @@ impl Viewer {
                     }
                 }
             }
+            Offer::VoiceWants(wants, under) => self.voice_wants(view, wants, under),
             Offer::VoiceKey(computer, service) => self.voice_remote_key(view, computer, service),
             Offer::VoiceDelete(id) => self.voice_delete(view, &id),
             Offer::VoiceRemoteDownload(computer, id) => self.voice_remote_download(view, computer, id),
             Offer::VoiceTypeModel(i) => {
                 let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
                 if let Some(card) = &mut self.screen {
-                    card.type_model(i, &now);
+                    card.type_model(i, &now, self.size, self.glyphs.scale);
                 }
             }
             Offer::File(item) => {

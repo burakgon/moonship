@@ -170,7 +170,7 @@ impl Viewer {
         view.request_frame();
         match kept {
             Err(()) if !forced => return,
-            Ok(Some((name, value))) if self.write_setting(view, name, &value).is_err() && !forced => return,
+            Ok(writes) if !writes.iter().all(|(name, value)| self.write_setting(view, name, value).is_ok()) && !forced => return,
             _ => {}
         }
         self.screen = None;
@@ -288,6 +288,7 @@ impl Viewer {
             Outcome::Licences => self.open_licences(view),
             Outcome::VoiceTest => self.voice_test(view),
             Outcome::VoiceModel => self.voice_model(view),
+            Outcome::VoiceWants(under) => self.voice_wanted(view, under),
             Outcome::VoiceForget(i) => self.voice_forget(view, i),
         }
         true

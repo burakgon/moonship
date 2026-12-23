@@ -6,7 +6,7 @@
 use super::*;
 use crate::app::multiline::Editor;
 use super::menu::{Menu, Offer};
-use crate::app::voice::{self as talking, Hit, Landing};
+use crate::app::voice::{self as talking, Hit, Landing, heard_by::{self, Wants}};
 
 /// The menu item's titles, as talking is.
 const START: &str = "Start Talking";
@@ -17,6 +17,10 @@ impl Viewer {
     /// it off. Starts it once: what hears, and the key the view takes.
     fn voice_sync(&mut self, view: View) {
         if self.voice.choices != self.settings.voice {
+            // What was said of a model's download is not of another one.
+            if self.voice.choices.model("model") != self.settings.voice.model("model") {
+                self.voice.forget_check("model");
+            }
             self.voice.choices.clone_from(&self.settings.voice);
             if !self.voice.offered() && self.voice.busy() {
                 self.voice.cancel();
@@ -100,7 +104,7 @@ impl Viewer {
             },
             talking::APPLE => {
                 if !self.voice.recognizes() {
-                    self.voice.missing = "Apple Speech is not on this computer. Choose who hears your words.".into();
+                    self.voice.missing = heard_by::NO_APPLE.into();
                 }
                 self.voice.recognizes().then(|| talking::Hearer { name: "Apple Speech".into(), model: String::new(), hear: None, stream: None })
             }
@@ -111,7 +115,7 @@ impl Viewer {
                 let route = self.fleet.routes().into_iter().find(|route| route.remote() && route.name() == name);
                 match route {
                     None => {
-                        self.voice.missing = format!("{name} is not connected. Connect it, or choose who hears your words.");
+                        self.voice.missing = heard_by::offline(&name);
                         None
                     }
                     Some(_) if service.is_empty() => {
@@ -193,8 +197,8 @@ impl Viewer {
             self.voice.fetch(format!("key {computer}"), &view.waker(), move || {
                 let said = if key.is_empty() { route.voice(&["key".into(), "remove".into(), service], &[], 20) } else { route.voice(&["key".into(), "set".into(), service], key.as_bytes(), 20) };
                 talking::Fetched::Check("computer".into(), match said {
-                    Ok(_) => format!("{who} keeps your {shown} key."),
-                    Err(why) => format!("{who} could not keep the key: {why}."),
+                    Ok(_) => Ok(format!("{who} keeps your {shown} key.")),
+                    Err(why) => Err(format!("{who} could not keep the key: {why}.")),
                 })
             });
             // What it offers changed: read again when next asked.
@@ -207,7 +211,7 @@ impl Viewer {
         // Kept beside the window: the keychain may ask the person. The
         // own server's key is kept for the address it is typed for.
         let (key, server) = (key.to_owned(), crate::hearing::providers::root(&self.settings.voice.server));
-        self.voice.check(id, "Asking the keychain…".into());
+        self.voice.check(id, Ok("Asking the keychain…".into()));
         self.voice.fetch(format!("key {id}"), &view.waker(), move || {
             let done = if id == "server" {
                 server.ok_or_else(|| "give the address first".to_owned()).and_then(|at| crate::hearing::keys::set_server(&at, &key))
@@ -241,11 +245,16 @@ impl Viewer {
     }
 
     /// Downloads a Whisper model on another computer, from here: said under
-    /// its row as it comes, read there each second until it is in.
+    /// its row as it comes, which comes into sight for that, read there each
+    /// second until it is in.
     pub(super) fn voice_remote_download(&mut self, view: View, computer: String, id: String) {
         let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer) else { return };
         let name = crate::hear::model(&id).map_or(id.clone(), |m| m.name.to_owned());
-        self.voice.check("computer", format!("Asking {computer} to download {name}…"));
+        self.voice.check("computer", Ok(format!("Asking {computer} to download {name}…")));
+        let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
+        if let Some(card) = &mut self.screen {
+            card.tell_of(2, &now, self.size, self.glyphs.scale);
+        }
         self.voice.forget_offers(&computer);
         let (waker, who) = (view.waker(), computer.clone());
         let tell = self.voice.teller();
@@ -254,21 +263,21 @@ impl Viewer {
                 let mut stream = route.stream(false).map_err(|_| "it cannot be reached".to_owned())?;
                 crate::hear::over::ask(&mut stream, words)
             };
-            let say = |text: String| {
-                let _ = tell.send(talking::Fetched::Check("computer".into(), text));
+            let say = |said: talking::Said| {
+                let _ = tell.send(talking::Fetched::Check("computer".into(), said));
                 waker.wake();
             };
             if let Err(why) = ask(&["download", &id]) {
-                return say(format!("{who} could not download {name}: {why}"));
+                return say(Err(format!("{who} could not download {name}: {why}")));
             }
             for _ in 0..3600 {
                 std::thread::sleep(Duration::from_secs(1));
                 let models = ask(&["models"]).ok().and_then(|text| talking::Models::read(&text));
                 let Some(m) = models.and_then(|ms| ms.list.into_iter().find(|m| m.id == id)) else { continue };
                 match m.state.as_str() {
-                    "ready" => return say(format!("{who} has {name}. Choose it above to hear with it.")),
-                    "failed" => return say(format!("{who} could not download {name}: {}", m.error)),
-                    _ => say(format!("{who} is downloading {name}: {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size))),
+                    "ready" => return say(Ok(format!("{who} has {name}. Choose it above to hear with it."))),
+                    "failed" => return say(Err(format!("{who} could not download {name}: {}", m.error))),
+                    _ => say(Ok(format!("{who} is downloading {name}: {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size)))),
                 }
             }
         });
@@ -289,7 +298,7 @@ impl Viewer {
 
     /// The key forgotten, once the person said so.
     pub(super) fn voice_forgotten(&mut self, view: View, id: &'static str) {
-        self.voice.check(id, "Asking the keychain…".into());
+        self.voice.check(id, Ok("Asking the keychain…".into()));
         self.voice.fetch(format!("forget {id}"), &view.waker(), move || {
             let done = if id == "server" { crate::hearing::keys::remove_server() } else { crate::hearing::keys::remove(id) };
             talking::Fetched::Saved(id, false, done)
@@ -301,12 +310,12 @@ impl Viewer {
     pub(super) fn voice_check(&mut self, view: View, id: &'static str) {
         let Some(provider) = crate::hearing::providers::of(id).copied() else { return };
         let server = self.settings.voice.server.clone();
-        self.voice.check(id, "Checking…".into());
+        self.voice.check(id, Ok("Checking…".into()));
         self.voice.fetch(format!("check {id}"), &view.waker(), move || {
             talking::Fetched::Check(provider.id.into(), match crate::hearing::models(&provider, &server, false) {
-                Ok(list) if list.is_empty() => format!("Reached {}, which lists no model that hears; choose one by its name.", provider.name),
-                Ok(list) => format!("Connected: {} models that hear.", list.len()),
-                Err(fault) => format!("{}: {}.", provider.name, fault.short()),
+                Ok(list) if list.is_empty() => Ok(format!("Reached {}, which lists no model that hears; choose one by its name.", provider.name)),
+                Ok(list) => Ok(format!("Connected: {} models that hear.", list.len())),
+                Err(fault) => Err(format!("{}: {}.", provider.name, fault.short())),
             })
         });
     }
@@ -316,8 +325,9 @@ impl Viewer {
     pub(super) fn voice_model(&mut self, view: View) {
         let Some(m) = self.voice.models.chosen(&self.settings.voice).cloned() else { return };
         let words: Vec<&str> = if m.state == "downloading" { vec!["stop", &m.id] } else { vec!["download", &m.id] };
-        if let Err(why) = crate::hear::answer(&words) {
-            self.voice.check("model", why);
+        match crate::hear::answer(&words) {
+            Ok(_) => self.voice.forget_check("model"),
+            Err(why) => self.voice.check("model", Err(why)),
         }
         self.voice.models_read = None;
         self.voice_sync(view);
@@ -326,8 +336,9 @@ impl Viewer {
 
     /// A model deleted from this computer.
     pub(super) fn voice_delete(&mut self, view: View, id: &str) {
-        if let Err(why) = crate::hear::answer(&["delete", id]) {
-            self.voice.check("model", why);
+        match crate::hear::answer(&["delete", id]) {
+            Ok(_) => self.voice.forget_check("model"),
+            Err(why) => self.voice.check("model", Err(why)),
         }
         self.voice.models_read = None;
         self.voice_sync(view);
@@ -346,28 +357,92 @@ impl Viewer {
         self.voice_remote = Some((computer, service));
         let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
         if let Some(card) = &mut self.screen {
-            card.type_key(2, &now);
+            card.type_key(2, &now, self.size, self.glyphs.scale);
         }
         view.request_frame();
     }
 
+    /// Who may hear, under Heard by: in groups, one that holds ticked, and
+    /// what each wants before it can hear at the end of its row.
+    pub(super) fn heard_by_menu(&mut self, view: View, under: Rect) {
+        // What a computer offers is read by the time it is chosen, again
+        // where it could not say.
+        for computer in self.voice.computers.clone() {
+            if matches!(self.voice.offered_by(&computer), Some(Err(_))) {
+                self.voice.forget_offers(&computer);
+            }
+            if self.settings.voice.model(&format!("@{computer}")).is_none() {
+                self.voice_offers(view, &computer);
+            }
+        }
+        let mut menu = Menu::new();
+        for (group, all) in heard_by::menu(&talking::known(), &self.settings.voice) {
+            menu.rule();
+            if !group.is_empty() {
+                menu.heading(group);
+            }
+            for who in all {
+                let offer = match who.wants {
+                    Some(wants) => Offer::VoiceWants(wants, under),
+                    None => Offer::Setting("voice-hears", who.id),
+                };
+                menu.choose(who.name, who.holds, offer);
+                if !who.says.is_empty() {
+                    menu.key(&who.says);
+                }
+            }
+        }
+        self.offer_at(view, menu, Some(under));
+        self.menu_to_end(under);
+    }
+
+    /// The button beside who hears: what they still want.
+    pub(super) fn voice_wanted(&mut self, view: View, under: Rect) {
+        if let (_, Some(wants)) = heard_by::state(&talking::known(), &self.settings.voice) {
+            self.voice_wants(view, wants, under);
+        }
+    }
+
+    /// Asks for what one who may hear wants first: a model in the menu of
+    /// them, a key or an address in its field.
+    pub(super) fn voice_wants(&mut self, view: View, wants: Wants, under: Rect) {
+        let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
+        let card = self.screen.as_mut();
+        match &wants {
+            Wants::Key(i) => card.into_iter().for_each(|card| card.type_key(*i, &now, self.size, self.glyphs.scale)),
+            Wants::Address => card.into_iter().for_each(|card| card.type_address(&now, self.size, self.glyphs.scale)),
+            Wants::Download(_) => self.voice_model(view),
+            Wants::Model(computer) => {
+                self.voice_model_menu(view, if computer.is_some() { 2 } else { 1 }, Some(&wants), under);
+                self.menu_to_end(under);
+            }
+        }
+        view.request_frame();
+    }
+
+    /// Reads what another computer can hear with, beside the window, unless
+    /// that is known.
+    fn voice_offers(&mut self, view: View, computer: &str) {
+        let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer).filter(|_| self.voice.offered_by(computer).is_none()) else { return };
+        let who = computer.to_owned();
+        self.voice.fetch(format!("offers {computer}"), &view.waker(), move || talking::Fetched::Offers(who, route.voice(&["offers".into()], &[], 20).and_then(|text| talking::offers(&text))));
+    }
+
     /// The models of who hears, by its place: a service's, as it lists
-    /// them, or what each other computer offers.
-    pub(super) fn voice_model_menu(&mut self, view: View, i: u8, under: Rect) {
+    /// them, or what each other computer offers. For one chosen to hear
+    /// (`to_hear`), its alone, and it hears with the one chosen.
+    pub(super) fn voice_model_menu(&mut self, view: View, i: u8, to_hear: Option<&Wants>, under: Rect) {
         use crate::hearing::providers;
         let id = talking::HEARS.get(usize::from(i)).copied().unwrap_or_default();
         let choices = self.settings.voice.clone();
         let mut menu = Menu::new();
         if id == "computer" {
-            for computer in self.voice.computers.clone() {
-                let route = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer);
+            let computers = if let Some(Wants::Model(Some(one))) = to_hear { vec![one.clone()] } else { self.voice.computers.clone() };
+            for computer in computers {
                 menu.heading(computer.clone());
                 match self.voice.offered_by(&computer).cloned() {
                     None => {
-                        if let Some(route) = route {
-                            let who = computer.clone();
-                            self.voice.fetch(format!("offers {computer}"), &view.waker(), move || talking::Fetched::Offers(who, route.voice(&["offers".into()], &[], 20).and_then(|text| talking::offers(&text))));
-                        }
+                        self.voice_offers(view, &computer);
                         menu.heading("Reading what it can hear with…");
                     }
                     Some(Err(why)) => {
@@ -411,15 +486,9 @@ impl Viewer {
             let chosen = models.chosen(&choices).map(|m| m.id.clone());
             menu.caption("Whisper models");
             for m in &models.list {
-                let state = match m.state.as_str() {
-                    "ready" => "downloaded".to_owned(),
-                    "downloading" => format!("downloading, {}%", m.have.saturating_mul(100).checked_div(m.size).unwrap_or(0)),
-                    "stopped" => "stopped".to_owned(),
-                    "failed" => "failed".to_owned(),
-                    _ => crate::hear::bytes(m.size),
-                };
+                let state = heard_by::standing(m).unwrap_or_else(|| crate::hear::bytes(m.size));
                 let mut writes = vec![("voice-models", choices.with_model("model", &m.id))];
-                if m.state == "ready" {
+                if m.state == "ready" || to_hear.is_some() {
                     writes.push(("voice-hears", "model".into()));
                 }
                 menu.choose(format!("{} · {state}", m.name), chosen.as_deref() == Some(&m.id), Offer::Voice(writes));
