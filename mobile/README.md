@@ -96,6 +96,10 @@ helpers, which close with it unless you keep them, or words you did not send.
 something else, or to another app, closes the tab at once; when the
 connection is lost first, the phone says that it was not closed.
 
+**Actions** has the commands of the project. One that runs is named with the
+port of its server, such as “Dev · 21340”, also when it was started on the
+computer, and **Open** shows its page.
+
 ## Chat
 
 An agent that runs as a chat needs no terminal on the phone: its answers

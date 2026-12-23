@@ -40,11 +40,19 @@ final class WorkspaceWork {
     var actions: ProjectActions?
     /// The Terminal each action was last run in, by its name.
     var running: [String: TerminalID] = [:]
+    /// The Terminal each action runs in now, whoever started it, and the port
+    /// that its server has there. The menu reads these alone: it closes as it
+    /// is built anew, and what a Terminal says changes all the time.
+    private(set) var runs: [String: TerminalID] = [:]
+    private(set) var ports: [TerminalID: Int] = [:]
+    @ObservationIgnored private var folder = ""
     var asking: ProjectAction?
     var problem: String?
 
     func read(_ host: Computer, folder: String) async {
         guard host.doesWork, !folder.isEmpty else { return }
+        // In another workspace: what was started in the last one is not here.
+        if folder != self.folder { (self.folder, running) = (folder, [:]) }
         if case .success(let answer) = await host.projectAnswer(["actions", folder]) {
             actions = ProjectActions(answer)
         }
@@ -82,12 +90,22 @@ final class WorkspaceWork {
     /// Whether the workspace in front has actions to offer.
     func offers(_ host: Computer) -> Bool { host.doesWork && actions?.actions.isEmpty == false }
 
-    /// The Terminal it runs in now, where it still runs.
-    func runs(_ host: Computer, _ action: ProjectAction) -> TerminalID? {
-        guard let id = running[action.id], let terminal = host.terminals[id], terminal.facts.exitStatus == nil else {
-            return nil
+    /// Takes in which actions run, and asks for the ports of their servers as
+    /// long as one has none yet: it needs a while until it listens.
+    func follow(_ host: Computer) async {
+        let now = ServerWatch(host: host, work: self).runs
+        if runs != now { runs = now }
+        guard host.projects.catalog?.ports == true, let item = host.projects.row(for: host.selected)?.workspace else {
+            return
         }
-        return id
+        for _ in 0..<60 {
+            guard runs.values.contains(where: { ports[$0] == nil }), host.canInteract else { return }
+            if case .success(let answer) = await host.projectAnswer(["ports", item.id.word]), !Task.isCancelled {
+                let told = WorkspaceServers(answer).ports
+                if ports != told { ports = told }
+            }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        }
     }
 }
 
@@ -101,6 +119,29 @@ struct WorkReading: Equatable {
     @MainActor init(_ host: Computer) {
         folder = host.selectedTerminal?.workspaceFolder ?? ""
         listed = host.canInteract && host.doesWork
+    }
+}
+
+/// Which actions run in the workspace in front, each in its newest Terminal
+/// there, whoever started it. Their servers are asked for anew as one starts
+/// or ends, and once the computer is reached again.
+struct ServerWatch: Equatable {
+    let workspace: Data?
+    let online: Bool
+    let runs: [String: TerminalID]
+
+    @MainActor init(host: Computer, work: WorkspaceWork) {
+        let row = host.projects.row(for: host.selected)
+        workspace = row?.workspace?.id.key
+        online = host.canInteract
+        var runs = [String: TerminalID]()
+        for action in work.actions?.actions ?? [] {
+            var started = (row?.terminals ?? []).filter { host.facts[$0]?.program == "action:" + action.id }
+            // One of just now is in no workspace's row yet.
+            if let id = work.running[action.id], host.projects.row(for: id) == nil { started.append(id) }
+            runs[action.id] = started.filter { host.terminals[$0].map { $0.facts.exitStatus == nil } ?? false }.max()
+        }
+        self.runs = runs
     }
 }
 
@@ -118,8 +159,13 @@ struct ProjectActionItems: View {
         if work.offers(host), let actions = work.actions {
             Section {
                 ForEach(actions.actions) { action in
-                    if let id = work.runs(host, action) {
+                    if let id = work.runs[action.id] {
+                        let port = work.ports[id]
                         Menu {
+                            if let port {
+                                Button("Open", systemImage: "globe") { open(port) }
+                                    .accessibilityIdentifier("action-open-" + action.id)
+                            }
                             Button("Show Its Terminal", systemImage: "apple.terminal") { fleet.select(host, id) }
                             Button("Stop", systemImage: "stop.fill", role: .destructive) {
                                 // As a person stops it in its Terminal: Control-C.
@@ -127,7 +173,7 @@ struct ProjectActionItems: View {
                             }
                         } label: {
                             Label {
-                                Text(verbatim: action.name)
+                                Text(verbatim: port.map { "\(action.name) · \($0)" } ?? action.name)
                                 Text("Running")
                             } icon: {
                                 Image(systemName: "circle.dotted")
@@ -160,6 +206,16 @@ struct ProjectActionItems: View {
                 }
             }
         }
+    }
+}
+
+extension ProjectActionItems {
+    /// The page of a server that runs, as an address in a Terminal opens:
+    /// through a tunnel, which the browser asks about first.
+    private func open(_ port: Int) {
+        guard let url = URL(string: "http://localhost:\(port)/") else { return }
+        host.browser.open(url)
+        fleet.panel = .browser(host.id)
     }
 }
 

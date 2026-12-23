@@ -1580,6 +1580,67 @@ import Testing
         #expect(WorkReading(host).folder == "/w/notes" && WorkReading(host) != reached)
     }
 
+    /// An action that runs is named with the port of its server, whoever
+    /// started it. A computer that gives no ports is not asked for one.
+    @Test(arguments: [true, false])
+    func aRunningActionHasThePortOfItsServer(gives: Bool) async throws {
+        let rows = [
+            row("notes", root: "/w/notes", folder: "/w/one", terminals: [1, 7]),
+            row("other", root: "/w/notes", folder: "/w/two", terminals: [9]),
+        ].joined(separator: ",")
+        let list = #"{"version":1,"workspaces":[\#(rows)],"agents":[],"sharedWorkspaces":true,"ports":\#(gives)}"#
+        let (fleet, computer) = try await scripted([
+            "list": { _ in list },
+            "ports": { _ in
+                #"{"version":1,"port":21340,"inUse":[{"port":21340,"program":"node","terminal":7}]}"#
+            },
+        ])
+        defer {
+            fleet.shutdown()
+            computer.stop()
+        }
+        let host = computer.host
+        for id: TerminalID in [7, 9] {
+            host.terminals[id] = Terminal(id: id, host: host)
+            host.layout.rows.append(.terminal(id))
+        }
+        host.projects.arrange(on: host)
+        host.select(1)
+        let work = WorkspaceWork()
+        work.actions = ProjectActions(ChatValue(["actions": [["id": "dev", "name": "Dev", "command": "npm run dev"]]]))
+        // It does not run: nothing is asked.
+        await work.follow(host)
+        #expect(work.actions?.actions.count == 1 && work.runs.isEmpty && computer.asked("ports").isEmpty)
+        // Started at the computer: a Terminal says which action it is for.
+        var facts = Facts(id: 7)
+        facts.program = "action:dev"
+        host.facts[7] = facts
+        let following = Task { await work.follow(host) }
+        defer { following.cancel() }
+        if gives {
+            try await computer.until { work.ports == [7: 21340] }
+            let id = try #require(host.projects.row(for: 1)?.workspace?.id.word)
+            #expect(computer.asked("ports") == [["ports", id]])
+        } else {
+            await following.value
+            #expect(work.ports.isEmpty && computer.asked("ports").isEmpty)
+        }
+        #expect(work.runs == ["dev": 7])
+        // What else its Terminal says is nothing to an open menu.
+        let watch = ServerWatch(host: host, work: work)
+        host.facts[7]?.title = "GET /"
+        host.facts[1] = Facts(id: 1)
+        #expect(ServerWatch(host: host, work: work) == watch)
+        // In another workspace the same action does not run.
+        host.select(9)
+        #expect(ServerWatch(host: host, work: work).runs.isEmpty)
+        // It ended: the next press starts it.
+        host.select(1)
+        #expect(ServerWatch(host: host, work: work).runs == ["dev": 7])
+        host.facts[7]?.exitStatus = 256
+        #expect(ServerWatch(host: host, work: work).runs.isEmpty)
+    }
+
     // MARK: Where it is
 
     /// The computer in front is reached again as New is pressed: its page

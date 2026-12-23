@@ -77,6 +77,23 @@ public struct ProjectActions: Equatable, Sendable {
     }
 }
 
+/// What listens on a workspace's ports, as `projects ports ID` tells it.
+public struct WorkspaceServers: Equatable, Sendable {
+    /// The first of the ports that the programs of a Terminal have, by that
+    /// Terminal. Whatever runs outside Moonship is left out.
+    public let ports: [TerminalID: Int]
+
+    public init(_ value: ChatValue) {
+        let taken = (value["inUse"]?.array ?? []).compactMap { one -> (TerminalID, Int)? in
+            guard let port = one["port"]?.int, (1...65535).contains(port),
+                let terminal = one["terminal"]?.int.flatMap(TerminalID.init(exactly:)), terminal != 0
+            else { return nil }
+            return (terminal, port)
+        }
+        ports = Dictionary(taken, uniquingKeysWith: min)
+    }
+}
+
 /// A workspace's pull request as `projects pull-page ID [NUMBER]` reads it.
 public struct PullPage: Equatable, Sendable {
     public struct Check: Equatable, Sendable, Identifiable {

@@ -291,6 +291,18 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(actions.actions[1].asks && !actions.actions[0].asks && actions.actions[2].when == "")
         #expect(ProjectActions(.object(line(#"{"version":1,"actions":"none"}"#))) == nil)
 
+        // What has a workspace's ports: the first that a Terminal's programs
+        // have; one of no Terminal, and what is no port, are left out.
+        let servers = WorkspaceServers(.object(line(#"""
+            {"version":1,"port":21340,"inUse":[
+              {"port":21342,"program":"node","terminal":7},{"port":21340,"program":"node","terminal":7},
+              {"port":21341,"program":"ruby"},{"port":0,"terminal":8},{"port":21343,"terminal":-1},
+              {"terminal":9},"x"]}
+            """#)))
+        #expect(servers.ports == [7: 21340])
+        // A workspace without ports of its own.
+        #expect(WorkspaceServers(.object(line(#"{"version":1}"#))).ports.isEmpty)
+
         // A page: checks without names, threads without ids and unknown
         // methods go; what is missing reads as nothing.
         let answer = ChatValue.object(line(#"""

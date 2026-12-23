@@ -105,6 +105,10 @@ listenin üstünde de, **Geri Al** durur. Başka bir işe ya da başka bir
 uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı koparsa telefon
 sekmenin kapatılmadığını söyler.
 
+**Eylemler**’de projenin komutları durur. Çalışan biri, bilgisayarda
+başlatıldıysa da, sunucusunun portuyla yazılır: “Dev · 21340”. **Aç**
+sayfasını gösterir.
+
 ## Sohbet
 
 Sohbet olarak çalışan bir ajan telefonda terminal istemez: yanıtları

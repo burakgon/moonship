@@ -207,6 +207,7 @@ struct MainArea: View {
             guard let folder = host.selectedTerminal?.workspaceFolder else { return }
             await work.read(host, folder: folder)
         }
+        .task(id: ServerWatch(host: host, work: work)) { await work.follow(host) }
         .task(id: ShipWatch(host: host, terminal: host.selected)) {
             guard let item = host.projects.row(for: host.selected)?.workspace else { return }
             try? await Task.sleep(for: .milliseconds(400))

@@ -137,10 +137,13 @@ public struct ProjectCatalog: ProjectResponse {
     public private(set) var actions = false
     /// The computer reads its workspaces' pull requests (0.29).
     public private(set) var pullRequests = false
+    /// The computer gives each workspace with a folder of its own ports of
+    /// its own, and tells what has them.
+    public private(set) var ports = false
 
     private enum Key: String, CodingKey {
         case version, workspaces, agents, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart
-        case actions, pullRequests
+        case actions, pullRequests, ports
         case named = "sharedWorkspaces"
         case whole = "workspaceCatalog"
     }
@@ -167,6 +170,7 @@ public struct ProjectCatalog: ProjectResponse {
         lastStart = (try? list.decodeIfPresent(LastStart.self, forKey: .lastStart)) ?? nil
         actions = (try? list.decodeIfPresent(Bool.self, forKey: .actions)) == true
         pullRequests = (try? list.decodeIfPresent(Bool.self, forKey: .pullRequests)) == true
+        ports = (try? list.decodeIfPresent(Bool.self, forKey: .ports)) == true
     }
 
     /// A catalog as a computer writes it, read for a connection of its own:
@@ -323,7 +327,7 @@ public struct ProjectRequest: Sendable {
     var readOnly: Bool {
         switch args.first {
         case "list", "ship", "bases", "conversations", "pulls", "pull-page", "pull-log": true
-        case "actions": args.count == 2
+        case "actions", "ports": args.count == 2
         default: false
         }
     }
