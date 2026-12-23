@@ -554,6 +554,9 @@ impl Changes {
     pub(super) fn save_note(&mut self) {
         if self.review.finish() {
             (self.selected, self.anchor) = (None, None);
+        } else {
+            // Its card says why, and may be higher for it.
+            self.dirty = true;
         }
     }
 
@@ -589,14 +592,23 @@ impl Changes {
             .collect();
         if let Some(editor) = self.review.editor.as_ref().filter(|editor| editor.note.place == place) {
             let after = if editor.note.lost { 0 } else { editor.note.end as u32 };
-            gaps.push(super::Gap { key: EDITOR, who: super::Who::Notes, after, height: card::written_height(&editor.body, room) });
+            gaps.push(super::Gap { key: EDITOR, who: super::Who::Notes, after, height: card::written_height(&editor.body, room, &self.foot(editor, &self.lines_of(editor))) });
         }
         gaps
     }
 
+    /// The lines the note written is on, in words, and what stands under it.
+    fn lines_of(&self, editor: &Editor) -> String {
+        if editor.note.lost { "Its lines changed".to_owned() } else { lines_words(editor.note.start, editor.note.end, self.diff.as_deref()) }
+    }
+
+    fn foot<'a>(&self, editor: &Editor, lines: &'a str) -> card::Foot<'a> {
+        card::Foot { lines, kept: editor.index.is_some(), problem: editor.problem }
+    }
+
     /// The note written: its card in the gap, and its text in the card.
-    pub(super) fn sheet(&self, g: &super::scene::Geometry, gap: Rect) -> (Rect, Rect) {
-        card::sheet(gap, g.number * 2 + g.px(16.), g.px(16.), g.scale)
+    pub(super) fn sheet(&self, g: &super::scene::Geometry, gap: Rect, editor: &Editor) -> (Rect, Rect) {
+        card::sheet(gap, g.number * 2 + g.px(16.), g.px(16.), g.scale, &self.foot(editor, &self.lines_of(editor)))
     }
 
     /// Draws a note's gap: the note, or the note written.
@@ -606,15 +618,15 @@ impl Changes {
         let mut parts = Vec::new();
         if key == EDITOR {
             let editor = self.writing()?;
-            let place = self.sheet(g, rect);
-            let lines = if editor.note.lost { "Its lines changed".to_owned() } else { lines_words(editor.note.start, editor.note.end, self.diff.as_deref()) };
+            let place = self.sheet(g, rect, editor);
+            let lines = self.lines_of(editor);
             let over = c.hover().and_then(|action| match action {
                 Action::Save => Some(Press::Save),
                 Action::Cancel => Some(Press::Cancel),
                 Action::Delete => Some(Press::Delete),
                 _ => None,
             });
-            let note = card::Written { body: &editor.body, lines: &lines, kept: editor.index.is_some(), problem: editor.problem, over, keys };
+            let note = card::Written { body: &editor.body, foot: self.foot(editor, &lines), over, keys };
             let caret = card::written(&mut c.p, c.theme, place, &note, &mut parts);
             for part in parts {
                 let rect = if part.press == Some(Press::Body) { place.1 } else { part.rect };

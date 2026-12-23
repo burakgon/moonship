@@ -13,8 +13,9 @@ use crate::app::{
     theme::Theme,
 };
 
-/// What the field of a note asks.
+/// What the field of a note asks, and what a note says that takes no more.
 const ASKS: &str = "What should the agent know about this?";
+pub const TOO_LARGE: &str = "A note holds up to 16 KB.";
 /// How many rows of a long note are in sight.
 const ROWS: usize = 6;
 /// The room a note that is written takes beside its words, and the most and
@@ -22,7 +23,11 @@ const ROWS: usize = 6;
 const AROUND: f64 = 64.;
 const WORDS: (f64, f64) = (20., 93.);
 /// The widest a note is written, in points.
-const WIDE: f64 = 560.;
+pub const WIDE: f64 = 560.;
+/// How far beside its card the row of its buttons begins, how far they stand
+/// from each other and from the words beside them, and how high a row of
+/// words over them is.
+const FOOT: (f64, f64, f64, f64) = (8., 6., 8., 17.);
 
 /// What a press on a card does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,29 +137,67 @@ pub fn kept_height(face: Face, body: &str, room: f64, more: bool, folded: bool) 
     face.high(if folded { 1 } else { 1 + rows(body, room).len() + usize::from(more) })
 }
 
-/// How high the gap is of a note that is written, in `room` points.
-pub fn written_height(body: &multiline::Editor, room: f64) -> f64 {
-    let text = f64::from(body.height((room.min(WIDE) * 2.) as i32, 2.)) / 2.;
-    text.clamp(WORDS.0, WORDS.1) + AROUND
-}
-
-/// Where the note that is written lies in its gap, from `left` pixels in and
-/// so far from its end, and its words in it.
-pub fn sheet(gap: Rect, left: i32, right: i32, scale: f64) -> (Rect, Rect) {
-    let px = |n: f64| (n * scale).round() as i32;
-    let width = (gap.width - left - right).min(px(WIDE)).max(px(120.));
-    let sheet = Rect { x: gap.x + left, y: gap.y + px(6.), width, height: gap.height - px(12.) };
-    (sheet, Rect { x: sheet.x + px(4.), y: sheet.y + px(2.), width: sheet.width - px(8.), height: sheet.height - px(42.) })
-}
-
-/// A note that is written.
-pub struct Written<'a> {
-    pub body: &'a multiline::Editor,
+/// What stands under the words of a note that is written.
+#[derive(Clone, Copy)]
+pub struct Foot<'a> {
     /// The lines it is on, as "Line 4".
     pub lines: &'a str,
     /// Whether it is one that was kept before.
     pub kept: bool,
     pub problem: Option<&'a str>,
+}
+
+impl Foot<'_> {
+    fn save(&self) -> &'static str {
+        if self.kept { "Save Note" } else { "Add Note" }
+    }
+
+    fn adds(&self) -> String {
+        format!("{} · {} adds it", self.lines, look::COMMAND_RETURN_KEY)
+    }
+
+    /// Whether `words` go beside its buttons in a row `room` points wide.
+    fn beside(&self, words: &str, room: f64) -> bool {
+        let wide = |words: &str| f64::from(look::button_wide(words, false, 2.)) / 2.;
+        let delete = if self.kept { FOOT.1 + wide(Press::Delete.word()) } else { 0. };
+        Style::Message.wide(words) + 1. <= room - wide(self.save()) - FOOT.1 - wide(Press::Cancel.word()) - delete - FOOT.2
+    }
+
+    /// The lines it is on and the key that adds it, or what is wrong with it,
+    /// in rows over its buttons, where a card `wide` points wide has no room
+    /// for that beside them: cut short it would not say what to do.
+    fn rows(&self, wide: f64) -> Vec<String> {
+        let room = wide - 2. * FOOT.0;
+        let words = self.problem.map_or_else(|| self.adds(), str::to_owned);
+        if self.beside(&words, room) {
+            return Vec::new();
+        }
+        multiline::wrap(&words, room, |text| Style::Message.wide(text)).into_iter().map(|row| words[row].trim_end().to_owned()).collect()
+    }
+}
+
+/// How high the gap is of a note that is written, whose words have `room`
+/// points, with what stands under them.
+pub fn written_height(body: &multiline::Editor, room: f64, foot: &Foot<'_>) -> f64 {
+    let room = room.min(WIDE);
+    let text = f64::from(body.height((room * 2.) as i32, 2.)) / 2.;
+    text.clamp(WORDS.0, WORDS.1) + AROUND + FOOT.3 * foot.rows((room + 8.).min(WIDE)).len() as f64
+}
+
+/// Where the note that is written lies in its gap, from `left` pixels in and
+/// so far from its end, and its words in it, over what stands under them.
+pub fn sheet(gap: Rect, left: i32, right: i32, scale: f64, foot: &Foot<'_>) -> (Rect, Rect) {
+    let px = |n: f64| (n * scale).round() as i32;
+    let width = (gap.width - left - right).min(px(WIDE)).max(px(120.));
+    let sheet = Rect { x: gap.x + left, y: gap.y + px(6.), width, height: gap.height - px(12.) };
+    let under = 42. + FOOT.3 * foot.rows(f64::from(width) / scale).len() as f64;
+    (sheet, Rect { x: sheet.x + px(4.), y: sheet.y + px(2.), width: sheet.width - px(8.), height: sheet.height - px(under) })
+}
+
+/// A note that is written.
+pub struct Written<'a> {
+    pub body: &'a multiline::Editor,
+    pub foot: Foot<'a>,
     pub over: Option<Press>,
     pub keys: bool,
 }
@@ -166,8 +209,8 @@ pub fn written(p: &mut Paint<'_, '_>, t: &Theme, (sheet, field): (Rect, Rect), n
     let caret = note.body.draw_focused(p, field, t, ASKS, note.keys);
     let typed = &note.body.field.value;
     parts.push(Part { name: Press::Body.name(), press: Some(Press::Body), rect: sheet, words: typed.clone() });
-    let row = Rect { x: sheet.x + p.px(8.), y: sheet.y + sheet.height - p.px(34.), width: sheet.width - p.px(16.), height: p.px(26.) };
-    let save = if note.kept { "Save Note" } else { "Add Note" };
+    let row = Rect { x: sheet.x + p.px(FOOT.0), y: sheet.y + sheet.height - p.px(34.), width: sheet.width - p.px(2. * FOOT.0), height: p.px(26.) };
+    let (foot, save) = (&note.foot, note.foot.save());
     let ready = !typed.trim().is_empty();
     let width = look::button_wide(save, false, p.scale);
     let main = Rect { x: row.x + row.width - width, width, ..row };
@@ -175,20 +218,45 @@ pub fn written(p: &mut Paint<'_, '_>, t: &Theme, (sheet, field): (Rect, Rect), n
     parts.push(Part { name: if ready { Press::Save.name() } else { "save-off" }, press: ready.then_some(Press::Save), rect: main, words: save.into() });
     let mut quiet = |p: &mut Paint<'_, '_>, press: Press, before: Rect| {
         let width = look::button_wide(press.word(), false, p.scale);
-        let r = Rect { x: before.x - p.px(6.) - width, width, ..row };
+        let r = Rect { x: before.x - p.px(FOOT.1) - width, width, ..row };
         look::button(p, r, press.word(), None, look::Kind::Quiet, look::State::hover(note.over == Some(press)), t);
         parts.push(Part { name: press.name(), press: Some(press), rect: r, words: press.word().into() });
         r
     };
-    let cancel = quiet(p, Press::Cancel, main);
-    if note.kept {
-        quiet(p, Press::Delete, cancel);
+    let mut last = quiet(p, Press::Cancel, main);
+    if foot.kept {
+        last = quiet(p, Press::Delete, last);
     }
-    let words = note.problem.map_or_else(|| format!("{} · {} adds it", note.lines, look::COMMAND_RETURN_KEY), str::to_owned);
-    let ink = if note.problem.is_some() { t.status_label("error") } else { t.chrome.tertiary };
-    let room = cancel.x - p.px(8.) - row.x - if note.kept { p.px(80.) } else { 0 };
-    p.text(Rect { width: room.max(0), ..row }, &words, Style::Message, Align::Start, ink);
-    parts.push(Part { name: "note-lines", press: None, rect: row, words });
+    // Beside them its lines and the key, or what is wrong, on rows of its own
+    // over them where that is longer; then the lines still, if they go there.
+    let red = t.status_label("error");
+    let ink = if foot.problem.is_some() { red } else { t.chrome.tertiary };
+    let rows = foot.rows(f64::from(sheet.width) / p.scale);
+    let step = p.px(FOOT.3);
+    let over = Rect { y: row.y - rows.len() as i32 * step, height: rows.len() as i32 * step, ..row };
+    for (n, words) in rows.iter().enumerate() {
+        p.text(Rect { y: over.y + n as i32 * step, height: step, ..row }, words, Style::Message, Align::Start, ink);
+    }
+    let adds = foot.adds();
+    let beside = Rect { width: (last.x - p.px(FOOT.2) - row.x).max(0), ..row };
+    match foot.problem {
+        Some(problem) if rows.is_empty() => {
+            p.text(beside, problem, Style::Message, Align::Start, red);
+            parts.push(Part { name: "wrong", press: None, rect: row, words: problem.to_owned() });
+        }
+        problem => {
+            if let Some(problem) = problem {
+                parts.push(Part { name: "wrong", press: None, rect: over, words: problem.to_owned() });
+            }
+            let fits = foot.beside(&adds, f64::from(row.width) / p.scale);
+            if fits {
+                p.text(beside, &adds, Style::Message, Align::Start, t.chrome.tertiary);
+            }
+            if fits || problem.is_none() {
+                parts.push(Part { name: "note-lines", press: None, rect: if fits { row } else { over }, words: adds });
+            }
+        }
+    }
     caret
 }
 
@@ -303,4 +371,50 @@ fn rows(body: &str, room: f64) -> Vec<String> {
         lines[ROWS - 1].push('…');
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{line_notes, renderer::Mark, theme};
+
+    /// A note that is written says whole which lines it is on and by which key
+    /// it is added, or what is wrong with it and what to do: on a card of any
+    /// width, under its words and never under its buttons.
+    #[test]
+    fn what_a_note_says_while_it_is_written_is_never_cut() {
+        let adds = format!("Lines 120–124 · {} adds it", look::COMMAND_RETURN_KEY);
+        for wide in [560., 420., 330., 260., 205.] {
+            for kept in [false, true] {
+                for problem in [None, Some(line_notes::TOO_LONG), Some(line_notes::UNREADABLE), Some(TOO_LARGE)] {
+                    let body = multiline::Editor::new("Only on timeouts.".into());
+                    let foot = Foot { lines: "Lines 120–124", kept, problem };
+                    let height = written_height(&body, wide - 8., &foot);
+                    let gap = Rect { x: 0, y: 0, width: (wide * 2.) as i32, height: (height * 2.) as i32 };
+                    let (sheet, field) = sheet(gap, 0, 0, 2., &foot);
+                    let (mut marks, mut parts) = (Vec::new(), Vec::new());
+                    written(&mut Paint { marks: &mut marks, scale: 2. }, &theme::DARK, (sheet, field), &Written { body: &body, foot, over: None, keys: true }, &mut parts);
+                    let ink = problem.map_or(theme::DARK.chrome.tertiary, |_| theme::DARK.status_label("error"));
+                    // A label is told by where its letters stand.
+                    let rows = marks.iter().filter_map(|mark| match mark {
+                        Mark::Label { text, x, y, width, color, .. } if color[..3] == ink[..] => Some((text.trim().to_owned(), Rect { x: *x, y: *y - 22, width: i32::from(*width), height: 28 })),
+                        _ => None,
+                    });
+                    let rows: Vec<(String, Rect)> = rows.filter(|(text, _)| text != ASKS).collect();
+                    let said = rows.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
+                    let case = format!("{wide} {kept} {problem:?}: {rows:?}");
+                    assert_eq!(said, problem.unwrap_or(&adds), "{case}");
+                    let buttons: Vec<Rect> = parts.iter().filter(|part| part.name != Press::Body.name() && (part.press.is_some() || part.name == "save-off")).map(|part| part.rect).collect();
+                    assert_eq!(buttons.len(), if kept { 3 } else { 2 });
+                    for (text, r) in &rows {
+                        assert!(Style::Message.wide(text) * 2. <= f64::from(r.width) + 1., "{case}");
+                        assert!(r.y >= field.y + field.height && r.y + r.height <= sheet.y + sheet.height, "{case} {field:?} {sheet:?}");
+                        let end = r.x + (Style::Message.wide(text) * 2.) as i32;
+                        assert!(buttons.iter().all(|b| end <= b.x || r.y + r.height <= b.y), "{case} {buttons:?}");
+                    }
+                    assert!(field.height >= (WORDS.0 * 2.) as i32, "its words keep their room: {case}");
+                }
+            }
+        }
+    }
 }

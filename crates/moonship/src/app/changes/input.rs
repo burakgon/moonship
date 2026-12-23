@@ -1,10 +1,8 @@
 //! What a press or a key does on the page.
 use super::{Action, Changes, Outcome, gaps::Who, page::Piece, scene::{LINE, Scene}};
-use crate::app::{glyphs::Style, look, menus::Command, renderer::Mark, shortcuts, sidebar::Rect, theme::Theme};
+use crate::app::{glyphs::Style, line_notes::card::TOO_LARGE, look, menus::Command, renderer::Mark, shortcuts, sidebar::Rect, theme::Theme};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use std::borrow::Cow;
-
-const TOO_LONG: &str = "A note holds up to 16 KB.";
 
 impl Changes {
     /// Draws it, with a caret where it has the keys: gives back where that
@@ -216,7 +214,7 @@ impl Changes {
     /// Text goes to the note that is written, to find, or to the filter.
     fn write_in(&mut self, view: View, text: &str, pasted: bool) {
         if let Some(editor) = self.writing_mut() {
-            editor.problem = (!editor.body.insert(text)).then_some(TOO_LONG);
+            editor.problem = (!editor.body.insert(text)).then_some(TOO_LARGE);
             self.dirty = true;
         } else if self.find.typing {
             if self.find.field.insert(text, pasted) {
@@ -238,7 +236,7 @@ impl Changes {
                 // ⌘⏎ adds it, as on a file; ⏎ begins another line (0.31).
                 _ if enter && primary => (!key.repeat).then_some(Action::Save),
                 _ => {
-                    editor.problem = (!editor.body.key(view, key, field, scale)).then_some(TOO_LONG);
+                    editor.problem = (!editor.body.key(view, key, field, scale)).then_some(TOO_LARGE);
                     None
                 }
             };
@@ -432,12 +430,12 @@ impl Changes {
 
     /// Where the note written is, and its text in it.
     pub(super) fn editor_field(&self, g: &super::scene::Geometry) -> Option<(Rect, Rect)> {
-        self.writing()?;
+        let editor = self.writing()?;
         let section = self.sections.get(self.at)?;
         let which = section.gaps.iter().position(|gap| gap.who == Who::Notes && gap.key == super::notes::EDITOR)?;
         let slot = self.layout.slots.iter().find(|slot| slot.piece == Piece::Gap(self.at, which))?;
         let rect = g.place(self.top, slot.y, slot.height);
-        Some(self.sheet(g, rect))
+        Some(self.sheet(g, rect, editor))
     }
 
     fn mouse(&mut self, view: View, mouse: &Mouse, g: &super::scene::Geometry, theme: &Theme) -> Outcome {
