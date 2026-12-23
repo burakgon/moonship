@@ -27,7 +27,7 @@ From 0.38 the chat of a Terminal does these things as well, and one rule stands 
 
 ## Consequences
 
-- An agent's own list of conversations has one more after a going back. A copy that was never shown is put away.
+- An agent's own list of conversations has one more after a going back. A copy that was never shown is put away, one that the program was asked to open only once the program ended or shows another conversation: held up by a person's own slow hook, it may open it yet, and what is said there goes on after what is in it.
 - A going back needs an agent at rest: while it works, or asks, there is no pencil. Words in its own prompt are the person's. Claude Code puts them aside for a command and gives them back; where an agent cannot, the chat says that they stand there and leads to them.
 - A message that went into a running turn began none, and cannot be gone back to.
 - Codex ends what a conversation left running a minute after its last client went. The chat stays that client while something runs there.

@@ -644,12 +644,15 @@ Since 0.38 such a conversation takes `rewind`, `undo` and `clear` as well, below
 (ADR-0055): it opens a copy of the conversation up to before the message, the one of before, or a new one. None is cut.
 The answer comes once it shows that one, within ten seconds, and names it: `"session":ID`. What a client keeps by the
 conversation, as the words in its field, goes along there. While `going` is told, a `send` is taken and goes to what is
-shown then; it is `failed`, "The conversation stayed as it was, so this was not sent.", where that does not come, and any
-other such request is refused, "A moment: the conversation changes now." What was not done is an `error`, with
-`"offer":"terminal"` where the agent's own Terminal is where to look, or `"set-up"`: a client has a button for it beside
-the words. A program inside a Terminal may ask none of this. The way back is kept past the follower, in
-`<state>/chats/back/AGENT-SESSION.json`, until a message goes, it is undone, or thirty days: the next follower has the
-note with `undo`, or a note `cut-…` "Going back was cut short. The conversation is as it was.", its files put back.
+shown then; it is `failed`, "The conversation stayed as it was, so this was not sent.", where that does not come, or
+"The Terminal shows something else now." where a person opened another one there by hand. What waited in the queue
+before waits on, held as it was, and leaves `undo` there. Any other such request is refused, "A moment: the conversation
+changes now." What was not done is an `error`, with `"offer":"terminal"` where the agent's own Terminal is where to
+look, or `"set-up"`: a client has a button for it beside the words. A program inside a Terminal may ask none of this.
+The way back is kept past the follower, in `<state>/chats/back/AGENT-SESSION.json`, until a message goes, it is undone,
+or thirty days: the next follower has the note with `undo`, or a note `cut-…` "Going back was cut short. The
+conversation is as it was.", its files put back. Where the program opens the copy after all, later than it was waited
+for, the note with `undo` says so then.
 
 A Helper's chat takes `send`, `stop`, `answer`, `option` with "mode", `drop`, `go`, `draft` and what reads. A message is
 words alone, at most 16 KB, and so is an answer: files and longer words are refused, and stay with the client. It goes to the
@@ -677,7 +680,12 @@ are refused: a client that lets a person change what waits takes it back with `d
          `words` go with the answer where the agent takes them there, as with Claude Code's "no"; else they are the
          person's next message, sent as any other. Nothing said is dropped.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
-    {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
+    {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can.
+                                                                     Words that are to be planned are sent once "mode" was
+                                                                     answered. A window of before 0.38 sends them at once:
+                                                                     a window's `send` within a quarter of a second after
+                                                                     planning was refused to it is refused for the same
+                                                                     reason
     {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
                                                                      `files` (0.29) as in `send`, in place of its own;
                                                                      drop also takes back (0.29) a `sending` message that
