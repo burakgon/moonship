@@ -502,7 +502,7 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
             }
             out.push(Block::Quote(blocks(&inner, last(i), depth + 1)));
         } else if let Some(m) = marker(l, depth) {
-            i = list(lines, i, m, open, depth, &mut out);
+            i = list(lines, i, m, open, depth, &mut none, &mut out);
         } else if let Some((align, dashes)) = table(lines, i, open) {
             let head = cells(line);
             let width = head.len();
@@ -554,12 +554,12 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
     out
 }
 
-/// Reads the list that starts at `lines[i]` with `m`; where it ends.
-fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, out: &mut Vec<Block>) -> usize {
+/// Reads the list that starts at `lines[i]` with `m`; where it ends. `none`
+/// is what `formula_at` knows of these lines.
+fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, none: &mut [usize; 2], out: &mut Vec<Block>) -> usize {
     let n = lines.len();
     let (ordered, start) = (m.ordered, m.number);
     let mut items = vec![];
-    let mut none = [0; 2];
     loop {
         let first = &lines[i];
         let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest };
@@ -590,7 +590,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, o
                 content.push(dedent(l, m.content));
             } else if inner.is_some() {
                 content.push(dedent(l, at));
-            } else if !after_blank && !interrupts(&l.text, depth) && formula_at(lines, i, &mut none).is_none() {
+            } else if !after_blank && !interrupts(&l.text, depth) && formula_at(lines, i, none).is_none() {
                 let (s, from) = trimmed(l);
                 content.push(Line { text: s.to_owned(), at: from });
             } else {
@@ -1454,6 +1454,7 @@ mod tests {
             "$$x\n".repeat(30_000),
             "\\[x\n".repeat(30_000),
             format!("- x\n{}", "\\[x\n".repeat(30_000)),
+            "- x\n\\[x\n1. x\n\\[x\n".repeat(5_000),
             format!("{}$$", "$$\n".repeat(30_001)),
             "*$a* ".repeat(20_000),
             "*a** ".repeat(20_000),
