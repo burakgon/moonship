@@ -156,11 +156,21 @@ impl Foot<'_> {
         format!("{} · {} adds it", self.lines, look::COMMAND_RETURN_KEY)
     }
 
+    /// Whether one that was kept can be deleted here too, in a row `room`
+    /// points wide: its own card has that as well.
+    fn deletes(&self, room: f64) -> bool {
+        self.kept && self.buttons(true) <= room
+    }
+
+    /// How wide its buttons are, in points, with Delete or without.
+    fn buttons(&self, delete: bool) -> f64 {
+        let wide = |words: &str| f64::from(look::button_wide(words, false, 2.)) / 2.;
+        wide(self.save()) + FOOT.1 + wide(Press::Cancel.word()) + if delete { FOOT.1 + wide(Press::Delete.word()) } else { 0. }
+    }
+
     /// Whether `words` go beside its buttons in a row `room` points wide.
     fn beside(&self, words: &str, room: f64) -> bool {
-        let wide = |words: &str| f64::from(look::button_wide(words, false, 2.)) / 2.;
-        let delete = if self.kept { FOOT.1 + wide(Press::Delete.word()) } else { 0. };
-        Style::Message.wide(words) + 1. <= room - wide(self.save()) - FOOT.1 - wide(Press::Cancel.word()) - delete - FOOT.2
+        Style::Message.wide(words) + 1. <= room - self.buttons(self.deletes(room)) - FOOT.2
     }
 
     /// The lines it is on and the key that adds it, or what is wrong with it,
@@ -224,7 +234,8 @@ pub fn written(p: &mut Paint<'_, '_>, t: &Theme, (sheet, field): (Rect, Rect), n
         r
     };
     let mut last = quiet(p, Press::Cancel, main);
-    if foot.kept {
+    let room = f64::from(row.width) / p.scale;
+    if foot.deletes(room) {
         last = quiet(p, Press::Delete, last);
     }
     // Beside them its lines and the key, or what is wrong, on rows of its own
@@ -248,7 +259,7 @@ pub fn written(p: &mut Paint<'_, '_>, t: &Theme, (sheet, field): (Rect, Rect), n
             if let Some(problem) = problem {
                 parts.push(Part { name: "wrong", press: None, rect: over, words: problem.to_owned() });
             }
-            let fits = foot.beside(&adds, f64::from(row.width) / p.scale);
+            let fits = foot.beside(&adds, room);
             if fits {
                 p.text(beside, &adds, Style::Message, Align::Start, t.chrome.tertiary);
             }
@@ -380,11 +391,13 @@ mod tests {
 
     /// A note that is written says whole which lines it is on and by which key
     /// it is added, or what is wrong with it and what to do: on a card of any
-    /// width, under its words and never under its buttons.
+    /// width, under its words and never under its buttons, which are on the
+    /// card. Where three have no room it is deleted from the card it has once
+    /// it is kept.
     #[test]
     fn what_a_note_says_while_it_is_written_is_never_cut() {
         let adds = format!("Lines 120–124 · {} adds it", look::COMMAND_RETURN_KEY);
-        for wide in [560., 420., 330., 260., 205.] {
+        for wide in [560., 420., 330., 290., 205.] {
             for kept in [false, true] {
                 for problem in [None, Some(line_notes::TOO_LONG), Some(line_notes::UNREADABLE), Some(TOO_LARGE)] {
                     let body = multiline::Editor::new("Only on timeouts.".into());
@@ -405,7 +418,8 @@ mod tests {
                     let case = format!("{wide} {kept} {problem:?}: {rows:?}");
                     assert_eq!(said, problem.unwrap_or(&adds), "{case}");
                     let buttons: Vec<Rect> = parts.iter().filter(|part| part.name != Press::Body.name() && (part.press.is_some() || part.name == "save-off")).map(|part| part.rect).collect();
-                    assert_eq!(buttons.len(), if kept { 3 } else { 2 });
+                    assert_eq!(buttons.len(), if kept && wide > 250. { 3 } else { 2 }, "{case}");
+                    assert!(buttons.iter().all(|b| b.x >= sheet.x && b.x + b.width <= sheet.x + sheet.width), "{case} {buttons:?} {sheet:?}");
                     for (text, r) in &rows {
                         assert!(Style::Message.wide(text) * 2. <= f64::from(r.width) + 1., "{case}");
                         assert!(r.y >= field.y + field.height && r.y + r.height <= sheet.y + sheet.height, "{case} {field:?} {sheet:?}");
