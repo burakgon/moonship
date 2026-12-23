@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasText
+import com.bgnresearch.moonship.bridge.PlanReading
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -127,16 +128,53 @@ internal class NewTabFlowTest : Tour() {
         waitFor("its chat", 30_000) { here.selected?.takeIf { it != shell }?.let(here::chat) != null }
         waitFor("whose it is") { here.selected?.let { here.sidebar.profiles[it] } == "claude@work" }
         assertNull(ui.runOnUiThread { here.notice })
-        // The keys of a keyboard begin at the one the project was last started with.
+        // The keys of a keyboard begin at the agent the project's work starts with, whichever was started last.
         main { here.scope.launch { here.projects.refresh() } }
-        waitFor("the start noted", 20_000) { here.lastStarted(here.projects.active?.folder).profile == "claude@work" }
+        waitFor("the start noted", 20_000) { here.projects.listing.lastStart?.profile == "claude@work" }
         instrumentation.setInTouchMode(false)
         try {
             plus()
-            ui.waitUntil(5_000) { node("new-tab-profile-claude@work").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true }
+            ui.waitUntil(5_000) { node("new-tab-profile-claude").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true }
             shot("plus-keyboard")
         } finally {
             instrumentation.setInTouchMode(true)
+        }
+    }
+
+    /** At one touch and with options: the one the row names starts, and the new tab says once whose plan it was. */
+    @Test fun aUsedUpAccountStartsTheOneItsRowNames() {
+        val here = profiles()
+        freshShell()
+        try {
+            tellPlan(here, five = 100)
+            main { fleet.opensChats = false }
+            fun works() = answer("echo work=$(cat ~/started 2>/dev/null | grep -c 'home .*work-home')").substringAfterLast("work=").takeWhile(Char::isDigit)
+            val before = works()
+            plus()
+            assertTrue(note("new-tab-profile-claude@work"), note("new-tab-profile-claude@work").orEmpty().endsWith("→ Claude Code"))
+            fun started(way: String, press: () -> Unit) {
+                val from = ui.runOnUiThread { here.selected }
+                press()
+                waitFor("Claude Code in its Terminal, $way", 30_000) { fleet.panel == null && here.selected != from && standIn(here) }
+                wait("stand-in")
+                val said = ui.onAllNodes(hasText("Work’s plan is used up until ", substring = true)).fetchSemanticsNodes().single().config[SemanticsProperties.Text].single().text
+                assertTrue(said, said.endsWith(": started with Claude Code."))
+                shot("stand-in-$way", 300)
+                assertEquals("what started in the home of the other account", before, works())
+                gone("stand-in")
+            }
+            started("touch") { go("new-tab-profile-claude@work") }
+            started("options") {
+                asked()
+                go("new-tab-agent", "new-tab-agent-claude@work")
+                tap("new-tab-done")
+            }
+            assertNull(ui.runOnUiThread { here.notice })
+        } finally {
+            // Signed out, as the others find it: the computer keeps what it read of a plan for a while.
+            answer("touch ~/work-home/signed-out")
+            main { here.scope.launch { here.readPlans(fresh = true) } }
+            waitFor("the account signed out", 30_000) { here.plans["claude@work"]?.problem == PlanReading.Problem.SignedOut }
         }
     }
 

@@ -134,6 +134,22 @@ class AgentProfileTest {
         assertEquals(LastStart("codex"), list.with(profiles = emptyList()).lastStart)
     }
 
+    /** What new work always opens on: of a project the agent and the place it was given, of the computer the ones that hold for all others. "" is a
+     * Terminal only, and one that is not told is not told. */
+    @Test fun theListSaysWhatWorkAlwaysStartsWith() {
+        fun row(id: String, last: String) = """{"id":"$id","project":"$id","root":"/$id","name":"$id","folder":"/$id","branch":"","terminals":[],"lastStart":$last}"""
+        val list = runBlocking {
+            ProjectDirectory {
+                Reply.Text("""{"version":1,"workspaces":[${row("p", """{"profile":"codex","place":"branch","always":"claude@work","alwaysPlace":"folder"}""")},
+                    ${row("q", """{"profile":"codex","always":"","alwaysPlace":"moon"}""")},${row("r", """{"always":"two words"}""")}],"agents":["claude"],"profiles":[],
+                    "lastStart":{"profile":"codex","always":"claude","place":"folder"}}""")
+            }.list()!!
+        }
+        assertEquals(LastStart("codex", LastStart.Place.Folder, "claude"), list.lastStart)
+        assertEquals(listOf(LastStart("codex", LastStart.Place.Branch, "claude@work", LastStart.Place.Folder), LastStart("codex", always = ""), LastStart()),
+            list.workspaces.map { it.lastStart })
+    }
+
     @Test fun aProblemIsReadAndKindsAndMembersNotKnownHereBreakNothing() {
         assertEquals(PlanReading(problem = PlanReading.Problem.SignedOut, read = 1),
             PlanReading.of("""{"read":1,"problem":"signed out","why":"Sign in to Claude Code."}"""))

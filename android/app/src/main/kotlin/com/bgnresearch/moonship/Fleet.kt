@@ -181,6 +181,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     }
 
     init {
+        settings.file.settleForm()
         before = kept.get<Bundle>(KEPT)
         before?.getString("words")?.let(startWords::setTextAndPlaceCursorAtEnd)
         kept.setSavedStateProvider(KEPT, ::keep)

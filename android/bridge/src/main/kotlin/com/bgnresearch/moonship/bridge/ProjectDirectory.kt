@@ -39,25 +39,37 @@ data class WorkspaceInfo(
 
 /** What a project, or the whole computer, was last started with (0.27): the profile, "" for a Terminal only, and for a new
  * workspace the place. Each none where the computer does not say it. */
-data class LastStart(val profile: String? = null, val place: Place? = null) {
+data class LastStart(
+    val profile: String? = null,
+    /** On a project's row where its last new workspace was made; of the whole computer, where new work goes in a project that says none. */
+    val place: Place? = null,
+    /** The profile new work always opens on, "" for a Terminal only: on a project's row the one it was given, of the whole computer the one
+     * that holds for all others. A computer that tells this one has settled it; one of before tells none. */
+    val always: String? = null,
+    /** On a project's row: where its new work always goes. */
+    val alwaysPlace: Place? = null,
+) {
     enum class Place {
         /** A workspace on a branch of its own. */
         Branch,
         /** In the project's folder. */
-        Folder,
+        Folder;
+
+        internal companion object {
+            fun of(word: Any?) = when (word) {
+                "branch" -> Branch
+                "folder" -> Folder
+                else -> null
+            }
+        }
     }
 
     companion object {
         /** A word it does not know is left unread, never the list. */
         fun of(item: Any?): LastStart? {
             val json = item as? JSONObject ?: return null
-            val profile = (json.opt("profile") as? String)?.takeIf { it.isEmpty() || it.safeLabel(256) && it.none(Char::isWhitespace) }
-            val place = when (json.opt("place")) {
-                "branch" -> Place.Branch
-                "folder" -> Place.Folder
-                else -> null
-            }
-            return LastStart(profile, place)
+            fun profile(name: String) = (json.opt(name) as? String)?.takeIf { it.isEmpty() || it.safeLabel(256) && it.none(Char::isWhitespace) }
+            return LastStart(profile("profile"), Place.of(json.opt("place")), profile("always"), Place.of(json.opt("alwaysPlace")))
         }
     }
 }

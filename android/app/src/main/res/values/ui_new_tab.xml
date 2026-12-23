@@ -5,6 +5,9 @@
     <string name="tab_used_until">Used up until %1$s</string>
     <string name="tab_used">Used up</string>
     <string name="tab_instead">%1$s starts instead while the plan is used up.</string>
+    <!-- Said once in the session that began: the account, when its plan starts anew, and the account that started in its place. -->
+    <string name="stand_in_started_until">%1$s’s plan is used up until %2$s: started with %3$s.</string>
+    <string name="stand_in_started">%1$s’s plan is used up: started with %2$s.</string>
     <string name="tab_form">Form</string>
     <string name="talks_title">Resume a Conversation</string>
     <string name="talks_refused">The conversation was not resumed</string>

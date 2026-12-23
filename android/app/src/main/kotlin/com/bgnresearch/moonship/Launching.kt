@@ -17,8 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal fun Computer.launch(program: AgentProgram) = newTab(asChat = false) { session -> openEarlier(program, session) }
 
 /** A new tab of the workspace in front whose program is [words], as the computer knows them: `chat:claude` for a chat,
- * `agent:claude@work` for a profile in a Terminal. */
-internal fun Computer.launchWords(words: List<String>) = newTab(words.openChat) { session -> openWords(words, session) }
+ * `agent:claude@work` for a profile in a Terminal. Once it is in front it is [there]. */
+internal fun Computer.launchWords(words: List<String>, there: (Int) -> Unit = {}) = newTab(words.openChat, there) { session -> openWords(words, session) }
 
 /** Whether these words of a start open a chat. */
 internal val List<String>.openChat get() = firstOrNull().orEmpty().startsWith("chat:")
@@ -69,7 +69,7 @@ internal suspend fun Fleet.tellRefused(host: Computer, why: String, answered: Bo
 }
 
 /** Goes to the tab [open] gives, or tells why there is none. */
-private fun Computer.newTab(asChat: Boolean, open: suspend (Session?) -> Int) {
+private fun Computer.newTab(asChat: Boolean, there: (Int) -> Unit = {}, open: suspend (Session?) -> Int) {
     val session = selectedSession
     val opening = beginOpening() ?: return
     scope.launch {
@@ -77,6 +77,7 @@ private fun Computer.newTab(asChat: Boolean, open: suspend (Session?) -> Int) {
             val id = open(session)
             awaitOpened(id, asChat)
             selectOpened(id, opening)
+            there(id)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

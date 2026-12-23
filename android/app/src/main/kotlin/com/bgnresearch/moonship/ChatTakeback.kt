@@ -31,6 +31,7 @@ import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.Notice
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -284,6 +285,33 @@ internal fun Computer.startsInstead(profile: AgentProfile): AgentProfile? {
         next = profiles.firstOrNull { it.id == after }
     }
     return null
+}
+
+/** What a profile is called beside [other]: by its own name where both are one agent's. */
+internal fun AgentProfile.beside(other: AgentProfile?): String = name.takeIf { it.isNotEmpty() && agent == other?.agent } ?: title
+
+/** Who starts in the place of an account whose plan is used up, and what is [said] of it once, where the work begins: "Work’s plan is used
+ * up until 22:00: started with Personal." */
+internal class StandIn(val profile: AgentProfile, val said: String)
+
+/** Who starts where [profile] is chosen; none where that one does itself, with or without something left in its plan. */
+internal fun Computer.standIn(profile: AgentProfile, say: Words, clock: PlanClock): StandIn? {
+    val until = usedUp(profile, now = clock.now) ?: return null
+    val other = startsInstead(profile) ?: return null
+    return StandIn(other, standInSaid(profile, other, until, say, clock))
+}
+
+/** [until] is when the plan starts anew, 0 where nobody says. */
+internal fun standInSaid(profile: AgentProfile, other: AgentProfile, until: Long, say: Words, clock: PlanClock): String {
+    val from = profile.beside(other)
+    val to = other.beside(profile)
+    return if (until == 0L) say(R.string.stand_in_started, arrayOf(from, to))
+        else say(R.string.stand_in_started_until, arrayOf(from, ResetWords.at(until, clock.now * 1000, clock.zone, clock.locale, ending = false), to))
+}
+
+/** Says it in the new session, where that is still in front. */
+internal fun Fleet.say(standIn: StandIn, host: Computer, terminal: Int) {
+    if (inFront(host) && host.selected == terminal) notices.say(Notice(standIn.said, tag = "stand-in"))
 }
 
 /** "Continue with…": the profiles whose agent has a chat here, as the picker shows them, hidden ones left out; the chosen one

@@ -22,14 +22,16 @@ internal enum class NewTabAct { Terminal, Browser, Options, Resume }
 
 /** An agent that "+" opens at a press: [profile] as it is set up there, or, on a computer of before profiles, the program. [note] is the
  * account and how its plan stands. */
-internal class AgentOffer(val program: AgentProgram, val profile: AgentProfile? = null, val note: String? = null) {
+internal class AgentOffer(val program: AgentProgram, val profile: AgentProfile? = null, val note: String? = null,
+    /** Who starts in its place, as [note] says, while its plan is used up. */
+    val instead: StandIn? = null) {
     val tag get() = if (profile != null) "new-tab-profile-" + profile.id else "new-tab-agent-" + program.command
 }
 
 /** What "+" offers. */
 internal class NewTabOffers(
     val agents: List<AgentOffer> = emptyList(),
-    /** What the project was last started with, a profile or "" for a Terminal only: there the keys of a keyboard begin. */
+    /** What the project's work starts with, a profile or "" for a Terminal only: there the keys of a keyboard begin. */
     val last: String? = null,
     val resumes: Boolean = false,
 )
@@ -69,7 +71,7 @@ internal fun newTabMenu(state: WorkspaceState): NewTabMenu {
         offers = host.newTabOffers(say, PlanClock(host.clockNow, TimeZone.getDefault(), locale))
         // For the next time it is opened.
         host.scope.launch { host.readAgents() }
-    }) { newTabRows(offers, { host.launch(it, state.fleet.opensChats) }) { state.act(it) } }
+    }) { newTabRows(offers, { host.launch(it, state.fleet) }) { state.act(it) } }
 }
 
 private fun WorkspaceState.act(act: NewTabAct) = when (act) {
@@ -79,21 +81,24 @@ private fun WorkspaceState.act(act: NewTabAct) = when (act) {
     NewTabAct.Resume -> fleet.resume(host)
 }
 
-/** Opens an agent at once, as it is set up there: as a chat where [chat] is how this phone opens them and this one can be one, else in its
- * Terminal. */
-private fun Computer.launch(offer: AgentOffer, chat: Boolean) {
-    val can = canChat(offer.program)
+/** Opens an agent at once, as it is set up there: as a chat where this phone opens them so and this one can be one, else in its Terminal.
+ * Where its plan is used up the one starts that its row names, and the new tab says so. */
+private fun Computer.launch(offer: AgentOffer, fleet: Fleet) {
+    val chat = fleet.opensChats
+    val starts = offer.instead?.profile ?: offer.profile
     when {
-        offer.profile != null -> launchWords(AgentStarts.press(offer.profile, chat, can))
-        chat && can -> launchWords(AgentStarts.earlier(offer.program, chat = true, canChat = true))
+        starts != null -> launchWords(AgentStarts.press(starts, chat, canChat(starts.program))) { id -> offer.instead?.let { fleet.say(it, this, id) } }
+        chat && canChat(offer.program) -> launchWords(AgentStarts.earlier(offer.program, chat = true, canChat = true))
         else -> launch(offer.program)
     }
 }
 
 /** What "+" of this computer offers now: of its profiles those that are not put away, in its own order. */
 private fun Computer.newTabOffers(say: Words, clock: PlanClock) = NewTabOffers(
-    agentProfiles?.filter { !it.hidden }?.map { AgentOffer(it.program, it, offerNote(it.account, standing(it, say, clock))) } ?: installedAgents.map { AgentOffer(it) },
-    lastStarted(projects.active?.folder).profile, conversations.able,
+    agentProfiles?.filter { !it.hidden }?.map { AgentOffer(it.program, it, offerNote(it.account, standing(it, say, clock)), standIn(it, say, clock)) }
+        ?: installedAgents.map { AgentOffer(it) },
+    // Where a project's work starts in a Terminal only that is no reason to pass over the agents here: a Terminal has a row of its own.
+    lastStarted(projects.active?.folder).profile?.takeUnless { it.isEmpty() && projects.listing.lastStart?.always != null }, conversations.able,
 )
 
 /** The account and how its plan stands, in one line; none where there is nothing to say. */
@@ -102,7 +107,7 @@ internal fun offerNote(account: String, standing: String?) =
 
 /** How the plan of [profile] stands, in a few words; none where nobody can tell. */
 internal fun Computer.standing(profile: AgentProfile, say: Words, clock: PlanClock): String? =
-    PlanStanding.words(reading(profile), startsInstead(profile)?.let { if (it.agent == profile.agent) it.name.ifEmpty { it.title } else it.title }, say, clock)
+    PlanStanding.words(reading(profile), startsInstead(profile)?.beside(profile), say, clock)
 
 /** A plan in the few words that fit under a name. */
 internal object PlanStanding {

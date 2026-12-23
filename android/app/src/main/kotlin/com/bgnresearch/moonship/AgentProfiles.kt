@@ -156,6 +156,15 @@ internal object AgentStarts {
     fun options(profile: AgentProfile, chat: Boolean, chosen: ModelPick, models: Boolean): List<String> =
         listOf(program(profile, chat)) + choice(profile, chosen, models)
 
+    /** The same where [instead] starts in the place of [profile], whose plan is used up. What was [chosen] of the model and effort goes along
+     * where both are of one agent; and it is a chat where its own agent can be one. */
+    fun options(profile: AgentProfile, instead: AgentProfile?, chat: Boolean, chosen: ModelPick?, canChat: (AgentProgram) -> Boolean,
+        models: (AgentProfile) -> Boolean): List<String> {
+        val starts = instead ?: profile
+        val has = models(starts)
+        return options(starts, chat && canChat(starts.program), chosen?.takeIf { starts.program == profile.program } ?: own(starts, has), has)
+    }
+
     /** The model, and the effort that goes with it, once the person chose [id]: the effort chosen where that model has it,
      * else Default. Antigravity names each level of a model as a model of its own, so one level is always said there: the
      * model's own, else its first (as the window's options do). */
@@ -210,27 +219,31 @@ internal class ProfileChoices(val profile: AgentProfile, private val list: List<
 /** One choice of a menu: what it is, and what it says. */
 internal data class MenuChoice(val id: String, val title: String)
 
-/** What a form opens with where nothing was chosen in it (0.27): what the project was last started with, where that profile
- * is still there; else what the computer last started at all; none, as before, where the computer does not say. */
+/** What a form opens with where nothing was chosen in it: the default agent of the project, else of the computer, else the first that is
+ * offered; and so the default place. A computer of before tells no default: there it is what the project was last started with, where that
+ * profile is still there, else what the computer last started at all; none where it does not say that either. */
 internal data class LastStarted(
     /** A profile's id; "" for a Terminal only. */
     val profile: String? = null,
-    /** Where the project's last new workspace was made. */
+    /** Where its new work goes; from a computer of before, where the project's last new workspace was made. */
     val place: LastStart.Place? = null,
 ) {
     companion object {
         /** [root] is the project's folder. */
         fun of(listing: ProjectListing, root: String?): LastStarted {
             val profiles = listing.profiles ?: return LastStarted()
-            fun there(id: String) = id.isEmpty() || profiles.any { it.id == id }
             val own = root?.let { listing.workspaces.firstOrNull { row -> row.folder == it && row.lastStart != null }?.lastStart }
-            val profile = own?.profile?.takeIf(::there) ?: listing.lastStart?.profile?.takeIf(::there)
-            return LastStarted(profile, own?.place)
+            val all = listing.lastStart
+            val profile = if (all?.always != null) {
+                val offered = profiles.filter { !it.hidden }
+                listOfNotNull(own?.always, all.always).firstOrNull { id -> id.isEmpty() || offered.any { it.id == id } } ?: offered.firstOrNull()?.id
+            } else listOfNotNull(own?.profile, all?.profile).firstOrNull { id -> id.isEmpty() || profiles.any { it.id == id } }
+            return LastStarted(profile, if (all?.place == null) own?.place else own?.alwaysPlace ?: all.place)
         }
     }
 }
 
-/** What a start in [folder]'s project opens with, by what the computer noted of its starts. */
+/** What a start in [folder]'s project opens with, by what the computer tells of its defaults and its starts. */
 internal fun Computer.lastStarted(folder: String?): LastStarted {
     val listing = projects.listing
     val root = folder?.let { listing.workspaces.firstOrNull { row -> row.folder == it }?.root ?: it }

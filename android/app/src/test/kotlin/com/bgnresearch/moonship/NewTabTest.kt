@@ -144,9 +144,9 @@ class NewTabTest {
         assertEquals(ModelPick("haiku", "low"), choices.choosing("haiku", ModelPick("opus", "low")))
     }
 
-    /** What a form opens with: the project's last profile and place where that profile is still there, else the computer's,
-     * else as before. "" is a Terminal only, and always there. */
-    @Test fun aFormOpensWithWhatTheProjectOrTheComputerWasLastStartedWith() {
+    /** What a form opens with where the computer is one of before defaults: the project's last profile and place where that profile is still
+     * there, else the computer's, else as before. "" is a Terminal only, and always there. */
+    @Test fun ofAComputerOfBeforeAFormOpensWithWhatWasStartedThereLast() {
         fun row(folder: String, root: String, last: LastStart?) = WorkspaceInfo(folder, "p", root, "p", folder, "", emptyList(), lastStart = last)
         val rows = listOf(row("/p", "/p", LastStart("claude@work", LastStart.Place.Branch)), row("/p/.worktrees/x", "/p", null),
             row("/q", "/q", LastStart("claude@gone", LastStart.Place.Folder)), row("/r", "/r", LastStart("", LastStart.Place.Folder)),
@@ -161,6 +161,77 @@ class NewTabTest {
         // The computer's own gone too, or a computer that notes no starts: as before.
         assertEquals(LastStarted(), LastStarted.of(ProjectListing(rows, profiles = listOf(claude), lastStart = LastStart("codex")), "/s"))
         assertEquals(LastStarted(), LastStarted.of(ProjectListing(rows, profiles = null, lastStart = LastStart("codex")), "/p"))
+    }
+
+    private fun row(root: String, last: LastStart? = null) = WorkspaceInfo(root, "p", root, "p", root, "", emptyList(), lastStart = last)
+
+    /** A computer that tells its default: the project's own, else the computer's, else the first that is offered, and never what was only used
+     * last. */
+    @Test fun theDefaultLeadsWhateverWasUsedLast() {
+        val rows = listOf(row("/a", LastStart("codex", LastStart.Place.Folder, always = "claude@work")), row("/b", LastStart("codex", LastStart.Place.Branch)),
+            row("/c", LastStart("codex", always = "claude@gone")), row("/d", LastStart("codex", always = "")))
+        fun of(root: String?, profiles: List<AgentProfile> = listOf(claude, work, codex), always: String = "claude") =
+            LastStarted.of(ProjectListing(rows, profiles = profiles, lastStart = LastStart("codex", always = always)), root)
+        assertEquals(LastStarted("claude@work", LastStart.Place.Folder), of("/a"))
+        assertEquals(LastStarted("claude", LastStart.Place.Branch), of("/b"))
+        // One that went, or that nothing offers: the next.
+        assertEquals("claude", of("/c").profile)
+        assertEquals("claude@work", of("/c", listOf(claude.copy(hidden = true), work, codex)).profile)
+        assertEquals(null, of("/c", emptyList()).profile)
+        // A Terminal only, of the project or of the computer.
+        assertEquals("", of("/d").profile)
+        assertEquals("claude", of(null).profile)
+        assertEquals("", of("/b", always = "").profile)
+    }
+
+    /** Where work goes: what a person set for the project, else what the computer says, and never where the last one went. */
+    @Test fun thePlaceIsADefaultToo() {
+        val (branch, folder) = listOf(LastStart.Place.Branch, LastStart.Place.Folder)
+        val rows = listOf(row("/a", LastStart("codex", branch)), row("/b", LastStart(place = branch, alwaysPlace = branch)),
+            row("/c", LastStart(place = folder, alwaysPlace = folder)), row("/d"))
+        fun of(place: LastStart.Place) = listOf("/a", "/b", "/c", "/d", null)
+            .map { LastStarted.of(ProjectListing(rows, profiles = listOf(claude), lastStart = LastStart(place = place, always = "claude")), it).place }
+        assertEquals(listOf(folder, branch, folder, folder, folder), of(folder))
+        assertEquals(listOf(branch, branch, folder, branch, branch), of(branch))
+    }
+
+    /** Where an account's plan is used up the one starts that it names: with what was chosen of the model where both are of one agent, and as a
+     * chat where its own agent can be one. */
+    @Test fun whoStartsInAUsedUpAccountsPlaceIsStartedWithWhatWasChosen() {
+        val personal = AgentProfile("claude@personal", "claude", "Claude Code · Personal", "Personal", model = "sonnet")
+        fun of(instead: AgentProfile?, chosen: ModelPick? = null, chat: Boolean = true) =
+            AgentStarts.options(work, instead, chat, chosen, { it == AgentProgram.Claude }, { it.program != AgentProgram.Pi })
+        assertEquals(listOf("chat:claude@work"), of(null))
+        assertEquals(listOf("chat:claude@work", "--model", "haiku"), of(null, ModelPick("haiku")))
+        // Its own model, not the used-up one's.
+        assertEquals(listOf("chat:claude@personal"), of(personal))
+        assertEquals(listOf("agent:claude@personal"), of(personal, chat = false))
+        assertEquals(listOf("chat:claude@personal", "--model", "haiku", "--effort", "low"), of(personal, ModelPick("haiku", "low")))
+        // Another agent has other models, and no chat here.
+        assertEquals(listOf("agent:codex"), of(codex, ModelPick("haiku", "low")))
+        assertEquals(listOf("agent:pi"), of(pi))
+    }
+
+    /** What the new session says of it, once. */
+    @Test fun whoStartedInItsPlaceIsSaidWithBothNames() {
+        val now = 1797508800L
+        fun clock(language: String) = PlanClock(now, TimeZone.getTimeZone("Europe/Istanbul"), Locale.forLanguageTag(language))
+        val personal = AgentProfile("claude@personal", "claude", "Claude Code · Personal", "Personal")
+        assertEquals("Work’s plan is used up until 17:40: started with Personal.", standInSaid(work, personal, now + 9600, english, clock("en")))
+        assertEquals("Work hesabının planı doldu; 17:40 olunca yenilenir. Personal ile başladı.", standInSaid(work, personal, now + 9600, turkish, clock("tr")))
+        // Of two agents each is called in whole; and nobody may say when it starts anew.
+        assertEquals("Claude Code · Work’s plan is used up: started with Codex.", standInSaid(work, codex, 0, english, clock("en")))
+        assertEquals("Claude Code · Work hesabının planı doldu. Codex ile başladı.", standInSaid(work, codex, 0, turkish, clock("tr")))
+    }
+
+    /** New work kept its own choice, for each computer: a Terminal chosen there goes on where "+" was never asked. */
+    @Test fun chatOrTerminalIsOneChoice() {
+        assertNull(oneForm(emptyMap()))
+        assertNull(oneForm(mapOf("starts-chats.a" to true, "keep-keyboard" to false)))
+        assertEquals(false, oneForm(mapOf("starts-chats.a" to true, "starts-chats.b" to false)))
+        // What "+" was told stands over it.
+        assertNull(oneForm(mapOf("starts-chats.b" to false, "new-tab-chat" to true)))
+        assertNull(oneForm(mapOf("starts-chats.b" to false, "new-tab-chat" to false)))
     }
 
     private fun week(used: Double, scope: String = "", kind: PlanWindow.Kind = PlanWindow.Kind.Week, resets: Long? = null) =

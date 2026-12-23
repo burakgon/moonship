@@ -72,9 +72,6 @@ internal fun goingWays(stop: PlanStop, now: Long, goes: Boolean, carries: Boolea
 /** A turn that ended: another agent goes on from there. */
 private val ChatItem.ended: Boolean get() = kind == "turn" && json.has("end")
 
-/** What a profile is called beside [other]: by its own name where both are one agent's. */
-private fun AgentProfile.beside(other: AgentProfile?): String = name.takeIf { it.isNotEmpty() && agent == other?.agent } ?: title
-
 /** Says a time that [host] tells, in seconds since 1970 by its own clock, by this phone's clock and in its words, and with the ending it is
  * read with where it stands in a sentence. */
 @Composable

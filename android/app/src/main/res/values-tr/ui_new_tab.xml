@@ -4,6 +4,8 @@
     <string name="tab_used_until">%1$s olana kadar dolu</string>
     <string name="tab_used">Doldu</string>
     <string name="tab_instead">Plan doluyken yerine %1$s başlar.</string>
+    <string name="stand_in_started_until">%1$s hesabının planı doldu; %2$s olunca yenilenir. %3$s ile başladı.</string>
+    <string name="stand_in_started">%1$s hesabının planı doldu. %2$s ile başladı.</string>
     <string name="tab_form">Biçim</string>
     <string name="talks_title">Konuşmayı Sürdür</string>
     <string name="talks_refused">Konuşma sürdürülemedi</string>

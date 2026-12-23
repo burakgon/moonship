@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +84,7 @@ internal class NewTab(val host: Computer) : Panel, Overlay, Closeable {
     /** Asks for the tab with [open], a chat where [asChat]. The sheet stands while that is on its way and goes with the tab there to be seen:
      * then the tab is in front. Where the person put the sheet away meanwhile the tab opens beside the one they are at, and what a refusal
      * says is said where the app says what has no page of its own. */
-    fun begin(fleet: Fleet, asChat: Boolean, open: suspend (Session?) -> Int) {
+    fun begin(fleet: Fleet, asChat: Boolean, instead: StandIn? = null, open: suspend (Session?) -> Int) {
         if (sending) return
         val session = host.selectedSession
         sending = true
@@ -95,7 +96,10 @@ internal class NewTab(val host: Computer) : Panel, Overlay, Closeable {
                 host.scope.launch { host.projects.refresh() }
                 host.awaitBack { gone || id in host.sessions }
                 host.awaitOpened(id, asChat)
-                if (fleet.close(this@NewTab)) host.selectOpened(id)
+                if (fleet.close(this@NewTab)) {
+                    host.selectOpened(id)
+                    instead?.let { fleet.say(it, host, id) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -108,12 +112,29 @@ internal class NewTab(val host: Computer) : Panel, Overlay, Closeable {
     }
 }
 
-/** How agents open from "+" on this phone, a chat to begin with. The sheet that asks first sets it. */
+/** How agents open on this phone, from "+" and in new work, on every computer: a chat to begin with. It is set where something is started
+ * with a choice of the person's. */
 internal var Fleet.opensChats: Boolean
     get() = settings.file.getBoolean(FORM, true)
     set(value) = settings.file.edit { putBoolean(FORM, value) }
 
 private const val FORM = "new-tab-chat"
+private const val EARLIER = "starts-chats."
+
+/** What becomes the one choice where new work kept its own before, for each computer: a Terminal, where one was chosen there and "+" was
+ * never asked. None where there is nothing to be set. [kept] is all this phone keeps. */
+internal fun oneForm(kept: Map<String, Any?>): Boolean? =
+    if (FORM !in kept && kept.any { (name, value) -> name.startsWith(EARLIER) && value == false }) false else null
+
+/** Makes one of the two, and nothing of the old ones stays. */
+internal fun SharedPreferences.settleForm() {
+    val kept = all
+    val old = kept.keys.filter { it.startsWith(EARLIER) }
+    if (old.isNotEmpty()) edit {
+        oneForm(kept)?.let { putBoolean(FORM, it) }
+        old.forEach(::remove)
+    }
+}
 
 /** Who can work in a new tab: [profile] as it is set up there, or the program alone on a computer of before profiles. */
 internal class TabAgent(val id: String, val title: String, val program: AgentProgram, val profile: AgentProfile? = null)
@@ -138,16 +159,24 @@ internal fun NewTabSheet(fleet: Fleet, sheet: NewTab) {
     LaunchedEffect(agent?.program, host.connectionId, host.interactive) { if (agent?.profile != null && host.interactive) host.readModels(agent.program) }
     val choices = agent?.profile?.let { ProfileChoices(it, host.modelLists[it.agent], t(R.string.new_tab_default)) }
     // A model belongs to the agent it was chosen for.
-    val pick = if (choices == null) null else sheet.model?.takeIf { sheet.agent == choices.profile.id } ?: AgentStarts.own(choices.profile, choices.hasModels)
+    val chosen = sheet.model?.takeIf { sheet.agent == choices?.profile?.id }
+    val pick = choices?.let { chosen ?: AgentStarts.own(it.profile, it.hasModels) }
     val canChat = agent != null && host.canChat(agent.program)
     val chat = canChat && (sheet.chat ?: fleet.opensChats)
     val forms = listOf(true, false).map { it to t(it.form) }
+    val say = appWords()
+    val clock = planClock(host.clockNow)
     MakeSheet(t(R.string.session_new_tab), t(R.string.open), {
         if (agent != null && !sheet.sending && host.interactive) {
             if (canChat) sheet.chat?.let { fleet.opensChats = it }
-            val words = if (choices == null || pick == null) AgentStarts.earlier(agent.program, chat, canChat)
-                else AgentStarts.options(choices.profile, chat, pick, choices.hasModels)
-            sheet.begin(fleet, chat) { session -> if (choices == null && !chat) host.openEarlier(agent.program, session) else host.openWords(words, session) }
+            val instead = agent.profile?.let { host.standIn(it, say, clock) }
+            val words = if (choices == null) AgentStarts.earlier(agent.program, chat, canChat)
+                else AgentStarts.options(choices.profile, instead?.profile, sheet.chat ?: fleet.opensChats, chosen, host::canChat) {
+                    ProfileChoices(it, host.modelLists[it.agent], "").hasModels
+                }
+            sheet.begin(fleet, words.openChat, instead) { session ->
+                if (choices == null && !chat) host.openEarlier(agent.program, session) else host.openWords(words, session)
+            }
         }
     }, { fleet.close(sheet) }, "new-tab", ready = agent != null && host.interactive, busy = sheet.sending) {
         sheet.refusal?.let { Refused(said(it)) }

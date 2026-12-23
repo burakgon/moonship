@@ -12,6 +12,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -101,6 +102,41 @@ internal abstract class Tour : ProjectClient() {
         tap(tag)
         shot(name, 350)
         back()
+    }
+
+    // What the lab's agents tell
+
+    /** A shell of its own beside the tabs that are there, in front. */
+    protected fun freshShell() {
+        val before = ui.runOnUiThread { host.selected }
+        main { host.newTerminal(session.facts.folder) }
+        waitFor("a shell", 20_000) { host.selected != before && host.selectedSession?.view?.inputEnabled == true }
+        Thread.sleep(800)
+    }
+
+    /** Runs [line] in the shell in front; what it is to say once it is through is [said]. */
+    private fun run(line: String, said: String) {
+        main { session.write("$line\r".toByteArray()) }
+        waitFor(said, 20_000) { session.screen?.text?.contains(said) == true }
+        main { session.write("clear\r".toByteArray()) }
+        waitFor("a clear screen") { session.screen?.text?.contains(said) == false }
+    }
+
+    /** Claude Code · Work signed in, with arguments of its own, Claude Code in its place while its plan is used up, and four windows, of the
+     * first of which [five] percent are gone. */
+    protected fun tellPlan(here: Computer, five: Int) {
+        val at = { span: String -> "$(date -u -v+$span +%Y-%m-%dT%H:%M:00+00:00)" }
+        val usage = """{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"subscription_type":"pro","rate_limits_available":true,"rate_limits":{"limits":[""" +
+            """{"kind":"five_hour","group":"session","percent":$five,"resets_at":"%s","scope":null,"is_active":true},""" +
+            """{"kind":"weekly_all","group":"weekly","percent":19,"resets_at":"%s","scope":null,"is_active":false},""" +
+            """{"kind":"weekly_scoped","group":"weekly","percent":86,"resets_at":"%s","scope":{"model":{"display_name":"Opus"}},"is_active":false},""" +
+            """{"kind":"monthly_all","group":"monthly","percent":71,"scope":null,"is_active":false}]}}}}"""
+        run("rm -f ~/work-home/signed-out; grep -q chrome ~/config/profiles || printf 'arguments = --chrome\\nfallback = claude\\n' >>~/config/profiles; " +
+            "printf '$usage\\n' \"${at("3H")}\" \"${at("4d")}\" \"${at("4d")}\" >~/work-home/usage; echo set=$(grep -c 'percent\":$five,' ~/work-home/usage)", "set=1")
+        main { here.scope.launch { here.readProfiles(); here.readPlans(fresh = true) } }
+        waitFor("the plan of Claude Code · Work", 40_000) {
+            here.plans["claude@work"]?.windows?.any { it.used.toInt() == five } == true && here.agentProfiles?.first { it.id == "claude@work" }?.fallback == "claude"
+        }
     }
 
     // The hand
