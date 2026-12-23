@@ -1,0 +1,41 @@
+# What draws a diagram and a formula (ADR-0054). It has a lock file of its
+# own: the workspace beside it stays without outside crates.
+[workspace]
+members = ["phone"]
+
+[package]
+name = "moonship-draw"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.99"
+publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+# Each to one exact version, its checksum in Cargo.lock. merman: the nine
+# kinds and its own layout, none of the others, no ELK (EPL-2.0).
+[dependencies]
+merman-core = { version = "=0.13.1", default-features = false, features = ["presentation", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie", "diagram-git-graph", "diagram-mindmap"] }
+merman-model = { version = "=0.13.1", default-features = false }
+merman-render = { version = "=0.13.1", default-features = false, features = ["native-compact", "layout-shoal", "diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-pie", "diagram-git-graph", "diagram-mindmap"] }
+merman-theme-contract = { version = "=0.13.1", default-features = false, features = ["compile"] }
+ratex-katex-fonts = "=0.1.16"
+ratex-layout = "=0.1.16"
+ratex-parser = "=0.1.16"
+ratex-types = "=0.1.16"
+serde_json = "=1.0.157"
+ttf-parser = "=0.25.1"
+
+[profile.release]
+# As small as it gets, 10 MB: a drawing takes a hundredth of a second
+# either way.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+# Unlike Moonship's own programs: a panic in a library ends one drawing,
+# in the helper and in the phones' apps, which carry this in them.
+panic = "unwind"
