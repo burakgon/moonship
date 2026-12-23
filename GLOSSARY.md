@@ -254,6 +254,10 @@ _Avoid_: annotate, edit (for the user's word)
 The files of a folder as a turn of an Agent there began or ended, in a **Chat** or in its **Terminal**, kept as a Git tree under refs of Moonship's own, out of the user's way (ADR-0031).
 _Avoid_: snapshot, savepoint, backup
 
+**What Ran**:
+What ran in a finished turn of a **Chat**, as its steps tell it and never its Agent: tests and checks with how each ended, how many other commands, the pictures and recordings it left and what the user allowed. A button under the answer says the worst that is still true, such as "Tests passed before the last change", and opens the rest. What is not known is said to be so (ADR-0058).
+_Avoid_: proof, evidence, report, summary, receipt
+
 **Edit from Here**:
 Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent. Where the conversation goes on in its **Terminal**, the Agent's own program there opens a copy that ends before the message, and the one of before stays whole (ADR-0055). Pi goes back within its one conversation, which keeps both ways, there and in a Chat started with it.
 _Avoid_: rewind, revert, undo (for the whole)

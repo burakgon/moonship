@@ -46,6 +46,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Choose model, effort or mode | Under the field |
 | See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |
 | See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it |
+| See whether the tests ran, and how they ended | The button beside the changed files under an answer: “42 tests passed”, “Tests passed before the last change”. A press opens **What Ran**: each run of tests, build and check, the other commands, pictures and recordings, and what you allowed. Press a run for what it printed |
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | Go back to before something you said | Point at it and press **Edit from Here**: its words return to the field. **Undo**, in the line that says so, brings everything back until you send something |
@@ -60,6 +61,8 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Copy a diagram, see its text or see it large | Point at it: **Copy**, **Show Text** and **Open Large** stand over it |
 | See a picture the agent made, or open a path it named | The picture stands under its answer. Press it, or a path: a picture opens large, with **Open** and **Mark Up**, a file of the workspace in Files, a folder in Finder |
 | Put a tab beside another | **Move to Right Split** or **Move to Bottom Split** in the tab's menu, and **Move Back to Tabs** |
+
+What ran is read from the agent’s own steps, never from what it says about them. “Passed” stands there only where the tests themselves ended well, with their number where they tell one. Where files changed after them it says so. Where their output went through another program, such as `tail`, or the agent tells no exit status, their last lines count, and without those it says “Tests ran, result not known”. “No tests ran” stands there only where files changed, the project has tests and Moonship knows everything that ran. It knows the usual tools by name, scripts called `test`, `lint` or `build`, and any command you made an action of the project with the icon Test, Lint or Build. In a terminal the button comes up to ten seconds after the answer. Turns that ended in a chat before version 0.39 have none.
 
 A diagram that the agent writes in Mermaid is drawn in the colours of your chat once it has written all of it: flowcharts, sequence, class, state and entity diagrams, Gantt and pie charts, Git graphs and mindmaps. So is a formula it writes in TeX, in a line between `\(` and `\)` or `$` and `$`, or on lines of its own between `$$` and `$$` or `\[` and `\]`; “$5 and $10” stays as it is. Moonship draws them on the computer you sit at, also without a connection. What it cannot draw stays text, and says why under it: “Not drawn: line 3 could not be read.”
 
