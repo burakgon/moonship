@@ -28,7 +28,10 @@ import XCTest
         try await stage.until("It is not said that they could not be read") { stage.says(words) }
         XCTAssertTrue(stage.says(ChatWords.sentences(why)))
         XCTAssertFalse(stage.says(String(localized: "No tasks")))
-        XCTAssertFalse(stage.takes("task-new") || stage.takes("task-first"), "A task can be made where none is kept.")
+        // The page's bar is told a moment after the page.
+        try await stage.until("A task can be made where none is kept") {
+            !stage.takes("task-new") && !stage.takes("task-first")
+        }
 
         // The page of one says the same, not that it is gone.
         stage.fleet.openTask("t1", on: stage.host)
@@ -41,7 +44,7 @@ import XCTest
         told = list(task)
         try await stage.press("tasks-again")
         try await stage.until("The tasks do not come back") { stage.label("task-t1") != nil && !stage.says(words) }
-        XCTAssertTrue(stage.takes("task-new"))
+        try await stage.until("No task can be made again") { stage.takes("task-new") }
     }
 
     /// The runs of a task that did not come were not spoken of, as if it had
