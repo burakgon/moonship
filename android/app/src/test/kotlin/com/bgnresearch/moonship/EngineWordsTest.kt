@@ -177,6 +177,15 @@ class EngineWordsTest {
             "vendor/lib/, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.",
             words.sentences("Went back to before “Fix the parser.”. The files were taken back too. A repository inside this folder at that " +
                 "checkpoint, vendor/lib/, is no longer there: files made since were kept, as some may be its own."))
+        // Files that stayed, one and more, whether since changed or never kept.
+        assertEquals("“Fix it” öncesine dönüldü. Dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: src/new.txt.",
+            words.sentences("Went back to before “Fix it”. The files were taken back too, but for 1 file that stayed as it is: src/new.txt."))
+        assertEquals("“Fix it” öncesine dönüldü. Dosyalar da geri alındı; olduğu gibi kalan 2 dosya dışında: a.rs, b.rs. 3 dosya tutulmadı " +
+            "(10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: a.mov, b.mov, c.mov. Bunun içindeki 2 depo " +
+            "tutulmadı ve olduğu gibi kalıyor: lib/x/, lib/y/.",
+            words.sentences("Went back to before “Fix it”. The files were taken back too, but for 2 files that stayed as they are: a.rs, b.rs. " +
+                "3 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: a.mov, b.mov, c.mov. " +
+                "2 repositories inside this one were not kept and stay as they are: lib/x/, lib/y/."))
         // One the table does not know stays as it came beside those it does.
         assertEquals("Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.",
             words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs."))

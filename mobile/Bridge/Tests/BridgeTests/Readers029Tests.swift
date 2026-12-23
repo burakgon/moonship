@@ -522,6 +522,16 @@ private func line(_ json: String) -> [String: ChatValue] {
         }
     }
 
+    /// The note of a going back whose files stayed, one and more, whether
+    /// since changed or never kept.
+    @Test func filesThatStayedAreSaid() throws {
+        let words = try turkish
+        #expect(words.sentences("Went back to before “Fix it”. The files were taken back too, but for 1 file that stayed as it is: src/new.txt.")
+            == "“Fix it” öncesine dönüldü. Dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: src/new.txt.")
+        #expect(words.sentences("The files were taken back too, but for 2 files that stayed as they are: a.rs, b.rs. 3 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: a.mov, b.mov, c.mov. 2 repositories inside this one were not kept and stay as they are: lib/x/, lib/y/.")
+            == "Dosyalar da geri alındı; olduğu gibi kalan 2 dosya dışında: a.rs, b.rs. 3 dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: a.mov, b.mov, c.mov. Bunun içindeki 2 depo tutulmadı ve olduğu gibi kalıyor: lib/x/, lib/y/.")
+    }
+
     /// Who made a task, in the computer's three forms,
     /// said in Turkish wherever a phone shows one, and nowhere else.
     @Test func aMakerIsSaidWhereAMakerStands() throws {

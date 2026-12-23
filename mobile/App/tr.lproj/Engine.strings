@@ -317,10 +317,14 @@
 "Went back to before your message." = "Mesajınızın öncesine dönüldü.";
 "Went back to before %@." = "%@ öncesine dönüldü.";
 "The files were taken back too." = "Dosyalar da geri alındı.";
+"The files were taken back too, but for 1 file that stayed as it is: %@." = "Dosyalar da geri alındı; olduğu gibi kalan 1 dosya dışında: %@.";
+"The files were taken back too, but for %1$@ files that stayed as they are: %2$@." = "Dosyalar da geri alındı; olduğu gibi kalan %1$@ dosya dışında: %2$@.";
 "The files stay as they are." = "Dosyalar olduğu gibi kalıyor.";
 "New files were not taken back: there were more than 20 000 of them, or more than 200 MB in all." = "Yeni dosyalar geri alınmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.";
 "1 file was not kept (over 10 MB, unreadable or not a regular file) and stays as it is: %@." = "1 dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: %@.";
+"%1$@ files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: %2$@." = "%1$@ dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: %2$@.";
 "1 repository inside this one was not kept and stays as it is: %@." = "Bunun içindeki 1 depo tutulmadı ve olduğu gibi kalıyor: %@.";
+"%1$@ repositories inside this one were not kept and stay as they are: %2$@." = "Bunun içindeki %1$@ depo tutulmadı ve olduğu gibi kalıyor: %2$@.";
 "A repository inside this folder at that checkpoint, %@, is no longer there: files made since were kept, as some may be its own." = "O kontrol noktasında bu klasörün içinde olan bir depo, %@, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.";
 "Repositories inside this folder at that checkpoint, %@, are no longer there: files made since were kept, as some may be theirs." = "O kontrol noktasında bu klasörün içinde olan depolar, %@, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onların olabileceği için tutuldu.";
 "The going back was undone." = "Geri dönüş geri alındı.";
