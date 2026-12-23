@@ -89,8 +89,12 @@ pub struct Part {
     pub beside: bool,
     /// What it printed about errors is not in sight.
     pub quiet: bool,
-    /// What it is called if it writes files: `cargo fmt`.
+    /// What it is called if it writes files, `cargo fmt`, and whether all of
+    /// these are surely outside the chat's folder.
     pub writes: Option<String>,
+    pub away: bool,
+    /// What it works on may be outside the chat's folder.
+    pub abroad: bool,
     /// It may have run tests nobody sees.
     pub unknown: bool,
     /// Nothing of it is worth a word: `cd`, `echo`.
@@ -540,6 +544,7 @@ fn python(name: &str) -> bool {
 struct Is {
     checks: Vec<(Kind, Tool, Option<String>)>,
     writes: Option<String>,
+    away: bool,
     unknown: bool,
     idle: bool,
     tame: bool,
@@ -590,14 +595,36 @@ pub fn linting(name: &str) -> Option<Kind> {
     }
 }
 
+/// A path as a Mac has it, whose `/tmp` is another folder's name.
+fn real(path: &str) -> String {
+    let own = ["/tmp", "/var", "/etc"].iter().any(|own| path == *own || path.starts_with(&format!("{own}/")));
+    if own { format!("/private{path}") } else { path.to_owned() }
+}
+
 /// Whether `path` is surely outside the chat's `folder`.
 fn outside(path: &str, folder: &str) -> bool {
     if path.contains(['$', '*', '?', '[', '{']) || path.split('/').any(|part| part == "..") || folder.is_empty() {
         return false;
     }
-    let real = |path: &str| ["/tmp", "/var", "/etc"].iter().find(|own| path == **own || path.starts_with(&format!("{own}/"))).map_or_else(|| path.to_owned(), |_| format!("/private{path}"));
     let (path, folder) = (real(path), real(folder.trim_end_matches('/')));
     path.starts_with('/') && path != folder && !path.starts_with(&format!("{folder}/")) && !folder.starts_with(&format!("{}/", path.trim_end_matches('/')))
+}
+
+/// Whether `path` is surely the chat's `folder` or in it.
+fn inside(path: &str, folder: &str) -> bool {
+    let named = path.split('$').skip(1).any(|name| name.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '{')));
+    if named || path.starts_with(['?', '~']) || path.split('/').any(|part| part == "..") {
+        return false;
+    }
+    let (path, folder) = (real(path), real(folder.trim_end_matches('/')));
+    !path.starts_with('/') || path.trim_end_matches('/') == folder || path.starts_with(&format!("{folder}/"))
+}
+
+/// Whether a command that begins in `here` with `words` may work on
+/// something outside the chat's `folder`.
+fn abroad(here: &str, words: &[String], folder: &str) -> bool {
+    let named = |word: &String| !inside(word.split_once('=').filter(|_| word.starts_with('-')).map_or(word, |(_, value)| value), folder);
+    !inside(here, folder) || words.iter().skip(1).any(named)
 }
 
 /// What the words of a command say that it is.
@@ -747,8 +774,8 @@ fn by_words(words: &[String], folder: &str) -> Is {
         "sed" if rest.iter().any(|w| *w == "--in-place" || w.starts_with("--in-place=") || w.starts_with('-') && !w.starts_with("--") && w.contains('i')) => writes("sed -i"),
         "perl" if rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('i')) => writes("perl -i"),
         // What they do outside the chat's folder changes nothing in it.
-        "rm" | "mv" if !rest.iter().filter(|w| !w.starts_with('-')).all(|path| outside(path, folder)) => writes(program),
-        "cp" if !rest.iter().rfind(|w| !w.starts_with('-')).is_some_and(|to| outside(to, folder)) => writes(program),
+        "rm" | "mv" => Is { away: rest.iter().filter(|w| !w.starts_with('-')).all(|path| outside(path, folder)), ..writes(program) },
+        "cp" => Is { away: rest.iter().rfind(|w| !w.starts_with('-')).is_some_and(|to| outside(to, folder)), ..writes(program) },
         "patch" if !has(&["--dry-run", "-C", "--check"]) => writes("patch"),
         "find" | "fd" if has(&["-delete"]) => writes(program),
         "find" | "fd" => match rest.iter().position(|w| matches!(*w, "-exec" | "-execdir" | "-ok" | "-x" | "-X" | "--exec")) {
@@ -759,11 +786,13 @@ fn by_words(words: &[String], folder: &str) -> Is {
             let at = rest.iter().position(|w| !w.starts_with('-') && !w.chars().all(|c| c.is_ascii_digit() || matches!(c, '{' | '}' | '%')));
             at.map_or_else(known, |at| through_another(&words[at + 1..], folder))
         }
-        "moonship" if matches!(sub, "browser" | "capabilities" | "agents" | "inbox" | "answer" | "list" | "read" | "skill" | "") => known(),
+        // What it does to a page is told by the pictures and recordings of it.
+        "moonship" if sub == "browser" => Is { idle: true, ..known() },
+        "moonship" if matches!(sub, "capabilities" | "agents" | "inbox" | "answer" | "list" | "read" | "skill" | "") => known(),
         "docker" if matches!(sub, "ps" | "images" | "logs" | "inspect" | "version" | "info" | "stop" | "rm" | "pull") => known(),
         "node" | "python" | "ruby" | "perl" | "php" if !rest.is_empty() && rest.iter().all(|w| matches!(*w, "--version" | "-v" | "-V" | "--help")) => known(),
         "cat" | "tail" | "head" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "awk" | "gawk" | "sed" | "less" | "more" | "bat" | "jq" | "yq" | "sort" | "uniq" | "cut" | "tr" | "tac" | "nl" | "column" | "paste" | "strings" | "curl" | "wget" | "gh" | "diff" | "cmp" | "comm" | "xxd" | "od" | "hexdump" | "fold" | "fmt" | "base64" | "tee" => prints(),
-        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "rm" | "mv" | "cp" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "uv" | "poetry" | "pipenv" | "brew" | "apt" | "apt-get" | "gem" | "bundle" | "composer" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "tmux" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
+        "ls" | "wc" | "stat" | "file" | "du" | "df" | "tree" | "which" | "whereis" | "type" | "command" | "env" | "printenv" | "uname" | "whoami" | "id" | "hostname" | "sw_vers" | "ps" | "pgrep" | "kill" | "pkill" | "killall" | "lsof" | "top" | "touch" | "mkdir" | "rmdir" | "ln" | "chmod" | "chown" | "basename" | "dirname" | "realpath" | "readlink" | "md5" | "md5sum" | "shasum" | "sha256sum" | "tar" | "zip" | "unzip" | "gzip" | "gunzip" | "ping" | "dig" | "nslookup" | "host" | "nc" | "open" | "pbcopy" | "pbpaste" | "seq" | "expr" | "bc" | "split" | "patch" | "black" | "isort" | "pip" | "pip3" | "uv" | "poetry" | "pipenv" | "brew" | "apt" | "apt-get" | "gem" | "bundle" | "composer" | "rustc" | "rustup" | "xcodegen" | "pod" | "xcode-select" | "plutil" | "otool" | "nm" | "lipo" | "codesign" | "defaults" | "sips" | "ffmpeg" | "ffprobe" | "nvm" | "fnm" | "corepack" | "simctl" | "devicectl" | "notarytool" | "stapler" | "tmux" | "screen" | "ssh-add" | "history" | "jobs" | "disown" | "trap" | "read" | "man" | "locale" | "sync" | "uptime" => known(),
         _ => script(words),
     }
 }
@@ -994,6 +1023,9 @@ fn through(words: &[String]) -> Sight {
 
 /// The folder after `cd to` in `here`, as text: what is not known stays so.
 pub fn into_folder(here: &str, to: &str) -> String {
+    if to.starts_with('?') {
+        return to.to_owned();
+    }
     if to.is_empty() || to == "-" || to.contains(['$', '~', '*']) {
         return format!("?{to}");
     }
@@ -1213,9 +1245,7 @@ impl Walk<'_> {
             is = Is { unknown: *kind != Kind::Tests, ..check(*kind, Tool::Any) };
         }
         // Somewhere else it changes nothing here.
-        if outside(&self.here, self.folder) && !words.iter().any(|w| !self.folder.is_empty() && w.starts_with(self.folder)) {
-            is.writes = None;
-        }
+        is.away |= outside(&self.here, self.folder) && !words.iter().any(|w| !self.folder.is_empty() && w.starts_with(self.folder));
         let sight = if one.into.is_empty() { sight } else { Sight::Nothing };
         // Of several in one the end says how all of them went, or that one
         // did not go well.
@@ -1232,6 +1262,8 @@ impl Walk<'_> {
             beside: false,
             quiet: one.quiet,
             writes: is.writes.clone(),
+            away: is.away,
+            abroad: abroad(&self.here, &words, self.folder),
             unknown: is.unknown,
             idle: is.idle,
             follows: false,
@@ -1304,8 +1336,9 @@ pub fn left(line: &str, here: &str, folder: &str, home: Option<&str>) -> Vec<Lef
     all
 }
 
-/// One of the project's own commands as a whole, whatever it is made of.
-pub fn own(command: &str, kind: Kind, end: End, here: &str) -> Part {
+/// One of the project's own commands as a whole, whatever it is made of,
+/// begun in the folder `here` of a chat of `folder`.
+pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Part {
     Part {
         check: Some((kind, Tool::Any)),
         text: on_one_line(command),
@@ -1318,6 +1351,8 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str) -> Part {
         beside: false,
         quiet: false,
         writes: None,
+        away: false,
+        abroad: !inside(here, folder),
         unknown: kind != Kind::Tests,
         idle: false,
         follows: false,
@@ -1339,7 +1374,7 @@ pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(S
     if let Some((_, kind)) = named.iter().find(|(command, _)| plain(command) == plain(line))
         && !matches!(node, Some(Node::One(_) | Node::Pipe(_)))
     {
-        return Some(vec![own(line, *kind, end.clone(), here)]);
+        return Some(vec![own(line, *kind, end.clone(), here, folder)]);
     }
     let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
     walk.walk(&node?, end.clone(), Sight::Whole, None)?;

@@ -115,6 +115,10 @@ impl Voice {
         {
             step.set(crate::chat::ran::HERE, folder_of(input));
         }
+        // What it writes down for itself, to do, runs nothing.
+        if verb == "tool" && update.get("rawInput").is_some_and(|input| matches!(input.get("todos"), Some(J::Arr(_)))) {
+            step.set(crate::chat::ran::TAME, true);
+        }
         let mut out = String::new();
         for part in update.arr("content") {
             match part.str("type") {

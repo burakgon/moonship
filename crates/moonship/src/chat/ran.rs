@@ -25,11 +25,14 @@ const ANSWERS: usize = 5;
 
 /// What a driver sets on an item for this program alone, and what is never
 /// told to a client: that its agent cut a step's output in the middle or at
-/// the end; when the step ended (ms), where it is told later than that; and
-/// the folder it began in, or a turn did, where the agent tells it.
+/// the end; when the step ended (ms), where it is told later than that; the
+/// folder it began in, or a turn did, where the agent tells it, and of a
+/// sub-agent the one it was sent to, `?…` where that is not known; and that
+/// a tool ran nothing, where its name alone does not say so.
 pub const PART: &str = "part";
 pub const ENDED: &str = "ended";
 pub const HERE: &str = "here";
+pub const TAME: &str = "tame";
 
 /// A look at the files of the chat's folder after a turn.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,6 +50,7 @@ pub struct Step {
     pub part: bool,
     pub ended: Option<f64>,
     pub here: Option<String>,
+    pub tame: bool,
     /// How far the order of all items had come as it ended.
     pub until: Option<f64>,
 }
@@ -91,8 +95,9 @@ pub struct Facts<'a> {
     /// Its steps in the order they began, and the cards answered in it.
     pub steps: Vec<Step>,
     pub asks: Vec<J>,
-    /// When edits of turns after it began, in the order all items have.
-    pub later: Vec<f64>,
+    /// Edits of turns after it: when each began, in the order all items
+    /// have, and whether it was of the chat's folder.
+    pub later: Vec<(f64, bool)>,
     pub folder: &'a str,
     /// Recordings there are, by the step that made each.
     pub clips: Vec<J>,
@@ -150,6 +155,8 @@ struct Run {
     within: Option<String>,
     /// It went on in the background.
     behind: bool,
+    /// It may have been of files outside the chat's folder.
+    abroad: bool,
     scope: Scope,
     stale: bool,
     then: Option<String>,
@@ -160,11 +167,13 @@ struct Run {
     times: usize,
 }
 
-/// A command that writes files, and when it did.
+/// A command that writes files, and when it did; `away` where these are none
+/// of the chat's folder.
 struct Write {
     at: Place,
     name: String,
     ended: Option<f64>,
+    away: bool,
 }
 
 /// What a run was of, so that two can be compared: the command, its folder,
@@ -306,16 +315,64 @@ fn end(item: &J, turn: &str) -> End {
     }
 }
 
-/// Whether an edit changed a file of the chat's folder: it is named without
-/// that folder then.
-pub fn changes(item: &J) -> bool {
-    item.str("verb") == Some("edit") && !matches!(item.str("state"), Some("failed" | "refused")) && item.str("what").is_some_and(|what| what.split(", ").any(|path| !path.starts_with(['/', '~'])))
+/// Whether what an edit changed is of the chat's folder: it is named without
+/// that folder then. None for what changed nothing.
+pub fn changes(item: &J) -> Option<bool> {
+    let changed = item.str("verb") == Some("edit") && !matches!(item.str("state"), Some("failed" | "refused"));
+    let what = item.str("what").filter(|_| changed)?;
+    Some(what.split(", ").any(|path| !path.starts_with(['/', '~'])))
+}
+
+/// Tools of Claude Code's own that run nothing.
+const TAME_TOOLS: [&str; 24] = [
+    "TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "BashOutput", "KillShell", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ToolSearch", "LSP", "ListMcpResourcesTool", "ReadMcpResourceTool", "SendUserFile", "PushNotification", "ScheduleWakeup",
+    "CronCreate", "CronDelete", "CronList", WORKTREES[0], WORKTREES[1],
+];
+/// Those of them that take it to another folder.
+const WORKTREES: [&str; 2] = ["EnterWorktree", "ExitWorktree"];
+
+/// Whether a tool surely ran no tests: one of another program's by the words
+/// of its name, one of the agent's own where it is known. Any other may have
+/// run anything.
+fn runs_nothing(step: &Step, agent: &str) -> bool {
+    const LOOKS: [&str; 24] = ["browser", "screenshot", "snapshot", "read", "list", "search", "get", "query", "find", "navigate", "click", "fetch", "view", "show", "describe", "resolve", "answer", "inbox", "result", "history", "capabilities", "changes", "agents", "actions"];
+    const RUNS: [&str; 20] = ["run", "runs", "test", "tests", "exec", "execute", "build", "check", "start", "launch", "shell", "bash", "command", "commands", "script", "terminal", "eval", "task", "agent", "job"];
+    let item = &step.item;
+    let what = item.str("what").unwrap_or_default();
+    // A picture it made, or sub-agents it waited for, which count as such.
+    let known = matches!(item.str("title"), Some("Making a picture" | "Made a picture" | "Waiting for sub-agents" | "Waited for sub-agents"));
+    if step.tame || known || item.str("state") == Some("refused") {
+        return true;
+    }
+    if let Some((_, named)) = what.rsplit_once(" · ") {
+        let words: Vec<&str> = named.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        return words.iter().any(|word| LOOKS.contains(word)) && !words.iter().any(|word| RUNS.contains(word));
+    }
+    // A skill is words to go by, unless a sub-agent was sent with them.
+    agent == "claude" && (TAME_TOOLS.contains(&what) || what == "Skill" && item.str("out").is_some_and(|out| out.starts_with("Launching skill")))
 }
 
 /// Where a command begins that names the folder `to`, of whoever works in
 /// `at`.
 pub fn within(at: &str, to: &str) -> String {
     if to.is_empty() { at.to_owned() } else { line::into_folder(at, to) }
+}
+
+/// Where the sub-agent works whose step is `id`: where it was sent, else
+/// where whoever sent it does.
+fn sent(facts: &Facts, id: &str) -> String {
+    let mut next = Some(id);
+    for _ in &facts.steps {
+        let Some(step) = facts.steps.iter().find(|step| step.item.str("id") == next) else { break };
+        if let Some(here) = &step.here {
+            return within(facts.folder, here);
+        }
+        next = step.item.str("in");
+        if next.is_none() {
+            break;
+        }
+    }
+    facts.folder.to_owned()
 }
 
 /// Codex's way to wait, shown as a command.
@@ -395,7 +452,8 @@ fn action(item: &J, own: &[(String, String, Kind)]) -> Option<(String, Kind, End
 struct Seen {
     runs: Vec<Run>,
     writes: Vec<Write>,
-    edits: Vec<f64>,
+    /// When each edit began, and whether it was of the chat's folder.
+    edits: Vec<(f64, bool)>,
     /// Commands, those that were no test or check, and how many of these
     /// failed.
     commands: usize,
@@ -419,7 +477,7 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
         let state = item.str("state").unwrap_or_default();
         let what = item.str("what").unwrap_or_default();
         match item.str("verb") {
-            Some("edit") if changes(item) => seen.edits.push(at),
+            Some("edit") => seen.edits.extend(changes(item).map(|inside| (at, inside))),
             Some("agent") => {
                 // Antigravity tells of its sub-agents' pictures alone.
                 let told = facts.agent != "antigravity" && facts.steps.iter().any(|step| step.item.str("in") == Some(id));
@@ -430,16 +488,18 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
             Some("tool") => {
                 let named = what.rsplit(" · ").next().unwrap_or_default();
                 let waited = named.ends_with("action_run").then(|| action(item, facts.own)).flatten();
+                // It goes on in another copy of the project, whose place it
+                // tells in words alone.
+                if shell == Shell::Stays && WORKTREES.contains(&what) && item.str("in").is_none() && state != "refused" {
+                    *stands = format!("?{id}");
+                }
                 if let Some((command, kind, end, output)) = waited {
-                    let mut part = line::apart(&command, &end, &mut facts.folder.to_owned(), facts.folder, &commands).filter(|parts| parts.len() == 1).and_then(|mut parts| parts.pop()).filter(|part| part.check.is_some()).unwrap_or_else(|| line::own(&command, kind, end, facts.folder));
+                    let mut part = line::apart(&command, &end, &mut facts.folder.to_owned(), facts.folder, &commands).filter(|parts| parts.len() == 1).and_then(|mut parts| parts.pop()).filter(|part| part.check.is_some()).unwrap_or_else(|| line::own(&command, kind, end, facts.folder, facts.folder));
                     // Its last rows alone are told.
                     part.sight = part.sight.min(Sight::End);
                     seen.run(step, (at, 0), &part, &output, item.num("ms"));
                 } else {
-                    // One of another program's may run anything, and so may
-                    // some of the agent's own.
-                    let quiet = ["browser", "screenshot", "snapshot", "read", "list", "search", "get", "query", "navigate", "click", "fetch", "answer", "inbox", "capabilities"];
-                    seen.unsure |= what.contains(" · ") && !named.split(['_', '-']).any(|word| quiet.contains(&word)) || matches!(what, "Monitor" | "Workflow" | "REPL");
+                    seen.unsure |= !runs_nothing(step, facts.agent);
                 }
             }
             // What the person ran is theirs: it is no part of this, but may
@@ -458,7 +518,7 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
                     None if stays => stands.clone(),
                     // Not the same as any other.
                     None if matches!(shell, Shell::Told | Shell::Unsaid) => format!("?{id}"),
-                    None => facts.folder.to_owned(),
+                    None => item.str("in").map_or_else(|| facts.folder.to_owned(), |agent| sent(facts, agent)),
                 };
                 let mut end = end(item, facts.end);
                 let mut line = what.to_owned();
@@ -536,8 +596,9 @@ impl Seen {
         } else {
             Sight::Whole
         };
-        let busy = parts.iter().filter(|part| !part.idle && !part.follows).count();
-        let ms = item.num("ms").filter(|_| busy == 1);
+        // Its time is a run's own where nothing else took any of it.
+        let takes = |part: &&Part| !part.follows && (!part.idle || matches!(part.words.first().map(String::as_str), Some("sleep" | "moonship")));
+        let ms = item.num("ms").filter(|_| parts.iter().filter(takes).count() == 1);
         let mut any = false;
         let mut broken: Vec<usize> = Vec::new();
         for (n, part) in parts.iter_mut().enumerate() {
@@ -555,7 +616,7 @@ impl Seen {
             }
             if !refused {
                 self.unsure |= part.unknown;
-                self.writes.extend(part.writes.clone().map(|name| Write { at: (at, n), name, ended }));
+                self.writes.extend(part.writes.clone().map(|name| Write { at: (at, n), name, ended, away: part.away }));
             }
         }
         if !refused {
@@ -591,6 +652,7 @@ impl Seen {
             why,
             within: item.str("in").map(str::to_owned),
             behind: item.flag("background"),
+            abroad: part.abroad,
             scope: Scope::new(part, kind, tool),
             stale: false,
             then: None,
@@ -612,20 +674,23 @@ impl Seen {
             let before: Vec<&Run> = self.runs.iter().filter(|other| other.at < run.at && other.how != How::Refused && other.scope == run.scope).collect();
             let times = if run.how == How::Passed && before.iter().any(|other| other.how != How::Passed) { before.len() + 1 } else { 0 };
             // The look after the turn tells of what changed after a run
-            // that ended before it, and one at all of them that nothing did.
+            // that ended before it, and one at all of them that nothing
+            // did. That is of the chat's folder alone: what may have been
+            // held to files elsewhere is asked for these as well.
             let look = facts.look.zip(run.ended).filter(|(_, ended)| facts.ended.is_none_or(|turn| *ended <= turn));
-            let whole = look.is_some_and(|(look, _)| look.whole);
+            let whole = !run.abroad && look.is_some_and(|(look, _)| look.whole);
             // One that went on after it had edits of later turns beside it,
             // up to where it ended.
             let past = run.behind && run.ended.zip(facts.ended).is_none_or(|(run, turn)| run >= turn);
-            let later = facts.later.iter().filter(|edit| past && run.until.is_none_or(|until| **edit < until));
-            let stale = run.how != How::Running && (look.is_some_and(|(look, ended)| look.latest > ended) || self.edits.iter().chain(later).any(|edit| *edit > run.at.0));
+            let later = facts.later.iter().filter(|(edit, _)| run.until.map_or(past, |until| *edit < until));
+            let edited = self.edits.iter().chain(later).any(|(edit, inside)| *edit > run.at.0 && (*inside || run.abroad));
+            let stale = run.how != How::Running && (edited || look.is_some_and(|(look, ended)| look.latest > ended));
             // A file that is gone is not among those looked at.
             let then = (run.how == How::Passed && !stale).then(|| {
                 self.writes.iter().find(|write| {
                     let gone = write.name.starts_with("git ") || matches!(write.name.as_str(), "rm" | "mv" | "find" | "fd" | "patch");
                     let meanwhile = write.ended.zip(run.ended).is_some_and(|(write, run)| write < run);
-                    write.at > run.at && (!whole || gone || meanwhile)
+                    write.at > run.at && (!write.away || run.abroad) && (!whole || gone || meanwhile)
                 })
             });
             let then = then.flatten().map(|write| write.name.clone());
@@ -771,7 +836,7 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
     seen.weigh(facts);
     let (answers, allowed, refused) = answers(facts);
     let pictures: usize = facts.steps.iter().map(|step| step.item.arr("pictures").len()).sum();
-    let changed = facts.files.map_or(!seen.edits.is_empty(), |files| files > 0);
+    let changed = facts.files.map_or(seen.edits.iter().any(|(_, inside)| *inside), |files| files > 0);
     let quiet = facts.end == "done" && changed && !seen.unsure && !seen.unseen;
     let line = line_of(&seen.runs, || quiet && (facts.tests)()).or_else(|| {
         let told = if seen.commands > 0 {
@@ -880,15 +945,13 @@ pub fn left(item: &J, here: Option<&str>, folder: &str) -> Vec<Left> {
     line::left(what, &here, folder, std::env::var("HOME").ok().as_deref())
 }
 
-/// The recordings that a step's command left, as the turn tells them.
+/// The recordings that a step's command left, as the turn tells them: those
+/// that are there.
 pub fn clips(item: &J, here: Option<&str>, folder: &str) -> Vec<J> {
     let paths: Vec<std::path::PathBuf> = left(item, here, folder).into_iter().filter(|left| left.clip).map(|left| left.path).collect();
     let sizes = super::pictures::sizes(&paths);
-    let told = |(path, bytes): (std::path::PathBuf, Option<u64>)| {
-        let told = J::obj().with("step", item.str("id").unwrap_or_default()).with("path", path.display().to_string());
-        bytes.map_or(told.clone(), |bytes| told.with("bytes", bytes))
-    };
-    paths.into_iter().zip(sizes).map(told).collect()
+    let told = |(path, bytes): (std::path::PathBuf, Option<u64>)| Some(J::obj().with("step", item.str("id").unwrap_or_default()).with("path", path.display().to_string()).with("bytes", bytes?));
+    paths.into_iter().zip(sizes).filter_map(told).collect()
 }
 
 /// Whether the steps of a turn hold a run of tests, whatever became of it:

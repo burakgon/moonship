@@ -232,6 +232,41 @@ fn a_plan_of_a_sub_agent_stands_in_the_conversation_over_its_card() {
 }
 
 #[test]
+fn what_a_sub_agent_runs_says_where_and_how_long_it_took() {
+    let mut a = at_work();
+    names(&mut a, "root", "c1", r#","cwd":"/tmp/orbit-2","state":{"state":"running"}"#);
+    works(&mut a, "c2");
+    a.events();
+    let run = |a: &mut Acp, session: &str, call: &str, input: &str, status: &str| {
+        told(a, session, &format!(r#"{{"sessionUpdate":"tool_call_update","toolCallId":"{call}","kind":"execute","status":"{status}","rawInput":{input}}}"#));
+        last(a, "step")
+    };
+    let table = [
+        ("c1", r#"{"command":"npm test"}"#, "/tmp/orbit-2"),
+        ("c1", r#"{"command":"npm test","workdir":"web"}"#, "/tmp/orbit-2/web"),
+        ("c1", r#"{"command":"npm test","workdir":"/tmp/orbit"}"#, "/tmp/orbit"),
+        // One that is not said to work elsewhere does so where the chat does.
+        ("c2", r#"{"command":"npm test"}"#, ""),
+        ("root", r#"{"command":"npm test"}"#, ""),
+    ];
+    for (session, input, folder) in table {
+        assert_eq!(run(&mut a, session, "run", input, "in_progress").str(HERE), Some(folder), "{session}: {input}");
+    }
+    // It is timed as the conversation's own are, from a person's yes on.
+    let pause = Duration::from_millis(300);
+    std::thread::sleep(pause);
+    let took = run(&mut a, "c1", "run", r#"{"command":"npm test"}"#, "completed").num("ms");
+    assert!(took.is_some_and(|ms| ms >= 300.0), "{took:?}");
+    run(&mut a, "c1", "asked", r#"{"command":"cargo bench"}"#, "pending");
+    asks(&mut a, 7, "c1", "asked");
+    let card = last(&mut a, "ask");
+    std::thread::sleep(pause);
+    a.answer(&card, &J::obj().with("choice", "yes")).unwrap();
+    let took = run(&mut a, "c1", "asked", r#"{"command":"cargo bench"}"#, "completed").num("ms");
+    assert!(took.is_some_and(|ms| ms < 300.0), "{took:?}");
+}
+
+#[test]
 fn what_a_loaded_conversation_tells_of_sub_agents_is_what_was() {
     for replay in [false, true] {
         let mut a = Acp::new("opencode", "0123456789abcdef0123456789abcdef", "/tmp/orbit", "root", None, None);

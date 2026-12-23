@@ -11,8 +11,14 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-/// What the project's own commands test or check: name, command, kind.
-type Own = Vec<(String, String, Kind)>;
+/// What the project's own commands test or check, name, command and kind;
+/// and whether its files propose a test: looked at once for all the turns
+/// whose records are made together.
+#[derive(Default)]
+struct Own {
+    commands: Vec<(String, String, Kind)>,
+    proposes: std::cell::OnceCell<bool>,
+}
 
 /// How many of the last items are looked at for a run of tests, once.
 const LOOKED: usize = 2_000;
@@ -24,13 +30,13 @@ pub struct Notes {
     pub(super) there: bool,
     /// Steps said elsewhere are taken in now: when they ended is not now.
     past: bool,
-    /// When a step ended (ms), if that is known, and how far the order of
-    /// all items had come by then.
-    ended: HashMap<String, (Option<f64>, f64)>,
+    /// How each step ended.
+    ended: HashMap<String, Ended>,
     /// The folder a step or a turn began in, as its agent told it.
     here: HashMap<String, String>,
-    /// Steps whose output the agent cut.
+    /// Steps whose output the agent cut, and those of tools that ran nothing.
     part: HashSet<String>,
+    tame: HashSet<String>,
     /// Turns whose record is to be made, in their order, and those of them
     /// whose files are still to be looked at.
     due: Vec<String>,
@@ -47,6 +53,23 @@ pub struct Notes {
     tested: std::cell::Cell<Option<bool>>,
 }
 
+/// How a step ended, as it was told last.
+#[derive(Debug)]
+struct Ended {
+    /// When (ms), if that is known, and how far the order of all items had
+    /// come by then.
+    at: Option<f64>,
+    until: f64,
+    /// Its state, and its exit status.
+    how: (String, Option<f64>),
+}
+
+impl Default for Ended {
+    fn default() -> Ended {
+        Ended { at: None, until: f64::INFINITY, how: Default::default() }
+    }
+}
+
 impl Notes {
     fn due(&mut self, turn: &str) {
         if !self.due.iter().any(|due| due == turn) {
@@ -60,12 +83,14 @@ impl Notes {
     }
 
     /// What a driver set on item `id` for this program alone.
-    pub(super) fn told(&mut self, id: &str, (part, ended, here): (Option<J>, Option<J>, Option<J>)) {
-        if part.is_some_and(|part| part == J::Bool(true)) {
-            self.part.insert(id.to_owned());
+    pub(super) fn told(&mut self, id: &str, [part, tame, ended, here]: [Option<J>; 4]) {
+        for (told, all) in [(part, &mut self.part), (tame, &mut self.tame)] {
+            if told == Some(J::Bool(true)) {
+                all.insert(id.to_owned());
+            }
         }
         if let Some(ended) = ended.and_then(|at| at.as_num()).filter(|at| at.is_finite() && *at > 0.0) {
-            self.ended.entry(id.to_owned()).or_insert((None, f64::INFINITY)).0 = Some(ended);
+            self.ended.entry(id.to_owned()).or_default().at = Some(ended);
         }
         if let Some(J::Str(here)) = here {
             self.here.insert(id.to_owned(), here);
@@ -77,6 +102,7 @@ impl Notes {
             self.ended.remove(id);
             self.here.remove(id);
             self.part.remove(id);
+            self.tame.remove(id);
             self.waits.remove(id);
             self.looks.remove(id);
         }
@@ -150,13 +176,16 @@ impl Talk {
         match item.str("kind") {
             Some("turn") if item.str("end").is_some() && item.str("end") != old.and_then(|old| old.str("end")) => self.ran.due(id),
             Some("step") if state(item).as_deref() != Some("doing") => {
-                if !new && !old.is_some_and(|old| old.str("state") == Some("doing")) {
+                let how = (state(item).unwrap_or_default(), item.num("exit"));
+                // One told as stopped may be told later how it ended.
+                let known = self.ran.ended.get(id).map(|ended| &ended.how).filter(|how| !how.0.is_empty());
+                if !new && !old.is_some_and(|old| old.str("state") == Some("doing")) && known.is_none_or(|known| *known == how) {
                     return;
                 }
-                let now = self.ran.now();
-                let until = self.next_at;
-                let noted = self.ran.ended.entry(id.to_owned()).or_insert((None, until));
-                *noted = (noted.0.or(now), until);
+                // When it was, nobody knows of one that was only stopped.
+                let (now, until) = (self.ran.now().filter(|_| how.0 != "stopped"), self.next_at);
+                let noted = self.ran.ended.entry(id.to_owned()).or_default();
+                *noted = Ended { at: noted.at.or(now), until, how };
                 if self.ran.tested.get() != Some(true) && ran::tested(item, self.head.str("folder").unwrap_or_default(), &[]) {
                     self.ran.tested.set(Some(true));
                 }
@@ -246,13 +275,17 @@ impl Talk {
                 asks.push(one);
                 continue;
             }
-            let (ended, until) = self.ran.ended.get(&entry.id).copied().unzip();
-            steps.push(Step { part: self.ran.part.contains(&entry.id), ended: ended.flatten(), here: self.ran.here.get(&entry.id).cloned(), until, item: one });
+            let ended = self.ran.ended.get(&entry.id);
+            let (part, tame) = (self.ran.part.contains(&entry.id), self.ran.tame.contains(&entry.id));
+            steps.push(Step { part, tame, ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(&entry.id).cloned(), until: ended.map(|ended| ended.until), item: one });
         }
-        // Edits since, for a run that went on past its turn.
-        let past = steps.iter().any(|step| step.item.flag("background") && step.item.str("verb") == Some("run"));
-        let turns: HashSet<&str> = if past { self.entries.iter().filter(|entry| entry.kind == "turn" && entry.at > after).map(|entry| entry.id.as_str()).collect() } else { HashSet::new() };
-        let later = self.entries.iter().filter(|entry| past && entry.kind == "step" && entry.turn.as_deref().is_some_and(|turn| turns.contains(turn))).filter(|entry| self.item(&entry.id).is_some_and(|item| ran::changes(&item))).map(|entry| entry.at).collect();
+        // Edits since, where a run went on into another turn: of a long
+        // conversation they are many, and each has to be read.
+        let turns: HashMap<&str, f64> = self.entries.iter().filter(|entry| entry.kind == "turn" && entry.at > after).map(|entry| (entry.id.as_str(), entry.at)).collect();
+        let next = turns.values().copied().fold(f64::INFINITY, f64::min);
+        let past = steps.iter().any(|step| step.item.str("verb") == Some("run") && step.until.is_none_or(|until| until > next));
+        let edits = self.entries.iter().filter(|entry| past && entry.kind == "step" && entry.turn.as_deref().is_some_and(|turn| turns.contains_key(turn)));
+        let later = edits.filter_map(|entry| Some((entry.at, ran::changes(&self.item(&entry.id)?)?))).collect();
         let clips = steps.iter().filter(|step| step.item.str("state") == Some("done")).flat_map(|step| ran::clips(&step.item, step.here.as_deref(), &folder)).collect();
         let stood = self.ran.stands.as_ref().filter(|_| self.ran.fresh <= self.ran.stood);
         let mut stands = self.ran.here.get(&id).or(stood).cloned().unwrap_or_else(|| if self.ran.there { "?".to_owned() } else { folder.clone() });
@@ -271,7 +304,7 @@ impl Talk {
                 later,
                 folder: &folder,
                 clips,
-                own,
+                own: &own.commands,
                 tests: &tests,
             },
             &mut stands,
@@ -290,16 +323,16 @@ impl Talk {
     /// The commands of the project's own that test or check.
     fn own_commands(&self) -> Own {
         let folder = self.head.str("folder").filter(|folder| !folder.is_empty());
-        folder.map(crate::projects::actions::checks).unwrap_or_default()
+        Own { commands: folder.map(crate::projects::actions::checks).unwrap_or_default(), ..Own::default() }
     }
 
     /// Whether this conversation ran tests, or the project has some.
     fn has_tests(&self, own: &Own) -> bool {
         let folder = self.head.str("folder").unwrap_or_default();
-        if own.iter().any(|(_, _, kind)| *kind == Kind::Tests) || crate::projects::actions::proposes_tests(folder) {
+        if own.commands.iter().any(|(_, _, kind)| *kind == Kind::Tests) || *own.proposes.get_or_init(|| crate::projects::actions::proposes_tests(folder)) {
             return true;
         }
-        let tested = self.ran.tested.get().unwrap_or_else(|| self.entries.iter().rev().take(LOOKED).filter(|entry| entry.kind == "step").any(|entry| self.item(&entry.id).is_some_and(|item| ran::tested(&item, folder, own))));
+        let tested = self.ran.tested.get().unwrap_or_else(|| self.entries.iter().rev().take(LOOKED).filter(|entry| entry.kind == "step").any(|entry| self.item(&entry.id).is_some_and(|item| ran::tested(&item, folder, &own.commands))));
         self.ran.tested.set(Some(tested));
         tested
     }

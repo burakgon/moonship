@@ -121,6 +121,22 @@ fn a_run_that_goes_on_past_its_turn_is_told_as_it_ends_with_the_edits_of_meanwhi
     t.tell(r#"{"id":"s3","kind":"step","verb":"edit","what":"src/b.rs","state":"done"}"#);
     t.records(None);
     assert_eq!(t.told("t1"), "stale tests passed");
+    // So is one of a sub-agent that works in the background.
+    let mut t = lab("behind-inside", "claude");
+    let run = |state: &str, more: &str| format!(r#"{{"id":"s2","kind":"step","verb":"run","what":"cargo test","in":"s1","state":"{state}"{more}}}"#);
+    t.turn("t1");
+    t.tell(r#"{"id":"s1","kind":"step","verb":"agent","what":"Look","state":"doing","background":true,"began":2000}"#);
+    t.tell(&run("doing", ""));
+    t.ends(None);
+    assert_eq!(t.told("t1"), "running tests");
+    t.turn("t2");
+    t.tell(r#"{"id":"s3","kind":"step","verb":"edit","what":"src/a.rs","state":"done"}"#);
+    t.tell(&run("done", &format!(r#","exit":0,"out":{}"#, J::from(OK).text())));
+    t.tell(r#"{"id":"s4","kind":"step","verb":"run","what":"cargo test","in":"s1","state":"done","exit":0}"#);
+    t.records(None);
+    assert_eq!(t.told("t1"), "passed tests");
+    let runs = t.item("t1").unwrap().get(RAN).unwrap().arr("runs").len();
+    assert_eq!(runs, 1);
     // Without one meanwhile it passed, whatever came later.
     let mut t = lab("behind-alone", "pi");
     t.turn("t1");
@@ -243,11 +259,11 @@ fn what_only_the_chats_program_knows_of_a_step_reaches_no_client_and_no_disk() {
     let mut t = lab("private", "codex");
     t.reads_there();
     t.turn("t1");
-    t.tell(&format!(r#"{{"id":"s1","kind":"step","verb":"run","what":"cargo test","state":"done","exit":0,"ended":5000,"here":"web","part":true,"out":{}}}"#, J::from(OK).text()));
+    t.tell(&format!(r#"{{"id":"s1","kind":"step","verb":"run","what":"cargo test","state":"done","exit":0,"ended":5000,"here":"web","part":true,"tame":true,"out":{}}}"#, J::from(OK).text()));
     t.tell(r#"{"id":"s2","kind":"step","verb":"run","what":"cargo test","state":"failed","exit":101,"ended":6000,"here":""}"#);
     t.settle("done");
     let all = t.take_out().join("\n") + &std::fs::read_to_string(t.1.join("c.jsonl")).unwrap();
-    for word in ["\"ended\"", "\"here\"", "\"part\""] {
+    for word in ["\"ended\"", "\"here\"", "\"part\"", "\"tame\""] {
         assert!(!all.contains(word), "{word}: {all}");
     }
     // It is used all the same: another folder, an output cut in its middle.
@@ -312,11 +328,35 @@ fn a_picture_a_command_saved_of_a_page_stands_at_its_step() {
     let pictures = |id: &str| t.item(id).unwrap().arr("pictures").iter().filter_map(|one| one.str("file").map(str::to_owned)).collect::<Vec<_>>();
     assert_eq!((pictures("s1"), pictures("s2"), pictures("s3")), (vec![shot.display().to_string()], vec![], vec![]));
     let ran = t.item("t1").unwrap().get(RAN).cloned().unwrap();
-    assert_eq!(ran.text(), format!(r#"{{"line":"commands","n":3,"others":3,"othersFailed":1,"pictures":1,"clips":[{{"step":"s2","path":"{}","bytes":4200}}]}}"#, clip.display()));
+    assert_eq!(ran.text(), format!(r#"{{"line":"pictures","pictures":1,"clips":[{{"step":"s2","path":"{}","bytes":4200}}]}}"#, clip.display()));
     // A picture of long before is another.
     let old = std::time::SystemTime::now() - Duration::from_secs(3600);
     std::fs::File::options().write(true).open(&shot).unwrap().set_modified(old).unwrap();
     t.turn("t2");
     t.ran("s4", "moonship browser screenshot 4 shot.png", 0, "");
     assert_eq!(t.item("s4").unwrap().arr("pictures").len(), 0);
+    // Nor is a recording told that is not there: there is nothing to open.
+    t.ran("s5", "moonship browser record 4 stop gone.mp4", 0, "");
+    t.ends(None);
+    assert_eq!(t.item("t2").unwrap().get(RAN), None);
+}
+
+#[test]
+fn a_run_that_was_told_as_stopped_has_its_end_once_that_is_told() {
+    let mut t = lab("late", "opencode");
+    let step = |state: &str, more: &str| format!(r#"{{"id":"s1","kind":"step","verb":"run","what":"cargo test","here":"","state":"{state}"{more}}}"#);
+    t.turn("t1");
+    t.tell(&step("doing", ""));
+    t.tell(&step("stopped", ""));
+    t.ends(None);
+    assert_eq!(t.told("t1"), "unfinished tests");
+    // Another turn lets memory go of the first.
+    t.turn("t2");
+    let over = step("done", &format!(r#","exit":0,"out":{}"#, J::from(OK).text()));
+    t.tell(&over);
+    t.records(None);
+    assert_eq!(t.told("t1"), "passed tests 42");
+    // The same said again changes nothing.
+    t.tell(&over);
+    assert!(!t.ran_owed());
 }

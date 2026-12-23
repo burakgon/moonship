@@ -19,7 +19,7 @@ fn made(line: &str) -> String {
             None if part.unknown => "unknown",
             None => "other",
         };
-        let writes = part.writes.as_ref().map(|name| format!(" ({name})")).unwrap_or_default();
+        let writes = part.writes.as_ref().filter(|_| !part.away).map(|name| format!(" ({name})")).unwrap_or_default();
         format!("{what}{writes}")
     };
     let all: Vec<String> = parts.iter().filter(|part| !part.idle && (!part.follows || part.unknown)).map(one).collect();
@@ -146,6 +146,9 @@ fn a_command_line_is_taken_apart_into_its_tests_its_checks_and_the_rest() {
         ("cargo test 'unfinished", "whole"),
         ("echo done; cd web; true", "nothing"),
         ("sleep 5", "nothing"),
+        // As with Moonship's own tools, a page is told by its pictures.
+        ("moonship browser open http://localhost:3000 && sleep 2 && moonship browser screenshot 4 /tmp/a.png", "nothing"),
+        ("moonship ask codex 'run the tests'", "unknown"),
     ];
     let wrong: Vec<String> = table.iter().filter(|(line, says)| made(line) != *says).map(|(line, says)| format!("{line:?}: {:?}, not {says:?}", made(line))).collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -351,7 +354,7 @@ struct Turn {
     files: Option<u64>,
     look: Option<Look>,
     ended: Option<f64>,
-    later: Vec<f64>,
+    later: Vec<(f64, bool)>,
     agent: &'static str,
     /// Where its agent's shell stands as the turn begins.
     stands: &'static str,
@@ -480,6 +483,11 @@ fn the_line_says_the_worst_that_is_still_true() {
         (Turn::new().ran("ls", 0, "").ran("grep x y", 1, ""), "commands 2"),
         (Turn::new().ran("echo a", 0, "a").ran("sleep 2", 0, ""), ""),
         (Turn::new().step("tool", "lab · paint", r#""pictures":[{},{},{}]"#), "pictures"),
+        // What it does to a page is no command of its own.
+        (Turn::new().ran("moonship browser open http://localhost:3000", 0, "").step("run", "moonship browser screenshot 4 a.png", r#""exit":0,"pictures":[{}]"#), "pictures"),
+        (Turn::new().ran("moonship browser record 4 stop a.mp4", 0, "").with(|turn| turn.clips = vec![J::obj().with("path", "/home/ada/orbit/a.mp4")]), "pictures"),
+        (Turn::new().ran("moonship browser list", 0, ""), ""),
+        (Turn::new().ran("moonship browser list", 0, "").ran("ls", 0, ""), "commands 1"),
         // A cargo that is not there ran nothing.
         (Turn::new().ran("cargo test", 127, "bash: cargo: command not found"), "commands 1"),
         (Turn::new().ran("cargo test | tail", 0, "bash: line 1: cargo: command not found"), "commands 1"),
@@ -523,11 +531,59 @@ fn files_changed_after_a_run_are_known_by_the_last_look_and_by_what_was_edited()
     let behind = |end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).edit().looked(1, 2000.0).with(|turn| turn.steps[0].ended = Some(end));
     assert_eq!(behind(9000.0).line(), "stale tests passed");
     // So does one of a later turn, where the run went on past this one.
-    let past = |later: f64, end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).looked(0, 500.0).with(|turn| (turn.steps[0].ended, turn.later) = (Some(end), vec![later]));
+    let past = |later: f64, end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).looked(0, 500.0).with(|turn| (turn.steps[0].ended, turn.later) = (Some(end), vec![(later, true)]));
     assert_eq!(past(7.0, 120_000.0).line(), "stale tests passed");
     assert_eq!(past(7.0, 1000.0).line(), "passed tests");
     // One of no known end is held to the edits alone.
     assert_eq!(tests().looked(1, 1500.0).with(|turn| turn.steps[0].ended = None).line(), "passed tests 42");
+}
+
+#[test]
+fn tests_that_may_be_of_another_folder_are_held_to_what_changed_anywhere() {
+    let there = "/home/ada/orbit-2";
+    let edit = |turn: Turn| turn.step("edit", "/home/ada/orbit-2/src/a.rs", "");
+    for what in ["cd /home/ada/orbit-2 && cargo test", "cargo test --manifest-path=/home/ada/orbit-2/Cargo.toml", "cd ../orbit-2 && cargo test", "cd .. && cargo test", "cd $COPY && cargo test", "cargo test --manifest-path \"$COPY/Cargo.toml\"", "make -C ../orbit-2 test"] {
+        let tests = || Turn::new().ran(what, 0, "");
+        assert_eq!(tests().line(), "passed tests", "{what}");
+        assert_eq!(edit(tests()).line(), "stale tests passed", "{what}");
+        assert_eq!(edit(Turn::new()).ran(what, 0, "").line(), "passed tests", "{what}");
+        // The look after the turn saw the chat's folder alone.
+        assert_eq!(tests().ran(&format!("cd {there} && cargo fmt"), 0, "").looked(0, 900.0).line(), "then tests cargo fmt", "{what}");
+        assert_eq!(tests().ran(&format!("rm {there}/src/old.rs"), 0, "").looked(0, 900.0).line(), "then tests rm", "{what}");
+        // One in the background is held to those of later turns, too.
+        let past = tests().with(|turn| (turn.steps[0].ended, turn.later) = (Some(120_000.0), vec![(7.0, false)])).looked(0, 500.0);
+        assert_eq!(past.with(|turn| turn.steps[0].item.set("background", true)).line(), "stale tests passed", "{what}");
+    }
+    // Those of the chat's folder are none the worse for it.
+    for what in ["cargo test", "cd /home/ada/orbit/web && npm test", "go test -run '^TestRetry$' ./...", "CARGO_TARGET_DIR=/tmp/x cargo test"] {
+        let tests = || Turn::new().ran(what, 0, "");
+        assert_eq!(edit(tests()).ran(&format!("cd {there} && cargo fmt && rm {there}/a.rs"), 0, "").line(), "passed tests", "{what}");
+        assert_eq!(tests().ran("cargo fmt", 0, "").looked(1, 900.0).line(), "passed tests", "{what}");
+    }
+    // What changed elsewhere alone asks for no tests of the project.
+    assert_eq!(edit(Turn::new()).ran("ls", 0, "").line(), "commands 1");
+}
+
+#[test]
+fn a_sub_agent_sent_elsewhere_proves_nothing_of_the_chats_folder() {
+    let claude = |turn: Turn| turn.with(|turn| turn.agent = "claude");
+    let turn = |to: Option<&str>| {
+        let turn = Turn::new().ran("cargo test", 101, &fails(43, 1)).step("agent", "Mend it", "").step("run", "cargo test", r#""exit":0,"in":"s2""#);
+        claude(turn).with(|turn| turn.steps[1].here = to.map(str::to_owned))
+    };
+    assert_eq!(turn(None).line(), "passed tests");
+    assert_eq!(turn(Some(FOLDER)).line(), "passed tests");
+    for to in ["?s2", "/home/ada/orbit-2", "web"] {
+        assert_eq!(turn(Some(to)).line(), "failed tests 1/43", "{to}");
+        // Nor does one that it sent itself.
+        let deeper = turn(Some(to)).with(|turn| turn.steps[2].item.set("state", "refused")).step("agent", "Look", r#""in":"s2""#).step("run", "cargo test", r#""exit":0,"in":"s4""#);
+        assert_eq!(deeper.line(), "failed tests 1/43", "{to}");
+    }
+    // Nor does Claude Code itself, once it went on in another copy.
+    let went = claude(Turn::new().ran("cargo test", 101, &fails(43, 1)).step("tool", "EnterWorktree", "").ran("cargo test", 0, &passes(43)));
+    assert_eq!((went.line(), went.ends_in().1), ("failed tests 1/43".into(), "?s2".into()));
+    let stayed = claude(Turn::new().ran("cargo test", 101, &fails(43, 1)).step("tool", "EnterWorktree", r#""state":"refused""#).ran("cargo test", 0, &passes(43)));
+    assert_eq!((stayed.line(), stayed.ends_in().1), ("passed tests 43".into(), FOLDER.into()));
 }
 
 #[test]
@@ -546,9 +602,35 @@ fn no_tests_ran_is_said_only_where_nothing_could_have_run_them_unseen() {
     for what in ["./deploy.sh", "make", "npm run build", "cargo run -- test", "for x in 1 2; do cargo test; done", "docker compose run web", "./gradlew build", "moonship ask codex 'run the tests'"] {
         assert_ne!(turn().ran(what, 0, "").line(), "untested", "{what}");
     }
-    assert_ne!(turn().step("tool", "xcode · test_sim", "").line(), "untested");
-    assert_eq!(turn().step("tool", "moonship · moonship_browser_screenshot", "").line(), "untested");
-    assert_eq!(turn().step("tool", "TodoWrite", "").line(), "untested");
+    // So may a tool, but for one whose name says what it does.
+    let table = [
+        ("claude", "TodoWrite", "", true),
+        ("claude", "TaskOutput", "", true),
+        ("claude", "Monitor", "", false),
+        ("claude", "SendMessage", "", false),
+        ("claude", "One of next year", "", false),
+        ("claude", "Skill", r#""out":"Launching skill: release""#, true),
+        ("claude", "Skill", r#""out":"Skill \"release\" completed (forked execution).\n\nResult:\nAll tests pass.""#, false),
+        ("claude", "moonship · moonship_browser_screenshot", "", true),
+        ("claude", "linear · get_issue", "", true),
+        ("claude", "xcode · test_sim", "", false),
+        ("claude", "xcode · test_sim", r#""state":"refused""#, true),
+        ("claude", "lab · get_and_run_tests", "", false),
+        ("claude", "moonship · moonship_tasks_run", "", false),
+        // Only Claude Code's own are called so.
+        ("pi", "TodoWrite", "", false),
+        ("pi", "subagent", "", false),
+        ("codex", "A fox", r#""title":"Made a picture""#, true),
+        ("codex", "", r#""title":"Waited for sub-agents""#, true),
+        ("codex", "check_it", r#""title":"Called""#, false),
+        ("opencode", "Look into the retry", r#""title":"Used""#, false),
+        ("qwen", "Look into the retry", r#""title":"Thought""#, false),
+    ];
+    for (agent, what, more, quiet) in table {
+        assert_eq!(turn().step("tool", what, more).with(|turn| turn.agent = agent).line() == "untested", quiet, "{agent}: {what} {more}");
+    }
+    // Or one of which its agent's driver knows it.
+    assert_eq!(turn().step("tool", "3 todos", "").with(|turn| (turn.agent, turn.steps[3].tame) = ("opencode", true)).line(), "untested");
     // The person ran them, or may have.
     assert_ne!(turn().step("run", "cargo test", r#""by":"you""#).line(), "untested");
     // A sub-agent worked out of sight; one in sight ran none.
@@ -598,6 +680,22 @@ fn what_ran_lists_the_last_run_of_each_and_why_an_end_is_not_known() {
     // No more than twelve.
     let many = (0..15).fold(Turn::new(), |turn, n| turn.ran(&format!("cargo test -p a{n}"), 0, ""));
     assert_eq!((many.record().unwrap().arr("runs").len(), many.record().unwrap().num("more")), (12, Some(3.0)));
+}
+
+#[test]
+fn how_long_a_run_took_is_told_only_where_nothing_else_took_any_of_it() {
+    for (line, told) in [
+        ("cargo test", true),
+        ("cd web && CI=1 cargo test 2>&1 | tail -4", true),
+        ("echo go; cargo test", true),
+        ("cargo test && cargo clippy", false),
+        ("git status; cargo test", false),
+        ("sleep 30; cargo test", false),
+        ("moonship browser wait 4 load && cargo test", false),
+    ] {
+        let turn = Turn::new().step("run", line, &format!(r#""exit":0,"ms":9000,"out":{}"#, J::from(passes(42)).text()));
+        assert_eq!(turn.record().unwrap().arr("runs")[0].num("ms"), told.then_some(9000.0), "{line}");
+    }
 }
 
 #[test]

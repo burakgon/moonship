@@ -1171,6 +1171,12 @@ mod tests {
         assert_eq!(here(&told(r#"{"sessionUpdate":"tool_call","toolCallId":"c2","kind":"execute","rawInput":{"command":"ls"}}"#)).as_deref(), Some(""));
         // A file read has none.
         assert_eq!(here(&told(r#"{"sessionUpdate":"tool_call","toolCallId":"c3","kind":"read","rawInput":{"path":"a"}}"#)), None);
+        // Of its own tools one that only writes down what is to do ran
+        // nothing.
+        let tame = |item: J| item.get(crate::chat::ran::TAME).is_some();
+        assert!(tame(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c4","kind":"other","title":"todowrite","rawInput":{"todos":[{"content":"Look"}]}}"#)));
+        assert!(tame(told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c4","status":"completed","title":"1 todos"}"#)));
+        assert!(!tame(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c5","kind":"other","title":"task","rawInput":{"prompt":"todos"}}"#)));
     }
 
     #[test]

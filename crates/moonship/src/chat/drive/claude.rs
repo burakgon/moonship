@@ -1052,6 +1052,13 @@ impl Claude {
         if let Some(inside) = &inside {
             item.set("in", inside.as_str());
         }
+        // A sub-agent that is sent elsewhere: to a folder, or to a copy of
+        // the project whose place is not told.
+        if verb == "agent"
+            && let Some(to) = input.str("cwd").map(str::to_owned).or_else(|| input.str("isolation").map(|_| format!("?{id}")))
+        {
+            item.set(crate::chat::ran::HERE, to);
+        }
         self.events.push(Event::Set(item.clone()));
         self.tools.insert(id.clone(), Tool { id, name, input, began: Instant::now(), item, inside });
     }
@@ -2659,6 +2666,21 @@ mod review_tests {
         claude.frame(line);
         let events = claude.events();
         events.into_iter().find_map(|e| match e { Event::Set(item) if item.str("kind") == Some("ask") => Some(item), _ => None }).expect("a card")
+    }
+
+    /// What a sub-agent runs in another folder, or in a copy of the project,
+    /// is not held to be run in the chat's.
+    #[test]
+    fn a_sub_agent_that_is_sent_elsewhere_says_so() {
+        let sent = |input: &str| {
+            let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+            claude.frame(&format!(r#"{{"type":"assistant","message":{{"id":"m1","content":[{{"type":"tool_use","id":"toolu_1","name":"Agent","input":{input}}}]}}}}"#));
+            let step = claude.events().into_iter().find_map(|e| match e { Event::Set(item) if item.str("verb") == Some("agent") => Some(item), _ => None });
+            step.expect("a step").str(crate::chat::ran::HERE).map(str::to_owned)
+        };
+        assert_eq!(sent(r#"{"description":"Look"}"#), None);
+        assert_eq!(sent(r#"{"description":"Look","isolation":"worktree"}"#).as_deref(), Some("?toolu_1"));
+        assert_eq!(sent(r#"{"description":"Look","cwd":"/w-2"}"#).as_deref(), Some("/w-2"));
     }
 
     /// Review F3: a card shows everything it allows.

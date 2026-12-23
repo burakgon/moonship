@@ -892,7 +892,7 @@ impl Talk {
         if let Some(from) = take(pictures::FROM) {
             self.pictures.take(&id, &from);
         }
-        let noted = (take(super::ran::PART), take(super::ran::ENDED), take(super::ran::HERE));
+        let noted = [super::ran::PART, super::ran::TAME, super::ran::ENDED, super::ran::HERE].map(&mut take);
         self.ran.told(&id, noted);
         let turn = match take("turn") {
             Some(J::Str(turn)) => Some(turn),
