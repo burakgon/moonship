@@ -4,7 +4,7 @@
 //! of them, stays as it is, and is named where a turn had changed it too.
 
 use super::{Record, Repo, Restored, Taken};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What is known of the files of a turn that goes, or of several that ran
 /// as one: the checkpoints of just before it began and just after it ended.
@@ -12,9 +12,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub struct Work {
     pub before: Option<String>,
     pub after: Option<String>,
-    /// Files that changed right after it ended, before they were kept: the
-    /// turn's change, and the one after it, cannot be told apart.
+    /// Files that changed as it had begun and before they were kept, or as
+    /// it had ended: its change and somebody else's cannot be told apart.
     pub unsure: Vec<String>,
+    /// Somebody else changed files at the same time, or may have: none of
+    /// its changes can be told apart from theirs.
+    pub mixed: bool,
 }
 
 /// The files that changed since before the first turn that goes, as told by
@@ -58,13 +61,14 @@ impl Repo {
     /// known, stays as the person has it and is named
     /// (`kept_as_they_are`). The files as they are now are kept first, and
     /// nothing is taken back if they cannot be. What the going back leaves
-    /// is kept too (`to`): with both an undo brings back what went.
-    pub fn back_over(&self, conversation: &str, works: &[Work], what: &str) -> Result<Restored, String> {
-        const LOST: &str = "That checkpoint is no longer kept.";
+    /// is kept too (`to`): with both an undo brings back what went. `kept`
+    /// is told the two before a file is written, and none is where it
+    /// refuses.
+    pub fn back_over(&self, conversation: &str, works: &[Work], what: &str, kept: impl FnOnce(&str, &str) -> Result<(), String>) -> Result<Restored, String> {
         let trees: HashSet<&str> = works.iter().flat_map(|work| [&work.before, &work.after]).flatten().map(String::as_str).collect();
         let records = self.records(conversation, &trees)?;
         let known = |tree: &'_ Option<String>| tree.as_deref().and_then(|tree| records.get_key_value(tree)).map(|(tree, _)| tree.as_str());
-        let mut at = works.first().and_then(|work| known(&work.before)).ok_or(LOST)?;
+        let mut at = works.first().and_then(|work| known(&work.before)).ok_or(super::LOST)?;
         let now = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
         let mut changes = Changes::default();
         // Whether what changed since `at` may be a turn's, not known which.
@@ -77,14 +81,15 @@ impl Repo {
             } else {
                 unsure = true;
             }
+            let began = at;
             if let Some(after) = known(&work.after) {
                 let inside = self.names(at, after)?;
-                if unsure { changes.by_anyone(inside, at) } else { changes.by_a_turn(inside, at) }
+                if unsure || work.mixed { changes.by_anyone(inside, at) } else { changes.by_a_turn(inside, at) }
                 (at, unsure) = (after, false);
             } else {
                 unsure = true;
             }
-            changes.by_others(work.unsure.iter().cloned().collect());
+            changes.by_anyone(work.unsure.iter().cloned().collect(), began);
         }
         let since = self.names(at, &now.tree)?;
         if unsure { changes.by_anyone(since, at) } else { changes.by_others(since) }
@@ -93,13 +98,15 @@ impl Repo {
         for (path, tree) in changes.was {
             goes.entry(tree).or_default().push(path);
         }
-        let (mut to, mut only, mut stayed) = (now.tree.clone(), HashSet::new(), Vec::new());
+        let (mut to, mut only, mut stayed) = (now.tree.clone(), HashSet::new(), BTreeSet::new());
+        let there = |path: &str| std::fs::symlink_metadata(self.top.join(path)).is_ok_and(|meta| !meta.is_dir());
         for (tree, paths) in goes {
             let differs = self.names(tree, &now.tree)?;
             let (paths, same): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| differs.contains(path));
             // There all the same, though neither holds it: Git ignores by now
-            // what a turn made, and it is let be.
-            stayed.extend(same.into_iter().filter(|path| !self.seen.borrow().contains_key(path) && std::fs::symlink_metadata(self.top.join(path)).is_ok_and(|meta| !meta.is_dir())));
+            // what a turn made, and it is let be. Or as it was kept, and
+            // changed by then already.
+            stayed.extend(same.into_iter().filter(|path| there(path) && (!self.was_there(path) || works.iter().any(|work| work.unsure.contains(path)))));
             let (stay, back): (Vec<String>, Vec<String>) = paths.into_iter().partition(|path| changes.stay.contains(path));
             stayed.extend(stay);
             if !back.is_empty() {
@@ -110,6 +117,7 @@ impl Repo {
         if to != now.tree {
             self.keep(conversation, &Taken { tree: to.clone(), head: now.head.clone(), ..Taken::default() }, "files as they were taken back")?;
         }
+        kept(&now.tree, &to).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))?;
         // What any of them left out stays, whichever a file goes back to.
         let mut record = Record::default();
         for (_, one) in records {
@@ -119,11 +127,9 @@ impl Repo {
         }
         let mut restored = self.lay(&to, &record, now, Some(&only), true)?;
         restored.to = Some(to);
-        let out: HashSet<&String> = restored.left_out.iter().collect();
-        stayed.retain(|path| !out.contains(path));
-        restored.kept_as_they_are.extend(stayed);
-        restored.kept_as_they_are.sort();
-        restored.kept_as_they_are.dedup();
+        stayed.retain(|path| !restored.left_out.contains(path));
+        stayed.extend(restored.kept_as_they_are);
+        restored.kept_as_they_are = stayed.into_iter().collect();
         Ok(restored)
     }
 

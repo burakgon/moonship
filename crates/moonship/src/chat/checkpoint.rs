@@ -68,6 +68,21 @@ pub struct Taken {
     /// When the file of it that changed last did, in any way: seconds and
     /// nanoseconds since 1970 (0 where it holds none read from the disk).
     pub latest: (i64, i64),
+    /// Files the person's index tracks that are not there.
+    pub gone: Vec<String>,
+}
+
+/// What changed in the scope from a moment on, as the times the system keeps
+/// of each file tell it, which no program sets: whatever made the change.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Since {
+    /// Files changed since then, or gone.
+    pub files: Vec<String>,
+    /// A file was made, renamed or removed since then in a folder that holds
+    /// some of the scope's: maybe one that was never kept.
+    pub folders: bool,
+    /// When the last change before that moment was.
+    pub still: (i64, i64),
 }
 
 /// What taking files back did.
@@ -138,6 +153,9 @@ pub struct Repo {
     /// Each file of the scope as the last checkpoint found it: one that is
     /// no longer so is not written over nor removed by taking files back.
     seen: RefCell<HashMap<String, Stamp>>,
+    /// When something was last made or removed in each folder of the
+    /// scope's files, as the last checkpoint found it.
+    folders: RefCell<Vec<(i64, i64)>>,
     /// The largest file a checkpoint reads (`FILE_MOST`; less in tests).
     file_most: u64,
     /// The most files left out a checkpoint names (`NAMED_MOST`; less in
@@ -191,6 +209,9 @@ enum Read {
     Unreadable,
 }
 
+/// Why nothing is taken back to a checkpoint that went.
+const LOST: &str = "That checkpoint is no longer kept.";
+
 /// Why no checkpoint is kept of a repository past what a listing of its
 /// files holds (about a million files).
 pub const TOO_MANY: &str = "This folder's Git repository has too many files to keep at every message.";
@@ -235,7 +256,7 @@ impl Repo {
         let git_dir = PathBuf::from(lines.next()?);
         let scope = lines.next().unwrap_or_default().to_owned();
         let fine = scope.is_empty() || (scope.ends_with('/') && safe_path(scope.trim_end_matches('/')));
-        let repo = (top.is_absolute() && git_dir.is_absolute() && fine).then(|| Repo { top, git_dir, scope, known: RefCell::default(), seen: RefCell::default(), file_most: FILE_MOST, names_most: NAMED_MOST })?;
+        let repo = (top.is_absolute() && git_dir.is_absolute() && fine).then(|| Repo { top, git_dir, scope, known: RefCell::default(), seen: RefCell::default(), folders: RefCell::default(), file_most: FILE_MOST, names_most: NAMED_MOST })?;
         sweep(&repo.git_dir);
         Some(repo)
     }
@@ -342,7 +363,7 @@ impl Repo {
     /// Moonship or by the person's Git, is not read again. A file that
     /// vanished meanwhile is gone; one that cannot be read is left out and
     /// named.
-    fn snapshot(&self) -> Result<Taken, String> {
+    pub(super) fn snapshot(&self) -> Result<Taken, String> {
         let head = self.head();
         let scope = self.spec();
         let zero = zero_id(&self.text(&["rev-parse", "--verify", "-q", "HEAD^{tree}"], &[]).ok().filter(|t| object_id(t)).unwrap_or_else(|| {
@@ -452,7 +473,10 @@ impl Repo {
                         taken.left.push(entry.path.clone());
                         Is::Out
                     }
-                    _ => Is::Gone,
+                    _ => {
+                        taken.gone.push(entry.path.clone());
+                        Is::Gone
+                    }
                 };
                 is.push((entry.path.clone(), what, true));
                 continue;
@@ -679,7 +703,41 @@ impl Repo {
             return Err(format!("Git's tree of the files held {count} of the {} it should, so it was not kept.", expected.len()));
         }
         *self.seen.borrow_mut() = seen;
+        *self.folders.borrow_mut() = dirs.0.into_values().flatten().chain(std::fs::symlink_metadata(self.floor()).ok().map(|meta| made_in(&meta))).collect();
         Ok(taken)
+    }
+
+    /// What changed since `at` (seconds and nanoseconds since 1970), as
+    /// `taken`, the last checkpoint taken here, found the files.
+    pub(super) fn since(&self, taken: &Taken, at: (i64, i64)) -> Since {
+        let (seen, folders) = (self.seen.borrow(), self.folders.borrow());
+        let mut since = Since { files: self.gone_since(&taken.gone, at), folders: folders.iter().any(|made| *made >= at), still: (0, 0) };
+        for (path, stamp) in seen.iter() {
+            if stamp.ctime >= at {
+                since.files.push(path.clone());
+            } else {
+                since.still = since.still.max(stamp.ctime);
+            }
+        }
+        since.still = folders.iter().filter(|made| **made < at).fold(since.still, |last, made| last.max(*made));
+        since.files.sort();
+        since
+    }
+
+    /// Of `paths`, which are not there, those that may have gone since `at`:
+    /// something was removed since in the nearest folder they were in that is
+    /// there still.
+    pub(super) fn gone_since(&self, paths: &[String], at: (i64, i64)) -> Vec<String> {
+        let gone = |path: &&String| {
+            let mut folders = self.top.join(path).ancestors().skip(1).take_while(|folder| folder.starts_with(&self.top)).map(Path::to_path_buf).collect::<Vec<_>>().into_iter();
+            folders.find_map(|folder| std::fs::symlink_metadata(folder).ok()).is_none_or(|meta| made_in(&meta) >= at)
+        };
+        paths.iter().filter(gone).cloned().collect()
+    }
+
+    /// Whether `path` was there as the last checkpoint was taken.
+    pub(super) fn was_there(&self, path: &str) -> bool {
+        self.seen.borrow().contains_key(path)
     }
 
     /// What the copy of the index at `env` tracks in the scope, as
@@ -830,14 +888,34 @@ impl Repo {
         Ok(blobs)
     }
 
-    /// Adds tree `tree` to the chain of `conversation`, so that it is kept.
-    fn keep(&self, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
+    /// Adds tree `tree` to the chain of `conversation`, so that it is kept:
+    /// on top of what another program kept there meanwhile, as the one
+    /// beside the Core and a chat of the same conversation do.
+    pub(super) fn keep(&self, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
         let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
-        let last = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[]).ok().filter(|c| object_id(c));
+        let mut last = self.tip(&name);
+        for _ in 0..8 {
+            let Err(why) = self.keep_on(&name, last.as_deref(), conversation, taken, what) else { return Ok(()) };
+            let now = self.tip(&name);
+            if now == last {
+                return Err(why);
+            }
+            last = now;
+        }
+        Err("Another program kept checkpoints of this conversation at the same time.".into())
+    }
+
+    /// The commit the chain at ref `name` ends with.
+    fn tip(&self, name: &str) -> Option<String> {
+        self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[]).ok().filter(|c| object_id(c))
+    }
+
+    /// As `keep`, where the chain still ends with `last`.
+    fn keep_on(&self, name: &str, last: Option<&str>, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
         let record = Record::of(taken, self.names_most).text();
         // The same files as the last, said the same way, are kept once: a
         // turn mostly begins as the one before it ended.
-        if let Some(last) = &last {
+        if let Some(last) = last {
             let told = self.text(&["log", "--no-show-signature", "-1", "--format=%T%n%B", last], &[]).unwrap_or_default();
             if let Some((tree, message)) = told.split_once('\n')
                 && tree == taken.tree
@@ -851,18 +929,17 @@ impl Repo {
         let folder = folder.to_str().filter(|f| !f.contains(['\n', '\r'])).map(|f| format!("folder {f}\n")).unwrap_or_default();
         let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{folder}{record}");
         let mut args = vec!["commit-tree", "--no-gpg-sign", taken.tree.as_str()];
-        if let Some(last) = &last {
-            args.extend(["-p", last.as_str()]);
+        if let Some(last) = last {
+            args.extend(["-p", last]);
         }
         let commit = String::from_utf8_lossy(&run_as_moonship(&self.top, &args, Some(message.as_bytes()))?).trim().to_owned();
         if !object_id(&commit) {
             return Err("Git wrote no commit.".into());
         }
         // Moved only from where it was seen: a second writer is told.
-        let old = last.clone().unwrap_or_default();
-        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &old], &[], None)?;
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", name, &commit, last.unwrap_or_default()], &[], None)?;
         if last.is_some() {
-            let count = self.text(&["rev-list", "--count", &name], &[]).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            let count = self.text(&["rev-list", "--count", name], &[]).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
             if count > CHAIN_PRUNE {
                 let _ = self.prune(conversation, CHAIN_MOST);
             }
@@ -910,6 +987,18 @@ impl Repo {
         }
         let commit = parent.unwrap_or_default();
         self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &tip], &[], None).map(drop)
+    }
+
+    /// Has conversation `to`, which goes on from a copy of `from`, keep the
+    /// checkpoints of that one as its own, where it keeps none yet.
+    pub(super) fn share(&self, from: &str, to: &str) -> Result<(), String> {
+        const NONE: &str = "That conversation cannot have checkpoints.";
+        let (from, to) = (ref_name(from).ok_or(NONE)?, ref_name(to).ok_or(NONE)?);
+        let tip = self.tip(&from).ok_or("That conversation keeps no checkpoints.")?;
+        if self.tip(&to).is_some() {
+            return Ok(());
+        }
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &to, &tip, &zero_id(&tip)], &[], None).map(drop)
     }
 
     /// Lets go of every checkpoint of `conversation`.
@@ -1090,7 +1179,7 @@ impl Repo {
     /// As told above; `kept` is told the checkpoint of the files as they
     /// are before one is written, and none is where it refuses.
     pub fn restore_kept(&self, conversation: &str, to: &str, what: &str, kept: impl FnOnce(&str) -> Result<(), String>) -> Result<Restored, String> {
-        let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or("That checkpoint is no longer kept.")?;
+        let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or(LOST)?;
         let before = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
         kept(&before.tree).map_err(|why| format!("The way back could not be kept, so nothing was taken back ({why})."))?;
         self.lay(to, &record, before, None, true)
@@ -1115,7 +1204,7 @@ impl Repo {
     }
 
     /// The paths of the scope that differ between trees `a` and `b`.
-    fn names(&self, a: &str, b: &str) -> Result<HashSet<String>, String> {
+    pub(super) fn names(&self, a: &str, b: &str) -> Result<HashSet<String>, String> {
         let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-only", a, b, "--", &self.spec()], &[], None)?;
         Ok(listed.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect())
     }
@@ -1498,7 +1587,8 @@ impl Repo {
                         restored.failed.push(path.to_owned());
                         return;
                     }
-                    dirs.0.insert(at.clone(), true);
+                    // Looked at anew when it is asked for next.
+                    dirs.0.remove(&at);
                 }
             }
         }
@@ -1583,7 +1673,7 @@ impl Repo {
     /// checkpoint's scope as they are kept. The conversation's folder there
     /// is answered.
     pub fn branch_at(&self, conversation: &str, folder: &Path, branch: &str, head: &str, tree: &str) -> Result<PathBuf, String> {
-        let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or("That checkpoint is no longer kept.")?;
+        let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or(LOST)?;
         let folder_text = folder.to_str().ok_or("Use a folder whose name is UTF-8.")?;
         self.git(&["worktree", "add", "--no-checkout", "-q", "-b", branch, folder_text, head], &[("GIT_LFS_SKIP_SMUDGE", Path::new("1"))], None)?;
         let mut new = Repo::of(folder).ok_or("Git made no work tree there.")?;
@@ -1826,16 +1916,23 @@ fn index_stat(text: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
 
 /// Which folders of the work tree are folders, not links nor files: a path
 /// below a link is not the repository's (Git says so too), and nothing is
-/// written or removed through one.
+/// written or removed through one. With when each last changed.
 #[derive(Default)]
-struct Dirs(HashMap<PathBuf, bool>);
+struct Dirs(HashMap<PathBuf, Option<(i64, i64)>>);
+
+/// When something was last made or removed in the folder `meta` is of, or
+/// the folder changed otherwise: the time no program sets.
+fn made_in(meta: &std::fs::Metadata) -> (i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.ctime(), meta.ctime_nsec())
+}
 
 impl Dirs {
     /// Whether every folder `path` (from the top) is in is a real folder.
     fn below(&mut self, top: &Path, path: &str) -> bool {
         let Some((parent, _)) = path.rsplit_once('/') else { return true };
         // Its folder was found real for a file before it.
-        if self.0.get(&top.join(parent)) == Some(&true) {
+        if self.0.get(&top.join(parent)).is_some_and(Option::is_some) {
             return true;
         }
         let mut at = top.to_path_buf();
@@ -1843,8 +1940,8 @@ impl Dirs {
         parts.pop();
         for part in parts {
             at.push(part);
-            let real = *self.0.entry(at.clone()).or_insert_with(|| std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_dir()));
-            if !real {
+            let real = self.0.entry(at.clone()).or_insert_with(|| std::fs::symlink_metadata(&at).ok().filter(|m| m.file_type().is_dir()).map(|m| made_in(&m)));
+            if real.is_none() {
                 return false;
             }
         }

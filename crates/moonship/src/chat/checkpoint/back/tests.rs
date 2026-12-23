@@ -37,12 +37,16 @@ impl Told {
         let before = Some(self.keep());
         work(&self.lab);
         let after = Some(self.keep());
-        self.works.push(Work { before, after, unsure: Vec::new() });
+        self.works.push(Work { before, after, ..Work::default() });
     }
 
     /// The files of turn `from` and all after it taken back.
     fn back(&self, from: usize) -> Restored {
-        self.repo.back_over(NAME, &self.works[from..], "back").unwrap()
+        self.over(&self.works[from..]).unwrap()
+    }
+
+    fn over(&self, works: &[Work]) -> Result<Restored, String> {
+        self.repo.back_over(NAME, works, "back", |_, _| Ok(()))
     }
 
     fn undo(&self, back: &Restored) -> Restored {
@@ -163,7 +167,7 @@ fn files_of_a_turn_whose_beginning_is_not_known_stay_and_are_named() {
     told.lab.write("README", "mine\n");
     told.lab.write("src/b.rs", "mine, or the turn's\n");
     told.lab.write("docs/plan.md", "by the second turn\n");
-    told.works.push(Work { before: None, after: Some(told.keep()), unsure: Vec::new() });
+    told.works.push(Work { after: Some(told.keep()), ..Work::default() });
     told.turn(|lab| lab.write("docs/old.md", "by the third turn\n"));
     let back = told.back(0);
     assert_eq!((told.read("README"), told.read("src/b.rs"), told.read("docs/plan.md")), ("mine\n".into(), "mine, or the turn's\n".into(), "by the second turn\n".into()));
@@ -175,7 +179,7 @@ fn files_of_a_turn_whose_beginning_is_not_known_stay_and_are_named() {
 fn files_changed_since_a_turn_whose_end_is_not_known_stay_and_are_named() {
     let mut told = Told::new("no-end");
     told.turn(|lab| lab.write("src/a.rs", "by the first turn\n"));
-    told.works.push(Work { before: Some(told.keep()), after: None, unsure: Vec::new() });
+    told.works.push(Work { before: Some(told.keep()), ..Work::default() });
     told.lab.write("README", "by the second turn, or mine\n");
     told.turn(|lab| lab.write("src/b.rs", "by the third turn\n"));
     let back = told.back(0);
@@ -210,6 +214,67 @@ fn a_file_that_changed_right_after_a_turn_ended_stays_and_is_named() {
     assert_eq!(back.kept_as_they_are, ["README"]);
 }
 
+#[test]
+fn a_file_that_changed_as_a_turn_had_just_begun_stays_and_is_named_whether_it_changed_again_or_not() {
+    let mut told = Told::new("just-begun");
+    // Kept a moment after it began: what these hold by then may be the
+    // turn's already, or the person's.
+    for path in ["README", "src/a.rs", "gone.md"] {
+        told.lab.write(path, "mine, or the turn's\n");
+    }
+    told.turn(|lab| {
+        lab.write("src/a.rs", "by the turn\n");
+        lab.write("src/b.rs", "by the turn\n");
+        std::fs::remove_file(lab.dir.join("gone.md")).unwrap();
+    });
+    told.works[0].unsure = ["README", "src/a.rs", "gone.md", "never.md"].map(str::to_owned).to_vec();
+    let back = told.back(0);
+    assert_eq!((told.read("README"), told.read("src/a.rs"), told.read("gone.md")), ("mine, or the turn's\n".into(), "by the turn\n".into(), "-".into()));
+    assert_eq!(told.read("src/b.rs"), "src/b.rs at first\n");
+    assert_eq!(back.kept_as_they_are, ["README", "gone.md", "src/a.rs"]);
+}
+
+#[test]
+fn files_of_a_turn_that_ran_beside_another_agent_stay_and_are_named() {
+    let mut told = Told::new("beside");
+    told.turn(|lab| {
+        lab.write("src/a.rs", "by the first turn\n");
+        lab.write("src/b.rs", "by the first turn\n");
+    });
+    told.turn(|lab| {
+        lab.write("src/b.rs", "by the second turn, or another agent\n");
+        lab.write("docs/plan.md", "by the second turn, or another agent\n");
+    });
+    told.turn(|lab| {
+        lab.write("docs/plan.md", "by the third turn\n");
+        lab.write("docs/old.md", "by the third turn\n");
+    });
+    told.works[1].mixed = true;
+    let back = told.back(0);
+    assert_eq!((told.read("src/a.rs"), told.read("docs/old.md")), ("fn a() {}\n".into(), "docs/old.md at first\n".into()));
+    assert_eq!((told.read("src/b.rs"), told.read("docs/plan.md")), ("by the second turn, or another agent\n".into(), "by the third turn\n".into()));
+    assert_eq!(back.kept_as_they_are, ["docs/plan.md", "src/b.rs"]);
+}
+
+#[test]
+fn nothing_is_written_before_the_way_back_is_kept_nor_where_it_cannot_be() {
+    let mut told = Told::new("way-back");
+    told.turn(|lab| lab.write("src/a.rs", "by the turn\n"));
+    let was = told.all();
+    let refused = told.repo.back_over(NAME, &told.works, "back", |_, _| Err("the disk is full".into()));
+    assert_eq!(refused.unwrap_err(), "The way back could not be kept, so nothing was taken back (the disk is full).");
+    assert_eq!(told.all(), was);
+    // Told both ends, with which an undo works though this one never ended.
+    let ends = std::cell::RefCell::new((String::new(), String::new()));
+    let back = told.repo.back_over(NAME, &told.works, "back", |before, to| {
+        assert_eq!(told.read("src/a.rs"), "by the turn\n");
+        *ends.borrow_mut() = (before.to_owned(), to.to_owned());
+        Ok(())
+    });
+    let back = back.unwrap();
+    assert_eq!((told.read("src/a.rs"), ends.into_inner()), ("fn a() {}\n".into(), (back.before.tree.clone(), back.to.clone().unwrap())));
+}
+
 thread_local! {
     /// The file written once the files as they are now were read.
     static WRITTEN: std::cell::RefCell<PathBuf> = std::cell::RefCell::default();
@@ -225,7 +290,7 @@ fn a_file_the_person_changes_while_files_are_taken_back_stays_and_is_named() {
     });
     WRITTEN.with(|written| *written.borrow_mut() = told.lab.dir.join("README"));
     MEDDLE.with(|meddle| meddle.set(Some(|_| WRITTEN.with(|written| std::fs::write(&*written.borrow(), "mine, just now\n").unwrap()))));
-    let back = told.repo.back_over(NAME, &told.works, "back");
+    let back = told.over(&told.works);
     MEDDLE.with(|meddle| meddle.set(None));
     assert_eq!((told.read("README"), told.read("src/a.rs")), ("mine, just now\n".into(), "fn a() {}\n".into()));
     assert_eq!(back.unwrap().kept_as_they_are, ["README"]);
@@ -396,10 +461,10 @@ fn nothing_is_taken_back_where_the_checkpoint_went_and_what_a_later_one_said_is_
     // The first one's: nothing is.
     let was = told.all();
     for works in [vec![Work { before: Some(lost), ..first.clone() }, second.clone()], vec![Work { before: None, ..first.clone() }], Vec::new()] {
-        assert_eq!(told.repo.back_over(NAME, &works, "back").unwrap_err(), "That checkpoint is no longer kept.");
+        assert_eq!(told.over(&works).unwrap_err(), "That checkpoint is no longer kept.");
     }
     told.repo.forget(NAME).unwrap();
-    assert_eq!(told.repo.back_over(NAME, &[first, second], "back").unwrap_err(), "That checkpoint is no longer kept.");
+    assert_eq!(told.over(&[first, second]).unwrap_err(), "That checkpoint is no longer kept.");
     assert_eq!(told.all(), was);
 }
 

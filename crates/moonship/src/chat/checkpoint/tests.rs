@@ -900,6 +900,87 @@ fn a_file_as_large_as_a_git_lfs_pointer_is_read_where_git_lfs_is_set_up() {
     assert!(!ran.exists());
 }
 
+/// The moment now, as the system keeps times, with room on both sides of it
+/// for clocks that tick.
+fn moment() -> (i64, i64) {
+    std::thread::sleep(Duration::from_millis(40));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    std::thread::sleep(Duration::from_millis(40));
+    (now.as_secs() as i64, i64::from(now.subsec_nanos()))
+}
+
+#[test]
+fn what_changed_since_a_moment_is_told_by_times_no_program_sets() {
+    let lab = Lab::new("since");
+    lab.write("docs/gone.md", "tracked\n");
+    lab.write("docs/old/gone.md", "tracked, in a folder of its own\n");
+    lab.write("notes.md", "never added\n");
+    lab.git(&["add", "docs"]);
+    lab.git(&["commit", "-q", "-m", "docs"]);
+    lab.write("docs/before.md", "x");
+    std::fs::remove_file(lab.dir.join("docs/before.md")).unwrap();
+    let repo = lab.repo();
+    let before = moment();
+    let quiet = repo.since(&repo.snapshot().unwrap(), before);
+    assert_eq!((&quiet.files, quiet.folders), (&Vec::new(), false));
+    assert!(quiet.still > (0, 0) && quiet.still < before);
+    // One written and dated back, one gone from a folder and one with its
+    // folder; a new one Git ignores is not told, but that a folder changed.
+    lab.write("notes.md", "changed\n");
+    let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    std::fs::File::options().write(true).open(lab.dir.join("notes.md")).unwrap().set_modified(long_ago).unwrap();
+    std::fs::remove_file(lab.dir.join("docs/gone.md")).unwrap();
+    std::fs::remove_dir_all(lab.dir.join("docs/old")).unwrap();
+    lab.write("src/build.log", "ignored\n");
+    let taken = repo.snapshot().unwrap();
+    let since = repo.since(&taken, before);
+    assert_eq!((since.files.join(" "), since.folders), ("docs/gone.md docs/old/gone.md notes.md".to_owned(), true));
+    // Later, all of that was before.
+    let later = moment();
+    let after = repo.since(&repo.snapshot().unwrap(), later);
+    assert_eq!((after.files, after.folders), (Vec::new(), false));
+    assert!(after.still > before);
+    assert_eq!(repo.gone_since(&["docs/gone.md".into()], later), Vec::<String>::new());
+    assert!(repo.was_there("notes.md") && !repo.was_there("docs/gone.md"));
+}
+
+#[test]
+fn checkpoints_two_programs_keep_of_one_conversation_at_once_are_all_kept() {
+    let lab = Lab::new("two-writers");
+    let repo = lab.repo();
+    let trees: Vec<Taken> = (0..12)
+        .map(|n| {
+            lab.write("README", &format!("{n}\n"));
+            repo.snapshot().unwrap()
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        for part in trees.chunks(6) {
+            let repo = lab.repo();
+            scope.spawn(move || part.iter().for_each(|taken| repo.keep("claude-two", taken, "one of two").unwrap()));
+        }
+    });
+    assert!(trees.iter().all(|taken| repo.record("claude-two", &taken.tree).is_some()));
+    assert_eq!(lab.git(&["rev-list", "--count", "refs/moonship/checkpoints/claude-two"]), "12");
+}
+
+#[test]
+fn a_conversation_that_goes_on_from_a_copy_keeps_the_checkpoints_of_the_one_before() {
+    let lab = Lab::new("shared");
+    let repo = lab.repo();
+    let first = repo.take("claude-old", "first").unwrap();
+    assert!(repo.share("claude-none", "claude-new").is_err());
+    repo.share("claude-old", "claude-new").unwrap();
+    // Each goes on by itself, and one that keeps its own keeps them.
+    lab.write("README", "in the new one\n");
+    let second = repo.take("claude-new", "second").unwrap();
+    repo.share("claude-old", "claude-new").unwrap();
+    assert!(repo.record("claude-new", &first.tree).is_some() && repo.record("claude-new", &second.tree).is_some());
+    assert!(repo.record("claude-old", &second.tree).is_none());
+    repo.forget("claude-old").unwrap();
+    assert!(repo.record("claude-new", &first.tree).is_some());
+}
+
 /// One checkpoint of a made-up repository of 100 000 small files, timed: the
 /// first, then one after a change. Run by name, on Linux.
 #[test]
