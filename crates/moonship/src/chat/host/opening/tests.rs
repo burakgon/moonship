@@ -624,6 +624,29 @@ fn undo_brings_the_files_back_beside_a_held_message() {
     assert_eq!(read.state_of(&waits).0, "waiting");
 }
 
+/// One that is about to go by itself, its files just being kept, waits for
+/// the conversation that comes: the one before would answer it while the
+/// files are taken back.
+#[test]
+fn a_message_about_to_go_by_itself_waits_for_the_conversation_that_comes() {
+    let lab = Lab::new("there-next");
+    let (old, new) = (name("next-old"), name("next-new"));
+    drop(with_files(&lab, &old));
+    let mut read = read(&old, lab.dir.to_str().unwrap(), &WORKS);
+    read.ask(send("and the docs").with("when", "after"));
+    read.tells(vec![Event::Ended("done")]);
+    assert!(read.there.0.borrow().sent.is_empty(), "its files are kept first");
+    let key = read.ask(rewind("u-2").with("files", true));
+    read.files_done();
+    assert_eq!((read.there.0.borrow().sent.len(), lab.read("src/a.rs").as_deref()), (0, Some("fn a() {}\n")), "typed into the conversation before");
+    read.shows(&new);
+    assert!(read.answer(&key).unwrap().flag("ok"));
+    read.files_done();
+    assert_eq!(read.there.0.borrow().sent, ["and the docs"]);
+    read.host.settle();
+    assert!(!read.undoes(), "a message went since");
+}
+
 /// The files go back before the conversation is asked for, are put back
 /// where that does not come, and come again with Undo.
 #[test]

@@ -51,7 +51,7 @@ pub(super) struct Taking {
     pub(super) due: Vec<(RawFd, String)>,
     answers: VecDeque<(String, String)>,
     /// A message waits for the files to be kept until then, at most.
-    gate: Option<Instant>,
+    pub(super) gate: Option<Instant>,
     /// Keeping them took long this many times in a row, the last then: no
     /// message waits for them for a while.
     slow: (u8, Option<Instant>),

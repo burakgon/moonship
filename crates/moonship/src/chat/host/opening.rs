@@ -154,8 +154,10 @@ impl Host {
     }
 
     /// Something else is to be shown there: a message sent from now on waits
-    /// for it, and every client is told what goes on.
+    /// for it, and so does one that was to go by itself as soon as its files
+    /// are kept; every client is told what goes on.
     fn changes(&mut self, going: &str) {
+        self.taking.gate = None;
         self.talk.changes();
         self.talk.apply(Event::State(J::obj().with("going", going)), self.driver.as_mut());
     }
