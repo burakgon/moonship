@@ -169,6 +169,8 @@ pub(crate) struct Talks {
     said_away: std::cell::Cell<bool>,
     /// The field of each chat drawn last, with all that stands over it.
     feet: RefCell<Vec<crate::app::sidebar::Rect>>,
+    /// A chat drawn last shows the ring of tests that still run.
+    turns: std::cell::Cell<bool>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -1114,6 +1116,9 @@ impl Talks {
                     self.said_away.set(true);
                 }
                 self.feet.borrow_mut().extend(talk.foot);
+                if talk.turns {
+                    self.turns.set(true);
+                }
                 talk.older(&frame);
                 if talk.focused {
                     caret = talk.caret;
@@ -1144,6 +1149,13 @@ impl Talks {
     pub fn over_feet(&self, card: crate::app::sidebar::Rect, gap: i32) -> i32 {
         let meets = |foot: &&crate::app::sidebar::Rect| card.x < foot.x + foot.width && foot.x < card.x + card.width && card.y < foot.y + foot.height + gap && foot.y < card.y + card.height + gap;
         self.feet.borrow().iter().filter(meets).map(|foot| foot.y - gap - card.height).min().unwrap_or(card.y)
+    }
+
+    /// Whether the chats as they were drawn last show a ring that turns with
+    /// no turn running: that of tests that go on past theirs. Once for each
+    /// time they are drawn.
+    pub fn turns(&self) -> bool {
+        self.turns.take()
     }
 
     /// The card of each chat that asks, again, over the Panes faded for not

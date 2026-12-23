@@ -4289,7 +4289,8 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
+        let chats = self.talks.turns();
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
             return;
         }
         let step = icons::STEP.as_micros();

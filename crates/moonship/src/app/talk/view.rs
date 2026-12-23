@@ -278,6 +278,8 @@ pub struct Talk {
     /// asked again (0.31).
     pub(super) kept_since: Option<Instant>,
     pub(super) spin: u8,
+    /// What it drew last has the ring of tests that still run.
+    pub(super) turns: bool,
     /// A form asked for while it worked, to ask for once it stopped.
     pub(super) form_after_stop: Option<&'static str>,
     /// How high the card may be, where the dock would leave the feed too
@@ -488,6 +490,7 @@ impl Talk {
             left: Vec::new(),
             kept_since: None,
             spin: 0,
+            turns: false,
             form_after_stop: None,
             card_cap: std::cell::Cell::new(None),
             card_scroll: 0.,
@@ -1521,6 +1524,7 @@ impl Talk {
         // What stands over the field, where that is drawn at all.
         self.notices_said.clear();
         self.foot = None;
+        self.turns = false;
         self.pictures.begin();
         self.plans.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
@@ -1551,6 +1555,7 @@ impl Talk {
         let current = self.find.as_ref().and_then(|f| f.current().cloned());
         let mut drawn = 0;
         let noted = self.plans_noted();
+        let mut turns = false;
         let Some((_, built)) = &self.built else { return };
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
         // The last answer can be copied at a glance, those before it once the
@@ -1608,6 +1613,7 @@ impl Talk {
                 }
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
+            turns |= super::ran::turns(&row.body);
             drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), self.pans.get(&(row.id.clone(), row.part)).map_or(&[], Vec::as_slice), &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
@@ -1615,6 +1621,7 @@ impl Talk {
             }
         }
         self.found_drawn = drawn;
+        self.turns = turns;
         let rows_height = built.height;
         self.paint_slot(frame, p, t, px(origin + rows_height));
         p.marks.push(Mark::Clip(None));

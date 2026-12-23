@@ -5,9 +5,6 @@
 use super::talking::{composer, play};
 use super::*;
 
-/// The end of a run of cargo's tests.
-const FORTY_TWO: &str = "running 42 tests\n\ntest result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s\n";
-
 /// A step that ran `what`, printed `out` and ended with `exit` after `ms`.
 fn ran(id: &str, what: &str, exit: i32, ms: u64, out: &str) -> String {
     let state = if exit == 0 { "done" } else { "failed" };

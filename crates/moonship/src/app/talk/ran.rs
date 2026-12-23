@@ -5,7 +5,7 @@
 //! words, its signs and where each line stands. Of a word this window does
 //! not know it says less, never that something passed.
 
-use super::feed::{self, Act, Chip, Picture, took};
+use super::feed::{self, Act, Body, Chip, Picture, took};
 use super::text::{self, Ink};
 use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
@@ -424,6 +424,15 @@ impl Line {
         said.extend([words, self.ended_at(now), self.under.join(" ")].into_iter().filter(|words| !words.is_empty()));
         said.extend(self.tiles.iter().map(|tile| if tile.more > 0 { format!("+{}", tile.more) } else { tile.name.clone() }));
         said.join(" ")
+    }
+}
+
+/// Whether a row of the conversation shows the ring of tests that still run.
+pub fn turns(row: &Body) -> bool {
+    match row {
+        Body::Ran { sign, .. } => *sign == Sign::Running,
+        Body::WhatRan { lines } => lines.iter().any(|line| line.sign == Some(Sign::Running)),
+        _ => false,
     }
 }
 
