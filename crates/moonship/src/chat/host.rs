@@ -176,13 +176,6 @@ pub fn listen(path: &Path, take: bool) -> Result<UnixListener, String> {
     Ok(listener)
 }
 
-/// The Keeper this program runs under, if it does: its pid.
-fn keeper() -> Option<sys::Pid> {
-    let text = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok()?;
-    let keeper: sys::Pid = text.trim().parse().ok()?;
-    descends(std::process::id() as sys::Pid, keeper).then_some(keeper)
-}
-
 /// Whether process `pid` runs Moonship's own program, also after an update
 /// replaced its file.
 pub(super) fn moonship(pid: sys::Pid) -> bool {
@@ -211,21 +204,6 @@ fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who, crate:
     (inside_as(pid, who), named, told, who)
 }
 
-/// Whether process `pid` is `ancestor` or below it.
-fn descends(pid: sys::Pid, ancestor: sys::Pid) -> bool {
-    let mut at = pid;
-    for _ in 0..64 {
-        if at == ancestor {
-            return true;
-        }
-        match sys::process(at) {
-            Some(p) if p.parent > 1 && p.parent != at => at = p.parent,
-            _ => return false,
-        }
-    }
-    false
-}
-
 pub struct Host {
     talk: Talk,
     driver: Box<dyn Driver>,
@@ -234,7 +212,6 @@ pub struct Host {
     path: PathBuf,
     kq: Kqueue,
     clients: HashMap<RawFd, Client>,
-    keeper: Option<sys::Pid>,
     interactive: bool,
     watched: Vec<RawFd>,
     /// Who asked what is answered later (0.29), by its key.
@@ -327,7 +304,6 @@ impl Host {
             listener,
             kq,
             clients: HashMap::new(),
-            keeper: keeper(),
             interactive,
             watched: Vec::new(),
             quiet,
@@ -791,12 +767,11 @@ impl Host {
                 continue;
             }
             let fd = stream.as_raw_fd();
-            // A peer that cannot be told is no person's window.
+            // A peer that cannot be told is no person's window. Asked for
+            // every chat, also one that runs in no Terminal, as one that
+            // follows a conversation, started by a window, does.
             let pid = sys::peer_pid(fd).map(|pid| pid as sys::Pid);
-            let (inside, named, told, judged) = match self.keeper {
-                Some(_) => peer(pid),
-                None => (false, None, crate::who::Who::Person, crate::who::Who::Person),
-            };
+            let (inside, named, told, judged) = peer(pid);
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }

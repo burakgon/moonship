@@ -168,6 +168,44 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     assert!(kept(&ms).is_empty(), "{:?}", kept(&ms));
 }
 
+/// One that a window started runs below no Keeper: who speaks to it is asked
+/// of the Core all the same, as for a chat's own program.
+#[test]
+fn a_program_in_a_terminal_has_no_persons_rights_in_a_conversation_that_is_followed() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let (mut person, _) = Client::reach(&ms, &id);
+    // From another Terminal, through Moonship's own program and without the
+    // variable that says where it runs; and by the socket itself.
+    let (dir, out) = (ms.dir.display(), ms.dir.join("inside.out"));
+    let hello = r#"{"hello":1,"app":"x","last":0}"#;
+    let draft = |key: &str| format!(r#"{{"key":"{key}","do":"draft","text":"planted"}}"#);
+    let place = format!("MOONSHIP_RUNTIME_DIR='{dir}/run' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_RESTORE='{dir}/state/restore' HOME='{dir}/home' TMPDIR='{dir}'");
+    let raw = format!(r#"use IO::Socket::UNIX; my $s = IO::Socket::UNIX->new("{dir}/run/chat/{id}.sock") or die "no socket"; print $s "$_\n" for @ARGV; while (<$s>) {{ if (/"re":"raw"/) {{ print; last }} }}"#);
+    let line = format!(
+        "{{ {{ printf '%s\\n' '{hello}' '{}'; sleep 2; }} | env -u MOONSHIP_TERMINAL {place} '{dir}/moonship' chat connect {id} | grep '\"re\":\"own\"'; perl -e '{raw}' '{hello}' '{}'; echo over; }} > '{}' 2>&1; exec cat",
+        draft("own"),
+        draft("raw"),
+        out.display(),
+    );
+    ms.open(&["/bin/sh", "-c", &line]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let said = loop {
+        let said = std::fs::read_to_string(&out).unwrap_or_default();
+        if said.contains("over") {
+            break said;
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(said.matches("may read, send and stop").count(), 2, "{said}");
+    // The person's window goes on as it did.
+    assert!(person.ask(r#"{"do":"draft","text":"mine"}"#).contains(r#""ok":true"#));
+    let (_, now) = Client::reach(&ms, &id);
+    let now = now.join("\n");
+    assert!(now.contains(r#""text":"mine""#) && !now.contains("planted"), "{now}");
+}
+
 #[test]
 fn two_followers_serve_as_one_survive_a_handoff_leave_nothing_when_killed_and_give_way_to_a_chat() {
     let ms = agents();
