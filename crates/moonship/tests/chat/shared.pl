@@ -78,9 +78,17 @@ sub policy { open my $file, '<', "$ENV{HOME}/codex-policy" or return (); local $
 sub told { my ($name, $else) = @_; open my $file, '<', "$ENV{HOME}/$name" or return $else; my $said = <$file>; return defined $said && $said =~ /([\d.]+)/ ? $1 : $else }
 
 sub ms { int(Time::HiRes::time() * 1000) }
-# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
-# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
-sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
+# Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
+# keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
+# wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
+sub files_kept {
+    my ($top, $id, $since) = @_;
+    1 while !-e "$top/.git" && $top =~ s{/[^/]*$}{};
+    return 1 if !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
+    my ($said) = glob('"' . ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . "/moonship/chats/files\"/*-$id.json");
+    open my $file, '<', $said // '' or return 0;
+    return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
+}
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
 # Troubles of a server that was started again, as files in HOME too: codex-restores: it has open what it had;
 # codex-unread: a conversation that is no sub-agent's cannot be read; codex-reads-late, codex-turns-late: the seconds
@@ -287,8 +295,7 @@ sub acts {
         my ($turn, $since, $ends, $does) = ($t->{turn}, Time::HiRes::time());
         $ends = sub { return if ($t->{turn} // 0) != $turn; return after(0.05, $ends) if -e "$ENV{HOME}/holds"; says($t, "wrote $words"); ended($t, 'completed') };
         $does = sub {
-            my $waited = Time::HiRes::time() - $since;
-            return after(0.05, $does) if $waited < 0.4 || $waited < 1.5 && !files_kept($since);
+            return after(0.05, $does) if Time::HiRes::time() < $since + 0.4 || !files_kept($t->{cwd} // $ENV{PWD}, $t->{id}, $turn->{began});
             open my $to, '>', ($t->{cwd} // $ENV{PWD}) . "/$path" or die "$path: $!"; print $to "$words\n"; close $to;
             after(0.1, $ends);
         };

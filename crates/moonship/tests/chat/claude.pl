@@ -4,6 +4,7 @@
 # It logs its arguments, mark, answers and control requests to $HOME/claude.log.
 use strict;
 use warnings;
+use Cwd ();
 use JSON::PP;
 use MIME::Base64 ();
 use Time::HiRes ();
@@ -20,9 +21,17 @@ for my $i (0 .. $#ARGV) {
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 my $file = "$home/projects/stand-in/$session.jsonl";
-# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
-# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
-sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
+# Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
+# keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
+# wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
+sub files_kept {
+    my ($top, $id, $since) = @_;
+    1 while !-e "$top/.git" && $top =~ s{/[^/]*$}{};
+    return 1 if !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
+    my ($said) = glob('"' . ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . "/moonship/chats/files\"/*-$id.json");
+    open my $file, '<', $said // '' or return 0;
+    return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
+}
 sub logged { open my $log, '>>', "$ENV{HOME}/claude.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
 logged('program', $0);
@@ -819,14 +828,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # the background says at its end that it works still, with this alone
         # to tell it by, until its next turn.
         if ($line =~ /^(writes|leaves) (\S+) (.+)$/) {
-            my ($left, $path, $words, $since) = ($1 eq 'leaves', $2, $3, Time::HiRes::time());
+            my ($left, $path, $words, $since) = ($1 eq 'leaves', $2, $3, int(Time::HiRes::time() * 1000));
             my $now = sub { my $t = Time::HiRes::time(); require POSIX; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
             $n++;
             my ($last, $asked, $answered) = ($ends->(), $uuid->(), $uuid->());
             print "\e]7501;state=working:app=claude-code\e\\";
             $write->($json->encode({ type => 'user', uuid => $asked, parentUuid => $last, timestamp => $now->(), message => { role => 'user', content => $line } }) . "\n");
             select undef, undef, undef, 0.4;
-            select undef, undef, undef, 0.05 until files_kept($since) || Time::HiRes::time() > $since + 1.5;
+            select undef, undef, undef, 0.05 until files_kept(Cwd::getcwd(), $session, $since);
             { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
             select undef, undef, undef, 0.1;
             select undef, undef, undef, 0.05 while -e "$ENV{HOME}/holds";

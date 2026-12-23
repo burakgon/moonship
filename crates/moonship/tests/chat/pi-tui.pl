@@ -100,9 +100,17 @@ sub draw {
 }
 sub shown { $last = $_[0]; draw() }
 
-# Whether an agent's files were kept since second $_[0], as the Core's program keeps them once a turn begins. A real
-# agent has an answer to wait for before it changes one; a stand-in waits for this, however busy the computer is.
-sub files_kept { my $all = ($ENV{XDG_STATE_HOME} // "$home/.local/state") . '/moonship/chats/files'; grep { ((Time::HiRes::stat($_))[9] // 0) >= $_[0] } glob("\"$all\"/*.json") }
+# Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
+# keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
+# wait for before it changes a file; a stand-in waits for this, however busy the computer is, for 8 seconds at most.
+sub files_kept {
+    my ($top, $id, $since) = @_;
+    1 while !-e "$top/.git" && $top =~ s{/[^/]*$}{};
+    return 1 if !-e "$top/.git" || Time::HiRes::time() * 1000 > $since + 8000;
+    my ($said) = glob('"' . ($ENV{XDG_STATE_HOME} // "$ENV{HOME}/.local/state") . "/moonship/chats/files\"/*-$id.json");
+    open my $file, '<', $said // '' or return 0;
+    return grep { $_ >= $since } map { /"from":([\d.]+)/g } <$file>;
+}
 
 # What it does now, until when: a message answered (until Esc, where it begins with "wait"), or a
 # summary; and the messages that wait for its next step.
@@ -126,13 +134,13 @@ sub begins {
 # A turn that writes a file of its folder, at the times it does; while `holds` is in its home it goes on.
 sub writes {
     my ($text, $path, $words) = @_;
-    my $since = time;
+    my $since = int(time * 1000);
     my $now = sub { my $t = time; POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $t) . sprintf '.%03dZ', ($t - int $t) * 1000 };
     status('working');
     entry({ type => 'message', timestamp => $now->(), message => { role => 'user', content => [{ type => 'text', text => $text }] } });
     report() if @{ [grep { written($_) } @rows] } == 1;
     select(undef, undef, undef, 0.4);
-    select(undef, undef, undef, 0.05) until files_kept($since) || time > $since + 1.5;
+    select(undef, undef, undef, 0.05) until files_kept($folder, $id, $since);
     { open my $to, '>', $path or die "$path: $!"; print $to "$words\n" }
     select(undef, undef, undef, 0.1);
     select(undef, undef, undef, 0.05) while -e "$home/holds";
