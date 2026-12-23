@@ -62,4 +62,44 @@ class ChatMarkdownTest {
         }
         assertTrue("${wrong.size} of ${all.length()} cases differ:\n" + wrong.joinToString("\n"), wrong.isEmpty())
     }
+
+    /** Texts that anyone can write into a comment or an agent into its answer, made to ask for more work than they have letters. */
+    @Test fun hostileTextsReadInAMoment() {
+        fun many(unit: String, first: String = "", last: String = "") = first + unit.repeat(MANY / unit.length) + last
+        // Each run of backticks is of a length of its own.
+        fun runs(between: String) = (1..890).joinToString(between) { "`".repeat(it) }
+        val texts = listOf(
+            "|a".repeat(8_000) + "\n" + "|-".repeat(8_000) + "\n" + "|\n".repeat(16_000),
+            many("|a", last = "\n|-"), many("```\n"), many("- x\n1. x\n"), many("\n", "- a\n"), many("> - > - > - x\n"),
+            many(">"), many("- "), many("1. "), many("#"), many("-"), many(" ", last = "a"), many("\\"),
+            many("*"), many("~"), many("`"), many("*_"), many("*a** "), many("_a__ "), many("~~a **b *c "),
+            many("\\``"), runs("a"), runs(" *a"),
+            many("["), many("!["), many("[a", last = "]"), "[".repeat(MANY / 2) + "]".repeat(MANY / 2),
+            many("[a]("), many("[a](<"), many("[](x \"", last = "'"), many("[a](b)"),
+            "[a](".repeat(MANY / 8) + " ".repeat(MANY / 4) + "\"" + "a".repeat(MANY / 4),
+            many("<a"), many("<a", last = ">"), many("<ab:"), many("http://"), many(")", "https://x"), many("(", "https://x"),
+        )
+        for (text in texts) for (open in listOf(false, true)) {
+            val began = System.nanoTime()
+            ChatMarkdown.read(text, open)
+            val took = (System.nanoTime() - began) / 1_000_000
+            assertTrue("$took ms: ${JSONObject.quote(text.take(24))} … ${JSONObject.quote(text.takeLast(8))}, open: $open", took < 2_000)
+        }
+    }
+
+    /** Rows are as long as their table's head: those that would be given more cells than any table needs are text. */
+    @Test fun rowsMuchTooShortForTheirTableAreText() {
+        val head = "|a".repeat(1000) + "\n" + "|-".repeat(1000) + "\n"
+        val blocks = ChatMarkdown.read(head + "|x|\n".repeat(5000))
+        assertEquals(2, blocks.size)
+        val rows = (blocks[0] as MdBlock.Table).rows
+        assertEquals(10, rows.size)
+        assertTrue(rows.all { it.size == 1000 && it[0] == listOf(MdSpan("x")) && it[999].isEmpty() })
+        assertEquals("|x|\n".repeat(4990).trimEnd(), (blocks[1] as MdBlock.Paragraph).spans.single().text)
+    }
+
+    private companion object {
+        /** So many letters that one who looks to the end again for each of them takes many seconds. */
+        const val MANY = 400_000
+    }
 }

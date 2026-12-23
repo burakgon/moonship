@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import kotlin.LazyThreadSafetyMode.NONE
+
 /** The Markdown of a chat, read as every Moonship client reads it: the rules
  * are those of `crates/moonship/tests/markdown/cases.json`, whose cases the
  * tests run. Nothing here is drawn; [ChatText] draws what this gives. */
@@ -77,6 +79,13 @@ internal object ChatMarkdown {
 
     internal fun blank(line: String) = line.isBlank()
 }
+
+/** A cell under a table's head, and what stands between < and > where that is a link. */
+private val DASHES = Regex(":?-+:?")
+private val ADDRESS = Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+")
+
+/** The cells that rows shorter than their table's head are given, all together: rows past that are text. */
+private const val MOST_GIVEN = 10_000
 
 /** Blocks of [lines]; when [open], only the end of the last one is open. [depth]
  * quotes and lists hold them; at the deepest their marks are text. */
@@ -364,7 +373,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
     private fun delimiter(line: String, count: Int): List<String>? {
         if (!hasPipe(line) && count > 1) return null
         val cells = cells(line)
-        if (cells.size != count || cells.any { !Regex(":?-+:?").matches(it) }) return null
+        if (cells.size != count || cells.any { !DASHES.matches(it) }) return null
         return cells.map {
             when {
                 it.startsWith(":") && it.endsWith(":") -> "center"
@@ -384,9 +393,12 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
         val head = cells(lines[start])
         val align = delimiter(lines[start + 1], head.size)!!
         val rows = ArrayList<List<List<MdSpan>>>()
+        var given = 0
         var j = start + 2
         while (j < n && !ChatMarkdown.blank(lines[j]) && hasPipe(lines[j])) {
             val row = cells(lines[j])
+            given += maxOf(0, head.size - row.size)
+            if (given > MOST_GIVEN) break
             val lastRow = open && j == n - 1
             rows.add(head.indices.map { c ->
                 val cell = row.getOrNull(c).orEmpty()
@@ -413,6 +425,96 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
     }
 
     private fun inline(text: String, open: Boolean) = Inline(text, open).read()
+}
+
+/** Where what begins at each letter of src[from, to) ends, [to] where it does not: found once for all of them,
+ * from the last to the first, so that a text of many marks that close nothing is read in a time in step with its length. */
+private class Ends(private val src: String, private val from: Int, private val to: Int) {
+    /** A place for each letter, and [to] past the last. */
+    inner class Places {
+        private val places = IntArray(to - from + 2) { to }
+        operator fun get(at: Int) = places[at - from]
+        operator fun set(at: Int, place: Int) { places[at - from] = place }
+    }
+
+    private inline fun places(of: Places.(Int) -> Int) = Places().apply { for (at in to - 1 downTo from) this[at] = of(at) }
+
+    /** At a backtick: past the code that it and those after it begin, or past these alone where no run of as many follows. */
+    val code by lazy(NONE) {
+        val code = Places()
+        // The next run of each length.
+        val next = HashMap<Int, Int>()
+        var at = to
+        while (at > from) {
+            val past = at--
+            if (src[at] != '`') continue
+            while (at > from && src[at - 1] == '`') at--
+            // A backslash takes the first of a run: the others begin one.
+            for (first in at until past) code[first] = next[past - first]?.plus(past - first) ?: past
+            next[past - at] = at
+        }
+        code
+    }
+
+    /** In a link's label: the ] that closes it, past brackets in it, code and what a backslash takes. */
+    val label by lazy(NONE) {
+        places { at ->
+            when (src[at]) {
+                ']' -> at
+                '[' -> this[this[at + 1] + 1]
+                '\\' -> this[at + 2]
+                '`' -> this[code[at]]
+                else -> this[at + 1]
+            }
+        }
+    }
+
+    /** In a link's target written bare: the space after it, or the ) it did not open. */
+    val target by lazy(NONE) {
+        places { at ->
+            val close = this[at + 1]
+            when {
+                src[at] == '\\' -> this[at + 2]
+                src[at] == ')' || src[at].isWhitespace() -> at
+                src[at] == '(' && close < to && src[close] == ')' -> this[close + 1]
+                else -> close
+            }
+        }
+    }
+
+    /** The next of these at or after each letter. */
+    val angle by lazy(NONE) { nextOf { it == '>' || it == '\n' } }
+    val quote by lazy(NONE) { nextOf { it == '\'' } }
+    val quotes by lazy(NONE) { nextOf { it == '"' } }
+    val round by lazy(NONE) { nextOf { it == ')' } }
+    val written by lazy(NONE) { nextOf { it != ' ' && it != '\t' } }
+
+    private inline fun nextOf(wanted: (Char) -> Boolean) = places { at -> if (wanted(src[at])) at else this[at + 1] }
+
+    private val closers = HashMap<Pair<Char, Int>, Places>()
+
+    /** In an emphasis of [run] marks [c]: the first later run of exactly as many after no space, else the start of the
+     * last [run] marks of the first longer one. */
+    fun closer(c: Char, run: Int) = closers.getOrPut(c to run) {
+        val longer = Places()
+        val exact = Places()
+        var marks = 0
+        for (at in to - 1 downTo from) {
+            marks = if (src[at] == c) marks + 1 else 0
+            val after = at + marks
+            val closes = marks > 0 && at > from && !src[at - 1].isWhitespace() && (c != '_' || after == to || !src[after].isLetterOrDigit())
+            val next = when (src[at]) {
+                '\\' -> at + 2
+                '`' -> code[at]
+                c -> after
+                else -> at + 1
+            }
+            exact[at] = if (closes && marks == run) at else exact[next]
+            longer[at] = if (closes && marks > run && c != '~') after - run else longer[next]
+        }
+        for (at in from until to) if (exact[at] == to) exact[at] = longer[at]
+        exact
+    }
 }
 
 /** The spans of a block's text. */
@@ -444,6 +546,7 @@ private class Inline(val src: String, val open: Boolean) {
     private fun parse(start: Int, end: Int, style: Style, links: Boolean, depth: Int) {
         val nests = depth < ChatMarkdown.DEEPEST
         val openEnd = open && end == src.length
+        val ends by lazy(NONE) { Ends(src, start, end) }
         val text = StringBuilder()
         var i = start
         while (i < end) {
@@ -455,11 +558,11 @@ private class Inline(val src: String, val open: Boolean) {
             }
             if (c == '`') {
                 val run = run(i, end, '`')
-                val close = codeEnd(i + run, end, run)
-                if (close != null) {
+                val past = ends.code[i]
+                if (past > i + run) {
                     emit(text, style); text.clear()
-                    emit(codeText(src.substring(i + run, close)), style.copy(code = true))
-                    i = close + run
+                    emit(codeText(src.substring(i + run, past - run)), style.copy(code = true))
+                    i = past
                     continue
                 }
                 if (openEnd) {
@@ -474,7 +577,7 @@ private class Inline(val src: String, val open: Boolean) {
             }
             if (links && nests && (c == '[' || (c == '!' && i + 1 < end && src[i + 1] == '['))) {
                 val image = c == '!'
-                val link = link(if (image) i + 1 else i, end)
+                val link = link(if (image) i + 1 else i, end, ends)
                 if (link != null) {
                     emit(text, style); text.clear()
                     val (labelEnd, target, after) = link
@@ -486,19 +589,19 @@ private class Inline(val src: String, val open: Boolean) {
                     i = after
                     continue
                 }
-                if (openEnd && c == '[' && (i == 0 || !word(src[i - 1])) && unended(i, end)) {
+                if (openEnd && c == '[' && (i == 0 || !word(src[i - 1])) && unended(i, end, ends)) {
                     // A link still being written: its label so far, to "".
                     emit(text, style); text.clear()
-                    val close = labelEnd(i, end) ?: end
-                    parse(i + 1, close, style.copy(link = ""), links = false, depth = depth + 1)
+                    parse(i + 1, ends.label[i + 1], style.copy(link = ""), links = false, depth = depth + 1)
                     return
                 }
             }
             if (links && c == '<') {
-                val close = src.indexOf('>', i + 1).takeIf { it in (i + 1) until end }
-                if (close != null) {
+                var close = i + 1
+                while (close < end && src[close] != '<' && src[close] != '>' && !src[close].isWhitespace()) close++
+                if (close < end && src[close] == '>') {
                     val inside = src.substring(i + 1, close)
-                    if (Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+").matches(inside)) {
+                    if (ADDRESS.matches(inside)) {
                         emit(text, style); text.clear()
                         emit(inside, style.copy(link = inside))
                         i = close + 1
@@ -520,14 +623,14 @@ private class Inline(val src: String, val open: Boolean) {
                 val opens = nests && (if (c == '~') run == 2 else run in 1..3) && i + run < end && !src[i + run].isWhitespace() &&
                     (c != '_' || i == 0 || !word(src[i - 1]))
                 if (opens) {
-                    val close = closer(i + run, end, c, run)
+                    val close = ends.closer(c, run)[i + run]
                     val inner = when {
                         run == 3 -> style.copy(bold = true, italic = true)
                         c == '~' -> style.copy(strike = true)
                         run == 2 -> style.copy(bold = true)
                         else -> style.copy(italic = true)
                     }
-                    if (close != null) {
+                    if (close < end) {
                         emit(text, style); text.clear()
                         parse(i + run, close, inner, links, depth + 1)
                         i = close + run
@@ -564,113 +667,30 @@ private class Inline(val src: String, val open: Boolean) {
         else text
     }
 
-    /** Where a code span of [run] backticks ends: the next run of exactly as many. */
-    private fun codeEnd(from: Int, end: Int, run: Int): Int? {
-        var j = from
-        while (j < end) {
-            if (src[j] == '`') {
-                val r = run(j, end, '`')
-                if (r == run) return j
-                j += r
-            } else j++
-        }
-        return null
-    }
-
-    /** The first later run of exactly [run] marks after no space, else the start of the last [run] marks of the first longer one. */
-    private fun closer(from: Int, end: Int, c: Char, run: Int): Int? {
-        var j = from
-        var longer: Int? = null
-        while (j < end) {
-            val ch = src[j]
-            if (ch == '\\' && j + 1 < end) { j += 2; continue }
-            if (ch == '`') {
-                val r = run(j, end, '`')
-                val close = codeEnd(j + r, end, r)
-                j = if (close != null) close + r else j + r
-                continue
-            }
-            if (ch == c) {
-                val r = run(j, end, c)
-                val after = j + r
-                val valid = j > from && !src[j - 1].isWhitespace() && (c != '_' || after >= end || !word(src[after])) &&
-                    (c != '~' || r == 2)
-                if (valid && r == run) return j
-                if (valid && r > run && longer == null && c != '~') longer = j + r - run
-                j = after
-                continue
-            }
-            j++
-        }
-        return longer
-    }
-
     /** `[label](target "title")`: the label's end, the target, and the index after it. */
-    private fun link(open: Int, end: Int): Triple<Int, String, Int>? {
-        val close = labelEnd(open, end) ?: return null
-        var j = close + 1
-        if (j >= end || src[j] != '(') return null
-        j++
-        while (j < end && (src[j] == ' ' || src[j] == '\t')) j++
-        val target: String
-        if (j < end && src[j] == '<') {
-            val gt = src.indexOf('>', j + 1)
-            if (gt < 0 || gt >= end || src.substring(j + 1, gt).contains('\n')) return null
-            target = src.substring(j + 1, gt)
-            j = gt + 1
-        } else {
-            var depth = 0
-            val from = j
-            while (j < end) {
-                val ch = src[j]
-                if (ch == '\\' && j + 1 < end) { j += 2; continue }
-                if (ch.isWhitespace()) break
-                if (ch == '(') depth++
-                if (ch == ')') { if (depth == 0) break; depth-- }
-                j++
-            }
-            target = src.substring(from, j)
-        }
-        while (j < end && (src[j] == ' ' || src[j] == '\t')) j++
+    private fun link(open: Int, end: Int, ends: Ends): Triple<Int, String, Int>? {
+        val close = ends.label[open + 1]
+        if (close + 1 >= end || src[close + 1] != '(') return null
+        var j = ends.written[close + 2]
+        val angled = j < end && src[j] == '<'
+        val first = if (angled) j + 1 else j
+        val last = if (angled) ends.angle[first] else ends.target[first]
+        if (angled && (last == end || src[last] == '\n')) return null
+        j = ends.written[if (angled) last + 1 else last]
         if (j < end && (src[j] == '"' || src[j] == '\'')) {
-            val quote = src[j]
-            val stop = src.indexOf(quote, j + 1)
-            if (stop < 0 || stop >= end) return null
-            j = stop + 1
-            while (j < end && (src[j] == ' ' || src[j] == '\t')) j++
+            val stop = (if (src[j] == '"') ends.quotes else ends.quote)[j + 1]
+            if (stop == end) return null
+            j = ends.written[stop + 1]
         }
         if (j >= end || src[j] != ')') return null
-        return Triple(close, target, j + 1)
-    }
-
-    /** The ] that closes the [ at [open], brackets inside balanced, code and escapes skipped. */
-    private fun labelEnd(open: Int, end: Int): Int? {
-        var depth = 0
-        var j = open + 1
-        while (j < end) {
-            val ch = src[j]
-            when {
-                ch == '\\' && j + 1 < end -> { j += 2; continue }
-                ch == '`' -> {
-                    val r = run(j, end, '`')
-                    val close = codeEnd(j + r, end, r)
-                    j = if (close != null) close + r else j + r
-                    continue
-                }
-                ch == '[' -> depth++
-                ch == ']' -> { if (depth == 0) return j; depth-- }
-            }
-            j++
-        }
-        return null
+        return Triple(close, src.substring(first, last), j + 1)
     }
 
     /** A link that runs into the end: its label or its target has not ended. */
-    private fun unended(open: Int, end: Int): Boolean {
-        val close = labelEnd(open, end) ?: return true
+    private fun unended(open: Int, end: Int, ends: Ends): Boolean {
+        val close = ends.label[open + 1]
         if (close + 1 >= end) return true
-        if (src[close + 1] != '(') return false
-        return src.indexOf(')', close + 2).let { it < 0 || it >= end }
+        return src[close + 1] == '(' && ends.round[close + 2] == end
     }
 
     /** A bare http:// or https:// address at [at], without what ends a sentence after it. */
@@ -680,25 +700,29 @@ private class Inline(val src: String, val open: Boolean) {
             src.startsWith("http://", at) -> 7
             else -> return null
         }
-        var j = at + scheme
-        while (j < end && !src[j].isWhitespace() && src[j] != '<') j++
-        var address = src.substring(at, j)
-        while (address.length > scheme) {
-            val last = address.last()
-            if (last in ".,:;!?'\"*_~") { address = address.dropLast(1); continue }
-            if (last == ')' && address.count { it == ')' } > address.count { it == '(' }) { address = address.dropLast(1); continue }
-            break
+        val from = at + scheme
+        var j = from
+        // The ) in it that it did not open.
+        var closed = 0
+        while (j < end && !src[j].isWhitespace() && src[j] != '<') {
+            if (src[j] == ')') closed++ else if (src[j] == '(') closed--
+            j++
         }
-        return address.takeIf { it.length > scheme }
+        while (j > from && (src[j - 1] in ".,:;!?'\"*_~" || src[j - 1] == ')' && closed > 0)) {
+            if (src[j - 1] == ')') closed--
+            j--
+        }
+        return if (j > from) src.substring(at, j) else null
     }
 
     private fun merge(spans: List<MdSpan>): List<MdSpan> {
         val merged = ArrayList<MdSpan>()
-        for (span in spans) {
-            if (span.text.isEmpty()) continue
-            val last = merged.lastOrNull()
-            if (last != null && last.sameStyle(span)) merged[merged.lastIndex] = last.copy(text = last.text + span.text)
-            else merged.add(span)
+        var at = 0
+        while (at < spans.size) {
+            val first = spans[at]
+            val text = StringBuilder()
+            while (at < spans.size && spans[at].sameStyle(first)) text.append(spans[at++].text)
+            merged.add(first.copy(text = text.toString()))
         }
         return merged
     }
