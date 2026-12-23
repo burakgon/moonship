@@ -40,6 +40,8 @@ order can change. Tell us in an
   inside the folder and no more than 200 MB of new files, so taking a turn
   back leaves those as they are. A folder outside Git, or one whose
   repository is the whole home folder, has no checkpoints.
+- What an agent in a terminal changed while another worked in the same folder
+  stays as it is when you go back: nobody can tell which of them it was.
 - Point at Elements does not reach inside a frame of another site, such as a
   video or a payment form.
 - The keys of a place, as against a menu command’s, can’t be changed yet.

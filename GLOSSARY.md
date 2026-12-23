@@ -247,7 +247,7 @@ Drawing on a picture before it goes to an Agent; the marked picture takes the pl
 _Avoid_: annotate, edit (for the user's word)
 
 **Checkpoint**:
-The files of a **Chat**'s folder as a turn began or ended, kept as a Git tree under refs of Moonship's own, out of the user's way (ADR-0031).
+The files of a folder as a turn of an Agent there began or ended, in a **Chat** or in its **Terminal**, kept as a Git tree under refs of Moonship's own, out of the user's way (ADR-0031).
 _Avoid_: snapshot, savepoint, backup
 
 **Edit from Here**:

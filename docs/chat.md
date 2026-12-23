@@ -548,6 +548,41 @@ has no `turn`; a message sent into a running turn has it.
             turn typed in the Terminal form comes in whole once the chat is back, with no `before` and a note that
             says so ("it was typed in the Terminal, where its files are not kept as a turn begins."); the files are
             kept then for the turns after it. Where the folder is in no Git repository, the hello has `"git":false`.
+            The turns of a conversation that goes on in its Terminal have a `checkpoint` too (0.38), `files`, `add` and
+            `del` with it, also those that ran while nobody read it: "The files of agents in Terminals" below. What
+            has no `before` says so in `why` alone, with no note.
+
+### The files of agents in Terminals
+
+The files of a turn of Claude Code, Codex, Pi or Antigravity in a Terminal are kept whether or not anybody has the
+conversation open (0.38), in the store of the chats' own checkpoints, under `refs/moonship/checkpoints/AGENT-SESSION`.
+`moonship chat keep`, one program beside the Core, keeps them. The Core starts it with the first agent that works, tells
+it on standard input who begins to work and who rests, a line of JSON each, and lets it go five minutes after the last.
+It ends by itself once it did what it was told; the next one, also a new version's, waits for that and goes on. No agent
+waits for it, and nothing it does is in the Core's own loop.
+
+What it knows is a **stretch of work**, from an agent's first sign that it works to the one that it rests, with what it
+asks in between: `<state>/chats/files/AGENT-SESSION.json`, `{"stretches":[…]}`, the newest 200, each with the Terminal,
+the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `then`, `base`, `files`, `add`, `del` as a
+turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
+conversation finds the stretches of a turn by the times the agent's own record gives it.
+
+- `before` is the folder as it was looked at right after the work began. What changed by then, or right after its end
+  before that was looked at, is named in `unsure`: whose change it was nobody can tell, so it stays where files go back.
+  When a file last changed is told by the time the system keeps of it (`ctime`), which no program sets. Looked at later
+  than two seconds after the beginning with a file changed since, it has no `before`.
+- A message sent from the chat waits for its files at most five seconds, as in a chat; they are its turn's `before`. An
+  agent's own program can hold one typed there the same way, where it begins a turn: `moonship chat keep AGENT SESSION`,
+  run in the conversation's folder, says nothing and ends with 0 once they are kept, after four and a half seconds at
+  the latest, and at once where none are kept. After one that took longer, none waits there for five minutes.
+- `why`, where a turn has no `before`: "its files were not yet kept when it began.", "its files were not kept when it
+  began, and some had changed since they last were.", "another agent worked in this folder at the same time.", "you ran a
+  command while it worked.", "it worked in another folder.", "its files were not kept when it ended.", or why none are
+  kept in that folder at all. What it changed is shown all the same. A turn nothing is known of, as one of an earlier
+  version, has no `checkpoint`.
+- Going back takes only what the turns that go had changed. A file that changed after one of them ended, before the next
+  began or since the last, stays as it is and is named, and so does one that is `unsure`. A copy of the conversation that
+  a going back opened has the stretches of the turns it came with.
 
 ### What a client asks
 
@@ -720,7 +755,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      put back first and the error says how that went.
                                                                      A note `back-…` says what
                                                                      happened, with the action `undo`; refused while it
-                                                                     works, asks, or goes on in its Terminal
+                                                                     works or asks. In a conversation that goes on in
+                                                                     its Terminal (0.38) only what the turns that go
+                                                                     had changed goes back, file by file: what changed
+                                                                     since or between them stays and is named, and so
+                                                                     does what changed in one whose files are not all
+                                                                     known
     {"key","do":"undo"}                                              the last going back, while no message was sent
                                                                      since (also the note's `undo`); its files only
                                                                      where each is still as the going back left it: a

@@ -31,6 +31,7 @@ Claude Code, Codex, Pi and Antigravity have two looks. In a **terminal** you wor
 | Pi | Model and effort are changed in the terminal, and what it asks is answered there |
 | Antigravity | From the first message on. Model and mode are changed in the terminal |
 
+In a folder with a Git repository, the chat shows under each turn what it changed, also of turns that ran while no chat was open. Where the agent goes back to before a message, the files its turns changed can go back too. A file you changed since stays as it is, and the chat names it. All of them stay, and it says why, where another agent worked in the folder at the same time, or you ran a command with `!` meanwhile.
 
 **To start as a chat**, for Codex from version 0.156, choose **Chat** beside **Open as** in the card under **+**, or **Chat** beside the agent on the **New Work** page. Once an agent started so, the next ones open so too. A chat started this way has the terminal for itself. It writes its answers word by word, and you can change model, effort and mode under the field. **Terminal** at the end of the tabs starts the agent’s own program with the same conversation, and **Chat** comes back to it. While the agent works or waits for an answer, Moonship asks before it stops it. Codex is not stopped at all: its own program joins the conversation as it goes on, and the chat takes it back the same way. Codex asks about a folder of a repository you have not trusted before it starts, as it does in a terminal, and what its sub-agents ask is answered in the chat.
 

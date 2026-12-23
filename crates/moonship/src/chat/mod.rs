@@ -58,7 +58,7 @@ const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
-       moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL
+       moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL | keep AGENT SESSION
        moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
 
 /// The agents a chat can be held with, by the names clients use: those of
