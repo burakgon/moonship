@@ -565,9 +565,9 @@ fn last_message(client: &mut Client) -> String {
 
 /// Five messages, 0.1 s apart, typed in the Terminal while its chat `asks`
 /// for something, again until it is done or cannot be any more (`false`),
-/// from `after` they began: every one arrives, once and in its order, in one
-/// of the two conversations. Whether it was done while they were typed.
-fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, mut asks: impl FnMut() -> Option<bool>) -> bool {
+/// from `after` they began: every one is among what `arrived`, once and in
+/// its order. Whether it was done while they were typed.
+fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, arrived: impl Fn() -> Vec<String>, mut asks: impl FnMut() -> Option<bool>) -> bool {
     let words: Vec<String> = (0..5).map(|n| format!("{name}{n}")).collect();
     let mut keys = Keys::of(ms, id);
     let typed = words.clone();
@@ -586,7 +586,7 @@ fn typed_meanwhile(ms: &Moonship, id: &str, name: &str, after: Duration, mut ask
         }
     };
     types.join().unwrap();
-    let arrived = || heard(ms).into_iter().map(|(_, words)| words).filter(|words| words.contains(name)).collect::<Vec<_>>();
+    let arrived = || arrived().into_iter().filter(|words| words.contains(name)).collect::<Vec<_>>();
     let deadline = Instant::now() + Duration::from_secs(5);
     while arrived().len() < words.len() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -604,11 +604,12 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
         let ms = lab();
         let (id, mut client, _) = codex(&ms, &[], &["first", "second"]);
         let mut raced = 0;
+        let arrived = || heard(&ms).into_iter().map(|(_, words)| words).collect();
         for round in 0..rounds() {
             let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
             let at_once = Duration::from_millis((round * 11 + of * 5) as u64 % 30);
             let to = last_message(&mut client);
-            raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, || {
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, arrived, || {
                 back(&mut client, &to).1.contains(r#""ok":true"#).then_some(true)
             }));
             // Quiet, then back once more, for Undo.
@@ -622,7 +623,7 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
                 assert!(Instant::now() < deadline, "{answer}");
                 std::thread::sleep(Duration::from_millis(20));
             }
-            raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, || {
+            raced += usize::from(typed_meanwhile(&ms, &id, &format!("u{round}x"), at_once, arrived, || {
                 let answer = client.ask(r#"{"do":"undo"}"#);
                 // A message that arrived before it leaves nothing to undo.
                 if answer.contains("nothing to undo") { Some(false) } else { answer.contains(r#""ok":true"#).then_some(true) }
@@ -635,4 +636,74 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
     let all = terminals * rounds() * 2;
     println!("{raced} of {all} were done while someone typed");
     assert!(raced * 3 >= all, "{raced} of {all} raced");
+}
+
+/// What the person said in the conversations the agent of `ms` keeps in
+/// `folder` of its home, in the order it was written down: `before` and
+/// `after` stand around the words of one there.
+fn said_in(ms: &Moonship, folder: &str, before: &str, after: &str) -> Vec<String> {
+    let (mut folders, mut found) = (vec![ms.dir.join("home").join(folder)], Vec::new());
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "jsonl") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                found.extend(text.lines().filter_map(|line| Some(line.split_once(before)?.1.split_once(after)?.0.to_owned())));
+            }
+        }
+    }
+    found
+}
+
+/// Messages from the chat go into the prompt of Claude Code and of Pi while
+/// a person types there: none is in another, and none is lost. Pi cannot put
+/// aside what stands in its prompt: one for which there was no moment
+/// without is not sent, and says so.
+#[test]
+fn a_message_from_the_chat_and_what_a_person_types_meanwhile_are_never_mixed() {
+    let ms = agents();
+    let claude = super::follow::claude_terminal(&ms);
+    say(&ms, &claude, "box", "boxed", 1);
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    // It reads its keys while it works, as Pi does.
+    told(&ms, "pi-quick", "");
+    let pi = ms.open(&["pi"]);
+    ms.wait_for_screen(&pi, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    talks(&ms, &claude);
+    talks(&ms, &pi);
+    let race = |id: &str, agent: &str, arrived: &(dyn Fn() -> Vec<String> + Sync)| {
+        let (mut client, _) = Client::reach(&ms, id);
+        let mut went = 0;
+        for round in 0..rounds() {
+            let name = format!("{agent}{round}x");
+            let after = Duration::from_millis((round * 31) as u64 % 130);
+            let mut sent = Vec::new();
+            typed_meanwhile(&ms, id, &name, after, arrived, || {
+                let words = format!("chat {agent}{round}-{}", sent.len());
+                sent.push((super::claude::send(&mut client, &words), words));
+                (sent.len() == 3).then_some(true)
+            });
+            // What became of each, as the chat shows it.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let page = loop {
+                let page = client.ask(r#"{"do":"page","count":200}"#);
+                if sent.iter().all(|(id, _)| item(&page, id).is_some_and(|item| item.contains(r#""state":"sent""#) || item.contains(r#""state":"failed""#))) {
+                    break page;
+                }
+                assert!(Instant::now() < deadline, "{page}");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            let unsent = |id: &str| item(&page, id).is_some_and(|item| item.contains(r#""why":"There is unsent text in the Terminal's own prompt.""#));
+            let all: Vec<&String> = sent.iter().filter(|(id, _)| !unsent(id)).map(|(_, words)| words).collect();
+            went += all.len();
+            assert_eq!(arrived().iter().filter(|words| words.contains(&format!("chat {agent}{round}-"))).collect::<Vec<_>>(), all, "each once, whole and in its order: {page}");
+        }
+        println!("{agent}: {went} of {} went while someone typed", rounds() * 3);
+        assert!(went > 0, "none went into {agent}");
+    };
+    std::thread::scope(|threads| {
+        threads.spawn(|| race(&claude, "claude", &|| said_in(&ms, ".claude/projects", r#""message":{"content":""#, r#"","role":"user""#)));
+        threads.spawn(|| race(&pi, "pi", &|| said_in(&ms, ".pi/agent/sessions", r#""content":[{"text":""#, r#"","type":"text"}],"role":"user""#)));
+    });
 }

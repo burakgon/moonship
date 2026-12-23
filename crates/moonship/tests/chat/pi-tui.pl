@@ -99,7 +99,7 @@ while (sysread(STDIN, my $byte, 1)) {
         }
         status('working');
         entry({ type => 'message', message => { role => 'user', content => [{ type => 'text', text => $text }] } });
-        select(undef, undef, undef, 0.2);
+        select(undef, undef, undef, -e "$ENV{HOME}/pi-quick" ? 0.002 : 0.2);
         entry({ type => 'message', message => { role => 'assistant', content => [{ type => 'text', text => "You said: $text" }], stopReason => 'stop', provider => 'stand', model => 'neon' } });
         $last = "You said: $text";
         status('done');

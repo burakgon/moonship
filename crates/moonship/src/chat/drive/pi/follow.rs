@@ -9,6 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
+use crate::chat::drive::alone;
 use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
@@ -51,6 +52,8 @@ struct Out {
     until: Instant,
     /// When it was given to this program.
     since: Instant,
+    /// Since when words of the person's stand in the prompt before it.
+    unsent: Option<Instant>,
     /// Why it waits, told its client once: Pi is stopped in its shell, or
     /// behind another program; and since when.
     behind: Option<(String, Instant)>,
@@ -465,6 +468,14 @@ impl Follow {
                     return self.next_at(now);
                 };
                 if !draft.trim().is_empty() {
+                    // Being typed, they may go in a moment: the keys go on
+                    // to them, and this looks again.
+                    if now < *self.out[0].unsent.get_or_insert(now) + alone::TRIES {
+                        self.watch.let_go();
+                        let out = &mut self.out[0];
+                        (out.step, out.at) = (Step::Waits, worked(now, began) + alone::AGAIN);
+                        return;
+                    }
                     let out = self.out.pop_front();
                     if let Some(out) = out {
                         self.failed(out, "There is unsent text in the Terminal's own prompt.");
@@ -649,7 +660,7 @@ impl Driver for Follow {
         }
         let now = Instant::now();
         self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, since: now, behind: None });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, since: now, unsent: None, behind: None });
         Ok(false)
     }
 
@@ -666,7 +677,7 @@ impl Driver for Follow {
         }
         let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
         let now = Instant::now();
-        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, since: now, behind: None });
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, since: now, unsent: None, behind: None });
         Ok(Some(J::obj()))
     }
 
@@ -781,7 +792,7 @@ mod line {
         follow.clients(1);
         // Refused at its paste: Pi is stopped in its shell.
         let behind = Some((crate::wire::held("Pi", 7), start));
-        follow.out.push_back(Out { id: String::new(), key: String::new(), text: "!make".into(), files: Vec::new(), words: "!make".into(), step: Step::Waits, at: start, until: start, since: start, behind });
+        follow.out.push_back(Out { id: String::new(), key: String::new(), text: "!make".into(), files: Vec::new(), words: "!make".into(), step: Step::Waits, at: start, until: start, since: start, unsent: None, behind });
         let mut now = start;
         let ran = loop {
             follow.tick(now);

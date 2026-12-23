@@ -22,9 +22,9 @@ use std::time::{Duration, Instant};
 use vt::Screen;
 
 /// Between two tries where the prompt was not ready: the keys go on in it.
-const AGAIN: Duration = Duration::from_millis(70);
+pub const AGAIN: Duration = Duration::from_millis(70);
 /// How long it is tried.
-const TRIES: Duration = Duration::from_secs(2);
+pub const TRIES: Duration = Duration::from_secs(2);
 /// How often the screen is read while something goes in.
 const STEP: Duration = Duration::from_millis(20);
 /// How long the program has for its sign after what was typed last. The Core
