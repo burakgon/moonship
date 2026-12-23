@@ -23,13 +23,18 @@ const TOLD: &str = r#"{"agent":"claude","name":"Claude Code"}
 /// Orbit on a branch with an open pull request, its chat in front: the
 /// chat's Terminal, and the window.
 fn at_orbit(host: &Client, script: &str) -> (String, App) {
+    at_orbit_in(host, script, App::start)
+}
+
+/// As `at_orbit`, in the window `start` starts.
+fn at_orbit_in(host: &Client, script: &str, start: fn(&Client, &[&str]) -> App) -> (String, App) {
     install_in(host, "gh", GH);
     at_github(host);
     let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let chat = play(host, script);
     host.ok(&["focus", &chat]);
-    let mut app = App::start(host, &["app", "--control"]);
+    let mut app = start(host, &["app", "--control"]);
     app.ask("resize 1600 900");
     app.ask("page on");
     app.ask("focus in");
@@ -110,7 +115,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_bell() {
 #[test]
 fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification() {
     let host = Client::new();
-    let (chat, mut app) = at_orbit(&host, TOLD);
+    let (chat, mut app) = at_orbit_in(&host, TOLD, App::notified);
     let atlas = terminal_in(&host, "Atlas", "Shell");
     until(|| app.row("local.Atlas").is_some());
     app.click("workspace local.Atlas");
@@ -130,7 +135,7 @@ fn news_of_a_pull_request_opens_it_in_its_own_tab_from_the_systems_notification(
 #[test]
 fn a_pull_request_comes_in_front_of_an_open_file_or_diff() {
     let host = Client::new();
-    let (chat, mut app) = at_orbit(&host, TOLD);
+    let (chat, mut app) = at_orbit_in(&host, TOLD, App::notified);
     app.ask("notify-auth granted");
     let changes = |app: &mut App, _: &str| app.click("ship next");
     let view = |app: &mut App, _: &str| {
@@ -219,7 +224,7 @@ fn a_notification_of_another_computer_leads_to_what_it_tells_of_there() {
     at_github(&pair.there);
     terminal_in(&pair.there, "Orbit", "Shell");
     let chat = play(&pair.there, TOLD);
-    let mut app = App::start(&pair.here, &["app", "--control"]);
+    let mut app = App::notified(&pair.here, &["app", "--control"]);
     app.ask("resize 1600 900");
     app.ask("page on");
     app.ask("focus in");

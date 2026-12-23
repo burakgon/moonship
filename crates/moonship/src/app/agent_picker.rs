@@ -3223,7 +3223,7 @@ fn draw_key(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, end: i32, words: &str
 }
 
 /// A value of the model or effort column: the one that holds with a tick, as
-/// in a menu, on the hover's colour; the one the arrows are on on the tab's.
+/// in a menu, on the hover's colour; the one that has the keys on the tab's.
 fn draw_option(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, choice: &Choice, keys: bool, hover: bool) {
     let c = &theme.chrome;
     // What is said of it under its name, where the row is that high.

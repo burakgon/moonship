@@ -1136,6 +1136,9 @@ mod made_up;
 #[path = "versions/stand_ins.rs"]
 mod stand_ins;
 
+#[cfg(target_os = "macos")]
+#[path = "harness/bundle.rs"]
+mod bundle;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]
@@ -1198,6 +1201,28 @@ impl App {
                 .command(args)
                 .env("PATH", format!("{}:/usr/bin:/bin", client.0.display())),
         )
+    }
+
+    /// As `start`, with the notifications of the system: a Mac has them for
+    /// a program in an app's bundle alone.
+    fn notified(client: &Client, args: &[&str]) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let app = client.0.join("Moonship.app");
+            bundle::make_bundle(&app, env!("CARGO_PKG_VERSION"), bundle::BUNDLE_ID);
+            let mut command = Command::new(app.join("Contents/MacOS/moonship"));
+            let like = client.command(args);
+            command.args(like.get_args());
+            for (name, value) in like.get_envs() {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
+            }
+            Self::launch(command.env("PATH", format!("{}:/usr/bin:/bin", client.0.display())))
+        }
+        #[cfg(not(target_os = "macos"))]
+        Self::start(client, args)
     }
 
     fn launch(command: &mut Command) -> Self {
