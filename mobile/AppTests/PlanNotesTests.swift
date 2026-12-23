@@ -1,5 +1,6 @@
 import Foundation
 import MoonshipBridge
+import SwiftUI
 import Testing
 import UIKit
 
@@ -501,6 +502,40 @@ import UIKit
         #expect(plan.under(3...3).map(\.span) == [3...3, 4...4])
         #expect(plan.under(6...6).map(\.span) == [3...6] && plan.under(8...8).map(\.span) == [8...9])
         #expect(plan.under(5...5).isEmpty && plan.under(1...1).isEmpty)
+    }
+
+    /// The ground of the lines with a note begins at one edge, however far in their words stand.
+    @Test func theGroundOfLinesWithANoteBeginsAtOneEdge() throws {
+        let source = "one\n\n- two\n  - three\n    1. four\n\n> five\n>\n> - six"
+        let read = ChatMarkdown.placed(source)
+        let notes = try [1, 3, 4, 5, 7, 9].map { line in
+            try #require(PlanNote(on: line...line, of: "p", saying: source, asked: "a", text: "x"))
+        }
+        let plan = PlanLines(
+            notes: notes, starts: PlanLines.starts(read.blocks, read.places), takes: false, press: { _ in },
+            add: { _ in }, edit: { _ in }, delete: { _ in })
+        let view = ChatMarkdownView(blocks: read.blocks, places: read.places).environment(\.planLines, plan)
+            .frame(width: 300).padding(40).background(.white).environment(\.colorScheme, .light)
+        let picture = try #require(ImageRenderer(content: view).cgImage)
+        let (wide, high) = (picture.width, picture.height)
+        var pixels = [UInt8](repeating: 0, count: wide * high * 4)
+        pixels.withUnsafeMutableBytes { into in
+            CGContext(
+                data: into.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )?.draw(picture, in: CGRect(x: 0, y: 0, width: wide, height: high))
+        }
+        // The first pixel of each ground: as light as the page, and blue.
+        var (edges, within) = ([Int](), false)
+        for row in 0..<high {
+            let first = (0..<wide).first { column in
+                let pixel = (row * wide + column) * 4
+                return pixels[pixel + 2] > 250 && pixels[pixel] < 240
+            }
+            if let first { edges = within ? edges.dropLast() + [min(edges.last ?? first, first)] : edges + [first] }
+            within = first != nil
+        }
+        #expect(edges == Array(repeating: 32, count: 6), "\(edges)")
     }
 
     @Test func theLinesToChooseFromAreThoseOfTheWholeBlock() {

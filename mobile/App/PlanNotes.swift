@@ -3,6 +3,10 @@ import SwiftUI
 
 /// What the blocks of a plan know of the notes on its lines.
 struct PlanLines {
+    /// The column that all of them stand in: the ground of a line with a note
+    /// begins at its edge, however far in the line's words stand.
+    static let column = "plan"
+
     let notes: [PlanNote]
     /// The first line of each of its blocks that holds no others, in order.
     let starts: [Int]
@@ -83,7 +87,6 @@ struct PlanBlock<Block: View>: View {
     let lines: ClosedRange<Int>
     @ViewBuilder let block: Block
     @Environment(\.planLines) private var plan
-    @Environment(\.chatInset) private var inset
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -91,8 +94,11 @@ struct PlanBlock<Block: View>: View {
                 .background {
                     if plan?.notes.contains(where: { $0.span.overlaps(lines) }) == true {
                         // Over the whole row, a list's mark with it.
-                        RoundedRectangle(cornerRadius: 8).fill(Brand.blue.opacity(0.13))
-                            .padding(.leading, -inset - 8).padding(.trailing, -8).padding(.vertical, -3)
+                        GeometryReader { block in
+                            RoundedRectangle(cornerRadius: 8).fill(Brand.blue.opacity(0.13))
+                                .padding(.leading, -block.frame(in: .named(PlanLines.column)).minX - 8)
+                                .padding(.trailing, -8).padding(.vertical, -3)
+                        }
                     }
                 }
                 .contentShape(.rect)

@@ -17,6 +17,7 @@ struct ChatMarkdownView: View {
 
     var body: some View {
         ChatBlocks(blocks: blocks, said: said, places: places).environment(\.drawingShare, share)
+            .coordinateSpace(.named(PlanLines.column))
     }
 
     /// How much smaller all that is drawn in it is than its words ask for:

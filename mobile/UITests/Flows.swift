@@ -6270,10 +6270,14 @@ final class Flows: XCTestCase {
         let keys = app.keyboards.firstMatch
         XCTAssertTrue(keys.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(element("plan-note-save").isEnabled)
+        capture("The lines over the keyboard", fold: false)
+        let ground = app.otherElements["inputView"].firstMatch
+        let edge = [keys, ground].filter { $0.exists && !$0.frame.isEmpty }.map(\.frame.minY).min() ?? 0
+        XCTAssertLessThanOrEqual(words.frame.maxY, edge, "The field stands over the keyboard")
+        XCTAssertTrue(line.isHittable && line.frame.maxY <= words.frame.minY, "The line stands over the field")
         app.typeText("Only on 429 and 5xx.")
         capture("A note on a line", fold: false)
         XCTAssertTrue(line.isHittable && line.frame.maxY <= words.frame.minY, "The line stands over the field")
-        XCTAssertLessThanOrEqual(words.frame.maxY, keys.frame.minY, "The field stands over the keyboard")
         button("plan-note-save").tap()
         // It stands under its line, and the card leads with it.
         let first = said("Your note · line 6 · not sent")
