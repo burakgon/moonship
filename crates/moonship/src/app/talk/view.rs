@@ -1617,7 +1617,7 @@ impl Talk {
                         let _ = writeln!(out, "talk-table-copy {} {} {} {} {}", row.id, x + px(text_left(row) + dx), y + px(text_top(row) + dy), px(*width), px(*height));
                     }
                 }
-                super::drawing::describe(laid, x + px(text_left(row)), y + px(text_top(row)), scale, out);
+                super::drawing::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
             }
         }
     }

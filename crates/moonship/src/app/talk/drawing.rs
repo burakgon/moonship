@@ -915,33 +915,39 @@ fn under(line: &Line) -> f64 {
     }
 }
 
-/// The drawings of a text and the words that go with them, for the control
-/// channel: where each lies, the text being at (`x`, `y`).
-pub fn describe(laid: &Laid, x: i32, y: i32, scale: f64, out: &mut String) {
+/// The drawings of item `id`'s text and the words that go with them, for
+/// the control channel: where each lies, the text being at (`x`, `y`).
+pub fn describe(laid: &Laid, id: &str, x: i32, y: i32, scale: f64, out: &mut String) {
     use std::fmt::Write as _;
     let px = |v: f64| (v * scale).round() as i32;
-    let mut say = |name: &str, [left, top, width, height]: [f64; 4], what: &str| {
-        let _ = writeln!(out, "talk-{name} {} {} {} {} {what}", x + px(left), y + px(top), px(width), px(height));
+    let mut say = |name: String, [left, top, width, height]: [f64; 4], what: &str| {
+        let line = format!("talk-{name} {} {} {} {} {what}", x + px(left), y + px(top), px(width), px(height));
+        let _ = writeln!(out, "{}", line.trim_end());
     };
     for line in &laid.lines {
         for (run, drawn) in line.runs.iter().filter_map(|run| Some((run, run.drawn.as_ref()?))) {
             let list = drawn.one.list().unwrap_or_default();
             let state = if drawn.one.shown() { "painted" } else { "being painted" };
             let words: String = list.words().chars().take(120).collect();
-            say("drawing", [line.x + run.x, line.y, drawn.width, line.height], format!("{} {state} {words}", list.kind).trim_end());
+            say(format!("drawing {id}"), [line.x + run.x, line.y, drawn.width, line.height], &format!("{} {state} {words}", list.kind));
         }
     }
     for deco in &laid.decos {
-        if let Deco::Does { x, y, width, height, press } = deco {
-            say("drawing-button", [*x, *y, *width, *height], press.does.word());
+        match deco {
+            Deco::Does { x, y, width, height, press } => {
+                let word = press.does.word().to_lowercase().replace(' ', "-");
+                say(format!("drawing-button {id}/{word}"), [*x, *y, *width, *height], "");
+            }
+            Deco::Word { x, y, width, height, text, .. } if text.starts_with("Not drawn") => say(format!("drawing-not {id}"), [*x, *y, *width, *height], text),
+            _ => {}
         }
     }
     for (at, _) in &laid.drawings.copies {
-        say("drawing-button", *at, "Copy Formula");
+        say(format!("drawing-button {id}/copy-formula"), *at, "");
     }
     let waiting = laid.drawings.ones.iter().filter(|used| matches!(&*used.one.state.borrow(), State::New)).count();
     if waiting > 0 {
-        say("drawing-waits", [0.; 4], &waiting.to_string());
+        say(format!("drawing-waits {id}"), [0.; 4], &waiting.to_string());
     }
 }
 

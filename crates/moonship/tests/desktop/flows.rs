@@ -19,6 +19,8 @@ mod computers_card;
 mod conversations;
 #[path = "starting.rs"]
 mod starting;
+#[path = "drawings.rs"]
+mod drawings;
 #[path = "dropping.rs"]
 mod dropping;
 #[path = "earlier.rs"]
