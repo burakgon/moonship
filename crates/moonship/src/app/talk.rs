@@ -953,17 +953,21 @@ impl Talks {
         let Some(shown) = self.shown(route, bar).find(|s| s.id == id).copied() else { return (None, false) };
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return (None, false) };
         let find = talk.find.get_or_insert_with(Default::default);
-        let changed = find.look(&talk.conv, typed);
+        find.look(&talk.conv, typed);
         if let Some(older) = older {
             find.step(older);
         }
-        let count = find.count();
-        if changed || older.is_some() {
-            let _size = size::held();
-            let frame = Self::frame(talk, &shown, scale);
-            talk.show_found(&frame);
+        let _size = size::held();
+        let frame = Self::frame(talk, &shown, scale);
+        talk.show_found(&frame);
+        talk.found()
+    }
+
+    /// The find of the chat of `id` begins where Search found what was said.
+    pub fn begin_find(&mut self, route: &Connection, id: u32, place: &super::said::Place) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
+            talk.find.get_or_insert_with(Default::default).begin(&place.before, &place.on);
         }
-        count
     }
 
     /// The card of a find lies over the chat of a Terminal, or over none:
@@ -983,7 +987,7 @@ impl Talks {
                 talk.find = None;
             } else if let Some(find) = &mut talk.find {
                 find.refresh(&talk.conv);
-                out.push((talk.terminal, find.count()));
+                out.push((talk.terminal, talk.found()));
             }
         }
         out
@@ -1032,6 +1036,7 @@ impl Talks {
                 talk.going.plan = going_on::plan_of(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 let _size = size::held();
+                talk.show_found(&frame);
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
                 talk.older(&frame);
                 if talk.focused {

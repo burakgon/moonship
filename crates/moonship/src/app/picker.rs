@@ -17,6 +17,8 @@ use std::borrow::Cow;
 pub const WIDTH: f64 = 620.;
 const FIELD: f64 = 54.;
 const ROW: f64 = 36.;
+/// A row of two lines, what is beside a name under it.
+const TALL: f64 = 46.;
 const PAD: f64 = 8.;
 pub const FOOT: f64 = 46.;
 const ROWS: usize = 10;
@@ -46,6 +48,16 @@ const LIST: Fit = Fit { icon: 18., words: 46., face: 8., name: 38., beside: 8., 
 /// As a list with tabs under its field lies: the names of its groups are
 /// low, so that they part the rows and are not taken for one.
 const TABBED: Fit = Fit { icon: 20., words: 49., face: 10., name: 40., beside: 10., aside: Style::Entry, end: Style::Entry, head: 26., heading: Style::Helper };
+
+/// How a row of a list with tabs under its field is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum High {
+    /// It names the rows under it.
+    Head,
+    Row,
+    /// Two lines: what is beside a row's name stands under it.
+    Two,
+}
 
 /// Where a card of `height` points goes in a window: in the middle, a little
 /// below its top, and never over its edges.
@@ -143,14 +155,23 @@ pub struct Layout {
     button: Option<Rect>,
     /// Its button cannot be pressed now, as what the card says tells why.
     button_off: bool,
-    /// What an empty list shows as the window's one empty state, its icon,
-    /// where the list is drawn so; and how many rows the card has room for.
-    empty: Option<Icon>,
+    /// What an empty list shows, where that is more than a line; and how
+    /// many rows the card has room for.
+    empty: Option<Nothing>,
     tallest: usize,
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
     scale: f64,
+}
+
+/// What an empty list shows.
+enum Nothing {
+    /// The window's one empty state, with this icon.
+    State(Icon),
+    /// That there is nothing, and under it what more is said of that: where
+    /// that goes, as it is broken into lines.
+    Told(super::look::Told),
 }
 
 impl Picker {
@@ -210,26 +231,33 @@ impl Picker {
         Layout { card, field, band, list, rows, heads: vec![], fit: LIST, tops: None, button, button_off: false, empty: None, tallest, count, room: most, scale }
     }
 
-    /// Where everything goes for the `count` rows found where a band `band`
-    /// points high lies under the field, which the list's owner draws, as
-    /// Search its tabs: `heads` are the rows that name the ones under them,
-    /// lower than those. As many rows as in any list, with the names over
-    /// them where the window has room; the top stays where it is, and the
-    /// list as tall as it began while it is gone through. No half rows.
-    pub fn lay_out_tabbed(&self, size: (usize, usize), scale: f64, count: usize, heads: Vec<usize>, band: f64) -> Layout {
+    /// Where everything goes for the rows found, as high as each is, where a
+    /// band `band` points high lies under the field, which the list's owner
+    /// draws, as Search its tabs. As many rows as in any list, with the
+    /// names over them where the window has room; the top stays where it is,
+    /// and the list as tall as it began while it is gone through. No half
+    /// rows.
+    pub fn lay_out_tabbed(&self, size: (usize, usize), scale: f64, rows: &[High], band: f64) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
         let (row, low, margin) = (px(ROW), px(TABBED.head), px(8.));
+        let count = rows.len();
+        let heads: Vec<usize> = (0..count).filter(|&at| rows[at] == High::Head).collect();
         let full = px(FIELD) + px(band) + 2 * px(PAD);
         let tallest = ((size.1 as i32 - 2 * margin - full) / row).clamp(1, ROWS as i32) as usize;
         let tall = place(size, scale, full + row * tallest as i32);
         let mut tops = Vec::with_capacity(count + 1);
         tops.push(0);
-        for at in 0..count {
-            tops.push(tops[at] + if heads.contains(&at) { low } else { row });
+        for (at, high) in rows.iter().enumerate() {
+            tops.push(tops[at] + match high {
+                High::Head => low,
+                High::Row => row,
+                High::Two => px(TALL),
+            });
         }
         // The first rows and the names over them, down to the window's edge:
         // the name of a group with none of it in sight is left for later.
-        let deepest = (size.1 as i32 - margin - tall.y - full).max(low + row);
+        let least = if rows.contains(&High::Two) { px(TALL) } else { row };
+        let deepest = (size.1 as i32 - margin - tall.y - full).max(low + least);
         let mut first = 0;
         let mut taken = 0;
         while first < count && tops[first + 1] <= deepest && (heads.contains(&first) || taken < tallest) {
@@ -464,7 +492,7 @@ impl Picker {
             }
             p.text(at.name, &visible(&item.name), Style::Title, Align::Start, c.label);
             if let Some(aside) = at.aside {
-                p.text(aside, &item.aside, fit.aside, Align::Start, c.secondary);
+                p.text(aside, &item.aside, layout.aside(r), Align::Start, c.secondary);
             }
         }
         let last = layout.last_top();
@@ -475,10 +503,11 @@ impl Picker {
             p.fill(Rect { x: layout.card.x + layout.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
         if layout.rows.is_empty() {
-            match layout.empty {
-                Some(icon) => {
-                    super::look::empty(&mut p, layout.list, icon, note, false, None, theme);
+            match &layout.empty {
+                Some(Nothing::State(icon)) => {
+                    super::look::empty(&mut p, layout.list, *icon, note, false, None, theme);
                 }
+                Some(Nothing::Told(told)) => super::look::told(&mut p, told, theme),
                 None => {
                     let row = Rect { height: p.px(ROW), ..layout.list };
                     p.text(row, note, Style::Title, Align::Center, c.secondary);
@@ -517,7 +546,8 @@ impl Picker {
 }
 
 /// Where a row's words go: what goes on there and what stands at its end
-/// from the right, then its name, and beside it what there is room for.
+/// from the right, then its name, and beside it, or under it in a row of
+/// two lines, what there is room for.
 struct Words {
     state: Option<Rect>,
     end: Option<Rect>,
@@ -545,6 +575,12 @@ impl Layout {
             right = end.x - px(12.);
         }
         let whole = wide(Style::Title, &visible(&item.name));
+        if self.two(r) {
+            let line = |from: f64| Rect { x, y: r.y + r.height / 2 + px(from), width: right - x, height: px(18.) };
+            let (name, aside) = (line(-16.5), line(0.));
+            let cut = whole > name.width || wide(self.aside(r), &item.aside) > aside.width;
+            return Words { state, end, name, aside: Some(aside), cut };
+        }
         let name = Rect { x, width: whole.min(right - x), ..r };
         let beside = name.x + name.width + px(self.fit.beside);
         let aside = (right - beside > px(30.)).then(|| Rect { x: beside, width: right - beside, ..r });
@@ -568,6 +604,16 @@ impl Layout {
         self
     }
 
+    /// Whether the row in `r` has two lines.
+    fn two(&self, r: Rect) -> bool {
+        r.height > (ROW * self.scale).round() as i32
+    }
+
+    /// The type of what is beside the name of the row in `r`, or under it.
+    fn aside(&self, r: Rect) -> Style {
+        if self.two(r) { Style::Message } else { self.fit.aside }
+    }
+
     /// With no row found, the window's one empty state with `icon` in
     /// place of the line that says so: the list three rows high for it,
     /// where the card has room for them.
@@ -579,7 +625,20 @@ impl Layout {
             if let Some(button) = &mut self.button {
                 button.y += grow;
             }
-            self.empty = Some(icon);
+            self.empty = Some(Nothing::State(icon));
+        }
+        self
+    }
+
+    /// With no row found, `sentences` under the one that says so: the list
+    /// as high as they are, down to the edge of a window `high` pixels high.
+    pub fn with_told(mut self, says: &str, sentences: &[String], high: usize) -> Self {
+        let px = |n: f64| (n * self.scale).round() as i32;
+        let room = Rect { height: high as i32 - px(8.) - px(PAD) - self.list.y, ..self.list };
+        if self.rows.is_empty() && let Some(told) = super::look::told_at(room, says, sentences, self.scale) {
+            self.card.height += told.high - self.list.height;
+            self.list.height = told.high;
+            self.empty = Some(Nothing::Told(told));
         }
         self
     }
@@ -596,9 +655,9 @@ impl Layout {
         self.band
     }
 
-    /// Where the name of the row `row` lies in begins, after its face.
-    pub fn name_x(&self, row: Rect) -> i32 {
-        row.x + (self.fit.name * self.scale).round() as i32
+    /// Where the name of the row that lies in `row` is, after its face.
+    pub fn name(&self, row: Rect, item: &Item<'_>) -> Rect {
+        self.words(row, item).name
     }
 
     /// The least row at the list's top that has row `at` in sight, whole.
@@ -731,7 +790,7 @@ mod tests {
             let px = |n: f64| (n * scale).round() as i32;
             let size = ((1280. * scale) as usize, (800. * scale) as usize);
             let picker = Picker::default();
-            let (plain, banded) = (picker.lay_out(size, scale, (3, usize::MAX), None), picker.lay_out_tabbed(size, scale, 3, vec![], 40.));
+            let (plain, banded) = (picker.lay_out(size, scale, (3, usize::MAX), None), picker.lay_out_tabbed(size, scale, &[High::Row; 3], 40.));
             assert_eq!(plain.band().height, 0);
             let band = banded.band();
             // Right under the field, as wide as the card.
@@ -739,19 +798,21 @@ mod tests {
             assert_eq!(banded.rows[0].1.y - banded.card.y, plain.rows[0].1.y - plain.card.y + px(40.));
             assert_eq!(banded.card.height, plain.card.height + px(40.));
             // Fewer rows found: the top stays where it was.
-            assert_eq!(picker.lay_out_tabbed(size, scale, 0, vec![], 40.).card.y, banded.card.y);
+            assert_eq!(picker.lay_out_tabbed(size, scale, &[], 40.).card.y, banded.card.y);
         }
     }
 
     #[test]
     fn under_tabs_the_names_of_groups_are_low_and_every_row_can_be_gone_to_whole() {
-        let (count, heads) = (60, vec![0, 3, 9, 10, 31, 58]);
+        let (count, heads) = (60, [0, 3, 9, 10, 31, 58]);
+        // Those under the last but one have two lines.
+        let rows: Vec<High> = (0..count).map(|at| if heads.contains(&at) { High::Head } else if (31..58).contains(&at) { High::Two } else { High::Row }).collect();
         for scale in [1., 1.5, 2.] {
             for (w, h) in [(320., 200.), (560., 380.), (1280., 800.), (2560., 1400.)] {
                 let size = ((w * scale) as usize, (h * scale) as usize);
                 let px = |n: f64| (n * scale).round() as i32;
                 let mut picker = Picker::default();
-                let first = picker.lay_out_tabbed(size, scale, count, heads.clone(), 40.);
+                let first = picker.lay_out_tabbed(size, scale, &rows, 40.);
                 // As many rows as any list has, the names over them besides
                 // where the window has room; never a name with none of its
                 // rows in sight.
@@ -761,9 +822,9 @@ mod tests {
                 assert!(first.card.y + first.card.height <= size.1 as i32, "{w}x{h}: {}", first.card);
                 // Down to the end a row at a time, then back up.
                 for by in std::iter::repeat_n(1, count).chain(std::iter::repeat_n(-1, count)) {
-                    let layout = picker.lay_out_tabbed(size, scale, count, heads.clone(), 40.);
+                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
                     picker.step(by, &layout);
-                    let layout = picker.lay_out_tabbed(size, scale, count, heads.clone(), 40.);
+                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
                     // The card stays as it is while its rows go by.
                     assert_eq!((layout.card.y, layout.card.height), (first.card.y, first.card.height), "{w}x{h}");
                     let at = picker.chosen(&layout).unwrap();
@@ -777,15 +838,36 @@ mod tests {
                         assert_eq!(pair[0].1.y + pair[0].1.height, pair[1].1.y);
                     }
                     for (at, rect) in &layout.rows {
-                        assert_eq!(rect.height, px(if heads.contains(at) { 26. } else { ROW }), "{at} at {w}x{h}");
+                        assert_eq!(rect.height, px(match rows[*at] { High::Head => 26., High::Row => ROW, High::Two => 46. }), "{at} at {w}x{h}");
                     }
                 }
-                assert_eq!(picker.chosen(&picker.lay_out_tabbed(size, scale, count, heads.clone(), 40.)), Some(1), "back at the first");
+                assert_eq!(picker.chosen(&picker.lay_out_tabbed(size, scale, &rows, 40.)), Some(1), "back at the first");
                 // Scrolled past its end, the last row is the last in sight.
                 picker.top = 1000.;
-                let layout = picker.lay_out_tabbed(size, scale, count, heads.clone(), 40.);
+                let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
                 assert_eq!(layout.rows.last().unwrap().0, count - 1, "{w}x{h}");
             }
+        }
+    }
+
+    #[test]
+    fn a_row_of_two_lines_has_what_is_beside_a_name_under_it() {
+        let long = "One that goes on and on, about how the clients come back at once and what is to be done about it, in the end, by all of them";
+        let item = |_: usize| Item { face: Face::Icon(Icon::Search), name: long.into(), aside: "You · Fix the flaky retry test".into(), end: "Running".into(), ink: None, state: None };
+        for scale in [1., 1.5, 2.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            let layout = Picker::default().lay_out_tabbed(((560. * scale) as usize, (800. * scale) as usize), scale, &[High::Row, High::Two], 40.);
+            let r = layout.rect(1).unwrap();
+            let words = layout.words(r, &item(1));
+            let (name, aside, end) = (words.name, words.aside.unwrap(), words.end.unwrap());
+            // One under the other, within the row and beside what stands at
+            // its end, which is in its middle.
+            assert_eq!((name.x, name.width), (aside.x, aside.width));
+            assert!(r.y < name.y && name.y + name.height <= aside.y + px(2.) && aside.y + aside.height < r.y + r.height, "{name} {aside} in {r}");
+            assert!(name.x + name.width < end.x && (end.y, end.height) == (r.y, r.height));
+            assert_eq!(layout.whole(f64::from(r.x + 40), f64::from(r.y + 4), item), Some(format!("{long}\nYou · Fix the flaky retry test")));
+            // In a row of one line it stands beside it, where it fits.
+            assert!(layout.words(layout.rect(0).unwrap(), &item(0)).aside.is_none());
         }
     }
 
@@ -798,7 +880,7 @@ mod tests {
         for scale in [1., 2.] {
             let picker = Picker::default();
             let told = |width: f64| {
-                let layout = picker.lay_out_tabbed(((width * scale) as usize, (800. * scale) as usize), scale, rows.len(), vec![0], 40.);
+                let layout = picker.lay_out_tabbed(((width * scale) as usize, (800. * scale) as usize), scale, &[High::Head, High::Row, High::Row, High::Row, High::Row], 40.);
                 let tips: Vec<Option<String>> = layout.rows.iter().map(|(_, r)| layout.whole(f64::from(r.x + 40), f64::from(r.y + 4), item)).collect();
                 tips
             };

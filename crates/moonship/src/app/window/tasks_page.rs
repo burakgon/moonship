@@ -270,6 +270,7 @@ impl Viewer {
                         running: false,
                         terminal: None,
                         profile: String::new(),
+                        journal: false,
                     };
                     self.resume_conversation(view, route, conversation, Some(true));
                 }

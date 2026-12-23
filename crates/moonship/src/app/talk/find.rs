@@ -21,6 +21,11 @@ pub struct Find {
     pub hits: Vec<(String, usize)>,
     /// The one shown.
     pub at: Option<usize>,
+    /// The one shown is another than was, not brought into view yet.
+    pub comes: bool,
+    /// The letters before the match Search found, on its line, and those
+    /// from it on: until that is shown, or another was gone to.
+    sought: Option<(String, String)>,
     version: u64,
 }
 
@@ -34,6 +39,12 @@ struct Text {
 }
 
 impl Find {
+    /// What it looks for next was found by Search, with `before` before it
+    /// on its line and `on` from it on: that match is the one shown.
+    pub fn begin(&mut self, before: &str, on: &str) {
+        *self = Find { sought: Some((alone(before), alone(on))).filter(|(_, on)| !on.is_empty()), ..Find::default() };
+    }
+
     /// Looks for `typed` again where it or the conversation changed; the
     /// match shown stays where it still is, else the last is shown.
     /// Whether what is looked for changed.
@@ -62,8 +73,33 @@ impl Find {
             let n = *text.hits.get_or_insert_with(|| places(&text.words, &self.query).len());
             self.hits.extend((0..n).map(|k| (item.id.clone(), k)));
         }
+        let had = self.at.take().filter(|_| !new);
         self.at = kept.and_then(|hit| self.hits.iter().position(|h| *h == hit)).or_else(|| self.hits.len().checked_sub(1));
+        self.comes |= had.is_none() && self.at.is_some();
+        if let Some(at) = self.there() {
+            self.sought = None;
+            (self.at, self.comes) = (Some(at), true);
+        }
         new
+    }
+
+    /// The match Search found: the last with those letters about it.
+    fn there(&self) -> Option<usize> {
+        let (before, on) = self.sought.as_ref()?;
+        self.hits.iter().enumerate().rev().find_map(|(at, (id, n))| {
+            let words = &self.texts.get(id)?.words;
+            let (from, _) = *places(words, &self.query).get(*n)?;
+            let line = words[..from].rfind('\n').map_or(0, |end| end + 1)..words[from..].find('\n').map_or(words.len(), |end| from + end);
+            // A list is shown without the figures it was written with.
+            let shown = alone(&words[line.start..from]);
+            ((shown.ends_with(before) || before.ends_with(&shown)) && alone(&words[from..line.end]).starts_with(on)).then_some(at)
+        })
+    }
+
+    /// Whether older messages may have what is looked for: none held has, or
+    /// not the match Search found.
+    pub fn seeks(&self) -> bool {
+        !self.query.is_empty() && (self.hits.is_empty() || self.sought.is_some())
     }
 
     /// Moves to the match before the one shown, or after it, round at the
@@ -73,6 +109,8 @@ impl Find {
         if n == 0 {
             return;
         }
+        self.sought = None;
+        self.comes = true;
         self.at = Some(match self.at {
             Some(k) if older => (k + n - 1) % n,
             Some(k) => (k + 1) % n,
@@ -98,6 +136,12 @@ impl Find {
         let count = self.at.map(|k| ((n - k) as u32, n as u32));
         (count, !self.query.is_empty() && self.hits.is_empty())
     }
+}
+
+/// The letters and figures of a line alone, as a chat shows it and as it was
+/// written.
+fn alone(line: &str) -> String {
+    letters::folded(line).chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
 /// An item's words as the chat shows them, opened.
@@ -268,5 +312,46 @@ mod tests {
         // Lines that were written apart are never one.
         let laid = super::super::text::markdown("idle\n\nframes", false, 300., super::super::text::Ink::Label);
         assert!(on_lines(&laid, "idle frames").is_empty() && on_lines(&laid, "idleframes").is_empty());
+    }
+
+    /// Pressed in Search, a message is shown at the words found in it, by
+    /// what stands about them, and older ones are asked for until it is
+    /// there.
+    #[test]
+    fn a_find_that_begins_at_a_message_shows_that_one_as_soon_as_it_is_there() {
+        let said = |id: &str, text: &str| format!(r#"{{"set":[{{"id":"{id}","kind":"text","text":{}}}]}}"#, crate::json::quoted(text));
+        let mut c = conversation(&[&said("i4", "Jitter comes last"), &said("i5", "nothing of it")]);
+        let mut find = Find::default();
+        find.begin("use the **full** ", "jitter, so that ");
+        assert!(find.look(&c, "jitter"));
+        // Not there yet: the last there is, and older ones are looked for.
+        assert_eq!((find.current(), find.seeks()), (Some(&("i4".to_owned(), 0)), true));
+        assert!(std::mem::take(&mut find.comes));
+        let older = J::parse(r#"{"items":[{"id":"i2","kind":"text","text":"Jitter first.\n\nWe use the *full* jitter, so that a hundred clients do not come at once; jitter it is."},{"id":"i3","kind":"user","text":"jitter?"}],"more":true}"#).unwrap();
+        c.older(&older);
+        find.refresh(&c);
+        assert!(std::mem::take(&mut find.comes) && !find.seeks());
+        assert_eq!(find.current(), Some(&("i2".to_owned(), 1)));
+        // It stays as the conversation goes on.
+        c.apply(&J::parse(&said("i6", "the full jitter, so that")).unwrap());
+        find.refresh(&c);
+        assert_eq!((find.current(), find.comes), (Some(&("i2".to_owned(), 1)), false));
+        // In a list, which is shown without its figures.
+        c.apply(&J::parse(&said("i7", "1. Wait\n2. Add jitter to it\n\nNo jitter to it")).unwrap());
+        find.begin("2. Add ", "jitter to it");
+        find.look(&c, "jitter");
+        assert_eq!((find.current(), find.seeks()), (Some(&("i7".to_owned(), 0)), false));
+        // One gone to by hand is the one shown, whatever was sought.
+        find.begin("nowhere to be", "seen");
+        find.look(&c, "jitter");
+        find.step(true);
+        assert!(!find.seeks() && find.comes);
+        // Of words that none has, older ones may.
+        find.look(&c, "backoff");
+        assert!(find.seeks() && find.current().is_none());
+        c.older(&J::parse(r#"{"items":[{"id":"i1","kind":"user","text":"Which backoff?"}],"more":false}"#).unwrap());
+        find.comes = false;
+        find.refresh(&c);
+        assert!(!find.seeks() && find.comes && find.current() == Some(&("i1".to_owned(), 0)));
     }
 }

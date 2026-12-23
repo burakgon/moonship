@@ -1,6 +1,7 @@
 //! The conversations a computer's agents keep, as it tells them: read off
 //! the event loop, once each time they are looked for.
 use super::connection::Connection;
+use super::looked::Looked;
 use crate::chat::js::J;
 use std::sync::mpsc;
 
@@ -22,6 +23,9 @@ pub struct Conversation {
     /// The profile that keeps it, where that is not in its agent's usual
     /// home: `claude@work`. It goes on through it.
     pub profile: String,
+    /// It is known from Moonship's journal of the chat it was: it opens
+    /// again as that chat, and in no Terminal.
+    pub journal: bool,
 }
 
 impl Conversation {
@@ -31,10 +35,15 @@ impl Conversation {
     }
 }
 
+/// The conversations of an answer, and whose were looked through for them:
+/// none of a computer that does not say it yet.
+pub type Told = (Vec<Conversation>, Option<Looked>);
+
 #[derive(Default)]
 pub struct Conversations {
     pub rows: Vec<Conversation>,
-    pending: Option<mpsc::Receiver<Result<Vec<Conversation>, String>>>,
+    pub looked: Option<Looked>,
+    pending: Option<mpsc::Receiver<Result<Told, String>>>,
     pub error: Option<String>,
     pub route: Connection,
 }
@@ -67,7 +76,7 @@ impl Conversations {
         let Some(pending) = &self.pending else { return false };
         match pending.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,
-            Ok(Ok(rows)) => self.rows = rows,
+            Ok(Ok((rows, looked))) => (self.rows, self.looked) = (rows, looked),
             Ok(Err(reason)) => self.error = Some(reason),
             Err(mpsc::TryRecvError::Disconnected) => self.error = Some("Could not read the conversations.".into()),
         }
@@ -81,7 +90,7 @@ impl Conversations {
 
     /// As they are while their computer reads them.
     #[cfg(test)]
-    pub fn waiting(answer: mpsc::Receiver<Result<Vec<Conversation>, String>>) -> Self {
+    pub fn waiting(answer: mpsc::Receiver<Result<Told, String>>) -> Self {
         Self { pending: Some(answer), ..Self::default() }
     }
 }
@@ -95,10 +104,10 @@ fn older(computer: &Connection) -> String {
 }
 
 /// The conversations of an answer, as many as are whole.
-pub fn read(body: &str) -> Option<Vec<Conversation>> {
+pub fn read(body: &str) -> Option<Told> {
     let told = J::parse(body)?;
     (told.num("version") == Some(1.0)).then_some(())?;
-    Some(told.arr("conversations").iter().filter_map(row).collect())
+    Some((told.arr("conversations").iter().filter_map(row).collect(), Looked::read(&told)))
 }
 
 /// One conversation of an answer, if it is whole.
@@ -115,6 +124,7 @@ pub fn row(row: &J) -> Option<Conversation> {
         running: row.flag("running"),
         terminal,
         profile: text("profile").unwrap_or_default(),
+        journal: row.flag("journal"),
     })
 }
 
@@ -125,13 +135,17 @@ mod tests {
     #[test]
     fn what_a_computer_tells_is_read_and_what_is_not_whole_is_left_out() {
         let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
-        let rows = read(body).unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new() });
+        let (rows, looked) = read(body).unwrap();
+        assert_eq!((rows.len(), looked), (2, None));
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false });
         assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
         // One another account keeps is told with its profile.
-        let theirs = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();
+        let (theirs, _) = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();
         assert_eq!(theirs[0].profile, "claude@work");
+        // A chat known from its journal, and whose were looked through.
+        let (chats, looked) = read(r#"{"version":1,"conversations":[{"agent":"gemini","id":"a","title":"x","folder":"/w","used":5,"chat":true,"journal":true}],"agents":[{"name":"pi","title":"Pi"}]}"#).unwrap();
+        assert!(chats[0].journal && chats[0].chat && !theirs[0].journal);
+        assert_eq!(looked, Some(Looked { whole: vec!["Pi".into()], ..Looked::default() }));
         assert_eq!(read(r#"{"version":2,"conversations":[]}"#), None);
     }
 }

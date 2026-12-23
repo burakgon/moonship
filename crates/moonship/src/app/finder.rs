@@ -9,14 +9,15 @@ use super::{
     icons::Icon,
     menus::{self, Command},
     page,
-    picker::{Face, Item, Pick, Picker},
+    picker::{Face, High, Item, Pick, Picker},
     renderer::{Align, Mark},
     search::{fold, score},
     sidebar::{Action, Bar, Rect},
     theme::Theme,
 };
 use super::conversations::{Conversation, Conversations};
-use super::said::Saying;
+use super::looked;
+use super::said::{Place, Saying};
 use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
@@ -58,9 +59,8 @@ pub enum Goal {
     Action(String, String),
     /// The page of a workspace's pull request, by its number and address.
     Pull(String, u64, String),
-    /// The same, found by what was said in it: with the words to look for
-    /// where it is open.
-    Said(Connection, Conversation, String),
+    /// The same, found by what was said in it: with where that is.
+    Said(Connection, Conversation, Place),
     /// A setting, by the seam's word for its row in Settings.
     Setting(String),
 }
@@ -279,7 +279,8 @@ struct Tabs {
     /// and This Project and Everything.
     chips: Option<(Rect, Vec<Rect>)>,
     /// How far the computers read, or which one could not tell: where it
-    /// stands, in the words that fit there, and all of it.
+    /// stands, in the words that fit there, and all of it. No words where
+    /// there is room for a sign alone.
     told: Option<(Rect, String, String)>,
     /// The room kept for the chips, in points.
     slot: f64,
@@ -720,11 +721,9 @@ impl Finder {
     /// computer's newest first.
     fn take_hits(&mut self) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        // Where it is open, its find bar looks for what was found of the
-        // longest of them.
-        let longest = |words: &mut dyn Iterator<Item = &str>| words.max_by_key(|words| words.chars().count()).map(crate::letters::typed);
+        // Its find bar looks for the longest of them.
         let terms = crate::conversations::said::Words::of(prefixed(self.typed()).1).0;
-        let term = longest(&mut terms.iter().map(String::as_str)).unwrap_or_default();
+        let term = terms.into_iter().max_by_key(|term| term.chars().count()).unwrap_or_default();
         let mut hits = Vec::new();
         for (at, said) in self.said.iter().enumerate() {
             let Some(found) = &said.found else { continue };
@@ -739,9 +738,8 @@ impl Finder {
                 };
                 for hit in told {
                     let who = if hit.you { "You" } else { agent };
-                    let look = longest(&mut hit.spots.iter().filter_map(|&(at, end)| hit.line.get(at..end)));
                     hits.push(Entry {
-                        goal: Goal::Said(said.route().clone(), c.clone(), look.unwrap_or_else(|| term.clone())),
+                        goal: Goal::Said(said.route().clone(), c.clone(), hit.place(&term)),
                         face: Face::Icon(Icon::agent(&c.agent)),
                         name: hit.line.clone(),
                         aside: format!("{who} · {}{computer}", c.title),
@@ -928,9 +926,7 @@ impl Finder {
                 self.rows.push(Row::Conversation(row));
             }
             if !words.is_empty() && !self.hits.is_empty() {
-                if !found.is_empty() {
-                    self.rows.push(Row::Head("Said in conversations"));
-                }
+                self.rows.push(Row::Head("Said in conversations"));
                 self.rows.extend((0..self.hits.len()).map(Row::Said));
             }
             return;
@@ -1021,10 +1017,16 @@ impl Finder {
     }
 
     fn lay_out(&self, size: (usize, usize), scale: f64) -> super::picker::Layout {
-        let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
+        // Of a message found, who said it and where stands under its line.
+        let high = |row: &Row| match row {
+            Row::Head(_) => High::Head,
+            Row::Said(_) => High::Two,
+            _ => High::Row,
+        };
+        let rows: Vec<High> = self.rows.iter().map(high).collect();
         // The tabs under the field; nothing found is said as the window's
-        // one empty state.
-        self.list.lay_out_tabbed(size, scale, self.rows.len(), heads, TABS_HIGH).with_empty(Icon::Search)
+        // one empty state, or with what was searched under it.
+        self.list.lay_out_tabbed(size, scale, &rows, TABS_HIGH).with_empty(Icon::Search).with_told(&self.note(), &self.below(), size.1)
     }
 
     /// Whether a key pressed does this here, as the table of each place's
@@ -1104,6 +1106,8 @@ impl Finder {
             && let Goal::Resume(_, conversation, _) = &goal
             && conversation.terminal.is_none()
             && !conversation.elsewhere()
+            // A chat known from its journal opens in one way.
+            && !conversation.journal
             && let Some(rect) = layout.rect(at)
         {
             return Outcome::Menu(goal, rect);
@@ -1290,6 +1294,36 @@ impl Finder {
         }
     }
 
+    /// What each computer looked through for the words typed: of those that
+    /// answered, the one in front first.
+    fn answers(&self) -> Vec<looked::Answer<'_>> {
+        self.said.iter().filter_map(|said| Some((said.route().name(), said.found.as_ref()?.looked.as_ref()))).collect()
+    }
+
+    /// What the computer in front lacks to list every conversation.
+    fn lacks(&self) -> Vec<String> {
+        self.conversations.as_ref().and_then(|talks| Some(talks.looked.as_ref()?.lacks(talks.route.name()))).unwrap_or_default()
+    }
+
+    /// What a list with no rows says under [`Self::note`]: whose
+    /// conversations were looked through where nothing was found, and what
+    /// was not and why. None while that is not known.
+    fn below(&self) -> Vec<String> {
+        if !self.rows.is_empty() || self.away || self.waits() {
+            return Vec::new();
+        }
+        if self.scope == Scope::Conversations {
+            let failed = self.conversations.as_ref().is_none_or(|talks| talks.error.is_some()) || self.said.first().is_some_and(|said| said.error.is_some());
+            if failed || self.typed().is_empty() {
+                return if failed { Vec::new() } else { self.lacks() };
+            }
+        }
+        // Where only another kind is looked for, none of them was asked.
+        let mut says = looked::searched(&self.answers());
+        says.extend(self.said.iter().filter_map(|said| said.error.clone()));
+        says
+    }
+
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8, marks: &mut Vec<Mark<'_>>) -> Rect {
         super::picker::behind(size, theme, marks);
         let layout = self.lay_out(size, scale);
@@ -1297,17 +1331,16 @@ impl Finder {
         let hits = self.marked(&layout);
         let mut p = Paint { marks, scale };
         // The words in the lines that were said.
-        for (rect, hit) in hits {
+        for (rect, at, hit) in hits {
             let (line, Some(spots)) = (self.hits[hit].name.as_str(), self.spots(hit)) else { continue };
-            let start = layout.name_x(rect);
-            let name = Rect { x: start, width: rect.x + rect.width - start - p.px(10.), ..rect };
+            let name = layout.name(rect, &self.item(at, None));
             for &(at, end) in spots {
                 let before = (Style::Title.wide(&line[..at]) * scale).round() as i32;
                 let wide = (Style::Title.wide(&line[at..end]) * scale).round() as i32;
                 if before + wide > name.width {
                     break;
                 }
-                let under = Rect { x: name.x + before, y: rect.y + rect.height / 2 + p.px(8.), width: wide, height: p.px(2.).max(1) };
+                let under = Rect { x: name.x + before, y: name.y + name.height / 2 + p.px(7.5), width: wide, height: p.px(1.).max(1) };
                 p.fill(under, 1., tint(theme.accent(), 0xff));
             }
         }
@@ -1315,10 +1348,11 @@ impl Finder {
         caret
     }
 
-    /// The rows of messages in sight, by the message each shows.
-    fn marked(&self, layout: &super::picker::Layout) -> Vec<(Rect, usize)> {
+    /// The rows of messages in sight: where each is, which row it is, and
+    /// the message it shows.
+    fn marked(&self, layout: &super::picker::Layout) -> Vec<(Rect, usize, usize)> {
         let said = |at: usize| if let Some(Row::Said(hit)) = self.rows.get(at) { Some(*hit) } else { None };
-        (0..self.rows.len()).filter_map(|at| Some((layout.rect(at)?, said(at)?))).collect()
+        (0..self.rows.len()).filter_map(|at| Some((layout.rect(at)?, at, said(at)?))).collect()
     }
 
     /// Where the words are in a message's line, as its computer told.
@@ -1355,12 +1389,14 @@ impl Finder {
         let edge = px(1.).max(1);
         row.rect = Rect { x: band.x + edge, width: band.width - 2 * edge, ..band };
         let chips = row.spots.rect(page::Part::Slot(0)).filter(|_| chips).map(|r| super::look::segments(&CHIPS, r.x + r.width, r.y + r.height / 2, scale));
-        let from = row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Tab(_) | page::Part::MoreTabs)).map(|(_, r)| r.x + r.width).max().unwrap_or(inner.x) + px(18.);
-        let to = chips.as_ref().map_or(inner.x + inner.width - px(page::RIGHT), |(whole, _)| whole.x - px(12.));
+        let from = row.spots.parts.iter().filter(|(part, _)| matches!(part, page::Part::Tab(_) | page::Part::MoreTabs)).map(|(_, r)| r.x + r.width).max().unwrap_or(inner.x) + px(14.);
+        let to = chips.as_ref().map_or(inner.x + inner.width - px(page::RIGHT), |(whole, _)| whole.x - px(10.));
         let told = self.told().and_then(|words| {
             let wide = |words: &str| (Style::Message.wide(words) * scale).ceil() as i32 + 1;
-            let shown = words.iter().find(|words| wide(words) <= to - from)?;
-            Some((Rect { x: to - wide(shown), width: wide(shown), ..band }, shown.clone(), words[0].clone()))
+            // What is over in a moment needs no sign in place of its words.
+            let sign = || (!words[2].ends_with('…')).then(|| (px(16.), String::new()));
+            let (width, shown) = words.iter().map(|words| (wide(words), words.clone())).find(|(width, _)| *width <= to - from).or_else(sign)?;
+            (width <= to - from).then(|| (Rect { x: to - width, width, ..band }, shown, words[0].clone()))
         });
         Tabs { row, chips, told, slot }
     }
@@ -1378,7 +1414,7 @@ impl Finder {
         }
         const PART: &str = "Not all searched";
         if let Some(said) = self.said.iter().find(|said| said.error.is_some())
-            && !(self.rows.is_empty() && self.scope == Scope::Conversations)
+            && !(self.rows.is_empty() && (self.scope == Scope::Conversations || !self.waits()))
         {
             let computer = match said.route().name() {
                 "local" if cfg!(target_os = "macos") => "This Mac",
@@ -1392,8 +1428,13 @@ impl Finder {
         if let Some(failed) = self.names.as_ref().and_then(|names| names.failed).filter(|_| files) {
             return Some([format!("{}: its files were not searched", failed.unlisted()), "Files were not searched".into(), PART.into()]);
         }
-        if !typed || self.rows.is_empty() {
+        if self.rows.is_empty() {
             return None;
+        }
+        // The list as it is before anything is typed.
+        let untold = |says: Vec<String>| (!says.is_empty()).then(|| [says.join(" "), PART.into(), PART.into()]);
+        if !typed {
+            return if self.scope == Scope::Conversations { untold(self.lacks()) } else { None };
         }
         if self.slow {
             return Some([LOOKING; 3].map(str::to_owned));
@@ -1401,7 +1442,7 @@ impl Finder {
         // What a computer that is offline has is missing from the rows.
         let said = |whole: String, left_out: &str| Some([format!("{whole}: nothing {left_out} was searched"), whole, PART.to_owned()]);
         match self.left_out() {
-            [] => None,
+            [] => untold(looked::left_out(&self.answers())),
             [name] => said(format!("{name} is offline"), "on it"),
             names => said(format!("{} computers are offline", names.len()), "on them"),
         }
@@ -1419,8 +1460,10 @@ impl Finder {
             _ => None,
         };
         page::row(p, &tabs.row, &self.tab_row(tabs.slot), page::Lit::hover(hover), theme, &mut page::quiet);
-        if let Some((at, words, _)) = &tabs.told {
-            p.text(*at, words, Style::Message, Align::End, theme.chrome.tertiary);
+        match &tabs.told {
+            Some((at, words, _)) if words.is_empty() => p.icon(*at, Icon::Info, theme.chrome.tertiary),
+            Some((at, words, _)) => p.text(*at, words, Style::Message, Align::End, theme.chrome.tertiary),
+            None => {}
         }
         if let Some((whole, each)) = &tabs.chips {
             let over = match self.hover {
@@ -1433,7 +1476,8 @@ impl Finder {
 
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
-        let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
+        let mut note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
+        note.extend(self.below().iter().map(|says| format!("search-below 0 0 0 0 {says}\n")));
         // The row of tabs: each tab by its scope's word, the one shown
         // chosen; the tabs with no room behind "…"; the chips; the words.
         let tabs = self.tabs_laid(&layout, scale);
@@ -1452,8 +1496,9 @@ impl Finder {
                 _ => {}
             }
         }
-        if let Some((rect, words, _)) = &tabs.told {
-            row.push_str(&format!("search-reading {rect} {words}\n"));
+        if let Some((rect, words, all)) = &tabs.told {
+            let sign = if words.is_empty() { format!("sign {all}") } else { words.clone() };
+            row.push_str(&format!("search-reading {rect} {sign}\n"));
         }
         if let Some((_, each)) = &tabs.chips {
             for (at, rect) in each.iter().enumerate() {
@@ -1843,7 +1888,7 @@ mod tests {
 
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new() }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false }
     }
 
     /// The conversations of a computer, newest first, with the project
@@ -2051,6 +2096,7 @@ mod tests {
             talks: vec![(talk("Picker drawing", "claude", "/w/atlas", None, false), vec![line(false, "the socket list"), line(true, "Draw the socket")])],
             read: 4,
             of: 4,
+            looked: None,
         });
         finder.said = vec![said];
         finder.take_hits();
@@ -2061,6 +2107,10 @@ mod tests {
             "the socket list | Claude Code · Picker drawing | 3h",
             "Draw the socket | You · Picker drawing | 3h",
         ]);
+        // Found by what was said alone, they stand under their head too.
+        type_in(&mut finder, "zz");
+        assert_eq!(names(&finder), ["Said in conversations", "the socket list", "Draw the socket"]);
+        type_in(&mut finder, "socket");
         // This Project: the conversations of the project in front alone.
         finder.here_only = true;
         finder.find();
@@ -2159,7 +2209,7 @@ mod tests {
         let [front, studio] = [Connection::default(), Connection::default()];
         let told = |title: &str, lines: &[&str]| {
             let hit = |line: &&str| crate::app::said::Hit { you: false, at: 0, line: (*line).to_owned(), spots: vec![] };
-            Some(crate::app::said::Found { talks: vec![(talk(title, "claude", "/w/atlas", None, false), lines.iter().map(hit).collect())], read: 1, of: 1 })
+            Some(crate::app::said::Found { talks: vec![(talk(title, "claude", "/w/atlas", None, false), lines.iter().map(hit).collect())], read: 1, of: 1, looked: None })
         };
         let mut finder = finder("");
         finder.show(Scope::Conversations);
@@ -2174,14 +2224,136 @@ mod tests {
         finder.said[0].found = told("Ours", &["one socket", "two sockets", "three sockets"]);
         finder.take_hits();
         finder.find_again(near);
-        assert_eq!(names(&finder), ["one socket", "two sockets", "three sockets", "the first socket", "the second socket"]);
+        assert_eq!(names(&finder), ["Said in conversations", "one socket", "two sockets", "three sockets", "the first socket", "the second socket"]);
         assert_eq!(gone_to(&finder), "the second socket");
         // The other goes, and what it found with it; what the one in front
         // found stays, and is not asked for again.
         let left = [front];
         assert!(finder.hear(&left) && !finder.hear(&left));
-        assert_eq!(names(&finder), ["one socket", "two sockets", "three sockets"]);
+        assert_eq!(names(&finder), ["Said in conversations", "one socket", "two sockets", "three sockets"]);
         assert_eq!(gone_to(&finder), "three sockets");
+    }
+
+    /// What the computer in front answers to the words typed: that it found
+    /// `lines`, in the conversations of these agents.
+    fn answers(finder: &mut Finder, lines: &[&str], looked: Option<looked::Looked>) {
+        let hit = |line: &&str| crate::app::said::Hit { you: true, at: 0, line: (*line).to_owned(), spots: vec![(0, 3)] };
+        let talks = if lines.is_empty() { vec![] } else { vec![(talk("Picker drawing", "claude", "/w/atlas", None, false), lines.iter().map(hit).collect())] };
+        let mut said = Saying::new(Connection::default());
+        said.found = Some(crate::app::said::Found { talks, read: 4, of: 4, looked });
+        finder.said = vec![said];
+        finder.take_hits();
+        finder.find();
+    }
+
+    fn looked_through(chats: &[&str], needs: bool) -> looked::Looked {
+        let mut whole: Vec<String> = ["Claude Code", "Codex", "Pi", "OpenCode", "Antigravity"].map(str::to_owned).to_vec();
+        whole.retain(|agent| !needs || agent != "OpenCode");
+        let needs = if needs { vec![("OpenCode".to_owned(), "sqlite3".to_owned())] } else { vec![] };
+        looked::Looked { whole, chats: chats.iter().map(|agent| (*agent).to_owned()).collect(), needs }
+    }
+
+    const SEARCHED: &str = "Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.";
+    const NEEDS: &str = "OpenCode’s conversations need sqlite3 on this computer.";
+    const UPDATE: &str = "Update Moonship on this computer to search Pi and OpenCode too.";
+
+    #[test]
+    fn where_nothing_is_found_it_is_said_whose_conversations_were_looked_through() {
+        let nothing = |scope: Scope, typed: &str, looked: Option<looked::Looked>| {
+            let mut finder = talking(typed, scope);
+            answers(&mut finder, &[], looked);
+            assert!(finder.rows.is_empty(), "{:?}", names(&finder));
+            finder
+        };
+        let finder = nothing(Scope::Conversations, "thundering herd", Some(looked_through(&["Gemini CLI"], false)));
+        assert_eq!((finder.note().as_ref(), finder.below()), ("Nothing found", vec![SEARCHED.to_owned(), "What was said to Gemini CLI in a Terminal is not searched.".to_owned()]));
+        assert!(finder.told().is_none());
+        assert!(finder.describe((2560, 1600), 2.).contains(&format!("\nsearch-note 0 0 0 0 Nothing found\nsearch-below 0 0 0 0 {SEARCHED}\nsearch-below 0 0 0 0 What was said ")));
+        // Among everything too; not where only another kind was looked for.
+        assert_eq!(nothing(Scope::Everything, "thundering herd", Some(looked_through(&[], false))).below(), [SEARCHED]);
+        let mut commands = nothing(Scope::Everything, ">thundering herd", None);
+        commands.said.clear();
+        assert!(commands.note() == "Nothing found" && commands.below().is_empty());
+        // What was not, and why.
+        assert_eq!(nothing(Scope::Conversations, "thundering herd", Some(looked_through(&[], true))).below()[1..], [NEEDS]);
+        let mut older = nothing(Scope::Conversations, "thundering herd", None);
+        assert_eq!(older.below(), [UPDATE]);
+        // One of another computer that could not be asked says it there;
+        // that of the one in front is said in place of it all.
+        older.said.push(Saying::new(Connection::default()));
+        older.said[1].error = Some("studio does not answer.".into());
+        assert_eq!(older.below(), [UPDATE, "studio does not answer."]);
+        older.said[0].error = older.said[1].error.take();
+        assert!(older.note() == "studio does not answer." && older.below().is_empty());
+        // Nothing yet of a list that lacks one agent's.
+        let mut empty = finder_of_none(Some(looked_through(&[], true)));
+        assert_eq!((empty.note().as_ref(), empty.below()), ("No conversations to resume here yet", vec![NEEDS.to_owned()]));
+        empty.set_away(true);
+        assert!(empty.below().is_empty());
+        assert!(finder_of_none(Some(looked_through(&[], false))).below().is_empty() && finder_of_none(None).below().is_empty());
+    }
+
+    /// Search in its tab of conversations, where the computer has none.
+    fn finder_of_none(looked: Option<looked::Looked>) -> Finder {
+        let mut finder = finder("");
+        finder.show(Scope::Conversations);
+        let mut none = Conversations::default();
+        none.looked = looked;
+        finder.with_conversations(none)
+    }
+
+    #[test]
+    fn beside_what_is_found_it_is_said_that_not_all_was_searched() {
+        let told = |finder: &Finder| finder.told().map(|[whole, _, short]| (whole, short));
+        let part = |why: &str| Some((why.to_owned(), "Not all searched".to_owned()));
+        for scope in [Scope::Conversations, Scope::Everything] {
+            let mut finder = talking("socket", scope);
+            answers(&mut finder, &["the socket list"], Some(looked_through(&["Gemini CLI"], false)));
+            assert_eq!(told(&finder), None);
+            answers(&mut finder, &["the socket list"], Some(looked_through(&[], true)));
+            assert_eq!(told(&finder), part(NEEDS));
+            // A computer of a Moonship that reads fewer agents'.
+            answers(&mut finder, &["the socket list"], None);
+            assert_eq!(told(&finder), part(UPDATE));
+            // A computer that is offline is said first.
+            if scope == Scope::Everything {
+                finder.set_others(vec!["studio".into()], false);
+                assert_eq!(told(&finder), part("studio is offline: nothing on it was searched"));
+            }
+        }
+        // The list before anything is typed lacks them too.
+        let mut listed = talking("", Scope::Conversations);
+        assert_eq!(told(&listed), None);
+        listed.conversations.as_mut().unwrap().looked = Some(looked_through(&[], true));
+        assert_eq!(told(&listed), part(NEEDS));
+        listed.show(Scope::Everything);
+        assert_eq!(told(&listed), None);
+    }
+
+    #[test]
+    fn a_message_found_has_two_lines_and_what_is_said_of_none_fits_every_window() {
+        for scale in [1., 1.5, 2.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            for (w, h) in [(320., 220.), (560., 380.), (1280., 800.)] {
+                let size = ((w * scale) as usize, (h * scale) as usize);
+                let mut finder = talking("socket", Scope::Conversations);
+                answers(&mut finder, &["the socket list", "Draw the socket"], None);
+                let layout = finder.lay_out(size, scale);
+                let high: Vec<i32> = (0..finder.rows.len()).filter_map(|at| layout.rect(at)).map(|r| r.height).collect();
+                assert_eq!(high, [px(36.), px(26.), px(46.), px(46.)][..high.len()], "{w}x{h}");
+                assert!(h < 380. || high.len() == 4, "{high:?} at {w}x{h}");
+                // That not all was searched has room beside the chips, as a
+                // sign where the system's letters are wider.
+                assert!(w < 1280. || finder.tabs_laid(&layout, scale).told.is_some_and(|(_, words, whole)| ["Not all searched", ""].contains(&words.as_str()) && whole == UPDATE));
+                let mut none = talking("thundering herd", Scope::Conversations);
+                answers(&mut none, &[], Some(looked_through(&["Gemini CLI", "Kimi Code", "Droid"], true)));
+                let card = none.lay_out(size, scale).card;
+                assert!(card.y >= 0 && card.y + card.height <= size.1 as i32 - px(8.), "{card} at {w}x{h}");
+                // As high as its lines, and no higher.
+                let before = Finder { said: vec![], ..none }.lay_out(size, scale).card;
+                assert!(card.y == before.y && (h < 800. || card.height > before.height - px(72.)), "{card} and {before} at {w}x{h}");
+            }
+        }
     }
 
     #[test]

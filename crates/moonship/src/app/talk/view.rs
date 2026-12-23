@@ -835,13 +835,19 @@ impl Talk {
         self.scroll(frame, pages * frame.height() * 0.85);
     }
 
-    /// Asks for older items when the view nears the top of those held.
+    /// Whether there are older items to ask for, and somebody to ask.
+    fn has_older(&self) -> bool {
+        self.conv.more && self.line.is_some() && self.lost.is_none()
+    }
+
+    /// Asks for older items when the view nears the top of those held, or
+    /// what its find bar says is not in them.
     pub fn older(&mut self, frame: &Frame) {
-        if self.page.is_some() || !self.conv.more || self.line.is_none() || self.lost.is_some() {
+        if self.page.is_some() || !self.has_older() {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        if self.top > near {
+        if self.top > near && !self.find.as_ref().is_some_and(super::find::Find::seeks) {
             return;
         }
         let Some(first) = self.conv.items.first().map(|i| i.id.clone()) else { return };
@@ -849,11 +855,22 @@ impl Talk {
         self.page = Some(key);
     }
 
+    /// Which match of its find is shown of how many, and whether there is
+    /// none: that is not said while older items may have one.
+    pub fn found(&self) -> super::Found {
+        let Some(find) = &self.find else { return (None, false) };
+        let (count, missing) = find.count();
+        (count, missing && !self.has_older())
+    }
+
     /// Opens what folds the match shown, its turn, its run of steps or its
     /// thought, and brings it into view, a third down the feed: the line it
     /// is in, as a message can be longer than the feed is high. A table wider
-    /// than its room moves as far as it must.
+    /// than its room moves as far as it must. Once for each that comes.
     pub fn show_found(&mut self, frame: &Frame) {
+        if !self.find.as_mut().is_some_and(|find| std::mem::take(&mut find.comes)) {
+            return;
+        }
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
         self.bring(frame, &id);
         let Some((k, n, part)) = self.found_line(frame) else { return };
@@ -1437,7 +1454,7 @@ impl Talk {
             let _ = writeln!(out, "talk-pictures {} 0 0 0 0 asked {asked} made {made} failed {failed}", self.terminal);
         }
         if let Some(find) = &self.find {
-            let (count, missing) = find.count();
+            let (count, missing) = self.found();
             let at = find.current().map_or(String::new(), |(id, n)| format!(" at {id} {n}"));
             let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
             let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);

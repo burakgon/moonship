@@ -1302,6 +1302,7 @@ impl Viewer {
             running: false,
             terminal: None,
             profile: String::new(),
+            journal: false,
         };
         self.resume_conversation(view, self.connection.clone(), conversation, None);
     }

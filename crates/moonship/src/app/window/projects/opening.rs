@@ -6,6 +6,7 @@ use crate::app::{
     card::{self, Paint},
     icons::Icon,
     projects,
+    said::Place,
 };
 use super::handing::{self, Words};
 use pane::Input;
@@ -83,6 +84,10 @@ pub(in super::super) struct Opening {
     /// A run was closed for it: where the focus went with that is nobody's
     /// choice.
     closed: bool,
+    /// Where Search found what was said in the conversation it opens: its
+    /// find bar opens there once it is in front, unless something was typed
+    /// for it by then.
+    place: Option<Place>,
 }
 
 impl Opening {
@@ -240,6 +245,7 @@ impl Viewer {
             into: None,
             instead_of: None,
             closed: false,
+            place: None,
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -334,6 +340,14 @@ impl Viewer {
     pub(in super::super) fn opening_instead_of(&mut self, run: u32, closed: bool) {
         if let Some(job) = &mut self.project_actions.opening {
             (job.instead_of, job.closed) = ((!closed).then_some(run), closed);
+        }
+    }
+
+    /// The launch on its way is of a conversation Search found by what was
+    /// said in it.
+    pub(in super::super) fn opening_at(&mut self, place: Place) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.place = Some(place).filter(|place| !place.words.is_empty());
         }
     }
 
@@ -614,7 +628,7 @@ impl Viewer {
             // A chat whose program never said it is one has its Terminal in
             // front, and nothing was typed for it.
             let there = matches!(job.launch, Launch::Opened(id) if self.panes.get(self.focused).is_some_and(|p| p.id == id && lock(&p.live).accepting().is_some()));
-            if job.chat && job.held.is_empty() && there {
+            if (job.chat || job.place.is_some()) && job.held.is_empty() && there {
                 view.request_frame();
                 return;
             }
@@ -729,8 +743,10 @@ impl Viewer {
             let shows = form == Some(true);
             if shows || job.chat && form.is_none() {
                 // Its view is made at the end of the turn it shows in; words
-                // for its agent wait until its field takes them.
-                if !shows || !self.talks.made(&self.connection, target) || !job.words.is_empty() && !self.talks.ready(&self.connection, target) {
+                // for its agent wait until its field takes them, and what is
+                // looked for in it until its messages are there.
+                let waits = !job.words.is_empty() || job.place.is_some();
+                if !shows || !self.talks.made(&self.connection, target) || waits && !self.talks.ready(&self.connection, target) {
                     self.project_actions.opening = Some(job);
                     if shows {
                         view.waker().wake();
@@ -740,6 +756,7 @@ impl Viewer {
                 // Words for its agent go in its field as `hand` gives them to
                 // a chat that is open, whatever is in front of it; what they
                 // hold leaves only once they are there.
+                let place = job.place.take().filter(|_| job.held.is_empty());
                 let mut given = handing::Given::default();
                 let mut refused = None;
                 for words in std::mem::take(&mut job.words) {
@@ -764,6 +781,9 @@ impl Viewer {
                 if let Some(why) = refused {
                     self.opening_failed(view, why.words());
                 }
+                if let Some(place) = place {
+                    self.find_place(view, place);
+                }
                 view.request_frame();
                 return;
             }
@@ -771,6 +791,7 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
+            let place = job.place.take().filter(|_| job.held.is_empty());
             if job.words.is_empty() {
                 if job.held.iter().any(Input::multiline_paste) {
                     self.paste_batch(view, self.focused, job.held, None, None);
@@ -785,6 +806,9 @@ impl Viewer {
                     given.add(words.given());
                 }
                 self.write_words_for_agent(view, self.focused, job.held, None, given);
+            }
+            if let Some(place) = place {
+                self.find_place(view, place);
             }
             view.request_frame();
         } else if job.expected(focus) || focus == Some(target) {

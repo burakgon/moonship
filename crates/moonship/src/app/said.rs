@@ -4,6 +4,7 @@
 //! of words no longer typed never shown.
 use super::connection::Connection;
 use super::conversations::{self, Conversation};
+use super::looked::Looked;
 use crate::chat::js::J;
 use desktop::window::View;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,6 +29,35 @@ pub struct Hit {
     pub spots: Vec<(usize, usize)>,
 }
 
+/// Where in a conversation Search leads: what its find bar looks for, and
+/// what stands before it on its line there and from it on, as far as that is
+/// known: by them a chat knows which of its matches it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    pub words: String,
+    pub before: String,
+    pub on: String,
+}
+
+impl Hit {
+    /// Where its conversation opens: at the longest of the words found in
+    /// it, or at `term` where none are told.
+    pub fn place(&self, term: &str) -> Place {
+        // What parts a line that a chat shows otherwise than it is written,
+        // as a link or a table's cells, or that is not all of it.
+        const MARKS: [char; 9] = ['…', '[', ']', '(', ')', '<', '>', '|', '\\'];
+        let Some(&(at, end)) = self.spots.iter().rev().max_by_key(|&&(at, end)| self.line[at..end].chars().count()) else {
+            return Place { words: term.to_owned(), ..Place::default() };
+        };
+        let rest = self.line[end..].split(MARKS).next().unwrap_or_default();
+        Place {
+            words: crate::letters::typed(&self.line[at..end]),
+            before: self.line[..at].rsplit(MARKS).next().unwrap_or_default().to_owned(),
+            on: self.line[at..end + rest.len()].to_owned(),
+        }
+    }
+}
+
 /// What a computer found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
@@ -35,6 +65,8 @@ pub struct Found {
     /// How many conversations it read, of how many there are.
     pub read: usize,
     pub of: usize,
+    /// Whose they are: none of a computer that does not say it yet.
+    pub looked: Option<Looked>,
 }
 
 /// The question: the words, and the folders of the project where only its
@@ -124,6 +156,10 @@ impl Saying {
                     if let Some(was) = self.found.take() {
                         found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.agent == c.agent && had.id == c.id));
                         found.talks.splice(0..0, was.talks);
+                        // What could not be read before was not searched.
+                        if let (Some(now), Some(was)) = (&mut found.looked, was.looked) {
+                            now.whole.retain(|agent| was.whole.contains(agent));
+                        }
                     }
                     let more = found.read < found.of && found.read > before && found.talks.len() < MOST;
                     let from = found.read;
@@ -199,7 +235,7 @@ pub fn read(body: &str) -> Option<Found> {
             (!hits.is_empty()).then_some((conversation, hits))
         })
         .collect();
-    Some(Found { talks, read: count("read")?, of: count("of")? })
+    Some(Found { talks, read: count("read")?, of: count("of")?, looked: Looked::read(&told) })
 }
 
 #[cfg(test)]
@@ -213,5 +249,23 @@ mod tests {
         assert_eq!((found.read, found.of, found.talks.len()), (2, 5, 1));
         assert_eq!(found.talks[0].1, [Hit { you: false, at: 1, line: "the socket closes".into(), spots: vec![(4, 10)] }]);
         assert_eq!(read(r#"{"version":2,"read":0,"of":0,"conversations":[]}"#), None);
+    }
+
+    #[test]
+    fn a_message_is_known_in_its_chat_by_what_stands_about_the_words_found() {
+        let place = |line: &str, words: &[&str]| {
+            let spots = words.iter().map(|word| line.find(word).map(|at| (at, at + word.len())).unwrap()).collect();
+            let place = Hit { you: true, at: 0, line: line.into(), spots }.place("term");
+            [place.words, place.before, place.on]
+        };
+        assert_eq!(place("Add Jitter, so that they do not come at once", &["Jitter"]), ["jitter", "Add ", "Jitter, so that they do not come at once"]);
+        // The longest of several.
+        assert_eq!(place("a retry with jitter", &["retry", "jitter"]), ["jitter", "a retry with ", "jitter"]);
+        // Cut short, and beside what a chat shows otherwise than it is
+        // written: a link, a table's cells.
+        assert_eq!(place("…one that has jitter in it…", &["jitter"]), ["jitter", "one that has ", "jitter in it"]);
+        assert_eq!(place("See [the docs](https://x) on jitter (first)", &["jitter"]), ["jitter", " on ", "jitter "]);
+        assert_eq!(place("| wait | **jitter** |", &["jitter"]), ["jitter", " **", "jitter** "]);
+        assert_eq!(place("no spots", &[]), ["term", "", ""]);
     }
 }

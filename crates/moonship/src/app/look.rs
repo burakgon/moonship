@@ -956,15 +956,13 @@ pub struct Empty {
     pub button: Option<Rect>,
 }
 
-/// The one empty state, laid out in `r`: what `empty` draws, and where its
-/// button is pressed.
-pub fn empty_at(r: Rect, words: &str, button: Option<&str>, scale_: f64) -> Empty {
-    let px = |n: f64| (n * scale_).round() as i32;
-    let room = (r.width - px(48.)).clamp(0, px(380.));
-    let fits = |line: &str| (Style::Quiet.wide(line) * scale_).ceil() as i32 <= room;
+/// A sentence in lines of at most `room` pixels, broken at its spaces: the
+/// last of `most` has all the rest.
+fn broken(sentence: &str, style: Style, room: i32, most: usize, scale_: f64) -> Vec<String> {
+    let fits = |line: &str| (style.wide(line) * scale_).ceil() as i32 <= room;
     let mut lines: Vec<String> = Vec::new();
-    for word in words.split(' ') {
-        let full = lines.len() >= 3;
+    for word in sentence.split(' ') {
+        let full = lines.len() >= most;
         match lines.last_mut() {
             Some(line) if full || fits(&format!("{line} {word}")) => {
                 line.push(' ');
@@ -973,6 +971,15 @@ pub fn empty_at(r: Rect, words: &str, button: Option<&str>, scale_: f64) -> Empt
             _ => lines.push(word.to_owned()),
         }
     }
+    lines
+}
+
+/// The one empty state, laid out in `r`: what `empty` draws, and where its
+/// button is pressed.
+pub fn empty_at(r: Rect, words: &str, button: Option<&str>, scale_: f64) -> Empty {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let room = (r.width - px(48.)).clamp(0, px(380.));
+    let lines = broken(words, Style::Quiet, room, 3, scale_);
     let (icon_high, line) = (px(28.), px(19.));
     let under = if button.is_some() { px(16.) + px(scale::CONTROL_HIGH) } else { 0 };
     let high = icon_high + px(12.) + line * lines.len() as i32 + under;
@@ -1010,6 +1017,55 @@ pub fn empty(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, words: &str, failed: bo
         self::button(p, b, words, None, Kind::Plain, state, theme);
     }
     at.button
+}
+
+/// Where an empty list's words lie that say more than that it is empty:
+/// that in up to two lines, and under it a sentence after the other.
+pub struct Told {
+    pub head: Vec<(Rect, String)>,
+    pub lines: Vec<(Rect, String)>,
+    /// How high they are, with the air over them and under them.
+    pub high: i32,
+}
+
+/// These words from the top of `r`, which is as high as there is room: a
+/// sentence with no room for all its lines is cut short, and those after it
+/// are left out. None where there is nothing to say, or no room to.
+pub fn told_at(r: Rect, head: &str, sentences: &[String], scale_: f64) -> Option<Told> {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let room = (r.width - px(48.)).max(0);
+    let head = broken(head, Style::Strong, room, 2, scale_);
+    let (above, tall, line) = (r.y + px(17.5), px(20.), px(18.));
+    let top = above + tall * head.len() as i32 + px(4.5);
+    let most = (r.y + r.height - px(10.) - top).max(0) / line;
+    let mut lines: Vec<String> = Vec::new();
+    for sentence in sentences {
+        let left = most as usize - lines.len();
+        if left > 0 {
+            lines.extend(broken(sentence, Style::Quiet, room, left, scale_));
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let high = (top + line * lines.len() as i32 + px(22.) - r.y).min(r.height);
+    let placed = |lines: Vec<String>, top: i32, height: i32| {
+        let at = |n: usize| Rect { x: r.x + (r.width - room) / 2, y: top + height * n as i32, width: room, height };
+        lines.into_iter().enumerate().map(|(n, text)| (at(n), text)).collect()
+    };
+    Some(Told { head: placed(head, above, tall), lines: placed(lines, top, line), high })
+}
+
+/// Those words: the first in the ink of a row's name, the rest in the
+/// second.
+pub fn told(p: &mut Paint<'_, '_>, at: &Told, theme: &Theme) {
+    let c = &theme.chrome;
+    for (line, text) in &at.head {
+        p.text(*line, text, Style::Strong, Align::Center, c.label);
+    }
+    for (line, text) in &at.lines {
+        p.text(*line, text, Style::Quiet, Align::Center, c.secondary);
+    }
 }
 
 #[cfg(test)]
@@ -1191,5 +1247,31 @@ mod tests {
         cross(&mut p, Rect { x: 0, y: 0, width: 56, height: 48 }, false, &DARK);
         assert!(matches!(marks.as_slice(), [Mark::Icon { icon: Icon::Close, color, .. }] if color[..3] == DARK.chrome.secondary), "{marks:?}");
         assert!(CLOSE_TIP.starts_with("Close") && CLOSE_TIP.ends_with("(Esc)"));
+    }
+
+    #[test]
+    fn what_an_empty_list_says_stands_in_its_middle_and_is_cut_short_where_there_is_no_room() {
+        let says = ["Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.".to_owned(), "What was said to Gemini CLI in a Terminal is not searched.".to_owned()];
+        for scale in [1., 2.] {
+            let px = |n: f64| (n * scale).round() as i32;
+            for width in [288., 400., 602.] {
+                let r = Rect { x: 10, y: 20, width: px(width), height: px(600.) };
+                let told = told_at(r, "Nothing found", &says, scale).unwrap();
+                assert_eq!((told.head.len(), told.head[0].1.as_str()), (1, "Nothing found"));
+                // Each sentence begins a line of its own, and all is said.
+                assert!(told.lines.iter().any(|(_, line)| line.starts_with("What was said to")));
+                assert_eq!(told.lines.iter().map(|(_, line)| line.as_str()).collect::<Vec<_>>().join(" "), says.join(" "));
+                for (at, line) in &told.lines {
+                    assert!((Style::Quiet.wide(line) * scale).ceil() as i32 <= at.width, "{line} in {width}");
+                    assert_eq!((at.x - r.x) * 2 + at.width, r.width, "{width}");
+                }
+                assert_eq!(told.high, px(17.5) + px(20.) + px(4.5) + px(18.) * told.lines.len() as i32 + px(22.));
+                // One line's room: it is cut there, and the next left out.
+                let low = told_at(Rect { height: px(72.), ..r }, "Nothing found", &says, scale).unwrap();
+                assert_eq!((low.lines.len(), low.lines[0].1.as_str(), low.high), (1, says[0].as_str(), px(72.)));
+                assert!(told_at(Rect { height: px(60.), ..r }, "Nothing found", &says, scale).is_none());
+                assert!(told_at(r, "Nothing found", &[], scale).is_none());
+            }
+        }
     }
 }

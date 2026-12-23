@@ -376,6 +376,7 @@ if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversa
 if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions) }
 if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
 if ($version eq "0.26") { @asks = qw(remove); @tells = () }
+if ($version eq "0.37") { @asks = (); @tells = () }
 # Before 0.31 a request of the list with the kinds a client knows is
 # refused as any word it does not know: `kinds` is changed so.
 my $before31 = $version eq "0.30";
@@ -417,6 +418,8 @@ while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
     if ($way eq "tell") {
         for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
+        # Before 0.38 none tells whose conversations it reads.
+        $data =~ s/"agents"(:\[\{"name":"claude","title":)/"-gents"$1/g;
         my ($kind, $c) = unpack "CV", $head;
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
@@ -443,7 +446,7 @@ impl Pair {
         Self::through("", "")
     }
     /// A window here, and over there a computer that still runs 0.15, 0.16,
-    /// 0.18, 0.22, 0.24, 0.25 or 0.26, as far as the Bridge tells.
+    /// 0.18, 0.22, 0.24, 0.25, 0.26 or 0.37, as far as the Bridge tells.
     fn earlier(version: &str) -> Self {
         let [ask, tell] = Self::as_of(version);
         Self::through(&ask, &tell)

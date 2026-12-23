@@ -3,13 +3,15 @@
 //! resumed where they were, never twice. Stand-ins take the agents' places,
 //! with homes made up here.
 use super::*;
-use crate::made_up::{agent, agy_conversation, claude, claude_conversation, codex_conversation, now, started};
+use crate::made_up::{agent, agy_conversation, chat_journal, claude, claude_conversation, codex_conversation, now, started};
 use std::fs;
 
 const ONE: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
 const TWO: &str = "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e";
 const HELD: &str = "9c4a6f5d-be71-4c8d-8fa0-3b4c5d6e7f80";
 const AGY: &str = "1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a";
+/// A chat had here, by the name of its journal.
+const CHAT: &str = "0123456789abcdef0123456789abcdef";
 
 const MINUTE: u64 = 60_000;
 const RETURN: u16 = 0x24;
@@ -303,4 +305,149 @@ fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update(
     until(|| !app.scene().contains("\nagent-picker "));
     app.ask("command 83");
     see(&mut app, "\nsearch-note 0 0 0 0 Update Moonship on studio to resume conversations there.\n");
+}
+
+/// The project Orbit, with a shell in front; a conversation of Claude Code
+/// about a flaky test, and a chat had here with Gemini CLI, whose own
+/// records are not read: its tab is gone, and of its many messages the first
+/// ones and the last are of jitter.
+fn talked(host: &Client) {
+    claude(&host.0);
+    install_in(host, "claude", "#!/bin/sh\nexec \"$HOME/.local/bin/claude\" \"$@\"\n");
+    install_in(host, "gemini", "#!/bin/sh\necho gemini \"$@\" >> \"$HOME/started\"\nexec /bin/sleep 60\n");
+    let orbit = folder(host, "Orbit");
+    terminal_in(host, "Orbit", "Shell");
+    let words = |n: usize| match n {
+        0 => "Quiet the import".to_owned(),
+        3 => "1. Add **jitter**, so that a hundred clients do not come at once".to_owned(),
+        4 => "How much jitter?".to_owned(),
+        139 => "With jitter it is quiet".to_owned(),
+        n => format!("Step {n}"),
+    };
+    let words: Vec<String> = (0..140).map(words).collect();
+    let said: Vec<(bool, &str)> = words.iter().enumerate().map(|(n, words)| (n % 2 == 0, words.as_str())).collect();
+    chat_journal(&host.0, &orbit, CHAT, "gemini", "g-1", &said, now() - 3 * MINUTE, "");
+    claude_conversation(&host.0, &orbit, ONE, "Why does the retry fail at night?", "Flaky bridge test", now() - 12 * MINUTE);
+    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{orbit:?}:{{"hasTrustDialogAccepted":true}}}}}}"#)).unwrap();
+}
+
+/// Searches for `words` and presses the row that begins so, once what was
+/// said is found.
+#[track_caller]
+fn press_said(app: &mut App, words: &str, row: &str) {
+    app.search(words);
+    until(|| app.picks().iter().any(|pick| pick.trim_start_matches('*').starts_with(row)));
+    app.pick(row);
+}
+
+/// Waits until the find bar of the chat in Terminal `id` shows a match in
+/// the item `at`.
+#[track_caller]
+fn found_at(app: &mut App, id: &str, at: &str) {
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("talk-find {id} ")) && line.contains(&format!(" at {at} ")) && !line.ends_with(" drawn 0")));
+}
+
+#[test]
+fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very_words() {
+    let host = Client::new();
+    talked(&host);
+    let mut app = window(&host);
+    // The chat is one of the conversations; it opens as itself alone, so
+    // nothing else is offered.
+    app.ask("command 83");
+    assert_eq!(listed(&mut app, 2), ["*Quiet the import | Gemini CLI | 3m", "Flaky bridge test | Claude Code | 12m"]);
+    send_key(&mut app, RIGHT, 0);
+    assert!(app.menu().is_empty(), "{:?}", app.menu());
+    send_key(&mut app, ESCAPE, 0);
+    // Found by what was said alone: under its head, each with who said it.
+    app.search("jitter");
+    until(|| app.picks().iter().any(|row| row.contains("Quiet the import")));
+    let picks = app.picks();
+    let from = picks.iter().position(|row| row == "[Said in conversations]").unwrap_or_else(|| panic!("{picks:?}"));
+    let mut said: Vec<&str> = picks[from + 1..].iter().map(|row| row.trim_start_matches('*')).collect();
+    said.sort_unstable();
+    assert_eq!(said, [
+        "1. Add **jitter**, so that a hundred clients do not come at once | Gemini CLI · Quiet the import | 3m",
+        "How much jitter? | You · Quiet the import | 3m",
+        "With jitter it is quiet | Gemini CLI · Quiet the import | 3m",
+    ]);
+    maybe_save_frame(&mut app, &host.0, "said-in-conversations");
+    // Its message is far before the last ones, which alone are told at
+    // first: they come until it is there. Its agent is not started to read.
+    app.pick("1. Add **jitter**, so that a hundred clients do not come at once");
+    until(|| open_in(&host, CHAT).is_some());
+    let chat = open_in(&host, CHAT).unwrap();
+    found_at(&mut app, &chat, "i3");
+    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 3 of 3 at i3 0 "));
+    assert!(app.scene().lines().any(|line| line.starts_with("find bar ") && line.ends_with(" text jitter")), "{}", app.scene());
+    maybe_save_frame(&mut app, &host.0, "opened-at-what-was-said");
+    assert!(!started(&host.0).contains("gemini"), "{}", started(&host.0));
+    // Open, in a tab behind another: that tab comes to the front, at the
+    // words of the row pressed now.
+    host.ok(&["focus", "1"]);
+    until(|| app.scene().contains("\npane 1 "));
+    let tabs = host.ok(&["layout"]).matches("tab ").count();
+    press_said(&mut app, "how much jitter", "How much jitter?");
+    found_at(&mut app, &chat, "i4");
+    assert_eq!((open_in(&host, CHAT).unwrap(), host.ok(&["layout"]).matches("tab ").count()), (chat, tabs));
+    // An agent's own conversation, closed, the same.
+    press_said(&mut app, "at night", "Why does the retry fail at night?");
+    until(|| open_in(&host, ONE).is_some());
+    let claudes = open_in(&host, ONE).unwrap();
+    until(|| app.scene().lines().any(|line| line.starts_with(&format!("talk-find {claudes} ")) && line.contains(" 1 of 1 at ")));
+    assert!(app.scene().lines().any(|line| line.starts_with("find bar ") && line.ends_with(" text night")), "{}", app.scene());
+}
+
+/// Words typed at once are for the conversation that opens: they are in its
+/// field, and no find bar takes the next ones.
+#[test]
+fn what_is_typed_while_a_conversation_found_opens_goes_to_it_and_its_find_bar_stays_away() {
+    let host = Client::new();
+    talked(&host);
+    let mut app = window(&host);
+    app.search("much jitter");
+    until(|| app.picks().iter().any(|row| row.trim_start_matches('*').starts_with("How much jitter?")));
+    let press = app.press_on_pick("How much jitter?");
+    app.at_once(&[press, "commit Half of it".into()]);
+    until(|| open_in(&host, CHAT).is_some());
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" Half of it")));
+    app.ask("commit , then");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" Half of it, then")));
+    assert!(!app.scene().contains("\nfind bar "), "{}", app.scene());
+}
+
+#[test]
+fn where_nothing_is_found_it_says_what_was_searched_and_an_older_computer_what_it_does_not_search() {
+    let host = Client::new();
+    talked(&host);
+    let mut app = window(&host);
+    app.ask("command 83");
+    listed(&mut app, 2);
+    app.ask("commit thundering herd");
+    see(&mut app, concat!(
+        "\nsearch-note 0 0 0 0 Nothing found",
+        "\nsearch-below 0 0 0 0 Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.",
+        "\nsearch-below 0 0 0 0 What was said to Gemini CLI in a Terminal is not searched.\n",
+    ));
+    maybe_save_frame(&mut app, &host.0, "nothing-found");
+    // The same words among everything.
+    app.click("search-tab everything");
+    see(&mut app, "\nsearch everything ");
+    see(&mut app, "\nsearch-below 0 0 0 0 What was said to Gemini CLI in a Terminal is not searched.\n");
+    drop(app);
+    let pair = Pair::earlier("0.37");
+    talked(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 860");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    app.ask("command 83");
+    see(&mut app, "\nsearch conversations ");
+    until(|| app.picks().iter().any(|row| row.contains("Flaky bridge test")));
+    app.ask("commit fail");
+    until(|| app.picks().iter().any(|row| row.trim_start_matches('*').starts_with("Why does the retry fail at night? | You · Flaky bridge test")));
+    // As a sign with its reason, where the system's letters leave the words
+    // no room.
+    until(|| app.scene().lines().any(|line| line.starts_with("search-reading ") && (line.ends_with(" Not all searched") || line.ends_with(" sign Update Moonship on studio to search Pi and OpenCode there too."))));
+    app.ask("commit  at a thundering herd");
+    see(&mut app, "\nsearch-note 0 0 0 0 Nothing found\nsearch-below 0 0 0 0 Update Moonship on studio to search Pi and OpenCode there too.\n");
 }

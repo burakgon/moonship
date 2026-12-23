@@ -37,18 +37,18 @@ impl Viewer {
     }
 
     /// The tab that has it, or one where it goes on: nothing is started
-    /// twice, nor one that runs elsewhere.
-    pub(super) fn resume_conversation(&mut self, view: View, route: Connection, conversation: Conversation, chat: Option<bool>) {
+    /// twice, nor one that runs elsewhere. Whether one is on its way now.
+    pub(super) fn resume_conversation(&mut self, view: View, route: Connection, conversation: Conversation, chat: Option<bool>) -> bool {
         if !route.same(&self.connection) {
-            return;
+            return false;
         }
         if let Some(terminal) = conversation.terminal {
             self.list_action(view, sidebar::Action::Helper { computer: route.name().to_owned(), terminal });
-            return;
+            return false;
         }
         if conversation.elsewhere() {
             self.opening_failed(view, crate::conversations::RUNNING);
-            return;
+            return false;
         }
         let mut args = vec!["resume".to_owned(), conversation.agent.clone(), conversation.id.clone()];
         let chat = self.as_chat(&conversation, chat);
@@ -72,6 +72,7 @@ impl Viewer {
         if resuming.is_err() {
             self.opening_failed(view, "Could not resume the conversation.");
         }
+        resuming.is_ok()
     }
 
     /// What else can be done with one: go on with it as a chat, where its

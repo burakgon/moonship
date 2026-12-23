@@ -3,6 +3,7 @@ use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::conversations::Conversation;
 use crate::app::finder::{Finder, Goal, Listed, Outcome, Scope, Starts, called};
+use crate::app::said::Place;
 use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
 use std::hash::{Hash, Hasher};
@@ -293,10 +294,12 @@ impl Viewer {
                     None => self.opening_failed(view, &gone(&id)),
                 }
             }
-            Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
+            Goal::Resume(route, conversation, chat) => {
+                self.resume_conversation(view, route, conversation, chat);
+            }
             Goal::Action(workspace, id) => self.run_found(view, &workspace, &id),
             Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
-            Goal::Said(route, conversation, words) => self.go_to_said(view, route, conversation, &words),
+            Goal::Said(route, conversation, place) => self.go_to_said(view, route, conversation, place),
             Goal::Setting(word) => self.show_setting(view, &word),
             // Found, Changes only shows: its keys alone put it away again.
             Goal::Command(Command::Review) => {
@@ -322,27 +325,40 @@ impl Viewer {
     }
 
     /// A conversation found by what was said in it: on its computer, which
-    /// comes in front; in the tab that has it, its find bar at the words, or
-    /// resumed as Resume does.
-    fn go_to_said(&mut self, view: View, route: Connection, conversation: Conversation, words: &str) {
+    /// comes in front; in the tab that has it, or resumed as Resume does.
+    /// Its find bar opens where that was said.
+    fn go_to_said(&mut self, view: View, route: Connection, conversation: Conversation, place: Place) {
         if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
             return self.no_answer(view, route.name());
         }
-        let Some(terminal) = conversation.terminal else {
-            return self.resume_conversation(view, route, conversation, None);
+        let opens = match conversation.terminal {
+            Some(terminal) => {
+                self.list_action(view, sidebar::Action::Helper { computer: route.name().to_owned(), terminal });
+                let there = self.bar.as_ref().and_then(Bar::focus) == Some(terminal);
+                if there {
+                    self.go_to_opened(view, conversation.title, terminal);
+                }
+                there
+            }
+            None => self.resume_conversation(view, route, conversation, None),
         };
-        self.list_action(view, sidebar::Action::Helper { computer: route.name().to_owned(), terminal });
-        if words.is_empty() {
-            return;
+        if opens {
+            self.opening_at(place);
         }
-        if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.id == terminal) {
-            pane.open_finding(view);
-            pane.edit_finding(view, |field| {
-                *field = TextField::new(words.to_owned(), false);
-                true
-            });
-            self.chat_find(view, None);
-        }
+    }
+
+    /// Opens the find bar of the Terminal in front where Search found what
+    /// was said in its conversation.
+    pub(super) fn find_place(&mut self, view: View, place: Place) {
+        let (Some(bar), Some(pane)) = (&self.bar, self.panes.get_mut(self.focused)) else { return };
+        pane.talk = self.talks.covers(&self.connection, bar, pane.id);
+        self.talks.begin_find(&self.connection, pane.id, &place);
+        pane.open_finding(view);
+        pane.edit_finding(view, |field| {
+            *field = TextField::new(place.words, false);
+            true
+        });
+        self.chat_find(view, None);
     }
 
     /// A setting found by its name: Settings opens there, the keyboard on it.

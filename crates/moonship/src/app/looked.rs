@@ -1,0 +1,135 @@
+//! Whose conversations a computer looked through, as its answers tell
+//! (`agents` of `projects conversations`), and what Search says of that:
+//! what was searched where nothing was found, and what was not, with why.
+use crate::chat::js::J;
+
+/// The agents of an answer, as they are called.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Looked {
+    /// Whose conversations are read there.
+    pub whole: Vec<String>,
+    /// Of whom only the chats that were had there are.
+    pub chats: Vec<String>,
+    /// Whose cannot be without a program that is not there: with which.
+    pub needs: Vec<(String, String)>,
+}
+
+impl Looked {
+    /// As an answer tells it: none of a computer whose Moonship does not
+    /// yet, and reads neither what was said to Pi nor to OpenCode.
+    pub fn read(answer: &J) -> Option<Looked> {
+        let J::Arr(agents) = answer.get("agents")? else { return None };
+        let mut looked = Looked::default();
+        for agent in agents {
+            let text = |key| agent.str(key).filter(|text| !text.is_empty() && text.len() <= 64 && !text.chars().any(char::is_control)).map(str::to_owned);
+            let Some(title) = text("title") else { continue };
+            match text("needs") {
+                Some(program) => looked.needs.push((title, program)),
+                None if agent.flag("chats") => looked.chats.push(title),
+                None => looked.whole.push(title),
+            }
+        }
+        Some(looked)
+    }
+
+    /// What the computer `on` lacks to read them all, a sentence for each
+    /// agent.
+    pub fn lacks(&self, on: &str) -> Vec<String> {
+        let on = if on == "local" { "this computer" } else { on };
+        self.needs.iter().map(|(agent, program)| format!("{agent}’s conversations need {program} on {on}.")).collect()
+    }
+}
+
+/// An answer to a search: the name of the computer it came from, and what
+/// that looked through.
+pub type Answer<'a> = (&'a str, Option<&'a Looked>);
+
+/// What is said where none of these answers had anything, a sentence each:
+/// whose conversations were searched, whose were as chats had here alone,
+/// and what else was not.
+pub fn searched(answers: &[Answer]) -> Vec<String> {
+    let known: Vec<&Looked> = answers.iter().filter_map(|(_, looked)| *looked).collect();
+    let mut lines = Vec::new();
+    if let Some((first, others)) = known.split_first() {
+        // One that a computer could not read and does not say why of is not
+        // said to be searched.
+        let everywhere = |agent: &&String| others.iter().all(|other| other.whole.contains(agent) || other.needs.iter().any(|(of, _)| of == *agent));
+        let names: Vec<&str> = first.whole.iter().filter(everywhere).map(String::as_str).collect();
+        if !names.is_empty() {
+            lines.push(format!("Searched: {}, and the chats you had here in the last 30 days.", names.join(", ")));
+        }
+    }
+    let mut chats: Vec<String> = Vec::new();
+    for agent in known.iter().flat_map(|looked| &looked.chats) {
+        if !chats.contains(agent) {
+            chats.push(agent.clone());
+        }
+    }
+    if !chats.is_empty() {
+        lines.push(format!("What was said to {} in a Terminal is not searched.", crate::versions::and(&chats)));
+    }
+    lines.extend(left_out(answers));
+    lines
+}
+
+/// What these answers do not have for want of something on their computers,
+/// a sentence each.
+pub fn left_out(answers: &[Answer]) -> Vec<String> {
+    answers.iter().flat_map(|(on, looked)| looked.map_or_else(|| vec![older(on)], |looked| looked.lacks(on))).collect()
+}
+
+/// What is said of a computer whose Moonship reads fewer agents' words.
+fn older(on: &str) -> String {
+    match on {
+        "local" => "Update Moonship on this computer to search Pi and OpenCode too.".into(),
+        name => format!("Update Moonship on {name} to search Pi and OpenCode there too."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: &str = r#"{"name":"claude","title":"Claude Code"},{"name":"codex","title":"Codex"},{"name":"pi","title":"Pi"},{"name":"opencode","title":"OpenCode"},{"name":"antigravity","title":"Antigravity"}"#;
+
+    fn looked(agents: &str) -> Looked {
+        Looked::read(&J::parse(&format!(r#"{{"version":1,"agents":[{agents}]}}"#)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn what_was_searched_is_said_as_its_computer_tells_it() {
+        let all = looked(ALL);
+        let whole = "Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.";
+        assert_eq!(searched(&[("local", Some(&all))]), [whole]);
+        // Those of whom only the chats had here are.
+        let chats = |titles: &[&str]| looked(&format!("{ALL}{}", titles.iter().map(|title| format!(r#",{{"name":"x","title":"{title}","chats":true}}"#)).collect::<String>()));
+        let terminals = |titles: &[&str]| searched(&[("local", Some(&chats(titles)))]).pop().unwrap();
+        assert_eq!(searched(&[("local", Some(&chats(&["Gemini CLI"])))]), [whole, "What was said to Gemini CLI in a Terminal is not searched."]);
+        assert_eq!(terminals(&["Gemini CLI", "Qwen Code"]), "What was said to Gemini CLI and Qwen Code in a Terminal is not searched.");
+        assert_eq!(terminals(&["Gemini CLI", "Kimi Code", "Droid"]), "What was said to Gemini CLI, Kimi Code and Droid in a Terminal is not searched.");
+        // What cannot be read for want of a program is not said to be
+        // searched, and says what it needs.
+        let lacks = looked(&ALL.replace(r#""title":"OpenCode""#, r#""title":"OpenCode","needs":"sqlite3""#));
+        let needs = "OpenCode’s conversations need sqlite3 on this computer.";
+        assert_eq!(searched(&[("local", Some(&lacks))]), ["Searched: Claude Code, Codex, Pi, Antigravity, and the chats you had here in the last 30 days.", needs]);
+        assert_eq!(left_out(&[("local", Some(&lacks))]), [needs]);
+        assert!(left_out(&[("local", Some(&all))]).is_empty());
+        // A name that would break the line is none.
+        assert_eq!(looked(r#"{"title":"Bad\u001b[2J"},{"title":""},{"name":"pi"}"#), Looked::default());
+    }
+
+    #[test]
+    fn of_several_computers_each_says_what_it_did_not_look_through() {
+        let (all, lacks) = (looked(ALL), looked(&ALL.replace(r#""title":"OpenCode""#, r#""title":"OpenCode","needs":"sqlite3""#)));
+        let whole = "Searched: Claude Code, Codex, Pi, OpenCode, Antigravity, and the chats you had here in the last 30 days.";
+        assert_eq!(searched(&[("local", Some(&all)), ("studio", Some(&lacks))]), [whole, "OpenCode’s conversations need sqlite3 on studio."]);
+        // One of a Moonship before this tells nothing of it.
+        assert_eq!(Looked::read(&J::parse(r#"{"version":1,"conversations":[]}"#).unwrap()), None);
+        let update = "Update Moonship on studio to search Pi and OpenCode there too.";
+        assert_eq!(searched(&[("local", Some(&all)), ("studio", None)]), [whole, update]);
+        assert_eq!(searched(&[("studio", None)]), [update]);
+        // A database that could not be read there, and nobody knows why.
+        let unread = looked(&ALL.replace(r#"{"name":"opencode","title":"OpenCode"},"#, ""));
+        assert_eq!(searched(&[("local", Some(&all)), ("studio", Some(&unread))]), ["Searched: Claude Code, Codex, Pi, Antigravity, and the chats you had here in the last 30 days."]);
+    }
+}
