@@ -2069,6 +2069,25 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     until(|| host.ok(&["read", &row.terminal]).contains("told Fix the login"));
 }
 
+/// The first project may come from somewhere else, a shell, a phone or
+/// another window: the page that asks for one stands on it then, with what
+/// is written there.
+#[test]
+fn a_page_without_a_project_stands_on_the_first_that_comes_into_the_list() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", AGENT);
+    atlas(&host, true);
+    let mut app = first_run(&host);
+    app.ask("commit Fix the login");
+    host.ok(&["projects", "add", host.0.join("Atlas").to_str().unwrap()]);
+    until(|| app.row("local.Atlas").is_some());
+    until(|| heading(&mut app) == "Atlas");
+    assert_eq!(words(&mut app), "Fix the login");
+    until(|| place(&mut app) == "Project Folder | On main, in your own files");
+    app.ask(RETURN);
+    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
+}
+
 /// The Core of a test's computer, stopped until this is dropped.
 pub(super) struct HeldCore(String);
 

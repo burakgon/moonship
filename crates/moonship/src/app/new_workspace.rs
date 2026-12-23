@@ -1799,8 +1799,9 @@ impl NewWorkspace {
     }
 
     /// Follows the list: a project that was in it and is gone was
-    /// forgotten, and the page goes on with `next`, or with none. One that
-    /// had one place alone may have both now. Whether that was so.
+    /// forgotten, and the page goes on with `next`, or with none; a page
+    /// with none goes on with the first that comes. One that had one place
+    /// alone may have both now. Whether that was so.
     pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
         if let Some(now) = self.has_both(bar) {
             if self.source.as_ref().is_some_and(|source| source.temp) {
@@ -1826,7 +1827,16 @@ impl NewWorkspace {
         {
             self.place = source.place();
         }
-        let Some(source) = &self.source else { return false };
+        let Some(source) = &self.source else {
+            // The one it asks for may come from elsewhere, or a moment after
+            // the page: not in the place of the folder that was chosen.
+            let first = if self.adding { None } else { next() };
+            let came = first.is_some();
+            if let Some(first) = first {
+                self.change(view, Change::Project(first));
+            }
+            return came;
+        };
         if bar.projects.saved().any(|ws| ws.root == source.root) {
             self.listed = true;
             return false;
