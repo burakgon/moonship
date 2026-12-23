@@ -249,8 +249,9 @@ pub struct Talk {
     pub gate: bool,
     gated: Option<J>,
     /// The agent's own program in the Terminal is asked for another
-    /// conversation, and what is sent waits for that (`there`).
-    changing: bool,
+    /// conversation, and what is sent waits for that: with what waited its
+    /// turn as it was asked (`there`).
+    changing: Option<there::Waited>,
     /// The place from which on the conversation is the one the Terminal
     /// shows: what stands before was said in another.
     since: f64,
@@ -416,7 +417,7 @@ impl Talk {
             carrying: None,
             gate: false,
             gated: None,
-            changing: false,
+            changing: None,
             since: f64::NEG_INFINITY,
             times: None,
             copying: None,
@@ -1842,7 +1843,7 @@ impl Talk {
         }
         // A message after a going back makes it final; one sent while it, or
         // its undo, is under way does once that is over.
-        if !self.changing {
+        if self.changing.is_none() {
             self.settle_back();
         }
         let id = self.new_id();

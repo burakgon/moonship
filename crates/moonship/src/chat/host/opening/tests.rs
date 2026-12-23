@@ -148,6 +148,22 @@ impl Read {
         SAID.iter().map(|item| J::parse(item).unwrap().str("id").unwrap().to_owned()).filter(|id| self.host.talk.item(id).is_some()).collect()
     }
 
+    /// How far the message sent with `key` is, and why it did not go.
+    fn state_of(&self, key: &str) -> (String, Option<String>) {
+        let message = self.host.talk.recent(50).into_iter().find(|item| item.str("key") == Some(key)).unwrap();
+        (message.str("state").unwrap().to_owned(), message.str("why").map(str::to_owned))
+    }
+
+    /// Whether the note of a going back stands there with its Undo.
+    fn undoes(&self) -> bool {
+        self.host.talk.recent(50).iter().any(|item| item.str("kind") == Some("note") && item.get("action").is_some_and(|a| a.str("id") == Some("undo")))
+    }
+
+    /// Why what waits is held.
+    fn held(&self) -> Option<String> {
+        self.host.talk.state().str("held").map(str::to_owned)
+    }
+
     /// The last item, as it stands under everything.
     fn last(&self) -> J {
         self.host.talk.recent(1).pop().unwrap()
@@ -472,6 +488,140 @@ fn a_turn_that_rested_in_its_middle_is_counted_as_one() {
     assert_eq!((turn.num("files"), turn.num("add"), turn.num("del")), (Some(2.0), Some(3.0), Some(1.0)));
     let tree = |key: &str| turn.get("checkpoint")?.str(key).map(str::to_owned);
     assert_eq!((tree("before"), tree("base"), tree("after")), (first.before, None, second.after));
+}
+
+/// The three turns, the third still at work.
+const WORKS: [&str; 8] = [SAID[0], SAID[1], SAID[2], SAID[3], SAID[4], SAID[5], SAID[6], r#"{"id":"t-3","kind":"turn","began":3}"#];
+
+/// Each way what waits is held as a turn ends: a person stopped it, it
+/// failed, its plan is used up.
+const HOLDS: [&str; 3] = ["stopped", "failed", "plan"];
+
+/// A message waits for the turn that runs, which ends so that it is held
+/// (`HOLDS`): its key, and why it waits.
+fn held(read: &mut Read, how: &str) -> (String, String) {
+    let key = read.ask(send("and the docs").with("when", "after"));
+    match how {
+        "stopped" => {
+            read.ask(J::obj().with("do", "stop"));
+            read.tells(vec![Event::Ended("stopped")]);
+        }
+        "plan" => read.tells(vec![Event::State(J::obj().with("usedUp", true)), Event::Ended("failed")]),
+        _ => read.tells(vec![Event::Ended("failed")]),
+    }
+    assert_eq!((read.state_of(&key), read.there.0.borrow().sent.len()), (("waiting".into(), None), 0), "{how}");
+    let why = read.held().unwrap();
+    (key, why)
+}
+
+/// What waited its turn already, held, is no message sent since: it waits
+/// on, Undo is there and undoes, and Resume sends it once.
+#[test]
+fn messages_that_were_held_as_it_went_back_wait_on_and_undo_is_there() {
+    let mut reasons = Vec::new();
+    for how in HOLDS {
+        let (old, new) = (name(&format!("held-{how}-old")), name(&format!("held-{how}-new")));
+        let mut read = read(&old, "", &WORKS);
+        let (waits, why) = held(&mut read, how);
+        let still = |read: &Read| assert_eq!((read.state_of(&waits), read.held().as_deref(), read.there.0.borrow().sent.len()), (("waiting".into(), None), Some(why.as_str()), 0), "{how}");
+        let key = read.ask(rewind("u-2"));
+        read.tells(vec![Event::Copied(new.clone())]);
+        read.shows(&new);
+        assert_eq!(read.answer(&key).unwrap().str("session"), Some(new.as_str()), "{how}");
+        still(&read);
+        assert!(read.undoes() && matches!(went::found("codex", &new, None), Some(Found::There(_))), "{how}: no Undo, though no message went");
+        let key = read.ask(undo());
+        read.tells(WORKS[3..].iter().map(|item| Event::Set(J::parse(item).unwrap().with("end", "stopped"))).collect());
+        read.shows(&old);
+        assert_eq!(read.answer(&key).unwrap().str("session"), Some(old.as_str()), "{how}");
+        still(&read);
+        assert!(!read.undoes(), "{how}");
+        read.ask(J::obj().with("do", "go"));
+        assert_eq!(read.there.0.borrow().sent, ["and the docs"], "{how}");
+        reasons.push(why);
+    }
+    reasons.dedup();
+    assert_eq!(reasons.len(), HOLDS.len(), "{reasons:?}");
+}
+
+/// Where the program does not go back, or not undo it, or begins a new
+/// conversation, they wait on as they did, for the same reason.
+#[test]
+fn messages_that_were_held_wait_on_where_it_does_not_go_back_and_in_a_new_conversation() {
+    for how in HOLDS {
+        let (old, new) = (name(&format!("stays-{how}-old")), name(&format!("stays-{how}-new")));
+        let mut read = read(&old, "", &WORKS);
+        let (waits, why) = held(&mut read, how);
+        let still = |read: &Read, at: &str| assert_eq!((read.state_of(&waits), read.held().as_deref(), read.there.0.borrow().sent.len()), (("waiting".into(), None), Some(why.as_str()), 0), "{how}, {at}");
+        read.ask(rewind("u-2"));
+        read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+        still(&read, "as it did not go back");
+        // One sent meanwhile was meant for what was to come: it alone is
+        // not sent, and what waited is held as before it.
+        read.ask(rewind("u-2"));
+        let sent = read.ask(send("fix them all"));
+        read.tells(vec![Event::Opened(Err(open::not_back("Codex")))]);
+        assert_eq!(read.state_of(&sent).0, "failed", "{how}");
+        still(&read, "beside one sent meanwhile");
+        read.ask(rewind("u-2"));
+        read.shows(&new);
+        read.ask(undo());
+        read.tells(vec![Event::Opened(Err(open::not_undone("Codex")))]);
+        still(&read, "as it did not undo it");
+        assert!(read.undoes(), "{how}");
+        let key = read.ask(J::obj().with("do", "clear"));
+        read.shows(&name(&format!("stays-{how}-third")));
+        assert!(read.answer(&key).unwrap().flag("ok"), "{how}");
+        still(&read, "in a new conversation");
+    }
+}
+
+/// A message sent while it goes back makes that final, held ones or not,
+/// and goes as in any chat: it takes a person's pause away, and what waited
+/// goes before it; past what a failed turn holds it goes alone.
+#[test]
+fn a_message_sent_while_it_goes_back_beside_held_ones_makes_it_final_and_goes() {
+    for how in HOLDS {
+        let (old, new) = (name(&format!("beside-{how}-old")), name(&format!("beside-{how}-new")));
+        let mut read = read(&old, "", &WORKS);
+        let (waits, why) = held(&mut read, how);
+        read.ask(rewind("u-2"));
+        let sent = read.ask(send("fix them all"));
+        assert_eq!(read.there.0.borrow().sent.len(), 0, "{how}");
+        read.shows(&new);
+        assert!(!read.undoes() && went::found("codex", &new, None).is_none(), "{how}: Undo though a message went");
+        let goes = |read: &Read, texts: &[&str]| assert_eq!(read.there.0.borrow().sent, texts, "{how}");
+        if how == "stopped" {
+            read.host.settle();
+            goes(&read, &["and the docs", "fix them all"]);
+        } else {
+            goes(&read, &["fix them all"]);
+            assert_eq!((read.state_of(&waits).0.as_str(), read.held()), ("waiting", Some(why)), "{how}");
+        }
+        assert_eq!(read.state_of(&sent).0, "sending", "{how}");
+    }
+}
+
+/// The files go back with it and come again with Undo, also where a message
+/// was held meanwhile: none went.
+#[test]
+fn undo_brings_the_files_back_beside_a_held_message() {
+    let lab = Lab::new("there-held");
+    let (old, new) = (name("held-files-old"), name("held-files-new"));
+    drop(with_files(&lab, &old));
+    let mut read = read(&old, lab.dir.to_str().unwrap(), &WORKS);
+    let (waits, _) = held(&mut read, "stopped");
+    read.ask(rewind("u-2").with("files", true));
+    read.files_done();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    read.shows(&new);
+    assert!(read.undoes());
+    let key = read.ask(undo());
+    read.files_done();
+    read.shows(&old);
+    let answer = read.answer(&key).unwrap();
+    assert_eq!((answer.str("error"), lab.read("src/a.rs").as_deref()), (None, Some("fn a() { by the turn }\n")));
+    assert_eq!(read.state_of(&waits).0, "waiting");
 }
 
 /// The files go back before the conversation is asked for, are put back

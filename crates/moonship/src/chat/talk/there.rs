@@ -14,6 +14,14 @@ use crate::chat::drive::open::{self, Refusal};
 /// was meant for what was to come, not for what stayed.
 const STAYED: &str = "The conversation stayed as it was, so this was not sent.";
 
+/// What waited its turn as another conversation was asked for: its ids, and
+/// why it was held.
+#[derive(Debug, Default)]
+pub(super) struct Waited {
+    ids: Vec<String>,
+    held: Option<String>,
+}
+
 impl Talk {
     /// Whether the Terminal's program can be asked for another conversation
     /// now: nothing asks, runs or is on its way to it.
@@ -30,35 +38,44 @@ impl Talk {
     }
 
     /// It is asked for another conversation: a message sent from now on
-    /// waits as one on its way, for the conversation that comes.
+    /// waits as one on its way, for the conversation that comes. One that
+    /// waits its turn already goes on waiting, whatever comes.
     pub fn changes(&mut self) {
-        self.changing = true;
+        self.changing = Some(Waited { ids: self.queue(), held: self.held.clone() });
         self.gate = true;
     }
 
     /// It is over. A message sent meanwhile goes to the conversation that
     /// came, whose going back it makes final; one that did not come was not
-    /// what it was meant for, and it is not sent. Whether one is to go.
+    /// what it was meant for, and it is not sent. What waited before waits
+    /// on, and where nothing came for the reason it did. Whether one is to
+    /// go now.
     pub fn changed(&mut self, came: bool) -> bool {
-        self.changing = false;
+        let before = self.changing.take().unwrap_or_default();
         self.gate = false;
-        let waiting: Vec<String> = self.gated.iter().filter_map(|item| item.str("id")).map(str::to_owned).chain(self.queue()).collect();
-        if !came {
-            self.gated = None;
-            for id in &waiting {
-                self.user_state(id, "failed", Some(STAYED));
+        let since: Vec<String> = self.queue().into_iter().filter(|id| !before.ids.contains(id)).collect();
+        if came {
+            if self.gated.is_some() || !since.is_empty() {
+                self.settle_back();
             }
-            return false;
+            return self.gated.is_some();
         }
-        if !waiting.is_empty() {
-            self.settle_back();
+        // One of those sent now meanwhile waits again.
+        let goes = self.gated.take().and_then(|item| item.str("id").map(str::to_owned));
+        let (again, sent): (Vec<String>, Vec<String>) = goes.into_iter().partition(|id| before.ids.contains(id));
+        for id in &again {
+            self.user_state(id, "waiting", None);
         }
-        !waiting.is_empty()
+        for id in sent.iter().chain(&since) {
+            self.user_state(id, "failed", Some(STAYED));
+        }
+        self.held = before.held;
+        false
     }
 
     /// The program ends with a message still waiting for it.
     pub fn not_changed(&mut self) {
-        if self.changing {
+        if self.changing.is_some() {
             self.changed(false);
         }
     }
