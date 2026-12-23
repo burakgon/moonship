@@ -101,7 +101,9 @@ impl Core {
                 .map(|free| Reply::Text { text: if free { "ready" } else { "used" }.into() }),
             ["deletion", id] => self.may_leave(client, id).map(|facts| Reply::Text { text: facts.text() }),
             ["deleting", id, fate, terminals] => self.leave(client, id, *fate == "deleted", terminals),
-            ["deleted", id] => self.projects.deleted(id, client).map(|()| Reply::Text { text: String::new() }),
+            // A project that leaves: each row and its Terminals, all or none.
+            ["leaving", rows @ ..] if !rows.is_empty() && rows.len() % 2 == 0 => self.leave_together(client, rows),
+            ["deleted", ids @ ..] if !ids.is_empty() => self.projects.deleted(ids, client).map(|()| Reply::Text { text: String::new() }),
             ["open", id] => startup("", "", None, &Default::default()).and_then(|program| self.open_workspace(id, program)).map(|terminal| Reply::Text {
                 text: format!(r#"{{"version":1,"terminal":{terminal}}}"#),
             }),
@@ -269,6 +271,21 @@ impl Core {
         }
         self.keep_layout_now();
         Ok(Reply::Text { text: groups.iter().map(Pid::to_string).collect::<Vec<_>>().join(" ") })
+    }
+
+    /// Closes exactly the Terminals that the user has seen of several rows,
+    /// each named before its Terminals; none where one of the rows changed.
+    fn leave_together(&mut self, client: RawFd, rows: &[&str]) -> Result<Reply, String> {
+        let rows = rows.as_chunks::<2>().0;
+        for [id, terminals] in rows {
+            if self.may_leave(client, id)?.terminals != *terminals {
+                return Err(crate::review::workspaces::removal::CHANGED.into());
+            }
+        }
+        for [id, terminals] in rows {
+            self.leave(client, id, false, terminals)?;
+        }
+        Ok(Reply::Text { text: String::new() })
     }
 
     /// A workspace just made: its project's setup runs first, where a

@@ -503,7 +503,7 @@ fn another_computers_workspace_is_deleted_there() {
     assert!(answer.contains(r#""deleted":true,"stash":"Moonship workspace \"Sidebar review\"""#), "{answer}");
     task.gone();
     // What only the worker of that computer may ask of its Core.
-    for args in [&["deleting", &task.main, "kept", ""][..], &["deleted", &task.main]] {
+    for args in [&["deleting", &task.main, "kept", ""][..], &["deleted", &task.main], &["leaving", &task.main, ""]] {
         assert!(!on(args).status.success() && !task.host.run(&[&["projects"], args].concat()).status.success());
     }
     assert!(task.host.ok(&["projects", "list"]).contains(&task.main));

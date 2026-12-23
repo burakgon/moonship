@@ -466,37 +466,3 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     }
     Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.len(), quoted(&note)))
 }
-
-/// Takes the project out of Moonship: every workspace of it leaves the
-/// list, and its settings are forgotten. Nothing on the disk changes.
-pub(super) fn remove(core: &mut std::os::unix::net::UnixStream, root: &str) -> Result<String, String> {
-    let listing = super::exchange(core, false, &["list"])?;
-    let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
-    let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };
-    let mut ids = Vec::new();
-    let mut open = 0;
-    for item in items {
-        if item.get("root").and_then(crate::json::Value::as_str) != Some(root) {
-            continue;
-        }
-        if let Some(crate::json::Value { kind: crate::json::Kind::Array(terminals), .. }) = item.get("terminals") {
-            open += terminals.len();
-        }
-        ids.extend(item.get("id").and_then(crate::json::Value::as_str).map(str::to_owned));
-    }
-    if open > 0 {
-        return Err(if open == 1 { "Close the project’s Terminal first: 1 is open.".to_owned() } else { format!("Close the project’s Terminals first: {open} are open.") });
-    }
-    // Workspaces that share a folder first, then the folders' own.
-    for id in ids.iter().rev() {
-        super::exchange(core, false, &["forget", id])?;
-    }
-    // Settings that do not read stay as they are, for a person to look at.
-    if super::settings::load().projects.contains_key(root) {
-        super::settings::update(|store| {
-            store.projects.remove(root);
-            Ok(())
-        })?;
-    }
-    Ok(format!(r#"{{"version":1,"removed":{}}}"#, ids.len()))
-}

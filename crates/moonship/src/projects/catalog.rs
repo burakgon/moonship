@@ -1105,15 +1105,15 @@ impl Catalog {
         self.leaving.retain(|(_, by)| *by != client);
     }
 
-    /// Its Terminals and, if Moonship made it, its folder are gone.
-    pub fn deleted(&mut self, id: &str, client: RawFd) -> Result<(), String> {
-        if !self.leaving.iter().any(|(leaving, by)| leaving == id && *by == client) {
+    /// Their Terminals and, where Moonship made it, the folder are gone.
+    pub fn deleted(&mut self, ids: &[&str], client: RawFd) -> Result<(), String> {
+        if !ids.iter().all(|id| self.leaving.iter().any(|(leaving, by)| leaving == id && *by == client)) {
             return Err(super::UNKNOWN.into());
         }
         let mut data = self.data.clone();
-        data.workspaces.retain(|w| w.id != id);
+        data.workspaces.retain(|w| !ids.contains(&w.id.as_str()));
         self.save(data)?;
-        self.leaving.retain(|(leaving, _)| leaving != id);
+        self.leaving.retain(|(leaving, _)| !ids.contains(&leaving.as_str()));
         Ok(())
     }
 

@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, address::Protocol, cleanup, cloning, making, settings};
+use super::{Route, address::Protocol, cleanup, cloning, leaving, making, settings};
 use std::os::unix::net::UnixStream;
 
 /// How this part's commands go, for `args` that begin with one of its
@@ -30,6 +30,8 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["clone" | "new", _, _, ..]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
+            // The look at what goes, and its key: since 0.37.
+            | ["remove", _, _]
     )
 }
 
@@ -103,7 +105,9 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
         ["locate", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
         ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/'), !anyway.is_empty()),
-        ["remove", folder] => root(folder).and_then(|root| making::remove(stream, &root)),
+        ["remove", folder] => root(folder).and_then(|root| leaving::leave_unseen(stream, &root)),
+        ["remove", folder, "--look"] => root(folder).and_then(|root| leaving::look(stream, &root)),
+        ["remove", folder, key] => root(folder).and_then(|root| leaving::leave(stream, &root, key)),
         _ => Err(USAGE.into()),
     })
 }
