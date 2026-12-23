@@ -3649,6 +3649,35 @@ final class Flows: XCTestCase {
         XCTAssertTrue(holds(field, "Mend the lock"), app.debugDescription)
     }
 
+    /// A phone on its side has one line over its keyboard for where the work goes and who does it,
+    /// and the field under that.
+    func testTheChoicesOfNewWorkStandOverTheKeyboardOfAPhoneOnItsSide() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MS_TEST_PROFILES"] == "1")
+        try startProjectFixture(list: true)
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        let field = newWork()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4), app.debugDescription)
+        device.orientation = .landscapeLeft
+        let all = [
+            workspacePlace("folder"), workspacePlace("branch"), element("new-workspace-agent"), workspaceForm("Chat"),
+            workspaceForm("Terminal"), field,
+        ]
+        let sight = NSPredicate { [app] _, _ in
+            let (window, keys) = (app.windows.firstMatch.frame, app.keyboards.firstMatch.frame)
+            return window.width > window.height
+                && all.allSatisfy { $0.exists && $0.isHittable && $0.frame.maxY <= keys.minY }
+        }
+        let seen = XCTWaiter().wait(for: [expectation(for: sight, evaluatedWith: app)], timeout: 8)
+        XCTAssertEqual(seen, .completed, app.debugDescription)
+        captureDisplay("New work on its side")
+        workspacePlace("branch").tap()
+        XCTAssertTrue(workspacePlace("branch").isSelected && !workspacePlace("folder").isSelected, app.debugDescription)
+        field.typeText("Mend the lock")
+        XCTAssertTrue(holds(field, "Mend the lock"), app.debugDescription)
+        captureDisplay("New work on its side, written")
+    }
+
     /// A new Terminal opens in the workspace's folder, also from a shell that went elsewhere.
     func testNewTerminalKeepsWorkspaceAfterChangingDirectory() throws {
         try start()
@@ -6544,8 +6573,9 @@ final class Flows: XCTestCase {
     /// However little stands between new work's title and its field, a tap on
     /// it puts the keyboard down, and all of the choices are there again.
     private func tapUnderTheTitle() {
-        let (window, title) = (app.windows.firstMatch, app.navigationBars.firstMatch.frame)
-        let across = element("new-workspace-task").frame.midX
+        let (window, across) = (app.windows.firstMatch, element("new-workspace-task").frame.midX)
+        // The page's own bar, not the one of the list beside it.
+        let title = app.navigationBars.allElementsBoundByIndex.map(\.frame).last { $0.minX <= across && across <= $0.maxX } ?? .zero
         window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: across, dy: title.maxY + 12)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
         for one in [workspacePlace("folder"), workspacePlace("branch"), element("new-workspace-agent")] {
