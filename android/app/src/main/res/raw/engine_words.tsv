@@ -1458,3 +1458,27 @@ That address has spaces or nothing in it.	Bu adres boş ya da içinde boşluk va
 That is not a key: it has spaces or nothing in it.	Bu bir anahtar değil: boş ya da içinde boşluk var.
 The source terminal or its folder changed. Open New Agent Tab again.	Kaynak Terminal ya da klasörü değişti. Yeni ajan sekmesini yeniden açın.
 The project folder changed. Start a new task from the current folder.	Projenin klasörü değişti. Şimdiki klasörden yeni bir görev başlatın.
+The agent was not told: Terminal %s holds no conversation Moonship can follow.	Ajana söylenmedi: Terminal %s içinde Moonship’in izleyebileceği bir konuşma yok.
+This agent cannot go on as a Terminal.	Bu ajan Terminal olarak sürdürülemez.
+This project changed. Look again at what would go.	Bu proje değişti. Neyin gideceğine yeniden bakın.
+%1$s's plan is used up until %2$s: started with %3$s.	%1$s hesabının planı doldu; %2$s olunca yenilenir. %3$s ile başladı.
+%1$s's plan is used up: started with %2$s.	%1$s hesabının planı doldu. %2$s ile başladı.
+%1$s's plan is used up until %2$s, and %3$s could not start in its place: Trust this folder for %4$s first: open a chat of it in %5$s and answer its card.	%1$s hesabının planı doldu; %2$s olunca yenilenir. Yerine %3$s başlayamadı: önce bu klasöre %4$s için güvenin, %5$s içinde onun bir sohbetini açın ve kartını yanıtlayın.
+%1$s's plan is used up, and %2$s could not start in its place: Trust this folder for %3$s first: open a chat of it in %4$s and answer its card.	%1$s hesabının planı doldu. Yerine %2$s başlayamadı: önce bu klasöre %3$s için güvenin, %4$s içinde onun bir sohbetini açın ve kartını yanıtlayın.
+Waits for the turn before it.	Önceki turun bitmesini bekliyor.
+It goes on once the turn before it is over.	Önceki tur bitince sürer.
+Paused since it was stopped.	Durdurulduğundan beri bekliyor.
+Paused since it asked.	Bir şey sorduğundan beri bekliyor.
+It was answered already.	Zaten yanıtlandı.
+Write an answer.	Bir yanıt yazın.
+No final answer.	Son yanıt yok.
+Moonship does not answer now. Try again in a moment.	Moonship şu an yanıt vermiyor. Birazdan yeniden deneyin.
+The chat ended before the Helper had it.	Sohbet, yardımcı mesajı alamadan bitti.
+Too many Helpers work at once. Try again once one is done.	Aynı anda çok fazla yardımcı çalışıyor. Biri bitince yeniden deneyin.
+Moonship holds no more messages of Helpers. Close one that is done.	Moonship yardımcıların daha fazla mesajını tutamıyor. İşi biten bir yardımcıyı kapatın.
+This Moonship cannot show a Helper's conversation.	Bu Moonship bir yardımcının konuşmasını gösteremiyor.
+A Helper has no such choice.	Yardımcıda böyle bir seçenek yok.
+A Helper keeps the model it was opened with.	Yardımcı, açıldığı modelle sürer.
+A Helper takes at most 16 KB in one message.	Yardımcı bir mesajda en çok 16 KB alır.
+A Helper takes words alone: write where the file is.	Yardımcı yalnızca söz alır: dosyanın nerede olduğunu yazın.
+A message that waits for a Helper can only be taken back.	Bir yardımcı için bekleyen mesaj yalnızca geri alınabilir.

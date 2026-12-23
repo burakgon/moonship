@@ -33,7 +33,7 @@ class EngineWordsTest {
                     assertTrue(english, named >= 2)
                     assertEquals(english, (1..named).toList(), numbered.findAll(english).map { it.groupValues[1].toInt() }.toList())
                     assertEquals(english, (1..named).toList(), numbered.findAll(turkish).map { it.groupValues[1].toInt() }.toList().sorted())
-                    for (filled in listOf(listOf("Codex", "exit 2", "x", "w"), listOf("src/render.rs", "origin/main", "y", "v"), listOf("İçerik.md", "3 commits", "z", "u"))) {
+                    for (filled in listOf(listOf("Codex", "exit 2", "x", "w", "/work/orbit"), listOf("src/render.rs", "origin/main", "y", "v", "/t"), listOf("İçerik.md", "3 commits", "z", "u", "/s"))) {
                         val fill = { text: String -> numbered.replace(text) { filled[it.groupValues[1].toInt() - 1] } }
                         assertEquals(english, fill(turkish), words.say(fill(english)))
                     }
