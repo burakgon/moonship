@@ -114,3 +114,83 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
         #expect(want == have, "\(item.name)\nwant \(want)\nhave \(have)")
     }
 }
+
+/// Texts that anyone can write into a comment or an agent into its answer, made to ask for more work than they have
+/// letters: each in the size it is asked for.
+private struct Made: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let text: @Sendable (_ size: Int) -> String
+
+    init(_ name: String, _ text: @escaping @Sendable (_ size: Int) -> String) {
+        testDescription = name
+        self.text = text
+    }
+
+    /// `unit` again and again between `head` and `tail`.
+    init(_ name: String, _ unit: String, after head: String = "", before tail: String = "") {
+        self.init(name) { size in
+            head + String(repeating: unit, count: (size - head.utf8.count - tail.utf8.count) / unit.utf8.count) + tail
+        }
+    }
+
+    static let all = [
+        Made("formulas that share one end", "\\[x\n", before: "\\]"),
+        Made("formulas that share one end in a list", "\\[x\n", after: "- x\n", before: "\\]"),
+        Made("formulas that share one end in quotes", "> > > \\[x\n", before: "> > > \\]"),
+        Made("formulas without an end", "\\[x\n"),
+        Made("formulas between $$", "$$x\n", before: "$$"),
+        Made("$$ alone on each line", "$$\n"),
+        Made("fences", "```\n"),
+        Made("fences in fences", "~~~a\n```b\n"),
+        Made("fences in a list", "- ```\n"),
+        Made("a table's line without its table", "|a", before: "\n|-"),
+        Made("quotes in quotes", ">"),
+        Made("lists in lists", "- "),
+        Made("quotes and lists in each other", "> - > - > - x\n"),
+        Made("blank lines in a list", "\n", after: "- a\n"),
+        Made("numbers", "1. "),
+        Made("#", "#"),
+        Made("dashes", "-"),
+        Made("spaces", " ", before: "a"),
+        Made("backslashes", "\\"),
+        Made("*", "*"),
+        Made("~", "~"),
+        Made("backticks", "`"),
+        Made("$", "$"),
+        Made("* and _", "*_"),
+        Made("emphasis that nothing closes", "~~a **b *c "),
+        Made("the same link", "[a](b)"),
+        Made("an address and (", "(", after: "https://x"),
+        Made("addresses", "http://"),
+        Made("prices", "$5 "),
+        Made("formulas in a line without an end", "\\(a "),
+        Made("$ in a cell that a | ends", "$a\\|", after: "|a|\n|-|\n|"),
+    ]
+}
+
+/// One after another: all at once they would keep the tests that wait for a moment from theirs.
+@Suite(.serialized) struct ChatMarkdownWork {
+    /// What this thread has done so far, in instructions: the same however busy the computer is.
+    private func instructions() throws -> UInt64 {
+        typealias Counts = @convention(c) (_ kind: Int32, _ into: UnsafeMutableRawPointer, _ size: Int) -> Int32
+        let found = try #require(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts"))
+        var said: [UInt64] = [0, 0]
+        try #require(unsafeBitCast(found, to: Counts.self)(1, &said, 16) == 0)
+        return said[0]
+    }
+
+    /// What is read stands in a chat or under a pull request, and is read before the page shows: four times the text is
+    /// four times the work, not sixteen times.
+    @Test(arguments: Made.all, [false, true])
+    fileprivate func aTextTakesWorkInStepWithItsLength(_ made: Made, open: Bool) throws {
+        var before: UInt64?
+        for size in [4 << 10, 16 << 10, 64 << 10] {
+            let text = made.text(size)
+            let began = try instructions()
+            _ = ChatMarkdown.blocks(text, open: open)
+            let work = try instructions() - began
+            if let before { try #require(work < 7 * before, "\(size) letters: \(work) after \(before)") }
+            before = work
+        }
+    }
+}

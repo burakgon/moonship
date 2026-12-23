@@ -192,35 +192,19 @@ private struct Blocks {
     let lines: [String]
     let open: Bool
     let depth: Int
-    /// The formulas on lines of their own, by the line each begins at.
-    private let formulas: [Int: (block: MarkdownBlock, next: Int)]
-
-    init(lines: [String], open: Bool, depth: Int) {
-        self.lines = lines
-        self.open = open
-        self.depth = depth
-        // For each pair of signs, the line before which none that begins
-        // closes on another.
-        var none = [0, 0]
-        var formulas = [Int: (block: MarkdownBlock, next: Int)]()
-        for at in lines.indices {
-            let body = text(of: lines[at])
-            guard let pair = Self.signs.firstIndex(where: { body.hasPrefix($0.open) }), spaces(lines[at]) <= 3 else {
-                continue
-            }
-            formulas[at] = Self.formula(lines, at, closing: Self.signs[pair].close, none: &none[pair])
-        }
-        self.formulas = formulas
-    }
 
     private static let signs = [(open: "$$", close: "$$"), (open: "\\[", close: "\\]")]
 
     /// The formula that the signs at the start of a line begin, and the line
     /// after it: nothing stands beside its signs, no line in it is blank, and
-    /// it does close.
-    private static func formula(
-        _ lines: [String], _ at: Int, closing close: String, none: inout Int
-    ) -> (block: MarkdownBlock, next: Int)? {
+    /// it does close. `none` is, for each pair of signs, the line before which
+    /// none that begins closes on another.
+    private func formula(_ at: Int, _ none: inout [Int]) -> (block: MarkdownBlock, next: Int)? {
+        let body = text(of: lines[at])
+        guard let pair = Self.signs.firstIndex(where: { body.hasPrefix($0.open) }), spaces(lines[at]) <= 3 else {
+            return nil
+        }
+        let close = Self.signs[pair].close
         // Whether the sign that closes stands at a line's end, or elsewhere
         // in it; nil without one.
         func closes(_ line: Substring) -> Bool? {
@@ -230,14 +214,14 @@ private struct Blocks {
         var inner = written[0].dropFirst(2)
         while closes(inner) == nil {
             let next = at + written.count
-            guard next >= none, next < lines.count else {
-                none = max(none, next)
+            guard next >= none[pair], next < lines.count else {
+                none[pair] = max(none[pair], next)
                 return nil
             }
             written.append(lines[next].trimmingCharacters(in: .whitespaces))
             inner = Substring(written[written.count - 1])
             if inner.isEmpty || closes(inner) == false {
-                none = next
+                none[pair] = next
                 return nil
             }
         }
@@ -249,6 +233,7 @@ private struct Blocks {
 
     func read() -> [MarkdownBlock] {
         var blocks = [MarkdownBlock]()
+        var none = [0, 0]
         var at = 0
         while at < lines.count {
             let line = lines[at]
@@ -260,7 +245,7 @@ private struct Blocks {
             if let fence = fence(at) {
                 blocks.append(fence.block)
                 at = fence.next
-            } else if let formula = formulas[at] {
+            } else if let formula = formula(at, &none) {
                 blocks.append(formula.block)
                 at = formula.next
             } else if let heading = heading(line) {
@@ -277,7 +262,7 @@ private struct Blocks {
                 }
                 blocks.append(.quote(Blocks(lines: inner, open: open && at == lines.count, depth: depth + 1).read()))
             } else if depth < ChatMarkdown.deepest, let mark = ListMark(line) {
-                let list = list(at, mark)
+                let list = list(at, mark, &none)
                 blocks.append(list.block)
                 at = list.next
             } else if let table = table(at) {
@@ -285,7 +270,7 @@ private struct Blocks {
                 at = table.next
             } else {
                 var text = [String]()
-                while at < lines.count, !isBlank(lines[at]), text.isEmpty || !interrupts(at) {
+                while at < lines.count, !isBlank(lines[at]), text.isEmpty || !interrupts(at, &none) {
                     text.append(lines[at].trimmingCharacters(in: .whitespaces))
                     at += 1
                 }
@@ -303,9 +288,9 @@ private struct Blocks {
     private func spans(_ cell: Cell, end: Bool) -> [MarkdownSpan] { spans(cell.text, pipes: cell.pipes, end: end) }
 
     /// Whether the line at `at` starts a block that ends a paragraph.
-    private func interrupts(_ at: Int) -> Bool {
+    private func interrupts(_ at: Int, _ none: inout [Int]) -> Bool {
         let line = lines[at]
-        if fence(at) != nil || formulas[at] != nil || heading(line) != nil || rule(line) { return true }
+        if fence(at) != nil || formula(at, &none) != nil || heading(line) != nil || rule(line) { return true }
         if depth < ChatMarkdown.deepest, quoted(line) != nil { return true }
         if depth < ChatMarkdown.deepest, let mark = ListMark(line), !mark.rest.isEmpty,
             !mark.ordered || mark.number == 1
@@ -374,7 +359,7 @@ private struct Blocks {
         return (.code(lang: lang, text: content.joined(separator: "\n"), open: open), next)
     }
 
-    private func list(_ start: Int, _ first: ListMark) -> (block: MarkdownBlock, next: Int) {
+    private func list(_ start: Int, _ first: ListMark, _ none: inout [Int]) -> (block: MarkdownBlock, next: Int) {
         var items = [MarkdownItem]()
         var at = start
         var mark = first
@@ -401,7 +386,7 @@ private struct Blocks {
                 } else if let nested = ListMark(line), nested.indent > mark.indent {
                     own.append(dropping(lead, of: line))
                     text = true
-                } else if text, ListMark(line) == nil, !startsBlock(at) {
+                } else if text, ListMark(line) == nil, !startsBlock(at, &none) {
                     own.append(line.trimmingCharacters(in: .whitespaces))
                 } else {
                     break items
@@ -429,10 +414,10 @@ private struct Blocks {
         return (.list(ordered: first.ordered, start: first.ordered ? first.number : 0, items: items), at)
     }
 
-    private func startsBlock(_ at: Int) -> Bool {
+    private func startsBlock(_ at: Int, _ none: inout [Int]) -> Bool {
         let line = lines[at]
-        return fence(at) != nil || formulas[at] != nil || heading(line) != nil || rule(line) || quoted(line) != nil
-            || ListMark(line) != nil
+        return fence(at) != nil || formula(at, &none) != nil || heading(line) != nil || rule(line)
+            || quoted(line) != nil || ListMark(line) != nil
     }
 
     // MARK: Tables
