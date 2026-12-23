@@ -7529,11 +7529,11 @@ final class Flows: XCTestCase {
         if ProcessInfo.processInfo.environment["MS_TEST_SCENE"] == nil { try start() } else { try start(list: true) }
         openPlayed("Waiting")
         XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
-        // typeKey(.return) alone emits no input on a simulator, as .delete.
         XCTAssertTrue(typeInChat("First the ring\nthen the rows"), app.debugDescription)
         XCTAssertEqual(element("chat-field").value as? String, "First the ring\nthen the rows", app.debugDescription)
         connectSimulatedKeyboard()
-        app.typeKey(.return, modifierFlags: .command)
+        // typeKey(.return) emits no input on a simulator, as .delete.
+        app.typeKey("\n", modifierFlags: .command)
         let mine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "You said, First the ring"))
         XCTAssertTrue(mine.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         // It went into the turn, and does not wait for its end.
