@@ -268,7 +268,7 @@ enum WorkspaceState: Int, Comparable {
                 letters: marks[source.root] ?? Computer.letters(source.project), hue: hues[source.root] ?? 0, own: false,
                 closed: false,
                 pinned: false, agents: [], helpers: [], line: start.failure ?? String(localized: "Starting…"), ago: nil,
-                state: start.failure == nil ? .working : .failed, inferred: false, last: nil)
+                state: start.failure == nil ? .working : .failed, inferred: false, wants: nil)
             let last = entries.lastIndex { $0.root == source.root }
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
         }
@@ -317,13 +317,14 @@ enum WorkspaceState: Int, Comparable {
             (name, aside) = (project, "")
         }
         let line = speaks.map(says).flatMap { $0.isEmpty ? nil : $0 } ?? abbreviate(row.folder)
+        let asks = speaks.map(state(of:)) ?? .quiet
         return ListEntry(
             row: row, root: item?.root ?? row.folder, project: plain?.name ?? project, name: name, aside: aside,
             letters: letters ?? Computer.letters(row.project), hue: hue, own: own, closed: tabs.isEmpty,
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
             line: ReviewSource.visible(line), ago: speaks.flatMap { followed($0) ? ago($0, now: now) : nil },
-            state: speaks.map(state(of:)) ?? .quiet, inferred: speaks.flatMap { facts[$0]?.inferred } == true,
-            last: last)
+            state: asks, inferred: speaks.flatMap { facts[$0]?.inferred } == true,
+            wants: asks == .quiet || asks == .working ? nil : speaks)
     }
 }
 
@@ -390,8 +391,9 @@ struct ListEntry: Identifiable {
     let ago: Int?
     let state: WorkspaceState
     let inferred: Bool
-    /// The Terminal used last.
-    let last: TerminalID?
+    /// The one that asks, failed or is done, and speaks for the row: a press
+    /// goes to it. None while nothing wants the person.
+    let wants: TerminalID?
 
     /// Whether its agents have rows of their own. A workspace made for a
     /// task is called by what its one agent is at: that needs no second row.

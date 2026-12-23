@@ -101,6 +101,51 @@ import Testing
         #expect(host.says(9, words: words) == "Running the migration")
     }
 
+    /// A press on a workspace's row goes to the one in it that asks, failed or is done, as the row
+    /// says of it; else back to where the person was, as on the desktop.
+    @Test func aPressOnARowOpensTheAgentTheRowSpeaksOf() throws {
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.started = true
+        fleet.locked = false
+        defer { fleet.shutdown() }
+        let host = fleet.add(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        host.state = .online
+        host.projects.take(
+            try ProjectCatalog(
+                reading: Data(
+                    #"""
+                    {"version":1,"agents":[],"workspaces":[{"id":"\#(ScriptedComputer.id)","root":"/orbit","project":"orbit",
+                    "name":"Flaky test","folder":"/ws/flaky","branch":"ms/flaky","terminals":[1,2,3],"git":true}]}
+                    """#.utf8)), on: host)
+        host.layout.rows = [.terminal(1), .terminal(2), .terminal(3)]
+        for id: TerminalID in [1, 2, 3] {
+            var facts = Facts(id: id)
+            facts.program = id == 2 ? "claude" : "zsh"
+            facts.app = id == 2 ? "claude-code" : ""
+            facts.folder = "/ws/flaky"
+            host.facts[id] = facts
+            host.terminals[id] = Terminal(id: id, host: host)
+        }
+        host.projects.arrange(on: host)
+        fleet.show(host)
+        /// Which tab a press opens while the second says `status`, and the first was in front.
+        func opens(_ status: String, unseen: Bool = false) throws -> TerminalID? {
+            host.facts[2]?.status = status
+            host.layout.unseen = unseen ? [2] : []
+            fleet.select(host, 1)
+            fleet.open(try #require(host.entries.first), on: host)
+            return host.selected
+        }
+        #expect(try opens("blocked") == 2, "It asks")
+        #expect(try opens("error") == 2, "It failed")
+        #expect(try opens("done", unseen: true) == 2, "It is done")
+        #expect(try opens("working") == 1, "It works: back to where the person was")
+        #expect(try opens("idle") == 1, "Nothing is new")
+        // With a row for each agent, the workspace's own line says nothing of them.
+        host.facts[3]?.app = "codex"
+        #expect(try opens("blocked") == 1, "Its row is the agent's own")
+    }
+
     /// A plan's stop, as `sidebar/list.rs` tells it: no failure; under
     /// Working while it goes on by itself, under Needs You where it waits
     /// for the person; its words, by the computer's clock.

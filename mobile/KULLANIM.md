@@ -66,7 +66,8 @@ de gelir.
 
 ## Ajanı yanıtlama
 
-Bekleyen satıra dokunun: çalışma alanı o ajanın sekmesinde açılır. Terminale
+Bekleyen, hata veren ya da biten satıra dokunun: çalışma alanı o ajanın
+sekmesinde açılır. Öbür satırlar son kullandığınız sekmeye döner. Terminale
 yazın ya da altındaki tuşları kullanın: önce Yaz…, Fotoğraf…, Dosya… ve
 Yapıştır’ı açan **+**, sonra esc, tab, ctrl; gerisi kaydırınca gelir. ctrl’ye
 iki kez dokunmak onu kilitler. Oklar, hep görünen tek bir tuştadır:

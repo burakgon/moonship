@@ -1123,7 +1123,7 @@ struct WorkspaceList: View {
             } else if !host.online {
                 fleet.connect(host)
             } else {
-                fleet.open(entry.row, on: host)
+                fleet.open(entry, on: host)
             }
         } label: {
             lines(

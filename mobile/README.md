@@ -61,9 +61,10 @@ and Delete….
 
 ## Answer an agent
 
-Tap the row that waits: the workspace opens at that agent's tab. Type in the
-terminal or use the keys under it: **+** for Compose, Photo, File and Paste,
-then esc, tab, ctrl and more by scrolling. Tap ctrl twice to lock it. The
+Tap a row that waits, failed or is done: the workspace opens at that agent's
+tab. Any other row goes back to the tab you used last. Type in the terminal
+or use the keys under it: **+** for Compose, Photo, File and Paste, then esc,
+tab, ctrl and more by scrolling. Tap ctrl twice to lock it. The
 arrows are one key that is always in sight: drag it any way to move, further
 to go faster; tap or hold an edge; tap its middle for the four arrows in the
 keys' place. Several lines you paste wait in a field there until you send

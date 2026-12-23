@@ -472,6 +472,18 @@ extension Fleet {
         }
     }
 
+    /// A workspace by its row in the list: the agent that wants the person,
+    /// as the row says of it, else back to where they were. Where each agent
+    /// has a row of its own, the workspace's says nothing.
+    func open(_ entry: ListEntry, on host: Computer) {
+        if !entry.spreads, let wants = entry.wants, host.terminals[wants] != nil {
+            panel = nil
+            select(host, wants)
+        } else {
+            open(entry.row, on: host)
+        }
+    }
+
     func open(_ row: Projects.Row, on host: Computer) {
         if let terminal = host.projects.preferred(in: row), host.terminals[terminal] != nil {
             panel = nil
