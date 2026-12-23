@@ -94,8 +94,9 @@ and another word to narrow the list.
 A conversation is found by its title or by what was said in it, by you or by
 the agent. Under a line stands who said it and in which conversation; a press
 opens that conversation at those words. Where nothing is found, Search says
-whose conversations it looked through. It doesn’t read what scrolled by in a
-terminal, and it doesn’t connect to anything.
+whose conversations it looked through, or how many of them where a computer did
+not get through them all. It doesn’t read what scrolled by in a terminal, and it
+doesn’t connect to anything.
 
 ## Open its development servers
 

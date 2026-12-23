@@ -372,6 +372,8 @@ pub struct Finder {
 const PATIENCE: Duration = Duration::from_millis(600);
 /// What is said while it is on its way.
 const LOOKING: &str = "Looking…";
+/// What is said in few words where not all was looked through.
+const PART: &str = "Not all searched";
 
 /// How high the row of tabs under the field is, in points.
 const TABS_HIGH: f64 = page::TAB_ROW;
@@ -1286,19 +1288,38 @@ impl Finder {
         if everywhere { &self.offline } else { &[] }
     }
 
-    /// That there is none, as far as the computers that answer can tell.
+    /// That there is none, as far as the computers that answer can tell: one
+    /// that did not read all its conversations may have it.
     fn none_found(&self) -> Cow<'_, str> {
         match self.left_out() {
+            _ if self.ended() => PART.into(),
             [] => "Nothing found".into(),
             [name] => format!("Nothing found while {name} is offline").into(),
             names => format!("Nothing found while {} computers are offline", names.len()).into(),
         }
     }
 
+    /// Whether a computer was asked no further before it had read all its
+    /// conversations.
+    fn ended(&self) -> bool {
+        self.said.iter().any(|said| said.short().is_some())
+    }
+
+    /// The computers that are offline, in a few words, and what that means
+    /// for what is typed.
+    fn offline_says(&self) -> Option<[String; 2]> {
+        let (whole, on) = match self.left_out() {
+            [] => return None,
+            [name] => (format!("{name} is offline"), "on it"),
+            names => (format!("{} computers are offline", names.len()), "on them"),
+        };
+        Some([format!("{whole}: nothing {on} was searched"), whole])
+    }
+
     /// What each computer looked through for the words typed: of those that
     /// answered, the one in front first.
     fn answers(&self) -> Vec<looked::Answer<'_>> {
-        self.said.iter().filter_map(|said| Some((said.route().name(), said.found.as_ref()?.looked.as_ref()))).collect()
+        self.said.iter().filter_map(|said| Some((said.route().name(), said.found.as_ref()?.looked.as_ref(), said.short()))).collect()
     }
 
     /// What the computer in front lacks to list every conversation.
@@ -1321,6 +1342,8 @@ impl Finder {
         }
         // Where only another kind is looked for, none of them was asked.
         let mut says = looked::searched(&self.answers());
+        // The line over it says that but where a computer ended early.
+        says.extend(self.offline_says().filter(|_| self.ended()).map(|[says, _]| says + "."));
         says.extend(self.said.iter().filter_map(|said| said.error.clone()));
         says
     }
@@ -1413,7 +1436,6 @@ impl Finder {
         if self.away && self.scope == Scope::Everything && typed && !self.rows.is_empty() {
             return Some(["This computer is offline: its files and conversations were not searched".into(), "This computer is offline".into(), "Offline".into()]);
         }
-        const PART: &str = "Not all searched";
         if let Some(said) = self.said.iter().find(|said| said.error.is_some())
             && !(self.rows.is_empty() && (self.scope == Scope::Conversations || !self.waits()))
         {
@@ -1441,11 +1463,9 @@ impl Finder {
             return Some([LOOKING; 3].map(str::to_owned));
         }
         // What a computer that is offline has is missing from the rows.
-        let said = |whole: String, left_out: &str| Some([format!("{whole}: nothing {left_out} was searched"), whole, PART.to_owned()]);
-        match self.left_out() {
-            [] => untold(looked::left_out(&self.answers())),
-            [name] => said(format!("{name} is offline"), "on it"),
-            names => said(format!("{} computers are offline", names.len()), "on them"),
+        match self.offline_says() {
+            None => untold(looked::left_out(&self.answers())),
+            Some([says, whole]) => Some([says, whole, PART.into()]),
         }
     }
 
@@ -2286,6 +2306,15 @@ mod tests {
         assert_eq!(older.below(), [UPDATE, "studio does not answer."]);
         older.said[0].error = older.said[1].error.take();
         assert!(older.note() == "studio does not answer." && older.below().is_empty());
+        // Not where a computer ended before the last of them: it may have it.
+        for scope in [Scope::Conversations, Scope::Everything] {
+            let mut ended = nothing(scope, "thundering herd", Some(looked_through(&["Gemini CLI"], false)));
+            ended.said[0].found.as_mut().unwrap().read = 1;
+            let part = ["Searched 1 of 4 conversations on this computer.", "What was said to Gemini CLI in a Terminal is not searched."];
+            assert_eq!((ended.note().as_ref(), ended.below()), ("Not all searched", part.map(str::to_owned).to_vec()));
+            ended.set_others(vec!["studio".into()], false);
+            assert_eq!((ended.note().as_ref(), &ended.below()[2..]), ("Not all searched", &["studio is offline: nothing on it was searched.".to_owned()][..]));
+        }
         // Nothing yet of a list that lacks one agent's.
         let mut empty = finder_of_none(Some(looked_through(&[], true)));
         assert_eq!((empty.note().as_ref(), empty.below()), ("No conversations to resume here yet", vec![NEEDS.to_owned()]));
@@ -2316,6 +2345,9 @@ mod tests {
             // A computer of a Moonship that reads fewer agents'.
             answers(&mut finder, &["the socket list"], None);
             assert_eq!(told(&finder), part(UPDATE));
+            // One that ended before the last of its conversations.
+            finder.said[0].found.as_mut().unwrap().read = 1;
+            assert_eq!(told(&finder), part(&format!("Searched 1 of 4 conversations on this computer. {UPDATE}")));
             // A computer that is offline is said first.
             if scope == Scope::Everything {
                 finder.set_others(vec!["studio".into()], false);

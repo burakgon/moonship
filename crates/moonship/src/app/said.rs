@@ -17,6 +17,9 @@ const REST: Duration = Duration::from_millis(180);
 const FEWEST: usize = 2;
 /// The most conversations found shown: the computer is asked no further.
 const MOST: usize = 200;
+/// How often in a row it may answer that it read no further before it is
+/// asked no more: one that had to list them first has the list the next time.
+const STUCK: u8 = 2;
 
 /// A message that has the words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,12 +82,14 @@ pub struct Saying {
     pub found: Option<Found>,
     pub error: Option<String>,
     pending: Option<mpsc::Receiver<Result<String, String>>>,
+    /// How often in a row it read no further.
+    stuck: u8,
     newest: Arc<AtomicU64>,
 }
 
 impl Saying {
     pub fn new(route: Connection) -> Self {
-        Saying { route, asked: None, found: None, error: None, pending: None, newest: Arc::new(AtomicU64::new(0)) }
+        Saying { route, asked: None, found: None, error: None, pending: None, stuck: 0, newest: Arc::new(AtomicU64::new(0)) }
     }
 
     /// Asks for the conversations that have these words, unless they were
@@ -96,7 +101,7 @@ impl Saying {
         }
         let changed = self.asked.as_ref().is_none_or(|(asked, _)| *asked != question.0);
         self.asked = Some(question.clone());
-        self.error = None;
+        (self.error, self.stuck) = (None, 0);
         if changed {
             self.found = None;
         }
@@ -149,22 +154,8 @@ impl Saying {
         self.pending = None;
         match answer {
             Ok(body) => match read(&body) {
-                Some(mut found) => {
-                    let before = self.found.as_ref().map_or(0, |was| was.read);
-                    // Further down the list: what came before stays, and one
-                    // that moved down as another was used is not told twice.
-                    if let Some(was) = self.found.take() {
-                        found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.agent == c.agent && had.id == c.id));
-                        found.talks.splice(0..0, was.talks);
-                        // What could not be read before was not searched.
-                        if let (Some(now), Some(was)) = (&mut found.looked, was.looked) {
-                            now.whole.retain(|agent| was.whole.contains(agent));
-                        }
-                    }
-                    let more = found.read < found.of && found.read > before && found.talks.len() < MOST;
-                    let from = found.read;
-                    self.found = Some(found);
-                    if more && let Some(question) = self.asked.clone() {
+                Some(found) => {
+                    if let (Some(from), Some(question)) = (self.take(found), self.asked.clone()) {
                         self.send(view, question, from, Duration::ZERO);
                     }
                 }
@@ -174,6 +165,33 @@ impl Saying {
             Err(why) => self.error = Some(why),
         }
         true
+    }
+
+    /// Takes in what it found after what it had; from where it is asked on,
+    /// where it has more to read.
+    fn take(&mut self, mut found: Found) -> Option<usize> {
+        let before = self.found.as_ref().map_or(0, |was| was.read);
+        // Further down the list: what came before stays, and one that moved
+        // down as another was used is not told twice.
+        if let Some(was) = self.found.take() {
+            found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.agent == c.agent && had.id == c.id));
+            found.talks.splice(0..0, was.talks);
+            // What could not be read before was not searched.
+            if let (Some(now), Some(was)) = (&mut found.looked, was.looked.filter(|_| before > 0)) {
+                now.whole.retain(|agent| was.whole.contains(agent));
+            }
+        }
+        self.stuck = if found.read > before { 0 } else { self.stuck + 1 };
+        let from = (found.read < found.of && found.talks.len() < MOST && self.stuck < STUCK).then_some(found.read);
+        self.found = Some(found);
+        from
+    }
+
+    /// How many conversations it read of how many, where it ended before the
+    /// last of them: not for having found as many as are shown.
+    pub fn short(&self) -> Option<(usize, usize)> {
+        let found = self.found.as_ref().filter(|found| found.read < found.of && found.talks.len() < MOST)?;
+        self.pending.is_none().then_some((found.read, found.of))
     }
 
     /// The computer it asks.
@@ -267,5 +285,32 @@ mod tests {
         assert_eq!(place("See [the docs](https://x) on jitter (first)", &["jitter"]), ["jitter", " on ", "jitter "]);
         assert_eq!(place("| wait | **jitter** |", &["jitter"]), ["jitter", " **", "jitter** "]);
         assert_eq!(place("no spots", &[]), ["term", "", ""]);
+    }
+
+    /// A computer that had to list its conversations first may have read none
+    /// of them by the end of an ask, and one that is busy no further: it is
+    /// asked again from there. Where that brings nothing either, it is asked
+    /// no more, and what it read of how many is known.
+    #[test]
+    fn a_computer_that_got_no_further_is_asked_once_more_before_that_is_its_end() {
+        let looked = |whole: &[&str]| Some(Looked { whole: whole.iter().map(|agent| (*agent).to_owned()).collect(), ..Looked::default() });
+        let answer = |read: usize, looked: Option<Looked>| Found { talks: Vec::new(), read, of: 90, looked };
+        let mut saying = Saying::new(Connection::default());
+        assert_eq!((saying.take(answer(0, looked(&["Codex"]))), saying.take(answer(40, looked(&["Codex", "OpenCode"])))), (Some(0), Some(40)));
+        // Nothing was read before OpenCode's could be: all of it was.
+        assert_eq!(saying.found.as_ref().unwrap().looked, looked(&["Codex", "OpenCode"]));
+        assert_eq!((saying.take(answer(40, None)), saying.take(answer(70, None)), saying.take(answer(90, None)), saying.short()), (Some(40), Some(70), None, None));
+        // Twice from the same place, and no more.
+        for from in [0, 40] {
+            let mut saying = Saying::new(Connection::default());
+            if from > 0 {
+                assert_eq!(saying.take(answer(from, None)), Some(from));
+            }
+            assert_eq!((saying.take(answer(from, None)), saying.take(answer(from, None)), saying.short()), (Some(from), None, Some((from, 90))));
+        }
+        // One that found as many as are shown ends for that.
+        let row = |id: usize| (conversations::row(&J::parse(&format!(r#"{{"agent":"codex","id":"c{id}","title":"T","folder":"/o","used":5}}"#)).unwrap()).unwrap(), Vec::new());
+        let mut saying = Saying::new(Connection::default());
+        assert_eq!((saying.take(Found { talks: (0..MOST).map(row).collect(), read: 200, of: 900, looked: None }), saying.short()), (None, None));
     }
 }

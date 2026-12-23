@@ -455,3 +455,29 @@ fn where_nothing_is_found_it_says_what_was_searched_and_an_older_computer_what_i
     app.ask("commit  at a thundering herd");
     see(&mut app, "\nsearch-note 0 0 0 0 Nothing found\nsearch-below 0 0 0 0 Update Moonship on studio to search Pi and OpenCode there too.\n");
 }
+
+/// A computer that comes to none of its conversations while it is asked, as
+/// one of before with a slow disk may, is asked once more; then it is said
+/// how far it came, and never that nothing was found.
+#[test]
+fn a_computer_that_reads_none_of_its_conversations_is_asked_again_and_nothing_is_not_said_to_be_found() {
+    let there = Client::new();
+    let asked = there.0.join("asked");
+    let none = format!(
+        r#" | /usr/bin/perl -e 'binmode STDIN; binmode STDOUT; $| = 1; while (sysread(STDIN, my $told, 65536)) {{ if ($told =~ s/"read":\d,"of":/"read":0,"of":/) {{ open(my $asked, ">>", "{}"); print $asked "."; close($asked) }} print $told }}'"#,
+        asked.display()
+    );
+    let pair = Pair::through_to(there, "", &none);
+    talked(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 860");
+    until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
+    app.ask("command 83");
+    see(&mut app, "\nsearch conversations ");
+    until(|| app.picks().iter().any(|row| row.contains("Flaky bridge test")));
+    app.ask("commit thundering herd");
+    see(&mut app, "\nsearch-note 0 0 0 0 Not all searched\nsearch-below 0 0 0 0 Searched 0 of 2 conversations on studio.\n");
+    assert!(!app.scene().contains("Searched: "), "{}", app.scene());
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "..");
+    maybe_save_frame(&mut app, &pair.here.0, "not-all-searched");
+}
