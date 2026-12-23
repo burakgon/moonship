@@ -393,12 +393,12 @@ your review, **Open**, **Mine**, **Review Requested**, **Drafts**, **Closed**
 and **Merged**; choose a project, a label or an author, and **Save This
 View** keeps the choice as a tab of your own. A row says its checks and its
 review in words, such as "Checks failing" or "Your review is asked". Type to
-filter; ↑ and ↓ choose, Return or a second press opens one, **Start a
-Workspace on This Branch** (⌘⏎) begins from it, with the account new work
-starts with until you choose another, and **Show More** reads further. The
-row in the Sidebar says "2 need you", else how many are open. A project with
-no GitHub remote, or one gh cannot read, says so, with **Sign In to
-GitHub…**.
+filter, or press ⌘F (Ctrl+Shift+F on Linux) to go to the field; ↑ and ↓
+choose, Return or a second press opens one, **Start a Workspace on This
+Branch** (⌘⏎) begins from it, with the account new work starts with until you
+choose another, and **Show More** reads further. The row in the Sidebar says
+"2 need you", else how many are open. A project with no GitHub remote, or one
+gh cannot read, says so, with **Sign In to GitHub…**.
 
 A pull request opens as a tab of its workspace, "#128 Title", with
 **Conversation**, **Checks**, **Files** and **Commits**. The same tab opens

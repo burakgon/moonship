@@ -158,7 +158,14 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Some(Command::CloseTerminal) => {
+                Some(Command::Find) => {
+                    page.find(&self.pulls, room, self.glyphs.scale);
+                    view.request_frame();
+                    return true;
+                }
+                // The page is no place gone to: Back leads from it to where
+                // the person was.
+                Some(Command::CloseTerminal | Command::NavigateBack) => {
                     self.close_pulls_page(view);
                     return true;
                 }

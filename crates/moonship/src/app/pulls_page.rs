@@ -1468,6 +1468,20 @@ impl PullsPage {
         self.with_keys().select_all();
     }
 
+    /// Find: the keys go to the page's own search, which comes out of the
+    /// head's "…" for it. The sheet over the page keeps them, and so does
+    /// what has them where the head has no room for a search.
+    pub fn find(&mut self, list: &PullList, room: Rect, scale: f64) {
+        if self.start.is_some() {
+            return;
+        }
+        let had = self.focus.replace(Spot::Search);
+        match self.lay_out(list, room, scale).head.spots.rect(page::Part::Search) {
+            Some(_) => self.search.select_all(),
+            None => self.focus = had,
+        }
+    }
+
     /// The text that has the keys: the name of a workspace to start or of a
     /// view to keep, else what is searched for.
     fn with_keys(&mut self) -> &mut TextField {

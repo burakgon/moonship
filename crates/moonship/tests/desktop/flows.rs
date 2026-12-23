@@ -47,6 +47,8 @@ mod opening;
 mod over_settings;
 #[path = "pages.rs"]
 mod pages;
+#[path = "page_keys.rs"]
+mod page_keys;
 #[path = "parity.rs"]
 mod parity;
 #[path = "placing.rs"]

@@ -1716,6 +1716,20 @@ impl TasksPage {
         }
     }
 
+    /// Find: the keys go to the page's own search, which comes out of the
+    /// head's "…" for it, and leave a field as a press elsewhere does.
+    /// Where there is nothing to search they stay.
+    pub fn find(&mut self, waker: &Waker, room: Rect, scale: f64) {
+        let had = self.focus.replace(Spot::Search);
+        let shows = self.lay_out(room, scale).head.spots.rect(page::Part::Search).is_some();
+        self.focus = had;
+        if shows {
+            self.blur(waker);
+            self.focus = Some(Spot::Search);
+            self.search.select_all();
+        }
+    }
+
     /// The text that has the keys, of a field or of several lines.
     fn with_keys(&mut self) -> Option<&mut TextField> {
         match (&self.focus, &mut self.form) {

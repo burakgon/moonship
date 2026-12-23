@@ -691,6 +691,7 @@ pub static PLACES: [Place; 36] = [
         rows: &[
             row(&TABS, "Go to the next control, or the one before"),
             row(&ARROWS, "Go from task to task").when("with no form open, also in Search"),
+            row(&[k("f", COMMAND)], "Go to the search").linux(&[k("f", CONTROL | SHIFT)]).over(Over::Same("Find")),
             row(&[RET, k(SPACE, 0)], "Press the control in focus"),
             row(&[RET], "Change the task chosen").when("with no form open and nothing in focus"),
             row(&[RET], "Keep what was written and leave the field").when("in a field"),
@@ -706,6 +707,7 @@ pub static PLACES: [Place; 36] = [
             row(&ARROWS, "Go from pull request to pull request"),
             row(&[RET], "Open the one chosen"),
             row(&[k(RETURN, COMMAND)], "Start a workspace on its branch").ctrl(),
+            row(&[k("f", COMMAND)], "Go to the search").linux(&[k("f", CONTROL | SHIFT)]).over(Over::Same("Find")),
             row(&[RET], "Save the view under its name").when("in a view's name"),
             row(&[ESC], "Empty the search, then leave the page"),
         ],
