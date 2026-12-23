@@ -793,6 +793,11 @@ fn program(start: Start) -> Result<(), String> {
     host.run()
 }
 
+/// `moonship hook claude-line`: held open by Moonship's mod in Claude Code.
+pub fn claude_line() {
+    drive::follow::line::run();
+}
+
 /// `moonship chat follow TERMINAL`: the conversation that goes on in an
 /// agent's own program in Terminal `terminal`, shown as a chat at the
 /// Terminal's socket without stopping it, until a minute after its last

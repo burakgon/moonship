@@ -1,12 +1,14 @@
 //! What a client chooses in the chat of a conversation that goes on in its
 //! Terminal: the model, how hard it thinks, what Claude Code may do unasked,
 //! and Compact. Claude Code's own program takes each as from a person's keys
-//! ([`super::typed`]), one at a time, while it is quiet. What holds is read
+//! ([`super::typed`]), one at a time, while it is quiet; Compact by Moonship's
+//! mod where that is there. What holds is read
 //! from what it writes down and from what stands beside its prompt: a person
 //! chooses there as well.
 use super::typed::{Choice, Compact, Pick, Round};
+use super::way::Way;
 use super::*;
-use crate::chat::drive::alone::{Alone, Errand, Went};
+use crate::chat::drive::alone::{Errand, Went};
 use crate::chat::drive::claude::{effort_option, mode_option, model_name, model_option};
 use crate::chat::drive::open::{self, Refusal};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -44,7 +46,7 @@ struct Change {
     key: String,
     what: What,
     /// None while something else goes in.
-    alone: Option<Alone>,
+    way: Option<Way>,
     until: Instant,
 }
 
@@ -69,12 +71,17 @@ pub(super) struct Chosen {
 impl Chosen {
     /// Whether a choice is on its way in: nothing else is typed meanwhile.
     pub(super) fn busy(&self) -> bool {
-        self.changes.front().is_some_and(|change| change.alone.is_some())
+        self.changes.front().is_some_and(|change| change.way.is_some())
     }
 
     pub(super) fn wake(&self) -> Option<Instant> {
         let change = self.changes.front()?;
-        Some(change.alone.as_ref().map_or_else(|| Instant::now() + STEP, Alone::wake))
+        Some(change.way.as_ref().map_or_else(|| Instant::now() + STEP, Way::wake))
+    }
+
+    /// Whether a client is there.
+    pub(super) fn seen(&self) -> bool {
+        self.seen
     }
 
     /// What stands beside the prompt is read at the next turn.
@@ -192,7 +199,7 @@ impl Follow {
         };
         match said {
             Some(said) => self.events.push(Event::Answer(key.to_owned(), said)),
-            None => self.chosen.changes.push_back(Change { key: key.to_owned(), what, alone: None, until: Instant::now() + WAITS }),
+            None => self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS }),
         }
         Ok(())
     }
@@ -201,20 +208,41 @@ impl Follow {
     /// is being typed, and nothing else is to be shown.
     pub(super) fn changing(&mut self, now: Instant) {
         let Some(mut change) = self.chosen.changes.pop_front() else { return };
-        let Some(alone) = change.alone.as_mut() else {
+        let Some(way) = change.way.as_mut() else {
             if now >= change.until {
                 return self.changed(change, Err(open::works()));
             }
             if self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
-                match self.errand(&change.what) {
-                    Some(errand) => change.alone = Some(Alone::new(errand, now)),
-                    None => return self.not_changed(change),
+                change.way = self.way(&change.what, now);
+                if change.way.is_none() {
+                    return self.not_changed(change);
                 }
             }
             return self.chosen.changes.push_front(change);
         };
-        let pid = self.told.pid;
-        match alone.tick(&mut self.watch, |told| told.pid == pid, now) {
+        let went = way.tick(&mut self.watch, &mut self.line, self.told.pid, now);
+        self.went(change, went);
+    }
+
+    /// What the mod said to what it was asked with number `n`, or that it
+    /// went.
+    pub(super) fn mod_changed(&mut self, answer: Option<(u64, &Result<J, String>)>, now: Instant) {
+        let Some(mut change) = self.chosen.changes.pop_front() else { return };
+        let went = change.way.as_mut().and_then(|way| match answer {
+            Some((n, said)) => way.answered(&mut self.watch, n, said, now),
+            None => way.gone(),
+        });
+        self.went(change, went.unwrap_or(Went::On));
+    }
+
+    /// How far `change` is, or how it ended.
+    fn went(&mut self, mut change: Change, went: Went) {
+        if !matches!(went, Went::On | Went::Now)
+            && let Some(way) = change.way.take()
+        {
+            way.signed(&mut self.watch);
+        }
+        match went {
             Went::On | Went::Now => self.chosen.changes.push_front(change),
             Went::Done => {
                 self.took(&change.what);
@@ -225,17 +253,25 @@ impl Follow {
         }
     }
 
-    /// How it goes in; none where it cannot be typed.
-    fn errand(&self, what: &What) -> Option<Box<dyn Errand>> {
-        Some(match what {
+    /// How it goes in; none where it cannot.
+    fn way(&self, what: &What, now: Instant) -> Option<Way> {
+        let keys: Box<dyn Errand> = match what {
             What::Model(value) => {
                 let row = self.chosen.models.iter().find(|m| m.str("value") == Some(value))?;
                 Box::new(Choice::new(Pick::Model(row.str("displayName")?.to_owned())))
             }
             What::Effort(level) => Box::new(Choice::new(Pick::Effort(level.clone()))),
             What::Mode(mode) => Box::new(Round::new(mode)),
-            What::Compact(about) => Box::new(Compact::new(about)?),
-        })
+            What::Compact(about) => {
+                let mut asks = J::obj().with("do", "compact");
+                if !about.trim().is_empty() {
+                    asks.set("about", about.trim());
+                }
+                let keys = Compact::new(about).map(|keys| Box::new(keys) as Box<dyn Errand>);
+                return Way::new(&self.line, asks, keys, now);
+            }
+        };
+        Some(Way::typed(keys, now))
     }
 
     /// Claude Code took it: it holds before the next answer tells of it.
@@ -267,8 +303,8 @@ impl Follow {
     /// Nothing more goes in: the Terminal, or this program, ends.
     pub(super) fn none_changed(&mut self, why: &str) {
         for change in std::mem::take(&mut self.chosen.changes) {
-            if let Some(alone) = change.alone {
-                alone.signed(&mut self.watch);
+            if let Some(way) = change.way {
+                way.signed(&mut self.watch);
             }
             self.events.push(Event::Answer(change.key, Err(why.into())));
         }

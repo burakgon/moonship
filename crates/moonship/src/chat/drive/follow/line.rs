@@ -1,0 +1,419 @@
+//! The line to Moonship's mod in a Claude Code that goes on in its Terminal
+//! (`extensions/claude-v1.js`): one JSON object a line both ways.
+//!
+//! A mod can hold a program open and nothing else that outlives an event, so
+//! it holds one of Moonship's (`moonship hook claude-line`, [`run`]), which
+//! listens at a socket in Moonship's private folder, named by the process of
+//! that Claude Code, and passes on what is said there. It wakes for nothing
+//! else, and ends with the mod. The reader of the Terminal's conversation
+//! comes to it ([`Line`]) while somebody has the chat open; without one
+//! Claude Code is asked with its keys.
+use super::*;
+use crate::chat::host;
+use crate::chat::js::now_ms;
+use crate::sys;
+use std::io::Write;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+/// The most heard of a line that has no end yet.
+const MOST: usize = 8 << 20;
+/// How often a reader looks for a mod that is not there yet.
+const AGAIN: Duration = Duration::from_secs(1);
+/// How long the program waits for a reader to take a line in.
+const TAKES: Duration = Duration::from_secs(1);
+
+/// Where the program of the mod in Claude Code's process `pid` listens.
+fn socket(pid: sys::Pid) -> PathBuf {
+    crate::runtime::Runtime::locate().dir.join("claude").join(format!("{pid}.sock"))
+}
+
+/// What came of whole lines, and the beginning of the next.
+#[derive(Debug, Default)]
+struct Lines(Vec<u8>);
+
+impl Lines {
+    /// What `from` has now, as the lines that are whole, each with its end;
+    /// none once nothing more comes.
+    fn read(&mut self, from: &mut impl Read) -> Option<Vec<Vec<u8>>> {
+        let mut piece = [0u8; 64 << 10];
+        match from.read(&mut piece) {
+            Ok(0) => return None,
+            Ok(n) => self.0.extend_from_slice(&piece[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) => {}
+            Err(_) => return None,
+        }
+        let mut lines = Vec::new();
+        while let Some(end) = self.0.iter().position(|byte| *byte == b'\n') {
+            lines.push(self.0.drain(..=end).collect());
+        }
+        (self.0.len() <= MOST).then_some(lines)
+    }
+}
+
+/// `moonship hook claude-line`, held open by the mod: over as its input ends.
+pub fn run() {
+    let (Ok(terminal), Some(pid)) = (std::env::var("MOONSHIP_TERMINAL"), crate::claude::agent()) else { return };
+    let path = socket(pid);
+    sweep(&path);
+    let _ = pass(&path, &terminal);
+    let _ = std::fs::remove_file(path);
+}
+
+/// The sockets beside `path` whose Claude Code is gone go: one that was
+/// killed left its own behind.
+fn sweep(path: &Path) {
+    for file in path.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten() {
+        let pid = file.path().file_stem().and_then(|name| name.to_str()?.parse().ok());
+        if pid.is_some_and(|pid| sys::process(pid).is_none()) {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+fn pass(path: &Path, terminal: &str) -> Option<()> {
+    let mut mods = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned().ok()?);
+    let listener = host::listen(path, false).ok()?;
+    let (mut said, mut asked) = (Lines::default(), Lines::default());
+    let mut reader: Option<UnixStream> = None;
+    // What it said of itself, and of the context last, for a reader that
+    // comes later.
+    let (mut hello, mut context) = (Vec::new(), Vec::new());
+    loop {
+        let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
+        let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
+        fds.extend(reader.iter().map(|reader| input(reader.as_raw_fd())));
+        sys::poll(&mut fds, Duration::from_secs(3600)).ok()?;
+        if fds[0].revents != 0 {
+            for line in said.read(&mut mods)? {
+                let what = std::str::from_utf8(&line).ok().and_then(J::parse_agent).unwrap_or_default();
+                if what.get("hello").is_some() {
+                    hello.clone_from(&line);
+                } else if what.get("context").is_some() {
+                    context.clone_from(&line);
+                }
+                reader = reader.filter(|mut reader| reader.write_all(&line).is_ok());
+            }
+        }
+        if fds.get(2).is_some_and(|fd| fd.revents != 0)
+            && let Some(mut stream) = reader.take()
+            && let Some(lines) = asked.read(&mut stream)
+        {
+            for line in lines {
+                std::io::stdout().write_all(&line).ok()?;
+            }
+            reader = Some(stream);
+        }
+        if fds[1].revents != 0
+            && let Ok((mut stream, _)) = listener.accept()
+            && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
+            && stream.set_nonblocking(false).is_ok()
+            && stream.set_write_timeout(Some(TAKES)).is_ok()
+            && stream.write_all(&[&hello[..], &context[..]].concat()).is_ok()
+        {
+            // The one of before gave way.
+            (reader, asked) = (Some(stream), Lines::default());
+        }
+    }
+}
+
+/// Whether process `pid` is Moonship's own reader of Terminal `terminal`:
+/// it alone knows a person from a program that asks.
+fn reads(pid: sys::Pid, terminal: &str) -> bool {
+    host::moonship(pid) && sys::arguments(pid).get(1..).is_some_and(|said| said == ["chat", "follow", terminal])
+}
+
+/// What the mod says.
+#[derive(Debug, PartialEq)]
+pub(super) enum Said {
+    /// It is there.
+    Hello,
+    /// How full the context is, as Claude Code measured it.
+    Context(J),
+    /// What was asked with this number is done, or why not.
+    Answer(u64, Result<J, String>),
+    /// The line is gone, and what was asked over it is not answered.
+    Gone,
+}
+
+/// The reader's end.
+#[derive(Debug)]
+pub(super) struct Line {
+    path: PathBuf,
+    pid: sys::Pid,
+    stream: Option<UnixStream>,
+    heard: Lines,
+    /// What the mod said it can do.
+    can: Vec<String>,
+    count: u64,
+    again: Option<Instant>,
+}
+
+impl Line {
+    /// To the mod in the Claude Code of process `pid`.
+    pub(super) fn new(pid: sys::Pid) -> Line {
+        Line { path: socket(pid), pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None }
+    }
+
+    /// Whether the mod is there and does `what`.
+    pub(super) fn can(&self, what: &str) -> bool {
+        self.stream.is_some() && self.can.iter().any(|can| can == what)
+    }
+
+    pub(super) fn fd(&self) -> Option<RawFd> {
+        self.stream.as_ref().map(AsRawFd::as_raw_fd)
+    }
+
+    /// Comes to it, where it is not there yet: it may begin later, or be
+    /// begun anew.
+    pub(super) fn come(&mut self, now: Instant) {
+        if self.stream.is_some() || self.again.is_some_and(|at| now < at) {
+            return;
+        }
+        self.again = Some(now + AGAIN);
+        let Ok(stream) = UnixStream::connect(&self.path) else { return };
+        // Moonship's own program, held by that Claude Code.
+        let held = sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| host::moonship(pid as sys::Pid) && below(pid as sys::Pid, self.pid));
+        if held && stream.set_nonblocking(true).is_ok() {
+            (self.stream, self.heard) = (Some(stream), Lines::default());
+        }
+    }
+
+    /// What came in.
+    pub(super) fn hear(&mut self) -> Vec<Said> {
+        let Some(stream) = &mut self.stream else { return Vec::new() };
+        let Some(lines) = self.heard.read(stream) else {
+            self.stream = None;
+            self.can.clear();
+            return vec![Said::Gone];
+        };
+        let mut all = Vec::new();
+        for line in lines {
+            let Some(said) = std::str::from_utf8(&line).ok().and_then(J::parse_agent) else { continue };
+            if said.get("hello").is_some() {
+                self.can = said.arr("can").iter().filter_map(J::as_str).map(str::to_owned).collect();
+                all.push(Said::Hello);
+            } else if let Some(n) = said.num("n") {
+                let answer = said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap_or_default()), |why| Err(why.to_owned()));
+                all.push(Said::Answer(n as u64, answer));
+            } else if let Some(context) = said.get("context") {
+                all.push(Said::Context(context.clone()));
+            }
+        }
+        all
+    }
+
+    /// Asks the mod to do `what`, within `most` or not at all: the number its
+    /// answer has. None where it is not there.
+    pub(super) fn ask(&mut self, what: J, most: Duration) -> Option<u64> {
+        let stream = self.stream.as_mut()?;
+        self.count += 1;
+        let line = what.with("n", self.count).with("until", now_ms() + most.as_millis() as f64);
+        stream.write_all(format!("{}\n", line.text()).as_bytes()).ok()?;
+        Some(self.count)
+    }
+}
+
+/// Whether process `pid` was begun by `top`, or by one it began.
+fn below(pid: sys::Pid, top: sys::Pid) -> bool {
+    std::iter::successors(sys::parent(pid), |pid| sys::parent(*pid).filter(|up| *up > 1)).take(8).any(|up| up == top)
+}
+
+/// The mod's own text, in a stand-in for Claude Code
+/// (`tests/chat/claude-mod.mjs`) that node runs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+    struct Code {
+        child: Child,
+        to: ChildStdin,
+        from: BufReader<ChildStdout>,
+        asked: u64,
+    }
+
+    impl Drop for Code {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    impl Code {
+        /// None where this computer has no node: nothing here tries the mod
+        /// then.
+        fn begin(moonship: Option<&str>) -> Option<Code> {
+            if !Command::new("node").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success()) {
+                eprintln!("skipped: node is not here to run the mod");
+                return None;
+            }
+            const HERE: &str = env!("CARGO_MANIFEST_DIR");
+            let mut command = Command::new("node");
+            command.args([format!("{HERE}/tests/chat/claude-mod.mjs"), format!("{HERE}/extensions/claude")]).env_remove("MOONSHIP_EXE");
+            command.envs(moonship.map(|exe| ("MOONSHIP_EXE", exe))).stdin(Stdio::piped()).stdout(Stdio::piped());
+            let mut child = command.spawn().unwrap();
+            let (to, from) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+            Some(Code { child, to, from, asked: 0 })
+        }
+
+        /// One the mod's line was opened in, and what it said first.
+        fn with_line() -> Option<(Code, J)> {
+            let mut code = Code::begin(Some("/opt/moonship"))?;
+            code.does(r#"{"does":"start"}"#);
+            assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
+            let hello = code.said();
+            Some((code, hello))
+        }
+
+        fn does(&mut self, what: &str) {
+            self.to.write_all(format!("{what}\n").as_bytes()).unwrap();
+        }
+
+        fn is(&mut self, what: &str) {
+            self.does(&format!(r#"{{"does":"is",{what}}}"#));
+            assert_eq!(self.next().text(), r#"{"did":"is"}"#);
+        }
+
+        fn next(&mut self) -> J {
+            let mut line = String::new();
+            assert!(self.from.read_line(&mut line).unwrap() > 0, "it ended");
+            J::parse(&line).unwrap()
+        }
+
+        /// What it says over the line next, as one whole line.
+        fn said(&mut self) -> J {
+            let next = self.next();
+            assert!(next.flag("whole"), "{}", next.text());
+            next.get("said").cloned().unwrap()
+        }
+
+        /// Asks it for `what` as a reader does, within `most` from now.
+        fn asks(&mut self, what: &str, most: f64) {
+            self.asked += 1;
+            let ask = J::parse(what).unwrap().with("n", self.asked).with("until", now_ms() + most);
+            // It comes in pieces that end anywhere.
+            let text = format!("{}\n", ask.text());
+            let (one, two) = text.split_at(text.len() / 2);
+            for piece in [one, two] {
+                let does = J::obj().with("does", "line").with("text", piece);
+                self.does(&does.text());
+            }
+        }
+
+        fn answer(&mut self) -> Result<J, String> {
+            let said = self.said();
+            assert_eq!(said.num("n"), Some(self.asked as f64), "{}", said.text());
+            said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap()), |why| Err(why.to_owned()))
+        }
+    }
+
+    #[test]
+    fn the_mod_opens_a_conversation_or_a_new_one_and_compacts_without_a_key() {
+        let Some((mut code, hello)) = Code::with_line() else { return };
+        assert_eq!(hello.text(), r#"{"hello":"one","can":["show","compact","context"]}"#);
+        code.asks(r#"{"do":"show","id":"two"}"#, 9000.);
+        assert_eq!(code.next().text(), r#"{"loads":{"id":"two"}}"#);
+        assert_eq!(code.answer().unwrap().str("id"), Some("two"));
+        code.asks(r#"{"do":"show"}"#, 9000.);
+        assert_eq!(code.next().text(), r#"{"loads":{"messages":[]}}"#);
+        code.answer().unwrap();
+        code.asks(r#"{"do":"compact","about":"the tests"}"#, 9000.);
+        assert_eq!(code.next().text(), r#"{"compacts":{"instructions":"the tests"}}"#);
+        code.answer().unwrap();
+        // One that takes its time is told as it began; that it failed is
+        // Claude Code's to say, and no fault of the mod's.
+        code.is(r#""heavy":1100"#);
+        code.asks(r#"{"do":"compact"}"#, 9000.);
+        let began = Instant::now();
+        assert_eq!(code.next().text(), r#"{"compacts":{}}"#);
+        code.answer().unwrap();
+        assert!(began.elapsed() < Duration::from_millis(900));
+        std::thread::sleep(Duration::from_millis(1200).saturating_sub(began.elapsed()));
+        code.asks(r#"{"do":"nothing it knows"}"#, 9000.);
+        assert_eq!(code.answer().unwrap_err(), "unknown");
+    }
+
+    #[test]
+    fn the_mod_waits_a_moment_for_a_turn_to_end_and_says_what_stands_in_the_way() {
+        let Some((mut code, _)) = Code::with_line() else { return };
+        // The prompt is back before the turn is over.
+        code.is(r#""turn":150"#);
+        code.asks(r#"{"do":"show","id":"two"}"#, 9000.);
+        assert_eq!(code.next().text(), r#"{"loads":{"id":"two"}}"#);
+        code.answer().unwrap();
+        code.is(r#""turn":60000"#);
+        code.asks(r#"{"do":"show","id":"three"}"#, 150.);
+        assert!(code.answer().unwrap_err().contains("turn is running"));
+        code.is(r#""turn":0,"dialog":true"#);
+        code.asks(r#"{"do":"show","id":"three"}"#, 9000.);
+        assert!(code.answer().unwrap_err().contains("a dialog"));
+        // Heard of only now: nobody waits for it any more.
+        code.is(r#""dialog":false"#);
+        code.asks(r#"{"do":"show","id":"three"}"#, -1.);
+        assert_eq!(code.answer().unwrap_err(), "late");
+        code.is(r#""skip":"not today""#);
+        code.asks(r#"{"do":"compact"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().str("skip"), Some("not today"));
+    }
+
+    #[test]
+    fn the_mod_tells_how_full_the_context_is_and_what_fills_it() {
+        let Some((mut code, _)) = Code::with_line() else { return };
+        code.does(r#"{"does":"measure"}"#);
+        // Nothing was answered yet.
+        assert_eq!(code.said().text(), r#"{"context":{"window":200000}}"#);
+        assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
+        code.is(r#""tokens":41000"#);
+        code.asks(r#"{"do":"context"}"#, 9000.);
+        assert_eq!(code.answer().unwrap().text(), r#"{"tokens":41000,"window":200000}"#);
+        code.asks(r#"{"do":"context","whole":true}"#, 9000.);
+        let whole = code.answer().unwrap();
+        let told = crate::chat::drive::claude::context(whole.get("breakdown").unwrap(), "/home/lab");
+        assert_eq!((told.num("used"), told.num("of"), told.num("compacts"), told.str("model")), (Some(50000.), Some(200000.), Some(167000.), Some("claude-opus-5-6")));
+        assert_eq!((told.arr("kinds").len(), told.arr("files").len()), (2, 1));
+        assert!(whole.get("breakdown").unwrap().get("gridRows").is_none());
+    }
+
+    #[test]
+    fn a_message_typed_to_begin_a_turn_waits_until_its_files_are_kept_and_goes_all_the_same() {
+        let Some((mut code, _)) = Code::with_line() else { return };
+        const KEEPS: &str = r#"{"runs":["/opt/moonship","chat","keep","claude","one"],"most":6000}"#;
+        code.does(r#"{"does":"send","text":"typed","origin":{"kind":"composer"}}"#);
+        assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"typed"}"#]);
+        code.is(r#""keeps":120"#);
+        code.does(r#"{"does":"send","text":"it never ends","origin":{"kind":"composer"}}"#);
+        assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"it never ends"}"#]);
+        // Into a turn that runs, or not a person's: nothing is kept for it.
+        code.does(r#"{"does":"send","text":"meanwhile","origin":{"kind":"composer"},"turnId":"t1"}"#);
+        assert_eq!(code.next().text(), r#"{"sent":"meanwhile"}"#);
+        code.does(r#"{"does":"send","text":"a notice","origin":{"kind":"task"}}"#);
+        assert_eq!(code.next().text(), r#"{"sent":"a notice"}"#);
+    }
+
+    #[test]
+    fn outside_moonship_or_without_its_program_the_mod_does_nothing() {
+        let Some(mut code) = Code::begin(None) else { return };
+        code.does(r#"{"does":"start"}"#);
+        assert_eq!(code.next().text(), r#"{"started":true}"#);
+        code.does(r#"{"does":"measure"}"#);
+        assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
+        code.does(r#"{"does":"send","text":"typed","origin":{"kind":"composer"}}"#);
+        assert_eq!(code.next().text(), r#"{"sent":"typed"}"#);
+        // An organisation forbids it to start one; or the program ends.
+        let mut code = Code::begin(Some("/opt/moonship")).unwrap();
+        code.is(r#""refuses":true"#);
+        code.does(r#"{"does":"start"}"#);
+        assert!(code.next().flag("started") && code.next().get("opens").is_some());
+        code.does(r#"{"does":"measure"}"#);
+        assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
+        let (mut code, _) = Code::with_line().unwrap();
+        code.does(r#"{"does":"complains","text":"not a line"}"#);
+        code.does(r#"{"does":"ends"}"#);
+        code.is(r#""tokens":1"#);
+        code.does(r#"{"does":"measure"}"#);
+        assert_eq!(code.next().text(), r#"{"did":"measure"}"#);
+    }
+}

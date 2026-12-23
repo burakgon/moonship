@@ -6,8 +6,9 @@
 //! there is put aside; an approval is answered with the number of its
 //! answer on the screen. A model, how hard it thinks, a mode and Compact are
 //! chosen there with the keys a person has for them (`chosen`), and another
-//! conversation is opened there the same way (`shows`). Nothing of it is
-//! kept: it ends a minute after its last client, or once the Terminal, its
+//! conversation is opened there the same way (`shows`); Moonship's mod does
+//! those two without a key, where the person has it there (`line`), and
+//! tells what fills the context. Nothing of it is kept: it ends a minute after its last client, or once the Terminal, its
 //! conversation or its program is gone, or the Terminal shows another, which
 //! has a follower of its own.
 use super::asks::{self, Asks};
@@ -23,8 +24,11 @@ use std::time::{Duration, Instant};
 
 mod asked;
 mod chosen;
+pub mod line;
+mod measured;
 mod shows;
 mod typed;
+mod way;
 
 /// Of a long conversation, how much of its end keeps the steps' outputs
 /// and diffs.
@@ -142,6 +146,9 @@ pub struct Follow {
     quiet: Option<super::transcript::Ended>,
     /// The copy that a going back from here opened last.
     copied: Option<shows::Copied>,
+    /// The line to Moonship's mod in this Claude Code, and what it measured.
+    line: line::Line,
+    measured: measured::Measured,
     /// The version of this Claude Code, where it says, and when it began, in
     /// microseconds since 1970.
     version: Option<crate::update::Version>,
@@ -156,6 +163,8 @@ impl Follow {
             reader: Transcript::new(&told.folder),
             version: crate::claude::version_of(told.pid),
             began: crate::sys::process(told.pid).map_or(0, |process| process.started),
+            line: line::Line::new(told.pid),
+            measured: measured::Measured::default(),
             told,
             served: Vec::new(),
             path: None,
@@ -516,6 +525,7 @@ impl Follow {
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
+                self.comes(now);
                 self.beside(now);
                 self.heard(told);
                 self.landed(now);
@@ -538,6 +548,7 @@ impl Follow {
     fn end(&mut self, why: &str, now: Instant) {
         self.none_changed(why);
         self.none_shown(why);
+        self.none_measured();
         while let Some(out) = self.out.front() {
             if out.step == Step::Lands {
                 self.events.push(Event::Unsure(out.id.clone()));
@@ -730,6 +741,9 @@ impl Follow {
     fn tell_state(&mut self) {
         // Stop only while Claude Code works there.
         let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side", super::open::BACK, "clear", "compact"].map(J::from).to_vec();
+        if self.line.can("context") {
+            can.push(J::from("context"));
+        }
         if matches!(self.told.status.as_str(), "working" | "blocked") {
             can.push(J::from("stop"));
         }
@@ -745,15 +759,9 @@ impl Follow {
         if !options.is_empty() {
             state.set("options", J::Arr(options));
         }
-        if let Some(older) = self.older() {
-            state.set("back", older.json());
-        }
-        // Only where its size is known: where it was compacted last.
-        if let (Some(used), Some(of)) = (self.reader.used, self.reader.room)
-            && used <= of
-        {
-            state.set("context", J::obj().with("used", used).with("of", of));
-        }
+        // None takes away what was told before.
+        state.set("back", self.older().map_or(J::Null, |older| older.json()));
+        state.set("context", self.room().unwrap_or_default());
         if state.text() != self.state.text() {
             self.state = state.clone();
             self.events.push(Event::State(state));
@@ -878,6 +886,16 @@ impl Driver for Follow {
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
         self.looked_at(count > 0);
+        self.comes(Instant::now());
+    }
+
+    fn fds(&self) -> Vec<std::os::fd::RawFd> {
+        self.line.fd().into_iter().collect()
+    }
+
+    /// Moonship's mod said something.
+    fn ready(&mut self, _fd: std::os::fd::RawFd) {
+        self.mod_said(Instant::now());
     }
 
     fn wake(&self) -> Option<Instant> {
@@ -1001,6 +1019,9 @@ impl Driver for Follow {
 
     /// A choice and Compact, answered once Claude Code has them.
     fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if (what, request.str("at")) == ("look", Some("context")) {
+            return self.measures(key).map(|()| None);
+        }
         if !self.takes_a_moment(what) {
             return Err(crate::chat::asked::NOT_HERE.into());
         }

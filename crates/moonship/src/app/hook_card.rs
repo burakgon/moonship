@@ -1,10 +1,13 @@
 //! The question before Moonship changes what an agent reads. Once,
 //! unasked, whether to add its hook to Claude Code's settings: the file it
 //! would change and the command it would add there, as `moonship hooks
-//! install` writes them. And when the user asks for it, whether to set up
-//! the agents on this computer: what Moonship adds, for which agents and
-//! where, as `moonship skill setup` would; then what it did.
+//! install` writes them; and once whether to have Claude Code load
+//! Moonship's mod, with the folder it is put in. And when the user asks for
+//! it, whether to set up the agents on this computer: what Moonship adds,
+//! for which agents and where, as `moonship skill setup` would; then what
+//! it did.
 use super::question::{Part, Question, Tone, Words};
+use crate::agents::Part as Item;
 
 const HOOK: Words = Words { card: "hook card", cancel: "decline", accept: "add" };
 const HOOK_TOLD: Words = Words { card: "hook card", cancel: "decline", accept: "done" };
@@ -13,10 +16,10 @@ const AGENTS_TOLD: Words = Words { card: "agents card", cancel: "decline", accep
 
 /// What the card asks, or tells.
 enum Says {
-    /// Whether to add Claude Code's hook: its settings file and the
-    /// command; and why the hook could not be added, once the user asked
-    /// and it could not be.
-    Hook { file: String, command: &'static str, failed: Option<String> },
+    /// Whether to add Claude Code's hook, by its settings file and the
+    /// command, and the mod, by its folder, or one of the two; and why what
+    /// could not be added could not be, once the user asked for it.
+    Claude { hook: Option<(String, &'static str)>, folder: Option<String>, failed: Vec<String> },
     /// Whether to set up the agents.
     Agents,
     /// What setting them up did.
@@ -38,37 +41,67 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
+/// What the mod is for, wherever a card names it.
+const MOD: &str = "the chat of a claude in a Terminal goes back without typing there and shows what fills its context";
+
 impl HookCard {
-    /// Whether to add `command` to Claude Code's settings `file`.
-    pub fn new(file: String, command: &'static str) -> HookCard {
+    /// Whether to add the command of `hook` to Claude Code's settings, by
+    /// their file, and Moonship's mod to what it loads, from `folder`.
+    pub fn new(hook: Option<(String, &'static str)>, folder: Option<String>) -> HookCard {
         // The command, broken before its redirections.
-        let lines = match command.find(" 2>") {
+        let lines = |command: &str| match command.find(" 2>") {
             Some(at) => vec![command[..at].to_owned(), command[at + 1..].to_owned()],
             None => vec![command.to_owned()],
         };
-        let says = "Moonship can add a hook to Claude Code's settings, so that each claude tells it how to resume its conversation:";
-        let mut question = Question::new(HOOK, "Bring Claude back after a restart?".into(), vec![(Tone::Plain, says.into())], "Add").declining("Don't Add");
-        question.block = std::iter::once(file.clone()).chain(lines).collect();
-        question.after = vec![(Tone::Plain, "To take it away later: moonship hooks remove".into())];
+        let where_it_runs = "The mod runs in Moonship's Terminals alone, in those opened from now on. Claude Code lists it under /plugin.";
+        let (title, says, block, after) = match (&hook, &folder) {
+            (Some((file, command)), None) => (
+                "Bring Claude back after a restart?",
+                "Moonship can add a hook to Claude Code's settings, so that each claude tells it how to resume its conversation:".to_owned(),
+                std::iter::once(file.clone()).chain(lines(command)).collect(),
+                vec!["To take it away later: moonship hooks remove"],
+            ),
+            (Some((file, command)), Some(folder)) => (
+                "Set up Claude Code?",
+                format!("Moonship can add a hook to its settings, so that each claude tells it how to resume its conversation after a restart, and a mod, with which {MOD}:"),
+                [format!("hook  {file}")].into_iter().chain(lines(command).into_iter().map(|line| format!("      {line}"))).chain([format!("mod   {folder}")]).collect(),
+                vec![where_it_runs, "To take them away later: moonship skill remove"],
+            ),
+            (None, folder) => ("Add Moonship's mod to Claude Code?", format!("With it {MOD}:"), folder.iter().cloned().collect(), vec![where_it_runs, "To take it away later: moonship skill remove"]),
+        };
+        let mut question = Question::new(HOOK, title.into(), vec![(Tone::Plain, says)], "Add").declining("Don't Add");
+        question.block = block;
+        question.after = after.into_iter().map(|line| (Tone::Plain, line.to_owned())).collect();
         // It comes by itself: Return typed for the Terminal answers nothing.
         question.unasked();
-        HookCard { says: Says::Hook { file, command, failed: None }, question }
+        HookCard { says: Says::Claude { hook, folder, failed: Vec::new() }, question }
     }
 
     /// Whether to set up the `agents` found here: the `files` that would
-    /// change, each a hook's or the skill's.
-    pub fn agents(agents: &[&str], files: Vec<(bool, String)>) -> HookCard {
-        let (hooks, skill) = (files.iter().any(|(hook, _)| *hook), files.iter().any(|(hook, _)| !*hook));
+    /// change, each the skill, a hook's or the folder of Claude Code's mod.
+    pub fn agents(agents: &[&str], files: Vec<(Item, String)>) -> HookCard {
         let them = if agents.len() == 1 { "it" } else { "them" };
-        let says = match (agents.is_empty(), hooks, skill) {
-            (true, ..) => "No agent was found on this computer. Moonship leaves its skill where Codex, OpenCode and Pi read skills, for one that comes:".to_owned(),
-            (false, true, true) => format!("Moonship adds its skill, which tells {them} how to use Moonship from a Terminal, and a hook, which tells each conversation the Terminal it runs in:"),
-            (false, true, false) => "Moonship adds a hook, which tells each conversation the Terminal it runs in:".to_owned(),
-            (false, false, _) => format!("Moonship adds its skill, which tells {them} how to use Moonship from a Terminal:"),
+        let says = if agents.is_empty() {
+            "No agent was found on this computer. Moonship leaves its skill where Codex, OpenCode and Pi read skills, for one that comes:".to_owned()
+        } else {
+            let adds: Vec<_> = [Item::Skill, Item::Hook, Item::Mod]
+                .into_iter()
+                .filter(|item| files.iter().any(|(of, _)| of == item))
+                .map(|item| match item {
+                    Item::Skill => format!("its skill, which tells {them} how to use Moonship from a Terminal"),
+                    Item::Hook => "a hook, which tells each conversation the Terminal it runs in".to_owned(),
+                    Item::Mod => format!("a mod for Claude Code, with which {MOD}"),
+                })
+                .collect();
+            match adds.as_slice() {
+                [rest @ .., last] if !rest.is_empty() => format!("Moonship adds {}, and {last}:", rest.join(", ")),
+                adds => format!("Moonship adds {}:", adds.concat()),
+            }
         };
         let title = if agents.is_empty() { "Set up Moonship's skill?".to_owned() } else { format!("Set up {}?", listed(agents)) };
         let mut question = Question::new(AGENTS, title, vec![(Tone::Plain, says)], "Set Up");
-        question.block = files.iter().map(|(hook, file)| format!("{}  {file}", if *hook { "hook " } else { "skill" })).collect();
+        let wide = files.iter().map(|(item, _)| item.word().len()).max().unwrap_or_default().max(Item::Skill.word().len());
+        question.block = files.iter().map(|(item, file)| format!("{:wide$}  {file}", item.word())).collect();
         let undo = if files.len() == 1 { "To take it away later: moonship skill remove" } else { "To take them away later: moonship skill remove" };
         question.after = vec![(Tone::Plain, undo.into())];
         HookCard { says: Says::Agents, question }
@@ -76,8 +109,8 @@ impl HookCard {
 
     /// What setting up the agents did: why what could not be done could
     /// not be, and what the user is to know of the rest; `found` unless no
-    /// agent was, `hooks` if any of them has a hook.
-    pub fn set_up(failed: Vec<String>, notes: Vec<String>, found: bool, hooks: bool) -> HookCard {
+    /// agent was, and what there is beside the skill for them.
+    pub fn set_up(failed: Vec<String>, notes: Vec<String>, found: bool, beside: &[Item]) -> HookCard {
         let title = match (failed.is_empty(), found) {
             (false, _) => "Not everything is set up",
             (true, true) => "Your agents are set up",
@@ -88,12 +121,14 @@ impl HookCard {
         let mut after = Vec::new();
         // Nothing to tell: all of it was there.
         if lines.is_empty() {
-            let (stands, undo) = match (found, hooks) {
-                (false, _) => ("No agent was found on this computer. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.", "To take it away later: moonship skill remove"),
-                (true, true) => ("Moonship's skill and hooks are where your agents read them.", "To take them away later: moonship skill remove"),
-                (true, false) => ("Moonship's skill is where your agents read it.", "To take it away later: moonship skill remove"),
+            let names = [(Item::Hook, "hooks"), (Item::Mod, "mod")].into_iter().filter(|(item, _)| beside.contains(item)).map(|(_, name)| name);
+            let names: Vec<_> = std::iter::once("skill").chain(names).collect();
+            let (stands, undo) = match (found, names.len()) {
+                (false, _) => ("No agent was found on this computer. Moonship's skill is where Codex, OpenCode and Pi read skills, for one that comes.".to_owned(), "To take it away later: moonship skill remove"),
+                (true, 1) => ("Moonship's skill is where your agents read it.".to_owned(), "To take it away later: moonship skill remove"),
+                (true, _) => (format!("Moonship's {} are where your agents read them.", listed(&names)), "To take them away later: moonship skill remove"),
             };
-            lines.push((Tone::Plain, stands.into()));
+            lines.push((Tone::Plain, stands));
             after.push((Tone::Plain, undo.into()));
         }
         let mut question = Question::told(AGENTS_TOLD, title.into(), lines, "OK");
@@ -101,32 +136,40 @@ impl HookCard {
         HookCard { says: Says::SetUp, question }
     }
 
-    /// Tells why Claude Code's hook could not be added, in place of asking.
-    pub fn fail(&mut self, why: String) {
-        if let Says::Hook { file, failed, .. } = &mut self.says {
-            let mut question = Question::told(HOOK_TOLD, "The hook was not added".into(), vec![(Tone::Plain, "Claude Code's settings are left as they were:".into())], "OK");
-            question.block = vec![file.clone()];
-            question.after = vec![(Tone::Failed, capitalized(&why))];
-            self.question = question;
-            *failed = Some(why);
+    /// Whether it asks about Claude Code's hook, and about the mod.
+    pub fn asks(&self) -> (bool, bool) {
+        match &self.says {
+            Says::Claude { hook, folder, failed } if failed.is_empty() => (hook.is_some(), folder.is_some()),
+            _ => (false, false),
         }
     }
 
-    /// Whether the card asks about Claude Code's hook, and was not told to
-    /// add it.
-    pub fn unanswered(&self) -> bool {
-        matches!(self.says, Says::Hook { failed: None, .. })
+    /// Tells why Claude Code's hook, or the mod, could not be added, in place
+    /// of asking: what is not told of was.
+    pub fn fail(&mut self, hook_failed: Option<String>, mod_failed: Option<String>) {
+        let Says::Claude { hook, folder, failed } = &mut self.says else { return };
+        let (title, left) = match (&hook_failed, &mod_failed) {
+            (Some(_), None) => ("The hook was not added", "Claude Code's settings are left as they were:"),
+            (None, _) => ("The mod was not added", "Moonship cannot write its folder:"),
+            _ => ("The hook and the mod were not added", "Claude Code's settings are left as they were, and Moonship cannot write the mod's folder:"),
+        };
+        let mut question = Question::told(HOOK_TOLD, title.into(), vec![(Tone::Plain, left.into())], "OK");
+        let file = hook.as_ref().map(|(file, _)| file).filter(|_| hook_failed.is_some());
+        question.block = file.into_iter().chain(folder.as_ref().filter(|_| mod_failed.is_some())).cloned().collect();
+        *failed = hook_failed.into_iter().chain(mod_failed).collect();
+        question.after = failed.iter().map(|why| (Tone::Failed, capitalized(why))).collect();
+        self.question = question;
     }
 
     /// Whether the card is about setting up the agents, not Claude Code's
-    /// hook alone.
+    /// hook and mod alone.
     pub fn of_agents(&self) -> bool {
-        !matches!(self.says, Says::Hook { .. })
+        !matches!(self.says, Says::Claude { .. })
     }
 
     /// Whether its answer does what it asks about, not only put it away.
     pub fn does(&self, answer: Part) -> bool {
-        answer == Part::Accept && matches!(self.says, Says::Agents | Says::Hook { failed: None, .. })
+        answer == Part::Accept && (matches!(self.says, Says::Agents) || self.asks() != (false, false))
     }
 
     /// Where it is, as the hook's or the agents'.
@@ -134,15 +177,13 @@ impl HookCard {
         self.question.places(size, scale)
     }
 
-    /// What the card tells. Of Claude Code's hook: the file, the command,
-    /// and why the hook could not be added, if it could not be. Of the
+    /// What the card tells. Of Claude Code: the hook's file and command, the
+    /// mod's folder, and why what could not be added could not be. Of the
     /// agents: every line it shows.
     pub fn told(&self, size: (usize, usize), scale: f64) -> String {
-        if let Says::Hook { file, command, failed } = &self.says {
-            let failed = failed.as_ref().map(|why| format!("\nfailed {why}")).unwrap_or_default();
-            return format!("settings {file}\ncommand {command}{failed}");
-        }
-        self.question.read(size, scale)
+        let Says::Claude { hook, folder, failed } = &self.says else { return self.question.read(size, scale) };
+        let hook = hook.iter().map(|(file, command)| format!("settings {file}\ncommand {command}"));
+        hook.chain(folder.iter().map(|folder| format!("mod {folder}"))).chain(failed.iter().map(|why| format!("failed {why}"))).collect::<Vec<_>>().join("\n")
     }
 }
 

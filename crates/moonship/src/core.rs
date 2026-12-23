@@ -2530,6 +2530,10 @@ impl Core {
             env.retain(|(known, _)| known != name);
             env.push((name.clone(), value.clone()));
         }
+        // The mods a Claude Code started there loads: whoever's they are,
+        // Moonship's stands beside them.
+        let mods = env.iter().position(|(name, _)| name == claude::mods::NAMED).map(|at| env.remove(at).1);
+        env.extend(claude::mods::named(&mods.unwrap_or_default()).map(|mods| (claude::mods::NAMED.to_owned(), mods)));
         // A home of its own is there from its first start: Codex takes no
         // folder that is not, and what is kept there is its owner's alone.
         if let Some(home) = profile.as_ref().and_then(|start| start.home.as_deref()).filter(|home| !home.exists()) {

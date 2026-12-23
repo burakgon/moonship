@@ -5,7 +5,10 @@
 //! Where Moonship's skill is set up, the hook also tells claude that it
 //! runs in a Moonship Terminal, and which. And what Claude Code writes down
 //! of the sessions that run, which tells what a Terminal shows once its
-//! Claude Code left its session to the background.
+//! Claude Code left its session to the background. And Moonship's mod, which
+//! Claude Code loads in a Terminal ([`mods`]).
+
+pub mod mods;
 
 use crate::{agents, cli, core, hooks, json, resume, sys, wire};
 use std::io::Read;
@@ -86,7 +89,7 @@ pub(crate) fn event(deadline: Instant) -> Option<json::Value> {
 
 /// The agent the hook runs for: the nearest of its forebears that is no
 /// shell, as Claude Code runs its hooks through `sh -c`.
-fn agent() -> Option<sys::Pid> {
+pub fn agent() -> Option<sys::Pid> {
     let mut pid = std::os::unix::process::parent_id() as sys::Pid;
     for _ in 0..8 {
         if pid <= 1 {
@@ -243,7 +246,11 @@ pub fn asked() -> bool {
 
 /// Keeps that the App asked, and what the user answered.
 pub fn answered(answer: &str) {
-    let Some(file) = asked_file() else { return };
+    keep(asked_file(), answer);
+}
+
+fn keep(file: Option<PathBuf>, answer: &str) {
+    let Some(file) = file else { return };
     let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, format!("{answer}\n")));
     if let Err(e) = written {
         eprintln!("moonship: cannot write {}: {e}", file.display());

@@ -1,0 +1,5 @@
+{
+  "name": "moonship",
+  "version": "1.0.0",
+  "description": "Lets the chat of this conversation in Moonship go back, begin a new one, compact it and show what fills the context. Loaded in Moonship's Terminals alone. moonship skill remove --agent claude takes it away."
+}

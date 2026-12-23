@@ -7,6 +7,8 @@
 pub mod cut;
 mod parity;
 
+pub(super) use parity::context;
+
 use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::chat::js::{self, J};

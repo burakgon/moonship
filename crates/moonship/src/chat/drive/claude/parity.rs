@@ -447,7 +447,7 @@ fn mcp_servers(answer: &J) -> J {
 }
 
 /// What fills Claude Code's context, as `/context` tells it.
-fn context(answer: &J, folder: &str) -> J {
+pub(in crate::chat::drive) fn context(answer: &J, folder: &str) -> J {
     let used = answer.num("totalTokens").unwrap_or(0.0);
     let of = answer.num("rawMaxTokens").filter(|n| *n > 0.0).or(answer.num("maxTokens")).unwrap_or(0.0);
     let kinds: Vec<J> = answer

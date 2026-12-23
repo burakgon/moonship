@@ -1,0 +1,113 @@
+// A stand-in for Claude Code around Moonship's mod for it
+// (extensions/claude): what Claude Code 2.1.357 gives a mod, as far as that
+// one uses it, and nothing of Claude Code itself. `node claude-mod.mjs
+// FOLDER`: told what the person and Claude Code do as JSON lines on its
+// input, it says what the mod does of itself, and what came of each.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const [, , folder] = process.argv;
+const print = (what) => process.stdout.write(`${JSON.stringify(what)}\n`);
+const hooks = new Map();
+const { modules } = JSON.parse(readFileSync(join(folder, "hooks/hooks.json"), "utf8"));
+for (const module of modules) {
+    const { register } = await import(pathToFileURL(join(folder, "hooks", module)).href);
+    register((name, hook) => {
+        // One of a name more than once in a module is refused.
+        if (hooks.has(name)) throw new Error(`hook ${name} twice`);
+        hooks.set(name, hook);
+    });
+}
+
+// `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
+// question is open. `heavy`: how long a compaction takes.
+const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0 };
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const free = () => {
+    if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
+    if (now.dialog) throw new Error("a turn, a dialog or another machine holds the conversation");
+};
+
+// The one program it holds open: what it says is what the test says.
+const child = { pieces: [], waits: undefined };
+const says = (piece) => {
+    child.pieces.push(piece);
+    child.waits?.();
+};
+const breakdown = () => ({
+    categories: [{ name: "System prompt", tokens: 3000, kind: "used", color: "promptBorder" }, { name: "Free space", tokens: 150000, kind: "free" }],
+    memoryFiles: [{ path: "/home/lab/.claude/CLAUDE.md", type: "User", tokens: 40 }],
+    gridRows: [[{ color: "x" }]],
+    totalTokens: 50000,
+    maxTokens: 200000,
+    rawMaxTokens: 200000,
+    percentage: 25,
+    model: "claude-opus-5-6",
+    isAutoCompactEnabled: true,
+    autoCompactThreshold: 167000,
+    mcpTools: [{ name: "a", serverName: "b", tokens: 1 }],
+});
+const context = () => ({ ...(now.tokens === undefined ? {} : { tokens: now.tokens, percent: 1 }), window: 200000 });
+const $ = {
+    env: { get: async (name) => process.env[name] },
+    clock: { now: async () => Date.now(), sleep },
+    session: {
+        id: async () => now.session,
+        load: async (what) => {
+            free();
+            print({ loads: what });
+            now.session = what.id ?? "new";
+            return { id: now.session };
+        },
+        compact: async (what) => {
+            free();
+            if (now.skip) return { skip: now.skip };
+            print({ compacts: what });
+            await sleep(now.heavy);
+            if (now.heavy > 1000) throw new Error("the summary failed");
+            return { summary: "all of it" };
+        },
+        usage: async (what) => ({ startedAt: 0, context: { ...context(), ...(what?.breakdown ? { breakdown: breakdown() } : {}) }, rateLimits: [] }),
+    },
+    process: {
+        open: async ({ argv }) => {
+            print({ opens: argv });
+            if (now.refuses) throw new Error("an organization's hook refused it");
+            return { token: "held" };
+        },
+        send: async ({ token, text }) => {
+            if (token !== "held") throw new Error("no such child");
+            print({ said: JSON.parse(text), whole: text.endsWith("\n") });
+        },
+        read: async ({ token }) => {
+            if (token !== "held") throw new Error("no such child");
+            while (!child.pieces.length) await new Promise((done) => (child.waits = done));
+            return child.pieces.shift();
+        },
+        run: async (argv, { timeoutMs }) => {
+            print({ runs: argv, most: timeoutMs });
+            await sleep(now.keeps);
+            if (now.keeps > 100) throw new Error("the command was still running");
+            return { exitCode: 0, stdout: "", stderr: "" };
+        },
+    },
+};
+
+process.on("unhandledRejection", (error) => {
+    print({ unhandled: String(error) });
+});
+for await (const line of createInterface({ input: process.stdin })) {
+    const { does, ...what } = JSON.parse(line);
+    switch (does) {
+        case "is": Object.assign(now, what, "turn" in what ? { turn: Date.now() + what.turn } : {}); print({ did: does }); break;
+        case "start": await hooks.get("session.start")($, { cwd: "/" }, async () => print({ started: true })); break;
+        case "measure": await hooks.get("session.measure")($, { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
+        case "send": void hooks.get("prompt.submit")($, what, async (e) => print({ sent: e.text })); break;
+        case "line": says({ stream: "stdout", text: what.text }); break;
+        case "complains": says({ stream: "stderr", text: what.text }); break;
+        case "ends": says({ exit: { code: 0, signal: null } }); break;
+    }
+}
+process.exit(0);

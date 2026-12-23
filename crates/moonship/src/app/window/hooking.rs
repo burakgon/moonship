@@ -1,34 +1,46 @@
-//! The question about Claude Code's hook, which comes once by itself, and
-//! the one about setting up the agents, which the user asks for.
+//! The question about Claude Code's hook and mod, which comes once by
+//! itself, and the one about setting up the agents, which the user asks for.
 use super::*;
 use crate::app::hook_card::HookCard;
+use crate::claude::mods;
 
 impl Viewer {
-    /// Asks, once, whether to add Moonship's hook to Claude Code's settings,
-    /// when Claude Code is there without the hook and no other card shows:
-    /// once the Core has told the Sidebar, which only the App's own window
-    /// has. A hook seen there needs no asking ever after.
+    /// Asks, once for each, whether to add Moonship's hook to Claude Code's
+    /// settings and its mod to what it loads, when Claude Code is there
+    /// without them and no other card shows: once the Core has told the
+    /// Sidebar, which only the App's own window has. A hook seen there needs
+    /// no asking ever after.
     pub(super) fn ask_about_hook(&mut self) {
-        if self.confirmation.is_some() || self.screen.is_some() || self.hooking.is_some() || claude::asked() {
+        if self.confirmation.is_some() || self.screen.is_some() || self.hooking.is_some() || claude::asked() && !mods::unasked() {
             return;
         }
-        match claude::state() {
-            Some((claude::State::NotInstalled | claude::State::Unreadable, path)) => self.hooking = Some(HookCard::new(from_home(&path), claude::COMMAND)),
-            Some((claude::State::Installed, _)) => claude::answered("installed"),
-            _ => {}
+        let hook = match claude::state() {
+            _ if claude::asked() => None,
+            Some((claude::State::NotInstalled | claude::State::Unreadable, path)) => Some((from_home(&path), claude::COMMAND)),
+            Some((claude::State::Installed, _)) => {
+                claude::answered("installed");
+                None
+            }
+            _ => None,
+        };
+        // No Claude Code here, nothing to ask.
+        let there = claude::state().is_some_and(|(state, _)| state != claude::State::NotFound);
+        let folder = mods::folder().filter(|_| there && mods::unasked()).map(|folder| from_home(&folder));
+        if hook.is_some() || folder.is_some() {
+            self.hooking = Some(HookCard::new(hook, folder));
         }
     }
 
     /// Asks whether to set up the agents on this computer, as the user
     /// asked to: showing what `moonship skill setup` would change. With
     /// nothing to change, the card tells so, and what is in the way. The
-    /// one about Claude Code's hook gives way to it, answered no.
+    /// one about Claude Code's hook and mod gives way to it, answered no.
     pub(super) fn ask_about_agents(&mut self, view: View) {
         self.put_away_hook(view);
         self.hooking = Some(match agents::carry_out(&[], true, true, false) {
             Ok(report) if report.rows.iter().any(|row| row.changes) => {
                 let found: Vec<_> = if report.found { agents::AGENTS.into_iter().filter(|agent| agent.found()).map(|agent| agent.title()).collect() } else { Vec::new() };
-                let files = report.rows.iter().filter(|row| row.changes).map(|row| (row.hook, from_home(&row.path))).collect();
+                let files = report.rows.iter().filter(|row| row.changes).map(|row| (row.part, from_home(&row.path))).collect();
                 HookCard::agents(&found, files)
             }
             done => set_up(done),
@@ -37,9 +49,9 @@ impl Viewer {
     }
 
     /// Does what the card asks about, as the user said to. Adds Claude
-    /// Code's hook and puts the card away; or keeps it, telling why the
-    /// hook could not be added. Sets up the agents, and tells what that
-    /// did.
+    /// Code's hook, the mod, or both, and puts the card away; or keeps it,
+    /// telling why one could not be added. Sets up the agents, and tells
+    /// what that did.
     fn add_hook(&mut self, view: View) {
         let Some(card) = &mut self.hooking else { return };
         if card.of_agents() {
@@ -49,21 +61,34 @@ impl Viewer {
                 screen.read_skill(view.waker());
             }
         } else {
-            claude::answered("yes");
-            match claude::change(true) {
-                Ok(()) => self.hooking = None,
-                Err(why) => card.fail(why),
+            let (hook, mods_too) = card.asks();
+            let hook = hook.then(|| {
+                claude::answered("yes");
+                claude::change(true).err()
+            });
+            let mods = mods_too.then(|| {
+                mods::answered("yes");
+                mods::folder().map_or(Err("there is no home folder".into()), |folder| mods::put(&folder)).err()
+            });
+            match (hook.flatten(), mods.flatten()) {
+                (None, None) => self.hooking = None,
+                (hook, mods) => card.fail(hook, mods),
             }
         }
         view.request_frame();
     }
 
-    /// Puts away the card that asks about Claude Code's hook, or about the
-    /// agents: the hook answered no, unless the user said to add it.
+    /// Puts away the card that asks about Claude Code's hook and mod, or
+    /// about the agents: what it asked answered no, unless the user said to
+    /// add it.
     pub(super) fn put_away_hook(&mut self, view: View) {
         if let Some(card) = self.hooking.take() {
-            if card.unanswered() {
+            let (hook, mods) = card.asks();
+            if hook {
                 claude::answered("no");
+            }
+            if mods {
+                mods::answered("no");
             }
             native::set_pointer(Pointer::Arrow);
             view.request_frame();
@@ -115,10 +140,10 @@ fn set_up(done: Result<agents::Report, String>) -> HookCard {
     match done {
         Ok(report) => {
             let failed = report.rows.iter().filter_map(|row| Some(format!("cannot change {}: {}", from_home(&row.path), row.problem.as_ref()?)));
-            let hooks = report.rows.iter().any(|row| row.hook);
-            HookCard::set_up(failed.collect(), report.notes, report.found, hooks)
+            let beside: Vec<_> = report.rows.iter().map(|row| row.part).collect();
+            HookCard::set_up(failed.collect(), report.notes, report.found, &beside)
         }
-        Err(why) => HookCard::set_up(vec![why], Vec::new(), true, true),
+        Err(why) => HookCard::set_up(vec![why], Vec::new(), true, &[]),
     }
 }
 

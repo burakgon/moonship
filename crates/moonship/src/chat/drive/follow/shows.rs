@@ -2,12 +2,14 @@
 //! chat that reads its Terminal ([`Driver::open`]): what came before a
 //! message, that undone, or a new one. Before a message is a copy of the
 //! conversation up to there ([`super::super::claude::cut`]), which the same
-//! program opens (`/resume`); the old one stays as it is, and Undo opens it
-//! again. The sign that it did is the session Claude Code writes down for
-//! its process.
+//! program opens, by Moonship's mod or by `/resume`; the old one stays as it
+//! is, and Undo opens it again. The sign that it did is the session Claude
+//! Code writes down for its process.
+use super::line::Line;
 use super::typed::Command;
+use super::way::Way;
 use super::*;
-use crate::chat::drive::alone::{Alone, Stands, Went};
+use crate::chat::drive::alone::{Errand, Stands, Went};
 use crate::chat::drive::claude::{cut, transcript_of, uuid_of};
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::transcript::Ended;
@@ -48,7 +50,7 @@ enum Goes {
     /// The copy is being written: where, or none where nothing came before.
     Copies(Receiver<std::io::Result<Option<PathBuf>>>),
     /// Claude Code is asked for it.
-    Asks(Alone),
+    Asks(Way),
     /// It was, and may still be opening it.
     Opens,
 }
@@ -72,17 +74,18 @@ pub(super) struct Going {
 impl Going {
     pub(super) fn wake(&self) -> Instant {
         match &self.goes {
-            Goes::Asks(alone) => alone.wake(),
+            Goes::Asks(way) => way.wake(),
             _ => self.at,
         }
     }
 
-    fn asks(&mut self, now: Instant) {
-        let command = match &self.to {
-            Some(session) => Command::resume(session),
-            None => Command::clear(),
+    fn asks(&mut self, line: &Line, now: Instant) {
+        let (what, keys) = match &self.to {
+            Some(session) => (J::obj().with("do", "show").with("id", session.as_str()), Command::resume(session)),
+            None => (J::obj().with("do", "show"), Command::clear()),
         };
-        self.goes = Goes::Asks(Alone::new(Box::new(command), now));
+        let keys: Box<dyn Errand> = Box::new(keys);
+        self.goes = Way::new(line, what, Some(keys), now).map_or(Goes::Opens, Goes::Asks);
     }
 }
 
@@ -122,8 +125,8 @@ impl Follow {
         }
         match look.as_ref().map(prompt::prompt) {
             // It keeps one line that was put aside: this one would have no
-            // place.
-            Ok(Some(prompt)) if !prompt.draft.is_empty() && prompt.stashed => Err(open::unsent()),
+            // place. The mod leaves them where they are.
+            Ok(Some(prompt)) if !prompt.draft.is_empty() && prompt.stashed && !self.line.can("show") => Err(open::unsent()),
             Ok(Some(prompt)) if prompt.works => Err(open::works()),
             Ok(None) => Err(open::asks()),
             _ => Ok(()),
@@ -160,9 +163,9 @@ impl Follow {
             }
             Open::Again { session } => {
                 (going.what, going.to) = (What::Undo, Some(session));
-                going.asks(now);
+                going.asks(&self.line, now);
             }
-            Open::New => going.asks(now),
+            Open::New => going.asks(&self.line, now),
         }
         self.going = Some(going);
         Ok(())
@@ -188,18 +191,15 @@ impl Follow {
                         None => going.to = None,
                     }
                     going.copy = copy.map(|file| (file.clone(), std::fs::metadata(file).map_or(0, |meta| meta.len())));
-                    going.asks(now);
+                    going.asks(&self.line, now);
                 }
                 _ => return self.stays(going, not, false),
             },
-            Goes::Asks(alone) => {
-                let pid = self.told.pid;
-                match alone.tick(&mut self.watch, |told| told.pid == pid, now) {
-                    Went::On | Went::Now => {}
-                    Went::Done | Went::Unsigned => going.goes = Goes::Opens,
-                    Went::Not(why) => return self.stays(going, why, false),
-                }
-            }
+            Goes::Asks(way) => match way.tick(&mut self.watch, &mut self.line, self.told.pid, now) {
+                Went::On | Went::Now => {}
+                Went::Done | Went::Unsigned => going.goes = Goes::Opens,
+                Went::Not(why) => return self.stays(going, why, false),
+            },
             Goes::Opens => {}
         }
         if !matches!(going.goes, Goes::Copies(_)) {
@@ -214,6 +214,32 @@ impl Follow {
         self.going = Some(going);
     }
 
+    /// What the mod said to what it was asked with number `n`, or that it
+    /// went.
+    pub(super) fn mod_showed(&mut self, answer: Option<(u64, &Result<J, String>)>, now: Instant) {
+        let Some(Going { goes: Goes::Asks(way), .. }) = &mut self.going else { return };
+        let went = match answer {
+            Some((n, said)) => way.answered(&mut self.watch, n, said, now),
+            None => way.gone(),
+        };
+        match went {
+            None | Some(Went::On | Went::Now) => {}
+            Some(Went::Not(why)) => {
+                if let Some(going) = self.going.take() {
+                    self.stays(going, why, false);
+                }
+            }
+            // The session it writes down tells.
+            Some(Went::Done | Went::Unsigned) => {
+                if let Some(going) = &mut self.going
+                    && let Goes::Asks(way) = std::mem::replace(&mut going.goes, Goes::Opens)
+                {
+                    way.signed(&mut self.watch);
+                }
+            }
+        }
+    }
+
     /// The conversation Claude Code has open, as it writes it down.
     fn shown_now(&self) -> Option<String> {
         crate::claude::session(self.told.pid).filter(|session| !session.left).map(|session| session.id)
@@ -223,8 +249,8 @@ impl Follow {
     /// has of it already stays where it stands and only what came back is
     /// told. An item has the same id in both.
     fn shows(&mut self, going: Going, session: String) {
-        if let Goes::Asks(alone) = going.goes {
-            alone.signed(&mut self.watch);
+        if let Goes::Asks(way) = going.goes {
+            way.signed(&mut self.watch);
         }
         self.grow();
         let known: HashSet<String> = self.reader.told().map(str::to_owned).collect();
@@ -248,14 +274,15 @@ impl Follow {
             let _ = std::fs::remove_file(file);
         }
         self.chosen.again();
+        self.measured_anew();
         self.tell_state();
     }
 
     /// It shows what it showed before, for `why`. The copy goes, unless
     /// Claude Code was `asked` for it and may open it yet.
     fn stays(&mut self, going: Going, why: Refusal, asked: bool) {
-        if let Goes::Asks(alone) = going.goes {
-            alone.signed(&mut self.watch);
+        if let Goes::Asks(way) = going.goes {
+            way.signed(&mut self.watch);
         }
         let idle = || self.screen().is_ok_and(|screen| prompt::stands(&screen) == Stands::Empty) && self.shown_now().is_none_or(|session| Some(&session) != going.to.as_ref());
         if let Some((copy, _)) = &going.copy

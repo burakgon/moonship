@@ -5,12 +5,12 @@ use super::claude::log;
 use super::follow::{boxed, claude_terminal, logged_once, say, shows};
 use super::*;
 
-const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
+pub(super) const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
 
 /// The chat of a Terminal whose Claude Code draws as the real one, with
 /// `more` said there after "begun in the terminal": the Terminal's id with
 /// it, and every line so far.
-fn said(ms: &Moonship, more: &[&str]) -> (String, Client, String) {
+pub(super) fn said(ms: &Moonship, more: &[&str]) -> (String, Client, String) {
     let id = claude_terminal(ms);
     for (k, words) in more.iter().enumerate() {
         say(ms, &id, words, "answered", k + 2);
@@ -21,22 +21,22 @@ fn said(ms: &Moonship, more: &[&str]) -> (String, Client, String) {
 }
 
 /// The id of the message that says `words`, as the last of `lines` has it.
-fn message(lines: &str, words: &str) -> String {
+pub(super) fn message(lines: &str, words: &str) -> String {
     let at = lines.rfind(&format!(r#""text":"{words}","files":[]"#)).unwrap_or_else(|| panic!("no {words}: {lines}"));
     field(&lines[lines[..at].rfind(r#"{"id":""#).unwrap()..], "id").unwrap()
 }
 
-fn back(client: &mut Client, id: &str) -> Vec<String> {
+pub(super) fn back(client: &mut Client, id: &str) -> Vec<String> {
     client.ask_lines(&format!(r#"{{"do":"rewind","id":"{id}"}}"#))
 }
 
 /// The conversations the stand-in went on in, as it logged them.
-fn sessions(ms: &Moonship) -> Vec<String> {
+pub(super) fn sessions(ms: &Moonship) -> Vec<String> {
     log(ms).lines().filter_map(|l| l.strip_prefix("session ")).map(str::to_owned).collect()
 }
 
 /// The transcript of `session`.
-fn transcript(ms: &Moonship, session: &str) -> std::path::PathBuf {
+pub(super) fn transcript(ms: &Moonship, session: &str) -> std::path::PathBuf {
     ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"))
 }
 
@@ -45,7 +45,7 @@ fn transcripts(ms: &Moonship) -> usize {
 }
 
 /// The conversation the Terminal began with.
-fn began_with(ms: &Moonship) -> String {
+pub(super) fn began_with(ms: &Moonship) -> String {
     log(ms).lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned()
 }
 

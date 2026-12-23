@@ -167,10 +167,12 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     std::fs::write(host.0.join("chat.jsonl"), script).unwrap();
     let out = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", host.0.join("chat.jsonl").to_str().unwrap()]).current_dir(folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    // The chat in front, and Claude Code's restart asked about before.
+    // The chat in front, and Claude Code's hook and mod asked about before.
     host.ok(&["focus", "2"]);
     std::fs::create_dir_all(host.0.join("state")).unwrap();
-    std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
+    for asked in ["state/claude-hook", "state/claude-mod-asked"] {
+        std::fs::write(host.0.join(asked), "no\n").unwrap();
+    }
     let mut app = window_on(&host, 2);
     // Its menu has what its row has, then Repeat This…, once the window
     // knows which agents a task's messages go to.
@@ -419,9 +421,11 @@ fn a_tasks_last_run_opens_its_conversation_and_no_terminal_that_has_its_number_s
     crate::made_up::claude_conversation(&host.0, folder.to_str().unwrap(), KEPT, "Review the commits since yesterday.", "Nightly review", crate::made_up::now());
     let atlas = terminal_in(&host, "Atlas", "Atlas shell");
     host.ok(&["focus", &atlas]);
-    // Claude Code's restart was asked about before.
+    // Claude Code's hook and mod were asked about before.
     std::fs::create_dir_all(host.0.join("state")).unwrap();
-    std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
+    for asked in ["state/claude-hook", "state/claude-mod-asked"] {
+        std::fs::write(host.0.join(asked), "no\n").unwrap();
+    }
     let review = task(&host, "Nightly review", "daily 22:00");
     ran(&host, &review, 1);
     let mut app = window_on(&host, 2);

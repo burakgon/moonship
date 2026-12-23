@@ -2,6 +2,7 @@
 //! before exec, in the process which will use the exports. A consultation
 //! keeps one copy for all its turns. Nothing goes back to the Core.
 use super::Paths;
+use crate::claude::mods;
 use crate::{cli, core, sys};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -93,6 +94,14 @@ pub fn command(program: &Path) -> Command {
                 Some(value) => cmd.env(name, value),
                 None => cmd.env_remove(name),
             };
+        }
+        // The shell's own startup files may name the person's mods for
+        // Claude Code: in a Terminal Moonship's stays beside them.
+        if std::env::var_os("MOONSHIP_TERMINAL").is_some()
+            && let Some(theirs) = cmd.get_envs().find(|(name, _)| *name == mods::NAMED).and_then(|(_, value)| value?.to_str())
+            && let Some(all) = mods::named(theirs)
+        {
+            cmd.env(mods::NAMED, all);
         }
     }
     if let Ok(folder) = std::env::current_dir() {

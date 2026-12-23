@@ -221,6 +221,10 @@ fn main() -> ExitCode {
             claude::hook();
             return ExitCode::SUCCESS;
         }
+        ["hook", "claude-line"] => {
+            chat::claude_line();
+            return ExitCode::SUCCESS;
+        }
         ["questions", args @ ..] => questions::run(args),
         ["signal", args @ ..] => questions::signal(args),
         ["hook", provider @ ("codex-question" | "claude-question")] => {
@@ -487,11 +491,14 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          Moonship, as each is found by its folder
                                          or its program, or as named: claude, codex,
                                          opencode, pi; Moonship's skill where each
-                                         reads skills, and a hook that tells each
+                                         reads skills, a hook that tells each
                                          conversation it runs in Moonship where the
-                                         agent has hooks (Claude Code, Codex); one
-                                         line for each, what was done, and the file;
-                                         --force replaces a skill of another's
+                                         agent has hooks (Claude Code, Codex), and
+                                         a mod with which the chat of a Claude Code
+                                         in a Terminal goes back without typing
+                                         there; one line for each, what was done, and
+                                         the file; --force replaces a skill of
+                                         another's
        moonship skill remove [--agent <name>]... [--dry-run]
                                          take them away from every agent, or from
                                          those named; whatever else is in the files
@@ -504,10 +511,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship browser status           check the running App for Chromium
        moonship skill version            installed binary's skill revision
        moonship skill refresh            refresh unmodified older Moonship skills
-       moonship skill status             for each agent: found or not, then its skill
-                                         and its hook: current, outdated, missing,
-                                         foreign, unreadable or unsupported, and
-                                         the file
+       moonship skill status             for each agent: found or not, then its skill,
+                                         its hook and Claude Code's mod: current,
+                                         outdated, missing, foreign, unreadable or
+                                         unsupported, and the file
        moonship skill show               the guide Moonship's skill gives agents
        moonship questions                installed question hooks on this computer
        moonship questions enable|disable claude|codex

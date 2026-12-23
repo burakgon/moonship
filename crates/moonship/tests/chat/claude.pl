@@ -76,7 +76,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
-    # conversation, `heavy` opens one after a while.
+    # conversation, `heavy` opens one after a while; and of its mod,
+    # `forbidden` refuses it each thing and `mute` ends its program as it is
+    # asked for one.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -403,7 +405,72 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($gone) { ($gone, $high) = (0, 0); print "\e[2J\e[1;" . ($rows - 12) . "r" }
         $draw->();
     };
-    my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
+    # Summed up, by a command typed or by the mod.
+    my $compacts = sub {
+        my ($about) = @_;
+        print "\e]7501;state=working:app=claude-code\e\\"; $working = 1; $back->(); $draw->();
+        select undef, undef, undef, 0.4;
+        my ($cut, $sum) = ($uuid->(), $uuid->());
+        $write->($json->encode({ type => 'system', subtype => 'compact_boundary', uuid => $cut, parentUuid => undef, logicalParentUuid => $last, isSidechain => JSON::PP::false, timestamp => '2026-12-16T15:00:03.000Z', compactMetadata => { trigger => 'manual', preTokens => 21000, postTokens => 900 } }) . "\n"
+            . $json->encode({ type => 'user', uuid => $sum, parentUuid => $cut, isSidechain => JSON::PP::false, isCompactSummary => JSON::PP::true, timestamp => '2026-12-16T15:00:03.500Z', message => { role => 'user', content => 'This session is being continued from a previous conversation.' } }) . "\n");
+        $last = $sum;
+        print "\e]7501;state=idle:app=claude-code\e\\"; $working = 0; $draw->(); $say->('compacted');
+    };
+    # Moonship's mod (extensions/claude), where its folder is among those it
+    # loads mods from, unless told `no-mods`, as by --safe-mode: it holds
+    # Moonship's program open, and what is asked over it is done between two
+    # keys, in the words of Claude Code 2.1.357.
+    my ($tells, $hears, $heard) = (undef, undef, '');
+    my $mod_says = sub { syswrite $tells, $json->encode($_[0]) . "\n" if $tells };
+    # As many tokens as there are answers, and none before the first.
+    my $context = sub {
+        my $answers = 0;
+        if (open my $rows, '<', $file) { while (<$rows>) { $answers++ if /"type":"assistant"/; $answers = 0 if /"isCompactSummary":true/ } }
+        return { window => 200000, ($answers ? (tokens => 20000 + 1000 * $answers) : ()) };
+    };
+    my ($modded) = -e "$ENV{HOME}/no-mods" || !$ENV{MOONSHIP_EXE} ? () : grep { -e "$_/hooks/register.js" } split /:/, $ENV{CLAUDE_CODE_PLUGIN_DIRS} // '';
+    if ($modded) {
+        require IPC::Open2;
+        local $SIG{__WARN__} = sub { };
+        IPC::Open2::open2($hears, $tells, $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
+        $SIG{PIPE} = 'IGNORE';
+        $mod_says->({ hello => $session, can => ['show', 'compact', 'context'] });
+        logged("mod in $modded");
+    }
+    my $does = sub {
+        my ($asked) = @_;
+        my $answers = sub { $mod_says->({ n => $asked->{n}, @_ }) };
+        if ($asked->{do} eq 'context') {
+            my $told = $context->();
+            $told->{breakdown} = {
+                categories => [{ name => 'System prompt', tokens => 3000 }, { name => 'Messages', tokens => 1000 }, { name => 'Free space', tokens => 196000 }],
+                memoryFiles => [{ path => "$ENV{HOME}/CLAUDE.md", type => 'Project', tokens => 40 }], totalTokens => 4000, rawMaxTokens => 200000, model => $models[$model][2], isAutoCompactEnabled => JSON::PP::true, autoCompactThreshold => 167000,
+            } if $asked->{whole};
+            return $answers->(ok => $told);
+        }
+        if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
+        return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
+        return $answers->(error => 'a turn is running') if $working && $menu eq '' && !$ask;
+        return $answers->(error => 'a turn, a dialog or another machine holds the conversation') if $working || $menu ne '' || $ask || $picker || $sure || $list;
+        if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{about} // ''); $answers->(ok => {}); return $compacts->() }
+        my $to = $asked->{id} // sprintf('%08x-3333-4333-8333-%012x', $$, int(Time::HiRes::time() * 1000));
+        return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$home/projects/stand-in/$to.jsonl";
+        logged('mod shows', $asked->{id} // 'a new one');
+        select undef, undef, undef, 2.5 if delete $told_to{heavy};
+        # What stands in the prompt, and what was put aside, stay there.
+        $goes_on->($to); $draw->(); $say->('shown'); $answers->(ok => { id => $to });
+    };
+    my $read = sub {
+        while ($hears) {
+            my $ready = '';
+            vec($ready, $_, 1) = 1 for fileno STDIN, fileno $hears;
+            next if select($ready, undef, undef, undef) < 0;
+            last unless vec($ready, fileno $hears, 1);
+            if (!sysread $hears, $heard, 65536, length $heard) { close $_ for $tells, $hears; ($tells, $hears) = (); last }
+            $does->($json->decode($1)) while $heard =~ s/^([^\n]*)\n//;
+        }
+        my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n
+    };
     while ($read->(my $key)) {
         if ($key eq "\e") {
             # A paste comes whole between its marks; Esc alone stops.
@@ -568,15 +635,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
-            print "\e]7501;state=working:app=claude-code\e\\"; $working = 1; $back->(); $draw->();
-            select undef, undef, undef, 0.4;
-            my ($cut, $sum) = ($uuid->(), $uuid->());
-            $write->($json->encode({ type => 'system', subtype => 'compact_boundary', uuid => $cut, parentUuid => undef, logicalParentUuid => $last, isSidechain => JSON::PP::false, timestamp => '2026-12-16T15:00:03.000Z', compactMetadata => { trigger => 'manual', preTokens => 21000, postTokens => 900 } }) . "\n"
-                . $json->encode({ type => 'user', uuid => $sum, parentUuid => $cut, isSidechain => JSON::PP::false, isCompactSummary => JSON::PP::true, timestamp => '2026-12-16T15:00:03.500Z', message => { role => 'user', content => 'This session is being continued from a previous conversation.' } }) . "\n");
-            $last = $sum;
-            print "\e]7501;state=idle:app=claude-code\e\\"; $working = 0; $draw->(); $say->('compacted'); next;
+            $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|forbidden|mute)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {
@@ -669,6 +730,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
             $say->('queued'); $draw->(); next
         }
+        # Held until its files are kept, by the mod.
+        if ($tells) { logged("keeps $session"); system "\"\$MOONSHIP_EXE\" chat keep claude $session </dev/null >/dev/null 2>&1" }
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
         my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357');
@@ -677,6 +740,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $last = $answered;
         if ($late) { $late = 0; $report->() }
         $say->('answered'); $draw->();
+        $mod_says->({ context => $context->() });
     }
     print "\e[r";
     exit 0;
