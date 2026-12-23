@@ -188,10 +188,12 @@ impl Viewer {
         let theme = &self.theme;
         let mut p = Paint { marks: over, scale: self.glyphs.scale };
         p.fill(at.line, 0., tint(theme.plane(1), 0xff));
-        let thin = p.px(1.).max(1);
-        for y in [at.line.y, at.line.y + at.line.height - thin] {
-            p.fill(Rect { y, height: thin, ..at.line }, 0., theme.edge());
-        }
+        // A notice has a line over it: that goes on over the cross, and one
+        // like it parts the notice from the output.
+        let thin = Rect { height: p.px(1.).max(1), ..at.line };
+        let end = at.notice.rect.x + at.notice.rect.width;
+        p.fill(Rect { x: end, width: thin.x + thin.width - end, ..thin }, 0., theme.edge());
+        p.fill(Rect { y: thin.y + at.line.height - thin.height, ..thin }, 0., theme.edge());
         let PortLine { over: lit, pressed, .. } = &self.desk.port_line;
         let part = |spot: &Option<Spot>| (*spot == Some(Spot::Helps)).then_some(page::Part::NoticeButton(0));
         let notice = Notice { tone: Tone::Warn, words: &at.words, buttons: &[at.helps], ..Notice::default() };

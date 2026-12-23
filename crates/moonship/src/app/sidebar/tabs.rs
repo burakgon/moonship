@@ -828,6 +828,60 @@ mod tests {
     }
 
     #[test]
+    fn the_action_says_the_port_its_server_has_in_the_room_the_strip_keeps_for_it() {
+        let mut bar = orbit();
+        let body = r#"{"list":[{"id":"dev","name":"Dev Server","command":"npm run dev","icon":"play","key":1,"source":"own","on":true}],"last":"dev"}"#;
+        let actions = crate::app::actions::Actions::read(body, &crate::json::parse(body).unwrap()).unwrap();
+        bar.projects.actions = Some(std::collections::HashMap::from([("/code/orbit".to_owned(), actions)]));
+        bar.set_editor(Some("VS Code"));
+        let mut glyphs = Glyphs::new(desktop::font::Font::monospaced(13.0).expect("monospaced font"), 1.0);
+        let theme = Theme::named("dark").unwrap();
+        let mark = |bar: &Bar| {
+            let run = place(bar, "button actions.run ").unwrap();
+            bar.marks(&theme).iter().find_map(|mark| match mark {
+                Mark::Icon { icon, x, .. } if (run.x..run.x + run.width).contains(x) => Some(*icon),
+                _ => None,
+            })
+        };
+        // Where the strip folds, which is the same however the action stands.
+        let mut folds = |bar: &mut Bar| {
+            let folded = |width: &usize| {
+                bar.lay_out((*width, 800), 1.0);
+                bar.measure(&mut glyphs);
+                place(bar, "button actions.run ").is_none()
+            };
+            (560..1800).step_by(10).filter(folded).collect::<Vec<_>>()
+        };
+        let waiting = folds(&mut bar);
+        assert!(!waiting.is_empty());
+        bar.facts.insert(5, Facts { id: 5, program: "action:dev".into(), ..Facts::default() });
+        bar.projects.workspaces[0].terminals.push(5);
+        assert_eq!(folds(&mut bar), waiting);
+        bar.lay_out((1800, 800), 1.0);
+        assert!(bar.describe().contains(" Dev Server running\n") && bar.actions_turn(), "{}", bar.describe());
+        assert!(matches!(mark(&bar), Some(Icon::Spinner(_))));
+        assert_eq!(bar.action_tip(Button::Run).unwrap(), "Dev Server is running: press to see it, restart or stop it");
+        // Its server said an address: the port in place of "running", and
+        // the arc no longer turns. Said again, nothing is placed anew.
+        let ports = std::collections::HashMap::from([(5, 21340)]);
+        assert!(bar.set_listening(ports.clone()));
+        assert!(!bar.set_listening(ports));
+        assert_eq!(folds(&mut bar), waiting);
+        bar.lay_out((1800, 800), 1.0);
+        let run = place(&bar, "button actions.run ").unwrap().width;
+        assert!(bar.describe().contains(" Dev Server running 21340\n") && !bar.actions_turn(), "{}", bar.describe());
+        assert_eq!(mark(&bar), Some(Icon::Play));
+        assert_eq!(run, bar.px(8. + 22.) + bar.wide(Style::Message, "Dev Server · 21340") + bar.px(4.));
+        assert_eq!(bar.action_tip(Button::Run).unwrap(), "Dev Server is running on port 21340: press to see it, restart or stop it");
+        assert_eq!(bar.action_tip(Button::Folded).unwrap(), "Dev Server is running on port 21340 · Actions and Open In");
+        // It failed: a port that nothing listens on any more is not said.
+        bar.facts.get_mut(&5).unwrap().exited = Some(256);
+        assert_eq!(folds(&mut bar), waiting);
+        bar.lay_out((1800, 800), 1.0);
+        assert!(bar.describe().contains(" Dev Server failed 1\n"), "{}", bar.describe());
+    }
+
+    #[test]
     fn short_names_leave_their_room_to_long_ones() {
         assert_eq!(fit(&[60, 200, 200], 300), [60, 120, 120]);
         assert_eq!(fit(&[60, 80], 300), [60, 80]);

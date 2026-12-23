@@ -2846,6 +2846,34 @@ mod tests {
     }
 
     #[test]
+    fn a_line_over_a_terminal_has_room_of_its_own_and_none_where_little_is_left_for_the_cells() {
+        let size = (1100, 700);
+        let mut bar = window(&[1, 2], size);
+        let before = bar.panes()[0].room;
+        assert_eq!(bar.panes()[0].notice.height, 0);
+        // Asked once: the same Terminal again changes nothing.
+        assert!(bar.line_over(Some(1)) && !bar.line_over(Some(1)));
+        bar.lay_out(size, 1.0);
+        let (notice, room) = (bar.panes()[0].notice, bar.panes()[0].room);
+        assert_eq!((notice.height, notice.y), (34, bar.main_area().y));
+        assert_eq!((room.y, room.height), (before.y + 34, before.height - 34));
+        assert_eq!(bar.panes()[0].under_line().y, notice.y + notice.height);
+        // Another Terminal in front has all of its room.
+        bar.look_at(2);
+        bar.lay_out(size, 1.0);
+        assert_eq!((bar.panes()[0].notice.height, bar.panes()[0].room), (0, before));
+        // A window so low that the line would leave next to nothing.
+        bar.look_at(1);
+        bar.lay_out((1100, 170), 1.0);
+        assert!(bar.panes()[0].part.height <= 3 * 34, "{:?}", bar.panes()[0].part);
+        assert_eq!(bar.panes()[0].notice.height, 0);
+        bar.lay_out(size, 1.0);
+        assert!(bar.line_over(None));
+        bar.lay_out(size, 1.0);
+        assert_eq!(bar.panes()[0].room, before);
+    }
+
+    #[test]
     fn a_narrow_tab_of_a_page_keeps_its_errors_and_its_name_and_lets_its_sound_go() {
         let (mut bar, key) = with_page((1800, 900));
         let marks = |bar: &Bar, width: i32| -> Vec<Button> {

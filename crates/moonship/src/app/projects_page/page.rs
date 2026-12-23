@@ -2824,7 +2824,7 @@ mod tests {
     fn page(chosen: Pick) -> ProjectsPage {
         let mut section = Section::new("local".into(), "This Mac".into(), Connection::default(), true);
         section.projects = vec![Listed { root: "/code/orbit".into(), name: "orbit".into(), letters: "OR".into(), git: true, ..Listed::default() }];
-        let body = r#"{"version":1,"root":"/code/orbit","name":"","color":"","mark":"","workspaces":"","branch":null,"start":"","shared":[],"variables":[{"name":"API_URL","value":"x"},{"name":"STRIPE_SECRET_KEY","hidden":true}],"cleanup":{},"all":{"projects":"","byOwner":false,"workspaces":"","branch":null,"cleanup":{}},"defaults":{"projects":"~/Developer","workspaces":"~/Moonship Workspaces","branch":"ms/{name}","merged":true,"days":30,"auto":false}}"#;
+        let body = r#"{"version":1,"root":"/code/orbit","name":"","color":"","mark":"","workspaces":"","branch":null,"start":"","shared":[],"variables":[{"name":"API_URL","value":"x"},{"name":"STRIPE_SECRET_KEY","hidden":true}],"ports":true,"cleanup":{},"all":{"projects":"","byOwner":false,"workspaces":"","branch":null,"cleanup":{}},"defaults":{"projects":"~/Developer","workspaces":"~/Moonship Workspaces","branch":"ms/{name}","merged":true,"days":30,"auto":false}}"#;
         let (told, all) = super::super::read_told(body).unwrap();
         section.told.insert("/code/orbit".into(), told);
         section.all = Some(all);
@@ -2872,6 +2872,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The tick under a project's variables, and what an earlier Moonship
+    /// has in its place.
+    #[test]
+    fn whether_workspaces_have_ports_stands_under_the_variables_or_what_to_update_for_it() {
+        let mut page = page(Pick::Project("/code/orbit".into()));
+        page.showing = 2;
+        let said = |page: &mut ProjectsPage, ports: Option<bool>| {
+            page.sections[0].told.get_mut("/code/orbit").unwrap().ports = ports;
+            let parts = page.lay_out((1360, 850), 1.).parts;
+            let tick = parts.iter().find_map(|(part, _)| if let Part::Check(Spot::Switch("ports"), on, words) = part { Some((*on, words.clone())) } else { None });
+            (tick, parts.iter().any(|(part, _)| matches!(part, Part::Words(words, ..) if words == "Update Moonship on this computer to give each workspace ports of its own.")))
+        };
+        let words = "Give each workspace ports of its own".to_owned();
+        assert_eq!(said(&mut page, Some(true)), (Some((true, words.clone())), false));
+        assert_eq!(said(&mut page, Some(false)), (Some((false, words)), false));
+        assert_eq!(said(&mut page, None), (None, true));
     }
 
     #[test]
