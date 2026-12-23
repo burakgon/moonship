@@ -415,6 +415,7 @@ impl Joined {
             self.over_turns.clear();
             self.opened.clear();
             self.open.retain(|_, open| open.item.flag("behind"));
+            self.helpers_left();
         } else {
             self.fresh = Fresh::No;
             if let Some(joined) = &shows.joined {

@@ -1542,11 +1542,15 @@ impl Talk {
         if !self.helper {
             can.push(J::from("status"));
         }
-        if matches!(self.head.str("agent").filter(|_| !self.helper), Some("claude" | "codex")) {
-            can.extend(["memory", "rules"].map(J::from));
+        let files = matches!(self.head.str("agent").filter(|_| !self.helper), Some("claude" | "codex"));
+        if files {
+            can.push(J::from("memory"));
         }
         if !self.helper {
             super::telling::offer(&self.head, &self.told, &mut can);
+        }
+        if files {
+            can.push(J::from("rules"));
         }
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);

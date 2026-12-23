@@ -7,7 +7,7 @@ use super::joined::{answer, card, turn};
 use super::setup::process;
 use super::*;
 
-fn stand_in(ms: &Moonship) {
+pub(super) fn stand_in(ms: &Moonship) {
     write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
 }
 
@@ -16,7 +16,7 @@ fn log(ms: &Moonship) -> String {
 }
 
 /// Waits until the stand-in logged a line with `wanted` in it.
-fn logs(ms: &Moonship, wanted: &str) {
+pub(super) fn logs(ms: &Moonship, wanted: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !log(ms).lines().any(|line| line.contains(wanted)) {
         assert!(Instant::now() < deadline, "no {wanted}:\n{}", log(ms));
@@ -29,7 +29,7 @@ fn folder(ms: &Moonship) -> std::path::PathBuf {
 }
 
 /// The program of a chat with Codex in `folder`, begun with `args`.
-fn program(ms: &Moonship, args: &[&str]) -> Vec<String> {
+pub(super) fn program(ms: &Moonship, args: &[&str]) -> Vec<String> {
     let exe = ms.dir.join("moonship");
     [exe.to_str().unwrap(), "chat", "--agent", "codex"].iter().chain(args).map(|word| word.to_string()).collect()
 }
@@ -42,7 +42,7 @@ fn chat_in(ms: &Moonship, folder: &std::path::Path, args: &[&str]) -> (String, C
     (id, client, lines)
 }
 
-fn chat(ms: &Moonship, args: &[&str]) -> (String, Client, Vec<String>) {
+pub(super) fn chat(ms: &Moonship, args: &[&str]) -> (String, Client, Vec<String>) {
     chat_in(ms, &folder(ms), args)
 }
 
@@ -79,7 +79,7 @@ fn state(client: &mut Client, lines: &[String], wanted: &str) -> String {
 }
 
 /// The server the stand-in started in the background: its number.
-fn server(ms: &Moonship) -> String {
+pub(super) fn server(ms: &Moonship) -> String {
     std::fs::read_to_string(ms.dir.join("home/.codex/stand-in-server.pid")).unwrap().trim().to_owned()
 }
 
@@ -103,7 +103,7 @@ fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_fi
     assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
     assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
     let quiet = state(&mut client, &[], r#""compact""#);
-    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","room","agents","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
     // Started in the background, in the chat's folder, with nothing chosen
     // for it: Codex's own settings say how it may work.
     let folder = folder(&ms);
@@ -389,7 +389,7 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     // Before a message: Codex's own program as it was chosen.
     let (id, mut client, first) = chat(&ms, &["--model", "gpt-6-mini"]);
     let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
-    assert!(options.contains(r#""can":["images","queue","steer","terminal","rewind","mcp","shell","review","move","draft","status","memory","rules"]"#), "{options}");
+    assert!(options.contains(r#""can":["images","queue","steer","terminal","rewind","mcp","shell","review","move","draft","status","memory","room","agents","rules"]"#), "{options}");
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
     logs(&ms, "argv -m gpt-6-mini");

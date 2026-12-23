@@ -8,6 +8,7 @@
 //! command by which Codex's own program opens another conversation
 //! ([`opening`]).
 
+mod helpers;
 mod opening;
 mod parity;
 
@@ -211,9 +212,8 @@ pub struct Joined {
     asks: HashMap<String, Ask>,
     /// The conversations of its sub-agents, with the name of each.
     kin: HashMap<String, String>,
-    /// The conversations of sub-agents that began a turn while this was here,
-    /// each with the turn it is in.
-    helping: HashMap<String, Option<String>>,
+    /// What its sub-agents work on, each by its conversation.
+    helping: HashMap<String, helpers::Helper>,
     /// The edits they make, while they do.
     edits: HashMap<String, J>,
     /// What a person said here, with the mode it begins its turn in.
@@ -570,6 +570,7 @@ impl Joined {
             self.wanted = Some(self.mode.clone());
         }
         self.call("model/list", J::obj(), For::Models);
+        self.helpers_there(&[], until);
         self.back();
         for message in std::mem::take(&mut self.early) {
             self.hear(&message);
@@ -682,7 +683,7 @@ impl Joined {
     /// the server has `open`: what they ask is asked here, too. Those begun
     /// later tell by themselves.
     fn join_kin(&mut self, open: &[J], until: Instant) {
-        let mut others = Vec::new();
+        let (mut others, mut active) = (Vec::new(), Vec::new());
         for id in open.iter().filter_map(J::as_str).take(KIN) {
             if id == self.session {
                 continue;
@@ -695,9 +696,11 @@ impl Joined {
             let id = thread.str("id").unwrap_or_default().to_owned();
             if thread.get("status").and_then(|s| s.str("type")) == Some("active") {
                 let _ = self.exchange("thread/resume", J::obj().with("threadId", id.as_str()).with("excludeTurns", true), until);
+                active.push(id.clone());
             }
             self.kin.insert(id, nick(&thread));
         }
+        self.helpers_there(&active, until);
     }
 
     fn thread(&self) -> J {
@@ -787,6 +790,7 @@ impl Joined {
                     self.began(item.clone(), id);
                     self.behind(Some(id));
                 }
+                self.gave_before(item, id);
                 continue;
             }
             if self.turn.as_ref().is_none_or(|turn| turn.id != id) {
@@ -927,7 +931,8 @@ impl Joined {
                     shown.set("background", true);
                     shown.set("began", open.began);
                 }
-                self.set(shown);
+                self.set(shown.clone());
+                self.gave(item, &shown);
             }
             None if open.is_some_and(|open| open.told) => self.events.push(Event::Gone(vec![items::id(id)])),
             None => {}
@@ -1164,6 +1169,9 @@ impl Joined {
     /// What `thread` tells, another conversation of the server's: one of a
     /// sub-agent of this one's may ask, and that is told here.
     fn beside(&mut self, thread: String, request: Option<&J>, method: &str, params: J) {
+        if request.is_none() {
+            self.of_helper(&thread, method, &params);
+        }
         let edit = params.get("item").filter(|item| item.str("type") == Some("fileChange"));
         let name = edit.and_then(|item| item.str("id")).unwrap_or_default().to_owned();
         match (request, method) {
@@ -1176,16 +1184,6 @@ impl Joined {
                 let beside = Beside { thread, name: None, request: request.clone(), method: method.to_owned(), params };
                 self.call("thread/read", read, For::Whose(beside));
             }
-            // A sub-agent's turn names the one of this conversation that it
-            // is for. It can go on once that is over.
-            (None, "turn/started") => {
-                let turn = params.get("turn").cloned().unwrap_or_default();
-                let of = turn.str("rootTurnId").unwrap_or_default();
-                if self.over_turns.contains(of) || self.turn.as_ref().is_some_and(|now| now.id == of) {
-                    self.helping.insert(thread, turn.str("id").map(str::to_owned));
-                }
-            }
-            (None, "turn/completed") => drop(self.helping.get_mut(&thread).and_then(Option::take)),
             (None, "item/started") => self.edits.extend(edit.cloned().map(|edit| (name, edit))),
             (None, "item/completed") => drop(self.edits.remove(&name)),
             (None, "serverRequest/resolved") => self.resolved(&params),
@@ -1258,9 +1256,10 @@ impl Joined {
         let now = self.turn.take();
         let began = now.map_or_else(js::now_ms, |now| now.began);
         let ms = turn.num("durationMs").unwrap_or_else(|| js::now_ms() - began);
-        // Cards a stop closed were answered by nobody.
+        // Cards a stop closed were answered by nobody. What a sub-agent at
+        // work asks waits on.
         if how != "done" {
-            self.asks.retain(|_, ask| ask.request.is_none());
+            self.asks.retain(|_, ask| ask.request.is_none() || ask.item.get("in").is_some());
         }
         self.over_turns.insert(id.clone());
         self.set(J::obj().with("id", named(&id)).with("kind", "turn").with("began", began).with("end", how).with("ms", ms));
@@ -1390,6 +1389,9 @@ impl Joined {
                 item.remove("questions");
                 item = only_there(item.with("of", "allow"));
             }
+            if let Some(step) = params.str("threadId").and_then(|thread| self.helper_step(thread)) {
+                item.set("in", step);
+            }
         }
         self.asks.insert(key, Ask { request: Some(request.clone()), method: method.to_owned(), params, item: item.clone() });
         self.set(item);
@@ -1485,6 +1487,7 @@ impl Joined {
             self.over_turns.remove(turn);
             ids.push(named(turn));
             ids.extend(self.opened.remove(turn));
+            self.not_given(turn);
         }
         self.turn.take_if(|turn| gone.contains(&turn.id));
         if !ids.is_empty() {
@@ -1600,7 +1603,6 @@ impl Joined {
         self.socket = None;
         self.pending.clear();
         self.changing = 0;
-        self.helping.clear();
         self.here = self.turn.take().filter(|turn| turn.told).map(|turn| turn.id).or(self.here.take());
         self.events.extend(self.out.lost());
         for (_, ask) in self.asks.drain() {
@@ -1674,6 +1676,7 @@ impl Joined {
         options.push(mode);
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
+        state.set("background", Some(self.helpers_at_work()).filter(|count| *count > 0).map_or(J::Null, J::from));
         if !own {
             state.set("follows", true);
             state.set("form", "chat");
@@ -1765,13 +1768,14 @@ impl Driver for Joined {
         self.over_turns.clear();
         self.opened.clear();
         self.open.clear();
+        self.helping.clear();
         self.planned = false;
         self.tell_state();
         Ok(())
     }
 
     fn busy(&self) -> bool {
-        self.active
+        self.active || self.helped()
     }
 
     fn can_go_back(&self) -> bool {
@@ -2034,7 +2038,8 @@ impl Driver for Joined {
         }
         let own = (self.session.clone(), self.turn.as_ref().map(|turn| turn.id.clone()));
         let until = Instant::now() + CLOSING;
-        for (thread, turn) in std::iter::once(own).chain(std::mem::take(&mut self.helping)) {
+        let helping = std::mem::take(&mut self.helping).into_iter().filter_map(|(thread, helper)| Some((thread, helper.left()?)));
+        for (thread, turn) in std::iter::once(own).chain(helping) {
             let thread = J::obj().with("threadId", thread);
             if let Some(turn) = turn {
                 let _ = self.exchange("turn/interrupt", thread.clone().with("turnId", turn), until);
@@ -2138,8 +2143,11 @@ impl Driver for Joined {
         Ok(())
     }
 
-    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
-        Err("Codex has nothing to do about this here.".into())
+    fn act(&mut self, item: &J, action: &str) -> Result<(), String> {
+        match action {
+            "stop" => self.stop_helper(item.str("id").unwrap_or_default()),
+            _ => Err("Codex has nothing to do about this here.".into()),
+        }
     }
 
     fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {

@@ -2,6 +2,9 @@
 //! full it is, the types of sub-agents it keeps in files, and those that
 //! work now, over the stand-ins of each way a chat drives an agent.
 use super::claude::{quiet, send};
+use super::joined::{anew, joined, turn};
+use super::own::{chat, logs, program, server, stand_in};
+use super::setup::process;
 use super::*;
 
 /// A chat of the agent `name` over ACP, whose program `program` is the
@@ -104,4 +107,120 @@ fn a_sub_agent_over_acp_is_stopped_alone_where_the_agent_lets_it() {
     let stopped = client.ask_lines(&format!(r#"{{"do":"act","id":"{own}","action":"stop"}}"#)).join("\n") + &client.until(|l| l.contains(r#""state":"stopped""#)).join("\n");
     assert!(item(&stopped, &own).is_some_and(|step| step.contains(r#""state":"stopped""#)), "{stopped}");
     assert!(std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap().contains("cancel sess-bench"));
+}
+
+/// One of Codex's that works on past the turn that began it, in the chat
+/// of `client`: its step, and all that was told until then.
+fn helped(client: &mut Client) -> (String, String) {
+    send(client, "spawn slow words");
+    let begun = client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""background":1"#)).join("\n");
+    let step = begun.lines().rfind(|l| l.contains(r#""title":"Asking a sub-agent""#)).unwrap_or_else(|| panic!("no sub-agent: {begun}"));
+    assert!(step.contains(r#""verb":"agent","title":"Asking a sub-agent","what":"slow words","state":"doing""#), "{step}");
+    assert!(step.contains(r#""background":true"#) && step.contains(r#""stop":true"#), "{step}");
+    (field(step, "id").unwrap(), begun)
+}
+
+/// The step `id` as it is told once it is `how`.
+fn ends(client: &mut Client, id: &str, how: &str) -> String {
+    let (named, how) = (format!(r#"{{"id":"{id}""#), format!(r#""state":"{how}""#));
+    client.until(|l| item(l, id).is_some_and(|step| step.contains(&how)) && l.contains(&named)).pop().unwrap()
+}
+
+/// What the sub-agents of the stand-in say, they stop saying.
+fn end_them(ms: &Moonship) {
+    std::fs::write(ms.dir.join("home/.codex/stand-in-end"), "").unwrap();
+}
+
+#[test]
+fn a_sub_agent_of_codexs_works_past_the_turn_that_began_it_and_is_stopped_alone() {
+    for own in [true, false] {
+        let ms = agents();
+        let mut client = if own {
+            stand_in(&ms);
+            let mut client = chat(&ms, &["--first", "hello"]).1;
+            turn(&mut client, "done");
+            client
+        } else {
+            joined(&ms).1
+        };
+        let (step, begun) = helped(&mut client);
+        assert!(begun.contains(r#""end":"done""#), "{begun}");
+        // How full it is, which Codex tells, and not what fills it.
+        let last = can(state(&begun));
+        assert!(last.contains(r#""room""#) && last.contains(r#""agents""#) && last.contains(r#""compact""#) && !last.contains(r#""context""#), "{last}");
+        let room = client.ask(r#"{"do":"look","at":"context"}"#);
+        assert!(room.contains(r#""ok":true,"used":1234,"of":272000"#) && !room.contains("kinds"), "{room}");
+        let types = client.ask(r#"{"do":"look","at":"agents"}"#);
+        assert!(types.contains(r#""agents":[]"#) && types.contains(r#"/.codex/agents""#) && !types.contains("untold"), "{types}");
+        // It ends by itself, with what it said.
+        end_them(&ms);
+        let ended = ends(&mut client, &step, "done");
+        let ended = item(&ended, &step).unwrap();
+        assert!(ended.contains(r#""title":"Asked a sub-agent""#) && ended.contains(r#""out":"word0 "#) && ended.contains(r#""ms":"#) && !ended.contains(r#""stop""#), "{ended}");
+        client.until(|l| l.contains(r#""state":{"#) && l.contains(r#""phase":"quiet""#) && !l.contains(r#""background""#));
+        let (step, _) = helped(&mut client);
+        let stop = format!(r#"{{"do":"act","id":"{step}","action":"stop"}}"#);
+        let stopped = client.ask_lines(&stop);
+        assert!(stopped.last().unwrap().contains(r#""ok":true"#), "{stopped:?}");
+        ends(&mut client, &step, "stopped");
+        logs(&ms, "turn/interrupt ");
+        assert!(client.ask(&stop).contains("It has ended already"));
+    }
+}
+
+#[test]
+fn a_sub_agent_of_codexs_is_found_at_work_again_and_one_that_ended_meanwhile_says_how() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    let (step, _) = helped(&mut client);
+    let (mut client, first) = anew(&ms, &id, client);
+    let mut told = first.join("\n");
+    if !told.contains(r#""background":1"#) {
+        told += &client.until(|l| l.contains(r#""background":1"#)).join("\n");
+    }
+    assert!(item(&told, &step).is_some_and(|step| step.contains(r#""state":"doing""#) && step.contains(r#""began":1"#)), "{told}");
+    // Its server is away as it ends.
+    ms.ok(&["write", &id, "/away\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "the server is away"));
+    end_them(&ms);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ms.dir.join("home/.codex/stand-in-end").exists() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ms.ok(&["write", &id, "/back\r"]);
+    let ended = ends(&mut client, &step, "done");
+    assert!(item(&ended, &step).unwrap().contains(r#""ms":"#), "{ended}");
+}
+
+#[test]
+fn a_chat_opened_again_shows_the_sub_agent_that_works_and_says_when_its_server_went() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, first) = chat(&ms, &["--first", "hello"]);
+    let kept = field(&first[0], "chat").unwrap();
+    turn(&mut client, "done");
+    let (step, _) = helped(&mut client);
+    let pid = process(&program(&ms, &["--first", "hello"]).join(" ")).expect("the chat's program");
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    drop(client);
+    let exe = ms.dir.join("moonship");
+    let again = ms.open(&[exe.to_str().unwrap(), "chat", "--open", &kept]);
+    let (mut client, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":100}"#);
+    let mut told = first.join("\n");
+    if !told.contains(r#""background":1"#) {
+        told += &client.until(|l| l.contains(r#""background":1"#)).join("\n");
+    }
+    assert!(item(&told, &step).is_some_and(|step| step.contains(r#""state":"doing""#)), "{told}");
+    // Also one of a conversation that was left for a new one since.
+    for (left, step) in [(false, step), (true, String::new())] {
+        let step = if left { helped(&mut client).0 } else { step };
+        if left {
+            assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+        }
+        Command::new("kill").args(["-9", &server(&ms)]).status().unwrap();
+        let ended = ends(&mut client, &step, "failed");
+        assert!(item(&ended, &step).unwrap().contains(r#""out":"Codex’s server stopped in the middle of this turn.""#), "{ended}");
+        client.until(|l| l.contains(r#""state":{"#) && !l.contains(r#""background""#));
+    }
 }

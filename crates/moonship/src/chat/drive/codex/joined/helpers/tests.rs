@@ -1,0 +1,195 @@
+use super::*;
+use crate::chat::drive::Driver;
+use crate::chat::drive::codex::joined::Holder;
+use crate::chat::drive::watch::Watch;
+
+/// A conversation in a Terminal, in the turn "T1" of it.
+fn joined() -> Joined {
+    let (core, _) = std::os::unix::net::UnixStream::pair().unwrap();
+    let mut j = Joined::with(Holder::Terminal { watch: Watch::stand_in(1, core, Instant::now()), pid: 1 }, "root", "/tmp/orbit");
+    began(&mut j, "root", "T1", None);
+    said(&mut j);
+    j
+}
+
+fn hears(j: &mut Joined, method: &str, params: &str) {
+    j.hear(&J::parse(&format!(r#"{{"method":"{method}","params":{params}}}"#)).unwrap());
+}
+
+/// `thread` begins `turn`, for the turn `of` of this conversation.
+fn began(j: &mut Joined, thread: &str, turn: &str, of: Option<&str>) {
+    let of = of.map_or("null".to_owned(), |of| format!(r#""{of}""#));
+    hears(j, "turn/started", &format!(r#"{{"threadId":"{thread}","turn":{{"id":"{turn}","status":"inProgress","rootTurnId":{of}}}}}"#));
+}
+
+fn ended(j: &mut Joined, thread: &str, turn: &str, status: &str) {
+    let error = if status == "failed" { r#","error":{"message":"The model is at capacity."}"# } else { "" };
+    hears(j, "turn/completed", &format!(r#"{{"threadId":"{thread}","turn":{{"id":"{turn}","status":"{status}","durationMs":4000{error}}}}}"#));
+}
+
+fn item(j: &mut Joined, thread: &str, turn: &str, item: &str) {
+    hears(j, "item/completed", &format!(r#"{{"threadId":"{thread}","turnId":"{turn}","item":{item}}}"#));
+}
+
+fn says(j: &mut Joined, thread: &str, turn: &str, text: &str) {
+    item(j, thread, turn, &format!(r#"{{"type":"agentMessage","id":"m-{text}","text":"{text}"}}"#));
+}
+
+/// A tool of Codex's for sub-agents that is done, for the one of `to`.
+fn tells(j: &mut Joined, id: &str, tool: &str, prompt: &str, to: &str) {
+    item(j, "root", "T1", &format!(r#"{{"type":"collabAgentToolCall","id":"{id}","tool":"{tool}","status":"completed","prompt":"{prompt}","receiverThreadIds":["{to}"],"agentsStates":{{}}}}"#));
+}
+
+fn asks(j: &mut Joined, request: u32, thread: &str) {
+    j.hear(&J::parse(&format!(r#"{{"id":{request},"method":"item/commandExecution/requestApproval","params":{{"threadId":"{thread}","turnId":"T2","itemId":"c","command":"cargo bench","reason":"To measure it"}}}}"#)).unwrap());
+}
+
+/// What was told since, a line for each step or card, by what of it says
+/// the most.
+fn said(j: &mut Joined) -> Vec<String> {
+    let line = |event: Event| match event {
+        Event::Set(item) if matches!(item.str("kind"), Some("step" | "ask")) => {
+            let of = |key: &str| item.str(key).filter(|value| !value.is_empty()).map(|value| format!(" {value}")).unwrap_or_default();
+            let ms = item.num("ms").map_or_else(String::new, |ms| format!(" {ms}"));
+            let flags: String = ["background", "stop"].into_iter().filter(|flag| item.flag(flag)).map(|flag| format!(" +{flag}")).collect();
+            Some(format!("{}{}{}{}{ms}{}{}{flags}", item.str("id").filter(|_| item.str("kind") == Some("step")).unwrap_or("card"), of("title"), of("what"), of("state"), of("out"), of("in").replace(' ', " in ")))
+        }
+        Event::Gone(ids) => Some(format!("gone {}", ids.join(" "))),
+        _ => None,
+    };
+    j.events().into_iter().filter_map(line).collect()
+}
+
+/// How many work, as the state tells it.
+fn at_work_now(j: &mut Joined) -> Option<f64> {
+    j.tell_state();
+    j.state.num("background")
+}
+
+#[test]
+fn a_sub_agent_works_on_the_step_that_gave_it_work_until_its_own_turn_ends() {
+    let mut j = joined();
+    let began_with = r#"{"type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"inProgress","prompt":"Survey the tests\nAll of them","receiverThreadIds":[],"agentsStates":{}}"#;
+    hears(&mut j, "item/started", &format!(r#"{{"threadId":"root","turnId":"T1","item":{began_with}}}"#));
+    assert_eq!(said(&mut j), ["a Asking a sub-agent Survey the tests doing"]);
+    // Codex says at once that it began one, whose turn begins then.
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    began(&mut j, "K", "T2", None);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests done", "a Asking a sub-agent Survey the tests doing +background +stop"]);
+    assert_eq!(at_work_now(&mut j), Some(1.0));
+    // Who waits for it is not one of them.
+    let waits = r#"{"type":"collabAgentToolCall","id":"w","tool":"wait","status":"inProgress","prompt":null,"receiverThreadIds":["K"],"agentsStates":{}}"#;
+    let waits = items::item(&J::parse(waits).unwrap(), false, "/tmp/orbit").unwrap();
+    assert_eq!((waits.str("verb"), waits.str("title")), (Some("tool"), Some("Waiting for sub-agents")));
+    // It works past the end of the turn that began it.
+    says(&mut j, "K", "T2", "I look");
+    ended(&mut j, "root", "T1", "completed");
+    says(&mut j, "K", "T2", "Two tests fail.");
+    assert_eq!(said(&mut j), Vec::<String>::new());
+    assert!(j.busy() && !j.active);
+    ended(&mut j, "K", "T2", "completed");
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests done 4000 Two tests fail. +background"]);
+    assert_eq!((at_work_now(&mut j), j.busy()), (None, false));
+}
+
+#[test]
+fn one_that_names_its_turn_here_is_known_before_its_step_is_and_so_is_one_told_by_its_path() {
+    let mut j = joined();
+    began(&mut j, "K", "T2", Some("T1"));
+    assert_eq!(said(&mut j), Vec::<String>::new());
+    assert!(j.helped() && at_work_now(&mut j).is_none());
+    item(&mut j, "root", "T1", r#"{"type":"subAgentActivity","id":"a","kind":"started","agentThreadId":"K","agentPath":"/root/survey"}"#);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent survey done", "a Asking a sub-agent survey doing +background +stop"]);
+    ended(&mut j, "K", "T2", "failed");
+    // That one was heard from is a step of its own, which nobody works on.
+    item(&mut j, "root", "T1", r#"{"type":"subAgentActivity","id":"b","kind":"completed","agentThreadId":"K","agentPath":"/root/survey"}"#);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent survey failed 4000 The model is at capacity. +background", "b Heard from a sub-agent survey done"]);
+    // Another conversation of the server's is none of this one's.
+    began(&mut j, "X", "T9", Some("T8"));
+    assert!(!j.helped());
+    // Nor is what a sub-agent's own sub-agent does a step here, but it works.
+    began(&mut j, "N", "T3", Some("T1"));
+    assert!(said(&mut j).is_empty() && at_work_now(&mut j).is_none() && j.helped());
+}
+
+#[test]
+fn one_given_more_works_on_the_step_that_gave_it_that_once_it_begins_with_it() {
+    let mut j = joined();
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    began(&mut j, "K", "T2", None);
+    said(&mut j);
+    // Told more in the middle of it, it is busy with the first still.
+    tells(&mut j, "b", "sendInput", "The benches too", "K");
+    assert_eq!(said(&mut j), ["b Told a sub-agent The benches too done"]);
+    ended(&mut j, "K", "T2", "completed");
+    began(&mut j, "K", "T3", None);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests done 4000 +background", "b Asking a sub-agent The benches too doing +background +stop"]);
+    // Goes on without being given anything: on the same step.
+    ended(&mut j, "K", "T3", "completed");
+    began(&mut j, "K", "T4", None);
+    assert_eq!(said(&mut j).last().map(String::as_str), Some("b Asking a sub-agent The benches too doing +background +stop"));
+}
+
+#[test]
+fn one_is_stopped_alone_and_a_step_that_was_taken_back_does_not_come_back_as_it_ends() {
+    let mut j = joined();
+    tells(&mut j, "a", "spawnAgent", "Survey the tests", "K");
+    began(&mut j, "K", "T2", None);
+    let step = |id: &str| J::obj().with("id", id).with("kind", "step");
+    assert!(j.act(&step("b"), "stop").is_err() && j.pending.is_empty());
+    j.act(&step("a"), "stop").unwrap();
+    assert!(matches!(j.pending.values().next(), Some(For::Choice)));
+    ended(&mut j, "K", "T2", "interrupted");
+    assert_eq!(said(&mut j).last().map(String::as_str), Some("a Asked a sub-agent Survey the tests stopped 4000 +background"));
+    assert!(j.act(&step("a"), "stop").is_err());
+    // Its conversation is closed while it works.
+    began(&mut j, "K", "T3", None);
+    said(&mut j);
+    hears(&mut j, "thread/closed", r#"{"threadId":"K"}"#);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent Survey the tests stopped +background"]);
+    began(&mut j, "K", "T4", None);
+    ended(&mut j, "root", "T1", "completed");
+    said(&mut j);
+    j.reverted(&J::parse(r#"{"data":[{"id":"T0"}]}"#).unwrap());
+    assert_eq!(said(&mut j), ["gone t-T1"]);
+    assert!(at_work_now(&mut j).is_none());
+    ended(&mut j, "K", "T4", "completed");
+    assert_eq!(said(&mut j), Vec::<String>::new());
+}
+
+#[test]
+fn of_a_conversation_left_for_a_new_one_those_at_work_go_on_and_no_other_begins_again() {
+    let mut j = joined();
+    for (id, thread, turn) in [("a", "K", "T2"), ("b", "L", "T3")] {
+        tells(&mut j, id, "spawnAgent", "Survey the tests", thread);
+        began(&mut j, thread, turn, None);
+    }
+    ended(&mut j, "K", "T2", "completed");
+    j.helpers_left();
+    said(&mut j);
+    began(&mut j, "K", "T4", None);
+    assert_eq!((said(&mut j), at_work_now(&mut j)), (Vec::new(), Some(1.0)));
+    ended(&mut j, "L", "T3", "completed");
+    assert_eq!((said(&mut j), at_work_now(&mut j)), (vec!["b Asked a sub-agent Survey the tests done 4000 +background".to_owned()], None));
+}
+
+#[test]
+fn what_one_asks_is_inside_its_step_and_waits_on_when_the_turn_is_stopped() {
+    let mut j = joined();
+    j.kin.insert("K".into(), "Turing".into());
+    tells(&mut j, "a", "spawnAgent", "Measure it", "K");
+    began(&mut j, "K", "T2", None);
+    said(&mut j);
+    asks(&mut j, 7, "K");
+    asks(&mut j, 8, "root");
+    let cards = said(&mut j);
+    assert_eq!(cards, ["card Run this command? open in a", "card Run this command? open"]);
+    // The conversation's own go with its turn, which was stopped.
+    ended(&mut j, "root", "T1", "interrupted");
+    let left: Vec<Option<&str>> = j.asks.values().map(|ask| ask.item.str("in")).collect();
+    assert_eq!(left, [Some("a")]);
+    said(&mut j);
+    ended(&mut j, "K", "T2", "interrupted");
+    assert_eq!(said(&mut j), ["card Run this command? gone in a", "a Asked a sub-agent Measure it stopped 4000 +background"]);
+    assert!(j.asks.is_empty());
+}

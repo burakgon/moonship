@@ -241,7 +241,9 @@ fn asked(item: &J, done: bool) -> Option<J> {
         "wait" => ("Waiting for sub-agents", "Waited for sub-agents"),
         _ => return None,
     };
-    let mut step = step("agent", titles, line(item.str("prompt").unwrap_or_default()), state(item, done));
+    // Who waits for them is not one of them.
+    let verb = if item.str("tool") == Some("wait") { "tool" } else { "agent" };
+    let mut step = step(verb, titles, line(item.str("prompt").unwrap_or_default()), state(item, done));
     let words: Vec<&str> = item.get("agentsStates").map(J::members).unwrap_or_default().iter().filter_map(|(_, agent)| agent.str("message")).filter(|m| !m.trim().is_empty()).collect();
     if done && !words.is_empty() {
         step.set("out", words.join("\n\n"));

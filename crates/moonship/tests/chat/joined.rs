@@ -14,7 +14,7 @@ pub(super) fn codex_terminal(ms: &Moonship, arguments: &[&str]) -> String {
 }
 
 /// One that said something already, and a client of its chat.
-fn joined(ms: &Moonship) -> (String, Client) {
+pub(super) fn joined(ms: &Moonship) -> (String, Client) {
     let id = codex_terminal(ms, &[]);
     say(ms, &id, "hello", "• You said: hello", 1);
     talks(ms, &id);
@@ -24,6 +24,23 @@ fn joined(ms: &Moonship) -> (String, Client) {
 
 pub(super) fn listed(ms: &Moonship, id: &str) -> bool {
     ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("talks ")).any(|ids| ids.split(' ').any(|of| of == id))
+}
+
+/// Ends the program that shows the conversation in Terminal `id`, to whom
+/// `client` speaks: a client of the one that comes then, and its first part.
+pub(super) fn anew(ms: &Moonship, id: &str, mut client: Client) -> (Client, Vec<String>) {
+    let follower = || {
+        let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
+        String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect::<Vec<_>>()
+    };
+    for pid in follower() {
+        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+    }
+    assert!(client.ends());
+    while !follower().is_empty() {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Client::reach(ms, id)
 }
 
 /// Waits until the Sidebar names Terminal `id` as one whose conversation a
@@ -86,7 +103,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","rules"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","room","agents","rules"]"#), "{first}");
     // What is said there comes as it is said, word by word.
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");
@@ -212,18 +229,7 @@ fn what_a_sub_agent_asks_is_told_here_and_answered_in_the_terminal() {
     assert!(shown.contains(r#""title":"Run this command?","code":"cargo bench""#) && shown.contains(told) && !shown.contains(r#""step""#), "{shown}");
     assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains("error"));
     // One that comes while it asks is told, too.
-    let follower = || {
-        let found = Command::new("pgrep").args(["-f", &format!("^{} chat follow {id}$", ms.dir.join("moonship").display())]).output().unwrap();
-        String::from_utf8_lossy(&found.stdout).split_whitespace().map(str::to_owned).collect::<Vec<_>>()
-    };
-    for pid in follower() {
-        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
-    }
-    assert!(client.ends());
-    while !follower().is_empty() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let (mut client, first) = Client::reach(&ms, &id);
+    let (mut client, first) = anew(&ms, &id, client);
     let first = first.join("\n");
     let first = if first.contains(told) { first } else { card(&mut client).1 };
     assert!(first.contains(told), "{first}");
