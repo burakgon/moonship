@@ -211,7 +211,7 @@ fn wide_it_opens_a_profile_with_another_model_and_effort_and_the_arguments_it_sa
     app.pick("Claude Code");
     reads(&mut app, "picker-starts line ", " whole | --add-dir \"/a b\" ~/x |  | --add-dir \"/a b\" ~/x");
     app.click("picker-open-as terminal");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = terminal")));
+    until(|| line(&mut app, "picker-open-as terminal ").ends_with(" chosen"));
     // ← from the models narrows it again; Esc puts it away.
     send_key(&mut app, RIGHT, 0);
     see(&mut app, "\npicker-keys model\n");
@@ -221,6 +221,8 @@ fn wide_it_opens_a_profile_with_another_model_and_effort_and_the_arguments_it_sa
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     assert_eq!(tabs(&host), 2);
+    // Nothing started as chosen under Open as, which so changed nothing.
+    assert!(!std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as")));
 }
 
 #[test]
@@ -672,12 +674,17 @@ fn wide_it_opens_antigravity_at_a_level_chats_as_chosen_and_a_profile_back_at_de
     file.push_str("\n[agy@fast]\nname = Fast\n");
     std::fs::write(host.0.join("config/profiles"), file).unwrap();
     until(|| app.new_tab().iter().any(|row| row == "Antigravity · Fast"));
-    app.click("picker-open-as chat");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    let kept = |form: &str| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains(&format!("agents-open-as = {form}\n")));
     for row in ["Antigravity", "Antigravity · Fast"] {
         let before = tabs(&host);
         until(|| app.new_tab().iter().any(|listed| listed == "Antigravity · Fast"));
+        // Chosen for the first, it is how the next opens too.
+        if row == "Antigravity" {
+            app.click("picker-open-as chat");
+            assert!(!kept("chat"));
+        }
         app.pick(row);
+        until(|| kept("chat"));
         until(|| !app.scene().contains("\nagent-picker "));
         until(|| tabs(&host) == before + 1);
         // Its tab is there a moment before it is known to hold a chat.

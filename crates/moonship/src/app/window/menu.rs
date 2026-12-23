@@ -1341,9 +1341,13 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// How agents open from now on: the setting, written as any other.
-    pub(super) fn set_open_as(&mut self, view: View, chat: bool) {
-        let _ = self.write_setting(view, "agents-open-as", if chat { "chat" } else { "terminal" });
+    /// An agent starts as `form` says, a chat or in a Terminal, where that
+    /// was chosen for it: the next ones open so too, by the setting,
+    /// written as any other.
+    pub(super) fn keep_open_as(&mut self, view: View, form: Option<bool>) {
+        if let Some(chat) = form.filter(|chat| *chat != self.settings.chat) {
+            let _ = self.write_setting(view, "agents-open-as", if chat { "chat" } else { "terminal" });
+        }
     }
 
     /// What a chat's menu chose.

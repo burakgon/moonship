@@ -231,15 +231,16 @@ impl Viewer {
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {
+                let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen);
                 self.close_agent_picker(view);
                 self.set_aside();
-                self.open_agent(view, agent);
+                self.open_agent_as(view, agent, form);
+                self.keep_open_as(view, form);
             }
             Outcome::Command(command) => {
                 self.close_agent_picker(view);
                 self.handle(view, Event::Command(command as isize));
             }
-            Outcome::OpenAs(chat) => self.set_open_as(view, chat),
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
             Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
@@ -271,6 +272,8 @@ impl Viewer {
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
         let (_, folder, env) = self.connection.shell(&self.settings);
         let Some(request) = self.agent_request(workspace, start.argv, folder, env) else { return };
+        let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen);
+        self.keep_open_as(view, form);
         self.close_agent_picker(view);
         self.set_aside();
         let answer = self.begin_opening(view, start.title, false);

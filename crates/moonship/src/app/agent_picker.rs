@@ -288,8 +288,6 @@ pub enum Outcome {
     Agent(Agent),
     /// A Terminal, a resumed conversation, a browser.
     Command(Command),
-    /// How agents open from now on: as a chat, or in a Terminal.
-    OpenAs(bool),
     /// The Agents card, where accounts are set up: "Agents…".
     Agents,
     /// Its form that makes a profile, for the agent highlighted.
@@ -655,8 +653,10 @@ pub struct AgentPicker {
     /// The profile it was opened on where its computer had not listed it
     /// yet: its row is taken once it is listed, unless another was gone to.
     wanted: Option<String>,
-    /// Agents open as chats, where they can be.
+    /// Agents open as chats, where they can be; and whether that was
+    /// chosen here.
     chat: bool,
+    form_chosen: bool,
     /// Opened to choose the agent that continues a chat (0.29): agents
     /// that have a chat alone, each as one.
     continues: bool,
@@ -785,6 +785,12 @@ impl AgentPicker {
         Self::new(connection, offers, Use::Open { wide: true }, Rect::default())
     }
 
+    /// Whether agents open as chats, where that was chosen in it: how the
+    /// next ones open too, once one started so.
+    pub fn form_chosen(&self) -> Option<bool> {
+        self.form_chosen.then_some(self.chat)
+    }
+
     /// The button it stands under.
     pub fn under(&self) -> Rect {
         self.under
@@ -809,6 +815,7 @@ impl AgentPicker {
             opened_on: None,
             wanted: None,
             chat: false,
+            form_chosen: false,
             continues: false,
             own: None,
             hover: None,
@@ -2246,8 +2253,8 @@ impl AgentPicker {
                     Some(Part::Agents) => Outcome::Agents,
                     Some(Part::SetUp) => Outcome::SetUp,
                     Some(Part::OpenAs(chat)) => {
-                        self.chat = chat;
-                        Outcome::OpenAs(chat)
+                        (self.chat, self.form_chosen) = (chat, true);
+                        Outcome::Stay
                     }
                     Some(Part::Open) => self.open_at(),
                     Some(Part::Thinking) | None => Outcome::Stay,

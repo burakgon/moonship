@@ -465,13 +465,14 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     // Codex as a chat of its own, whose server takes its time to come.
     install_in(&host, ".local/bin/codex", include_str!("../chat/shared.pl"));
     std::fs::write(host.0.join("codex-slow"), "").unwrap();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
     let mut app = window(&host, "quiet");
+    // Once the computer said that Codex can be a chat there.
     until(|| {
         app.new_tab();
         app.scene().contains("\npicker-open-as chat ")
     });
-    app.click("picker-open-as chat");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("\nagent-picker "));
     app.show_files("file notes.txt");

@@ -3091,12 +3091,22 @@ fn agents_open_as_the_settings_say_and_the_other_form_is_a_line_away() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert_eq!(chats(), 0, "{}", host.ok(&["layout"]));
     assert!(!host.0.join("config/settings").exists());
-    // Chosen once, chats are what follows, and the settings say so.
+    // A press on it chooses for the next start alone, and closed it is
+    // nothing; once one started so, chats are what follows, and the
+    // settings say so.
+    let as_chat = |app: &mut App| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen"));
     app.new_tab();
     app.click("picker-open-as chat");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
-    until(|| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen")));
+    until(|| as_chat(&mut app));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    app.new_tab();
+    assert!(!as_chat(&mut app), "{}", app.scene());
+    app.click("picker-open-as chat");
+    until(|| as_chat(&mut app));
+    assert!(!host.0.join("config/settings").exists());
     app.pick("Claude Code");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     let deadline = patience();
     while chats() == 0 {
         assert!(std::time::Instant::now() < deadline, "no chat: {}\n{}", host.ok(&["layout"]), app.scene());
@@ -3124,8 +3134,8 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     });
     assert_eq!(app.new_tab(), ["Terminal", "Resume a Conversation…", "Codex"]);
     app.click("picker-open-as chat");
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     app.pick("Codex");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
     until(|| host.ok(&["layout"]).lines().any(|l| l.starts_with("chat ")));
     app.ask("focus in");
     answer(&mut app, "approve cargo bench", "Do you trust this folder?");
@@ -3175,6 +3185,7 @@ fn what_is_typed_while_a_chat_is_on_its_way_is_written_in_it() {
     std::fs::create_dir_all(&folder).unwrap();
     let out = host.command(&["open", "--", "cat"]).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).current_dir(&folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    opens_as_chats(&host);
     let mut app = open(&host);
     typed_while_on_its_way(&mut app, &host);
 }
@@ -3185,10 +3196,17 @@ fn what_is_typed_while_a_chat_of_another_computer_is_on_its_way_is_written_in_it
     let pair = Pair::new();
     install_in(&pair.there, ".local/bin/codex", include_str!("../chat/shared.pl"));
     terminal_in(&pair.there, "Orbit", "Shell");
+    opens_as_chats(&pair.here);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.row("studio.Orbit").is_some_and(|row| row.front));
     typed_while_on_its_way(&mut app, &pair.there);
+}
+
+/// The window of `host` opens agents as chats.
+fn opens_as_chats(host: &Client) {
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
 }
 
 /// Codex, of `host`, picked as a chat in the card "+" opens and typed to in
@@ -3199,10 +3217,8 @@ fn typed_while_on_its_way(app: &mut App, host: &Client) {
     see(app, "\nbutton new-tab ");
     until(|| {
         app.new_tab();
-        app.scene().contains("\npicker-open-as chat ")
+        app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen"))
     });
-    app.click("picker-open-as chat");
-    until(|| app.scene().lines().any(|l| l.starts_with("picker-open-as chat ") && l.ends_with(" chosen")));
     let chats = || host.ok(&["layout"]).lines().filter_map(|l| Some(l.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
     // The id of the chat that comes.
     let typed_ahead = |app: &mut App, typed: &[String]| {
@@ -3378,8 +3394,14 @@ fn the_new_workspace_card_chooses_the_form_in_the_agents_menu() {
     app.click("button show-chat");
     until(|| agent(&mut app).as_deref() == Some("Claude Code as a Chat"));
     assert!(shown(&mut app, "chat") && !shown(&mut app, "terminal"), "{}", app.scene());
-    // The settings follow: the next page, and the "+", open it as a chat.
-    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    // The settings say nothing of it until it starts; put away and opened
+    // again, the page has it as it was chosen.
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nnew-workspace page "));
+    assert!(!std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    app.click("button new-workspace");
+    see(&mut app, "\nnew-workspace page ");
+    until(|| shown(&mut app, "chat") && !shown(&mut app, "terminal"));
     // A Terminal alone has no form to choose.
     app.click("chip agent");
     see(&mut app, "\nagent-picker choose ");

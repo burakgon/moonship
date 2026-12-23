@@ -37,8 +37,10 @@ pub(super) struct Starting {
     /// The pictures and files that were on it, by their paths: for as long
     /// as the window is open, never in the file.
     files: Vec<String>,
-    /// The profile chosen on it by hand, the same: it comes back with them.
+    /// The profile chosen on it by hand, the same: it comes back with them;
+    /// and so does whether its agent opens as a chat.
     chosen: Option<String>,
+    form: Option<bool>,
     /// What was written before an issue's words took the card: it comes
     /// back once that card is sent or left.
     aside: Option<(String, Vec<String>, Option<String>)>,
@@ -232,9 +234,9 @@ impl Viewer {
             return;
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
-        let chosen = self.starting.chosen.take();
+        let (chosen, form) = (self.starting.chosen.take(), self.starting.form.take());
         let kept = self.starting.aside.is_some().then_some(KEPT_ASIDE);
-        let mut card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen).with_kept_note(kept);
+        let mut card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_form_chosen(form).with_chosen(chosen).with_kept_note(kept);
         card.composer.warning = self.starting.unread_words();
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
@@ -255,6 +257,7 @@ impl Viewer {
             // What is linked goes with the words, and is a chip again.
             self.starting.draft = card.draft_words();
             self.starting.chosen = card.chosen_by_hand();
+            self.starting.form = card.form_chosen();
             // An issue's card left: what was written before it is back.
             if let Some((draft, files, chosen)) = self.starting.aside.take() {
                 (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
@@ -659,6 +662,7 @@ impl Viewer {
             view.request_frame();
             return;
         }
+        self.keep_open_as(view, card.form_chosen());
         // An issue's card sent: what was written before it is back.
         if let Some((draft, files, chosen)) = self.starting.aside.take() {
             (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
@@ -715,10 +719,6 @@ impl Viewer {
         if matches!(change, Change::AddProject) {
             let computer = self.starting.card.as_ref().map(|card| card.connection.name().to_owned());
             return self.open_projects(view, crate::app::projects_page::Pick::Add, computer);
-        }
-        // What was chosen last stands there next time, and behind the "+".
-        if let Change::Form(chat) = change {
-            self.set_open_as(view, chat);
         }
         if let Some(card) = &mut self.starting.card {
             card.change(view, change);

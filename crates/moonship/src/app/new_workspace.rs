@@ -286,10 +286,11 @@ pub struct NewWorkspace {
     by_hand: bool,
     choice: Choice,
     tasks: bool,
-    /// The agents that can be a chat on this computer, and whether the one
-    /// chosen opens as one.
+    /// The agents that can be a chat on this computer, whether the one
+    /// chosen opens as one, and whether that was chosen on this page.
     chat_agents: Vec<String>,
     chat: bool,
+    form_chosen: bool,
     /// Whether the computer tells work in one folder apart, and which
     /// branch the project starts from.
     names: bool,
@@ -446,6 +447,7 @@ impl NewWorkspace {
             tasks: bar.projects.tasks,
             chat_agents: bar.projects.chat_agents.clone(),
             chat: false,
+            form_chosen: false,
             names: bar.projects.named_workspaces,
             known: Known::Nothing,
             branches: None,
@@ -585,6 +587,20 @@ impl NewWorkspace {
     /// Opening agents as chats, as the settings say.
     pub fn with_form(mut self, chat: bool) -> Self {
         self.chat = chat;
+        self
+    }
+
+    /// Whether its agent opens as a chat, where that was chosen on it: how
+    /// the next ones open too, once its work starts.
+    pub fn form_chosen(&self) -> Option<bool> {
+        self.form_chosen.then_some(self.chat)
+    }
+
+    /// With what was chosen of that on the page put away before.
+    pub fn with_form_chosen(mut self, chosen: Option<bool>) -> Self {
+        if let Some(chat) = chosen {
+            (self.chat, self.form_chosen) = (chat, true);
+        }
         self
     }
 
@@ -1134,7 +1150,7 @@ impl NewWorkspace {
                 self.composer.menu = None;
             }
             Change::Folder | Change::AddProject => {}
-            Change::Form(chat) => self.chat = chat,
+            Change::Form(chat) => (self.chat, self.form_chosen) = (chat, true),
             // Kept for the agent on this computer, beside the agent last
             // chosen: a level the next model has too stays.
             // Where the computer has profiles, for this start: a level the
@@ -1803,6 +1819,7 @@ mod tests {
             tasks: names,
             chat_agents: vec![],
             chat: false,
+            form_chosen: false,
             names,
             known: Known::Nothing,
             lost: false,
