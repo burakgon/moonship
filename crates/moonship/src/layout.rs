@@ -1689,6 +1689,30 @@ impl Sidebar {
         self.helpers.parent(id).is_some() || self.rows.iter().any(|row| row.contains(id))
     }
 
+    /// The same once some Terminals are closed, one after another: what is
+    /// left takes their room, and what comes in front of one that is looked
+    /// at does. A window shows this while it can still take the close back.
+    /// Which chats and conversations there are is left as it was: those of
+    /// the Terminals that close go on until then.
+    pub fn without(&self, closed: &[u32]) -> Sidebar {
+        let mut layout = Layout {
+            rows: self.rows.clone(),
+            pinned: self.pinned.iter().copied().collect(),
+            unseen: self.unseen.iter().copied().collect(),
+            helpers: self.helpers.clone(),
+            focus: self.focus,
+            workspaces: self.workspaces.iter().cloned().collect(),
+            ..Layout::default()
+        };
+        for &id in closed {
+            if layout.contains(id) {
+                layout.remove(id);
+            }
+        }
+        let Sidebar { rows, pinned, unseen, helpers, focus, .. } = layout.sidebar();
+        Sidebar { rows, pinned, unseen, helpers, focus, ..self.clone() }
+    }
+
     /// Tells by the clock that says `now` since when everything is as it
     /// is, and not by that of the computer this came from.
     pub fn by_clock(mut self, now: u64) -> Self {
@@ -1969,6 +1993,31 @@ pub fn side_from_code(code: u32) -> Option<Side> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a window shows of a close it can still take back is what its
+    /// Core tells once those Terminals did close: also a Split left with one
+    /// Pane, a Helper whose opener goes, a tab pinned, and what comes in
+    /// front.
+    #[test]
+    fn a_sidebar_without_what_closes_is_as_its_core_tells_it_afterwards() {
+        let mut layout = Layout::default();
+        for id in 1..=6 {
+            layout.add(id);
+        }
+        layout.join(3, 2, Side::Right).unwrap();
+        layout.add_helper(7, 4);
+        layout.add_helper(8, 7);
+        layout.pin(1, true).unwrap();
+        for (front, closed) in [(3, vec![3]), (2, vec![2, 3]), (4, vec![8, 7, 4]), (4, vec![4]), (8, vec![4]), (6, vec![6]), (1, vec![1, 5]), (5, vec![1, 2, 3, 8, 7, 4, 5, 6]), (6, vec![2]), (6, vec![99])] {
+            layout.focus(front).unwrap();
+            let before = layout.sidebar();
+            let mut after = Layout { rows: layout.rows.clone(), pinned: layout.pinned.clone(), helpers: layout.helpers.clone(), focus: layout.focus, ..Layout::default() };
+            closed.iter().filter(|id| before.contains(**id)).for_each(|&id| after.remove(id));
+            assert_eq!(before.without(&closed), after.sidebar(), "{front} in front, {closed:?} closed");
+        }
+        // What there was before is told again once nothing closes any more.
+        assert_eq!(layout.sidebar().without(&[]), layout.sidebar());
+    }
 
     #[test]
     fn the_chats_a_sidebar_names_read_back_and_a_reader_of_before_reads_the_rest() {

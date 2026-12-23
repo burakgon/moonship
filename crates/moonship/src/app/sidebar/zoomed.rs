@@ -205,7 +205,7 @@ mod tests {
         assert!(bar.toggle_zoom() && bar.browsers.slots.is_empty());
         assert_eq!((bar.panes()[0].id, bar.pane_in(Side::Right)), (1, Some(key)));
         // The page closed, the Terminal is alone.
-        bar.browsers.close(700);
+        bar.browsers.close(700, None);
         bar.lay_out((1800, 900), 1.0);
         assert!(bar.zoomed.is_none() && bar.panes()[0].part == area);
     }

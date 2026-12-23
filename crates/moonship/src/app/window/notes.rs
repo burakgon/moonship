@@ -203,6 +203,7 @@ impl Viewer {
             || self.unsent_pulls_listed()
             || self.unmade_tasks_listed()
             || self.shipping.busy()
+            || self.holds_a_close()
     }
 
     pub(super) fn show_notes(&mut self, view: View, check: bool) {

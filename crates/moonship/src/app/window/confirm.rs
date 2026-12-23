@@ -146,10 +146,7 @@ impl Viewer {
             lines.push((Tone::Lost, "A reply to a helper that you did not send is lost.".into()));
         }
         if lines.is_empty() && helpers.is_empty() {
-            for id in ids {
-                let _ = self.requests.send((Request::Close { id, helpers: false }, None));
-            }
-            return;
+            return self.close_terminals(view, &ids, &[]);
         }
         let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
         let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
@@ -275,13 +272,8 @@ impl Viewer {
                 }
             }
             Matter::Close { ids, helpers } => {
-                for id in ids {
-                    let request = match question.check {
-                        Some((_, true)) => Request::CloseWith { id, helpers: helpers.clone() },
-                        _ => Request::Close { id, helpers: false },
-                    };
-                    let _ = self.requests.send((request, None));
-                }
+                let with = matches!(question.check, Some((_, true)));
+                self.close_terminals(view, &ids, if with { &helpers } else { &[] });
             }
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion),

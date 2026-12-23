@@ -154,7 +154,7 @@ impl Viewer {
         if self.talks.shows(&self.connection, bar, id) == Some(true) {
             return Some(id);
         }
-        let mut here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| ws.terminals.clone());
+        let mut here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| bar.open_in(ws).collect());
         bar.projects.latest_first(&mut here);
         here.into_iter().find(|&t| self.talks.shows(&self.connection, bar, t) == Some(true))
     }
@@ -165,21 +165,24 @@ impl Viewer {
         if !desktop::browser::available() {
             return self.tell_failure(view, "The browser is not open here.");
         }
-        let script = "[String(getSelection()), location.href, document.title]";
-        let command = format!("eval\0{page}\0{script}");
-        let (mine, theirs) = match std::os::unix::net::UnixStream::pair() {
-            Ok(pair) => pair,
-            Err(e) => return eprintln!("moonship: cannot ask the page: {e}"),
-        };
-        if let Err(reason) = desktop::browser::submit(near, command.as_bytes(), theirs) {
-            return self.tell_failure(view, &format!("The page could not be read ({reason})."));
+        match self.ask_page(view, page, near, "[String(getSelection()), location.href, document.title]", PAGE_WAIT) {
+            Ok(answer) => self.writing.coming = Some((near, answer)),
+            Err(reason) => self.tell_failure(view, &format!("The page could not be read ({reason}).")),
         }
+    }
+
+    /// Has a page run a script for Terminal `near`: what it answers comes
+    /// with a wake, or why it did not within `wait`.
+    pub(super) fn ask_page(&self, view: View, page: u32, near: u32, script: &str, wait: Duration) -> Result<mpsc::Receiver<Result<Vec<u8>, String>>, String> {
+        let command = format!("eval\0{page}\0{script}");
+        let (mine, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
+        desktop::browser::submit(near, command.as_bytes(), theirs)?;
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let _ = std::thread::Builder::new().name("page-quote".into()).spawn(move || {
             let read = || -> Result<Vec<u8>, String> {
                 let mut s = mine;
-                s.set_read_timeout(Some(PAGE_WAIT)).map_err(|e| e.to_string())?;
+                s.set_read_timeout(Some(wait)).map_err(|e| e.to_string())?;
                 let mut header = [0u8; 5];
                 std::io::Read::read_exact(&mut s, &mut header).map_err(|_| "The page did not answer.".to_owned())?;
                 let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
@@ -197,7 +200,7 @@ impl Viewer {
                 waker.wake();
             }
         });
-        self.writing.coming = Some((near, rx));
+        Ok(rx)
     }
 
     /// What a page said is selected on it, once it has: quoted, with its

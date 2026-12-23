@@ -30,7 +30,9 @@ typedef NS_ENUM(unsigned, PageNews) {
   PageElements,
   // Cookies brought into a profile were written: told with page 0, asked
   // by `cookies-result`.
-  PageImported
+  PageImported,
+  // ⌘W was typed in it: the window closes it as its tab's cross does.
+  PageClose
 };
 
 @class Capture;

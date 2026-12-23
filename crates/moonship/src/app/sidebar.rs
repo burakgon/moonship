@@ -13,6 +13,8 @@ mod tabs;
 mod moves;
 pub use moves::{THERE, To};
 mod actions;
+mod closing;
+pub use closing::Stood;
 mod page_marks;
 mod zoomed;
 mod frame;
@@ -511,6 +513,9 @@ pub struct Bar {
     sidebar: Sidebar,
     activity_revision: u64,
     facts: HashMap<u32, Facts>,
+    /// The Terminals closed here that the Core still tells of, in the order
+    /// they close: nothing here shows them.
+    closing: closing::Closing,
     /// The focus the Core last told: a change to it is followed, so that
     /// whoever moves it, the App shows it.
     told_focus: Option<u32>,
@@ -624,6 +629,7 @@ impl Bar {
             sidebar: Sidebar::default(),
             activity_revision: 0,
             facts: HashMap::new(),
+            closing: Default::default(),
             told_focus: None,
             asked: VecDeque::new(),
             focus: None,
@@ -1278,35 +1284,39 @@ impl Bar {
             return None;
         }
         let snapshot = std::mem::take(&mut told.snapshot);
+        self.closing.retain(|id| told.sidebar.contains(id));
+        let now = self.closing.leave_out(&told.sidebar, self.focus);
         let before = self.focus();
         // A listing may know already that the Terminal in front closed: its
         // workspace is the one it was in.
         let was = |id| self.in_front.as_ref().filter(|(of, _)| *of == id).and_then(|(_, ws)| self.projects.find(ws)).map(|ws| ws.id.as_str());
         let front = self.selection().and_then(|id| self.workspace_id(id).or_else(|| was(id))).map(str::to_owned);
-        let following = told.sidebar.focus != before
-            && before.is_some_and(|id| told.sidebar.contains(id))
-            && told
-                .sidebar
-                .focus
-                .is_some_and(|id| self.sidebar.contains(id));
-        let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
-        self.sidebar.clone_from(&told.sidebar);
+        let following = now.focus != before
+            && before.is_some_and(|id| now.contains(id))
+            && now.focus.is_some_and(|id| self.sidebar.contains(id));
+        let projects_changed = self.sidebar.projects_revision != now.projects_revision;
+        match now {
+            Cow::Owned(now) => self.sidebar = now,
+            Cow::Borrowed(now) => self.sidebar.clone_from(now),
+        }
         // A Terminal stands in its workspace as the Core told it with the
         // Terminal, until a listing asked since tells it again.
         for (id, workspace) in &self.sidebar.workspaces {
             self.projects.opened(*id, workspace, true);
         }
-        let sidebar = &self.sidebar;
-        self.projects.showing(|id| sidebar.contains(id));
-        self.reading.retain(|id, _| self.sidebar.contains(*id));
+        // When one was used and where it was read is kept while its close
+        // can be taken back.
+        self.projects.showing(|id| told.sidebar.contains(id));
+        self.reading.retain(|id, _| told.sidebar.contains(*id));
         self.browsers.retain(|id| self.sidebar.contains(id));
         if projects_changed
-            || self.facts.len() != told.facts.len()
+            || self.facts.len() + self.closing.told(&told.facts) != told.facts.len()
             || self.facts.keys().any(|id| !told.facts.contains_key(id))
         {
             self.projects.refresh();
         }
         self.facts.clone_from(&told.facts);
+        self.closing.take_out(&mut self.facts);
         self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
         drop(told);
@@ -1669,7 +1679,9 @@ impl Bar {
 
     /// What the Core told of each Terminal's Agent.
     pub fn heard(&self) -> impl Iterator<Item = Heard<'_>> {
-        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: self.alert_status(facts.id).unwrap_or_default() })
+        let shown = self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: self.alert_status(facts.id).unwrap_or_default() });
+        // One being closed sounds no more, and not anew if it comes back.
+        shown.chain(self.closing.marks().map(|(id, marks)| Heard { id, marks, status: "" }))
     }
 
     /// The user looks at Terminal `id`, or at none: whether that changes
@@ -2022,10 +2034,8 @@ impl Bar {
     /// The Terminal a workspace is shown by: the one used last of those
     /// that are still open.
     pub fn workspace_terminal(&self, ws: &super::projects::Workspace) -> Option<u32> {
-        self.projects
-            .last_used(ws)
-            .filter(|id| self.sidebar.contains(*id))
-            .or_else(|| ws.terminals.iter().copied().find(|&id| self.sidebar.contains(id)))
+        let open: Vec<u32> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
+        self.projects.most_recent(&open).or_else(|| open.first().copied())
     }
 
     /// Terminal `id`, which the window opened in `workspace`, is in it
@@ -2133,11 +2143,12 @@ impl Bar {
 
     /// The chat Terminal `id`'s program holds, when it is `moonship chat`.
     pub fn chat_of(&self, id: u32) -> Option<&str> {
-        self.sidebar.chats.iter().find(|(terminal, _)| *terminal == id).map(|(_, chat)| chat.as_str())
+        self.sidebar.chats.iter().find(|(terminal, _)| *terminal == id && !self.closes(id)).map(|(_, chat)| chat.as_str())
     }
 
     /// The Terminals whose conversation can be shown as a chat, its program
-    /// left as it is, each with the agent's session.
+    /// left as it is, each with the agent's session: of one being closed
+    /// too, as it can come back.
     pub fn talks(&self) -> &[(u32, String)] {
         &self.sidebar.talks
     }
@@ -2145,7 +2156,7 @@ impl Bar {
     /// The session of such a conversation in Terminal `id`; of a Helper's,
     /// the name its computer tells it by.
     pub fn talk_of(&self, id: u32) -> Option<&str> {
-        self.sidebar.talks.iter().chain(&self.sidebar.helper_chats).find(|(terminal, _)| *terminal == id).map(|(_, session)| session.as_str())
+        self.sidebar.talks.iter().chain(&self.sidebar.helper_chats).find(|(terminal, _)| *terminal == id && !self.closes(id)).map(|(_, session)| session.as_str())
     }
 
     /// Whether the conversation in Terminal `id` that can be shown as a chat

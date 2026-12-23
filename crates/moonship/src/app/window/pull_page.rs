@@ -101,8 +101,9 @@ impl Viewer {
         self.first_terminal(&page.id)
     }
 
-    fn first_terminal(&self, workspace: &str) -> Option<u32> {
-        self.bar.as_ref()?.projects.workspaces.iter().find(|ws| ws.id == workspace)?.terminals.first().copied()
+    pub(super) fn first_terminal(&self, workspace: &str) -> Option<u32> {
+        let bar = self.bar.as_ref()?;
+        bar.open_in(bar.projects.workspaces.iter().find(|ws| ws.id == workspace)?).next()
     }
 
     pub(super) fn tell_page_its_agent(&mut self) {

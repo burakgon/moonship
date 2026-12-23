@@ -191,6 +191,11 @@ impl Fleet {
         self.others.get_mut(route.name()).filter(|p| p.connection.same(route)).map(|p| &mut p.bar)
     }
 
+    /// The way to ask something of another computer, over this connection.
+    pub(super) fn requests(&self, route: &Connection) -> Option<mpsc::Sender<Ask>> {
+        self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| p.requests.clone())
+    }
+
     pub(super) fn routes(&self) -> Vec<Connection> {
         self.others.values().map(|parked| parked.connection.clone()).collect()
     }

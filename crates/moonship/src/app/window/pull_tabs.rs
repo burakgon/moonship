@@ -58,7 +58,7 @@ impl Viewer {
         // Its workspace in front, at its first Terminal, as a press on its
         // row brings it.
         let in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == id);
-        if !in_front && let Some(first) = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id)).and_then(|ws| ws.terminals.first().copied()) {
+        if !in_front && let Some(first) = self.first_terminal(id) {
             self.show_on(view, &computer, first);
         }
     }

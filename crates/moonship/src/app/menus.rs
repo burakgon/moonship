@@ -97,7 +97,7 @@ pub enum Command {
     Browser = 55,
     Commands = 57,
     BrowserTab = 58,
-    ReopenBrowser = 60,
+    ReopenTab = 60,
     MarkupBrowser = 61,
     Computers = 62,
     DevelopmentServers = 63,
@@ -297,7 +297,7 @@ impl Command {
         Command::Browser,
         Command::Commands,
         Command::BrowserTab,
-        Command::ReopenBrowser,
+        Command::ReopenTab,
         Command::MarkupBrowser,
         Command::Computers,
         Command::DevelopmentServers,
@@ -385,7 +385,7 @@ impl Command {
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
     pub fn browser(self) -> bool {
-        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser) || self.browser_more()
+        matches!(self, Self::Browser | Self::BrowserTab | Self::MarkupBrowser) || self.browser_more()
     }
 
     /// Whether it is of the browser's profiles, cookies and elements: of
@@ -427,7 +427,7 @@ impl Command {
             | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -564,7 +564,6 @@ const APP_VIEW: Menu = view!(
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
-    Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
     #[cfg(target_os = "macos")]
@@ -644,6 +643,7 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Do("Reopen Closed Tab", Command::ReopenTab as isize, "t", COMMAND | SHIFT),
             Separator,
             Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
             Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),

@@ -374,7 +374,7 @@ static __weak NSMenu *contextMenu;
           return;
         }
         if ([key isEqual:@"w"]) {
-          [selected requestClose];
+          tell(selected, PageClose);
           return;
         }
         if ([key isEqual:@"t"]) {

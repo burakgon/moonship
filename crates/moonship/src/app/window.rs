@@ -43,6 +43,7 @@ mod upkeep;
 mod link;
 mod links;
 mod confirm;
+mod closing;
 mod forms;
 mod quit;
 mod notes;
@@ -542,6 +543,7 @@ fn open(
         upkeep: Default::default(),
         temp: Default::default(),
         confirmation: None,
+        closings: Default::default(),
         floating: Default::default(),
         takeback: Default::default(),
         notes: None,
@@ -1221,6 +1223,7 @@ struct Viewer {
     /// The modifier of the "+" that opens a temp project, while it is held.
     temp: temp::Temp,
     confirmation: Option<confirm::Asked>,
+    closings: closing::Closings,
     floating: floating::Floating,
     takeback: takeback::Taking,
     notes: Option<notes::Panel>,
@@ -1452,6 +1455,7 @@ impl Handler for Viewer {
         self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
         self.handle(view, event);
         self.settle_pages(view);
+        self.tend_closing(view);
         if release {
             self.project_actions.pressed_launch = None;
         }
@@ -1986,6 +1990,11 @@ impl Viewer {
             self.half_made = !text.is_empty();
         }
         self.clear_middle();
+        // What was closed last comes back whatever is in front by now, and
+        // with its computer out of reach.
+        if matches!(event, Event::Command(number) if number == Command::ReopenTab as isize) && self.undo_close(view) {
+            return;
+        }
         #[cfg(target_os = "linux")]
         if self.frame_input(view, &event) {
             return;
@@ -2286,7 +2295,7 @@ impl Viewer {
                         Command::PaneUp => self.focus_pane(view, Side::Up),
                         Command::PaneDown => self.focus_pane(view, Side::Down),
                         Command::ZoomPane => self.zoom_pane(view),
-                        Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenBrowser => {
+                        Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenTab => {
                             self.browser_command(view, command);
                         }
                         Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements => self.browser_more_command(view, command),
@@ -2871,41 +2880,7 @@ impl Viewer {
                 self.foregrounds.push((count, answers));
             }
         }
-        if let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) {
-            // A CLI upgrade inside this window keeps every socket open.
-            // The new Core sends a fresh layout even if focus never moves.
-            if snapshot && !self.connection.remote() && let Some(updater) = &self.updater
-                && !matches!(updater.stage(), Stage::Replaced(_))
-            {
-                updater.inspect();
-            }
-            if let Some(bar) = &mut self.bar {
-                bar.sync_browser_agents(view);
-            }
-            if let Some(bar) = &self.bar {
-                self.notebooks.prune(&self.connection, |id| bar.keeps(id));
-            }
-            self.check_closing();
-            // One gone while it was being named needs no name: the
-            // field, shown no more, would still take the keys.
-            if let Some(id) = self.renaming.as_ref().and_then(|renaming| renaming.what.terminal())
-                && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
-            {
-                self.renaming = None;
-            }
-            if !std::mem::replace(&mut self.told, true) {
-                // Wait for the first project snapshot before showing the
-                // page a window with nothing in it shows.
-                if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
-                    self.project_actions.startup = Some(self.connection.clone());
-                }
-                if !self.connection.remote() {
-                    self.ask_about_hook();
-                }
-            }
-            self.show_update(view, update);
-            self.hear(view);
-        }
+        self.take_told(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
             self.deliver_alert(view, &self.connection.clone(), alert);
         }
@@ -2938,6 +2913,45 @@ impl Viewer {
             super::line_notes::flush_waiting();
             self.app.terminate();
         }
+    }
+
+    /// Takes in what the Core told of the computer in front since, and what
+    /// is closed here or came back.
+    fn take_told(&mut self, view: View) {
+        let Some((update, snapshot)) = self.bar.as_mut().and_then(Bar::take_with_snapshot) else { return };
+        // A CLI upgrade inside this window keeps every socket open.
+        // The new Core sends a fresh layout even if focus never moves.
+        if snapshot && !self.connection.remote() && let Some(updater) = &self.updater
+            && !matches!(updater.stage(), Stage::Replaced(_))
+        {
+            updater.inspect();
+        }
+        if let Some(bar) = &mut self.bar {
+            bar.sync_browser_agents(view);
+        }
+        if let Some(bar) = &self.bar {
+            self.notebooks.prune(&self.connection, |id| bar.keeps(id));
+        }
+        self.check_closing();
+        // One gone while it was being named needs no name: the
+        // field, shown no more, would still take the keys.
+        if let Some(id) = self.renaming.as_ref().and_then(|renaming| renaming.what.terminal())
+            && !self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id))
+        {
+            self.renaming = None;
+        }
+        if !std::mem::replace(&mut self.told, true) {
+            // Wait for the first project snapshot before showing the
+            // page a window with nothing in it shows.
+            if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
+                self.project_actions.startup = Some(self.connection.clone());
+            }
+            if !self.connection.remote() {
+                self.ask_about_hook();
+            }
+        }
+        self.show_update(view, update);
+        self.hear(view);
     }
 
     /// Whether the App's window is both the key window and on screen.
@@ -4234,7 +4248,8 @@ impl Viewer {
 
     /// Quits, installing first an update that is ready: the next launch
     /// is of it, and the Terminals run on in it.
-    fn quit(&self, view: View) {
+    fn quit(&mut self, view: View) {
+        self.end_closings(view);
         // Drafts let go in a list still open go now: an App that quits, also
         // for an update, closes its lists (0.29).
         super::talk::let_go_pending();

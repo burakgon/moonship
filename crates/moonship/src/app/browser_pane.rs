@@ -85,6 +85,20 @@ impl PageState {
     }
 }
 
+impl Page {
+    /// Where the tab right after its own goes as it leaves.
+    fn leaves(&self) -> Dock {
+        match self.dock {
+            Dock::Tab(place) => Dock::Tab(place),
+            Dock::Beside(terminal) => Dock::Tab(Place::After(terminal)),
+        }
+    }
+
+    fn was(&self) -> Was {
+        Was { number: self.number, dock: self.dock, side: self.side, share: self.share, opener: self.opener, workspace: self.workspace.clone() }
+    }
+}
+
 /// Where a page was as it closed: it comes back there when it opens again.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Was {
@@ -96,12 +110,24 @@ pub struct Was {
     pub workspace: Option<String>,
 }
 
+/// A page closed here that can still come back: it goes on, and no tab
+/// shows it.
+struct Hidden {
+    page: Page,
+    /// Its place among the pages, and the tabs that came right after its own.
+    at: usize,
+    after: Vec<u32>,
+    /// Where it opens again once it is gone.
+    was: Was,
+}
+
 /// As many closed pages as the browser itself remembers.
 const CLOSED: usize = 10;
 
 #[derive(Default)]
 pub struct Browsers {
     pages: Vec<Page>,
+    hidden: Vec<Hidden>,
     /// The page the person closed, until the browser tells that it is gone.
     pub closing: Option<u32>,
     /// Where the pages closed lately were, the last one last.
@@ -220,7 +246,8 @@ impl Browsers {
     /// The Core counts Terminals up from one. Row keys count down from the
     /// top, skipping any number in use, and never reach the Core.
     fn free_key(&self, used: impl Fn(u32) -> bool) -> u32 {
-        (1..=u32::MAX).rev().find(|&k| !used(k) && self.by_key(k).is_none()).unwrap()
+        let hidden = |key| self.hidden.iter().any(|hidden| hidden.page.key == key);
+        (1..=u32::MAX).rev().find(|&k| !used(k) && self.by_key(k).is_none() && !hidden(k)).unwrap()
     }
 
     /// A page the browser opened, from Terminal `opener`, and where it goes:
@@ -248,23 +275,84 @@ impl Browsers {
         key
     }
 
-    /// Takes a page that closed away: where it was.
-    pub fn close(&mut self, number: u32) -> Option<Was> {
+    /// Takes a page that closed away: where it was. As a tab it opens again
+    /// right after the one before it, `between`, where that is known.
+    pub fn close(&mut self, number: u32, between: Option<Place>) -> Option<Was> {
+        self.take(number, between).map(|taken| taken.was)
+    }
+
+    fn take(&mut self, number: u32, between: Option<Place>) -> Option<Hidden> {
         let at = self.pages.iter().position(|p| p.number == number)?;
         let page = self.pages.remove(at);
         if self.active == Some(number) {
             self.active = None;
         }
         // A tab that came right after it comes where it was.
+        let mut after = Vec::new();
         for other in &mut self.pages {
             if other.dock == Dock::Tab(Place::After(page.key)) {
-                other.dock = match page.dock {
-                    Dock::Tab(place) => Dock::Tab(place),
-                    Dock::Beside(terminal) => Dock::Tab(Place::After(terminal)),
-                };
+                other.dock = page.leaves();
+                after.push(other.number);
             }
         }
-        Some(Was { number, dock: page.dock, side: page.side, share: page.share, opener: page.opener, workspace: page.workspace })
+        let mut was = page.was();
+        if let (Dock::Tab(_), Some(between)) = (was.dock, between) {
+            was.dock = Dock::Tab(between);
+        }
+        Some(Hidden { page, at, after, was })
+    }
+
+    /// Takes a page out of sight that can still come back.
+    pub fn hide(&mut self, number: u32, between: Option<Place>) {
+        let hidden = self.take(number, between);
+        self.hidden.extend(hidden);
+    }
+
+    /// Whether a page is closed here and can still come back, or the browser
+    /// has not told yet that it is gone.
+    pub fn hides(&self, number: u32) -> bool {
+        self.hidden.iter().any(|hidden| hidden.page.number == number)
+    }
+
+    /// A page out of sight is gone, if it was one: it opens again where it
+    /// was.
+    pub fn gone(&mut self, number: u32) -> bool {
+        let Some(at) = self.hidden.iter().position(|hidden| hidden.page.number == number) else { return false };
+        let was = self.hidden.remove(at).was;
+        self.remember(was);
+        true
+    }
+
+    /// Puts a page back where it was, and the tabs right after its own that
+    /// were not moved since: its row key. Beside a Terminal that went, or
+    /// has another page by now, it is a tab.
+    pub fn show_again(&mut self, number: u32, there: impl Fn(u32) -> bool) -> Option<u32> {
+        let hidden = self.hidden.iter().position(|hidden| hidden.page.number == number)?;
+        let Hidden { mut page, at, after, .. } = self.hidden.remove(hidden);
+        let left = page.leaves();
+        if there(page.key) {
+            page.key = self.free_key(&there);
+        }
+        if let Dock::Beside(terminal) = page.dock {
+            if !there(terminal) {
+                page.dock = Dock::Tab(Place::Last);
+            } else if self.beside(terminal).is_some() {
+                page.dock = left;
+            }
+        }
+        let key = page.key;
+        self.pages.insert(at.min(self.pages.len()), page);
+        for number in after {
+            if let Some(page) = self.get_mut(number).filter(|page| page.dock == left) {
+                page.dock = Dock::Tab(Place::After(key));
+            }
+        }
+        Some(key)
+    }
+
+    /// Where a page stands now.
+    pub fn stands(&self, key: u32) -> Option<Was> {
+        self.by_key(key).map(Page::was)
     }
 
     /// Keeps where a page was that closed.
@@ -692,7 +780,7 @@ mod tests {
         browsers.retain(|id| [1, 2, 3].contains(&id));
         assert_eq!(browsers.dock_of(first), Some(Dock::Tab(Place::Last)));
         browsers.show(11);
-        let was = browsers.close(11).unwrap();
+        let was = browsers.close(11, None).unwrap();
         assert_eq!((was.dock, was.workspace.as_deref(), was.opener), (Dock::Tab(Place::After(first)), Some("orbit"), 1));
         assert_eq!(browsers.active, None);
         assert_eq!(browsers.dock_of(third), Some(Dock::Tab(Place::After(first))));
@@ -701,6 +789,44 @@ mod tests {
         let moved = browsers.key(10).unwrap();
         assert_ne!(moved, first);
         assert_eq!(browsers.dock_of(third), Some(Dock::Tab(Place::After(moved))));
+    }
+
+    #[test]
+    fn a_page_closed_a_moment_ago_comes_back_to_its_own_place() {
+        let mut browsers = pages(&[10, 11, 12]);
+        let keys = |browsers: &Browsers| browsers.tabs().collect::<Vec<_>>();
+        let (first, second) = (browsers.key(10).unwrap(), browsers.key(11).unwrap());
+        browsers.dock(12, Dock::Tab(Place::After(first)));
+        let before = keys(&browsers);
+        browsers.show(10);
+        browsers.hide(10, None);
+        assert_eq!((browsers.key(10), browsers.active, browsers.hides(10)), (None, None, true));
+        assert_eq!(keys(&browsers).len(), 2);
+        // No other page takes its key in the meantime.
+        let new = browsers.open(13, 1, None, Dock::Tab(Place::Last), |_| false);
+        assert_ne!(new, first);
+        browsers.close(13, None);
+        assert_eq!(browsers.show_again(10, |_| false), Some(first));
+        assert_eq!((keys(&browsers), browsers.hides(10)), (before, false));
+        // One that stood beside a Terminal stands there again, unless that
+        // went or has another page by now.
+        browsers.dock(10, Dock::Beside(4));
+        browsers.hide(10, None);
+        browsers.show_again(10, |id| id == 4);
+        assert_eq!(browsers.beside(4), Some(first));
+        browsers.hide(10, None);
+        browsers.dock(11, Dock::Beside(4));
+        browsers.show_again(10, |id| id == 4);
+        assert_eq!((browsers.beside(4), browsers.dock_of(first)), (Some(second), Some(Dock::Tab(Place::After(4)))));
+        browsers.dock(10, Dock::Beside(4));
+        browsers.hide(10, None);
+        browsers.show_again(10, |_| false);
+        assert_eq!(browsers.dock_of(first), Some(Dock::Tab(Place::Last)));
+        // Gone while it was out of sight, it opens again between the same two.
+        browsers.hide(10, Some(Place::First));
+        assert!(browsers.gone(10) && !browsers.gone(10));
+        assert_eq!(browsers.recall(10).map(|was| was.dock), Some(Dock::Tab(Place::First)));
+        assert_eq!((browsers.hides(10), browsers.show_again(10, |_| false)), (false, None));
     }
 
     #[test]

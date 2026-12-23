@@ -1,7 +1,7 @@
 //! What floats over the window and belongs to no one screen: the one menu
 //! every menu is drawn as, the tooltip, the toasts, and the sheet of the
 //! look the seam's `look-sheet` word shows over everything.
-use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, reply};
+use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, closing::UNDO_FOR, reply};
 use crate::app::{
     card::Paint,
     icons::Icon,
@@ -49,12 +49,20 @@ pub(super) struct Shown {
     action: Option<(&'static str, isize)>,
     since: Instant,
     held: bool,
+    /// It offers back what was closed last, which ends as it goes: no newer
+    /// one takes its place.
+    undo: bool,
 }
 
 impl Shown {
     /// How long it still stays, with the pointer not on it.
     fn left(&self) -> Duration {
-        (if self.failed { FAILED_FOR } else { TOAST_FOR }).saturating_sub(self.since.elapsed())
+        let stays = match self {
+            Shown { undo: true, .. } => UNDO_FOR,
+            Shown { failed: true, .. } => FAILED_FOR,
+            _ => TOAST_FOR,
+        };
+        stays.saturating_sub(self.since.elapsed())
     }
 }
 
@@ -218,17 +226,41 @@ impl Viewer {
     /// such as Undo that gives a command of the menu bar, or of a menu.
     pub(super) fn toast(&mut self, view: View, icon: Option<Icon>, words: impl Into<String>, action: Option<(&'static str, isize)>) {
         let toasts = &mut self.floating.toasts;
-        if toasts.len() >= TOASTS {
-            toasts.remove(0);
+        if toasts.len() >= TOASTS
+            && let Some(oldest) = toasts.iter().position(|shown| !shown.undo)
+        {
+            toasts.remove(oldest);
         }
-        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false });
+        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false });
         view.waker().wake_after(TOAST_FOR);
         view.request_frame();
     }
 
     /// Takes away what offers a command that no longer does what it said.
     pub(super) fn withdraw(&mut self, command: isize) {
-        self.floating.toasts.retain(|shown| shown.action.is_none_or(|(_, offered)| offered != command));
+        self.floating.toasts.retain(|shown| shown.undo || shown.action.is_none_or(|(_, offered)| offered != command));
+        self.floating.over_action = None;
+    }
+
+    /// Says what was closed, with the way back to it: the key that opens a
+    /// closed page again presses it.
+    pub(super) fn offer_undo(&mut self, view: View, icon: Icon, words: String) {
+        self.withdraw(Command::ReopenTab as isize);
+        self.toast(view, Some(icon), words, Some(("Undo", Command::ReopenTab as isize)));
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.undo = true;
+            view.waker().wake_after(shown.left());
+        }
+    }
+
+    /// Whether what was closed last is still offered back. Its time passes
+    /// under an open menu too.
+    pub(super) fn undo_stands(&mut self) -> bool {
+        self.floating.toasts.iter().any(|shown| shown.undo && (shown.held || !shown.left().is_zero()))
+    }
+
+    pub(super) fn withdraw_undo(&mut self) {
+        self.floating.toasts.retain(|shown| !shown.undo);
         self.floating.over_action = None;
     }
 
@@ -318,8 +350,8 @@ impl Viewer {
             }
             Event::Mouse(mouse) => {
                 let on = rects.iter().position(|r| r.contains(mouse.x, mouse.y));
-                // Held while the pointer is on it; its five seconds again
-                // once it leaves.
+                // Held while the pointer is on it; its whole time again once
+                // it leaves.
                 let mut changed = false;
                 for (at, shown) in self.floating.toasts.iter_mut().enumerate() {
                     let held = on == Some(at);

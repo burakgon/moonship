@@ -970,7 +970,9 @@ impl Bar {
         }
         // The temp projects, after the projects and in the order they were
         // made: each a row of its own, whatever project its folder is in.
-        entries.extend(listed.iter().filter(|ws| ws.temp).map(|ws| self.temp_entry(ws, &order)));
+        // One goes with its last tab, as it closes here too.
+        let there = |ws: &&Workspace| ws.temp && (ws.terminals.is_empty() || self.open_in(ws).next().is_some());
+        entries.extend(listed.iter().filter(there).map(|ws| self.temp_entry(ws, &order)));
         entries
     }
 
@@ -1028,7 +1030,7 @@ impl Bar {
     fn entry(&self, ws: &Workspace, hue: usize, own: bool, order: &HashMap<u32, usize>) -> Entry {
         let mut open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
         open.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
-        let last = self.projects.last_used(ws).filter(|id| open.contains(id)).or_else(|| open.first().copied());
+        let last = self.projects.most_recent(&open).or_else(|| open.first().copied());
         // The one that asks most of the user speaks for the workspace. Of
         // two that ask the same, the last used does.
         let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));

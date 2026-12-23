@@ -1584,7 +1584,7 @@ fn a_files_command_with_a_diff_in_front_says_to_open_a_file() {
     ship.app.click("ship-file 0");
     see(&mut ship.app, " M README.md +1 −1\n");
     // The words of the newest notice.
-    let said = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("toast ")).last().map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned());
+    let said = |app: &mut App| app.scene().lines().filter(|line| line.starts_with("toast ")).next_back().map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned());
     ship.app.ask("command 327");
     ship.app.still();
     assert_eq!(said(&mut ship.app), None, "{}", ship.app.scene());

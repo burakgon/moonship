@@ -686,7 +686,9 @@ impl Projects {
         });
     }
 
-    /// The one used last of some Terminals.
+    /// The one used last of some Terminals. Only their numbers are stable
+    /// between the immediate folder preview and the full listing: several
+    /// folders may become one workspace.
     pub fn most_recent(&self, ids: &[u32]) -> Option<u32> {
         ids.iter().filter_map(|&id| Some((*self.last_used.get(&id)?, id))).max().map(|(_, id)| id)
     }
@@ -709,12 +711,6 @@ impl Projects {
             return None;
         }
         self.workspace(id).map(|workspace| workspace.branch.as_str())
-    }
-
-    // Only Terminal IDs are stable between the immediate folder preview
-    // and the full listing. Several folders may become one workspace.
-    pub fn last_used(&self, ws: &Workspace) -> Option<u32> {
-        self.most_recent(&ws.terminals)
     }
 
     /// When it was used last, of this window's times: the greater, the later.

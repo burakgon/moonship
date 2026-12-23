@@ -999,8 +999,8 @@ impl Viewer {
     fn workspace_terminals(&self, key: u32) -> Vec<u32> {
         let Some(bar) = &self.bar else { return Vec::new() };
         let Some(ws) = bar.workspace_id(key) else { return Vec::new() };
-        let terminals = bar.projects.workspaces.iter().find(|w| w.id == ws).map(|w| w.terminals.clone()).unwrap_or_default();
-        terminals.into_iter().filter(|&id| bar.browsers.page(id).is_none()).collect()
+        let Some(ws) = bar.projects.workspaces.iter().find(|w| w.id == ws) else { return Vec::new() };
+        bar.open_in(ws).filter(|&id| bar.browsers.page(id).is_none()).collect()
     }
 
     fn elements_input(&mut self, view: View, event: &Event) -> bool {

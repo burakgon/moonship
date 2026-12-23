@@ -1,0 +1,380 @@
+//! What a person closes ends a little later. The tab leaves the strip at
+//! once and "Closed “zsh” · Undo" stands in the window's corner; its program
+//! goes on until that line goes, so Undo brings the tab back as it was and
+//! nothing is ever started anew. The window holds the close back by itself,
+//! as the phones do: for the computer, and for every other screen, the tab
+//! is there until it is ended, and a window that is lost leaves it there.
+use super::*;
+use crate::app::{icons::Icon, sidebar::Stood};
+
+/// How long a closed tab can be brought back.
+pub(super) const UNDO_FOR: Duration = Duration::from_secs(8);
+/// How long a window that quits waits for its computers to say that they
+/// ended what was closed: a request still on its way would go with it.
+const LAST_WORD: Duration = Duration::from_secs(2);
+/// How long a page has to say whether its site asks before it is left, and
+/// to go once it is told to.
+const PAGE_SAYS: Duration = Duration::from_millis(400);
+const PAGE_GOES: Duration = Duration::from_millis(1500);
+
+/// Whether the site of a page asks before it is left, as Chromium would find
+/// it: only once the person did something in it, and by the answer of the
+/// page and of its frames to the event it asks on.
+const ASKS: &str = "(() => {
+  const asks = w => {
+    try {
+      if (w.navigator.userActivation?.hasBeenActive !== false) {
+        const e = w.document.createEvent('BeforeUnloadEvent');
+        e.initEvent('beforeunload', false, true);
+        w.dispatchEvent(e);
+        if (e.defaultPrevented || typeof e.returnValue === 'string' && e.returnValue !== '') return true;
+      }
+    } catch {}
+    for (let i = 0; i < w.length; i++) if (asks(w[i])) return true;
+    return false;
+  };
+  return asks(window);
+})()";
+
+#[derive(Default)]
+pub(super) struct Closings {
+    /// What was closed last, while it can be brought back.
+    held: Option<Held>,
+    /// What is being ended, until its computer says so.
+    ending: Vec<Ending>,
+    /// The page asked whether its site asks before it is left.
+    asked: Option<PageAsked>,
+    /// The pages told to go, and since when.
+    leaving: Vec<(u32, Instant)>,
+}
+
+/// A tab closed here, or several at once, whose programs still go on.
+struct Held {
+    /// The computer it is on, by the connection it was closed over.
+    route: Connection,
+    name: String,
+    what: What,
+    stood: Stood,
+}
+
+enum What {
+    /// Terminals, in the order they close, and what ends them.
+    Terminals { ids: Vec<u32>, requests: Vec<Request> },
+    /// A page of the browser, and whether it is silent only while it is out
+    /// of sight.
+    Page { number: u32, hushed: bool },
+}
+
+struct Ending {
+    held: Held,
+    /// How many answers are still to come.
+    left: usize,
+    answers: mpsc::Receiver<(Request, Reply)>,
+}
+
+impl Ending {
+    /// Whether it ended, once that is known, or why not: with no reason
+    /// where the connection was cut with the request on its way.
+    fn ended(&mut self) -> Option<Result<(), Option<String>>> {
+        while self.left > 0 {
+            match self.answers.try_recv() {
+                Ok((request, reply)) => match refused(&request, &reply) {
+                    Some(reason) => return Some(Err(Some(reason))),
+                    None => self.left -= 1,
+                },
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => return Some(Err(None)),
+            }
+        }
+        Some(Ok(()))
+    }
+}
+
+struct PageAsked {
+    number: u32,
+    until: Instant,
+    answer: mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+pub(super) fn closed(name: &str) -> String {
+    format!("Closed “{name}”")
+}
+
+impl Viewer {
+    /// Takes in what is to be shown of a computer's list from now on.
+    fn show_list_of(&mut self, view: View, route: &Connection) {
+        if self.connection.same(route) {
+            self.take_told(view);
+        } else {
+            if let Some(bar) = self.fleet.bar_mut(route) {
+                bar.take();
+            }
+            self.update_groups(view);
+        }
+    }
+
+    /// Closes Terminals of the computer in front together, with `helpers` of
+    /// theirs: at once for the eye, and for good once the line that offers
+    /// them back goes.
+    pub(super) fn close_terminals(&mut self, view: View, ids: &[u32], helpers: &[u32]) {
+        self.end_held(view);
+        let Some(bar) = &mut self.bar else { return };
+        let Some(&first) = ids.first() else { return };
+        let (name, icon) = (bar.closing_name(ids), bar.kind(first));
+        let requests = ids.iter().map(|&id| match helpers {
+            [] => Request::Close { id, helpers: false },
+            _ => Request::CloseWith { id, helpers: helpers.to_vec() },
+        });
+        let requests = requests.collect();
+        // Those a Helper opened close before it, as their computer has it.
+        let all: Vec<u32> = helpers.iter().rev().chain(ids).copied().collect();
+        let (front, stood) = (bar.focus(), bar.stood(&all));
+        bar.conceal(&all);
+        self.take_told(view);
+        // What came in front is what the user looks at now, for the computer
+        // and its other screens too.
+        if let Some(now) = self.bar.as_ref().and_then(Bar::focus).filter(|now| Some(*now) != front) {
+            let _ = self.requests.send((Request::Focus { id: now }, None));
+        }
+        self.offer_undo(view, icon, closed(&name));
+        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Terminals { ids: all, requests }, stood });
+    }
+
+    /// Closes a page, as its cross or ⌘W does. One whose site asks before it
+    /// is left is closed now, for the site to ask while it is looked at; any
+    /// other goes out of sight, and is closed once the line that offers it
+    /// back goes.
+    pub(super) fn close_page(&mut self, view: View, key: u32) -> bool {
+        let Some(number) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
+        match self.closings.asked.take() {
+            Some(asked) if asked.number == number => {
+                self.closings.asked = Some(asked);
+                return true;
+            }
+            Some(asked) => self.leave_site(view, asked.number, false),
+            None => {}
+        }
+        if let Some(asks) = self.stand_in.asks(number) {
+            self.leave_site(view, number, asks);
+            return true;
+        }
+        let near = self.bar.as_ref().and_then(Bar::focus).unwrap_or_default();
+        match self.ask_page(view, number, near, ASKS, PAGE_SAYS) {
+            Ok(answer) => {
+                self.closings.asked = Some(PageAsked { number, until: Instant::now() + PAGE_SAYS, answer });
+                view.waker().wake_after(PAGE_SAYS + Duration::from_millis(5));
+            }
+            Err(_) => self.leave_site(view, number, false),
+        }
+        true
+    }
+
+    fn leave_site(&mut self, view: View, number: u32, asks: bool) {
+        let Some(key) = self.bar.as_ref().and_then(|bar| bar.browsers.key(number)) else { return };
+        if asks {
+            if self.bar.as_ref().is_some_and(|bar| bar.browsers.active != Some(number)) {
+                self.look_at(view, key);
+            }
+            if let Some(bar) = &mut self.bar {
+                bar.browsers.closing = Some(number);
+            }
+            let _ = self.browser(view, &format!("close {number}"));
+            return;
+        }
+        self.end_held(view);
+        let Some(bar) = &self.bar else { return };
+        let (name, stood) = (bar.name(key).into_owned(), bar.stood(&[key]));
+        let hushed = bar.browsers.state(key).is_none_or(|state| !state.muted);
+        self.page_leaves(view, number, true);
+        if hushed {
+            let _ = self.browser(view, &format!("perform {number} mute"));
+        }
+        self.offer_undo(view, Icon::Browser, closed(&name));
+        self.closings.held = Some(Held { route: self.connection.clone(), name, what: What::Page { number, hushed }, stood });
+        view.request_frame();
+    }
+
+    /// Brings back what was closed last, as it was: whether there was
+    /// anything to bring back.
+    pub(super) fn undo_close(&mut self, view: View) -> bool {
+        let Some(held) = self.closings.held.take() else { return false };
+        self.withdraw_undo();
+        self.show_closed(view, &held);
+        if let Some(front) = held.stood.front {
+            self.visit_terminal(view, &held.route, front);
+            if self.bar_of(&held.route).is_some_and(|bar| bar.zoom_again(held.stood)) {
+                self.show(view);
+            }
+        }
+        view.request_frame();
+        true
+    }
+
+    /// Shows in the strip again what was closed here, where it was.
+    fn show_closed(&mut self, view: View, held: &Held) {
+        let Some(bar) = self.bar_of(&held.route) else { return };
+        match &held.what {
+            What::Terminals { ids, .. } => {
+                bar.show_again(ids);
+                self.show_list_of(view, &held.route);
+                if let Some(bar) = self.bar_of(&held.route) {
+                    bar.stand_again(&held.stood);
+                }
+                if self.connection.same(&held.route) {
+                    self.show(view);
+                }
+            }
+            What::Page { number, hushed } => {
+                let Some(key) = bar.page_again(*number) else { return };
+                if *hushed {
+                    let _ = self.browser(view, &format!("perform {number} unmute"));
+                }
+                self.paint_pages(view);
+                if self.connection.same(&held.route) {
+                    self.page_placed(view, *number, key, false);
+                }
+            }
+        }
+    }
+
+    /// What was closed did not end: it is in the strip again, and that is
+    /// said.
+    fn not_closed(&mut self, view: View, held: &Held, reason: Option<&str>) {
+        self.show_closed(view, held);
+        self.toast_failed(view, match reason {
+            Some(reason) => format!("“{}” was not closed: {reason}", held.name),
+            None => format!("“{}” was not closed.", held.name),
+        });
+    }
+
+    /// Ends what was closed last: its line went, another tab was closed, or
+    /// the window quits.
+    pub(super) fn end_held(&mut self, view: View) {
+        let Some(mut held) = self.closings.held.take() else { return };
+        self.withdraw_undo();
+        let here = self.connection.same(&held.route);
+        match &mut held.what {
+            What::Page { number, .. } => {
+                let _ = self.browser(view, &format!("close {number}"));
+                if here {
+                    self.closings.leaving.push((*number, Instant::now()));
+                    view.waker().wake_after(PAGE_GOES + Duration::from_millis(5));
+                } else if let Some(bar) = self.fleet.bar_mut(&held.route) {
+                    // What the browser tells is heard while this computer is
+                    // in front.
+                    bar.browsers.gone(*number);
+                }
+            }
+            What::Terminals { requests, .. } => {
+                let to = if here { Some(self.requests.clone()) } else { self.fleet.requests(&held.route) };
+                let Some(to) = to.filter(|_| !held.route.stale()) else { return self.not_closed(view, &held, None) };
+                let (answer, answers) = mpsc::channel();
+                let left = requests.len();
+                for request in requests.drain(..) {
+                    let _ = to.send((request, Some(Asker::Reply(answer.clone()))));
+                }
+                self.closings.ending.push(Ending { held, left, answers });
+            }
+        }
+    }
+
+    /// A page out of sight went by itself, and nothing brings it back as it
+    /// was: whether it was one.
+    pub(super) fn hidden_gone(&mut self, number: u32) -> bool {
+        if !self.bar.as_mut().is_some_and(|bar| bar.browsers.gone(number)) {
+            return false;
+        }
+        if self.closings.held.take_if(|held| matches!(held.what, What::Page { number: page, .. } if page == number)).is_some() {
+            self.withdraw_undo();
+        }
+        true
+    }
+
+    /// Ends what was closed once its line is gone, and hears how that went.
+    pub(super) fn tend_closing(&mut self, view: View) {
+        if let Some(asked) = &self.closings.asked {
+            let asks = match asked.answer.try_recv() {
+                Ok(answer) => Some(answer.is_ok_and(|told| told.trim_ascii() == b"true")),
+                Err(mpsc::TryRecvError::Empty) if Instant::now() < asked.until => None,
+                Err(_) => Some(false),
+            };
+            if let Some(asks) = asks {
+                let number = asked.number;
+                self.closings.asked = None;
+                self.leave_site(view, number, asks);
+            }
+        }
+        if let Some(route) = self.closings.held.as_ref().map(|held| held.route.clone()) {
+            if self.bar_of(&route).is_none() {
+                // Its computer was left, or reached anew: what is open there
+                // is told anew too.
+                self.withdraw_undo();
+                if let Some(held) = self.closings.held.take() {
+                    self.not_closed(view, &held, None);
+                }
+            } else if !self.undo_stands() {
+                self.end_held(view);
+            }
+        }
+        self.hear_endings(view);
+        self.pages_left(view);
+    }
+
+    fn hear_endings(&mut self, view: View) {
+        let mut at = 0;
+        while let Some(ending) = self.closings.ending.get_mut(at) {
+            match ending.ended() {
+                None => at += 1,
+                Some(Ok(())) => {
+                    self.closings.ending.remove(at);
+                }
+                Some(Err(reason)) => {
+                    let ending = self.closings.ending.remove(at);
+                    self.not_closed(view, &ending.held, reason.as_deref());
+                }
+            }
+        }
+    }
+
+    /// A page told to go that is still there has its site ask: it is shown
+    /// again, with the question.
+    fn pages_left(&mut self, view: View) {
+        if self.closings.leaving.is_empty() {
+            return;
+        }
+        let Some(bar) = &mut self.bar else { return };
+        self.closings.leaving.retain(|(number, _)| bar.browsers.hides(*number));
+        let stays = self.closings.leaving.extract_if(.., |(_, since)| since.elapsed() >= PAGE_GOES).map(|(number, _)| number).collect::<Vec<_>>();
+        for number in stays {
+            if let Some(key) = self.bar.as_mut().and_then(|bar| bar.page_again(number)) {
+                self.page_placed(view, number, key, true);
+            }
+        }
+    }
+
+    /// As the window quits: what was closed is ended now, and its computers
+    /// have a moment to say that it is.
+    pub(super) fn end_closings(&mut self, view: View) {
+        self.end_held(view);
+        let until = Instant::now() + LAST_WORD;
+        for ending in self.closings.ending.drain(..) {
+            for _ in 0..ending.left {
+                if ending.answers.recv_timeout(until.saturating_duration_since(Instant::now())).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Whether something closed can still be brought back: a window that
+    /// opens itself anew waits for that.
+    pub(super) fn holds_a_close(&self) -> bool {
+        self.closings.held.is_some()
+    }
+}
+
+/// Why a Terminal could not be ended: one that is gone already is.
+fn refused(request: &Request, reply: &Reply) -> Option<String> {
+    let (Reply::Failed { reason }, Request::Close { id, .. } | Request::CloseWith { id, .. }) = (reply, request) else { return None };
+    (*reason != format!("no terminal {id}")).then(|| reason.clone())
+}

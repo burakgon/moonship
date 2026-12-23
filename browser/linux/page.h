@@ -79,7 +79,9 @@ enum PageNews {
   PageActivity,
   PageShow,
   PageNew,
-  PageReconcile
+  PageReconcile,
+  // Ctrl-W was typed in it: the window closes it as its tab's cross does.
+  PageClose = 12
 };
 
 // The address row replaces the toolbar Chrome draws in its own windows.

@@ -19,6 +19,7 @@ impl Viewer {
             | Command::AddNote
             | Command::WordWrap => "Open a file first.",
             Command::ShowWaitingAgent => "No agent waits.",
+            Command::ReopenTab => "There is no closed tab to bring back.",
             Command::NavigateBack => "There is nothing to go back to.",
             Command::NavigateForward => "There is nothing to go forward to.",
             Command::SwitchForm => self.one_form(),

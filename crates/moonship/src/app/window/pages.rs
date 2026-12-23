@@ -7,6 +7,7 @@
 use super::*;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use crate::app::browser_pane::{Dock, Place};
+use crate::app::icons::Icon;
 use crate::app::sidebar::Opening;
 use std::collections::VecDeque;
 
@@ -26,6 +27,8 @@ pub(super) mod told {
     pub const NEW: u32 = 7;
     /// A press on the window left it key while the page is in front.
     pub const RECONCILE: u32 = 8;
+    /// ⌘W in it. Those between are of `browser_more`.
+    pub const CLOSE: u32 = 12;
 }
 
 impl Viewer {
@@ -77,7 +80,7 @@ impl Viewer {
     }
 
     /// A page has its place: its title, and in front if it comes there.
-    fn page_placed(&mut self, view: View, number: u32, key: u32, front: bool) {
+    pub(super) fn page_placed(&mut self, view: View, number: u32, key: u32, front: bool) {
         if let Ok(title) = self.browser(view, &format!("title {number}"))
             && let Some(bar) = &mut self.bar
         {
@@ -98,6 +101,10 @@ impl Viewer {
             return;
         }
         let Some(bar) = &self.bar else { return };
+        // One closed here is out of sight until it is gone or comes back.
+        if what != told::CLOSED && bar.browsers.hides(number) {
+            return;
+        }
         let key = bar.browsers.key(number);
         match what {
             // One opened while another computer was in front comes as it
@@ -141,6 +148,9 @@ impl Viewer {
             told::NEW if let Some(key) = key => {
                 let _ = self.open_page(view, key, None, Opening::Tab);
             }
+            told::CLOSE if let Some(key) = key => {
+                self.close_page(view, key);
+            }
             told::RECONCILE if bar.browsers.active == Some(number) => {
                 let _ = self.browser(view, &format!("focus {number}"));
             }
@@ -148,22 +158,40 @@ impl Viewer {
         }
     }
 
-    /// A page closed: what was beside it or after it comes in front, if it
-    /// was in front.
+    /// A page closed. One closed here after its site asked is a press away,
+    /// at its address: the browser remembers no private page, and none that
+    /// had no address.
     fn page_closed(&mut self, view: View, number: u32) {
+        if self.hidden_gone(number) {
+            return;
+        }
         let Some(bar) = &mut self.bar else { return };
         let Some(key) = bar.browsers.key(number) else { return };
+        let asked = bar.browsers.closing.take_if(|closing| *closing == number).is_some();
+        let words = super::closing::closed(&bar.name(key));
+        self.page_leaves(view, number, false);
+        if asked && self.closed_last(view) == Some(number) {
+            // The offer is of the page closed last, and of no other.
+            self.withdraw(Command::ReopenTab as isize);
+            self.toast(view, Some(Icon::Browser), words, Some(("Reopen", Command::ReopenTab as isize)));
+        }
+    }
+
+    /// Takes a page out of the strip, gone or only out of sight: what was
+    /// beside it or after it comes in front, if it was in front.
+    pub(super) fn page_leaves(&mut self, view: View, number: u32, hide: bool) {
+        let Some(bar) = &mut self.bar else { return };
+        let Some((key, dock)) = bar.browsers.key(number).and_then(|key| Some((key, bar.browsers.dock_of(key)?))) else { return };
         let front = bar.browsers.active == Some(number);
         let order = bar.tab_order();
         let at = order.iter().position(|&id| id == key);
-        let asked = bar.browsers.closing.take_if(|closing| *closing == number).is_some();
-        let Some(mut was) = bar.browsers.close(number) else { return };
-        let dock = was.dock;
-        // As a tab it comes back between the same two.
-        if let (Dock::Tab(_), Some(at)) = (dock, at) {
-            was.dock = Dock::Tab(at.checked_sub(1).map_or(Place::First, |before| Place::After(order[before])));
+        // As a tab it opens again between the same two.
+        let between = at.map(|at| at.checked_sub(1).map_or(Place::First, |before| Place::After(order[before])));
+        if hide {
+            bar.browsers.hide(number, between);
+        } else if let Some(was) = bar.browsers.close(number, between) {
+            bar.browsers.remember(was);
         }
-        bar.browsers.remember(was);
         bar.lay_out(self.size, self.glyphs.scale);
         if front {
             let next = match dock {
@@ -183,13 +211,6 @@ impl Viewer {
         } else {
             self.show(view);
         }
-        // One closed by mistake is a press away. The browser remembers no
-        // private page, and none that had no address.
-        if asked && self.closed_last(view) == Some(number) {
-            // The offer is of the page closed last, and of no other.
-            self.withdraw(Command::ReopenBrowser as isize);
-            self.toast(view, None, "Page closed", Some(("Reopen", Command::ReopenBrowser as isize)));
-        }
         view.request_frame();
     }
 
@@ -201,7 +222,7 @@ impl Viewer {
     /// The browser's commands of the menu bar.
     pub(super) fn browser_command(&mut self, view: View, command: Command) {
         if !self.has_browser() {
-            return;
+            return self.does_not_fit(view, command);
         }
         let Some(bar) = &self.bar else { return };
         let here = bar.selection().unwrap_or(0);
@@ -219,10 +240,13 @@ impl Viewer {
                     eprintln!("moonship: {reason}");
                 }
             }
-            Command::ReopenBrowser => {
+            // What can still come back as it was is back by now: this is the
+            // page closed before, at its address.
+            Command::ReopenTab => {
                 let from = bar.browsers.opener(here).unwrap_or(here);
-                self.withdraw(Command::ReopenBrowser as isize);
-                let was = self.closed_last(view).and_then(|closed| self.bar.as_mut()?.browsers.recall(closed));
+                self.withdraw(Command::ReopenTab as isize);
+                let Some(closed) = self.closed_last(view) else { return self.does_not_fit(view, command) };
+                let was = self.bar.as_mut().and_then(|bar| bar.browsers.recall(closed));
                 let from = was.as_ref().map_or(from, |was| was.opener);
                 if let Ok(number) = self.browser(view, &format!("reopen {from}"))
                     && let Ok(number) = number.trim().parse()
@@ -250,17 +274,6 @@ impl Viewer {
         let here = computer == self.connection.name() && !self.connection.stale();
         let Some(key) = self.bar.as_ref().filter(|_| here).and_then(|bar| bar.page_to_resume(workspace)) else { return false };
         self.look_at(view, key);
-        true
-    }
-
-    /// Closes a page, as its cross or ⌘W does. It is offered again for a
-    /// moment once it is gone: a page may ask first whether to leave it.
-    pub(super) fn close_page(&mut self, view: View, key: u32) -> bool {
-        let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return false };
-        if let Some(bar) = &mut self.bar {
-            bar.browsers.closing = Some(page);
-        }
-        let _ = self.browser(view, &format!("close {page}"));
         true
     }
 
@@ -412,6 +425,8 @@ struct Fake {
     errors: usize,
     elements: Vec<String>,
     pointing: bool,
+    /// Its site asks before it is left.
+    asks: bool,
 }
 
 /// Pages kept as words, for tests without Chromium.
@@ -519,6 +534,12 @@ impl StandIn {
         })
     }
 
+    /// Whether the site of a page asks before it is left; none where a real
+    /// browser has the page.
+    pub(super) fn asks(&self, number: u32) -> Option<bool> {
+        (self.on && !desktop::browser::available()).then(|| self.pages.iter().any(|page| page.number == number && page.asks))
+    }
+
     fn page(&mut self, number: &str) -> Option<&mut Fake> {
         let number: u32 = number.parse().ok()?;
         self.pages.iter_mut().find(|page| page.number == number)
@@ -554,7 +575,8 @@ impl StandIn {
                 words.join(" ")
             }).unwrap_or_default(),
             ["close", n] => {
-                if let Some(at) = n.parse::<u32>().ok().and_then(|n| self.pages.iter().position(|page| page.number == n)) {
+                // One whose site asks stays until the person agrees.
+                if let Some(at) = n.parse::<u32>().ok().and_then(|n| self.pages.iter().position(|page| page.number == n && !page.asks)) {
                     let page = self.pages.remove(at);
                     // Its elements' pictures go with it, as the browser's do.
                     let prefix = format!("element-{}-", page.number);
@@ -618,7 +640,8 @@ impl StandIn {
 
     /// `page sound|errors|point …` below; `page on`, `page agent TERMINAL URL`, `page background TERMINAL URL`, `page
     /// popup PAGE URL`, `page title PAGE WORDS`, `page agents PAGE IDS`,
-    /// `page closes PAGE`, `page done`, `page shown`.
+    /// `page closes PAGE`, `page asks PAGE` (its site, before it is left),
+    /// `page key-close PAGE`, `page done`, `page shown`.
     fn obey(&mut self, words: &[&str]) -> Result<String, String> {
         match words {
             ["on"] => {
@@ -659,7 +682,19 @@ impl StandIn {
                 Ok(String::new())
             }
             ["closes", n] => {
+                if let Some(page) = self.page(n) {
+                    page.asks = false;
+                }
                 self.ask(&format!("close {n}"));
+                Ok(String::new())
+            }
+            ["asks", n] => {
+                self.page(n).ok_or("no such page")?.asks = true;
+                Ok(String::new())
+            }
+            ["key-close", n] => {
+                let number = self.page(n).map(|page| page.number).ok_or("no such page")?;
+                self.told.push_back((number, told::CLOSE));
                 Ok(String::new())
             }
             ["new", n] => {

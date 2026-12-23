@@ -54,7 +54,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Workspace",
         &[
-            &["New Tab…", "Rename Tab…", "Close Tab"],
+            &["New Tab…", "Rename Tab…", "Close Tab", "Reopen Closed Tab"],
             &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
             &["Open in Editor", "Open In…", "New File…", "New Folder…"],
             &["Mark as Done", "Snooze…", "Archive", "Mute Notifications"],
@@ -111,7 +111,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Browser",
         &[
             &["Browser", "Mark Up Browser Screenshot…"],
-            &["New Browser Page", "Reopen Closed Browser Page", "Open Development Server…"],
+            &["New Browser Page", "Open Development Server…"],
         ],
     ),
 ];
@@ -1119,6 +1119,7 @@ pub(super) mod sample {
                 Separator,
                 Do("Rename Tab…", 44, "", 0),
                 Do("Close Tab", 7, "w", COMMAND),
+                Do("Reopen Closed Tab", 60, "t", COMMAND | SHIFT),
             ],
         ),
         (
@@ -1151,7 +1152,6 @@ pub(super) mod sample {
                 Separator,
                 Do("Browser", 55, "b", COMMAND | SHIFT),
                 Do("New Browser Page", 58, "", 0),
-                Do("Reopen Closed Browser Page", 60, "t", COMMAND | SHIFT),
                 Do("Mark Up Browser Screenshot…", 61, "m", COMMAND | SHIFT),
                 Do("Open Development Server…", 63, "", 0),
                 Separator,

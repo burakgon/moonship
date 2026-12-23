@@ -1466,6 +1466,8 @@ void Page::perform(const std::string &op) {
     browser->go_forward(browser);
   else if (op == "reload")
     browser->reload(browser);
+  else if (op == "mute" || op == "unmute")
+    host->set_audio_muted(host, op == "mute");
   else if (op == "stop")
     browser->stop_load(browser);
   else if (op == "manage-extensions" || op == "visit-store")

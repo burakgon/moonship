@@ -713,7 +713,7 @@ bool shortcut(Pane *pane, guint keyval, guint keycode, GdkModifierType state, bo
       case '+': page->zoom(1); return true;
       case '-': page->zoom(-1); return true;
       case '0': page->zoom(0); return true;
-      case 'w': page->requestClose(); return true;
+      case 'w': tell(page, PageClose); return true;
       case 't': tell(page, PageNew); return true;
       case 'r': page->browser->reload(page->browser); return true;
       case '[': page->perform("back"); return true;
