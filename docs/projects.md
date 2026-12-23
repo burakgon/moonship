@@ -275,7 +275,10 @@ your shell sets it.
 
 Codex in a terminal is told its ports in words, or the `PORT` you set, as the
 commands of all your Codex run in one server. In a chat it has them as every
-agent does. [Why it works this
+agent does. If you type `codex` yourself in a workspace’s shell while no other
+runs, that server starts with this workspace’s `PORT` and every other Codex
+finds it there, also in a project’s own folder; one you start from Moonship
+leaves it out. [Why it works this
 way](adr/0056-each-workspace-with-a-folder-of-its-own-has-ten-ports.md).
 
 ## Work in it
