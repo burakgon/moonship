@@ -3879,9 +3879,12 @@ impl Viewer {
         }
         // The window is called after the Terminal with keys, as Terminal.app's,
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
-        // and VoiceOver.
+        // and VoiceOver. While new work is written it is called so.
         if self.bar.is_some() || self.connection.remote() {
-            let title = self.bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))).unwrap_or(Cow::Borrowed("Moonship"));
+            let title = match &self.bar {
+                Some(_) if self.starting.writing() => Cow::Borrowed("New Work"),
+                bar => bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))).unwrap_or(Cow::Borrowed("Moonship")),
+            };
             let title = match self.connection.host() {
                 Some(host) => Cow::Owned(format!("{} · {title}", host.name)),
                 None => title,

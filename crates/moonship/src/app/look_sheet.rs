@@ -59,13 +59,13 @@ fn row_menu() -> Vec<Line> {
 
 /// A menu of choices that need saying: two lines each, a tick on the one
 /// that holds.
-fn place_menu() -> Vec<Line> {
+fn choices_menu() -> Vec<Line> {
     let choice = |title: &str, line: &str, tick: bool| Line::Row(Row { title: title.into(), line: line.into(), tick, what: Some(What::Command(0)), ..Row::default() });
     vec![
-        choice("New branch from main", "A folder of its own for this work. orbit's own folder stays as it is.", true),
-        choice("Another branch…", "A new branch from a branch other than main, in a folder of its own.", false),
+        choice("Project Folder", "On main, with your 3 uncommitted files", true),
+        choice("New Branch", "From main, in a folder of its own", false),
         Line::Rule,
-        choice("orbit's own folder", "No new branch. The work happens in ~/Developer/orbit, on main.", false),
+        choice("Choose a Folder…", "A project is a folder on this computer. Nothing in it is copied or moved.", false),
     ]
 }
 
@@ -109,9 +109,9 @@ pub fn draw(size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Ma
         let sub_layout = sub.lay_out(size, scale_);
         draw_lines(&mut p, &sub_layout, &sub.lines, Some(0), theme);
     }
-    let place = Popup::new(place_menu(), Anchor::At(px(908.), layout.rect.y + layout.rect.height + px(16.)));
-    let place_layout: Layout = place.lay_out(size, scale_);
-    draw_lines(&mut p, &place_layout, &place.lines, Some(0), theme);
+    let choices = Popup::new(choices_menu(), Anchor::At(px(908.), layout.rect.y + layout.rect.height + px(16.)));
+    let choices_layout: Layout = choices.lay_out(size, scale_);
+    draw_lines(&mut p, &choices_layout, &choices.lines, Some(0), theme);
 
     // The controls, each in its states.
     controls(&mut p, Rect { x: px(24.), y: page.y + page.height + px(18.), width: px(860.), height: size.1 as i32 - page.y - page.height - px(24.) }, size, theme);
@@ -123,7 +123,7 @@ pub fn draw(size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Ma
     pieces(&mut p, left, right, theme);
 
     // A dialog over the window it dims.
-    let dim_top = place_layout.rect.y + place_layout.rect.height + px(16.);
+    let dim_top = choices_layout.rect.y + choices_layout.rect.height + px(16.);
     // Clear of the row of main and red buttons, which reaches under it.
     let dim = Rect { x: px(948.), y: dim_top, width: size.0 as i32 - px(948. + 24.), height: pieces_top - dim_top - px(16.) };
     p.fill(dim, scale::MENU, theme.scrim());

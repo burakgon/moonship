@@ -1859,8 +1859,13 @@ impl NewWorkspace {
             // Who is at work there stands in the place of what happens to
             // the files.
             Part::Folder => self.source.as_ref().filter(|source| !bar.at_work_in(&source.folder).is_empty()).map(|source| self.folder_says(source)),
-            // The whole name, where the half has no room for it.
-            Part::Details => Some(format!("{}: its name, where it starts and what runs first", self.branch_says().words())),
+            // The whole name, where the half has no room for it, and the key
+            // that opens its details.
+            Part::Details => {
+                let key = super::shortcuts::label(super::menus::Command::UseSelectionForFind);
+                let key = if key.is_empty() { key } else { format!(" ({key})") };
+                Some(format!("{}: its name, where it starts and what runs first{key}", self.branch_says().words()))
+            }
             Part::Clear => Some("Choose another place".into()),
             Part::Settings => Some(format!("Its setup is changed on {}'s page in Settings", project())),
             Part::Default => Some("New work of this project goes to a new branch from now: Settings › Projects says it too".into()),

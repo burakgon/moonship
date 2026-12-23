@@ -15,6 +15,10 @@ type Added = mpsc::Receiver<Result<Workspace, String>>;
 /// not at work.
 const LANDING: Duration = Duration::from_secs(20);
 
+/// Later than this whoever went to another computer for a page there has
+/// gone on with something else.
+const REACHING: Duration = Duration::from_secs(30);
+
 /// Where the work of a page goes as it opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum To {
@@ -52,6 +56,11 @@ pub(super) struct Starting {
     /// The draft pictures and files were asked for with the page's "+":
     /// they go with its words, also once the page is put away.
     asked_files: Option<(Of, u64)>,
+    /// Another computer is gone to for a page there: the one that was in
+    /// front, the one gone to and since when. Once that page is there, Esc
+    /// goes back to the first.
+    left: Option<(String, String, Instant)>,
+    back: Option<String>,
     /// The page is up because the window had nothing else to show; and it
     /// was left for something that is not shown yet, so it does not come
     /// back before something was.
@@ -242,6 +251,8 @@ impl Viewer {
         card.tell_kept(self.starting.drafts.says());
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
+        let left = self.starting.left.take().filter(|(_, to, since)| to == self.connection.name() && since.elapsed() < REACHING);
+        self.starting.back = left.map(|(from, ..)| from);
         self.pressed = None;
         self.lay_page(view, there);
         view.request_frame();
@@ -271,8 +282,37 @@ impl Viewer {
         self.tell_page(view);
     }
 
+    /// Another computer is gone to for a page there: Esc on that comes back
+    /// to where one was before.
+    pub(super) fn page_from_here(&mut self, to: &str) {
+        let from = self.starting.back.take().unwrap_or_else(|| self.connection.name().to_owned());
+        self.starting.left = Some((from, to.to_owned(), Instant::now()));
+    }
+
+    /// The computer gone to shows what was asked for. Where that is no page
+    /// there is none to come back from.
+    pub(super) fn arrived(&mut self) {
+        if self.starting.card.is_none() && self.starting.early.is_none() {
+            self.starting.left = None;
+        }
+    }
+
+    /// Esc and ⌘W on the page: where one was before is there again. With
+    /// nothing there, the page stays.
+    fn back_from_page(&mut self, view: View) {
+        let back = self.starting.back.take();
+        if back.is_none() && self.nothing_behind() {
+            return;
+        }
+        self.put_card_away(view);
+        if let Some(back) = back {
+            self.go_to(view, &back);
+        }
+    }
+
     /// Puts the card away. What is on it is there again the next time.
     pub(super) fn put_card_away(&mut self, view: View) {
+        self.starting.back = None;
         if self.starting.card.is_some() {
             self.close_page_picker(view);
         }
@@ -478,9 +518,8 @@ impl Viewer {
                             card.turn_details(bar, room);
                         }
                     }
-                    // With nothing behind it, the page stays.
-                    Some(Command::CloseTerminal) if self.starting.folders.take().is_none() && !self.nothing_behind() => self.put_card_away(view),
-                    Some(Command::CloseTerminal) => {}
+                    Some(Command::CloseTerminal) if self.starting.folders.take().is_some() => {}
+                    Some(Command::CloseTerminal) => self.back_from_page(view),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
@@ -559,7 +598,6 @@ impl Viewer {
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         let outcome = card.input(view, event, bar, room);
         self.copy_told(view, event);
-        let nothing_behind = self.nothing_behind();
         let (Some(card), Some(bar)) = (&mut self.starting.card, &self.bar) else { return true };
         if let Event::Mouse(mouse) = event
             && mouse.kind == MouseKind::Moved
@@ -569,9 +607,7 @@ impl Viewer {
         let route = card.connection.clone();
         match outcome {
             new_workspace::Outcome::Stay => {}
-            // With nothing behind it, the page stays.
-            new_workspace::Outcome::Close if nothing_behind => {}
-            new_workspace::Outcome::Close => self.put_card_away(view),
+            new_workspace::Outcome::Close => self.back_from_page(view),
             new_workspace::Outcome::Folder => self.want_folder(view),
             new_workspace::Outcome::Form(chat) => self.new_work_form(view, chat),
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
@@ -770,6 +806,7 @@ impl Viewer {
         let Some(card) = &self.starting.card else { return };
         let before = card.source.as_ref().map(|source| source.folder.clone());
         self.starting.drafts.carry(computer, project, &card.draft());
+        self.page_from_here(computer);
         self.put_card_away(view);
         if self.go_to(view, computer) {
             return self.new_workspace_of(view, project);

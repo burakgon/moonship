@@ -1,6 +1,7 @@
 //! Which account the bar at the window's bottom shows (0.31): the one the
 //! session in the tab in front spends, its agent and its profile; where no
-//! agent is in front, the one new work starts with.
+//! agent is in front, the one new work starts with: on its page the one
+//! chosen there.
 use super::*;
 
 impl Viewer {
@@ -20,6 +21,7 @@ impl Viewer {
         // The tab in front, where it holds an agent: its profile, or the
         // agent as it is installed.
         if !self.middle_open()
+            && !self.starting.writing()
             && let Some(id) = bar.focus()
         {
             // Started through a profile: that one, whatever its program.
@@ -31,9 +33,13 @@ impl Viewer {
                 return Some((reading_of(&profile), false));
             }
         }
-        // No agent in front: the account new work in the project in front
-        // opens on; none where that is a Terminal only.
-        let profile = bar.projects.opens_on(bar.workspace_in_front())?;
+        // No agent in front: the account chosen on the page of new work, or
+        // the one it opens on in the project in front; none where that is a
+        // Terminal only.
+        let profile = match self.starting.card() {
+            Some(card) => card.chosen().profile?,
+            None => bar.projects.opens_on(bar.workspace_in_front())?,
+        };
         (!profile.is_empty()).then(|| (reading_of(&profile), true))
     }
 

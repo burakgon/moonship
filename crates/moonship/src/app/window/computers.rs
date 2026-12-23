@@ -96,6 +96,11 @@ impl Then {
     fn asks_projects(&self) -> bool {
         matches!(self, Then::StartIn(_) | Then::Resume(_) | Then::Work(_))
     }
+
+    /// Whether it leads to the page of new work, or may.
+    fn page(&self) -> bool {
+        self.asks_projects() || *self == Then::Start
+    }
 }
 
 struct Parked {
@@ -1218,6 +1223,9 @@ impl Viewer {
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
         if name != self.connection.name() {
+            if then.page() {
+                self.page_from_here(&name);
+            }
             self.leave_front(view);
         }
         self.fleet.after = None;
@@ -1252,6 +1260,7 @@ impl Viewer {
             Then::Temp => self.open_temp(view, "~".into()),
             Then::Given(folder) => self.open_folder(view, &folder),
         }
+        self.arrived();
     }
 
     pub(super) fn machine_blocked(&self) -> bool {

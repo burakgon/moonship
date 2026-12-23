@@ -631,8 +631,8 @@ pub static PLACES: [Place; 36] = [
             row(&ARROWS, "Go through the menu of @").when("with the menu of @ open"),
             row(&[RET, k(TAB, 0)], "Take the choice").when("with the menu of @ open"),
             row(&[ESC], "Close the menu").when("with the menu of @ open"),
-            row(&[ESC], "Close the card").when("with the card of where the work goes open"),
-            row(&[ESC], "Close the page"),
+            row(&[ESC], "Close the card").when("with the new branch's details open"),
+            row(&[ESC], "Go back to where you were"),
         ],
     },
     Place {
