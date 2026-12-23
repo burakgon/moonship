@@ -49,8 +49,11 @@ pub enum Icon {
     Question,
     Problem,
     Complete,
-    /// What failed: a cross in a ring, as an end is a tick in one.
+    /// What failed: a cross in a ring, as an end is a tick in one. What came
+    /// to no end, a dash, and what nobody can tell of, a question mark.
     Failed,
+    Unfinished,
+    Unknown,
     Branch,
     Commit,
     PullRequest,
@@ -426,16 +429,18 @@ fn shape(icon: Icon) -> Vec<Part> {
             let left = f64::from(left.min(100)) / 100.0;
             vec![thick(stroke(arc((8.0, 8.0), 6.0, -0.25, left - 0.25)), 2.4)]
         }
-        Icon::Question => {
+        Icon::Question | Icon::Unknown => {
             let mut mark = arc((8.05, 6.53), 1.75, 0.503, 1.159);
             mark.extend(curve((9.0, 8.0), (8.3, 8.4), (8.0, 8.7), (8.0, 9.3)));
-            vec![disc((8.0, 8.0), 6.3), stroke(mark).cut(), disc((8.0, 11.2), 0.85).cut()]
+            let dot = disc((8.0, 11.2), 0.85);
+            if icon == Icon::Unknown { vec![ring((8.0, 8.0), 5.7), stroke(mark), dot] } else { vec![disc((8.0, 8.0), 6.3), stroke(mark).cut(), dot.cut()] }
         }
         Icon::Problem => {
             vec![disc((8.0, 8.0), 6.3), line([(8.0, 4.7), (8.0, 8.6)]).cut(), disc((8.0, 11.2), 0.85).cut()]
         }
         Icon::Complete => vec![ring((8.0, 8.0), 5.7), line([(5.6, 8.2), (7.3, 9.9), (10.5, 6.2)])],
         Icon::Failed => vec![ring((8.0, 8.0), 5.7), line([(6.0, 6.0), (10.0, 10.0)]), line([(10.0, 6.0), (6.0, 10.0)])],
+        Icon::Unfinished => vec![ring((8.0, 8.0), 5.7), line([(5.6, 8.0), (10.4, 8.0)])],
         Icon::Branch => vec![
             ring((4.6, 3.9), 1.6),
             ring((4.6, 12.1), 1.6),
@@ -680,7 +685,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 82] = [
+    const ALL: [Icon; 84] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -706,6 +711,8 @@ mod tests {
         Icon::Problem,
         Icon::Complete,
         Icon::Failed,
+        Icon::Unfinished,
+        Icon::Unknown,
         Icon::Branch,
         Icon::Commit,
         Icon::PullRequest,

@@ -11,6 +11,7 @@ use crate::settings::Steps;
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::plan_lines::{self, Room, Strip};
+use super::ran::{self, Sign};
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::{Size, Style}, icons::Icon};
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,11 @@ pub enum Body {
     Given { laid: Rc<Laid>, tops: Vec<f64> },
     /// What a finished turn changed: a button that opens Changes.
     Summary { files: u64, add: u64, del: u64 },
+    /// What ran in it and how that ended, in few words, a line each: a
+    /// button that opens What Ran under it.
+    Ran { sign: Sign, words: Vec<String>, open: bool },
+    /// What Ran, opened.
+    WhatRan { lines: Vec<ran::Line> },
     /// The buttons under what a turn came to: Copy, and the actions of
     /// other parts (`under`).
     Foot { actions: Vec<Action> },
@@ -184,7 +190,7 @@ pub fn pictures(item: &Item) -> Vec<Picture> {
 /// Pictures side by side, as many as go into `room`, then how many more: of
 /// a step, or of a message, the first; of what is folded away, small, the
 /// last, and what opens it before them.
-fn tiles(pictures: &[Picture], room: f64, fold: Option<&Act>) -> Vec<Chip> {
+pub(super) fn tiles(pictures: &[Picture], room: f64, fold: Option<&Act>) -> Vec<Chip> {
     let more = if fold.is_some() { SMALL_MORE } else { MORE };
     // In a narrow pane the first leaves room for how many more there are.
     let widest = if pictures.len() > 1 { room - more - CHIP_GAP } else { room };
@@ -263,7 +269,7 @@ pub fn of_files(n: u64) -> String {
 }
 
 /// How far chips reach to the right and down.
-fn reach(chips: &[Chip]) -> (f64, f64) {
+pub(super) fn reach(chips: &[Chip]) -> (f64, f64) {
     (chips.iter().map(|c| c.x + c.width).fold(0., f64::max), chips.iter().map(|c| c.y + c.height).fold(0., f64::max))
 }
 
@@ -365,6 +371,10 @@ fn shown_pictures(text: &str, folder: &str) -> Vec<String> {
 /// How tall a break in the conversation is, in points.
 pub const DIVIDER: f64 = 36.;
 
+/// How high a button under a finished turn is, and the room between two.
+pub const LINE: f64 = 30.;
+const BESIDE: f64 = 6.;
+
 /// "152K", "9.8K", "1.2M": a count of tokens, short.
 pub fn tokens(n: f64) -> String {
     match n {
@@ -373,6 +383,17 @@ pub fn tokens(n: f64) -> String {
         n if n >= 1000. => format!("{}K", (n / 100.).round() / 10.),
         n => format!("{}", n.round()),
     }
+}
+
+/// What an approval asked for, whole; nothing of a card that asked for
+/// something else.
+fn allowed(item: &Item) -> &str {
+    if item.str("of") == "allow" { item.str("code") } else { "" }
+}
+
+/// The change an approval asked for, where it was one.
+fn change_allowed(item: &Item) -> Option<&str> {
+    item.j.str("diff").filter(|diff| !diff.is_empty() && !allowed(item).is_empty())
 }
 
 /// How many steps, in words.
@@ -441,6 +462,13 @@ pub enum Act {
     Halt(String),
     /// A long message shown whole, or folded again.
     Whole(String),
+    /// What ran in a turn, opened under it or closed.
+    Ran(String),
+    /// A turn opened, at a step of it with what that printed, or at its
+    /// beginning.
+    Into(String, Option<String>),
+    /// A recording an agent made, by its path on this computer.
+    Play(String),
     /// An action on a message (`under`): its id and the action's.
     Under(String, String),
 }
@@ -462,7 +490,7 @@ pub struct Row {
 }
 
 /// What the person opened or closed: turns, runs of steps, steps,
-/// thoughts, long messages; and how much of the work shows.
+/// thoughts, long messages, what ran; and how much of the work shows.
 #[derive(Debug, Default, Clone)]
 pub struct Opened {
     pub turns: HashSet<String>,
@@ -470,6 +498,8 @@ pub struct Opened {
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
     pub whole: HashSet<String>,
+    /// The turns under which What Ran is open.
+    pub ran: HashSet<String>,
     /// The diagrams of each item that show as text, by where each was
     /// written in it.
     pub texts: HashMap<String, HashSet<usize>>,
@@ -512,6 +542,7 @@ impl Opened {
             Act::Step(id) => (&mut self.steps, id),
             Act::Thought(id) => (&mut self.thoughts, id),
             Act::Whole(id) => (&mut self.whole, id),
+            Act::Ran(id) => (&mut self.ran, id),
             _ => return false,
         };
         if !set.remove(id) {
@@ -891,31 +922,136 @@ impl<'a> Builder<'a> {
             }
             // A turn that failed or was lost is told once: by the program's
             // note, else by its fold.
-            if let (Some(files), Some(add), Some(del)) = (turn.j.num("files"), turn.j.num("add"), turn.j.num("del"))
-                && files > 0.
-            {
-                let label = of_files(files as u64);
-                let counts = counted(add as u64, del as u64);
-                let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
-                self.push(turn, 2, Kind::Summary, 30., 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
-            }
-            // What it came to can be copied: beside what it changed, where
-            // there is room, else right under it or its words.
-            let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
-            if let (Some(last), Some(row)) = (last, self.rows.last()) {
-                let actions = under::actions(self.c, last, Under::Answer);
-                let wide = under::width(&actions);
-                let changed = matches!(row.body, Body::Summary { .. });
-                if changed && row.width + 6. + wide <= self.width {
-                    let (y, x) = (row.y, row.width + 6.);
-                    self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: wide, body: Body::Foot { actions }, act: None, lay: None });
-                } else if changed || row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
-                    self.push(last, 6, Kind::Foot, 24., -6., wide, Body::Foot { actions }, None);
-                }
-            }
+            self.came_to(turn, inside, cut);
         } else {
             self.run_of(inside, true);
         }
+    }
+
+    /// What stands under a finished turn: what it changed and what ran in
+    /// it, a button each, and what can be done with its last words; on one
+    /// line while there is room, else the last as signs alone, else each
+    /// under the other. Under them what ran, opened.
+    fn came_to(&mut self, turn: &Item, inside: &[&'a Item], cut: bool) {
+        // How far the line under the turn goes, and where it is.
+        let mut line: Option<(f64, f64)> = None;
+        if let (Some(files), Some(add), Some(del)) = (turn.j.num("files"), turn.j.num("add"), turn.j.num("del"))
+            && files > 0.
+        {
+            let label = of_files(files as u64);
+            let counts = counted(add as u64, del as u64);
+            let width = 11. + 14. + 8. + text::wide(Style::Entry, &label) + counts.iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>() + 11.;
+            self.push(turn, 2, Kind::Summary, LINE, 0., width, Body::Summary { files: files as u64, add: add as u64, del: del as u64 }, Some(Act::Changes(turn.id.clone())));
+            line = Some((self.y - LINE, width));
+        }
+        let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
+        let open = ran.is_some() && self.opened.ran.contains(&turn.id);
+        if let Some((_, (sign, words))) = &ran {
+            let (words, width, height) = ran::button(words, self.width);
+            let (body, act) = (Body::Ran { sign: *sign, words, open }, Some(Act::Ran(turn.id.clone())));
+            match line {
+                Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
+                    let x = end + BESIDE;
+                    self.rows.push(Row { id: turn.id.clone(), part: 10, y, height, x, width, body, act, lay: None });
+                    line = Some((y, x + width));
+                }
+                _ => {
+                    // Under what it changed, close as they are one.
+                    if line.is_some() {
+                        self.y += BESIDE - self.space(Kind::Summary);
+                    }
+                    self.push(turn, 10, Kind::Summary, height, 0., width, body, act);
+                    // Beside one of two lines stands nothing.
+                    line = Some((self.y - height, if height == LINE { width } else { f64::INFINITY }));
+                }
+            }
+        }
+        // What it came to can be copied: beside those, where there is room,
+        // else right under them or its words.
+        let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
+        if let (Some(last), Some(row)) = (last, self.rows.last()) {
+            let actions = under::actions(self.c, last, Under::Answer);
+            let beside = line.and_then(|(y, end)| Some((y, end + BESIDE, under::fitting(&actions, self.width - end - BESIDE)?)));
+            if let Some((y, x, actions)) = beside {
+                self.rows.push(Row { id: last.id.clone(), part: 6, y, height: LINE, x, width: under::width(&actions), body: Body::Foot { actions }, act: None, lay: None });
+            } else if line.is_some() || row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
+                let actions = under::fitting(&actions, self.width + 6.).unwrap_or(actions);
+                self.push(last, 6, Kind::Foot, 24., -6., under::width(&actions), Body::Foot { actions }, None);
+            }
+        }
+        if open && let Some((ran, _)) = &ran {
+            let steps = inside.iter().filter(|i| i.kind == "step");
+            let pictures = if ran.num("pictures").is_some_and(|n| n > 0.) { steps.flat_map(|step| pictures(step)).collect() } else { Vec::new() };
+            let of = ran::Of { turn: &turn.id, access: turn.j.str("access"), pictures, here: self.cache.thumbs, answer: &|told| self.answer_of(told) };
+            let (lines, height) = ran::lines(ran, &of, self.width, self.now);
+            if !lines.is_empty() {
+                self.y += 9.;
+                self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
+            }
+        }
+    }
+
+    /// An answer that What Ran tells, in the words of its card's own line: of
+    /// one not held here, or with a standing yes, as the turn tells it.
+    fn answer_of(&self, told: &crate::chat::js::J) -> ran::Answer {
+        let what = told.str("what").unwrap_or_default();
+        let said = told.str("said").unwrap_or_default();
+        let card = told.str("ask").and_then(|id| self.c.get(id)).filter(|item| item.kind == "ask" && said != "always");
+        let line = text::as_is(what).lines().next().unwrap_or_default().to_owned();
+        if let Some(card) = card {
+            let answer = self.answered(card);
+            // A card may name in its question alone what it is about.
+            return if answer.code.is_empty() { ran::Answer { code: line, ..answer } } else { answer };
+        }
+        let by = self.signed(told.str("by").unwrap_or_default());
+        match said {
+            "always" => ran::Answer { said: line, code: String::new(), by, yes: true },
+            "yes" => ran::Answer { said: "Allowed".into(), code: line, by, yes: true },
+            "no" => ran::Answer { said: "Not allowed:".into(), code: line, by, yes: false },
+            _ => ran::Answer { said: "Answered".into(), code: line, by, yes: false },
+        }
+    }
+
+    /// Who gave an answer, by how they signed it: nothing where they did not.
+    fn signed(&self, by: &str) -> String {
+        match by {
+            "" => String::new(),
+            by if by == self.signature => "you, here".to_owned(),
+            // A Helper's opener answers it, too.
+            by if self.c.state.flag("helper") && by.starts_with("Terminal ") => by.to_owned(),
+            by => format!("you, on {by}"),
+        }
+    }
+
+    /// A card answered, in the words of its line.
+    fn answered(&self, item: &Item) -> ran::Answer {
+        let answer = item.j.get("answer").cloned().unwrap_or_default();
+        let choice = answer.str("choice").unwrap_or_default();
+        let named = item.j.arr("choices").iter().find(|c| c.str("id") == Some(choice)).cloned();
+        let yes = named.as_ref().is_none_or(|c| !c.flag("no"));
+        let said = if item.str("state") == "gone" {
+            format!("{} (withdrawn)", item.str("title"))
+        } else if item.str("of") == "allow" && of_trust(item) {
+            if yes { "Trusted" } else { "Not trusted:" }.into()
+        } else {
+            match named.as_ref().and_then(|c| c.str("name")) {
+                Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
+                Some(name) if !yes && name.starts_with("Don’t Allow") => if item.str("code").is_empty() { "Not allowed" } else { "Not allowed:" }.into(),
+                Some(name) if !yes && !item.str("code").is_empty() => format!("{name}:"),
+                Some(name) => name.to_owned(),
+                None => "Answered".into(),
+            }
+        };
+        // A change goes by its file's name.
+        let whole = allowed(item);
+        let line = match change_allowed(item) {
+            Some(_) => item.str("what"),
+            None if of_trust(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
+            None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
+        };
+        let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
+        let code = if item.j.flag("drawn") { code.trim_end_matches('␊').to_owned() } else { code };
+        ran::Answer { said, code, by: self.signed(answer.str("by").unwrap_or_default()), yes }
     }
 
     /// The items of a turn that runs, or of one opened: steps in a row
@@ -1232,46 +1368,17 @@ impl<'a> Builder<'a> {
                 if item.str("state") == "open" {
                     return;
                 }
-                let answer = item.j.get("answer").cloned().unwrap_or_default();
-                let by = match answer.str("by").unwrap_or_default() {
-                    "" => String::new(),
-                    by if by == self.signature => "you, here".to_owned(),
-                    // A Helper's opener answers it, too.
-                    by if self.c.state.flag("helper") && by.starts_with("Terminal ") => by.to_owned(),
-                    by => format!("you, on {by}"),
-                };
                 if item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty() {
+                    let answer = item.j.get("answer").cloned().unwrap_or_default();
+                    let by = self.signed(answer.str("by").unwrap_or_default());
                     let (laid, tops) = given(item, &answer, &by, width - indent - GIVEN_LEFT);
                     self.push(item, 0, Kind::Step, laid.height + 8., indent, width - indent, Body::Given { laid: Rc::new(laid), tops }, None);
                     return;
                 }
-                let choice = answer.str("choice").unwrap_or_default();
-                let named = item.j.arr("choices").iter().find(|c| c.str("id") == Some(choice)).cloned();
-                let yes = named.as_ref().is_none_or(|c| !c.flag("no"));
-                let said = if item.str("state") == "gone" {
-                    format!("{} (withdrawn)", item.str("title"))
-                } else if item.str("of") == "allow" && of_trust(item) {
-                    if yes { "Trusted" } else { "Not trusted:" }.into()
-                } else {
-                    match named.as_ref().and_then(|c| c.str("name")) {
-                        Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
-                        Some(name) if !yes && name.starts_with("Don’t Allow") => if item.str("code").is_empty() { "Not allowed" } else { "Not allowed:" }.into(),
-                        Some(name) if !yes && !item.str("code").is_empty() => format!("{name}:"),
-                        Some(name) => name.to_owned(),
-                        None => "Answered".into(),
-                    }
-                };
                 // The line may cut what was allowed; a press shows it whole.
-                // A change goes by its file's name.
-                let whole = if item.str("of") == "allow" { item.str("code") } else { "" };
-                let change = item.j.str("diff").filter(|diff| !diff.is_empty() && !whole.is_empty());
-                let line = match change {
-                    Some(_) => item.str("what"),
-                    None if of_trust(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
-                    None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
-                };
-                let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
-                let code = if item.j.flag("drawn") { code.trim_end_matches('␊').to_owned() } else { code };
+                let whole = allowed(item);
+                let change = change_allowed(item);
+                let ran::Answer { said, code, by, yes } = self.answered(item);
                 let open = !whole.is_empty() && self.opened.steps.contains(&item.id);
                 let act = (!whole.is_empty()).then(|| Act::Step(item.id.clone()));
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code, by, yes }, act);
@@ -1671,6 +1778,8 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => std::iter::once(of_files(*files)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Ran { words, .. } => words.join(" "),
+        Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
@@ -1704,6 +1813,8 @@ mod tests {
                 Body::Fold { label, open, warn } => format!("fold {label}{}{}", if *open { " open" } else { "" }, if *warn { " warn" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
+                Body::Ran { words, open, .. } => format!("ran {}{}", words.join(" / "), if *open { " open" } else { "" }),
+                Body::WhatRan { lines } => format!("what ran {}", lines.len()),
                 Body::Foot { .. } => "foot".into(),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
@@ -1806,6 +1917,142 @@ mod tests {
         opened.toggle(&Act::Turn("t".into()));
         let folded = plan(&build(&c, &mut cache, &opened, 600., 0.));
         assert_eq!(folded, (FOLDED_TEXT, whole.1 + 60.));
+    }
+
+    /// A turn that ran tests, as its chat tells it.
+    fn with_ran(line: &str, ran: &str) -> Conversation {
+        let told = line.replacen(r#""end":"done""#, &format!(r#""end":"done","access":"full","ran":{ran}"#), 1);
+        assert_ne!(told, line);
+        conversation(&[&told])
+    }
+
+    const TESTED: &str = r#"{"line":"passed","about":"tests","n":42,"runs":[{"step":"s1","kind":"tests","what":"cargo test","how":"passed","passed":42,"exit":0,"ms":72000}],"others":1}"#;
+
+    #[test]
+    fn what_ran_stands_beside_what_changed_and_opens_under_that_line() {
+        let c = with_ran(DONE, TESTED);
+        let mut opened = Opened::default();
+        let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps", "text", "summary 4", "ran 42 tests passed", "foot"]);
+        let [changed, ran, foot] = &built.rows[3..] else { unreachable!() };
+        assert_eq!((ran.y, foot.y, ran.height, foot.height), (changed.y, changed.y, LINE, LINE));
+        assert_eq!((ran.x, foot.x), (changed.width + BESIDE, ran.x + ran.width + BESIDE));
+        assert_eq!((built.height, ran.act.clone()), (changed.y + LINE, Some(Act::Ran("t".into()))));
+        // Opened, the line stays as it is and what ran is under it, as wide
+        // as the column.
+        assert!(opened.toggle(&Act::Ran("t".into())));
+        let open = build(&c, &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(kinds(&open)[3..], ["summary 4", "ran 42 tests passed open", "foot", "what ran 3"]);
+        let what = &open.rows[6];
+        assert_eq!((open.rows[4].y, open.rows[4].width, what.y, what.x, what.width), (ran.y, ran.width, ran.y + LINE + 9., 0., 600.));
+        assert_eq!((words(what), open.height), ("[passed] cargo test 42 passed · 1 m 12 s\n1 other command\nRan with Full Access.".to_owned(), what.y + what.height));
+        assert!(opened.toggle(&Act::Ran("t".into())) && build(&c, &mut Cache::default(), &opened, 600., 0.).height == built.height);
+        // Where no files changed it is the first of its line; where nothing
+        // was told, the line is as it was before a computer told any.
+        let none = DONE.replacen(r#","files":4,"add":42,"del":7"#, "", 1);
+        let built = build(&with_ran(&none, TESTED), &mut Cache::default(), &Opened::default(), 600., 0.);
+        assert_eq!(kinds(&built)[2..], ["text", "ran 42 tests passed", "foot"]);
+        assert_eq!((built.rows[3].x, built.rows[4].y == built.rows[3].y), (0., true));
+        assert_eq!(kinds(&build(&conversation(&[&none]), &mut Cache::default(), &Opened::default(), 600., 0.))[2..], ["text", "foot"]);
+    }
+
+    /// As the column gets narrower Copy, Reply and Fork drop to their signs,
+    /// then go under the others, and what ran goes under what changed: none
+    /// past the end, none over another, and none is left out.
+    #[test]
+    fn the_line_under_a_turn_goes_on_under_itself_in_a_narrow_column() {
+        let stale = TESTED.replace(r#""line":"passed""#, r#""line":"stale","was":"passed""#);
+        let forks = r#"{"n":2,"state":{"can":["fork"]}}"#;
+        let mut seen = HashSet::new();
+        for ran in [TESTED, &stale] {
+            for files in [true, false] {
+                let line = if files { DONE.to_owned() } else { DONE.replacen(r#","files":4,"add":42,"del":7"#, "", 1) };
+                let mut c = with_ran(&line, ran);
+                c.apply(&J::parse(forks).unwrap());
+                for width in (141..900).step_by(3).map(f64::from) {
+                    let mut opened = Opened::default();
+                    opened.toggle(&Act::Ran("t".into()));
+                    let built = build(&c, &mut Cache::default(), &opened, width, 0.);
+                    let line = &built.rows[3..];
+                    assert_eq!(line.len(), 3 + usize::from(files), "{width}: {:?}", kinds(&built));
+                    for (k, row) in line.iter().enumerate() {
+                        assert!(row.x + row.width <= width + 0.01, "{width}: {row:?}");
+                        assert!(line[..k].iter().all(|before| row.y >= before.y + before.height || row.y == before.y && row.height == before.height && row.x >= before.x + before.width + BESIDE), "{width}: {row:?}");
+                    }
+                    let Some(Body::Foot { actions }) = line.iter().map(|row| &row.body).find(|body| matches!(body, Body::Foot { .. })) else { panic!() };
+                    let names: Vec<&str> = actions.iter().map(Action::title).collect();
+                    assert_eq!(names, ["Copy", "Reply", "Fork"], "{width}");
+                    let ys: HashSet<i64> = line[..line.len() - 1].iter().map(|row| row.y as i64).collect();
+                    seen.insert((ys.len(), actions[0].words.is_some()));
+                }
+            }
+        }
+        // On one line with words and with signs; and on two and three.
+        assert!([(1, true), (1, false), (2, true), (3, true)].iter().all(|shape| seen.contains(shape)), "{seen:?}");
+    }
+
+    #[test]
+    fn an_answer_is_told_with_what_ran_as_its_card_says_it() {
+        let ask = |id: &str, by: &str, choice: &str, rest: &str| format!(r#"{{"id":"{id}","kind":"ask","turn":"t","at":4,"of":"allow","state":"answered","answer":{{"by":"{by}","choice":"{choice}"}},"choices":[{{"id":"allow","name":"Allow","main":true}},{{"id":"always","name":"Always Allow npm test in This Chat"}},{{"id":"deny","name":"Don’t Allow","no":true}}],{rest}}}"#);
+        let here = super::super::line::signed();
+        let cards = [
+            ask("a1", &here, "allow", r#""title":"Run this command?","code":"cd /w && git push","short":"git push""#),
+            ask("a2", "Ada’s iPhone", "deny", r#""title":"Run this command?","code":"rm -rf target""#),
+            ask("a3", "Ada’s iPhone", "always", r#""title":"Run this command?","code":"npm test""#),
+            ask("a4", "", "allow", r#""title":"Allow Preview?""#),
+        ];
+        let told = |id: &str, said: &str, what: &str, by: &str| format!(r#"{{"ask":"{id}","said":"{said}","what":"{what}","by":"{by}"}}"#);
+        let answers = [
+            told("a1", "yes", "git push", &here),
+            told("a2", "no", "rm -rf target", "Ada’s iPhone"),
+            told("a3", "always", "Always Allow npm test in This Chat", "Ada’s iPhone"),
+            told("a4", "yes", "Preview", ""),
+            // One this window does not hold.
+            told("gone", "no", "git fetch", "Ada’s iPhone"),
+        ];
+        let line = DONE.replacen(r#",{"id":"x2""#, &format!(r#",{},{{"id":"x2""#, cards.join(",")), 1);
+        let c = with_ran(&line, &format!(r#"{{"line":"answers","allowed":3,"refused":2,"answers":[{}]}}"#, answers.join(",")));
+        let mut opened = Opened::default();
+        opened.toggle(&Act::Ran("t".into()));
+        opened.toggle(&Act::Turn("t".into()));
+        let built = build(&c, &mut Cache::default(), &opened, 700., 0.);
+        let row = built.rows.iter().find(|row| matches!(row.body, Body::WhatRan { .. })).unwrap();
+        assert_eq!(
+            words(row).lines().collect::<Vec<_>>(),
+            [
+                "[allowed] Allowed git push · you, here",
+                "[refused] Don’t Allow: rm -rf target · you, on Ada’s iPhone",
+                "[allowed] Always Allow npm test in This Chat · you, on Ada’s iPhone",
+                "[allowed] Allowed Preview",
+                "[refused] Not allowed: git fetch · you, on Ada’s iPhone",
+                "Ran with Full Access.",
+            ]
+        );
+        let cards: Vec<String> = built.rows.iter().filter(|row| matches!(row.body, Body::Answered { .. })).map(words).collect();
+        assert_eq!(cards[..2], ["Allowed git push · you, here", "Don’t Allow: rm -rf target · you, on Ada’s iPhone"]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_turn_are_tiles_in_what_ran_and_stay_in_it() {
+        let shot = |id: &str, at: usize| format!(r#"{{"id":"{id}","kind":"step","turn":"t","at":{at},"verb":"run","title":"Ran","what":"shot","state":"done","pictures":[{{"file":"/w/{id}.png","type":"image/png","w":1200,"h":800}}]}}"#);
+        let line = DONE.replacen(r#",{"id":"x2""#, &format!(r#",{},{{"id":"x2""#, (5..9).map(|n| shot(&format!("p{n}"), n)).collect::<Vec<_>>().join(",")), 1);
+        let c = with_ran(&line, r#"{"line":"pictures","pictures":4}"#);
+        let mut opened = Opened::default();
+        opened.toggle(&Act::Ran("t".into()));
+        for width in [150., 240., 300., 700.] {
+            let built = build(&c, &mut Cache::default(), &opened, width, 0.);
+            let row = built.rows.last().unwrap();
+            let Body::WhatRan { lines } = &row.body else { panic!("{:?}", kinds(&built)) };
+            let tiles = &lines[0].tiles;
+            assert!(tiles.iter().all(|tile| tile.x + tile.width <= width && tile.y + tile.height < lines[0].height), "{width}: {tiles:?}");
+            let hidden = tiles.iter().map(|tile| tile.more).max().unwrap();
+            assert_eq!(tiles.iter().filter(|tile| tile.more == 0).count() + hidden, 4, "{width}");
+            assert!(tiles.iter().filter(|tile| tile.more > 0).all(|tile| tile.act == Some(Act::Into("t".into(), None))));
+        }
+        // None where the turn counts none: its steps show theirs.
+        let c = with_ran(&line, r#"{"line":"commands","n":4,"others":4}"#);
+        let built = build(&c, &mut Cache::default(), &opened, 700., 0.);
+        assert_eq!(words(built.rows.last().unwrap()), "4 commands\nRan with Full Access.");
     }
 
     #[test]

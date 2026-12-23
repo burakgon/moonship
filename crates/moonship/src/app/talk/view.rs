@@ -1074,6 +1074,16 @@ impl Talk {
         self.top = y - self.brought(frame);
     }
 
+    /// Opens a turn, at one of its steps with what that printed, else at its
+    /// beginning, and has it brought into view.
+    fn open_at(&mut self, turn: &str, step: Option<&str>) {
+        self.opened.turns.insert(turn.to_owned());
+        let step = step.filter(|step| self.conv.get(step).is_some());
+        self.opened.steps.extend(step.map(str::to_owned));
+        self.opened.rev += 1;
+        self.reading.bring = Some(step.unwrap_or(turn).to_owned());
+    }
+
     /// What is at a point, in pixels.
     pub fn hit(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Hit> {
         if !rect_has(frame.area, x, y) {
@@ -1096,7 +1106,8 @@ impl Talk {
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
         let built = &self.built.as_ref()?.1;
         let at = built.rows.partition_point(|r| r.y + r.height < py);
-        for (k, row) in built.rows.iter().enumerate().skip(at.saturating_sub(1)).take(3) {
+        // Three stand on one line under a finished turn.
+        for (k, row) in built.rows.iter().enumerate().skip(at.saturating_sub(1)).take(4) {
             if py < row.y || py > row.y + row.height {
                 continue;
             }
@@ -1146,6 +1157,7 @@ impl Talk {
     pub fn tip_of(&self, act: &Act) -> Option<String> {
         match act {
             Act::Copy(_) => Some("Copy".to_owned()),
+            Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Under(item, id) => {
                 let rows = &self.built.as_ref()?.1.rows;
                 rows.iter().filter(|r| r.id == *item).find_map(|r| match &r.body {
@@ -1178,8 +1190,11 @@ impl Talk {
         match &row.body {
             Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
             Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } => Some(row.id.clone()),
-            // The foot beside what it changed.
-            Body::Summary { .. } => rows.get(first + 1).filter(|r| matches!(r.body, Body::Foot { .. })).map(|r| r.id.clone()),
+            // The foot beside what it changed and what ran in it.
+            Body::Summary { .. } | Body::Ran { .. } => {
+                let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Ran { .. }))?;
+                matches!(foot.body, Body::Foot { .. }).then(|| foot.id.clone())
+            }
             _ => None,
         }
     }
@@ -1234,6 +1249,11 @@ impl Talk {
                     Act::DontSend(id) => {
                         let id = id.clone();
                         self.dont_send(&id);
+                    }
+                    Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
+                    Act::Play(path) => {
+                        let path = path.clone();
+                        self.play(&path);
                     }
                     _ => {}
                 }
@@ -1701,6 +1721,9 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
+                Body::Ran { open: true, .. } => "ran-open",
+                Body::Ran { .. } => "ran",
+                Body::WhatRan { .. } => "what-ran",
                 Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
@@ -1745,7 +1768,14 @@ impl Talk {
                     let _ = writeln!(out, "talk-under {}/{action} {} {} {} {} {tip}", row.id, x + px(ax), y + px(ay), px(aw), px(feed::FOOT));
                 }
             }
-            if let Body::Files { chips } = &row.body {
+            // Each line of What Ran.
+            if let Body::WhatRan { lines } = &row.body {
+                let px = |v: f64| (v * scale).round() as i32;
+                for (n, line) in lines.iter().enumerate() {
+                    let _ = writeln!(out, "talk-ran-line {}/{n} {x} {} {w} {} {}", row.id, y + px(line.y), px(line.height), line.told(crate::chat::js::now_ms()));
+                }
+            }
+            if let Some(chips) = chips_of(row) {
                 let px = |v: f64| (v * scale).round() as i32;
                 for chip in chips.iter().filter(|chip| chip.of.is_some()) {
                     let (id, n) = chip.of.as_ref().unwrap();
@@ -2077,6 +2107,25 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
     }
 }
 
+/// The files and pictures a row shows, where each is from its left and top.
+fn chips_of(row: &Row) -> Option<Vec<feed::Chip>> {
+    match &row.body {
+        Body::Files { chips } => Some(chips.clone()),
+        Body::WhatRan { lines } => Some(lines.iter().flat_map(|line| line.tiles.iter().map(|tile| feed::Chip { y: line.y + tile.y, ..tile.clone() })).collect()),
+        _ => None,
+    }
+}
+
+/// What a press at a point does with one of the files and pictures.
+fn chip_at(chips: &[feed::Chip], x: f64, y: f64) -> Option<Hit> {
+    let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
+    match (&chip.act, &chip.of) {
+        (Some(act), _) => Some(Hit::Act(act.clone())),
+        (None, Some((id, n))) => Some(Hit::Picture(id.clone(), *n)),
+        (None, None) => (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1)),
+    }
+}
+
 fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let Some((left, top)) = copy_place(row)
         && (left..=left + feed::FOOT).contains(&x)
@@ -2105,12 +2154,14 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     // A file sent with a message opens as Files opens it, where the chat's
     // computer said where it is.
     if let Body::Files { chips } = &row.body {
-        let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
-        return match (&chip.act, &chip.of) {
-            (Some(act), _) => Some(Hit::Act(act.clone())),
-            (None, Some((id, n))) => Some(Hit::Picture(id.clone(), *n)),
-            (None, None) => (!chip.path.is_empty()).then(|| Hit::File(chip.path.clone(), 1)),
-        };
+        return chip_at(chips, x, y);
+    }
+    if let Body::WhatRan { lines } = &row.body {
+        if !(0.0..=row.width).contains(&x) {
+            return None;
+        }
+        let line = &lines[super::ran::line_at(lines, y)?];
+        return line.act.clone().map(Hit::Act).or_else(|| chip_at(&line.tiles, x, y - line.y));
     }
     if let Some(laid) = laid_of(row) {
         let (tx, ty) = (x - text_left(row), y - text_top(row));
@@ -2184,7 +2235,8 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let (Body::Box { more: Some(_), framed: true, lines, .. }, Some(act)) = (&row.body, &row.act) {
         return (y > lines.len() as f64 * 19.).then(|| Hit::Act(act.clone()));
     }
-    if matches!(row.body, Body::Summary { .. }) && x > row.width {
+    // Others stand on the same line.
+    if matches!(row.body, Body::Summary { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
         return None;
     }
     row.act.clone().map(Hit::Act)
@@ -2484,42 +2536,12 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Message, Align::Start, c.secondary);
             }
         }
-        Body::Files { chips } => {
-            for chip in chips {
-                let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(chip.height) };
-                if chip.thumb {
-                    // The picture itself, once read; its place till then.
-                    match want(chip, r.width, r.height) {
-                        Ok(key) => {
-                            feed::edge(p, r, c.label);
-                            p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 });
-                        }
-                        // One of the chat's waits quietly; its symbol says
-                        // that it cannot be shown here.
-                        Err(never) if chip.of.is_some() => {
-                            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
-                            if never {
-                                p.sized(r, Icon::Picture, 18., c.tertiary);
-                            }
-                        }
-                        // Till it is read, or where it cannot be: its
-                        // symbol and its name.
-                        Err(_) => {
-                            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
-                            p.sized(Rect { height: r.height - px(18.), ..r }, Icon::Picture, 18., c.tertiary);
-                            p.text(Rect { x: r.x + px(8.), y: r.y + r.height - px(30.), width: r.width - px(16.), height: px(18.) }, &chip.name, Style::Note, Align::Center, c.secondary);
-                        }
-                    }
-                    continue;
-                }
-                if chip.more > 0 {
-                    p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x14));
-                    p.text(r, &format!("+{}", chip.more), if chip.act.is_some() { Style::Entry } else { Style::Heading }, Align::Center, c.label);
-                    continue;
-                }
-                p.fill(r, 10., tint(c.label, 0x14));
-                p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
-                p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
+        Body::Files { chips } => paint_chips(chips, p, t, (x, y), want),
+        Body::Ran { sign, words, open } => super::ran::paint_button(p, t, Rect { x, y, width: w, height: h }, (*sign, words), *open, lit, spin),
+        Body::WhatRan { lines } => {
+            super::ran::paint(p, t, Rect { x, y, width: w, height: h }, lines, hovered, spin, crate::chat::js::now_ms());
+            for line in lines.iter().filter(|line| !line.tiles.is_empty()) {
+                paint_chips(&line.tiles, p, t, (x, y + px(line.y)), want);
             }
         }
         Body::Foot { .. } => {}
@@ -2562,6 +2584,50 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
     }
     shown
+}
+
+/// The files and pictures of a row, from its corner: a picture as itself,
+/// a file as its symbol and its name.
+fn paint_chips(chips: &[feed::Chip], p: &mut Paint<'_, '_>, t: &Theme, (x, y): (i32, i32), want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) {
+    let c = &t.chrome;
+    let scale = p.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    for chip in chips {
+        let r = Rect { x: x + px(chip.x), y: y + px(chip.y), width: px(chip.width), height: px(chip.height) };
+        if chip.thumb {
+            // The picture itself, once read; its place till then.
+            match want(chip, r.width, r.height) {
+                Ok(key) => {
+                    feed::edge(p, r, c.label);
+                    p.marks.push(Mark::Picture { key, x: r.x, y: r.y, width: r.width as u16, height: r.height as u16 });
+                }
+                // One of the chat's waits quietly; its symbol says
+                // that it cannot be shown here.
+                Err(never) if chip.of.is_some() => {
+                    p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                    if never {
+                        p.sized(r, Icon::Picture, 18., c.tertiary);
+                    }
+                }
+                // Till it is read, or where it cannot be: its
+                // symbol and its name.
+                Err(_) => {
+                    p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x0f));
+                    p.sized(Rect { height: r.height - px(18.), ..r }, Icon::Picture, 18., c.tertiary);
+                    p.text(Rect { x: r.x + px(8.), y: r.y + r.height - px(30.), width: r.width - px(16.), height: px(18.) }, &chip.name, Style::Note, Align::Center, c.secondary);
+                }
+            }
+            continue;
+        }
+        if chip.more > 0 {
+            p.fill(r, feed::THUMB_RADIUS, tint(c.label, 0x14));
+            p.text(r, &format!("+{}", chip.more), if chip.act.is_some() { Style::Entry } else { Style::Heading }, Align::Center, c.label);
+            continue;
+        }
+        p.fill(r, 10., tint(c.label, 0x14));
+        p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
+        p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
+    }
 }
 
 /// A band that fades from nothing at its top to `ground` at its foot, over

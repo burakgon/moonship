@@ -2,7 +2,8 @@
 //! shows opens large in the chat; a file of the chat's folder opens in
 //! Files; another file of this computer opens as text, never by the program
 //! the system would hand it to; a folder shows in its own folder; one that
-//! is not there says so in words. Nothing is ever run, nor fetched.
+//! is not there says so in words. A recording an agent made is played by the
+//! system. Nothing is ever run, nor fetched.
 
 use super::view::{Talk, Want};
 use std::time::Duration;
@@ -20,28 +21,36 @@ enum Found {
     File,
 }
 
-/// Looks at the file at `path`, on a thread of its own, for a moment.
-fn look_at(path: &str) -> Found {
+/// What `look` finds, on a thread of its own, if it does within a moment.
+fn in_time<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tell, heard) = std::sync::mpsc::channel();
-    let path = path.to_owned();
-    let looked = std::thread::Builder::new().name("chat-file-pressed".into()).spawn(move || {
-        let found = match std::fs::metadata(&path) {
-            Err(_) => Found::Gone,
-            Ok(meta) if meta.is_dir() => Found::Folder,
-            Ok(meta) if !meta.is_file() => Found::File,
-            Ok(_) => {
-                use std::io::Read;
-                let mut head = Vec::with_capacity(32 << 10);
-                let read = std::fs::File::open(&path).and_then(|file| file.take(32 << 10).read_to_end(&mut head));
-                if read.is_ok() && crate::chat::pictures::facts(&head).is_some() { Found::Picture } else { Found::File }
-            }
-        };
-        let _ = tell.send(found);
+    let looks = std::thread::Builder::new().name("chat-file-pressed".into()).spawn(move || {
+        let _ = tell.send(look());
     });
-    if looked.is_err() {
-        return Found::Late;
-    }
-    heard.recv_timeout(LOOK_MOST).unwrap_or(Found::Late)
+    looks.ok()?;
+    heard.recv_timeout(LOOK_MOST).ok()
+}
+
+/// Looks at the file at `path`, for a moment.
+fn look_at(path: &str) -> Found {
+    let path = path.to_owned();
+    let found = in_time(move || match std::fs::metadata(&path) {
+        Err(_) => Found::Gone,
+        Ok(meta) if meta.is_dir() => Found::Folder,
+        Ok(meta) if !meta.is_file() => Found::File,
+        Ok(_) => {
+            use std::io::Read;
+            let mut head = Vec::with_capacity(32 << 10);
+            let read = std::fs::File::open(&path).and_then(|file| file.take(32 << 10).read_to_end(&mut head));
+            if read.is_ok() && crate::chat::pictures::facts(&head).is_some() { Found::Picture } else { Found::File }
+        }
+    });
+    found.unwrap_or(Found::Late)
+}
+
+/// Whether a file's name is one of a recording.
+fn film(path: &std::path::Path) -> bool {
+    path.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| ["mp4", "m4v", "mov", "webm"].contains(&kind.to_ascii_lowercase().as_str()))
 }
 
 impl Talk {
@@ -79,6 +88,25 @@ impl Talk {
         let folder = self.folder();
         let whole = if folder.is_empty() || path.starts_with(['/', '~']) { path.to_owned() } else { format!("{folder}/{path}") };
         (whole, !self.route.remote() || self.inside(path).is_some() || self.picture_of_file(path).is_some())
+    }
+
+    /// A recording an agent made on this computer, pressed: the system plays
+    /// it. An agent chose its name, and the system runs what is no film: so
+    /// it is where the name leads that counts, and anything else but a film
+    /// there shows in its folder.
+    pub(super) fn play(&mut self, path: &str) {
+        if self.route.remote() || !path.starts_with('/') {
+            return;
+        }
+        let named = path.to_owned();
+        match in_time(move || std::fs::canonicalize(named).and_then(|real| Ok((real.metadata()?.is_file(), real)))) {
+            None => self.composer.warning = Some("The recording could not be reached: its disk does not answer.".to_owned()),
+            Some(Err(_)) => self.composer.warning = Some("The recording is no longer there.".to_owned()),
+            Some(Ok((file, real))) => {
+                let whole = real.to_string_lossy().into_owned();
+                self.wants.push(if file && film(&real) { Want::Read(whole) } else { Want::Show(whole) });
+            }
+        }
     }
 
     /// A path to a file, pressed in what the agent said.

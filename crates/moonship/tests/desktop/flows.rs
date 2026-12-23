@@ -122,6 +122,8 @@ mod versions;
 mod window_buttons;
 #[path = "welcome.rs"]
 mod welcome;
+#[path = "what_ran.rs"]
+mod what_ran;
 
 /// The rectangle of the card of a list in front, as the scene tells it.
 #[track_caller]

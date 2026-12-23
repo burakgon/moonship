@@ -71,6 +71,13 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     all
 }
 
+/// The row of actions in `room` points: as signs alone where their words do
+/// not go there, each named by its tip then; none where those do not either.
+pub fn fitting(actions: &[Action], room: f64) -> Option<Vec<Action>> {
+    let signs = || actions.iter().map(|a| Action { tip: a.title().to_owned(), words: None, ..a.clone() }).collect();
+    [actions.to_vec()].into_iter().chain(std::iter::once_with(signs)).find(|row| width(row) <= room)
+}
+
 /// How wide a row of actions is, in points.
 pub fn width(actions: &[Action]) -> f64 {
     let sum: f64 = actions.iter().map(Action::width).sum();
