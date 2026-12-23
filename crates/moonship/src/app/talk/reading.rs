@@ -718,7 +718,7 @@ impl Talk {
                 }
             }
             Spot::Rename => self.start_renaming(),
-            Spot::Open(url) => self.wants.push(Want::Open(url.clone())),
+            Spot::Open(url) => self.wants.push(Want::Open(self.terminal, url.clone())),
             Spot::File(path) => {
                 self.reading.about = None;
                 self.wants.push(Want::File(self.terminal, path.clone(), 1));

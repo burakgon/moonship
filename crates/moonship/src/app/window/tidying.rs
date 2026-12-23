@@ -604,7 +604,7 @@ impl Viewer {
                         self.list_action(view, Action::Open { computer, workspace: notice.workspace, terminal: None });
                     }
                     if web_link(&notice.link) {
-                        self.open_notice_link(view, &notice.link);
+                        self.open_link(view, None, &notice.link);
                     }
                     view.request_frame();
                     return true;
@@ -784,19 +784,6 @@ impl Viewer {
             let route = self.connection.clone();
             self.deliver_alert(view, &route, Alert { sound: alerts::Sound::Blocked, ids });
         }
-    }
-
-    /// Opens a notification's page: in Moonship's browser beside the
-    /// Terminal in front, where there is one here; else in the system's.
-    fn open_notice_link(&mut self, view: View, link: &str) {
-        let opener = self.bar.as_ref().and_then(|bar| bar.selection());
-        if self.has_browser()
-            && let Some(opener) = opener
-            && self.open_page(view, opener, Some(link), crate::app::sidebar::Opening::Link(opener)).is_ok()
-        {
-            return;
-        }
-        self.open(link);
     }
 
     /// The bell's list goes with the list it stands on.

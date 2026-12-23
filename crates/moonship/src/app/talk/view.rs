@@ -346,7 +346,8 @@ pub(super) const TERMINAL: &str = "terminal";
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
 pub enum Want {
-    Open(String),
+    /// A link pressed in the chat of a Terminal.
+    Open(u32, String),
     /// Files to choose, for the chat in front.
     Choose,
     /// A menu of an option of the chat in a Terminal, under a place.
@@ -1058,7 +1059,7 @@ impl Talk {
                     _ => {}
                 }
             }
-            Hit::Link(url) => self.wants.push(Want::Open(url.clone())),
+            Hit::Link(url) => self.wants.push(Want::Open(self.terminal, url.clone())),
             Hit::File(path, line) => {
                 let (path, line) = (path.clone(), *line);
                 self.press_file(&path, line);

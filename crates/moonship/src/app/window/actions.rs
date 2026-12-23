@@ -417,7 +417,7 @@ impl Viewer {
             Act::Restart(workspace, id) => self.restart_action(view, &workspace, &id),
             Act::Stop(terminal) => self.stop_action(terminal),
             Act::Hand(workspace, id) => self.read_failure(view, &workspace, &id, false),
-            Act::Address(terminal, url) => self.open_address(view, terminal, &url),
+            Act::Address(terminal, url) => self.open_link(view, Some(terminal), &url),
             Act::Edit(id) => self.open_actions_page(view, id),
             Act::Editor(id, target) => self.open_in(view, id, target),
             // Where Open In… was chosen, which may be far from the strip's
@@ -598,28 +598,12 @@ impl Viewer {
     fn address_said(&mut self, view: View, terminal: u32, url: &str) {
         let there = self.bar.as_ref().is_some_and(|bar| bar.selection() == Some(terminal)) && !self.has_dialog() && !self.page_in_front();
         if there || !self.connection.remote() && !self.has_browser() {
-            return self.open_address(view, terminal, url);
+            return self.open_link(view, Some(terminal), url);
         }
         if self.has_browser()
             && let Err(reason) = self.open_page(view, terminal, Some(url), sidebar::Opening::Agent { background: false })
         {
             eprintln!("moonship: {reason}");
-        }
-    }
-
-    /// Opens a server's address: beside its Terminal in Moonship's own
-    /// browser, forwarded first from another computer, or where the person
-    /// reads pages.
-    fn open_address(&mut self, view: View, terminal: u32, url: &str) {
-        if self.preview_link(view, url, false) {
-            return;
-        }
-        if self.has_browser() {
-            if let Err(reason) = self.open_page(view, terminal, Some(url), sidebar::Opening::Link(terminal)) {
-                eprintln!("moonship: {reason}");
-            }
-        } else {
-            self.open(url);
         }
     }
 

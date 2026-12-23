@@ -20,8 +20,7 @@ impl Viewer {
         let mut menu = Menu::new();
         match over {
             Some(Hit::Link(uri)) => {
-                menu.add("Open Link", Offer::Said(terminal, Hit::Link(uri.clone())));
-                menu.add("Copy Link", Offer::Copy(uri));
+                self.link_items(&mut menu, terminal, uri);
             }
             Some(Hit::File(path, line)) => {
                 if let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {

@@ -217,6 +217,8 @@ impl Chord {
             if cfg!(target_os = "linux") { named.linux } else { named.mac }.to_owned()
         } else if let Some(n) = function(&self.key) {
             format!("F{n}")
+        } else if self.key == super::place_keys::CLICK {
+            "Click".to_owned()
         } else {
             self.key.to_uppercase()
         }

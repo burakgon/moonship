@@ -35,7 +35,7 @@ impl Viewer {
         let url_given = url.clone();
         let Some(bar) = &self.bar else { return };
         if !bar.projects.pulls {
-            self.open(&url);
+            self.open_link(view, None, &url);
             return;
         }
         self.unveil();
@@ -271,7 +271,7 @@ impl Viewer {
         match outcome {
             Pulled::Stay => {}
             Pulled::Close => {}
-            Pulled::Url(url) => self.open(&url),
+            Pulled::Url(url) => self.open_link(view, None, &url),
             Pulled::Methods(under) => {
                 let mut menu = Menu::new();
                 if let Some(title) = answer {

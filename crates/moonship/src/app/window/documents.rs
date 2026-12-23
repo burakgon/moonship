@@ -318,6 +318,11 @@ impl Viewer {
         }
     }
 
+    /// The same, and one beside the Terminals waits in its tab as well.
+    pub(super) fn leave_document_in_its_tab(&mut self) {
+        self.editors.set_behind(None);
+    }
+
     /// The document in front has closed. The one before it at this
     /// Terminal comes back, if it was not the Terminal itself.
     pub(super) fn document_closed(&mut self, closed: u64) {

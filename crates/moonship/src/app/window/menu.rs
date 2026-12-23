@@ -164,10 +164,10 @@ pub(super) enum Offer {
     /// What new work of a project there starts with (`agent`) or where it
     /// goes (`place`), kept by its computer.
     ProjectDefault(usize, String, &'static str, String),
-    /// A link in a Terminal, opened as a ⌘-click opens it.
-    Link(u32, String),
+    /// A link of a chat or a Terminal, in the browser the item names.
+    Link(u32, String, previews::Open),
     /// Of the panel's Changes (0.31): a choice of its menus, and an
-    /// address on GitHub (`window/shipping.rs`).
+    /// address on GitHub, opened as a press on a link opens it.
     Ship(crate::app::shipping::Pick),
     Web(String),
     /// A note of a project's store, gone to, resolved or taken back; the
@@ -505,15 +505,15 @@ impl Viewer {
     pub(super) fn server_menu(&mut self, view: View, route: &Connection, server: crate::bridge::preview::Server, row: Rect) {
         let mut menu = Menu::new();
         let (preview, items) = self.preview_items(route, server);
-        let (last, own): (Vec<_>, Vec<_>) = items.into_iter().partition(|(how, _)| *how == previews::Open::Stop);
-        for (how, title) in own {
-            menu.add(title, Offer::Preview(preview.clone(), how));
+        let (last, own): (Vec<_>, Vec<_>) = items.into_iter().partition(|how| *how == previews::Open::Stop);
+        for how in own {
+            menu.add(how.title(), Offer::Preview(preview.clone(), how));
         }
         menu.rule();
         menu.choose("Use HTTPS", self.secure_previews, Offer::Secure(!self.secure_previews));
         menu.rule();
-        for (how, title) in last {
-            menu.add(title, Offer::Preview(preview.clone(), how));
+        for how in last {
+            menu.add(how.title(), Offer::Preview(preview.clone(), how));
         }
         self.offer_at(view, menu, Some(row));
     }
@@ -834,11 +834,9 @@ impl Viewer {
                 if i != self.focused {
                     self.look_at(view, id);
                 }
-                // A link under the pointer: opened as a ⌘-click opens it, or
-                // its address copied.
+                // First what can be done with a link under the pointer.
                 if let Some(uri) = link {
-                    menu.add("Open Link", Offer::Link(id, uri.clone()));
-                    menu.add("Copy Link", Offer::Copy(uri));
+                    self.link_items(&mut menu, id, uri);
                     menu.rule();
                 }
                 if selected {
@@ -1177,7 +1175,7 @@ impl Viewer {
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(step) => self.take_step(view, step),
             Offer::Ship(pick) => self.ship_pick(view, pick),
-            Offer::Web(address) => self.open_web(view, &address),
+            Offer::Web(address) => self.open_link(view, None, &address),
             Offer::Review(offer) => {
                 if let Some(changes) = &mut self.changes {
                     let outcome = changes.take_offer(view, offer);
@@ -1267,7 +1265,7 @@ impl Viewer {
             }
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
             Offer::Copy(text) => self.copy_and_say(view, &text),
-            Offer::Link(id, uri) => self.open_link(view, id, &uri),
+            Offer::Link(id, uri, how) => self.open_link_in(view, Some(id), &uri, how),
             Offer::NoteGo(..) | Offer::NoteResolve(..) | Offer::NotesResolved(..) | Offer::NotesTo(..) => self.take_notes_offer(view, offer),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),

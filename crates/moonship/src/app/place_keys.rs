@@ -206,6 +206,8 @@ const PAGE_UP: &str = "\u{f72c}";
 const PAGE_DOWN: &str = "\u{f72d}";
 /// F2, as AppKit names it from U+F704.
 const F2: &str = "\u{f705}";
+/// No key: a press of the pointer, where what is held changes what it does.
+pub const CLICK: &str = "click";
 
 const fn k(key: &'static str, held: usize) -> K {
     K(key, held)
@@ -218,7 +220,7 @@ const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 35] = [
+pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
@@ -377,6 +379,17 @@ pub static PLACES: [Place; 35] = [
             row(&[k(DELETE, COMMAND)], "Erase the rest of the line, as ⌃K").mac_only(),
             row(&[k(LEFT, OPTION), k(RIGHT, OPTION)], "Go a word back, or on").mac_only(),
             row(&[k(DELETE, OPTION)], "Erase the word ahead").mac_only(),
+        ],
+    },
+    Place {
+        word: "links",
+        name: "A link",
+        source: Source::Copied("app/window/links.rs (link_opens), app/window.rs (handle)"),
+        rows: &[
+            row(&[k(CLICK, 0)], "Open a page of this computer in Moonship, any other in your default browser").when("in a chat, a file or a list"),
+            row(&[k(CLICK, SHIFT)], "Open it in the other of the two").when("in a chat, a file or a list"),
+            row(&[k(CLICK, COMMAND)], "Open a page of this computer in Moonship, any other in your default browser").when("in a Terminal").ctrl(),
+            row(&[k(CLICK, COMMAND | SHIFT)], "Open it in the other of the two").when("in a Terminal").ctrl(),
         ],
     },
     Place {

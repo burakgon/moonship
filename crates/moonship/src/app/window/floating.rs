@@ -289,30 +289,6 @@ impl Viewer {
         }
     }
 
-    /// A link of a Terminal, opened as a ⌘-click opens it: a preview, a
-    /// page of the browser, or the system's.
-    pub(super) fn open_link(&mut self, view: View, terminal: u32, uri: &str) {
-        if self.preview_link(view, uri, false) {
-            return;
-        }
-        let web = uri.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"));
-        if web && self.has_browser() {
-            if let Err(reason) = self.open_page(view, terminal, Some(uri), super::sidebar::Opening::Link(terminal)) {
-                self.toast(view, None, format!("Cannot open the link: {reason}"), None);
-            }
-        } else {
-            self.open(uri);
-        }
-    }
-
-    /// A link of a chat opens in the default browser: one to a server of
-    /// another computer the chat runs on, by way of that computer.
-    pub(super) fn open_from_chat(&mut self, view: View, uri: &str) {
-        if !self.preview_link(view, uri, true) {
-            self.open(uri);
-        }
-    }
-
     /// Whether a menu is open, which has every press, or a toast lies at a
     /// point.
     pub(super) fn floats_over(&self, x: f64, y: f64) -> bool {

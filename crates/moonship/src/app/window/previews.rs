@@ -13,6 +13,18 @@ struct Local {
     anchor: u32,
 }
 
+impl Open {
+    /// What a menu calls it.
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Open::Moonship => "Open in Moonship",
+            Open::Browser => "Open in Default Browser",
+            Open::Copy => "Copy Address",
+            Open::Stop => "Stop Forwarding",
+        }
+    }
+}
+
 /// A server someone chose, on the computer that listed it.
 #[derive(Clone)]
 pub(super) struct Preview {
@@ -30,6 +42,8 @@ pub(super) enum Open {
     Copy,
     Stop,
 }
+
+const MISSING: &str = "The Terminal to open the page beside is gone. Try again.";
 
 /// A link to a server of another computer, until that is found.
 pub(super) struct Link {
@@ -69,8 +83,8 @@ impl Viewer {
         Servers::new(self.connection.clone(), unavailable, move || waker.wake())
     }
 
-    /// A press on a link to a server of another computer opens it here: in
-    /// Moonship, or `outside` in the default browser.
+    /// A link to a server of another computer in front opens here: in
+    /// Moonship, or `outside` in the default browser. Whether it is one.
     pub(super) fn preview_link(&mut self, view: View, uri: &str, outside: bool) -> bool {
         if !self.connection.remote() {
             return false;
@@ -119,16 +133,15 @@ impl Viewer {
     }
 
     /// What else can be done with a server: the items of its menu.
-    pub(super) fn preview_items(&self, route: &Connection, server: Server) -> (Rc<Preview>, Vec<(Open, &'static str)>) {
+    pub(super) fn preview_items(&self, route: &Connection, server: Server) -> (Rc<Preview>, Vec<Open>) {
         let preview = self.preview(route, server);
         let mut items = Vec::new();
         if preview.local.is_some() {
-            items.push((Open::Moonship, "Open in Moonship"));
+            items.push(Open::Moonship);
         }
-        items.push((Open::Browser, "Open in Default Browser"));
-        items.push((Open::Copy, "Copy Address"));
+        items.extend([Open::Browser, Open::Copy]);
         if preview.port.is_some() {
-            items.push((Open::Stop, "Stop Forwarding"));
+            items.push(Open::Stop);
         }
         (Rc::new(preview), items)
     }
@@ -144,6 +157,42 @@ impl Viewer {
         (!route.stale() && !route.remote()).then(|| Local { route: route.clone(), anchor })
     }
 
+    /// Opens a page in Moonship's browser beside Terminal `beside`, or
+    /// beside what is in front: with another computer in front that is on
+    /// this one, which comes in front.
+    pub(super) fn open_page_here(&mut self, view: View, beside: Option<u32>, url: &str) -> Result<(), &'static str> {
+        let mut local = self.local_preview().ok_or(MISSING)?;
+        if self.connection.same(&local.route)
+            && let Some(id) = beside.filter(|id| self.bar.as_ref().is_some_and(|bar| bar.has_terminal(*id)))
+        {
+            local.anchor = id;
+        }
+        self.open_page_at(view, &local, url)
+    }
+
+    /// Opens a page beside a Terminal of this computer, in front: what lay
+    /// over the card goes, and a file waits in its tab, one beside the
+    /// Terminal too, as no page is drawn beside a file.
+    fn open_page_at(&mut self, view: View, local: &Local, url: &str) -> Result<(), &'static str> {
+        if !self.connection.same(&local.route) {
+            self.visit_terminal(view, &local.route, local.anchor);
+        }
+        if !self.connection.same(&local.route) || self.connection.remote() {
+            return Err(MISSING);
+        }
+        self.unveil();
+        self.leave_front(view);
+        self.open_page(view, local.anchor, Some(url), sidebar::Opening::Link(local.anchor)).map_err(|_| "The browser is not available.")?;
+        self.leave_document_in_its_tab();
+        Ok(())
+    }
+
+    /// Whether Moonship's browser has a place for a page, whichever
+    /// computer is in front.
+    pub(super) fn has_place_for_a_page(&self) -> bool {
+        self.local_preview().is_some()
+    }
+
     pub(super) fn open_preview(&mut self, view: View, preview: &Preview, how: Open) {
         if let Err(reason) = self.try_preview(view, preview, how) {
             self.opening_failed(view, reason);
@@ -152,7 +201,6 @@ impl Viewer {
     }
 
     fn try_preview(&mut self, view: View, preview: &Preview, how: Open) -> Result<(), &'static str> {
-        const MISSING: &str = "The Terminal to open the page beside is gone. Try again.";
         if how == Open::Stop {
             if let Some(port) = &preview.port {
                 self.forwards.stop(port);
@@ -180,14 +228,7 @@ impl Viewer {
                 if !self.local_preview().is_some_and(|now| now.route.same(&local.route) && now.anchor == local.anchor) {
                     return Err(MISSING);
                 }
-                if !self.connection.same(&local.route) {
-                    self.visit_terminal(view, &local.route, local.anchor);
-                }
-                if !self.connection.same(&local.route) || self.connection.remote() {
-                    return Err(MISSING);
-                }
-                let terminal = local.anchor;
-                self.open_page(view, terminal, Some(&url), crate::app::sidebar::Opening::Link(terminal)).map_err(|_| "The browser is not available.")?;
+                self.open_page_at(view, &local.clone(), &url)?;
             }
             Open::Browser if self.control => self.links_opened.push(url),
             Open::Browser => native::open_url(&url).map_err(|_| "Could not open the default browser.")?,

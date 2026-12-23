@@ -1187,7 +1187,7 @@ impl Viewer {
     /// middle ends, a file waits in its tab, and what is written for new work
     /// is on the next page for it. All of it is of the computer in front, and
     /// a page would have the keys of what comes over it.
-    fn leave_front(&mut self, view: View) {
+    pub(super) fn leave_front(&mut self, view: View) {
         self.leave_pages(view);
         self.set_aside();
     }

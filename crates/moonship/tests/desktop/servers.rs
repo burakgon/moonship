@@ -32,9 +32,9 @@ print(httpd.server_port)
 httpd.serve_forever()
 "#;
 
-struct Server {
+pub(super) struct Server {
     child: Child,
-    port: u16,
+    pub(super) port: u16,
     says: Option<BufReader<ChildStdout>>,
 }
 
@@ -42,7 +42,7 @@ impl Server {
     /// One on this port, or on any, working in the project of the other
     /// computer: a server is listed only where its computer's Moonship
     /// knows the folder it works in, or runs it in a Terminal.
-    fn on(port: u16, pair: &Pair) -> Self {
+    pub(super) fn on(port: u16, pair: &Pair) -> Self {
         let folder = pair.there.0.join("Atlas");
         std::fs::create_dir_all(&folder).unwrap();
         let mut child = Command::new("python3").args(["-I", "-u", "-c", SERVER, &port.to_string()]).current_dir(folder).stdout(Stdio::piped()).spawn().unwrap();
@@ -61,7 +61,7 @@ impl Drop for Server {
 }
 
 /// Servers are found with what the system has for it.
-fn can_look() -> bool {
+pub(super) fn can_look() -> bool {
     ["/usr/bin/lsof", "/usr/sbin/lsof", "/sbin/lsof"].iter().any(|path| std::path::Path::new(path).exists())
 }
 

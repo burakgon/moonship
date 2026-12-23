@@ -187,7 +187,8 @@ impl Viewer {
                 return handled;
             }
             Outcome::Link(url) => {
-                self.open(&url);
+                let id = f.id;
+                self.open_link(view, Some(id), &url);
                 return handled;
             }
             Outcome::File(path, line) => {

@@ -98,9 +98,9 @@ anything.
 ## Open its development servers
 
 Hold **⌘** on Mac or **Ctrl** on Linux and click a link such as
-`http://localhost:5173/dashboard` in a terminal there. The page opens in
-Moonship’s browser through an address on this computer, and with **⇧** held
-too in your default browser.
+`http://localhost:5173/dashboard` in a terminal there; in a chat a click is
+enough. The page opens in Moonship’s browser through an address on this
+computer, and with **⇧** held too in your default browser.
 
 To choose from all its servers, type `localhost` in Search or choose **View →
 Open Development Server…**. Right-click one to copy its address, to use HTTPS

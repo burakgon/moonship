@@ -159,7 +159,7 @@ impl Kind for Mcp {
                 vec![Do::Ask(Self::ask(server, "signin"))]
             }
             "page" => match self.signing.as_ref().and_then(|(_, url, _)| url.clone()) {
-                Some(url) => vec![Do::Then(Box::new(move |talk| talk.wants.push(Want::Open(url))))],
+                Some(url) => vec![Do::Then(Box::new(move |talk| talk.wants.push(Want::Open(talk.terminal, url))))],
                 None => vec![],
             },
             "signed" => {

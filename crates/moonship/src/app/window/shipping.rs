@@ -369,13 +369,6 @@ impl Viewer {
         self.shipped_press(view, pressed);
     }
 
-    /// A commit's page on GitHub, in the window's own browser.
-    pub(super) fn open_web(&mut self, view: View, address: &str) {
-        if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-            self.open_link(view, id, address);
-        }
-    }
-
     /// Asks before the changes of these files are discarded.
     pub(super) fn discard_changes(&mut self, view: View, files: Vec<String>) {
         let pressed = self.shipping.discard(view, files);

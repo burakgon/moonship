@@ -11,7 +11,7 @@ const DONE: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Skip the frames nothing changed in","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":4,"add":42,"del":7},{"id":"i3","kind":"step","turn":"i2","verb":"read","title":"Read","what":"src/render.rs","state":"done"},{"id":"i4","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"src/render.rs","state":"done","add":14,"del":3,"diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -114,3 +114,5 @@\n     pub fn draw(&mut self) -> Frame {\n+        let mut dirty = false;\n+        if !dirty { return self.last.clone(); }\n         let frame = self.compose();\n"},{"id":"i5","kind":"text","turn":"i2","text":"Idle frames cost **nothing** now. Each pane keeps a `dirty` flag.\n\nSee [the notes](https://example.com/notes)."}]}
 "#;
 
-fn play(host: &Client, script: &str) -> String {
+pub(super) fn play(host: &Client, script: &str) -> String {
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
     let path = host.0.join("chat.jsonl");
@@ -5716,12 +5716,12 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
     let plain = menu_on_first_words(&mut app, "talk-text i8");
     assert!(plain.iter().any(|item| item == "Copy") && !plain.iter().any(|item| item.contains("Link") || item.contains("Path")), "{plain:?}");
     let with = |first: [&str; 2]| first.into_iter().map(str::to_owned).chain(plain.iter().cloned()).collect::<Vec<_>>();
-    assert_eq!(menu_on_first_words(&mut app, "talk-text i6"), with(["Open Link", "Copy Link"]));
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i6"), with(["Open in Default Browser", "Copy Link"]));
     app.choose("Copy Link");
     until(|| app.ask("pasteboard").trim() == "ok https://example.com/notes");
     assert_eq!(app.ask("links").trim(), "ok", "copied, not opened");
     menu_on_first_words(&mut app, "talk-text i6");
-    app.choose("Open Link");
+    app.choose("Open in Default Browser");
     until(|| app.ask("links").trim() == "ok https://example.com/notes");
     assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
     app.choose("Copy Path");

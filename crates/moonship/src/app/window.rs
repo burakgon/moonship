@@ -41,6 +41,7 @@ mod awake_card;
 mod resuming;
 mod upkeep;
 mod link;
+mod links;
 mod confirm;
 mod forms;
 mod quit;
@@ -513,6 +514,7 @@ fn open(
         link: None,
         pointed: None,
         links_opened: Vec::new(),
+        shifted: false,
         moves: Vec::new(),
         told_defaults: Vec::new(),
         alerts: Alerts::default(),
@@ -1162,6 +1164,9 @@ struct Viewer {
     /// The links a ⌘-click would have opened, in control mode, which opens
     /// none.
     links_opened: Vec<String>,
+    /// Whether the event at hand is a press, or its release, with Shift
+    /// held: the link it opens goes to the other browser (`links`).
+    shifted: bool,
     /// In control mode, how many clicks each press that would have moved
     /// the window was, for the control channel's `moves`.
     moves: Vec<usize>,
@@ -1442,6 +1447,7 @@ impl Handler for Viewer {
             view.cancel_paste();
         }
         self.temp_sees(view, &event);
+        self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
         self.handle(view, event);
         self.settle_pages(view);
         if release {
@@ -1907,7 +1913,7 @@ impl Viewer {
     fn chat_wants(&mut self, view: View) {
         for want in self.talks.take_wants() {
             match want {
-                super::talk::Want::Open(uri) => self.open_from_chat(view, &uri),
+                super::talk::Want::Open(id, uri) => self.open_link(view, Some(id), &uri),
                 super::talk::Want::Show(path) => self.show_file(&path),
                 super::talk::Want::Changes => self.toggle_changes(view),
                 super::talk::Want::File(id, path, line) => self.open_file(view, id, path, line),
@@ -2437,27 +2443,8 @@ impl Viewer {
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
                     && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
                 {
-                    // With Shift it opens in the default browser: a server
-                    // of another computer's there too, never this one's.
-                    let outside = mouse.modifiers & modifiers::SHIFT != 0;
-                    if self.preview_link(view, &uri, outside) {
-                        return;
-                    }
-                    if !outside
-                        && self.has_browser()
-                        && uri
-                            .split_once(':')
-                            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-                    {
-                        // Never send a failed in-app navigation to the
-                        // user's personal browser without their request.
-                        let terminal = self.panes[i].id;
-                        if let Err(reason) = self.open_page(view, terminal, Some(&uri), sidebar::Opening::Link(terminal)) {
-                            eprintln!("moonship: {reason}");
-                        }
-                    } else {
-                        self.open(&uri);
-                    }
+                    let terminal = self.panes[i].id;
+                    self.open_link(view, Some(terminal), &uri);
                     return;
                 }
                 if matches!(mouse.kind, MouseKind::Moved | MouseKind::Dragged) {

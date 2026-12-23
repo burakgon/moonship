@@ -11,9 +11,9 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
 
 - **+ ▸ Browser**, **View ▸ New Browser Page**, or ⌘T while you type in a
   page: a new tab, in front, with the cursor in the address.
-- ⌘-click a link in a Terminal, or open a development server from Search:
-  the page opens beside that Terminal when both keep 480 points, else as a
-  tab in front. ⇧⌘-click opens the link in your default browser instead.
+- A link to this computer, or a development server from Search: the page
+  opens beside the Terminal or the chat it was pressed in when both keep 480
+  points, else as a tab in front. See [Links](#links).
 - A link that opens a new page, or a popup, becomes a tab right after the
   page it came from.
 - ⇧⌘B goes to the page you used last in this workspace, or opens one. From a
@@ -25,6 +25,23 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
 the address and its menu.
+
+## Links
+
+A link opens in the same browser wherever you press it: in a chat, in a
+Terminal with ⌘ held, in the bell's list, on a commit or a pull request, in a
+list or in a file.
+
+| The link | A click | With ⇧ |
+| --- | --- | --- |
+| A page of this computer, as a development server says it: `localhost`, `127.0.0.1`, `[::1]`, this computer's own name or address | In Moonship | In your default browser |
+| Every other page | In your default browser, where you are signed in | In Moonship |
+
+Right-click a link in a chat or a Terminal for **Open in Moonship**, **Open
+in Default Browser** and **Copy Link**. An address of a server in a chat or a
+Terminal of another computer is that computer's: it opens through a port of
+this one (see [Development servers](#development-servers)). Where Moonship
+has no browser, every link opens in your default browser.
 
 ## Tabs and the page beside a Terminal
 
@@ -167,6 +184,8 @@ where to save its file.
 | Select the address | ⌘L |
 | Close the page | ⌘W |
 | Go back or forward | ⌘[ or ⌘] |
+| Open a link of a Terminal, or in the other browser | ⌘-click, or ⇧⌘-click |
+| Open a link elsewhere, or in the other browser | Click, or ⇧-click |
 | Mark up a screenshot | ⇧⌘M |
 | Open Developer Tools | ⌥⌘I |
 | Go to the next or previous tab | ⌃Tab or ⌃⇧Tab |

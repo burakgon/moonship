@@ -16883,8 +16883,7 @@ fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_
     let mut app = AppWindow::open_app(&ms);
     let shown = app.describe_until(|d| d.find("button", "bell").is_some() && d.find("pane", &shell).is_some());
     app.click_at(shown.center("button", "bell"));
-    // Newest first: the pull request's. Without a browser, the system's
-    // opens it.
+    // Newest first: the pull request's.
     let shown = app.describe_until(|d| d.find("bell-row", "0").is_some());
     app.click_at(shown.center("bell-row", "0"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -16892,29 +16891,44 @@ fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_
         assert!(Instant::now() < deadline, "the page never opened: {}", app.ask("links"));
         std::thread::sleep(Duration::from_millis(20));
     }
-    // With Moonship's browser, beside the Terminal in front.
+    // Where Moonship has a browser of its own too, a page of the web goes to
+    // the person's own, and one of this computer to Moonship's; with Shift
+    // held the other way round.
     assert!(app.ask("page on").starts_with("ok"));
-    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "https://example.com/team/orbit/pull/8", "pr-8"]);
-    // The bell open, its newest row the new one.
-    let newest = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("| Checks failed |"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !newest(&mut app) {
-        let shown = app.describe();
-        if shown.find("bell-row", "0").is_none() {
-            app.click_at(shown.center("button", "bell"));
+    let (web, here) = ("https://example.com/team/orbit/pull/8", "http://localhost:4321/report");
+    let mut own = "ok https://example.com/team/orbit/pull/7".to_owned();
+    let mut pages = 0;
+    for (n, (link, held, moonships)) in [(web, "", false), (here, "", true), (web, " 0 shift", true), (here, " 0 shift", false)].into_iter().enumerate() {
+        let title = format!("Checks failed {n}");
+        ms.ok(&["list", "notify", "checks", &title, "", "", "0", link, &format!("told-{n}")]);
+        // The bell open, its newest row the new one.
+        let newest = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(&format!("| {title} |")));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !newest(&mut app) {
+            let shown = app.describe();
+            if shown.find("bell-row", "0").is_none() {
+                app.click_at(shown.center("button", "bell"));
+            }
+            assert!(Instant::now() < deadline, "the bell never showed it: {}", app.ask("describe"));
+            std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(Instant::now() < deadline, "the bell never showed it: {}", app.ask("describe"));
-        std::thread::sleep(Duration::from_millis(50));
+        let (x, y) = app.describe().center("bell-row", "0");
+        assert_eq!(app.ask(&format!("click {x} {y}{held}")), "ok");
+        if moonships {
+            pages += 1;
+        } else {
+            own = format!("{own}\\n{link}");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = app.ask("page done");
+            if (done.matches("open ").count(), app.ask("links").as_str()) == (pages, own.as_str()) && (!moonships || done.contains(link)) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{link}{held} went elsewhere: {done}, {}", app.ask("links"));
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
-    let shown = app.describe();
-    app.click_at(shown.center("bell-row", "0"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !app.ask("page done").contains("https://example.com/team/orbit/pull/8") {
-        assert!(Instant::now() < deadline, "the page never opened beside it: {}", app.ask("page done"));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // Not in the system's.
-    assert_eq!(app.ask("links"), "ok https://example.com/team/orbit/pull/7");
 }
 
 #[test]
