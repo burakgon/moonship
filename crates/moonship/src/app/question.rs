@@ -68,6 +68,18 @@ pub struct Question {
 /// The most lines a block shows at once.
 const BLOCK_ROWS: usize = 12;
 
+/// A line of a block as it stands in `room` pixels: a file or a folder there,
+/// after what it is, is cut at its front, so that it keeps its name. A
+/// command stays as it is, and is cut at its end as it is drawn.
+fn named(line: &str, room: i32, scale: f64) -> String {
+    let (what, place) = line.split_at(line.rfind("  ").map_or(0, |gap| gap + 2));
+    if !place.starts_with(['/', '~']) {
+        return line.to_owned();
+    }
+    let room = room - (Style::Code.wide(what) * scale).ceil() as i32;
+    format!("{what}{}", super::look::fit_path(place, Style::Code, room, scale))
+}
+
 /// A line laid out: its tone, its text, its place, and whether it goes on
 /// with what the line before it says.
 type Line = (Tone, String, Rect, bool);
@@ -261,7 +273,8 @@ impl Question {
             .iter()
             .flat_map(|r| {
                 let r = *r;
-                self.block.iter().enumerate().map(move |(i, text)| (text.clone(), Rect { x: r.x + px(10.), y: r.y + px(8. + 18. * i as f64 - scrolled), width: r.width - px(20.), height: px(18.) }))
+                let room = r.width - px(20.);
+                self.block.iter().enumerate().map(move |(i, text)| (named(text, room, scale), Rect { x: r.x + px(10.), y: r.y + px(8. + 18. * i as f64 - scrolled), width: room, height: px(18.) }))
                     // What is scrolled out of the block is not in it.
                     .filter(move |(_, line)| line.y + line.height > r.y && line.y < r.y + r.height)
             })
@@ -609,5 +622,23 @@ mod tests {
         assert!(first.max(second) < 2 * first.min(second), "{lines:#?}");
         assert_eq!(lines[3..], ["failed Cannot change ~/.codex/hooks.json", "file hook   ~/.claude/settings.json", "note To take them away later: moonship skill remove", "button OK"]);
         assert!(!question.places((1280, 800), 2.).contains("close cancel"), "one answer");
+    }
+
+    #[test]
+    fn a_file_too_long_for_its_block_keeps_its_name_and_what_it_is() {
+        let folder = "/a/place/the/person/chose/for/what/programs/keep/of/their/own/there/moonship/claude-mod";
+        let command = "      git push --force-with-lease --set-upstream origin a-branch/with-a-name-as-long-as-this-one";
+        let mut question = Question::told(WORDS, "Set up".into(), Vec::new(), "OK");
+        question.block = vec!["hook  ~/.claude/settings.json".into(), format!("mod   {folder}"), folder.into(), command.into()];
+        for (size, scale) in [((1280, 800), 1.), ((2560, 1600), 2.), ((620, 640), 2.)] {
+            let read = question.read(size, scale);
+            let files: Vec<&str> = read.lines().filter_map(|line| line.strip_prefix("file ")).collect();
+            assert_eq!(files[3], command, "a command is no file: {read}");
+            assert!(files[1].starts_with("mod   \u{2026}/") && files[1].ends_with("/claude-mod"), "{read}");
+            assert!(files[2].starts_with("\u{2026}/") && files[2].ends_with("/claude-mod"), "{read}");
+            let room = question.lay_out(size, scale).code[1].1.width;
+            assert!(files[..3].iter().all(|line| Style::Code.wide(line) * scale <= f64::from(room)), "wider than {room}: {read}");
+        }
+        assert_eq!(question.read((1280, 800), 1.).lines().nth(1), Some("file hook  ~/.claude/settings.json"));
     }
 }

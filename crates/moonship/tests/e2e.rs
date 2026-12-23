@@ -12502,7 +12502,10 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     let (mut app, _) = app_for_agents(&ms);
     assert_eq!(app.ask(&set_up), "ok");
     let shown = app.describe_until(|d| d.find("agents", "card").is_some());
-    assert_eq!(agents_card(&mut app)[2..5], ["file skill  ~/.agents/skills/moonship/SKILL.md", "file hook   ~/.claude/settings.json", &format!("file mod    {}", ms.dir.join("state/claude-mod").display())]);
+    let card = agents_card(&mut app);
+    assert_eq!(card[2..4], ["file skill  ~/.agents/skills/moonship/SKILL.md", "file hook   ~/.claude/settings.json"]);
+    // Its folder, cut at its front where the lab's is too long for the card.
+    assert!(card[4].starts_with("file mod    ") && card[4].ends_with("/state/claude-mod"), "{card:#?}");
     app.click_at(shown.center("agents", "add"));
     app.describe_until(|d| d.find("agents", "done").is_some());
     let in_the_way = [
