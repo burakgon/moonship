@@ -9,6 +9,10 @@
 //! reader of the copy shows the note with Undo; one of the old conversation,
 //! that going back was cut short. It goes as a message goes, as Undo is
 //! done, and after thirty days.
+//!
+//! An agent that goes back within one conversation keeps its name: then both
+//! names are one, and its own record says where it stands
+//! ([`super::drive::Driver::went_back`]).
 
 use super::js::J;
 use super::unsent;
@@ -69,7 +73,9 @@ impl Went {
         let to = self.to.as_deref().ok_or("there is no copy")?;
         let path = unsent::place("back", agent, to).ok_or("the copy has no name to keep it by")?;
         unsent::write(&path, &self.json(true).text())?;
-        forget(agent, &self.from);
+        if self.from != to {
+            forget(agent, &self.from);
+        }
         Ok(())
     }
 
@@ -89,21 +95,33 @@ fn forget(agent: &str, session: &str) {
 }
 
 /// What is kept of `session`, for a reader that begins to read it: nothing
-/// while the program that keeps it is still at it.
-pub fn found(agent: &str, session: &str) -> Option<Found> {
+/// while the program that keeps it is still at it. Where the agent's own
+/// record says whether it stands at a going back that nothing followed
+/// (`stands`), that is so, whatever was kept last.
+pub fn found(agent: &str, session: &str, stands: Option<bool>) -> Option<Found> {
     let text = std::fs::read_to_string(unsent::place("back", agent, session)?).ok()?;
     let told = J::parse(&text)?;
     let files = told.get("files").and_then(|files| Some((files.str("before")?.to_owned(), files.str("back")?.to_owned())));
     let went = Went { from: told.str("from")?.to_owned(), to: told.str("to").map(str::to_owned), message: told.get("message")?.clone(), files };
-    if told.flag("there") {
+    if told.flag("there") && stands.is_none() {
         return Some(Found::There(went));
     }
     let writer = told.num("pid").and_then(|pid| crate::sys::Pid::try_from(pid as i64).ok()).filter(|pid| *pid != std::process::id() as crate::sys::Pid);
     if writer.is_some_and(|pid| crate::sys::process(pid).is_some() && super::host::moonship(pid)) {
         return None;
     }
-    // Opened, and stopped before that was kept.
-    Some(if went.to.as_deref() == Some(session) { Found::There(went) } else { Found::Cut(went) })
+    match stands {
+        Some(true) => Some(Found::There(Went { to: Some(session.to_owned()), ..went })),
+        // A message went since, typed in the Terminal while nobody read it,
+        // or it never went back; the files say which of the two.
+        Some(false) if told.flag("there") || went.files.is_none() => {
+            went.over(agent);
+            None
+        }
+        // Opened, and stopped before that was kept.
+        None if went.to.as_deref() == Some(session) => Some(Found::There(went)),
+        _ => Some(Found::Cut(went)),
+    }
 }
 
 #[cfg(test)]
@@ -117,24 +135,48 @@ mod tests {
         let (old, new) = (format!("old-{}", std::process::id()), format!("new-{}", std::process::id()));
         let message = J::obj().with("id", "u-1").with("kind", "user").with("text", "fix the tests");
         let mut went = Went { from: old.clone(), to: None, message, files: Some(("aa".into(), "bb".into())) };
-        assert_eq!(found("codex", &old), None);
+        assert_eq!(found("codex", &old, None), None);
         // Stopped before the copy, or before the agent opened it: the old
         // one is what it shows, and the files are known.
         went.begins("codex").unwrap();
-        assert_eq!(found("codex", &old), Some(Found::Cut(went.clone())));
+        assert_eq!(found("codex", &old, None), Some(Found::Cut(went.clone())));
         went.to = Some(new.clone());
         went.copied("codex").unwrap();
-        assert!(matches!(found("codex", &old), Some(Found::Cut(_))));
+        assert!(matches!(found("codex", &old, None), Some(Found::Cut(_))));
         // Stopped as the agent had opened it: Undo is there.
-        assert_eq!(found("codex", &new), Some(Found::There(went.clone())));
+        assert_eq!(found("codex", &new, None), Some(Found::There(went.clone())));
         went.there("codex").unwrap();
-        assert_eq!((found("codex", &old), found("codex", &new)), (None, Some(Found::There(went.clone()))));
+        assert_eq!((found("codex", &old, None), found("codex", &new, None)), (None, Some(Found::There(went.clone()))));
         // Another agent's conversation of that name is not it.
-        assert_eq!(found("pi", &new), None);
+        assert_eq!(found("pi", &new, None), None);
         went.over("codex");
-        assert_eq!(found("codex", &new), None);
+        assert_eq!(found("codex", &new, None), None);
         // A name that leads elsewhere is none.
-        assert_eq!(found("codex", "../../etc"), None);
+        assert_eq!(found("codex", "../../etc", None), None);
+    }
+
+    /// An agent that goes back within one conversation: its own record says
+    /// where it stands, and what is kept says what Undo needs.
+    #[test]
+    fn a_going_back_within_one_conversation_keeps_its_way_back_and_goes_by_the_agents_own_record() {
+        let one = format!("one-{}", std::process::id());
+        let mut went = Went { from: one.clone(), to: None, message: J::obj().with("id", "u-1").with("text", "fix the tests"), files: None };
+        let there = Went { to: Some(one.clone()), ..went.clone() };
+        // Stopped as it had gone back, before that was kept.
+        went.begins("pi").unwrap();
+        assert_eq!(found("pi", &one, Some(true)), Some(Found::There(there.clone())));
+        // Stopped before it had: nothing was changed, and nothing is said.
+        assert_eq!((found("pi", &one, Some(false)), found("pi", &one, None)), (None, None));
+        // Its files had gone back, and it had not.
+        went.files = Some(("aa".into(), "bb".into()));
+        went.begins("pi").unwrap();
+        assert_eq!(found("pi", &one, Some(false)), Some(Found::Cut(went.clone())));
+        // Kept under its one name.
+        went.to = Some(one.clone());
+        went.there("pi").unwrap();
+        assert_eq!(found("pi", &one, Some(true)), Some(Found::There(went.clone())));
+        // A message was typed in the Terminal since.
+        assert_eq!((found("pi", &one, Some(false)), found("pi", &one, Some(true))), (None, None));
     }
 
     /// While the program that goes back is still at it, another reader of
@@ -151,9 +193,9 @@ mod tests {
         };
         // A process that runs and is no Moonship has its number by chance.
         by(1);
-        assert!(matches!(found("codex", &old), Some(Found::Cut(_))));
+        assert!(matches!(found("codex", &old, None), Some(Found::Cut(_))));
         by(i64::from(i32::MAX));
-        assert!(matches!(found("codex", &old), Some(Found::Cut(_))));
+        assert!(matches!(found("codex", &old, None), Some(Found::Cut(_))));
         went.over("codex");
     }
 }

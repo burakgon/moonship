@@ -289,12 +289,14 @@ pub enum Event {
     /// The copy that `Driver::open` goes on with is made, and is this
     /// conversation of the agent's: it is on the disk that one goes back to
     /// it before the agent's program is asked to open it, which the driver
-    /// does in a later `tick`.
+    /// does in a later `tick`. An agent that goes back within the one
+    /// conversation makes none, and says nothing here.
     #[allow(dead_code)]
     Copied(String),
     /// What `Driver::open` began is over: the agent's program shows this
-    /// conversation now, and the driver follows it; or it shows what it
-    /// showed before, for this.
+    /// conversation now, and the driver follows it, which may be the one it
+    /// showed, gone back within; or it shows what it showed before, for
+    /// this.
     #[allow(dead_code)]
     Opened(Result<String, open::Refusal>),
 }
@@ -510,6 +512,14 @@ pub trait Driver {
     #[allow(dead_code)]
     fn open(&mut self, _what: open::Open) -> Result<(), open::Refusal> {
         Err("This agent cannot go back in a conversation.".into())
+    }
+    /// Whether its conversation, as the agent's own record has it, stands at
+    /// a going back that nothing followed: asked by a reader that begins,
+    /// where one was kept (`went::found`). None where the record does not
+    /// say, as where going back is another conversation.
+    #[allow(dead_code)]
+    fn went_back(&self) -> Option<bool> {
+        None
     }
     /// Whether `what` (`option` or `compact`) goes through the agent's own
     /// program in its Terminal, which takes a moment: asked by `asks` then,
