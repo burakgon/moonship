@@ -810,6 +810,8 @@ struct Ends {
     target: Vec<usize>,
     /// The first `>` or line break.
     angle: Vec<usize>,
+    /// The first that is no space.
+    written: Vec<usize>,
     /// The next `"`, `'` and `)`.
     quotes: [Vec<usize>; 3],
 }
@@ -865,6 +867,7 @@ impl Ends {
         Ends {
             target,
             angle: next(&|x| x == '>' || x == '\n'),
+            written: next(&|x| x != ' '),
             quotes: [next(&|x| x == '"'), next(&|x| x == '\''), next(&|x| x == ')')],
         }
     }
@@ -967,10 +970,8 @@ impl Reader<'_> {
             return None;
         }
         let ends = self.ends.get_or_insert_with(|| Ends::of(c));
-        let mut j = close + 2;
-        while j < to && c[j] == ' ' {
-            j += 1;
-        }
+        let written = |at: usize| ends.written[at.min(c.len())].min(to);
+        let mut j = written(close + 2);
         let (from, upto, escapes) = if c.get(j) == Some(&'<') {
             let k = ends.angle[j + 1];
             if k >= to || c[k] == '\n' {
@@ -980,16 +981,10 @@ impl Reader<'_> {
         } else {
             (j, ends.target[j].min(to), true)
         };
-        j = upto + usize::from(!escapes);
-        while j < to && c[j] == ' ' {
-            j += 1;
-        }
+        j = written(upto + usize::from(!escapes));
         if j < to && matches!(c[j], '"' | '\'' | '(') {
             let quote = if c[j] == '(' { ')' } else { c[j] };
-            j = ends.next(quote, j + 1).min(to) + 1;
-            while j < to && c[j] == ' ' {
-                j += 1;
-            }
+            j = written(ends.next(quote, j + 1) + 1);
         }
         if !(j < to && c[j] == ')') {
             return None;
@@ -1169,7 +1164,7 @@ impl Reader<'_> {
                             next
                         });
                         let close = next[i + 1 - from];
-                        close >= to.saturating_sub(1) || c[close + 1] == '(' && !c[close + 1..to].contains(&')')
+                        close >= to.saturating_sub(1) || c[close + 1] == '(' && self.ends.get_or_insert_with(|| Ends::of(c)).next(')', close + 1) >= to
                     } {
                         let close = next_close.as_ref().map_or(to, |n| n[i + 1 - from]);
                         self.spans(i + 1, close, style, Some(""), close == to, depth + 1);
@@ -1461,6 +1456,10 @@ mod tests {
             "_a__ ".repeat(20_000),
             "\\``".repeat(30_000),
             format!("|a|\n|-|\n|{}\\|\\)|", "\\(".repeat(40_000)),
+            // Links whose ends are looked for past the same spaces, or for the same `)`.
+            "[](x (".repeat(15_000) + ")" + &" ".repeat(60_000),
+            "[a](".repeat(15_000) + &" ".repeat(60_000) + "\"",
+            "[a](".repeat(30_000) + ")",
             // Rows of one cell under a head of very many.
             "|a".repeat(2_000) + "\n" + &"|-".repeat(2_000) + "\n" + &"|\n".repeat(4_000),
         ];
